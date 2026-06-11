@@ -67,6 +67,10 @@ def _build() -> int:
     if assets_dir.is_dir():
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
+    theme_dir = _ROOT / "src" / "ui" / "qt" / "theme"
+    for qss in theme_dir.glob("*.qss"):
+        cmd.extend(["--add-data", f"{qss}{sep}src/ui/qt/theme"])
+
     # Hidden imports — all UI variants + serial + launcher
     cmd.extend([
         "--hidden-import", "serial",
