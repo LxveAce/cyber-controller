@@ -226,3 +226,12 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
         TargetAction("BT Spam", "bt spam", "Bluetooth spam via Flipper", ActionCategory.ATTACK),
     ],
 }
+
+
+from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+
+BROADCAST_CAPABILITIES = {
+    BroadcastVerb.BLE_SCAN:    ((), "bt info"),
+    BroadcastVerb.SUBGHZ_SCAN: ((), "subghz rx"),
+    BroadcastVerb.BLE_SPAM:    ((), "bt spam"),
+}

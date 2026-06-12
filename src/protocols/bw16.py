@@ -219,3 +219,13 @@ class BW16Protocol(BaseProtocol):
             "AmebaD",
         )
         return any(m in line for m in markers)
+
+
+from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+
+BROADCAST_CAPABILITIES = {
+    BroadcastVerb.FIND_APS:    ((), "AT+SCAN"),
+    BroadcastVerb.DEAUTH_ALL:  ((), "AT+DEAUTHIDX=ALL"),
+    BroadcastVerb.BEACON_SPAM: ((), "AT+BEACONRANDOM=20"),
+    BroadcastVerb.STOP_ALL:    ((), "AT+STOP"),
+}
