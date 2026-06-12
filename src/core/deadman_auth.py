@@ -85,5 +85,6 @@ class DeadManAuth:
             log.info("Auth cancelled by user")
             return
         send_fn(password)
-        # Zero the password
-        password = '\x00' * len(password)
+        # Dropping the reference lets GC reclaim the password. It cannot erase an immutable
+        # string. Scrubbing would require a bytearray throughout, as in suicide_setup.build.
+        del password

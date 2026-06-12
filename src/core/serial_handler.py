@@ -71,6 +71,15 @@ class SerialConnection:
         """Register a callback fired for every received line."""
         self._line_callbacks.append(cb)
 
+    def remove_line_callback(self, cb: Callable[[str], None]) -> None:
+        """Detach a line callback if present. TargetIngestor.detach and reconnecting clients
+        need this to avoid retaining subscribers and delivering each line multiple times.
+        """
+        try:
+            self._line_callbacks.remove(cb)
+        except ValueError:
+            pass
+
     def on_state_change(self, cb: Callable[[ConnectionState], None]) -> None:
         self._state_callbacks.append(cb)
 
