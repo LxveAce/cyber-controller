@@ -19,10 +19,11 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import secrets
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, Response, abort, jsonify, render_template, request, session
+from flask import Flask, Response, abort, g, jsonify, render_template, request, session
 from flask_socketio import SocketIO, emit
 
 from src.core.cross_comm import EventBus, TargetPool
@@ -123,6 +124,14 @@ def create_app(
             session["csrf"] = token
         return token
 
+    def _csp_nonce() -> str:
+        # The template and the CSP header need the same nonce for this request.
+        nonce = getattr(g, "_csp_nonce", None)
+        if nonce is None:
+            nonce = secrets.token_urlsafe(16)
+            g._csp_nonce = nonce
+        return nonce
+
     def check_auth(username: str | None, password: str | None) -> bool:
         return creds.verify(username, password)
 
@@ -174,7 +183,7 @@ def create_app(
 
     @app.context_processor
     def _inject_csrf() -> dict[str, str]:
-        return {"csrf_token": session.get("csrf", "")}
+        return {"csrf_token": session.get("csrf", ""), "csp_nonce": _csp_nonce()}
 
     @app.after_request
     def _security_headers(resp: Response) -> Response:
@@ -182,12 +191,12 @@ def create_app(
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        # CSP: self + the socket.io CDN. 'unsafe-inline' is required because the
-        # templates use inline <script>/<style>; XSS sinks are independently fixed
-        # by escaping all over-the-air values client-side. Tighten with nonces later.
+        # Inline scripts need this response's nonce to run. Keep event handlers
+        # in those scripts. Inline styles are allowed separately for escaped template values.
+        nonce = _csp_nonce()
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+            f"script-src 'self' 'nonce-{nonce}' https://cdnjs.cloudflare.com; "
             "style-src 'self' 'unsafe-inline'; "
             "connect-src 'self' ws: wss:; "
             "img-src 'self' data:; "
