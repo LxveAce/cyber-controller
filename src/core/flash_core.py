@@ -26,7 +26,7 @@ Firmware profiles share the esptool runner. Module-level Marauder wrappers
 keep the GUI and TUI API. Only Marauder supports Suicide-Marauder bundles.
 
   * 'esp32-div' — cifertech/ESP32-DIV (ESP32-S3, multi-file image; app@0x10000 + boot chain).
-  * 'bruce'     — pr3y/Bruce (per-board MERGED single .bin, flashed at 0x0; auto board->chip map).
+  * 'bruce'     — BruceDevices/firmware (per-board MERGED single .bin, flashed at 0x0; auto board->chip map).
   * 'custom' takes local binaries with chip-specific default offsets.
 
 NOTE on ESP32-DIV / Bruce: these are pen-test/RF firmwares that include RF-jamming features
@@ -607,22 +607,12 @@ def _fetch_div_file(rel_path: str, dest: str, on_line: Line) -> str:
     raise RuntimeError(f"could not fetch {rel_path}: {last}")
 
 
-# --------------------------------------------------------------------------- #
-# Bruce profile  (pr3y/Bruce — per-board MERGED single .bin)
-# --------------------------------------------------------------------------- #
-#
-# Bruce auto-maps cleanly: each release ships one MERGED .bin per board, strictly named
-# Bruce-<env>.bin (a single esptool merge-bin image with bootloader+partitions+app baked in,
-# the chip-specific bootloader offset already inside it). So the flash command is always
-# `write_flash 0x0 Bruce-<env>.bin` with --chip <family> for autodetect/verify. The only
-# per-board variation is the chip family, which we derive from the env name. A parallel set
-# of Bruce-LAUNCHER_<board>.bin assets is a separate loader variant — surfaced as its own
-# label so a board picker keeps them distinct. Unknown/new boards fall through to chip
-# 'esp32' and can also be flashed via the 'custom' local-bin profile.
-#
-# This is plain firmware flashing — no jamming functionality is added or enabled.
+# BruceDevices/firmware publishes a merged Bruce-<env>.bin for each board. The chip-specific
+# bootloader offset is already in the image. Keep Bruce-LAUNCHER builds separate in the picker.
+# Unrecognised boards default to esp32 and can use the local profile.
+# Flashing does not add or enable jamming.
 
-_BRUCE_API = "https://api.github.com/repos/pr3y/Bruce/releases/latest"
+_BRUCE_API = "https://api.github.com/repos/BruceDevices/firmware/releases/latest"
 _BRUCE_RE = re.compile(r"^Bruce-(LAUNCHER_)?(.+)\.bin$", re.IGNORECASE)
 
 # Follow the CI build matrix. Test the most specific fragments first so esp32-s3 wins over
@@ -653,8 +643,8 @@ def _bruce_family(env: str) -> str:
 
 class BruceProfile(FirmwareProfile):
     id = "bruce"
-    label = "Bruce (pr3y)"
-    repo = "pr3y/Bruce"
+    label = "Bruce"
+    repo = "BruceDevices/firmware"
     supports_suicide = False
     image_model = IMAGE_MERGED
 
