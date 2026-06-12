@@ -59,6 +59,21 @@ class BaseProtocol(ABC):
         """Return the full list of supported commands."""
         ...
 
+    # The command list is constant per class. Cache it to avoid rebuilding it on every send and
+    # palette lookup.
+    _commands_cache: dict[type, list[CommandInfo]] = {}
+
+    def cached_commands(self) -> list[CommandInfo]:
+        """Cache get_commands() by concrete protocol class. Callers must treat the
+        shared list as read-only.
+        """
+        cls = type(self)
+        cached = BaseProtocol._commands_cache.get(cls)
+        if cached is None:
+            cached = self.get_commands()
+            BaseProtocol._commands_cache[cls] = cached
+        return cached
+
     @abstractmethod
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:
         """Return the command with optional key-value arguments and no trailing newline."""
