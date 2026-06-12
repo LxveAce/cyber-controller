@@ -150,6 +150,8 @@ class DeviceTab(QWidget):
         self._terminal.setReadOnly(True)
         self._terminal.setObjectName("terminal")
         self._terminal.setMinimumHeight(100)
+        # Limit scrollback so long sessions cannot exhaust memory.
+        self._terminal.document().setMaximumBlockCount(5000)
         right_layout.addWidget(self._terminal, stretch=1)
 
         # Command input row
@@ -261,7 +263,7 @@ class DeviceTab(QWidget):
 
     def _command_info(self, cmd: str):
         """Return the CommandInfo for *cmd* from the selected protocol, if any."""
-        for ci in self._selected_protocol().get_commands():
+        for ci in self._selected_protocol().cached_commands():
             if ci.name == cmd:
                 return ci
         return None
@@ -305,7 +307,7 @@ class DeviceTab(QWidget):
     def _populate_palette(self) -> None:
         self._cmd_palette.addItem("-- Command Palette --")
         for proto in _ALL_PROTOCOLS:
-            for ci in proto.get_commands():
+            for ci in proto.cached_commands():
                 label = f"[{proto.protocol_name}] {ci.category}: {ci.name}"
                 self._cmd_palette.addItem(label, ci.name)
 

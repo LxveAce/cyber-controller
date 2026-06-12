@@ -161,7 +161,9 @@ class HealthTab(QWidget):
     def _refresh(self) -> None:
         """Poll health monitor and update all widgets."""
         try:
-            system = self._monitor.get_system_health()
+            # get_system_health() blocks for 100 ms while sampling CPU use. The monitor's
+            # snapshot is at most one poll behind.
+            system = self._monitor.latest_system_health
             self._update_system(system)
         except Exception:
             log.exception("HealthTab: system health error")
