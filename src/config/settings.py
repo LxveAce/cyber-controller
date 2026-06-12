@@ -16,7 +16,8 @@ log = logging.getLogger(__name__)
 
 
 
-DEFAULTS: dict[str, dict[str, Any]] = {
+# Top-level flags such as _disclaimer_ack share this dict with the settings sections.
+DEFAULTS: dict[str, Any] = {
     "serial": {
         "default_baud": 115200,
         "timeout": 5,
@@ -34,6 +35,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "vault": {
         "dir": str(Path.home() / ".cyber-controller" / "firmware"),
     },
+    # Warnings let the user proceed. suppress_all_warnings disables them without changing which
+    # commands are available.
+    "safety": {
+        "confirm_dangerous": True,       # show a confirm before a dangerous send
+        "suppress_all_warnings": False,  # master off-switch for per-command warnings
+    },
+    # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,
+    # round-trips through _deep_merge). Shown once regardless of suppress_all_warnings.
+    "_disclaimer_ack": False,
 }
 
 SETTINGS_DIR = Path.home() / ".cyber-controller"
