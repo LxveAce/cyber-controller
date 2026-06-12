@@ -1,22 +1,12 @@
-"""Protocol registry — maps firmware names to their serial parsers.
-
-This package exposes one BaseProtocol subclass per supported firmware plus a
-small registry layer so the rest of cyber-controller can look protocols up by
-internal name or by human-friendly display name.
-
-Public API:
-    PROTOCOLS              -- dict[name -> protocol class]
-    PROTOCOL_DISPLAY_NAMES -- dict[name -> display string]
-    get_protocol(name)             -> BaseProtocol instance
-    get_protocol_by_display(disp)  -> BaseProtocol instance
-    list_protocols()               -> list[str] of internal names
-
-A 'generic' / 'raw' passthrough is always available as a fallback for unknown
-or unspecified firmware: it never tries to interpret the line, emitting every
-non-empty line as an 'info' event.
+"""Look up firmware parsers by internal or display name. Each supported firmware has a
+BaseProtocol subclass. For unknown or unspecified firmware, generic and raw pass every
+non-empty line through as an info event without interpreting it.
 """
 
 from __future__ import annotations
+
+import importlib
+import types
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 from src.protocols.marauder import MarauderProtocol
@@ -133,6 +123,36 @@ def list_protocols() -> list[str]:
     return list(PROTOCOLS.keys())
 
 
+# Maps internal name -> dotted module path so get_protocol_module() can return
+# the module object itself (not just a parser instance).
+_NAME_TO_MODULE: dict[str, str] = {
+    "marauder": "src.protocols.marauder",
+    "ghost-esp": "src.protocols.ghost_esp",
+    "bruce": "src.protocols.bruce",
+    "flipper": "src.protocols.flipper",
+    "halehound": "src.protocols.halehound",
+    "meshtastic": "src.protocols.meshtastic",
+    "esp32-div": "src.protocols.esp32_div",
+    "generic": "src.protocols",  # GenericProtocol lives in __init__
+    "raw": "src.protocols",
+}
+
+
+def get_protocol_module(name: str) -> types.ModuleType | None:
+    """Return the module for access to attributes such as TARGET_ACTIONS. Unknown names
+    return None without a generic fallback.
+    """
+    if not name:
+        return None
+    key = name.strip().lower()
+    mod_path = _NAME_TO_MODULE.get(key)
+    if mod_path is None:
+        mod_path = _NAME_TO_MODULE.get(key.replace("_", "-"))
+    if mod_path is None:
+        return None
+    return importlib.import_module(mod_path)
+
+
 __all__ = [
     "BaseProtocol",
     "CommandInfo",
@@ -150,5 +170,6 @@ __all__ = [
     "PROTOCOL_DISPLAY_NAMES",
     "get_protocol",
     "get_protocol_by_display",
+    "get_protocol_module",
     "list_protocols",
 ]
