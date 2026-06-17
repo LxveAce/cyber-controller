@@ -1,0 +1,84 @@
+"""Connected hardware and its reported state."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class BoardType(Enum):
+
+    ESP32 = "esp32"
+    ESP32_S2 = "esp32-s2"
+    ESP32_S3 = "esp32-s3"
+    ESP32_C3 = "esp32-c3"
+    ESP8266 = "esp8266"
+    FLIPPER_ZERO = "flipper-zero"
+    RASPBERRY_PI = "raspberry-pi"
+    ANDROID_ADB = "android-adb"
+    UNKNOWN = "unknown"
+
+
+class Protocol(Enum):
+
+    MARAUDER = "marauder"
+    GHOST_ESP = "ghost-esp"
+    BRUCE = "bruce"
+    HALEHOUND = "halehound"
+    MESHTASTIC = "meshtastic"
+    FLIPPER = "flipper"
+    GENERIC = "generic"
+    UNKNOWN = "unknown"
+
+
+@dataclass
+class Device:
+    """A device on a serial port. firmware holds the detected identifier and name is for
+    display. USB vid and pid are hex strings. The serial number is optional.
+    """
+
+    port: str
+    name: str = ""
+    firmware: str = ""
+    protocol: Protocol = Protocol.UNKNOWN
+    connected: bool = False
+    serial_number: str = ""
+    board_type: BoardType = BoardType.UNKNOWN
+    baud_rate: int = 115200
+    vid: str = ""
+    pid: str = ""
+    description: str = ""
+    tags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            self.name = f"Device@{self.port}"
+
+    @property
+    def display_name(self) -> str:
+        status = "connected" if self.connected else "disconnected"
+        fw = f" [{self.firmware}]" if self.firmware else ""
+        return f"{self.name} ({self.port}){fw} — {status}"
+
+    def to_dict(self) -> dict:
+        return {
+            "port": self.port,
+            "name": self.name,
+            "firmware": self.firmware,
+            "protocol": self.protocol.value,
+            "connected": self.connected,
+            "serial_number": self.serial_number,
+            "board_type": self.board_type.value,
+            "baud_rate": self.baud_rate,
+            "vid": self.vid,
+            "pid": self.pid,
+            "description": self.description,
+            "tags": self.tags,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Device:
+        data = dict(data)
+        data["protocol"] = Protocol(data.get("protocol", "unknown"))
+        data["board_type"] = BoardType(data.get("board_type", "unknown"))
+        return cls(**data)
