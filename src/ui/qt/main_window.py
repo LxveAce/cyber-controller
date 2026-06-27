@@ -399,6 +399,11 @@ class CyberControllerWindow(QMainWindow):
         self._settings_tab = SettingsTab()
         self._tabs.addTab(self._settings_tab, "Settings")
 
+        # How-To — in-app usage guide (renders docs/HOWTO.md)
+        from src.ui.qt.howto_tab import HowToTab
+        self._howto_tab = HowToTab()
+        self._tabs.addTab(self._howto_tab, "How-To")
+
     _DEVICE_COLORS = ["#39ff14", "#58a6ff", "#f0883e", "#f85149", "#d2a8ff"]
 
     def _build_persistent_terminal(self) -> None:

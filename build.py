@@ -72,6 +72,11 @@ def _build() -> int:
     if assets_dir.is_dir():
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
+    # In-app How-To guide (rendered by the How-To tab via resource_path).
+    howto = _ROOT / "docs" / "HOWTO.md"
+    if howto.is_file():
+        cmd.extend(["--add-data", f"{howto}{sep}docs"])
+
     # --deadman-setup loads the host provisioner and partition CSVs at runtime. CI checks out
     # submodules recursively. For local builds use git submodule update --init deadmans-switch.
     ds_host = _ROOT / "deadmans-switch" / "host"
