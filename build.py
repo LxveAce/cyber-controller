@@ -59,6 +59,11 @@ def _build() -> int:
     if profiles_dir.is_dir():
         cmd.extend(["--add-data", f"{profiles_dir}{sep}src/config/profiles"])
 
+    # The Software tab and --flash-os need the catalog offline.
+    os_catalog = _ROOT / "src" / "config" / "os_catalog.json"
+    if os_catalog.is_file():
+        cmd.extend(["--add-data", f"{os_catalog}{sep}src/config"])
+
     missions_dir = _ROOT / "src" / "config" / "missions"
     if missions_dir.is_dir():
         cmd.extend(["--add-data", f"{missions_dir}{sep}config/missions"])
