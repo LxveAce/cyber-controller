@@ -67,6 +67,15 @@ def _build() -> int:
     if assets_dir.is_dir():
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
+    # --deadman-setup loads the host provisioner and partition CSVs at runtime. CI checks out
+    # submodules recursively. For local builds use git submodule update --init deadmans-switch.
+    ds_host = _ROOT / "deadmans-switch" / "host"
+    if ds_host.is_dir():
+        cmd.extend(["--add-data", f"{ds_host}{sep}deadmans-switch/host"])
+    ds_parts = _ROOT / "deadmans-switch" / "firmware" / "partitions"
+    if ds_parts.is_dir():
+        cmd.extend(["--add-data", f"{ds_parts}{sep}deadmans-switch/firmware/partitions"])
+
     theme_dir = _ROOT / "src" / "ui" / "qt" / "theme"
     for qss in theme_dir.glob("*.qss"):
         cmd.extend(["--add-data", f"{qss}{sep}src/ui/qt/theme"])
