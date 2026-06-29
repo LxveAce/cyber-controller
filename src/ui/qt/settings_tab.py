@@ -105,7 +105,8 @@ class SettingsTab(QWidget):
         root.addWidget(flash_card)
 
         # ── Cross-Comm ───────────────────────────────────────────────
-        comm_card, comm_outer = _make_card("Cross-Communication")
+        self._comm_card, comm_outer = _make_card("Cross-Communication")
+        comm_card = self._comm_card
         comm_form = QFormLayout()
         comm_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self._auto_share_check = QCheckBox("Auto-share discoveries to the shared target pool")
@@ -116,7 +117,8 @@ class SettingsTab(QWidget):
         root.addWidget(comm_card)
 
         # Warnings let the user proceed. Suppression hides the confirmation dialog.
-        safety_card, safety_outer = _make_card("Safety & Disclaimers")
+        self._safety_card, safety_outer = _make_card("Safety & Disclaimers")
+        safety_card = self._safety_card
         safety_form = QFormLayout()
         safety_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self._confirm_dangerous_check = QCheckBox(
@@ -130,7 +132,8 @@ class SettingsTab(QWidget):
         safety_outer.addLayout(safety_form)
         root.addWidget(safety_card)
 
-        gate_card, gate_outer = _make_card("Access Gate (Security)")
+        self._gate_card, gate_outer = _make_card("Access Gate (Security)")
+        gate_card = self._gate_card
         gate_desc = QLabel(
             "Lock the app behind an admin password and/or a physical USB key. Secrets are stored as "
             "salted hashes (no plaintext); protected data stays encrypted until unlocked. Applies on "
@@ -152,7 +155,8 @@ class SettingsTab(QWidget):
         # ── Secure Container (Security) ──────────────────────────────
         # When ON, app-internal saves (logs/sessions/captures) are encrypted at rest in a gate-keyed
         # container and are unreadable while the access gate is locked. Off by default.
-        secure_card, secure_outer = _make_card("Secure Container (Security)")
+        self._secure_card, secure_outer = _make_card("Secure Container (Security)")
+        secure_card = self._secure_card
         secure_desc = QLabel(
             "Encrypt app-saved data (logs, sessions, captures) at rest in a gate-keyed container "
             "(~/.cyber-controller/secure). The container is sealed — unreadable — whenever the access "
@@ -167,7 +171,8 @@ class SettingsTab(QWidget):
         secure_outer.addWidget(self._secure_container_check)
         root.addWidget(secure_card)
 
-        vault_card, vault_outer = _make_card("Firmware Vault")
+        self._vault_card, vault_outer = _make_card("Firmware Vault")
+        vault_card = self._vault_card
         vault_form = QFormLayout()
         vault_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         dir_row = QHBoxLayout()
@@ -194,6 +199,19 @@ class SettingsTab(QWidget):
 
         scroll.setWidget(container)
         outer.addWidget(scroll)
+
+    def set_ui_mode(self, mode: str) -> None:
+        """Simple mode exposes only Serial and Flash defaults. Preserve saved values for
+        hidden sections. Pro shows all sections.
+        """
+        pro = str(mode).lower() != "simple"
+        for card in (
+            getattr(self, "_comm_card", None), getattr(self, "_safety_card", None),
+            getattr(self, "_gate_card", None), getattr(self, "_secure_card", None),
+            getattr(self, "_vault_card", None),
+        ):
+            if card is not None:
+                card.setVisible(pro)
 
     def _connect_signals(self) -> None:
         self._save_btn.clicked.connect(self._on_save)

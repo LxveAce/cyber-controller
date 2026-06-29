@@ -48,6 +48,12 @@ DEFAULTS: dict[str, Any] = {
     "security": {
         "secure_container": False,
     },
+    # Default to Pro so upgrades keep every control visible. Simple hides the advanced groups
+    # chosen by each tab's set_ui_mode().
+    "interface": {
+        "mode": "pro",
+    },
+    "_interface_mode_ack": False,
     # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,
     # round-trips through _deep_merge). Shown once regardless of suppress_all_warnings.
     "_disclaimer_ack": False,
