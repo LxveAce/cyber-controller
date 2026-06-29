@@ -241,9 +241,10 @@ class MacroTab(QWidget):
         right_scroll.setWidget(right)
         splitter.addWidget(right_scroll)
 
-        # Splitter proportions
+        # Stretch factors affect resizing only. setSizes controls the initial split.
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
+        splitter.setSizes([240, 720])
         root.addWidget(splitter)
 
         # Initial port refresh

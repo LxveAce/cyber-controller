@@ -334,10 +334,14 @@ class CyberControllerWindow(QMainWindow):
         self._main_splitter.setStretchFactor(0, 65)
         self._main_splitter.setStretchFactor(1, 35)
 
-        # Restore saved splitter position if available
+        # Stretch factors govern resizing. The initial split needs explicit sizes when there is
+        # no saved position.
         saved_splitter = self._qsettings.value("main_splitter_state")
         if saved_splitter:
             self._main_splitter.restoreState(saved_splitter)
+        else:
+            _h = max(self.height(), 600)
+            self._main_splitter.setSizes([int(_h * 0.65), int(_h * 0.35)])  # ~65% top / 35% terminal
 
         self._build_tabs()
         # Default to Devices tab (index 1) — after initial setup/flash, users spend
