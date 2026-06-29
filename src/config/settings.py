@@ -43,6 +43,11 @@ DEFAULTS: dict[str, Any] = {
         "confirm_dangerous": True,       # show a confirm before a dangerous send
         "suppress_all_warnings": False,  # master off-switch for per-command warnings
     },
+    # The optional secure store encrypts internal saves with the gate key. Locked gates leave
+    # those saves unreadable. Exports such as WiGLE CSVs stay in plain text for sharing.
+    "security": {
+        "secure_container": False,
+    },
     # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,
     # round-trips through _deep_merge). Shown once regardless of suppress_all_warnings.
     "_disclaimer_ack": False,
