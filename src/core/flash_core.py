@@ -1942,6 +1942,9 @@ _PROFILE_FILES = (
     # New (2026-06-29 discovery): added via the hybrid model — drop-a-JSON, no code. Lawful, verified
     # releases; merged single-bin @ 0x0 web-flasher class; flash offset pending the Stage-5 hardware gate.
     "trex.json", "mclite.json", "bit_pirate.json",
+    # Hydra32 / ESP32-Deauther uses pinned hashes and offsets from partitions.csv. Authorized
+    # testing only. Deauthentication requires the safety gate.
+    "hydra32.json",
 )
 
 
