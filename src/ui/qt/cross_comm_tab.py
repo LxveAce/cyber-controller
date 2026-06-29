@@ -225,7 +225,8 @@ class CrossCommTab(QWidget):
         bottom_layout = QHBoxLayout(bottom)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
 
-        stream_card, stream_layout = _make_card("Live Event Stream")
+        self._stream_card, stream_layout = _make_card("Live Event Stream")
+        stream_card = self._stream_card
         self._event_log = QTextEdit()
         self._event_log.setReadOnly(True)
         self._event_log.setObjectName("terminal")
@@ -239,7 +240,8 @@ class CrossCommTab(QWidget):
         stream_layout.addWidget(clear_log_btn)
         bottom_layout.addWidget(stream_card, 2)
 
-        rules_card, rules_layout = _make_card("Auto-Routing Rules")
+        self._rules_card, rules_layout = _make_card("Auto-Routing Rules")
+        rules_card = self._rules_card
         rules_desc = QLabel("When a matching target is discovered:")
         rules_desc.setWordWrap(True)
         rules_layout.addWidget(rules_desc)
@@ -263,7 +265,8 @@ class CrossCommTab(QWidget):
 
         splitter.addWidget(bottom)
 
-        action_card, action_layout = _make_card("Action History")
+        self._action_card, action_layout = _make_card("Action History")
+        action_card = self._action_card
 
         self._action_table = QTableWidget(0, 5)
         self._action_table.setHorizontalHeaderLabels(
@@ -299,6 +302,16 @@ class CrossCommTab(QWidget):
 
         scroll.setWidget(scroll_container)
         outer.addWidget(scroll)
+
+    def set_ui_mode(self, mode: str) -> None:
+        """Simple mode keeps the read-only pool with Refresh and Clear. It hides the
+        event stream, history and rules editor. Existing routing rules still run.
+        """
+        pro = str(mode).lower() != "simple"
+        for card in (getattr(self, "_stream_card", None), getattr(self, "_rules_card", None),
+                     getattr(self, "_action_card", None)):
+            if card is not None:
+                card.setVisible(pro)
 
     def _subscribe_bus(self) -> None:
         """Subscribe to the wildcard topic; all events flow through the bridge."""
