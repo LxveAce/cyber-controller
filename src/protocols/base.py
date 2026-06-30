@@ -43,6 +43,10 @@ class CommandInfo:
 class BaseProtocol(ABC):
     """Firmware parsers define how to read output, list commands and format them."""
 
+    # Line terminator the firmware's CLI expects after each command. Most firmwares read a line on LF
+    # ("\n"); the Flipper Zero shell only submits a line on CR ("\r"). Subclasses override as needed.
+    line_ending: str = "\n"
+
     @property
     @abstractmethod
     def protocol_name(self) -> str:

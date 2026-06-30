@@ -44,11 +44,15 @@ class SerialConnection:
         baud: int = 115200,
         timeout: float = 1.0,
         encoding: str = "utf-8",
+        line_ending: str = "\n",
     ) -> None:
         self.port = port
         self.baud = baud
         self.timeout = timeout
         self.encoding = encoding
+        # The UI can change the live terminator when firmware is selected. Flipper needs CR
+        # instead of the default LF.
+        self.line_ending = line_ending
 
         self._serial: serial.Serial | None = None
         self._state = ConnectionState.DISCONNECTED
@@ -136,7 +140,8 @@ class SerialConnection:
         log.info("Disconnected from %s", self.port)
 
     def write(self, data: str) -> None:
-        """Send a single command line (exactly one trailing newline is appended).
+        """Send a single command line (exactly one trailing line terminator is appended; LF by default,
+        CR for firmwares like Flipper — see :attr:`line_ending`).
 
         Security: the firmware serial protocol is newline-delimited, so an embedded
         newline/carriage-return (or other control character) would let ONE logical
@@ -158,7 +163,7 @@ class SerialConnection:
                 f"Refusing to send command with embedded control character(s) "
                 f"{[hex(ord(c)) for c in bad]} — possible command injection"
             )
-        payload = (cleaned + "\n").encode(self.encoding)
+        payload = (cleaned + self.line_ending).encode(self.encoding)
         try:
             self._serial.write(payload)
             self._serial.flush()

@@ -70,6 +70,9 @@ _RE_POWER = re.compile(
 class FlipperProtocol(BaseProtocol):
     """Parser and command formatter for Flipper Zero CLI."""
 
+    # The Flipper shell ignores LF and submits a line only on CR.
+    line_ending = "\r"
+
     @property
     def protocol_name(self) -> str:
         return "flipper"
