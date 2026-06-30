@@ -126,9 +126,21 @@ class TargetIngestor:
                 return None
             return Target(
                 mac=uid, target_type=TargetType.NFC,
-                ssid=str(d.get("type", d.get("sak", ""))),
+                # Prefer the tag type over a numeric SAK when both are available.
+                ssid=str(d.get("nfc_type") or d.get("type") or d.get("sak", "")),
                 device_source=port,
                 extra={"atqa": d.get("atqa", ""), "sak": d.get("sak", "")},
+            )
+
+        if et == "rfid_found":
+            # Flipper's 125 kHz RFID tags use serial numbers and must stay separate from NFC.
+            serial = str(d.get("uid") or d.get("data") or "").strip()
+            if not serial:
+                return None
+            return Target(
+                mac=serial, target_type=TargetType.RFID,
+                ssid=str(d.get("rfid_type", "")), device_source=port,
+                extra={"data": d.get("data", "")},
             )
 
         return None

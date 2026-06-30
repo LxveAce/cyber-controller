@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from src.models.action import TargetAction
@@ -14,6 +15,10 @@ if TYPE_CHECKING:
     from src.core.device_manager import DeviceManager
 
 log = logging.getLogger(__name__)
+
+# A scanned SSID can contain C0 controls or DEL. Strip them before serial writes so the
+# injection guard accepts the rendered line.
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class ActionResolver:
@@ -85,7 +90,8 @@ class ActionResolver:
         """
         result = template
         for key, val in subs.items():
-            safe_val = val[:64].replace("{", "").replace("}", "")
+            # Control characters trip the serial guard. Braces would let a value expand again.
+            safe_val = _CTRL_RE.sub("", val)[:64].replace("{", "").replace("}", "")
             result = result.replace("{" + key + "}", safe_val)
         return result
 
