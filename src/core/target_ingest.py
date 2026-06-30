@@ -70,17 +70,23 @@ class TargetIngestor:
 
         if et in ("ap_found", "rogue_ap"):
             mac = str(d.get("bssid", "")).strip()
-            if not mac:  # e.g. the BW16 Vampire scan prints no BSSID — not routable by MAC
-                return None
+            idx = d.get("index")
+            if not mac:
+                # Some boards report only a scan index and SSID. Include the port because
+                # different boards can reuse the same index. Without either a BSSID or an
+                # index the row has no usable identity.
+                if idx is None:
+                    return None
+                mac = f"idx:{port}:{idx}"
             t = Target(
                 mac=mac, target_type=TargetType.AP, ssid=str(d.get("ssid", "")),
                 rssi=int(d.get("rssi", 0) or 0), channel=int(d.get("channel", 0) or 0),
                 device_source=port,
             )
-            if d.get("index") is not None:
+            if idx is not None:
                 # Scan indices belong to the reporting board. Never infer an index when the
                 # parser supplies none.
-                t.extra["index"] = d.get("index")
+                t.extra["index"] = idx
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t
