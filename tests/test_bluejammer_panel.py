@@ -129,6 +129,18 @@ def test_parse_map_file_roundtrip(qapp, tmp_path):
     assert cmap.has_http(Mode.WIFI)
 
 
+def test_shipped_scaffolding_is_inert(qapp):
+    """The app ships without control frames, so the default controller must never
+    transmit.
+    """
+    tab = _tab()
+    tab._bj_build_controller()
+    assert tab._bj_controller is not None
+    assert tab._bj_controller.available is False
+    assert not tab._bj_map.validated
+    assert not tab._bj_map.uart_frames and not tab._bj_map.http_calls
+
+
 def test_loaded_validated_map_sends_stop(qapp, monkeypatch):
     from src.core.bluejammer_control import ControlMap, Mode
     from src.ui.qt.device_tab import DeviceTab
