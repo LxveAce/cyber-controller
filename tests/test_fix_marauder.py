@@ -42,3 +42,16 @@ def test_marauder_legacy_singleline_still_parses():
     from src.protocols import get_protocol
     ev = get_protocol("marauder").parse_line("AP: CoffeeShop BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -42")
     assert ev.event_type == "ap_found"
+
+
+def test_marauder_ap_actions_use_documented_grammar():
+    from src.protocols.marauder import TARGET_ACTIONS
+    from src.models.target import TargetType
+    by_name = {a.name: a for a in TARGET_ACTIONS[TargetType.AP]}
+    assert by_name["Beacon Clone"].command_template == "attack -t beacon -l"
+    assert by_name["Beacon Clone"].pre_commands == ["ssid -a -n {ssid}"]
+    assert by_name["Probe Flood"].command_template == "attack -t probe"
+    assert by_name["Sniff PMKID"].command_template == "sniffpmkid"
+    assert by_name["Sniff PMKID"].pre_commands == ["channel -s {channel}"]
+    assert not any("attack -t beacon -s" in a.command_template or "attack -t probe -s" in a.command_template
+                   for a in TARGET_ACTIONS[TargetType.AP])
