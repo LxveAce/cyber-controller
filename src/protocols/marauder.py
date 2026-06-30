@@ -70,6 +70,8 @@ class MarauderProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "marauder"
 
+    capabilities = frozenset({"ble", "deauth", "gps", "wifi"})
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         """Parse a single Marauder serial output line.
 

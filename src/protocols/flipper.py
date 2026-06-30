@@ -77,6 +77,8 @@ class FlipperProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "flipper"
 
+    capabilities = frozenset({"badusb", "ble", "ir", "nfc", "rfid", "subghz"})
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         line = line.strip()
         if not line:

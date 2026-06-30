@@ -126,6 +126,16 @@ def list_protocols() -> list[str]:
     return list(PROTOCOLS.keys())
 
 
+def capabilities_for(name: str) -> "frozenset[str]":
+    """Capability tokens for the network view, Broadcast and AutoRouter. Unknown
+    firmware and firmware with no declarations return an empty set.
+    """
+    try:
+        return frozenset(getattr(get_protocol(name), "capabilities", frozenset()))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
 # Maps internal name -> dotted module path so get_protocol_module() can return
 # the module object itself (not just a parser instance).
 _NAME_TO_MODULE: dict[str, str] = {

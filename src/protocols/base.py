@@ -47,6 +47,10 @@ class BaseProtocol(ABC):
     # ("\n"); the Flipper Zero shell only submits a line on CR ("\r"). Subclasses override as needed.
     line_ending: str = "\n"
 
+    # The Devices tab, Broadcast and AutoRouter share these capability names. An empty set means
+    # the driver declares none.
+    capabilities: "frozenset[str]" = frozenset()
+
     @property
     @abstractmethod
     def protocol_name(self) -> str:
