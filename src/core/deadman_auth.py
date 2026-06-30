@@ -10,8 +10,11 @@ from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 
-# Patterns the device might send when it needs auth
+# GateInput_serial.cpp (SPEC §5-6) uses the suicide-gate prefix. BOOTGATE, SM_AUTH and DMS are
+# compatibility aliases. Polling SM_STATUS or SM_INFO also produces SM>{...} status JSON. It
+# must never trigger a password send.
 AUTH_PATTERNS = [
+    re.compile(r"suicide-gate\s*:\s*enter", re.IGNORECASE),
     re.compile(r"BOOTGATE[:\s]*enter\s*password", re.IGNORECASE),
     re.compile(r"SM_AUTH_REQ", re.IGNORECASE),
     re.compile(r"DMS[:\s]*password\s*required", re.IGNORECASE),
@@ -19,12 +22,17 @@ AUTH_PATTERNS = [
 ]
 
 AUTH_SUCCESS_PATTERNS = [
+    # The boot gate boots directly on success (GATE_PASS). Explicit unlock messages are aliases
+    # for other firmware.
     re.compile(r"BOOTGATE[:\s]*unlocked", re.IGNORECASE),
     re.compile(r"SM_AUTH_OK", re.IGNORECASE),
     re.compile(r"DMS[:\s]*authenticated", re.IGNORECASE),
 ]
 
 AUTH_FAIL_PATTERNS = [
+    re.compile(r"suicide-gate\s*:\s*wrong", re.IGNORECASE),
+    re.compile(r"suicide-gate\s*:\s*locked", re.IGNORECASE),
+    re.compile(r"attempts?\s*left[:\s]*(\d+)", re.IGNORECASE),       # real "attempts left: N"
     re.compile(r"BOOTGATE[:\s]*denied", re.IGNORECASE),
     re.compile(r"SM_AUTH_FAIL", re.IGNORECASE),
     re.compile(r"DMS[:\s]*wrong\s*password", re.IGNORECASE),
