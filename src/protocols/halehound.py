@@ -283,9 +283,6 @@ class HaleHoundProtocol(BaseProtocol):
 
 
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
-    TargetType.AP: [
-        TargetAction("Signal Analysis", "analyze {channel}", "Analyze RF signals on this channel", ActionCategory.MONITOR),
-    ],
 }
 
 

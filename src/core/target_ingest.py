@@ -77,6 +77,10 @@ class TargetIngestor:
                 rssi=int(d.get("rssi", 0) or 0), channel=int(d.get("channel", 0) or 0),
                 device_source=port,
             )
+            if d.get("index") is not None:
+                # Scan indices belong to the reporting board. Never infer an index when the
+                # parser supplies none.
+                t.extra["index"] = d.get("index")
             if et == "rogue_ap":
                 t.extra["rogue"] = True  # HaleHound Guardian flagged this as a rogue/evil-twin
             return t
