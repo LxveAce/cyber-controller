@@ -114,3 +114,20 @@ def test_dispatch_emits_bus_trail():
     topics = [t for t, _ in bus.events]
     assert "broadcast.started" in topics and "broadcast.completed" in topics
     assert topics.count("action.executed") == 2
+
+
+def test_ghostesp_stop_all_uses_universal_stop():
+    # A scan-only stop leaves other activity running, so STOP ALL needs the universal stop.
+    dm = _DM([_Dev("COM1", "ghost-esp")])
+    eng = BroadcastEngine(dm, _Bus())
+    res = {r.port: r.command for r in eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), confirmed=False)}
+    assert res == {"COM1": "stop"}
+
+
+def test_dispatch_stamps_flipper_cr_terminator():
+    # Flipper ignores lines with the wrong terminator.
+    conn = _Conn()
+    dm = _DM([_Dev("COM1", "flipper")], {"COM1": conn})
+    eng = BroadcastEngine(dm, _Bus())
+    eng.dispatch(eng.plan(BroadcastVerb.SUBGHZ_SCAN), confirmed=True)
+    assert conn.line_ending == "\r" and conn.writes == ["subghz rx"]

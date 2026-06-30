@@ -136,6 +136,18 @@ def capabilities_for(name: str) -> "frozenset[str]":
         return frozenset()
 
 
+def line_ending_for(name: str) -> str:
+    """Return CR for Flipper and LF by default, including unknown firmware. AutoRouter,
+    Broadcast and execute_action must set the terminator on the connection before
+    writing. The device tab sets only its active connection, and an inactive Flipper
+    silently ignores LF.
+    """
+    try:
+        return getattr(get_protocol(name), "line_ending", "\n") or "\n"
+    except Exception:  # noqa: BLE001
+        return "\n"
+
+
 # Maps internal name -> dotted module path so get_protocol_module() can return
 # the module object itself (not just a parser instance).
 _NAME_TO_MODULE: dict[str, str] = {
