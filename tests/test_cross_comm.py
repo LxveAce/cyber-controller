@@ -64,3 +64,38 @@ def test_sanitize_value_caps_length() -> None:
 
 def test_sanitize_value_coerces_non_str() -> None:
     assert cross_comm._sanitize_value(12345) == "12345"
+
+
+def _ap(mac, ssid="", channel=0, rssi=0):
+    from src.models.target import Target, TargetType
+    return Target(mac=mac, target_type=TargetType.AP, ssid=ssid, channel=channel, rssi=rssi)
+
+
+def test_pool_add_does_not_clobber_known_channel_rssi_with_zero() -> None:
+    # Zero indicates missing channel or RSSI and must preserve a known reading.
+    pool = cross_comm.TargetPool(cross_comm.EventBus())
+    pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="Net", channel=6, rssi=-40))
+    pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="", channel=0, rssi=0))
+    t = pool.get("ap:AA:BB:CC:DD:EE:FF")
+    assert t.channel == 6 and t.rssi == -40 and t.ssid == "Net"
+
+
+def test_pool_add_latest_wins_ssid_for_synthetic_index_key() -> None:
+    # Reordered scans reuse synthetic keys. Keeping the first name could pair it with another
+    # device's channel and RSSI.
+    pool = cross_comm.TargetPool(cross_comm.EventBus())
+    pool.add(_ap("idx:COM3:0", ssid="HomeWiFi", channel=1, rssi=-42))
+    pool.add(_ap("idx:COM3:0", ssid="CoffeeShop", channel=6, rssi=-50))
+    t = pool.get("ap:idx:COM3:0")
+    assert t.ssid == "CoffeeShop" and t.channel == 6 and t.rssi == -50
+
+
+def test_pool_add_publishes_update_outside_lock_no_deadlock() -> None:
+    # Subscribers may read the pool inside a callback. Publishing under the pool lock could
+    # deadlock.
+    pool = cross_comm.TargetPool(cross_comm.EventBus())
+    snapshots: list[int] = []
+    pool.bus.subscribe("target.updated", lambda _topic, _p: snapshots.append(len(pool.all())))
+    pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="Net", channel=6, rssi=-40))
+    pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="Net", channel=6, rssi=-41))
+    assert snapshots == [1]
