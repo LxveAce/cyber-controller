@@ -393,11 +393,22 @@ class DeviceTab(QWidget):
         self._update_bj_panel()
 
     def _selected_protocol(self):
-        """Protocol for the currently selected firmware (Auto-detect -> Marauder default)."""
+        """Honor explicit choices. Seed Auto-detect from USB board type so Flipper uses
+        its own parser and CR terminator. ESP32 and unknown boards default to Marauder.
+        USB VID alone cannot distinguish Marauder, GhostESP and Bruce.
+        """
         choice = self._firmware_combo.currentText()
         if choice == _AUTO_DETECT:
-            return get_protocol("marauder")
+            return self._autodetect_protocol()
         return get_protocol_by_display(choice)
+
+    def _autodetect_protocol(self):
+        from src.models.device import BoardType
+        port = getattr(self, "_active_port", None)
+        dev = self._dm.get_device(port) if port else None
+        if getattr(dev, "board_type", None) == BoardType.FLIPPER_ZERO:
+            return get_protocol("flipper")
+        return get_protocol("marauder")
 
     def _persist_firmware(self) -> None:
         """Re-persist the firmware selection onto the active Device when it's connected, so a post-connect
