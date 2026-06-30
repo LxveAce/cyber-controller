@@ -57,9 +57,11 @@ _SAMPLES = [
         "ap_found",
     ),
     (
+        # Bruce uses a Flipper-style CLI. Other output counts as information rather than a
+        # structured access point event.
         "bruce",
         "[WIFI] AP: CoffeeShop | BSSID: AA:BB:CC:DD:EE:FF | CH: 1 | RSSI: -50 | AUTH: WPA2",
-        "ap_found",
+        "info",
     ),
     (
         "flipper",
