@@ -129,6 +129,18 @@ def test_parse_map_file_roundtrip(qapp, tmp_path):
     assert cmap.has_http(Mode.WIFI)
 
 
+def test_parse_map_without_validated_key_defaults_unvalidated(qapp, tmp_path):
+    """Missing validation cannot establish that a control map is safe."""
+    from src.ui.qt.device_tab import DeviceTab
+    import json
+    p = tmp_path / "map.json"
+    p.write_text(json.dumps({
+        "http_calls": {"Idle": ["POST", "/mode", "idle"]},
+    }), encoding="utf-8")
+    cmap = DeviceTab._bj_parse_map_file(str(p))
+    assert cmap.validated is False
+
+
 def test_shipped_scaffolding_is_inert(qapp):
     """The app ships without control frames, so the default controller must never
     transmit.
