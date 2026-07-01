@@ -1992,6 +1992,9 @@ _PROFILE_FILES = (
     # RogueMaster — third Flipper CFW; identical qFlipper path to Momentum/Unleashed. Release assets
     # (.tgz/.zip) verified live against RogueMaster/flipperzero-firmware-wPlugins (2026-06-30, v0.420.0).
     "flipper_roguemaster.json",
+    # n0xa/m5stick-nemo targets both ESP32 and ESP32-S3. The StickCPlus2 and StickS3 need
+    # different chip mappings.
+    "m5stick_nemo.json",
     # New (2026-06-29 discovery): added via the hybrid model — drop-a-JSON, no code. Lawful, verified
     # releases; merged single-bin @ 0x0 web-flasher class; flash offset pending the Stage-5 hardware gate.
     "trex.json", "mclite.json", "bit_pirate.json",
