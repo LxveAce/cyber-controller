@@ -84,3 +84,26 @@ def test_auto_arrange_resets_layout(qapp):
     tab._auto_arrange()  # no skip -> full reset to the default fan-out
     moved = tab._nodes["dev:COM7"]
     assert (round(moved.x()), round(moved.y())) != (999, 999)
+
+
+def test_device_node_gates_danger_and_skips_templates(qapp, monkeypatch):
+    """Menu actions send real commands. Unfilled templates must stay out of the menu and dangerous
+    commands require confirmation.
+    """
+    monkeypatch.setattr("src.config.settings.load_settings", lambda: {})
+    tab, sent = _make_tab()
+    dev_node = tab._nodes["dev:COM7"]
+    labels = [lbl for lbl, _cb in dev_node.actions]
+
+    assert labels, "device node should still list its non-template commands"
+    assert not any("<" in lbl or ">" in lbl for lbl in labels), labels
+
+    from PyQt5.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.No))
+    deauth = next(cb for lbl, cb in dev_node.actions if lbl == "attack -t deauth")
+    deauth()
+    assert ("COM7", "attack -t deauth") not in sent
+
+    scan = next(cb for lbl, cb in dev_node.actions if lbl == "scanall")
+    scan()
+    assert ("COM7", "scanall") in sent
