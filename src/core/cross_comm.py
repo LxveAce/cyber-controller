@@ -111,6 +111,13 @@ class TargetPool:
                 # fixes synthetic idx:<port>:<index> keys keeping a stale SSID across re-ordered re-scans.
                 if target.ssid:
                     existing.ssid = target.ssid
+                # A scan index belongs to the reporting device. Keep the pair together or a
+                # reordered scan can point at a different network. Leave both alone if the new
+                # report has no index.
+                incoming_extra = getattr(target, "extra", None) or {}
+                if incoming_extra.get("index") is not None:
+                    existing.extra["index"] = incoming_extra["index"]
+                    existing.device_source = target.device_source
                 updated_payload = existing.to_dict()
             else:
                 self._targets[target.key] = target
