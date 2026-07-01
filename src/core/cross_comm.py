@@ -264,10 +264,18 @@ class AutoRouter:
             if not self._matches(rule, target_type, ssid, rssi):
                 continue
             cooldown_key = f"{rule.name}:{target_key}"
-            last = self._cooldowns.get(cooldown_key, 0.0)
-            if now - last < rule.cooldown:
-                continue
-            self._cooldowns[cooldown_key] = now
+            # Reader threads publish synchronously. Two radios can report the same target at
+            # once, so check and stamp under one lock.
+            with self._lock:
+                last = self._cooldowns.get(cooldown_key, 0.0)
+                if now - last < rule.cooldown:
+                    continue
+                self._cooldowns[cooldown_key] = now
+                # Entries older than the longest cooldown have expired for every rule. Keeping
+                # them would grow the map indefinitely.
+                if len(self._cooldowns) > 4096:
+                    cutoff = now - max((r.cooldown for r in rules), default=60.0)
+                    self._cooldowns = {k: t for k, t in self._cooldowns.items() if t >= cutoff}
 
             # Validate the MAC shape before it is interpolated; reject anything odd outright.
             if mac and not _MAC_RE.match(str(mac)):
