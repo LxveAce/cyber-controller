@@ -68,6 +68,20 @@ def test_write_without_serial_raises_runtime_error() -> None:
         conn.write("scanap")
 
 
+def test_send_interrupt_writes_raw_ctrl_c() -> None:
+    # A blocking Flipper command needs a single interrupt byte without a line ending.
+    conn, fake = _make_conn()
+    conn.send_interrupt()
+    assert fake.written == [b"\x03"]
+    assert fake.flushed == 1
+
+
+def test_send_interrupt_without_serial_raises_runtime_error() -> None:
+    conn = SerialConnection("COM-NONE")
+    with pytest.raises(RuntimeError):
+        conn.send_interrupt()
+
+
 import threading  # noqa: E402
 import time  # noqa: E402
 
