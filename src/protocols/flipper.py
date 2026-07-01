@@ -180,7 +180,7 @@ class FlipperProtocol(BaseProtocol):
         """Flipper Zero CLI command set (ported from source command catalog)."""
         return [
             CommandInfo("subghz rx", "SubGHz", "Receive SubGHz signals"),
-            CommandInfo("subghz tx", "SubGHz", "Transmit SubGHz signal"),
+            CommandInfo("subghz tx", "SubGHz", "Transmit SubGHz signal", danger="lab-only"),
             CommandInfo("subghz decode_raw", "SubGHz", "Decode raw SubGHz recording"),
             # ---- NFC ----
             CommandInfo("nfc detect", "NFC", "Detect NFC tags"),
