@@ -69,6 +69,16 @@ class Device:
         from src.protocols import capabilities_for  # lazy: keep models independent of the protocols package
         return capabilities_for(self.firmware or self.protocol.value)
 
+    @property
+    def driver_type(self) -> str:
+        """Read-only driver type by firmware ID, falling back to the protocol enum. The
+        default text-cli accepts line commands. A stream such as Meshtastic uses binary
+        frames without a text channel. A controlmap such as BlueJammer's web UI has no
+        serial command channel.
+        """
+        from src.protocols import driver_type_for  # lazy: keep models independent of the protocols package
+        return driver_type_for(self.firmware or self.protocol.value)
+
     def to_dict(self) -> dict:
         return {
             "port": self.port,

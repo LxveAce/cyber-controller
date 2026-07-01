@@ -21,6 +21,9 @@ class MeshtasticProtocol(BaseProtocol):
 
     capabilities = frozenset({"lora", "mesh"})
 
+    # The protobuf StreamAPI discards plain text writes.
+    driver_type = "stream"
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         """Report non-empty lines verbatim as info. Blank lines return None. Only the
         protobuf stream can establish nodes, positions and messages.

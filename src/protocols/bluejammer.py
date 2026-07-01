@@ -27,6 +27,9 @@ _RE_TAG = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s*(?P<msg>.*)$")
 class BlueJammerProtocol(BaseProtocol):
     """Telemetry-only parser for BlueJammer-V2 (no sendable serial commands)."""
 
+    # Control lives on the device and its web UI. There is no serial command channel.
+    driver_type = "controlmap"
+
     @property
     def protocol_name(self) -> str:
         return "bluejammer"

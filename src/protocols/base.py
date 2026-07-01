@@ -51,6 +51,11 @@ class BaseProtocol(ABC):
     # the driver declares none.
     capabilities: "frozenset[str]" = frozenset()
 
+    # An empty command list does not identify the transport. Text shells use text-cli. Binary
+    # streams such as Meshtastic discard text writes. A controlmap device takes no serial
+    # commands.
+    driver_type: str = "text-cli"
+
     @property
     @abstractmethod
     def protocol_name(self) -> str:
