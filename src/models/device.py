@@ -49,6 +49,10 @@ class Device:
     pid: str = ""
     description: str = ""
     tags: list[str] = field(default_factory=list)
+    # An open serial link does not mean the firmware answered. The probe distinguishes silence
+    # (no-reply) from an untested link (unknown) and a driver without a text CLI (no-cli).
+    health: str = "unknown"
+    fw_banner: str = ""  # an identifying line captured from the probe reply (best-effort)
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -93,6 +97,8 @@ class Device:
             "pid": self.pid,
             "description": self.description,
             "tags": self.tags,
+            "health": self.health,
+            "fw_banner": self.fw_banner,
         }
 
     @classmethod
