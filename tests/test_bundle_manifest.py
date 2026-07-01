@@ -101,7 +101,7 @@ def test_resource_path_targets_exist():
     )
 
 
-def _bundled_sources() -> list[tuple[Path, str]]:
+def _bundled_sources() -> list[tuple[Path, str, bool]]:
     """Read --add-data arguments and DATA_FILES or datas pairs. Sources may reference
     _ROOT directly, through an assignment or through a glob loop.
     """
@@ -129,6 +129,30 @@ def _bundled_sources() -> list[tuple[Path, str]]:
                 and isinstance(it.func.value, ast.Name)
             ):
                 glob_base[node.target.id] = it.func.value.id
+
+    # Guarded inputs can be absent, for example an optional submodule on a fresh checkout.
+    guarded_names: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"is_dir", "exists", "is_file"}
+            and isinstance(node.func.value, ast.Name)
+        ):
+            guarded_names.add(node.func.value.id)
+
+    def _base_name(expr: ast.AST) -> str | None:
+        """The leading Name id of a source expr (direct, or the FormattedValue of an f-string)."""
+        if isinstance(expr, ast.JoinedStr):
+            for piece in expr.values:
+                if isinstance(piece, ast.FormattedValue):
+                    return _base_name(piece.value)
+            return None
+        return expr.id if isinstance(expr, ast.Name) else None
+
+    def _is_guarded(expr: ast.AST) -> bool:
+        n = _base_name(expr)
+        return n is not None and (n in guarded_names or glob_base.get(n, n) in guarded_names)
 
     def _parts_from_source_expr(expr: ast.AST) -> list[str] | None:
         if isinstance(expr, ast.Name):
@@ -158,7 +182,7 @@ def _bundled_sources() -> list[tuple[Path, str]]:
                 ):
                     parts = _parts_from_add_data_value(elts[i + 1])
                     if parts is not None:
-                        sources.append((_REPO_ROOT.joinpath(*parts), "--add-data"))
+                        sources.append((_REPO_ROOT.joinpath(*parts), "--add-data", _is_guarded(elts[i + 1])))
 
         if (
             isinstance(node, ast.Assign)
@@ -172,7 +196,7 @@ def _bundled_sources() -> list[tuple[Path, str]]:
                     parts = _parts_from_source_expr(entry.elts[0])
                     if parts is not None:
                         sources.append(
-                            (_REPO_ROOT.joinpath(*parts), node.targets[0].id)
+                            (_REPO_ROOT.joinpath(*parts), node.targets[0].id, _is_guarded(entry.elts[0]))
                         )
 
     return sources
@@ -182,8 +206,8 @@ def test_build_data_sources_exist():
     sources = _bundled_sources()
     assert sources, "no --add-data / DATA_FILES sources parsed from build.py — parser broke?"
 
-    missing = {path: label for path, label in sources if not path.exists()}
-    assert not missing, "build.py bundles data sources that do not exist on disk:\n" + "\n".join(
+    missing = {path: label for path, label, guarded in sources if not guarded and not path.exists()}
+    assert not missing, "build.py bundles (unconditionally) data sources that do not exist on disk:\n" + "\n".join(
         f"  {path}  (declared via {label})"
         for path, label in sorted(missing.items(), key=lambda kv: str(kv[0]))
     )
