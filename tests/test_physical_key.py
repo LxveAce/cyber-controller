@@ -103,3 +103,20 @@ def test_remove_and_clear(pk, tmp_path):
 def test_set_policy_validates(pk):
     with pytest.raises(ValueError):
         pk.set_policy("nope")
+
+
+def test_set_policy_rejects_unsatisfiable(pk, tmp_path):
+    """An exclusive policy with no matching factor would lock everyone out."""
+    with pytest.raises(ValueError):
+        pk.set_policy("key")        # no key configured
+    with pytest.raises(ValueError):
+        pk.set_policy("password")   # no admin password configured
+    pk.set_admin_password("pw")
+    pk.set_policy("password")
+    usb = tmp_path / "USB"; usb.mkdir()
+    pk.create_physical_key(usb)
+    pk.set_policy("key")
+    # Both and either evaluate only the factors that exist.
+    pk.clear_admin_password()
+    pk.set_policy("either")
+    pk.set_policy("both")
