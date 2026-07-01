@@ -712,6 +712,9 @@ class CyberControllerWindow(QMainWindow):
         self._pterm_conns: dict[str, object] = {}
         # Maps port -> color (assigned on connect)
         self._pterm_port_colors: dict[str, str] = {}
+        # A shared connection can survive a disconnect. Retain the exact callback so
+        # reconnecting cannot duplicate lines.
+        self._pterm_line_cbs: dict = {}
 
         # Bridge serial callbacks to the Qt thread (carries port + line)
         from PyQt5.QtCore import QObject, pyqtSignal as _sig
@@ -813,7 +816,9 @@ class CyberControllerWindow(QMainWindow):
                 color = self._pterm_assign_color(port)
                 # Capture port in closure
                 _port = port
-                conn.on_line(lambda line, p=_port: self._pterm_line_signal.line_received.emit(p, line))
+                cb = lambda line, p=_port: self._pterm_line_signal.line_received.emit(p, line)
+                conn.on_line(cb)
+                self._pterm_line_cbs[port] = cb
                 self._pterm_output.append(
                     f'<span style="color:{color};">[{port}] Connected</span>'
                 )
@@ -833,6 +838,17 @@ class CyberControllerWindow(QMainWindow):
         for port in ports:
             if port not in self._pterm_conns:
                 continue
+            # Remove this listener before release. The connection can disappear from lookup or
+            # remain open for another owner.
+            conn = self._dm.get_connection(port)
+            cb = self._pterm_line_cbs.pop(port, None)
+            if conn is not None and cb is not None:
+                remover = getattr(conn, "remove_line_callback", None)
+                if callable(remover):
+                    try:
+                        remover(cb)
+                    except Exception:
+                        pass
             try:
                 self._dm.close_connection(port, owner="pterm")
             except Exception:
