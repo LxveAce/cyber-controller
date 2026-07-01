@@ -1,8 +1,5 @@
-"""Design token constants for the Cyber Controller dark theme — LxveAce identity.
-
-The interactive/brand accent is LxveAce violet (ace-of-spades), NOT the previous generic
-acid-green (#39ff14) that read as a Marauder clone. Functional green is retained only where it
-carries meaning — "live / connected / go" (serial output, connect, online dots).
+"""Use LxveAce violet for branding and interactive controls. Reserve green for live,
+connected or ready states such as serial output and online indicators.
 """
 
 BG_DEEP = "#0d1117"

@@ -423,7 +423,7 @@ class CrossCommTab(QWidget):
             self._refresh_rules()
 
     _STATUS_COLORS: dict[str, str] = {
-        "success": "#39ff14",
+        "success": "#3fb950",
         "sent": "#ffd700",
         "failed": "#f85149",
     }
