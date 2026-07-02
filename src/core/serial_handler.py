@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import logging
+import re
 import threading
 from enum import Enum
 from typing import Callable
@@ -264,11 +265,14 @@ class SerialConnection:
                 if not raw:
                     continue
                 buf += decoder.decode(raw)
-                while "\n" in buf:
-                    line, buf = buf.split("\n", 1)
-                    line = line.rstrip("\r")
-                    if line:
-                        self._emit_line(line)
+                # Flipper sends CR alone. Waiting for LF would grow the buffer indefinitely.
+                # Accept CR, LF and CRLF and keep the unfinished tail for the next read.
+                if "\n" in buf or "\r" in buf:
+                    parts = re.split(r"[\r\n]+", buf)
+                    buf = parts.pop()
+                    for line in parts:
+                        if line:
+                            self._emit_line(line)
             except serial.SerialException as exc:
                 if not self._stop_event.is_set():
                     log.error("Serial read error on %s: %s", self.port, exc)

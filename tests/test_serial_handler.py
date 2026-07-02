@@ -168,6 +168,46 @@ def test_reader_loop_reconstructs_split_utf8() -> None:
     assert got == ["✓ ok"]
 
 
+def test_reader_loop_frames_cr_only_lines() -> None:
+    # Flipper lines end in CR. Waiting for LF would let the buffer grow indefinitely.
+    conn = SerialConnection("X", line_ending="\r")
+    got: list[str] = []
+    done = threading.Event()
+
+    def cb(ln):
+        got.append(ln)
+        if len(got) >= 2:
+            done.set()
+
+    conn.on_line(cb)
+    conn._serial = _ScriptedSerial([b"one\rtwo\rthr"])
+    th = _run_reader(conn)
+    assert done.wait(2.0), f"CR-only lines not framed: {got}"
+    conn._stop_event.set()
+    th.join(timeout=2.0)
+    assert got[:2] == ["one", "two"]
+    assert "thr" not in got
+
+
+def test_reader_loop_frames_crlf_without_empty_lines() -> None:
+    conn = SerialConnection("X")
+    got: list[str] = []
+    done = threading.Event()
+
+    def cb(ln):
+        got.append(ln)
+        if len(got) >= 2:
+            done.set()
+
+    conn.on_line(cb)
+    conn._serial = _ScriptedSerial([b"a\r\nb\r\n"])
+    th = _run_reader(conn)
+    assert done.wait(2.0), got
+    conn._stop_event.set()
+    th.join(timeout=2.0)
+    assert got == ["a", "b"]
+
+
 def test_reader_loop_generic_exception_sets_error_and_releases() -> None:
     # Even unexpected exceptions must clear the connected state and release the port for reuse.
     conn = SerialConnection("X")
