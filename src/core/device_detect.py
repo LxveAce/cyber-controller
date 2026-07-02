@@ -65,6 +65,8 @@ _CHIP_PATTERNS: Dict[str, re.Pattern] = {
     "esp32h2": re.compile(r"ESP32-H2", re.IGNORECASE),
     # Match Realtek AmebaD before the broader ESP32 pattern.
     "rtl8720": re.compile(r"RTL8720|AmebaD|BW16|rltk_wlan|RTL_HalBleMacInit", re.IGNORECASE),
+    # Keep ESP8266 ahead of the broad ESP32 match.
+    "esp8266": re.compile(r"ESP8266", re.IGNORECASE),
     "esp32":   re.compile(r"\bESP32\b"),
     "stm32":   re.compile(r"\bSTM32\b", re.IGNORECASE),
 }
