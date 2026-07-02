@@ -71,3 +71,33 @@ def test_secret_key_at_least_32_bytes(tmp_path, monkeypatch) -> None:
 
     # Persisting the key lets sessions survive a restart.
     assert web_auth.load_or_create_secret_key() == key
+
+
+def test_generated_web_password_goes_to_console_not_logs(monkeypatch, capsys) -> None:
+    """Show the one-time password only on stderr. Log handlers may write to disk."""
+    import logging
+    import re
+
+    monkeypatch.delenv("CC_WEB_PASS", raising=False)
+    monkeypatch.delenv("CC_WEB_USER", raising=False)
+
+    records: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, r):
+            records.append(r.getMessage())
+
+    lg = logging.getLogger("test_web_auth_generated")
+    lg.setLevel(logging.DEBUG)
+    lg.addHandler(_Capture())
+
+    _creds, generated = web_auth.resolve_web_credentials(lg)
+    assert generated
+
+    err = capsys.readouterr().err
+    m = re.search(r"password:\s*(\S+)", err)
+    assert m, f"generated password not shown on the console: {err!r}"
+    shown_pw = m.group(1)
+
+    assert all(shown_pw not in rec for rec in records), "generated web password leaked into logs"
+    assert any("shown on the console" in rec for rec in records)
