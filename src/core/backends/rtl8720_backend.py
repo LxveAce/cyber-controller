@@ -71,10 +71,19 @@ _TOOL_NAMES = ("rtltool.py", "rtltool")
 _NO_SYNC_MARKERS = (
     "failed to connect",
     "no response",
-    "sync",
-    "timeout",
+    # Successful writes also print "sync ok", "handshake ok" and "timeout=1000". Match only
+    # failure phrases.
+    "failed to sync",
+    "sync failed",
+    "no sync",
+    "sync error",
+    "sync timeout",
+    "sync timed out",
+    "unable to sync",
     "timed out",
-    "handshake",
+    "handshake failed",
+    "handshake timeout",
+    "handshake error",
     "could not open",
     "device not found",
 )
@@ -88,6 +97,16 @@ class RtlToolNotFound(FileNotFoundError):
 
     def __init__(self, message: Optional[str] = None) -> None:
         super().__init__(message or install_guidance())
+
+
+class AmbdToolNotFound(RtlToolNotFound):
+    """Missing AmebaD ImageTool (``upload_image_tool_*``). Supply ImageTool install
+    guidance while letting :class:`RtlToolNotFound` handlers catch either missing tool.
+    """
+
+    def __init__(self, message: Optional[str] = None) -> None:
+        # Bypass RtlToolNotFound's rtltool.py default; use the ImageTool guidance instead.
+        FileNotFoundError.__init__(self, message or ambd_install_guidance())
 
 
 class DownloadModeError(RuntimeError):
@@ -526,14 +545,14 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     *auto* True the tool toggles DTR/RTS to enter download mode automatically (proven to work
     on the BW16); with *auto* False it gives a 5s countdown for a manual BOOT+RESET. Success is
     detected from the tool's output ("done." with no "failed"), since the ImageTool exits 0
-    regardless. Raises :class:`RtlToolNotFound` if the tool is missing and
-    :class:`FileNotFoundError` if the bundle/loader is incomplete (so we never start a
+    regardless. Raises :class:`AmbdToolNotFound` (a :class:`RtlToolNotFound` subclass) if the ImageTool
+    is missing and :class:`FileNotFoundError` if the bundle/loader is incomplete (so we never start a
     destructive op on a bad bundle).
     """
     on_line = on_line or (lambda _s: None)
     resolved = find_ambd_tool(tool)
     if not resolved:
-        raise RtlToolNotFound(ambd_install_guidance())
+        raise AmbdToolNotFound()
 
     missing = [f for f in AMBD_BUNDLE_FILES
                if not os.path.isfile(os.path.join(bundle_dir, f))]
@@ -570,8 +589,8 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     rc = _run_stream(argv, tee, timeout)
 
     low = tee.text.lower()
-    # The ImageTool exits 0 regardless; judge by output. "done." == success (it prints it
-    # only after a successful checksum verify); "failed" / a sync error == failure.
+    # ImageTool exits zero even on failure. A failure or sync timeout takes precedence over
+    # "done.", the checksum confirmation.
     if "failed" in low or _looks_like_no_sync(low):
         if _looks_like_no_sync(low):
             on_line("[rtl8720/ambd] no ROM-loader sync — the board did not enter download "
