@@ -106,15 +106,14 @@ class SerialConnection:
             log.warning("Already connected to %s", self.port)
             return
 
-        # Idempotent re-open: release any leftover handle from a prior read error so the OS port is
-        # free. On Windows COM ports open exclusively, so a stale handle would make the re-open raise
-        # "Access is denied" — connect() must be safe to call to recover an ERROR-state connection.
-        if self._serial is not None:
-            try:
-                self._serial.close()
-            except Exception:
-                pass
-            self._serial = None
+        # A write error can leave a reader blocked on the old handle. Stop and join it before
+        # reopening or its error cleanup could release the new connection. Windows also needs
+        # the exclusive port freed before the next open.
+        if self._read_thread is not None and self._read_thread.is_alive():
+            self._stop_event.set()
+            self._read_thread.join(timeout=3.0)
+        self._release_serial()
+        self._read_thread = None
 
         self._set_state(ConnectionState.CONNECTING)
         try:
