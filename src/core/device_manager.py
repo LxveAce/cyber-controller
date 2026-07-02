@@ -53,6 +53,9 @@ class DeviceManager:
         self._connections: dict[str, SerialConnection] = {}
         self._conn_owners: dict[str, set[str]] = {}  # port -> UI owners sharing the connection
         self._lock = threading.Lock()
+        # Serialize opens per port. Otherwise two callers can create connections and leak the
+        # first one. Other ports can open independently.
+        self._build_locks: dict[str, threading.Lock] = {}
 
         self._on_connected: list[DeviceCallback] = []
         self._on_disconnected: list[DeviceCallback] = []
@@ -111,57 +114,67 @@ class DeviceManager:
                     self._conn_owners.setdefault(port, set()).add(owner)
                 self._devices[port].connected = True
                 return existing
-            stale = existing  # a dead/errored conn for this port, if any
-            fw = self._devices[port].firmware or ""
+            build_lock = self._build_locks.setdefault(port, threading.Lock())
 
-        # Build + connect OUTSIDE the lock (connect() can block / join a thread). Release any stale handle
-        # first so the exclusive COM port is free, and seed the per-firmware terminator at open time.
-        if stale is not None:
-            try:
-                stale.disconnect()
-            except Exception:
-                pass
-        try:
-            from src.protocols import line_ending_for
-            terminator = line_ending_for(fw) if fw else "\n"
-        except Exception:
-            terminator = "\n"
-        conn = SerialConnection(port, baud=baud, line_ending=terminator)
-
-        def _reconcile(_state, _conn=conn, _port=port):
-            # Reflect the connection's OWN state changes back onto the Device so the indicator can't
-            # lie. A mid-session ERROR (cable brown-out / firmware reboot that drops the CDC endpoint
-            # but keeps the COM name) doesn't make the port disappear, so HotPlug never fires and
-            # Device.connected would otherwise stay True forever — the sidebar shows green while the
-            # AutoRouter silently drops every routed command to the dead port. A late callback after a
-            # remove_device finds no device and no-ops.
+        with build_lock:
+            # Another opener may have registered the connection while we waited.
             with self._lock:
-                d = self._devices.get(_port)
-                if d is not None:
-                    d.connected = _conn.is_connected
+                if port not in self._devices:
+                    raise KeyError(f"No registered device on port {port}")
+                existing = self._connections.get(port)
+                if existing is not None and existing.is_connected:
+                    if owner:
+                        self._conn_owners.setdefault(port, set()).add(owner)
+                    self._devices[port].connected = True
+                    return existing
+                stale = existing  # a dead/errored conn for this port, if any
+                fw = self._devices[port].firmware or ""
 
-        conn.on_state_change(_reconcile)
-        conn.connect()
+            # connect() can join a thread or run a callback that needs the state lock. Hold only
+            # the per-port build lock here. Close the stale handle first because COM ports are
+            # exclusive.
+            if stale is not None:
+                try:
+                    stale.disconnect()
+                except Exception:
+                    pass
+            try:
+                from src.protocols import line_ending_for
+                terminator = line_ending_for(fw) if fw else "\n"
+            except Exception:
+                terminator = "\n"
+            conn = SerialConnection(port, baud=baud, line_ending=terminator)
 
-        to_close: SerialConnection | None = None
-        removed = False
-        with self._lock:
-            dev = self._devices.get(port)
-            if dev is None:
-                # Hot-unplugged during connect(): discard the new conn cleanly rather than KeyError- on a
-                # popped key (and never leak the freshly opened port).
-                to_close = conn
-                removed = True
-            else:
-                self._connections[port] = conn
-                dev.connected = True
-                if owner:
-                    self._conn_owners.setdefault(port, set()).add(owner)
-        if to_close is not None:
-            to_close.disconnect()  # outside the lock (disconnect joins the reader thread)
-        if removed:
-            raise KeyError(f"Device on port {port} was removed during connect")
-        return conn
+            def _reconcile(_state, _conn=conn, _port=port):
+                # A reboot can break the link without changing the port name. HotPlug won't see
+                # that, so the connection itself must update Device.connected. Ignore callbacks
+                # after removal.
+                with self._lock:
+                    d = self._devices.get(_port)
+                    if d is not None:
+                        d.connected = _conn.is_connected
+
+            conn.on_state_change(_reconcile)
+            conn.connect()
+
+            to_close: SerialConnection | None = None
+            removed = False
+            with self._lock:
+                dev = self._devices.get(port)
+                if dev is None:
+                    # The device disappeared during connect(). Don't leak the new handle.
+                    to_close = conn
+                    removed = True
+                else:
+                    self._connections[port] = conn
+                    dev.connected = True
+                    if owner:
+                        self._conn_owners.setdefault(port, set()).add(owner)
+            if to_close is not None:
+                to_close.disconnect()  # outside the lock (disconnect joins the reader thread)
+            if removed:
+                raise KeyError(f"Device on port {port} was removed during connect")
+            return conn
 
     def close_connection(self, port: str, owner: str | None = None) -> None:
         """Only the last tagged owner closes the connection so other panels keep their
