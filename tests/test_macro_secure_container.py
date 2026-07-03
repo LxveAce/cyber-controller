@@ -72,3 +72,28 @@ def test_macro_plaintext_when_container_off(tmp_path, monkeypatch):
     assert p.suffix == ".json"
     assert rec.load_macro(p).steps[0].command == "hop"
     assert all(not x.get("secured") for x in rec.list_saved_macros())
+
+
+def test_macro_refuses_plaintext_when_enabled_but_locked(tmp_path, monkeypatch):
+    """A locked container must never cause a plaintext fallback."""
+    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+    monkeypatch.setattr(ss, "enabled", lambda: True)
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
+
+    rec = MacroRecorder(macros_dir=tmp_path / "macros")
+    with pytest.raises(RuntimeError):
+        rec.save_macro(Macro(name="Secret Sweep", steps=[MacroStep(command="scanap")]))
+    md = tmp_path / "macros"
+    assert not md.exists() or not any(md.glob("*.json"))
+
+
+def test_enabled_fails_closed_on_settings_error(monkeypatch):
+    """Treating a settings error as disabled would allow a plaintext write."""
+    import src.config.settings as settings_mod
+
+    def boom():
+        raise RuntimeError("settings backend exploded")
+
+    monkeypatch.setattr(settings_mod, "load_settings", boom)
+    with pytest.raises(Exception):
+        ss.enabled()

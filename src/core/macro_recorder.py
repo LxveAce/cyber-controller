@@ -302,17 +302,19 @@ class MacroRecorder:
         """
         if path is None:
             safe_name = re.sub(r"[^\w\-]", "_", macro.name.lower().strip())
-            # Internal save: when the secure container is enabled + unlocked, encrypt the recorded
-            # session at rest instead of writing plaintext JSON. Explicit-path saves (exports the
-            # user chose to write elsewhere) deliberately stay plaintext.
-            try:
-                from src.security import secure_store
-                if secure_store.available():
-                    p = secure_store.save("macros", safe_name, macro.to_dict())
-                    log.info("Macro saved to secure container: %s -> %s", macro.name, p)
-                    return p
-            except Exception:
-                log.exception("Secure-container macro save failed; falling back to plaintext")
+            # With the container enabled, a locked gate or failed save must never leave a
+            # plaintext recording. Only explicit exports and saves with the container off use
+            # plain JSON.
+            from src.security import secure_store
+            if secure_store.enabled():
+                if not secure_store.available():
+                    raise RuntimeError(
+                        "Secure container is enabled but locked — unlock the access gate to save "
+                        "this macro (refusing to write it as plaintext)."
+                    )
+                p = secure_store.save("macros", safe_name, macro.to_dict())
+                log.info("Macro saved to secure container: %s -> %s", macro.name, p)
+                return p
             path = self.macros_dir / f"{safe_name}.json"
         else:
             path = Path(path)
