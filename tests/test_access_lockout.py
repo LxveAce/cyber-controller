@@ -65,6 +65,30 @@ def test_no_wipe_when_disabled(temp_gate):
     assert temp_gate.exists()
 
 
+def test_concurrent_failed_attempts_are_not_lost(temp_gate):
+    """Concurrent failures must all count toward lockout. Threads stand in for separate
+    processes racing to update the counter.
+    """
+    import threading
+
+    pk.set_admin_password("secret")
+    pk.set_policy("password")
+    n = 25
+    start = threading.Barrier(n)
+
+    def worker():
+        start.wait()
+        pk.record_failed_attempt()
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert pk.lockout_status()["failed_attempts"] == n
+
+
 def test_secure_delete_overwrites_and_removes(tmp_path):
     f = tmp_path / "secret.bin"
     f.write_bytes(b"sensitive-data" * 64)
