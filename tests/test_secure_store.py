@@ -62,3 +62,45 @@ def test_tamper_fails_closed(container):
 def test_disabled_is_not_available(container, monkeypatch):
     monkeypatch.setattr(ss, "enabled", lambda: False)
     assert ss.available() is False
+
+
+def test_available_and_reads_do_not_mint_a_key(container):
+    """Only the first save may create a key."""
+    vault = access_gate.get_current_vault()
+    assert vault.get(ss._KEY_ENTRY) is None
+
+    assert ss.available() is True
+    assert vault.get(ss._KEY_ENTRY) is None
+    assert ss.load_text("logs", "absent") is None
+    assert ss.list_names("logs") == []
+    assert vault.get(ss._KEY_ENTRY) is None
+
+    ss.save_text("logs", "s", "data")
+    assert vault.get(ss._KEY_ENTRY) is not None
+
+
+def test_concurrent_first_saves_converge_on_one_key(container):
+    """Concurrent saves need the same key or one writer's ciphertext becomes unreadable."""
+    import threading
+
+    vault = access_gate.get_current_vault()
+    n = 20
+    keys = []
+    guard = threading.Lock()
+    start = threading.Barrier(n)
+
+    def worker():
+        start.wait()  # Make the callers race to create the first key.
+        k = ss._container_key(create=True)
+        with guard:
+            keys.append(k)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert keys and keys[0] is not None
+    assert len(set(keys)) == 1
+    assert vault.get(ss._KEY_ENTRY) == keys[0]
