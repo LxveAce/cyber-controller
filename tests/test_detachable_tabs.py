@@ -115,6 +115,16 @@ def test_restore_detached_bad_input_never_raises(qapp):
     assert w.count() == 3
 
 
+def test_corner_popout_button_has_tooltip(qapp):
+    """The pop-out button is the only persistent hint that tabs detach."""
+    from PyQt5.QtCore import Qt
+
+    w = _tabs(qapp)
+    corner = w.cornerWidget(Qt.TopRightCorner)
+    assert corner is not None
+    assert corner.toolTip().strip(), "the pop-out corner button needs a non-empty tooltip"
+
+
 def test_real_window_uses_detachable_tabs_and_detach_roundtrips(qapp, tmp_path, monkeypatch):
     import src.config.settings as S
     monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path, raising=False)
