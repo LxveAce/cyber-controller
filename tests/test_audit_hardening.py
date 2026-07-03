@@ -113,8 +113,6 @@ def test_icacls_grants_by_sid_not_env_name(tmp_path, monkeypatch):
     assert "attacker:" not in joined
 
 
-# ── L-2: durable, tamper-evident audit trail ─────────────────────────
-
 def test_audit_trail_persists_and_reloads_verified():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "audit-trail.jsonl"
