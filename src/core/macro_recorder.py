@@ -18,6 +18,37 @@ _DEFAULT_MACROS_DIR = Path.home() / ".cyber-controller" / "macros"
 
 _VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
 
+# resource_path locates the same starter macros in a checkout and a PyInstaller build. The
+# ledger keeps deleted starters from reappearing.
+_SEEDED_LEDGER = ".seeded.json"
+
+# Attack verbs a step command may start with that mark a macro as transmitting/disruptive (§4.3).
+_ATTACK_VERBS = ("attack", "deauth", "blespam", "beacon", "rickroll", "spam")
+
+
+def _builtin_macros_dir() -> Path:
+    """Absolute path to the bundled ``cc_*.json`` starter macros (frozen-safe)."""
+    from src.core.resources import resource_path
+    return resource_path("src", "core", "default_macros")
+
+
+def is_offensive_macro(macro: Macro) -> bool:
+    """Return True if a macro transmits / can disrupt and therefore needs the play-time arm gate.
+
+    Heuristic (spec §4.3): the ``device_protocol`` ends with ``-attack``, OR the name starts with
+    ``[TEMPLATE``, OR any step command begins with an attack verb. Pure logic (no Qt) so it is unit
+    testable and reusable by the UI play path.
+    """
+    if macro.device_protocol.endswith("-attack"):
+        return True
+    if macro.name.startswith("[TEMPLATE"):
+        return True
+    for step in macro.steps:
+        first = step.command.strip().split(maxsplit=1)
+        if first and first[0].lower() in _ATTACK_VERBS:
+            return True
+    return False
+
 
 @dataclass
 class MacroStep:
@@ -102,6 +133,60 @@ class MacroRecorder:
         self._record_port: str = ""
         self._record_protocol: str = ""
         self._last_timestamp: float = 0.0
+
+    def seed_default_macros(self, source_dir: Path | None = None) -> list[Path]:
+        """Return the files newly seeded from bundled ``cc_*.json`` templates. Skip names
+        present in macros_dir or .seeded.json so user files stay intact and deleted starters
+        stay deleted. Public templates always go to macros_dir as plaintext, never into the
+        secure container. Seeding sends nothing.
+        """
+        src_dir = source_dir or _builtin_macros_dir()
+        if not src_dir.is_dir():
+            log.debug("No bundled default_macros dir at %s — nothing to seed", src_dir)
+            return []
+
+        self.macros_dir.mkdir(parents=True, exist_ok=True)
+        ledger_path = self.macros_dir / _SEEDED_LEDGER
+        seeded = self._load_seeded_ledger(ledger_path)
+
+        written: list[Path] = []
+        for src_file in sorted(src_dir.glob("cc_*.json")):
+            name = src_file.name
+            target = self.macros_dir / name
+            if target.exists() or name in seeded:
+                continue  # Respect deleted starters as well as existing files.
+            try:
+                target.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
+            except OSError:
+                log.warning("Failed to seed builtin macro %s", name, exc_info=True)
+                continue
+            seeded.add(name)
+            written.append(target)
+            log.info("Seeded builtin macro: %s", name)
+
+        if written:
+            self._save_seeded_ledger(ledger_path, seeded)
+        return written
+
+    @staticmethod
+    def _load_seeded_ledger(ledger_path: Path) -> set[str]:
+        """Return the builtin filenames already seeded once (empty set if absent/unreadable)."""
+        try:
+            data = json.loads(ledger_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            return set()
+        names = data.get("seeded", []) if isinstance(data, dict) else data
+        return {str(n) for n in names} if isinstance(names, list) else set()
+
+    @staticmethod
+    def _save_seeded_ledger(ledger_path: Path, seeded: set[str]) -> None:
+        """Persist the seeded-builtins ledger (best effort; a write error must not block start)."""
+        try:
+            ledger_path.write_text(
+                json.dumps({"seeded": sorted(seeded)}, indent=2), encoding="utf-8"
+            )
+        except OSError:
+            log.warning("Failed to write seeded-macros ledger %s", ledger_path, exc_info=True)
 
     @property
     def is_recording(self) -> bool:
@@ -365,6 +450,8 @@ class MacroRecorder:
         macros = []
         if self.macros_dir.is_dir():
             for f in sorted(self.macros_dir.glob("*.json")):
+                if f.name.startswith("."):
+                    continue  # skip metadata dotfiles (e.g. the .seeded.json seed ledger)
                 try:
                     data = json.loads(f.read_text(encoding="utf-8"))
                     macros.append({
