@@ -89,6 +89,29 @@ def test_concurrent_failed_attempts_are_not_lost(temp_gate):
     assert pk.lockout_status()["failed_attempts"] == n
 
 
+def test_corrupt_gate_config_fails_closed(temp_gate):
+    """Treating an unreadable config as absent would grant access."""
+    pk.set_admin_password("secret")
+    pk.set_policy("password")
+    temp_gate.write_text("}{ this is not json", encoding="utf-8")
+
+    assert pk.config_is_corrupt() is True
+    ok, reason = pk.check_access(password="secret")
+    assert ok is False and "corrupt" in reason.lower()
+    ok, _ = pk.check_access(password="")
+    assert ok is False
+
+
+def test_absent_gate_config_is_still_a_noop(temp_gate):
+    """Fresh installs have no config and must allow access. Only an existing unreadable
+    file fails closed.
+    """
+    assert not temp_gate.exists()
+    assert pk.config_is_corrupt() is False
+    ok, reason = pk.check_access()
+    assert ok is True and "no gate" in reason.lower()
+
+
 def test_secure_delete_overwrites_and_removes(tmp_path):
     f = tmp_path / "secret.bin"
     f.write_bytes(b"sensitive-data" * 64)
