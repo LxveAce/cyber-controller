@@ -53,6 +53,18 @@ DEFAULTS: dict[str, Any] = {
     "interface": {
         "mode": "pro",
     },
+    # Suppression controls the prompt. Enabled startup checks still run, and manual checks
+    # ignore enabled. A larger release gap than suppressed_at_behind allows a new prompt.
+    # Offline errors have their own suppression flag.
+    "updates": {
+        "enabled": True,
+        "suppressed": False,
+        "suppressed_at_behind": 0,
+        "dismissed_version": "",
+        "offline_error_suppressed": False,
+        "last_seen_latest": "",
+        "last_check_iso": "",
+    },
     "_interface_mode_ack": False,
     # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,
     # round-trips through _deep_merge). Shown once regardless of suppress_all_warnings.
