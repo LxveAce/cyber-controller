@@ -316,6 +316,22 @@ def create_app(
             })
         return render_template("remote.html", remotes=remotes, active="remote")
 
+    @app.route("/device/<port>")
+    @requires_auth
+    def device_view_page(port: str):
+        # The menu shares Qt's tree. Its leaves go through the usual command checks.
+        import json as _json
+        from src.core.device_menus import menu_tree
+        device = device_manager.get_device(port)
+        tree = menu_tree(device.firmware) if device else None
+        # Escape markup characters so a menu label can't close the surrounding script tag.
+        tree_json = "null"
+        if tree is not None:
+            tree_json = (_json.dumps(tree).replace("<", "\\u003c").replace(">", "\\u003e")
+                         .replace("&", "\\u0026"))
+        return render_template("device.html", port=port, device=device, tree=tree,
+                               tree_json=tree_json, active="device")
+
     # Browsers can request the manifest and worker before sign-in. Keep both public files
     # free of secrets and authenticated data out of the cache. Serve the worker at the root
     # so its scope extends beyond /static/.
