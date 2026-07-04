@@ -23,7 +23,17 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, Response, abort, g, jsonify, render_template, request, session
+from flask import (
+    Flask,
+    Response,
+    abort,
+    g,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+)
 from flask_socketio import SocketIO, emit
 
 from src.core.cross_comm import EventBus, TargetPool
@@ -288,6 +298,25 @@ def create_app(
             log.exception("nodes page read failed")
             unlocked, rows, gateways = False, [], []
         return render_template("nodes.html", unlocked=unlocked, rows=rows, gateways=gateways)
+
+    # Browsers can request the manifest and worker before sign-in. Keep both public files
+    # free of secrets and authenticated data out of the cache. Serve the worker at the root
+    # so its scope extends beyond /static/.
+
+    @app.route("/manifest.webmanifest")
+    def web_manifest():
+        resp = send_from_directory(_STATIC_DIR, "manifest.webmanifest")
+        resp.headers["Content-Type"] = "application/manifest+json"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    @app.route("/sw.js")
+    def service_worker():
+        resp = send_from_directory(_STATIC_DIR, "sw.js")
+        resp.headers["Content-Type"] = "text/javascript"
+        resp.headers["Service-Worker-Allowed"] = "/"
+        resp.headers["Cache-Control"] = "no-cache"  # Revalidate on every check for updates.
+        return resp
 
     @app.route("/api/flash", methods=["POST"])
     @requires_auth
