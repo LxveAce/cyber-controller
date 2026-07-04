@@ -115,6 +115,54 @@ def _keyword_level(cmd: str) -> str:
     return level
 
 
+# Some names reveal danger only through the description or category. Metadata can raise the
+# warning level but must never lower it. Stop commands share terms with the activity they end,
+# and passive listeners often name the attacks they detect. Only unambiguous active terms
+# count in descriptions.
+
+#: Danger keywords unambiguous enough to match inside a free-text DESCRIPTION.
+_DESC_LAB_ONLY_KEYWORDS: tuple[str, ...] = (
+    "deauth", "brute", "spam", "flood", "mousejack", "sourapple", "sour_apple",
+)
+
+#: These categories require at least a lab warning unless the command stops an operation.
+_OFFENSIVE_CATEGORIES: frozenset[str] = frozenset(
+    {"attack", "attacks", "portal", "evil portal", "jam", "jamming", "spam"}
+)
+
+#: Exempt stop and clear commands from metadata escalation. A bare "off" would also match
+#: "offset" and "offline".
+_CEASE_PREFIXES: tuple[str, ...] = ("stop", "disable", "clear")
+
+
+def _is_cease(name: str) -> bool:
+    """True for a stop/clear/disable command — never escalated by metadata."""
+    return (name or "").strip().lower().startswith(_CEASE_PREFIXES)
+
+
+def _description_level(desc: str) -> str:
+    """Worst danger implied by a command's free-text description (narrow, unambiguous set)."""
+    if not desc:
+        return SAFE
+    low = desc.lower()
+    level = SAFE
+    if any(kw in low for kw in _DESC_LAB_ONLY_KEYWORDS):
+        level = LAB_ONLY
+    if any(kw in low for kw in _ILLEGAL_TX_KEYWORDS):
+        level = ILLEGAL_TX
+    return level
+
+
+def _metadata_level(info: CommandInfo) -> str:
+    """Extra danger implied by a CommandInfo's description + category. Returns :data:`SAFE` for a
+    cease/stop command (which shares offensive vocabulary but is itself safe)."""
+    if info is None or _is_cease(getattr(info, "name", "")):
+        return SAFE
+    category = (getattr(info, "category", "") or "").strip().lower()
+    category_level = LAB_ONLY if category in _OFFENSIVE_CATEGORIES else SAFE
+    return worst_of(_description_level(getattr(info, "description", "") or ""), category_level)
+
+
 def classify(cmd: str, info: CommandInfo | None = None) -> str:
     """Classify the danger of a command.
 
@@ -129,15 +177,24 @@ def classify(cmd: str, info: CommandInfo | None = None) -> str:
 
     Resolution order:
         1. ``info.danger`` when ``info`` is supplied and ``info.danger`` is a
-           non-empty string -> returned verbatim (normalised/stripped).
-        2. Otherwise a conservative keyword scan of ``cmd`` (unknown -> safe).
+           non-empty string -> returned verbatim (normalised/stripped). An
+           explicit annotation is authoritative and is never widened below.
+        2. Otherwise the worst of a keyword scan of ``cmd`` AND — when ``info``
+           is supplied — the danger implied by its description + category
+           (:func:`_metadata_level`). This catches an offensive command whose
+           name carries no keyword (e.g. ``probe`` / ``iot_recon`` /
+           ``startportal``). It only ever *adds* a warning; a cease/stop command
+           and a passive listen are not escalated (see :func:`_metadata_level`).
     """
     if info is not None:
         danger = getattr(info, "danger", "") or ""
         danger = danger.strip()
         if danger:
             return danger
-    return _keyword_level(cmd)
+    level = _keyword_level(cmd)
+    if info is not None:
+        level = worst_of(level, _metadata_level(info))
+    return level
 
 
 def worst_of(*levels: str) -> str:

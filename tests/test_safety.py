@@ -275,3 +275,70 @@ def test_lab_only_warning_text_illegal_mentions_illegality() -> None:
 def test_lab_only_warning_text_handles_empty_command() -> None:
     text = lab_only_warning_text("", LAB_ONLY)
     assert text.strip()
+
+
+def _ci(name, category="", description="", danger=""):
+    return CommandInfo(name=name, category=category, description=description, danger=danger)
+
+
+def test_metadata_flags_offensive_named_without_keyword():
+    assert classify("probe", _ci("probe", "Attack", "Probe request flood")) == LAB_ONLY
+    assert classify("startportal", _ci("startportal", "Portal", "Start evil portal")) == LAB_ONLY
+    assert classify("iot_recon", _ci("iot_recon", "IoT", "automated LAN scan + credential brute force")) == LAB_ONLY
+    assert classify("sniffpwn", _ci("sniffpwn", "Sniffing", "Sniff-then-deauth for handshakes")) == LAB_ONLY
+
+
+def test_metadata_does_not_over_flag_cease_commands():
+    # Stop commands share vocabulary with the operation they end.
+    assert classify("stopscan", _ci("stopscan", "Attack", "Stop current attack")) == SAFE
+    assert classify("stopportal", _ci("stopportal", "Portal", "Stop evil portal")) == SAFE
+    assert classify("stop", _ci("stop", "Attack", "Stop current attack")) == SAFE
+    assert classify("clearlist", _ci("clearlist", "Attack", "Clear the attack list")) == SAFE
+
+
+def test_metadata_does_not_over_flag_passive_listen():
+    # A passive listener can mention beacons or AirTags in its description.
+    assert classify("sniffbt -t airtag", _ci("sniffbt -t airtag", "BLE",
+                    "Sniff for AirTag / tracker beacons")) == SAFE
+    assert classify("scanap", _ci("scanap", "Scanning", "Scan for access points")) == SAFE
+
+
+def test_explicit_annotation_still_authoritative():
+    assert classify("whatever", _ci("whatever", "Attack", "evil portal brute deauth", danger="lab-only")) == LAB_ONLY
+    assert classify("x", _ci("x", "Scanning", "harmless", danger="illegal-tx")) == ILLEGAL_TX
+
+
+def test_metadata_illegal_from_description_upgrades():
+    assert classify("wide", _ci("wide", "Jamming", "broadband RF jam sweep")) == ILLEGAL_TX
+
+
+def test_raw_command_without_info_unchanged():
+    assert classify("probe") == SAFE
+    assert classify("scanall") == SAFE
+    assert classify("attack -t deauth") == LAB_ONLY
+
+
+def test_hardening_never_downgrades_any_real_command():
+    """Metadata must never lower a shipped command's danger level outside the passive allowlist."""
+    from src.core.safety import _SEVERITY, _keyword_level
+    from src.protocols import PROTOCOLS, get_protocol
+
+    def _old(ci):
+        d = (getattr(ci, "danger", "") or "").strip()
+        return d if d else _keyword_level(ci.name)
+
+    changed = 0
+    for pname in PROTOCOLS:
+        if pname in ("generic", "raw"):
+            continue
+        for ci in get_protocol(pname).get_commands():
+            old, new = _old(ci), classify(ci.name, ci)
+            assert _SEVERITY.get(new, 0) >= _SEVERITY.get(old, 0), f"{pname}/{ci.name}: {old} -> {new} DOWNGRADE"
+            changed += old != new
+    assert changed >= 4, "expected the known metadata-only escalations to still fire"
+
+
+def test_real_cease_command_in_offensive_category_stays_safe():
+    assert classify("stopscan", _ci("stopscan", "Attack", "Stop current attack")) == SAFE
+    # An "off" prefix alone doesn't establish that the command stops anything.
+    assert classify("offense_probe", _ci("offense_probe", "Attack", "probe request flood")) == LAB_ONLY
