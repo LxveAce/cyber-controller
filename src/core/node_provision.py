@@ -1,0 +1,292 @@
+"""Provision per-node AES-256 keys and monotonic nonce state for NodeLink. Keep both only in
+``~/.cyber-controller/vault.enc`` under the access gate, encrypted with AES-256-GCM and
+restricted to the owner (0600 or owner ACL). The vault stays outside the repository and is
+gitignored. Never commit keys or return them from list_nodes. Only NodeLink receives key
+bytes at connect time.
+
+GCM requires a unique nonce per key. A random sender epoch alone can collide. Each open
+reserves tx_epoch for counters starting at zero and persists tx_epoch + 1 before returning
+the link. Even after a crash the next session gets a fresh epoch without syncing every frame.
+Serialize reservation with an in-process lock and an advisory lockfile so concurrent opens
+cannot reserve the same epoch.
+
+Persist rx_epoch and rx_highest on teardown to preserve replay protection. Key rotation
+resets cursors because a fresh key has its own nonce space. After 2^64 frames in one session,
+rotate the key instead of entering the next reserved epoch.
+"""
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from src.core.node_crypto import KEY_LEN, NonceExhaustedError, _MAX_U16, _MAX_U32
+from src.core.node_link import NodeLink
+
+log = logging.getLogger(__name__)
+
+# Two opens that reserve the same epoch can reuse an AES-GCM nonce. Protect all vault table
+# changes against other threads and other app instances.
+_RES_LOCK = threading.RLock()
+_LOCK_NAME = "node_provision.lock"
+
+
+def _lock_dir() -> Path:
+    return Path(os.environ.get("CC_VAULT_DIR") or (Path.home() / ".cyber-controller"))
+
+
+def _acquire_file_lock(timeout: float = 10.0, stale: float = 30.0) -> Optional[int]:
+    """Best-effort exclusive lock via O_CREAT|O_EXCL (works on Windows + POSIX). Returns an fd, or None if
+    the lock directory can't be used (then the in-process lock is the only guard — fine for single-process)."""
+    try:
+        d = _lock_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / _LOCK_NAME
+    except OSError:
+        return None
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            try:  # steal a lock left behind by a crashed holder
+                if time.time() - os.path.getmtime(path) > stale:
+                    os.unlink(path)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                raise NodeProvisionError("could not acquire node-provision lock (another op holds it)")
+            time.sleep(0.02)
+
+
+def _release_file_lock(fd: Optional[int]) -> None:
+    if fd is None:
+        return
+    with contextlib.suppress(OSError):
+        os.close(fd)
+    with contextlib.suppress(OSError):
+        os.unlink(_lock_dir() / _LOCK_NAME)
+
+
+@contextlib.contextmanager
+def _reservation_lock():
+    """Serialize a read-modify-write against the vault table (in-process + cross-process)."""
+    with _RES_LOCK:
+        fd = _acquire_file_lock()
+        try:
+            yield
+        finally:
+            _release_file_lock(fd)
+
+# Vault namespace. Value is {"<node_id>": {key, role, label, tx_epoch, tx_counter, rx_epoch, rx_highest}}.
+_VAULT_NS = "node_keys"
+_ROLES = ("host", "node")
+
+__all__ = [
+    "NodeProvisionError",
+    "VaultLockedError",
+    "NodeExistsError",
+    "NodeNotFoundError",
+    "provision_node",
+    "rotate_key",
+    "deprovision_node",
+    "list_nodes",
+    "is_provisioned",
+    "open_node_link",
+    "persist_rx_state",
+    "current_vault",
+]
+
+
+class NodeProvisionError(Exception):
+    """Base class for provisioning failures."""
+
+
+class VaultLockedError(NodeProvisionError):
+    """The gate-keyed vault is locked or not set up — no key material is reachable (fail closed)."""
+
+
+class NodeExistsError(NodeProvisionError):
+    """Refusing to overwrite an existing node key (would orphan its nonce state / break the peer)."""
+
+
+class NodeNotFoundError(NodeProvisionError):
+    """No provisioned key for this node id."""
+
+
+def current_vault() -> Any:
+    """Return the currently-unlocked gate vault, or raise :class:`VaultLockedError`.
+
+    Imported lazily so this module (and its tests) don't drag in the whole access-gate/Qt stack.
+    """
+    from src.security import access_gate
+
+    v = access_gate.get_current_vault()
+    if v is None:
+        raise VaultLockedError("access gate is locked or not provisioned; unlock it before node ops")
+    return v
+
+
+def _table(vault: Any) -> dict:
+    if vault is None:
+        raise VaultLockedError("no vault provided (gate locked?)")
+    return dict(vault.get(_VAULT_NS, {}) or {})
+
+
+def _write_table(vault: Any, table: dict) -> None:
+    vault.set(_VAULT_NS, table)
+
+
+def _nid(node_id: int) -> str:
+    if isinstance(node_id, bool) or not isinstance(node_id, int) or not (0 <= node_id <= _MAX_U16):
+        raise ValueError(f"node_id must be an int in 0..{_MAX_U16}")
+    return str(node_id)
+
+
+def _redact(node_id: str, rec: dict) -> dict:
+    """A key-free summary safe to log / return to the UI."""
+    return {
+        "node_id": int(node_id),
+        "role": rec.get("role"),
+        "label": rec.get("label", ""),
+        "tx_epoch": rec.get("tx_epoch", 0),
+        "rx_epoch": rec.get("rx_epoch"),
+    }
+
+
+def provision_node(
+    vault: Any,
+    node_id: int,
+    *,
+    role: str = "host",
+    label: str = "",
+    key: Optional[bytes] = None,
+    overwrite: bool = False,
+) -> dict:
+    """Store a 32-byte key supplied by the caller or drawn from os.urandom. Return a key-free
+    summary. Only a fresh key can safely start with epoch and counter zero. Require
+    overwrite=True for existing nodes because replacement strands the peer and its nonce
+    cursors.
+    """
+    nid = _nid(node_id)
+    if role not in _ROLES:
+        raise ValueError(f"role must be one of {_ROLES}")
+    if key is None:
+        key = os.urandom(KEY_LEN)
+    elif not isinstance(key, (bytes, bytearray)) or len(key) != KEY_LEN:
+        raise ValueError(f"key must be exactly {KEY_LEN} bytes")
+
+    with _reservation_lock():
+        table = _table(vault)
+        if nid in table and not overwrite:
+            raise NodeExistsError(f"node {nid} already provisioned; pass overwrite=True or rotate_key()")
+        table[nid] = {
+            "key": bytes(key).hex(),
+            "role": role,
+            "label": str(label),
+            "tx_epoch": 0,
+            "tx_counter": 0,
+            "rx_epoch": None,
+            "rx_highest": -1,
+        }
+        _write_table(vault, table)
+    log.info("provisioned node %s (role=%s)", nid, role)
+    return _redact(nid, table[nid])
+
+
+def rotate_key(vault: Any, node_id: int) -> dict:
+    """Replace a node's key with a fresh one and reset the nonce cursors (new key = new nonce space)."""
+    nid = _nid(node_id)
+    with _reservation_lock():
+        table = _table(vault)
+        rec = table.get(nid)
+        if rec is None:
+            raise NodeNotFoundError(f"node {nid} is not provisioned")
+        rec["key"] = os.urandom(KEY_LEN).hex()
+        rec["tx_epoch"] = 0
+        rec["tx_counter"] = 0
+        rec["rx_epoch"] = None
+        rec["rx_highest"] = -1
+        _write_table(vault, table)
+    log.info("rotated key for node %s", nid)
+    return _redact(nid, rec)
+
+
+def deprovision_node(vault: Any, node_id: int) -> bool:
+    """Remove a node's key + state. Returns True if something was removed."""
+    nid = _nid(node_id)
+    with _reservation_lock():
+        table = _table(vault)
+        if nid not in table:
+            return False
+        del table[nid]
+        _write_table(vault, table)
+    log.info("deprovisioned node %s", nid)
+    return True
+
+
+def list_nodes(vault: Any) -> list[dict]:
+    """Key-FREE summaries of every provisioned node (safe for the UI / logs)."""
+    table = _table(vault)
+    return [_redact(nid, rec) for nid, rec in sorted(table.items(), key=lambda kv: int(kv[0]))]
+
+
+def is_provisioned(vault: Any, node_id: int) -> bool:
+    return _nid(node_id) in _table(vault)
+
+
+def open_node_link(vault: Any, node_id: int, gateway: Any, **link_kw: Any) -> NodeLink:
+    """Build a :class:`NodeLink` for a provisioned node, RESERVING an epoch so a crash can't reuse a nonce.
+
+    Reserves the record's current ``tx_epoch`` for this session and persists ``tx_epoch + 1`` *before*
+    the link is handed back. ``role``/``epoch``/``counter``/``rx_epoch``/``rx_highest`` come from the
+    vault; any other keyword (``window_size``, ``line_ending``, ``port`` …) is forwarded to ``NodeLink``.
+    """
+    nid = _nid(node_id)
+    # Reserve and persist the next epoch under one lock so concurrent opens cannot share it.
+    with _reservation_lock():
+        table = _table(vault)
+        rec = table.get(nid)
+        if rec is None:
+            raise NodeNotFoundError(f"node {nid} is not provisioned")
+        reserved_epoch = int(rec.get("tx_epoch", 0))
+        if reserved_epoch >= _MAX_U32:
+            # Wrapping would reuse an epoch under this key.
+            raise NonceExhaustedError(f"node {nid} epoch space exhausted; rotate_key() to reset")
+        rec["tx_epoch"] = reserved_epoch + 1  # Reserve before opening in case of a crash.
+        rec["tx_counter"] = 0
+        _write_table(vault, table)
+        key = bytes.fromhex(rec["key"])
+        role = rec.get("role", "host")
+        rx_epoch = rec.get("rx_epoch")
+        rx_highest = int(rec.get("rx_highest", -1))
+
+    # The vault protects the key at rest. Clearing this reference cannot scrub immutable bytes
+    # or the directional keys NodeLink already holds.
+    return NodeLink(
+        gateway, key, int(nid),
+        role=role, epoch=reserved_epoch, counter=0,
+        rx_epoch=rx_epoch, rx_highest=rx_highest, **link_kw,
+    )
+
+
+def persist_rx_state(vault: Any, node_id: int, link: NodeLink) -> None:
+    """Save a link's receiver window head (``rx_epoch``/``rx_highest``) so anti-replay survives a restart.
+
+    Call on teardown (or periodically). The sender epoch is already reserved at open, so tx state does not
+    need per-frame persistence.
+    """
+    nid = _nid(node_id)
+    with _reservation_lock():
+        table = _table(vault)
+        rec = table.get(nid)
+        if rec is None:
+            raise NodeNotFoundError(f"node {nid} is not provisioned")
+        rec["rx_epoch"] = link.rx_epoch
+        rec["rx_highest"] = int(link.rx_highest)
+        _write_table(vault, table)
