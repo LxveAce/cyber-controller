@@ -1,0 +1,141 @@
+"""Share node provisioning and DeviceManager operations across frontends. A locked access gate
+raises VaultLockedError. Never return or log key bytes. Rows contain only node_id, label,
+role, tx_epoch, rx_epoch, connected and attached.
+
+Attach reserves a crash-safe epoch through node_provision and registers the caller's
+gateway-backed NodeLink as a managed serial device. Detach persists the replay head before
+teardown. Masks are user-defined identity labels. DEFAULT_MASKS only suggests names.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Callable, Optional
+
+from src.core import node_provision
+from src.core.node_link import NodeLink
+from src.models.device import BoardType, Device
+
+log = logging.getLogger(__name__)
+
+# Labels are optional and contain no secrets.
+DEFAULT_MASKS: tuple[str, ...] = ("pager", "scanner", "relay", "sensor", "beacon")
+
+__all__ = ["NodesController", "AlreadyAttachedError", "DEFAULT_MASKS"]
+
+
+class AlreadyAttachedError(Exception):
+    """Refusing to attach a node that already has a live link (detach it first)."""
+
+
+class NodesController:
+    """View-model/orchestration over provisioned wireless nodes. Construct with the app's
+    :class:`DeviceManager`; ``vault_getter`` defaults to the gate-keyed vault and is injectable for tests."""
+
+    def __init__(
+        self,
+        device_manager: Any,
+        *,
+        vault_getter: Optional[Callable[[], Any]] = None,
+        owner: str = "nodes",
+    ) -> None:
+        self._dm = device_manager
+        self._owner = owner
+        self._vault_getter = vault_getter or node_provision.current_vault
+        self._links: dict[int, NodeLink] = {}
+        self._lock = threading.RLock()   # guards the attach/detach check-and-set on _links
+
+    def is_unlocked(self) -> bool:
+        """True if the access gate is unlocked (node ops are possible). Never raises."""
+        try:
+            self._vault_getter()
+            return True
+        except node_provision.VaultLockedError:
+            return False
+
+    def _vault(self) -> Any:
+        """The unlocked vault, or raise ``VaultLockedError`` (fail closed)."""
+        return self._vault_getter()
+
+    def list_rows(self) -> list[dict]:
+        """Key-free rows for the table: provisioning summary + live connected/attached state."""
+        rows = node_provision.list_nodes(self._vault())
+        for r in rows:
+            # An attached node can have a custom port name.
+            link = self._links.get(r["node_id"])
+            port = link.port if link is not None else f"node:{r['node_id']}"
+            dev = self._dm.get_device(port)
+            r["port"] = port
+            r["connected"] = bool(getattr(dev, "connected", False)) if dev is not None else False
+            r["attached"] = link is not None
+        return rows
+
+    def masks(self) -> list[str]:
+        """Suggested identity labels for the UI (the catalogue is owner-defined)."""
+        return list(DEFAULT_MASKS)
+
+    def provision(self, node_id: int, *, role: str = "host", label: str = "") -> dict:
+        return node_provision.provision_node(self._vault(), node_id, role=role, label=label)
+
+    def rotate(self, node_id: int) -> dict:
+        return node_provision.rotate_key(self._vault(), node_id)
+
+    def deprovision(self, node_id: int) -> bool:
+        # Detach first so a live link cannot outlast its key.
+        if node_id in self._links:
+            self.detach(node_id)
+        return node_provision.deprovision_node(self._vault(), node_id)
+
+    def attach(self, node_id: int, gateway: Any, *, label: Optional[str] = None, **link_kw: Any) -> NodeLink:
+        """Open a crash-safe NodeLink for *node_id* over *gateway* and register it as a managed device.
+
+        Reserves an epoch (via ``node_provision.open_node_link``) so a restart can't reuse a nonce. Raises
+        :class:`AlreadyAttachedError` if the node already has a live link.
+        """
+        with self._lock:
+            if node_id in self._links:
+                raise AlreadyAttachedError(f"node {node_id} is already attached; detach first")
+            vault = self._vault()
+            if label is None:
+                rec = next((r for r in node_provision.list_nodes(vault) if r["node_id"] == node_id), None)
+                label = (rec or {}).get("label") or f"node {node_id}"
+            link = node_provision.open_node_link(vault, node_id, gateway, **link_kw)
+            device = Device(
+                port=link.port,
+                name=label,
+                firmware="node",
+                board_type=BoardType.UNKNOWN,
+                connected=bool(link.is_connected),
+            )
+            self._dm.attach_connection(device, link, owner=self._owner)
+            self._links[node_id] = link
+        log.info("attached node %s as %s", node_id, link.port)
+        return link
+
+    def detach(self, node_id: int) -> bool:
+        """Persist the replay head, close the link and unregister the device. Continue teardown
+        through persistence or close failures so stale links cannot keep decoding frames or
+        leave phantom devices in routing.
+        """
+        with self._lock:
+            link = self._links.pop(node_id, None)
+        if link is None:
+            return False
+        # Best-effort persist of the replay head — must never block teardown.
+        try:
+            node_provision.persist_rx_state(self._vault(), node_id, link)
+        except node_provision.VaultLockedError:
+            log.warning("gate locked at detach; replay-window head for node %s not persisted", node_id)
+        except Exception:  # e.g. the node was deprovisioned by another process mid-session
+            log.warning("could not persist replay head for node %s; tearing down anyway", node_id)
+        # Teardown always runs.
+        try:
+            link.close()
+        except Exception:
+            log.warning("error closing link for node %s; unregistering anyway", node_id)
+        self._dm.remove_device(link.port)
+        log.info("detached node %s", node_id)
+        return True
+
+    def attached_ids(self) -> list[int]:
+        return sorted(self._links)
