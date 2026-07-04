@@ -299,6 +299,23 @@ def create_app(
             unlocked, rows, gateways = False, [], []
         return render_template("nodes.html", unlocked=unlocked, rows=rows, gateways=gateways)
 
+    @app.route("/remote")
+    @requires_auth
+    def remote_page():
+        # Use the firmware registry and the same confirmation checks as /api/command.
+        from src.core.quick_commands import grouped_quick_commands
+        remotes = []
+        for d in device_manager.list_devices():
+            if not d.connected:
+                continue
+            remotes.append({
+                "port": d.port,
+                "name": d.name,
+                "firmware": d.firmware,
+                "groups": grouped_quick_commands(d.firmware),
+            })
+        return render_template("remote.html", remotes=remotes, active="remote")
+
     # Browsers can request the manifest and worker before sign-in. Keep both public files
     # free of secrets and authenticated data out of the cache. Serve the worker at the root
     # so its scope extends beyond /static/.

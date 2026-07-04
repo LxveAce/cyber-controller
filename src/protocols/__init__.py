@@ -106,6 +106,11 @@ def get_protocol(name: str) -> BaseProtocol:
         # Normalise underscores to hyphens for convenience (ghost_esp).
         cls = PROTOCOLS.get(key.replace("_", "-"))
     if cls is None:
+        # Detection can omit separators, as in ghostesp and esp32div. Compare both spellings
+        # before falling back.
+        squashed = key.replace("_", "").replace("-", "")
+        cls = next((c for n, c in PROTOCOLS.items() if n.replace("-", "") == squashed), None)
+    if cls is None:
         return GenericProtocol()
     return cls()
 
