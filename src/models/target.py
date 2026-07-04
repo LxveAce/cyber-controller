@@ -14,7 +14,8 @@ class TargetType(Enum):
     BLE = "ble"
     SUBGHZ = "subghz"
     NFC = "nfc"
-    RFID = "rfid"  # 125 kHz tags (Flipper) — distinct from 13.56 MHz NFC; different emulate command
+    RFID = "rfid"  # 125 kHz tags use a different command from 13.56 MHz NFC.
+    ALPR = "alpr"  # Flock-You ALPR detection is for display only.
 
 
 @dataclass

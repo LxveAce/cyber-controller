@@ -27,11 +27,12 @@ from PyQt5.QtWidgets import (
 
 # Node palette (mirrors the cyber_dark theme). kind -> (fill, border).
 _KIND_COLORS = {
-    "device": ("#16321a", "#3fb950"),   # the controllers / boards — green
-    "ap": ("#10243d", "#58a6ff"),        # discovered access points — blue
-    "client": ("#3a2410", "#f0883e"),    # client stations — orange
-    "ble": ("#2a1a3d", "#d2a8ff"),       # BLE devices — purple
-    "node": ("#0d1117", "#8b949e"),      # generic / future remote nodes — grey
+    "device": ("#16321a", "#3fb950"),
+    "ap": ("#10243d", "#58a6ff"),
+    "client": ("#3a2410", "#f0883e"),
+    "ble": ("#2a1a3d", "#d2a8ff"),
+    "alpr": ("#3d1a1a", "#f85149"),
+    "node": ("#0d1117", "#8b949e"),
 }
 _NODE_W, _NODE_H = 150.0, 46.0
 
@@ -265,6 +266,8 @@ class NetworkTab(QWidget):
     def _target_kind(t) -> str:
         tt = getattr(getattr(t, "target_type", None), "value", "") or str(getattr(t, "target_type", ""))
         tt = tt.lower()
+        if "alpr" in tt:
+            return "alpr"
         if "client" in tt:
             return "client"
         if "ble" in tt:
