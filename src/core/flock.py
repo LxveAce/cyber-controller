@@ -222,7 +222,9 @@ class FlockSession:
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return session
-        for feat in (raw.get("features") if isinstance(raw, dict) else None) or []:
+        # A malformed features value mustn't prevent the session from resuming.
+        feats = raw.get("features") if isinstance(raw, dict) else None
+        for feat in feats if isinstance(feats, list) else []:
             try:
                 lon, lat = feat["geometry"]["coordinates"][:2]
                 props = feat.get("properties") or {}
