@@ -118,6 +118,15 @@ def _build() -> int:
     for qss in theme_dir.glob("*.qss"):
         cmd.extend(["--add-data", f"{qss}{sep}src/ui/qt/theme"])
 
+    # --collect-submodules skips Jinja templates and static files. Missing templates break every
+    # page in the frozen app.
+    web_templates = _ROOT / "src" / "ui" / "web" / "templates"
+    if web_templates.is_dir():
+        cmd.extend(["--add-data", f"{web_templates}{sep}src/ui/web/templates"])
+    web_static = _ROOT / "src" / "ui" / "web" / "static"
+    if web_static.is_dir():
+        cmd.extend(["--add-data", f"{web_static}{sep}src/ui/web/static"])
+
     # Hidden imports — all UI variants + serial + launcher
     cmd.extend([
         "--hidden-import", "serial",

@@ -54,8 +54,10 @@ from src.security.web_auth import (
 log = logging.getLogger(__name__)
 
 _PROFILES_DIR = resource_path("src", "config", "profiles")
-_TEMPLATE_DIR = Path(__file__).parent / "templates"
-_STATIC_DIR = Path(__file__).parent / "static"
+# In a frozen build, __file__ points to a directory without web assets.
+# resource_path finds the templates and static files bundled by build.py.
+_TEMPLATE_DIR = resource_path("src", "ui", "web", "templates")
+_STATIC_DIR = resource_path("src", "ui", "web", "static")
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
