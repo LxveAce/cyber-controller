@@ -93,6 +93,15 @@ class SerialConnection:
     def on_state_change(self, cb: Callable[[ConnectionState], None]) -> None:
         self._state_callbacks.append(cb)
 
+    def remove_state_callback(self, cb: Callable[[ConnectionState], None]) -> None:
+        """Detach a state callback if present. Borrowers such as NodeLink must unregister from
+        longer-lived gateways to avoid accumulating dead callbacks.
+        """
+        try:
+            self._state_callbacks.remove(cb)
+        except ValueError:
+            pass
+
     def on_error(self, cb: Callable[[Exception], None]) -> None:
         """Register for read errors."""
         self._error_callbacks.append(cb)

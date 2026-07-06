@@ -49,6 +49,12 @@ class MockGateway:
     def on_state_change(self, cb):
         self._state_cbs.append(cb)
 
+    def remove_state_callback(self, cb):
+        try:
+            self._state_cbs.remove(cb)
+        except ValueError:
+            pass
+
     def connect(self):
         self._state = ConnectionState.CONNECTED
         for cb in list(self._state_cbs):
@@ -104,9 +110,30 @@ def test_connect_disconnect_and_state_mirror_gateway():
     assert link.is_connected is False
     link.connect()
     assert link.is_connected is True and link.state == ConnectionState.CONNECTED
+    assert ConnectionState.CONNECTED in seen
+    # A gateway may serve several nodes and the Devices tab. DeviceManager owns the port, so
+    # disconnecting a node must detach only that link.
     link.disconnect()
-    assert link.is_connected is False
-    assert ConnectionState.CONNECTED in seen and ConnectionState.DISCONNECTED in seen
+    assert gw.is_connected is True, "detaching a node must not close the shared gateway"
+    assert link.is_connected is True  # still mirrors the (still-open) gateway
+
+
+def test_close_spares_shared_gateway_and_removes_both_callbacks():
+    # Removing both callbacks prevents stale keys from decoding new traffic and keeps the closed
+    # link from receiving state changes.
+    gw = MockGateway()
+    a = NodeLink(gw, KEY, 1)
+    b = NodeLink(gw, KEY2, 2)
+    gw.connect()
+    assert a._on_gateway_line in gw._line_cbs and a._emit_state in gw._state_cbs
+    assert b._on_gateway_line in gw._line_cbs and b._emit_state in gw._state_cbs
+
+    a.close()
+
+    assert a._on_gateway_line not in gw._line_cbs, "close() must remove the line hook"
+    assert a._emit_state not in gw._state_cbs, "close() must remove the state hook (no leak)"
+    assert gw.is_connected is True, "closing one node must not tear down the shared gateway"
+    assert b._on_gateway_line in gw._line_cbs and b._emit_state in gw._state_cbs, "node B stays wired"
 
 
 def test_round_trip_host_to_node():
@@ -235,7 +262,9 @@ def test_device_manager_attach_connection():
 
     link.connect()
     assert dm.get_device(link.port).connected is True
-    link.disconnect()
+    # Close the gateway directly to check how its state reaches the device. Disconnecting the link
+    # alone leaves the gateway open.
+    gw.disconnect()
     assert dm.get_device(link.port).connected is False
 
 
