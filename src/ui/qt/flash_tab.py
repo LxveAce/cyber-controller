@@ -319,7 +319,8 @@ class FlashTab(QWidget):
         suicide_layout.addWidget(self._suicide_checkbox)
 
         suicide_desc = QLabel(
-            "Integrates Dead Man's Switch anti-forensic wipe into the flash. Opens setup before flashing."
+            "Opens Dead Man's Switch setup and provisions a guardcfg bundle (host-side). Flashing the gate "
+            "onto the device is done with `cyber-controller --deadman-setup` — not this flash button yet."
         )
         suicide_desc.setObjectName("muted")
         suicide_desc.setWordWrap(True)
@@ -657,7 +658,16 @@ class FlashTab(QWidget):
             if result != SuicideSetupDialog.Accepted:
                 self._log("Dead Man's Switch setup cancelled — flash aborted.")
                 return
-            self._log("Dead Man's Switch setup complete — proceeding to flash.")
+            # Refuse the flash. Provisioning wrote guardcfg only on the host. This GUI path
+            # cannot install the gate, so a plain flash would leave the device without boot
+            # protection or a wipe while claiming the switch was active.
+            self._log(
+                "Dead Man's Switch bundle provisioned on the host, but the GUI cannot yet flash the gate to "
+                "the device — aborting so you are NOT left with an unprotected board that looks protected. "
+                "Flash the gated bundle with `cyber-controller --deadman-setup`, or uncheck Dead Man's "
+                "Switch to flash firmware without the gate."
+            )
+            return
 
         variant = self._variant_combo.currentData() or ""
         profile.variant = variant
