@@ -1,0 +1,3 @@
+# Line ending changes invalidate the upstream SHA-256 and SHA-384 hashes
+# recorded in static/vendor/README.md.
+src/ui/web/static/vendor/** -text
