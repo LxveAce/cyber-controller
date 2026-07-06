@@ -303,6 +303,10 @@ class AutoRouter:
             return False
         if rule.ssid_pattern and rule.ssid_pattern.lower() not in ssid.lower():
             return False
+        # Zero means unknown and would outrank every real RSSI. It can't satisfy an explicit
+        # proximity limit. The default floor of -100 allows unknown readings.
+        if rssi == 0:
+            return rule.min_rssi <= -100
         if rssi < rule.min_rssi:
             return False
         return True

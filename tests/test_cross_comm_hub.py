@@ -87,6 +87,7 @@ def test_router_dispatches_through_the_hub_send_sink():
         cooldown=0.0,
         enabled=True,
     ))
-    # A scan on "device A" lands an AP in the shared pool; that publishes target.added on the hub bus.
-    hub.pool.add(Target(target_type=TargetType.AP, mac="AA:BB:CC:DD:EE:FF", ssid="lab-ap", channel=6))
+    # Give the fixture a known signal above the configured threshold so proximity filtering
+    # cannot mask a routing failure.
+    hub.pool.add(Target(target_type=TargetType.AP, mac="AA:BB:CC:DD:EE:FF", ssid="lab-ap", channel=6, rssi=-50))
     assert conn.written == ["channel 6"]
