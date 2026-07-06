@@ -895,6 +895,17 @@ class CyberControllerWindow(QMainWindow):
             try:
                 conn = self._dm.open_connection(port, owner="pterm")
                 self._pterm_conns[port] = conn
+                # Routing and STOP ALL need a firmware even for terminal connections. Fill only
+                # missing values so a manual selection wins.
+                dev = self._dm.get_device(port)
+                if dev is not None and not getattr(dev, "firmware", ""):
+                    from src.models.device import BoardType
+
+                    dev.firmware = (
+                        "flipper"
+                        if getattr(dev, "board_type", None) == BoardType.FLIPPER_ZERO
+                        else "marauder"
+                    )
                 color = self._pterm_assign_color(port)
                 # Capture port in closure
                 _port = port
