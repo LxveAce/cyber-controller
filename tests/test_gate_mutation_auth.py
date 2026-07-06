@@ -82,3 +82,22 @@ def test_cli_subcommand_runs_despite_single_instance_lock(tmp_path, monkeypatch)
     rc = app.main(["--gate-status"])
     assert calls["status"] == 1, "a CLI subcommand must run despite the instance lock"
     assert rc == 0
+
+
+def test_disarm_duress_wipe_clears_threshold_and_counters(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
+    pk.set_wipe_on_failures(3)
+    pk.record_failed_attempt(allow_wipe=True)
+    pk.disarm_duress_wipe()
+    cfg = pk.load_config()
+    assert cfg.get("wipe_on_failures", 0) == 0
+    assert cfg.get("wipe_failures", 0) == 0
+    assert cfg.get("failed_attempts", 0) == 0
+
+
+def test_clear_gate_disarms_the_duress_wipe(configured_gate, monkeypatch):
+    # A wipe threshold left behind by a cleared gate would silently arm the next gate.
+    pk.set_wipe_on_failures(3)
+    monkeypatch.setattr(access_gate, "enforce", lambda ui: True)
+    assert app.main(["--clear-gate"]) == 0
+    assert pk.load_config().get("wipe_on_failures", 0) == 0, "a gate clear must disarm the duress wipe"
