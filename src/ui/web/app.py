@@ -236,7 +236,8 @@ def create_app(
         nonce = _csp_nonce()
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            f"script-src 'self' 'nonce-{nonce}' https://cdnjs.cloudflare.com; "
+            # Serving Socket.IO locally keeps scripts available offline without trusting a CDN.
+            f"script-src 'self' 'nonce-{nonce}'; "
             "style-src 'self' 'unsafe-inline'; "
             "connect-src 'self' ws: wss:; "
             "img-src 'self' data:; "

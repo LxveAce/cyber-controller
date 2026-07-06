@@ -87,7 +87,9 @@ def test_shell_allowlist_is_static_only():
     assert assets, "SHELL_ASSETS should not be empty"
     for a in assets:
         assert not a.startswith("/api"), f"authenticated API path in shell allowlist: {a}"
-        assert "/socket.io" not in a, f"live serial stream in shell allowlist: {a}"
+        # The vendored Socket.IO client is a static asset. The live stream at /socket.io/ must
+        # stay out of the cache.
+        assert not a.startswith("/socket.io"), f"live serial stream in shell allowlist: {a}"
         assert "://" not in a, f"cross-origin URL in shell allowlist: {a}"
         assert a.startswith("/static/") or a == "/manifest.webmanifest", f"non-shell path: {a}"
 
