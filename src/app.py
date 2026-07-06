@@ -253,6 +253,13 @@ def _acquire_instance_lock():
 
 
 def main(argv: list[str] | None = None) -> int:
+    # In a frozen build sys.executable points to this app. The GUI launches a second copy to run
+    # esptool, so dispatch it before the single-instance lock can reject the child.
+    _argv = sys.argv[1:] if argv is None else argv
+    if _argv and _argv[0] == "--_run-esptool":
+        import esptool
+        return esptool.main(_argv[1:])
+
     if not _acquire_instance_lock():
         print("Cyber Controller is already running.", file=sys.stderr)
         return 0

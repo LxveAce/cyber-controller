@@ -184,6 +184,11 @@ def _variant_label(name: str) -> str:
 # --------------------------------------------------------------------------- #
 
 def esptool_argv(*args: str) -> List[str]:
+    # In a frozen build sys.executable is the GUI. Running it with -m esptool can exit zero at
+    # the single-instance check without writing anything. Use the dispatcher in src/app.py for
+    # the bundled tool.
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--_run-esptool", *args]
     return [sys.executable, "-m", "esptool", *args]
 
 

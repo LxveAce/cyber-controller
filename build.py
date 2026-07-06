@@ -88,6 +88,12 @@ def _build() -> int:
     if howto.is_file():
         cmd.extend(["--add-data", f"{howto}{sep}docs"])
 
+    # PyInstaller skips the JSON files that MacroRecorder.seed_default_macros() copies on first
+    # run.
+    default_macros_dir = _ROOT / "src" / "core" / "default_macros"
+    if default_macros_dir.is_dir():
+        cmd.extend(["--add-data", f"{default_macros_dir}{sep}src/core/default_macros"])
+
     # --deadman-setup loads the host provisioner and partition CSVs at runtime. CI checks out
     # submodules recursively. For local builds use git submodule update --init deadmans-switch.
     ds_host = _ROOT / "deadmans-switch" / "host"
@@ -122,6 +128,10 @@ def _build() -> int:
         # Launcher
         "--hidden-import", "src.ui.launcher",
     ])
+
+    # The frozen --_run-esptool dispatcher needs the whole package, including stub_flasher JSON
+    # files and dependencies. PyInstaller cannot infer that from a subprocess call.
+    cmd.extend(["--collect-all", "esptool"])
 
     # Collect submodules for all UI variants
     cmd.extend([
