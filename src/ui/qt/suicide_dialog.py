@@ -168,12 +168,16 @@ class SuicideSetupDialog(QDialog):
             self.build_dir.setText(d)
 
     def _collect_cfg(self) -> SuicideConfig:
+        arm_level = 1 if self.arm_level.currentIndex() == 0 else 0
         return SuicideConfig(
             chip=self.chip.currentText(),
             flash_size=self.flash.currentText(),
             variant=self.variant.currentText(),
             arm_pin=self.arm_pin.value(),
-            arm_level=1 if self.arm_level.currentIndex() == 0 else 0,
+            arm_level=arm_level,
+            # The input must idle at the unarmed level. The dialog has no pull selector, so
+            # choose pulldown (2) for active high and pullup (1) for active low.
+            arm_pull=2 if arm_level == 1 else 1,
             max_att=self.max_att.value(),
             armed=1 if self.armed.isChecked() else 0,
             brick=1 if self.brick.isChecked() else 0,
