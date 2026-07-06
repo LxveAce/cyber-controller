@@ -79,6 +79,13 @@ def select_chip(data: dict[str, Any], requested_chip: str | None = None, board_n
     """
     if requested_chip:
         return requested_chip
+    # Without a board selection, let the engine detect the chip for mixed profiles. Choosing
+    # the first board's chip makes esptool reject other boards in the profile. Single-chip
+    # profiles need no detection.
+    if not board_name:
+        chips = {str(b.get("chip")) for b in (data.get("boards") or []) if b.get("chip")}
+        if len(chips) > 1:
+            return "auto"
     board = select_board(data, board_name)
     if board and board.get("chip"):
         return str(board["chip"])
