@@ -99,6 +99,19 @@ class DeviceManager:
         with self._lock:
             return [d for d in self._devices.values() if d.connected]
 
+    @staticmethod
+    def _warn_baud_mismatch(port: str, existing: SerialConnection, requested_baud: int) -> None:
+        """Log a baud mismatch because a shared connection keeps its speed. Unreadable
+        GPS data can otherwise look like no fix and leave drive records untagged.
+        """
+        existing_baud = getattr(existing, "baud", None)
+        if existing_baud is not None and requested_baud and existing_baud != requested_baud:
+            log.warning(
+                "Port %s is already open at %d baud; requested %d ignored (shared connection). Close the "
+                "other user of this port first if this device needs a different baud.",
+                port, existing_baud, requested_baud,
+            )
+
     def open_connection(self, port: str, baud: int = 115200, owner: str | None = None) -> SerialConnection:
         """Open or reuse the SerialConnection on *port*. Give each panel an *owner* tag
         so only the last release via :meth:`close_connection` closes the port.
@@ -110,6 +123,7 @@ class DeviceManager:
                 raise KeyError(f"No registered device on port {port}")
             existing = self._connections.get(port)
             if existing is not None and existing.is_connected:
+                self._warn_baud_mismatch(port, existing, baud)
                 if owner:
                     self._conn_owners.setdefault(port, set()).add(owner)
                 self._devices[port].connected = True
@@ -123,6 +137,7 @@ class DeviceManager:
                     raise KeyError(f"No registered device on port {port}")
                 existing = self._connections.get(port)
                 if existing is not None and existing.is_connected:
+                    self._warn_baud_mismatch(port, existing, baud)
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
                     self._devices[port].connected = True
