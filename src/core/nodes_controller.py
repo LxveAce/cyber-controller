@@ -32,6 +32,10 @@ class NodesController:
     """View-model/orchestration over provisioned wireless nodes. Construct with the app's
     :class:`DeviceManager`; ``vault_getter`` defaults to the gate-keyed vault and is injectable for tests."""
 
+    # Checkpoint the replay window in batches to limit vault writes on the receive thread and
+    # bound replay after a crash.
+    _RX_PERSIST_EVERY = 8
+
     def __init__(
         self,
         device_manager: Any,
@@ -113,8 +117,28 @@ class NodesController:
             )
             self._dm.attach_connection(device, link, owner=self._owner)
             self._links[node_id] = link
+            # Waiting until detach would allow replay of the entire session after a crash.
+            link.on_rx_advance(self._make_rx_persister(node_id, link))
         log.info("attached node %s as %s", node_id, link.port)
         return link
+
+    def _make_rx_persister(self, node_id: int, link: NodeLink) -> Callable[[], None]:
+        """Build the throttled on_rx_advance callback for a link: persist the replay head every
+        _RX_PERSIST_EVERY accepted frames. Runs on the RX thread, so it stays cheap and never raises."""
+        state = {"n": 0}
+
+        def _persist() -> None:
+            state["n"] += 1
+            if state["n"] % self._RX_PERSIST_EVERY:
+                return
+            try:
+                node_provision.persist_rx_state(self._vault(), node_id, link)
+            except node_provision.VaultLockedError:
+                pass  # locked mid-session; a later accepted frame (or detach) retries
+            except Exception:  # noqa: BLE001 — never let persistence break the RX path
+                log.debug("periodic replay-head persist failed for node %s", node_id, exc_info=True)
+
+        return _persist
 
     def available_gateways(self) -> list[dict]:
         """Return only port and name for connected devices with live links. Exclude node links
@@ -155,6 +179,7 @@ class NodesController:
             link = self._links.pop(node_id, None)
         if link is None:
             return False
+        link.on_rx_advance(None)  # stop the periodic persister firing during/after teardown
         # Best-effort persist of the replay head — must never block teardown.
         try:
             node_provision.persist_rx_state(self._vault(), node_id, link)

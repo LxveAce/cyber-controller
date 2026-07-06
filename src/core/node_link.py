@@ -140,6 +140,7 @@ class NodeLink:
         self._line_callbacks: list[Callable[[str], None]] = []
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
+        self._rx_advance_cb: Callable[[], None] | None = None
 
         # Wire onto the gateway ONCE for our lifetime: inbound frames -> our decode path, and the
         # gateway's state transitions -> our subscribers. Both survive connect/disconnect cycles.
@@ -197,6 +198,13 @@ class NodeLink:
 
     def on_error(self, cb: Callable[[Exception], None]) -> None:
         self._error_callbacks.append(cb)
+
+    def on_rx_advance(self, cb: Callable[[], None] | None) -> None:
+        """Call back on each accepted frame so the owner can persist rx_epoch and rx_highest
+        before a crash rolls back replay protection. This runs on the receive path. Keep it
+        cheap, throttle writes internally and never raise.
+        """
+        self._rx_advance_cb = cb
 
     def _detach_from_gateway(self) -> None:
         """Unhook OUR line + state callbacks from the (borrowed) gateway. Fully symmetric so a closed
@@ -274,6 +282,14 @@ class NodeLink:
         except Exception:  # noqa: BLE001 — any malformed frame is dropped, never surfaced/raised
             log.debug("NodeLink %s: dropped malformed frame", self.port)
             return
+
+        # Periodic saves limit how far the replay window can roll back after a crash.
+        cb = self._rx_advance_cb
+        if cb is not None:
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 — persistence must never break the RX path
+                log.exception("NodeLink %s: rx-advance callback error", self.port)
 
         decoded = plaintext.decode(self.encoding, errors="replace")
         # The node relays the firmware's own line(s); frame on any terminator, emit each non-empty line.
