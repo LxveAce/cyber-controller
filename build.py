@@ -68,6 +68,11 @@ def _build() -> int:
     if profiles_dir.is_dir():
         cmd.extend(["--add-data", f"{profiles_dir}{sep}src/config/profiles"])
 
+    # PyInstaller skips .bin files. Detect board needs the merged CYD probe image.
+    probes_dir = _ROOT / "src" / "config" / "probes"
+    if probes_dir.is_dir():
+        cmd.extend(["--add-data", f"{probes_dir}{sep}src/config/probes"])
+
     # Device-View per-firmware skin palettes (DV3) — resource_path("src","ui","qt","skins") reads these in
     # the frozen build, so they must be bundled or every skin silently falls back to the default palette.
     skins_dir = _ROOT / "src" / "ui" / "qt" / "skins"
