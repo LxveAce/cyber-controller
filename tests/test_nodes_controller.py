@@ -185,6 +185,21 @@ def test_gateway_survives_direct_owner_release_until_node_detaches():
     assert gw.is_connected is False
 
 
+def test_untagged_gateway_is_left_untouched_on_node_detach():
+    # An untagged owner has no reference count. Detaching a borrowing node must leave the port
+    # open for that owner.
+    from src.models.device import Device
+    c, _v, dm = _ctrl()
+    c.provision(9, role="host", label="pager")
+    gw = MockGateway("COM_UNTAGGED")
+    gw.connect()
+    dm.attach_connection(Device(port=gw.port, name="dongle"), gw)
+    c.attach(9, gw)
+    assert c.detach(9) is True
+    assert dm.get_connection(gw.port) is gw, "an untagged gateway must survive a node detach"
+    assert gw.is_connected is True
+
+
 def test_attach_reserves_epoch_crash_safe():
     c, v, dm = _ctrl()
     c.provision(3, role="host")

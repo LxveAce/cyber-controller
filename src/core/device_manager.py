@@ -215,15 +215,22 @@ class DeviceManager:
             return self._connections.get(port)
 
     def add_connection_owner(self, port: str, owner: str) -> bool:
-        """Register an ADDITIONAL owner on an already-open *port* — a borrow, e.g. a NodeLink riding a
-        gateway dongle. This keeps the port alive on the refcount until this owner ALSO releases it (via
-        :meth:`close_connection` with the same tag), so the gateway's direct owner disconnecting can't
-        physically close the port out from under an attached node. No-op (False) if the port has no live
-        connection; the connection itself is not touched."""
+        """Borrow a live tagged connection until :meth:`close_connection` releases the
+        same tag. This keeps a gateway open for a NodeLink even after its direct owner
+        disconnects.
+
+        Return False without registering if the port is closed or untagged. Never
+        release a failed borrow on detach. An untagged connection has no reference
+        count, so tracking only the borrower would close the real owner's port on
+        release.
+        """
         with self._lock:
             if port not in self._connections:
                 return False
-            self._conn_owners.setdefault(port, set()).add(owner)
+            owners = self._conn_owners.get(port)
+            if not owners:  # leave uncounted connections to their owner
+                return False
+            owners.add(owner)
             return True
 
     def attach_connection(self, device: Device, conn: Any, *, owner: str | None = None) -> Any:

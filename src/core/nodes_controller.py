@@ -47,6 +47,9 @@ class NodesController:
         self._owner = owner
         self._vault_getter = vault_getter or node_provision.current_vault
         self._links: dict[int, NodeLink] = {}
+        # Only track gateway owners that registered successfully. Untagged gateways belong to
+        # their original holders.
+        self._gateway_owned: dict[int, str] = {}
         self._lock = threading.RLock()   # guards the attach/detach check-and-set on _links
 
     def is_unlocked(self) -> bool:
@@ -117,13 +120,14 @@ class NodesController:
             )
             self._dm.attach_connection(device, link, owner=self._owner)
             self._links[node_id] = link
-            # Register this node as an owner of the GATEWAY's real port so the gateway refcount keeps the
-            # dongle alive until the last node detaches. Without this the node's ownership lives only under
-            # its synthetic "node:<id>" key, so the gateway's DIRECT owner (e.g. the Devices tab)
-            # disconnecting would physically close the shared dongle out from under this attached node.
+            # Register the physical port as well as the node's synthetic port so a direct
+            # owner disconnecting cannot close the dongle under this node. Only release a
+            # borrow that actually registered.
+            self._gateway_owned.pop(node_id, None)
             gw_port = link.gateway_port
-            if gw_port and gw_port != link.port:
-                self._dm.add_connection_owner(gw_port, self._gateway_owner_tag(node_id))
+            if gw_port and gw_port != link.port and \
+                    self._dm.add_connection_owner(gw_port, self._gateway_owner_tag(node_id)):
+                self._gateway_owned[node_id] = gw_port
             # Waiting until detach would allow replay of the entire session after a crash.
             link.on_rx_advance(self._make_rx_persister(node_id, link))
         log.info("attached node %s as %s", node_id, link.port)
@@ -193,10 +197,11 @@ class NodesController:
         if link is None:
             return False
         link.on_rx_advance(None)  # stop the periodic persister firing during/after teardown
-        # Release this node's borrow-ownership of the gateway port (may close the dongle if it was the last
-        # owner; keeps it open while its direct owner or another node still holds it). Never blocks teardown.
-        gw_port = link.gateway_port
-        if gw_port and gw_port != link.port:
+        # Release this node's borrow-ownership of the gateway port ONLY if we registered it (refcounted
+        # gateway). May close the dongle if it was the last owner; keeps it open while its direct owner or
+        # another node still holds it. An untagged gateway was never tracked, so it's left untouched.
+        gw_port = self._gateway_owned.pop(node_id, None)
+        if gw_port:
             try:
                 self._dm.close_connection(gw_port, owner=self._gateway_owner_tag(node_id))
             except Exception:  # noqa: BLE001 — teardown must always continue
