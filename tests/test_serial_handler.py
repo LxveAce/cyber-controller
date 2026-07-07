@@ -114,6 +114,10 @@ class _ScriptedSerial:
         self._raise_exc = raise_exc
         self.closed = False
 
+    def open(self) -> None:
+        # Match pyserial's separate open so the connection can set DTR and RTS first.
+        self.is_open = True
+
     @property
     def in_waiting(self) -> int:
         return len(self._chunks[0]) if self._chunks else 0
@@ -233,6 +237,44 @@ def test_connect_releases_stale_handle_before_reopen(monkeypatch) -> None:
     try:
         assert stale.closed, "stale handle not released before reopen"
         assert conn.state == ConnectionState.CONNECTED
+    finally:
+        conn.disconnect()
+
+
+def test_connect_opens_without_pulsing_dtr_rts(monkeypatch) -> None:
+    # Set both lines low before open or the CH340K can pull the CYD into ROM download mode.
+    captured = {}
+
+    class _RecordingSerial:
+        def __init__(self):
+            self.is_open = False
+            self.dtr = True
+            self.rts = True
+            self.closed = False
+        def open(self):
+            captured["dtr_at_open"] = self.dtr
+            captured["rts_at_open"] = self.rts
+            self.is_open = True
+        @property
+        def in_waiting(self):
+            return 0
+        def read(self, _n):
+            time.sleep(0.005)
+            return b""
+        def write(self, payload):
+            return len(payload)
+        def flush(self):
+            pass
+        def close(self):
+            self.closed = True
+            self.is_open = False
+
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: _RecordingSerial())
+    conn = SerialConnection("COMX")
+    conn.connect()
+    try:
+        assert captured.get("dtr_at_open") is False, "DTR must be deasserted before open()"
+        assert captured.get("rts_at_open") is False, "RTS must be deasserted before open()"
     finally:
         conn.disconnect()
 

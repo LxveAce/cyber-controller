@@ -26,6 +26,8 @@ USB_DEVICE_MAP: Dict[Tuple[int, Optional[int]], str] = {
     # ESP32 and BW16 boards share this CH340 ID. Use the serial banner or the user's firmware
     # choice to distinguish them.
     (0x1A86, 0x7523): "CH340/CH341 USB-Serial (ESP32 classic / Gold / WROOM / BW16 RTL8720DN)",
+    # CH340K also appears on newer CYD panels (2.8" 2-USB and Guition) and ESP32 devkits.
+    (0x1A86, 0x7522): "CH340K USB-Serial (ESP32 classic / CYD 2-USB / Guition / newer devkit)",
     (0x1A86, 0x55D4): "CH9102 USB-Serial (ESP32-S3 devkit)",
     (0x10C4, 0xEA60): "CP2102 USB-Serial (Heltec LoRa V3 / some ESP32)",
     (0x0403, 0x6001): "FTDI FT232R USB-Serial",
