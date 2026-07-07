@@ -176,6 +176,14 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
 
 
+def _signal_key(rssi: int) -> int:
+    """Rank missing RSSI (parser sentinel 0) below real readings, as flock._signal_key does.
+    Actual Wi-Fi levels are negative, so sorting numerically would let a missing reading
+    displace the strongest location.
+    """
+    return rssi if rssi != 0 else -9999
+
+
 @dataclass
 class WardriveSession:
     """Drive a wardrive run: feed GPS lines + scan lines; writes deduped WiGLE rows on a valid fix."""
@@ -213,8 +221,8 @@ class WardriveSession:
         if obs is None or not self.has_fix:
             return False
         prev = self.seen.get(obs.bssid)
-        if prev is not None and obs.rssi <= prev:
-            return False  # already logged with an equal/stronger signal
+        if prev is not None and _signal_key(obs.rssi) <= _signal_key(prev):
+            return False  # already logged with an equal/stronger signal (a missing-RSSI 0 can't overwrite)
         self.seen[obs.bssid] = obs.rssi
         if prev is None:
             self.ap_count += 1
@@ -276,8 +284,8 @@ class MultiWardriveSession:
         if obs is None or not self.has_fix:
             return False
         prev = self.seen.get(obs.bssid)
-        if prev is not None and obs.rssi <= prev:
-            return False
+        if prev is not None and _signal_key(obs.rssi) <= _signal_key(prev):
+            return False  # a missing-RSSI 0 must not overwrite a real reading's merged row/location
         if prev is None:
             self.per_board[port] += 1
         self.seen[obs.bssid] = obs.rssi

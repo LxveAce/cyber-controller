@@ -351,14 +351,16 @@ class MarauderProtocol(BaseProtocol):
         return cmd
 
     def identify(self, line: str) -> bool:
-        """Return True if line looks like Marauder output."""
+        """Use Marauder-specific markers. detect_firmware scores the same help reply for
+        each parser and registration order breaks ties. GhostESP uses scanap. BSSID: and
+        Deauth sent also occur in GhostESP or ESP32-DIV output. The Marauder banner,
+        scanall (v1.12.3) and sniffpmkid distinguish it.
+        """
         markers = (
             "Marauder",
-            "WiFi Scan",
-            "scanap",
             "ESP32 Marauder",
-            "BSSID:",
-            "Deauth sent",
+            "WiFi Scan",
+            "scanall",
             "sniffpmkid",
         )
         return any(m in line for m in markers)

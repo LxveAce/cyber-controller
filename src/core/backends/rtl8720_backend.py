@@ -88,8 +88,17 @@ _NO_SYNC_MARKERS = (
     "device not found",
 )
 
-#: Substrings that indicate the known SPI "unprotect" failure (see module docstring).
-_UNPROTECT_MARKERS = ("unprotect", "protected", "write protect")
+#: Match only failure phrases. A successful write can print both "unprotecting flash..." and
+#: "unprotected".
+_UNPROTECT_MARKERS = (
+    "unprotect failed",
+    "failed to unprotect",
+    "unprotect error",
+    "unprotect not supported",
+    "still protected",
+    "write protect error",
+    "write protect failed",
+)
 
 
 class RtlToolNotFound(FileNotFoundError):

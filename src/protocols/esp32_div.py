@@ -51,8 +51,10 @@ _RE_HANDSHAKE = re.compile(
     re.IGNORECASE,
 )
 
+# Make the entire tail optional. An optional MAC inside the tail would let the lazy match stop
+# before the address.
 _RE_DEAUTH = re.compile(
-    r"(?:Deauth|DEAUTH)\s+(?:sent|frame|attack).*?([\da-fA-F:]{17})?",
+    r"(?:Deauth|DEAUTH)\s+(?:sent|frame|attack)\b(?:.*?([\da-fA-F:]{17}))?",
     re.IGNORECASE,
 )
 

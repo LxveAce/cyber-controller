@@ -44,6 +44,34 @@ def test_marauder_legacy_singleline_still_parses():
     assert ev.event_type == "ap_found"
 
 
+def test_marauder_identify_rejects_foreign_firmware_tokens():
+    """GhostESP and ESP32-DIV share several output markers with Marauder. Those alone cannot
+    identify firmware.
+    """
+    from src.protocols import get_protocol
+
+    m = get_protocol("marauder")
+    assert not m.identify("scanap - Scan for access points")          # GhostESP command
+    assert not m.identify("SSID: Net | BSSID: aa:bb:cc:dd:ee:ff | CH: 6 | RSSI: -40")  # GhostESP AP line
+    assert not m.identify("Deauth sent AA:BB:CC:DD:EE:FF")            # ESP32-DIV deauth line
+    assert m.identify("ESP32 Marauder v1.12.3")
+    assert m.identify("  scanall")
+    assert m.identify("  sniffpmkid")
+
+
+def test_ghostesp_help_not_misdetected_as_marauder():
+    from src.core.handshake import detect_firmware
+
+    ghost_help = [
+        "GhostESP v1.0.0",
+        "  scanap - Scan for access points",
+        "  blescan - Scan BLE",
+        "  stopscan",
+    ]
+    assert detect_firmware(ghost_help) == "ghost-esp"
+    assert detect_firmware(["scanap", "blescan", "stopscan"]) != "marauder"
+
+
 def test_marauder_ap_actions_use_documented_grammar():
     from src.protocols.marauder import TARGET_ACTIONS
     from src.models.target import TargetType

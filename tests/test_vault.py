@@ -56,6 +56,26 @@ def test_add_factor_without_existing_raises(v):
         v.set_factor("key", b"new-key")          # no existing factor supplied to unwrap the DEK
 
 
+def test_rekey_slot_honors_old_secret_via_unlock_with(v):
+    """Replacing a slot requires its current secret to unwrap the data key before the new secret
+    can protect it.
+    """
+    v.set_factor("password", b"old")
+    v.open_vault({"password": b"old"}).set("k", "v")
+    v.set_factor("password", b"new", unlock_with={"password": b"old"})
+    v_new = v.open_vault({"password": b"new"})
+    assert v_new is not None and v_new.get("k") == "v"
+    assert v.open_vault({"password": b"old"}) is None
+
+
+def test_reset_same_secret_still_self_unlocks(v):
+    """An unchanged secret can unlock its own slot when unlock_with omits that factor."""
+    v.set_factor("password", b"pw")
+    v.open_vault({"password": b"pw"}).set("k", "v")
+    v.set_factor("password", b"pw")
+    assert v.open_vault({"password": b"pw"}).get("k") == "v"
+
+
 def test_remove_factor_keeps_data(v):
     v.set_factor("password", b"pw")
     v.set_factor("key", b"ks", unlock_with={"password": b"pw"})
