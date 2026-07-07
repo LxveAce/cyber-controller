@@ -36,7 +36,8 @@ _RE_BLE = re.compile(
 )
 _RE_STATUS = re.compile(r"\[Ghost(?:ESP)?\]\s*(.*)", re.IGNORECASE)
 _RE_ERROR = re.compile(r"(?:ERR|Error):\s*(.*)", re.IGNORECASE)
-_RE_GPS = re.compile(r"GPS:\s*Lat=([\d.\-]+)\s+Lon=([\d.\-]+)", re.IGNORECASE)
+# Reject malformed coordinates here so float() cannot interrupt parsing.
+_RE_GPS = re.compile(r"GPS:\s*Lat=(-?\d+(?:\.\d+)?)\s+Lon=(-?\d+(?:\.\d+)?)", re.IGNORECASE)
 _RE_SD = re.compile(r"SD:\s*(.*)", re.IGNORECASE)
 
 

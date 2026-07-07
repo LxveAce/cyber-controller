@@ -2,6 +2,8 @@
 validation (M-4), vault API SSRF allowlist (M-2), and Windows ACL hardening (L-1)."""
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -177,6 +179,66 @@ def test_audit_trail_record_is_thread_safe_under_concurrency():
         assert b.length == total
         ok2, bad2 = b.verify_integrity()
         assert ok2 and bad2 == -1
+
+
+# On POSIX a typical umask of 022 would leave authentication and device records readable by
+# other accounts. Only the file mode protects them here.
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are ignored on Windows (ACL path)")
+def test_persisted_audit_file_is_owner_only_0600():
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "audit-trail.jsonl"
+        a = AuditTrail(persist_path=path)
+        assert path.exists()
+        assert _mode(path) == 0o600, oct(_mode(path))
+        a.record("web_auth_fail", {"user": "mallory"})
+        a.record("flash", {"port": "COM9"})
+        assert _mode(path) == 0o600, oct(_mode(path))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are ignored on Windows (ACL path)")
+def test_append_recreates_file_owner_only_0600():
+    # Recreating a missing log during append must preserve owner-only access.
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "audit-trail.jsonl"
+        a = AuditTrail(persist_path=path)
+        a.record("app_start", {})
+        path.unlink()
+        a.record("web_auth_ok", {"user": "lxve"})
+        assert path.exists()
+        assert _mode(path) == 0o600, oct(_mode(path))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are ignored on Windows (ACL path)")
+def test_reload_hardens_legacy_world_readable_file():
+    # Tighten permissions on existing logs too.
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "audit-trail.jsonl"
+        a = AuditTrail(persist_path=path)
+        a.record("web_auth_fail", {"user": "mallory"})
+        os.chmod(path, 0o644)
+        assert _mode(path) == 0o644
+        AuditTrail(persist_path=path)
+        assert _mode(path) == 0o600, oct(_mode(path))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are ignored on Windows (ACL path)")
+def test_torn_line_rewrite_stays_owner_only_0600():
+    # Recovering a torn tail must preserve owner-only access.
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "audit-trail.jsonl"
+        a = AuditTrail(persist_path=path)
+        a.record("app_start", {})
+        a.record("web_auth_fail", {"user": "mallory"})
+        os.chmod(path, 0o644)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write('{"timestamp":"2026-01-01T00:00:00+00:00","action":"fla')
+        AuditTrail(persist_path=path)
+        assert _mode(path) == 0o600, oct(_mode(path))
 
 
 def test_audit_trail_survives_torn_trailing_line():

@@ -144,10 +144,18 @@ def parse_marauder_ap(line: str) -> Optional[ApObservation]:
     return ApObservation(bssid=bssid, ssid=ssid, channel=ch, rssi=rssi, auth=auth)
 
 
-# ── WiGLE CSV row ────────────────────────────────────────────────────
+# An untrusted SSID can run a formula when Excel or Calc opens the file, even if the field
+# needs no CSV quoting. This can execute commands or disclose data. See OWASP's CSV Injection
+# guidance.
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
 
 def _csv_field(s: str) -> str:
     s = "" if s is None else str(s)
+    # Escape formula triggers before quoting delimiters so a leading carriage return gets both
+    # protections.
+    if s and s[0] in _FORMULA_PREFIXES:
+        s = "'" + s
     if any(c in s for c in ',"\n\r'):
         return '"' + s.replace('"', '""') + '"'
     return s

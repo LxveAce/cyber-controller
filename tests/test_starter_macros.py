@@ -129,6 +129,23 @@ def test_is_offensive_flags_real_attack_commands_that_bypassed_exact_match():
         assert is_offensive_macro(m) is True, cmd
 
 
+def test_is_offensive_flags_embedded_verb_attack_commands():
+    # Recorded macros may lack template markers. The per-step check must recognize HaleHound
+    # verbs even after another token or a different separator.
+    for cmd in ("wifi_deauth", "ble_cinder", "subghz_replay", "mousejack"):
+        m = Macro(name="my recording", device_protocol="", steps=[MacroStep(command=cmd)])
+        assert is_offensive_macro(m) is True, cmd
+
+
+def test_macro_arm_gate_agrees_with_danger_classifier():
+    from src.core import safety
+
+    for cmd in ("wifi_deauth", "ble_cinder", "subghz_replay", "mousejack", "attack -t deauth"):
+        assert safety.classify(cmd) != ""
+        m = Macro(name="my recording", device_protocol="", steps=[MacroStep(command=cmd)])
+        assert is_offensive_macro(m) is True, cmd
+
+
 def test_benign_recon_commands_are_not_flagged():
     for cmd in ("scanap", "stopscan", "list -a", "select -a 3", "channel 6", "clearlist"):
         m = Macro(name="plain", steps=[MacroStep(command=cmd)])

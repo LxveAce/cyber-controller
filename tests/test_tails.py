@@ -127,3 +127,61 @@ def test_download_image_closes_response_on_http_error(tmp_path, monkeypatch):
     with pytest.raises(tails.requests.HTTPError):
         tails.download_image("https://download.tails.net/tails.img", str(tmp_path), _silent)
     assert resp.closed is True
+
+
+# Check every feed redirect. An untrusted destination can receive the request and supply a false
+# checksum, the only integrity check when GPG is unavailable.
+
+class _FeedResp:
+    def __init__(self, *, location=None, json_body=None):
+        self.is_redirect = location is not None
+        self.is_permanent_redirect = False
+        self.headers = {"Location": location} if location else {}
+        self._json = json_body
+        self.closed = False
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._json
+
+    def close(self):
+        self.closed = True
+
+
+def test_try_fetch_latest_refuses_offallowlist_feed_redirect(monkeypatch):
+    # The image URL can remain legitimate even if the feed substitutes its own checksum.
+    attacker_feed = {
+        "version": "9.9",
+        "url": "https://download.tails.net/tails/stable/tails-amd64-9.9/tails-amd64-9.9.img",
+        "sha256": "e" * 64,
+    }
+    resp = _FeedResp(location="http://169.254.169.254/latest.json", json_body=attacker_feed)
+    monkeypatch.setattr(tails.requests, "get", lambda *a, **k: resp)
+    out = tails.try_fetch_latest(_silent)
+    assert out is None
+    assert resp.closed is True
+
+
+def test_try_fetch_latest_follows_allowlisted_redirect(monkeypatch):
+    good_feed = {
+        "version": "9.9",
+        "url": "https://download.tails.net/tails/stable/tails-amd64-9.9/tails-amd64-9.9.img",
+        "sha256": "f" * 64,
+    }
+    seq = [
+        _FeedResp(location="https://download.tails.net/install/v2/Tails/amd64/stable/latest.json"),
+        _FeedResp(json_body=good_feed),
+    ]
+    calls = {"n": 0}
+
+    def fake_get(*a, **k):
+        r = seq[calls["n"]]
+        calls["n"] += 1
+        return r
+
+    monkeypatch.setattr(tails.requests, "get", fake_get)
+    out = tails.try_fetch_latest(_silent)
+    assert out is not None and out["sha256"] == "f" * 64
+    assert calls["n"] == 2

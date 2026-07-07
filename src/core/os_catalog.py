@@ -126,18 +126,32 @@ def list_images(path: Optional[str] = None) -> List[Dict[str, str]]:
             for i in load_catalog(path)]
 
 
-def _http_get_text(url: str, timeout: int = 30) -> str:
+def _http_get_parsed(url: str, timeout: int, extract: Callable[[Any], Any]) -> Any:
+    """Return ``extract(resp)`` for an allowed OS metadata URL. Follow redirects manually and
+    check every hop with _require_os_url. Otherwise a trusted host could redirect the feed or
+    SHA256SUMS request to an attacker-controlled endpoint.
+    """
     _require_os_url(url)
-    resp = requests.get(url, timeout=timeout)
-    resp.raise_for_status()
-    return resp.text
+    current = url
+    for _ in range(8):
+        resp = requests.get(current, timeout=timeout, allow_redirects=False)
+        try:
+            if resp.is_redirect or resp.is_permanent_redirect:
+                current = _require_os_url(resp.headers.get("Location", ""))
+                continue
+            resp.raise_for_status()
+            return extract(resp)
+        finally:
+            resp.close()
+    raise ValueError("too many redirects fetching the OS metadata")
+
+
+def _http_get_text(url: str, timeout: int = 30) -> str:
+    return _http_get_parsed(url, timeout, lambda r: r.text)
 
 
 def _http_get_json(url: str, timeout: int = 30) -> Any:
-    _require_os_url(url)
-    resp = requests.get(url, timeout=timeout)
-    resp.raise_for_status()
-    return resp.json()
+    return _http_get_parsed(url, timeout, lambda r: r.json())
 
 
 def parse_sha256sums(text: str, filename: str) -> Optional[str]:

@@ -105,6 +105,26 @@ def list_targets(on_line: Line) -> list:
     return sd.detect_sd_cards(on_line)
 
 
+def _fetch_feed_json(url: str, timeout: int = 30):
+    """Fetch JSON and check every redirect manually with _require_tails_url. A redirect outside
+    the allowlist could let an attacker supply the SHA-256, the only integrity check when gpg
+    is unavailable.
+    """
+    _require_tails_url(url)
+    current = url
+    for _ in range(8):
+        resp = requests.get(current, timeout=timeout, allow_redirects=False)
+        try:
+            if resp.is_redirect or resp.is_permanent_redirect:
+                current = _require_tails_url(resp.headers.get("Location", ""))
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        finally:
+            resp.close()
+    raise ValueError("too many redirects fetching the Tails feed")
+
+
 def try_fetch_latest(on_line: Line) -> Optional[dict]:
     """Best-effort: fetch the official 'latest stable' feed → {version, url, sha256, size}.
 
@@ -113,10 +133,7 @@ def try_fetch_latest(on_line: Line) -> Optional[dict]:
     object carrying a ``.img`` url plus a sha256.
     """
     try:
-        _require_tails_url(_LATEST_FEED)
-        resp = requests.get(_LATEST_FEED, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
+        data = _fetch_feed_json(_LATEST_FEED)
     except (requests.RequestException, ValueError) as exc:
         on_line(f"[tails] could not fetch the latest-version feed ({exc}); use --tails-image with a "
                 "manually downloaded + verified image.")

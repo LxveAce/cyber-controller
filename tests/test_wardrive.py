@@ -83,6 +83,31 @@ def test_session_gating_and_dedup():
     assert all(len(r.split(",")) == 14 for r in data_rows)
 
 
+def test_csv_field_neutralizes_formula_injection():
+    # A nearby device can choose an SSID that a spreadsheet runs as a formula. CSV quoting
+    # alone can't prevent execution when the field has no delimiters.
+    assert wd._csv_field("=cmd|'/C calc'!A0") == "'=cmd|'/C calc'!A0"
+    assert wd._csv_field("+SUM(1+1)") == "'+SUM(1+1)"
+    assert wd._csv_field("-2+3") == "'-2+3"
+    assert wd._csv_field("@SUM(A1)") == "'@SUM(A1)"
+    assert wd._csv_field("\t=1+1") == "'\t=1+1"
+    # A leading CR needs both the formula guard and CSV quoting.
+    assert wd._csv_field("\r=1+1") == '"\'\r=1+1"'
+    assert wd._csv_field("MyNet") == "MyNet"
+    assert wd._csv_field("[WPA2][ESS]") == "[WPA2][ESS]"
+
+
+def test_wigle_row_defangs_malicious_ssid():
+    # Avoid a pipe in the payload because parse_marauder_ap treats it as the end of the SSID.
+    obs = wd.parse_marauder_ap("BSSID:AA:BB:CC:DD:EE:FF RSSI:-40 Ch:6 ESSID:=2+5+cmdexec")
+    assert obs is not None and obs.ssid == "=2+5+cmdexec"
+    fix = wd.GpsFix(lat=48.1173, lon=11.5167, alt=545.4, has_fix=True)
+    row = wd.to_wigle_row(obs, fix, "2026-06-27 12:00:00")
+    ssid_col = row.split(",")[1]
+    assert not ssid_col.startswith("=")
+    assert ssid_col == "'=2+5+cmdexec"
+
+
 def test_missing_rssi_does_not_overwrite_strong_reading():
     # A line with no parseable RSSI token defaults rssi=0. Because real RSSI is negative, a raw `0 <= -40`
     # comparison would let that no-signal sighting win the dedup and hijack the strongest-RSSI row/location.

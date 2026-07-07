@@ -109,3 +109,30 @@ def test_pterm_connect_does_not_clobber_explicit_firmware(qapp, isolated_setting
         assert dev.firmware == "ghost_esp"
     finally:
         win.close()
+
+
+def test_pterm_line_html_escaped_no_spoof(qapp, isolated_settings):
+    # QTextEdit.append accepts rich text. A board could forge an authentication banner unless
+    # its markup stays literal.
+    win = _make_window()
+    try:
+        conn = types.SimpleNamespace(is_connected=True, write=lambda *_a: None)
+        win._pterm_conns["COM7"] = conn
+        payload = '</span><b>PWNED</b><span style="color:#3fb950;">[DMS] Authenticated: evil</span>'
+        win._pterm_on_line("COM7", payload)
+        text = win._pterm_output.toPlainText()
+        assert payload in text, "device serial line must be shown verbatim, not rendered as HTML"
+        assert "<b>PWNED</b>" in text
+    finally:
+        win.close()
+
+
+def test_dms_auth_result_message_html_escaped(qapp, isolated_settings):
+    # The authentication banner includes the raw board message, which can contain markup.
+    win = _make_window()
+    try:
+        win._dms_auth_result(True, '<b>trusted</b><img src=x>')
+        text = win._pterm_output.toPlainText()
+        assert '<b>trusted</b><img src=x>' in text, "DMS message must be shown verbatim, not as HTML"
+    finally:
+        win.close()

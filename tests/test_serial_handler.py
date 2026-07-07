@@ -4,6 +4,8 @@ checks that embedded newlines are rejected before any bytes leave.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 pytest.importorskip("serial")
@@ -60,6 +62,21 @@ def test_write_rejects_other_control_chars(payload: str) -> None:
     with pytest.raises(ValueError):
         conn.write(payload)
     assert fake.written == []
+
+
+def test_write_does_not_log_raw_payload(caplog) -> None:
+    # Dead Man's Switch passwords pass through write(). Logging command text would expose them
+    # in the console and log files.
+    conn, fake = _make_conn()
+    secret = "hunter2-dms-unlock-secret"
+    with caplog.at_level(logging.DEBUG, logger="src.core.serial_handler"):
+        conn.write(secret)
+    assert fake.written == [(secret + "\n").encode("utf-8")]
+    assert secret not in caplog.text
+    # The byte count includes the trailing LF.
+    tx_records = [r for r in caplog.records if r.getMessage().startswith(f"TX [{conn.port}]")]
+    assert tx_records, "write() should still emit a DEBUG TX summary record"
+    assert str(len(secret) + 1) in tx_records[-1].getMessage()
 
 
 def test_write_without_serial_raises_runtime_error() -> None:

@@ -107,3 +107,39 @@ def test_device_node_gates_danger_and_skips_templates(qapp, monkeypatch):
     scan = next(cb for lbl, cb in dev_node.actions if lbl == "scanall")
     scan()
     assert ("COM7", "scanall") in sent
+
+
+def test_target_action_gates_danger(qapp, monkeypatch):
+    """Target actions send commands too. They require the same safety confirmation as device
+    commands.
+    """
+    monkeypatch.setattr("src.config.settings.load_settings", lambda: {})
+
+    # The tab imports execute_action lazily, so intercept it in its own module to keep dispatches
+    # off hardware.
+    calls: "list[tuple[str, str]]" = []
+    monkeypatch.setattr(
+        "src.core.action_resolver.execute_action",
+        lambda action, port, dm, **k: calls.append((getattr(action, "command_template", ""), port)),
+    )
+
+    tab, _sent = _make_tab()
+    from PyQt5.QtWidgets import QMessageBox  # noqa: E402
+    from src.models.action import ActionCategory, TargetAction  # noqa: E402
+
+    attack = TargetAction(
+        "Deauth AP", "attack -t deauth", "x", ActionCategory.ATTACK, pre_commands=["select -a 0"],
+    )
+
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.No))
+    tab._run_target_action(attack, "COM7")
+    assert calls == [], "a dangerous target action must be gated; answering No aborts the send"
+
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    tab._run_target_action(attack, "COM7")
+    assert calls == [("attack -t deauth", "COM7")]
+
+    safe = TargetAction("Monitor Channel", "sniffraw", "x", ActionCategory.MONITOR)
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.No))
+    tab._run_target_action(safe, "COM7")
+    assert ("sniffraw", "COM7") in calls
