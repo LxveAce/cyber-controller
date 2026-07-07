@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -142,6 +143,40 @@ def test_audit_trail_detects_on_disk_tampering():
         ok, bad = b.verify_integrity()
         assert not ok
         assert bad == 0
+
+
+def test_audit_trail_record_is_thread_safe_under_concurrency():
+    """The UI, web requests and flash worker share a trail. Two writers using the same
+    predecessor would break the chain without any tampering. Memory and disk must agree
+    on order.
+    """
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "audit-trail.jsonl"
+        a = AuditTrail(persist_path=path)
+        n_threads = 16
+        per_thread = 25
+        total = n_threads * per_thread
+        start = threading.Barrier(n_threads)
+
+        def worker(tid: int) -> None:
+            start.wait()
+            for i in range(per_thread):
+                a.record("evt", {"tid": tid, "i": i})
+
+        threads = [threading.Thread(target=worker, args=(t,)) for t in range(n_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert a.length == total
+        ok, bad = a.verify_integrity()
+        assert ok and bad == -1
+
+        b = AuditTrail(persist_path=path)
+        assert b.length == total
+        ok2, bad2 = b.verify_integrity()
+        assert ok2 and bad2 == -1
 
 
 def test_audit_trail_survives_torn_trailing_line():

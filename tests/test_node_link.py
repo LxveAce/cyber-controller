@@ -389,6 +389,43 @@ def test_different_node_ids_do_not_cross_decrypt():
     assert got == []
 
 
+def test_concurrent_writes_never_reuse_a_nonce(monkeypatch):
+    """AES-GCM releases the GIL between reading the counter and incrementing it. Concurrent writers
+    could reuse a nonce unless the link locks the whole operation. Widen that interval to expose
+    the race.
+    """
+    import struct
+    import threading
+    import time
+
+    from src.core import node_crypto
+    from src.core.node_crypto import HEADER_LEN
+
+    real_seal = node_crypto.seal
+
+    def slow_seal(*args, **kwargs):
+        # Exaggerate the GIL-release window between FrameSealer reading self._counter and incrementing it.
+        time.sleep(0.01)
+        return real_seal(*args, **kwargs)
+
+    monkeypatch.setattr(node_crypto, "seal", slow_seal)
+
+    host = NodeLink(MockGateway(), KEY, 1, role="host", epoch=0, counter=0)
+    n = 12
+    threads = [threading.Thread(target=lambda: host.write_bytes(b"payload")) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    nonces = []
+    for line in host._gateway.sent:
+        _, _, epoch, counter = struct.unpack(">BHIQ", base64.b64decode(line)[:HEADER_LEN])
+        nonces.append((epoch, counter))
+    assert len(nonces) == n
+    assert len(set(nonces)) == n, f"concurrent writes reused a (key, nonce) pair: {sorted(nonces)}"
+
+
 def test_close_detaches_from_gateway():
     gw = MockGateway()
     link = NodeLink(gw, KEY, 1)

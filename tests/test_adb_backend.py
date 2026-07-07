@@ -2,6 +2,10 @@
 process calls.
 """
 
+import sys
+import threading
+import time
+
 import pytest
 
 adb = pytest.importorskip("src.core.backends.adb_backend")
@@ -178,3 +182,29 @@ def test_install_manual_indeterminate_probe_config_push_failure_propagates(monke
     rc = adb.install_manual(daemon, log.append, serial="X")
     assert rc == 4, "a failed config push after an indeterminate probe must not report success"
     assert "complete" not in "\n".join(log).lower()
+
+
+def test_run_adb_enforces_timeout_on_silent_child():
+    """A silent child may never close stdout. Waiting for EOF before enforcing the
+    timeout could hang wait_for_device indefinitely.
+    """
+    args = [sys.executable, "-c", "import time; time.sleep(30)"]
+    log = []
+    result = {}
+
+    def run():
+        result["rc"], result["out"] = adb._run_adb(args, log.append, timeout=1)
+
+    t = threading.Thread(target=run, daemon=True)
+    start = time.monotonic()
+    t.start()
+    t.join(timeout=10)
+    elapsed = time.monotonic() - start
+
+    assert not t.is_alive(), (
+        "_run_adb blocked past its timeout on a silent child — the read loop "
+        "never reached proc.wait(timeout=...)"
+    )
+    assert elapsed < 10, "should return near the 1s timeout, not the child's 30s runtime"
+    assert result["rc"] == -1, "the timeout path must return rc -1"
+    assert any("timed out" in line.lower() for line in log), "must log a timeout"

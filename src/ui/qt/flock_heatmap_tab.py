@@ -406,6 +406,18 @@ try:  # Keep projection helpers usable without Qt.
             self._visible = False
             super().hideEvent(ev)
 
+        # Stop the live worker on shutdown only.
+        def shutdown(self) -> None:
+            """MainWindow.closeEvent stops the scan and waits for run() to close both
+            GPS and device ports in its finally block. Hiding the tab keeps the scan
+            alive. Destroying the QThread before it exits would abort the app and leak
+            both ports.
+            """
+            w = self._live_worker
+            if w is not None:
+                w.stop()
+                w.wait()
+
         def _on_load(self) -> None:
             from PyQt5.QtWidgets import QFileDialog
             path, _ = QFileDialog.getOpenFileName(

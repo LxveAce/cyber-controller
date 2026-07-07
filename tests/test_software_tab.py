@@ -33,3 +33,89 @@ def test_software_tab_lists_oses_and_drives(qapp, monkeypatch):
     tab._resolved = object()
     tab._os_combo.setCurrentIndex((tab._os_combo.currentIndex() + 1) % tab._os_combo.count())
     assert tab._resolved is None
+
+
+class _FakeSignal:
+    def __init__(self) -> None:
+        self._slots: list = []
+
+    def connect(self, fn) -> None:
+        self._slots.append(fn)
+
+    def emit(self, *args) -> None:
+        for fn in list(self._slots):
+            fn(*args)
+
+
+class _FakeResolver:
+    """Control the resolver's running state without a thread or network request."""
+
+    def __init__(self, entry, offline) -> None:
+        self.entry = entry
+        self.offline = offline
+        self._running = False
+        self.done = _FakeSignal()
+        self.finished = _FakeSignal()
+
+    def start(self) -> None:
+        self._running = True
+
+    def isRunning(self) -> bool:  # noqa: N802 (Qt API name)
+        return self._running
+
+
+def test_flash_double_click_does_not_orphan_inflight_resolver(qapp, monkeypatch):
+    """A second click must keep the running resolver alive. Replacing its last reference can
+    abort Qt.
+    """
+    from src.ui.qt import software_tab
+    monkeypatch.setattr(software_tab.sd, "detect_sd_cards",
+                        lambda *_a, **_k: [{"device": r"\\.\PhysicalDrive9", "name": "USB", "size": 16 << 30}])
+    monkeypatch.setattr(software_tab, "_ResolveWorker", _FakeResolver)
+    tab = software_tab.SoftwareTab()
+
+    assert tab._resolved is None
+    tab._on_flash()
+    first = tab._resolver
+    assert isinstance(first, _FakeResolver) and first.isRunning()
+    assert not tab._btn_flash.isEnabled(), "Flash OS must be disabled while the auto-resolve is pending"
+
+    tab._on_check()
+    assert tab._resolver is first, "in-flight resolve QThread was orphaned by a re-entrant check"
+
+    first.done.emit(None, "")
+    assert tab._btn_flash.isEnabled()
+    first._running = False
+    first.finished.emit()
+    assert tab._resolver is None
+    tab._on_check()
+    assert tab._resolver is not None and tab._resolver is not first
+
+
+def test_shutdown_waits_for_running_workers(qapp, monkeypatch):
+    """Shutdown must join both workers. Destroying a running thread can abort the process during
+    a USB write.
+    """
+    from src.ui.qt import software_tab
+    monkeypatch.setattr(software_tab.sd, "detect_sd_cards", lambda *_a, **_k: [])
+    tab = software_tab.SoftwareTab()
+
+    class _W:
+        def __init__(self) -> None:
+            self.waited = False
+            self._run = True
+
+        def isRunning(self) -> bool:  # noqa: N802
+            return self._run
+
+        def wait(self, *_a) -> bool:
+            self.waited = True
+            self._run = False
+            return True
+
+    resolver, worker = _W(), _W()
+    tab._resolver = resolver
+    tab._worker = worker
+    tab.shutdown()
+    assert resolver.waited, "shutdown must wait for the in-flight resolve worker"
+    assert worker.waited, "shutdown must wait for the running OS-flash worker"

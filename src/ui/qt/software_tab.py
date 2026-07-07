@@ -279,17 +279,26 @@ class SoftwareTab(QWidget):
             self._local_lbl.setText("")
 
     def _on_check(self) -> None:
+        if self._resolver is not None and self._resolver.isRunning():
+            return  # Keep the active worker alive.
         e = self._current_entry()
         if not e:
             return
+        # Both buttons can start resolution. Disable them together so a second request cannot
+        # replace a running QThread.
         self._btn_check.setEnabled(False)
+        self._btn_flash.setEnabled(False)
         self._os_status.setText("Resolving…")
         self._resolver = _ResolveWorker(e, self._offline_cb.isChecked())
         self._resolver.done.connect(self._on_resolved)
+        # Clear the reference only once the thread has truly finished (QThread.finished fires after run()
+        # returns), so a fresh resolve can start without ever dropping a running worker.
+        self._resolver.finished.connect(lambda: setattr(self, "_resolver", None))
         self._resolver.start()
 
     def _on_resolved(self, resolved, log_text: str) -> None:
         self._btn_check.setEnabled(True)
+        self._btn_flash.setEnabled(True)
         if log_text:
             self._log(log_text)
         self._resolved = resolved
@@ -340,6 +349,16 @@ class SoftwareTab(QWidget):
             self._log("OS flash completed successfully — boot the target machine from this USB.")
         else:
             self._log("OS flash failed — see log above.")
+
+    def shutdown(self) -> None:
+        """MainWindow.closeEvent must wait for resolution and OS flashing to finish.
+        Both QThreads are unparented. Collecting a running thread's wrapper aborts the
+        process and can cut a removable drive write short. Blocking until the worker
+        finishes is deliberate: a destructive write must not be interrupted.
+        """
+        for w in (self._resolver, self._worker):
+            if w is not None and w.isRunning():
+                w.wait()
 
     def _log(self, msg: str) -> None:
         self._log_output.append(msg)

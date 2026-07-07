@@ -41,6 +41,7 @@ import binascii
 import logging
 import os
 import re
+import threading
 from typing import Any, Callable
 
 from cryptography.hazmat.primitives import hashes
@@ -133,6 +134,10 @@ class NodeLink:
         # across restarts.
         tx_epoch = epoch if epoch is not None else int.from_bytes(os.urandom(4), "big")
         self._sealer = FrameSealer(seal_key, node_id, epoch=tx_epoch, counter=counter)  # outbound
+        # As with SerialConnection, callers can write from several threads. Lock from sealing
+        # through the gateway write because FrameSealer does not advance its counter
+        # atomically. Concurrent seals could reuse an AES-GCM nonce.
+        self._io_lock = threading.Lock()
         self._open_key = open_key                                                        # inbound verify key
         self._window = ReplayWindow(window_size, initial_epoch=rx_epoch, initial_highest=rx_highest)
         self._max_pt = max_plaintext(ESP_NOW_MTU)
@@ -261,9 +266,10 @@ class NodeLink:
                 f"payload {len(payload)}B exceeds the node MTU budget ({self._max_pt}B); "
                 f"fragmentation is not implemented yet"
             )
-        frame = self._sealer.seal(payload)
-        line = base64.b64encode(frame).decode("ascii")  # control-char-free -> passes the gateway guard
-        self._gateway.write(line)
+        with self._io_lock:
+            frame = self._sealer.seal(payload)
+            line = base64.b64encode(frame).decode("ascii")  # control-char-free -> passes the gateway guard
+            self._gateway.write(line)
 
     def _on_gateway_line(self, line: str) -> None:
         """Silently drop invalid base64, malformed frames, authentication failures and replays

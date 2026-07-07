@@ -759,6 +759,24 @@ class FlashTab(QWidget):
         else:
             self._log("Flash failed — see log for details.")
 
+    def shutdown(self) -> None:
+        """Wait for every worker before teardown. Destroying a running QThread aborts
+        the app, and a flash, detect or vault download could still be using the board.
+        Child tabs receive no closeEvent, so the main window calls this on close.
+        Detached tabs handle their own closeEvent.
+        """
+        workers = list(self._bg_workers) + [self._worker, self._detect_worker, self._op_worker]
+        for w in workers:
+            try:
+                if w is not None and w.isRunning():
+                    w.wait(3000)
+            except RuntimeError:
+                pass
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
+        super().closeEvent(event)
+
     def _log(self, msg: str) -> None:
         self._log_output.append(msg)
         log.info("FlashTab: %s", msg)

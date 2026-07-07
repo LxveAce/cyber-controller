@@ -91,6 +91,43 @@ def test_cannot_remove_last_factor(v):
     assert v.open_vault({"password": b"pw"}) is not None
 
 
+def test_vault_set_concurrent_writes_do_not_lose_updates(v, monkeypatch):
+    """Node provisioning and secure storage use separate locks on a shared vault. Concurrent
+    writes need a common lock across the whole update or one save can discard the other's key.
+    """
+    import threading
+    import time
+
+    v.set_factor("password", b"pw")
+    vault = v.open_vault({"password": b"pw"})
+
+    # Widen the gap between load and save to expose an unprotected update.
+    orig_save = v.Vault.save
+
+    def slow_save(self, data):
+        time.sleep(0.3)
+        return orig_save(self, data)
+
+    monkeypatch.setattr(v.Vault, "save", slow_save)
+
+    start = threading.Barrier(2)
+
+    def writer(key, value):
+        start.wait()
+        vault.set(key, value)
+
+    ta = threading.Thread(target=writer, args=("alpha", 1))
+    tb = threading.Thread(target=writer, args=("beta", 2))
+    ta.start()
+    tb.start()
+    ta.join()
+    tb.join()
+
+    final = v.open_vault({"password": b"pw"}).load()
+    assert final.get("alpha") == 1
+    assert final.get("beta") == 2
+
+
 def test_vault_load_truncated_raises_clean_valueerror(tmp_path, monkeypatch):
     """A file too short for a nonce and tag must raise ValueError without returning plaintext."""
     import os

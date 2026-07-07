@@ -40,6 +40,22 @@ def test_rate_limiter_keys_are_independent() -> None:
     assert rl.allow("b") is True
 
 
+def test_rate_limiter_evicts_stale_keys(monkeypatch) -> None:
+    """Expire idle clients so one-off requests cannot grow the IP table indefinitely."""
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(web_auth.time, "monotonic", lambda: clock["t"])
+
+    rl = web_auth.RateLimiter(max_events=5, window_seconds=10.0)
+    for i in range(50):
+        assert rl.allow(f"10.0.0.{i}") is True
+    assert len(rl._hits) == 50
+
+    # Only the new client's request falls inside the window.
+    clock["t"] += 100.0
+    assert rl.allow("192.168.1.1") is True
+    assert len(rl._hits) == 1
+
+
 def test_csrf_valid_matching() -> None:
     tok = web_auth.new_csrf_token()
     assert web_auth.csrf_valid(tok, tok) is True
