@@ -76,3 +76,23 @@ def test_missing_rssi_from_another_board_does_not_hijack_merged_row():
     assert s.per_board.get("COM4", 0) == 0
     rows = [ln for ln in buf.getvalue().splitlines()[2:] if ln]
     assert len(rows) == 1 and rows[0].split(",")[6] == "-40"
+
+
+def test_interleaved_multiline_streams_do_not_cross_contaminate():
+    # Marauder reports each AP over several lines. Fragments from different boards can interleave,
+    # so each port needs its own buffer to avoid pairing one network's name with another's BSSID.
+    buf = io.StringIO()
+    s = wd.MultiWardriveSession(buf)
+    s.update_gps(FIX)
+    seq = [
+        ("COM3", "ESSID: NetA"), ("COM4", "ESSID: NetB"),
+        ("COM3", "BSSID: aa:bb:cc:dd:ee:01"), ("COM4", "BSSID: aa:bb:cc:dd:ee:02"),
+        ("COM3", "RSSI: -40"), ("COM4", "RSSI: -55"),
+    ]
+    for port, line in seq:
+        s.observe(port, line)
+    rows = {r.split(",")[0]: r.split(",") for r in buf.getvalue().splitlines()[2:] if r}
+    assert rows["AA:BB:CC:DD:EE:01"][1] == "NetA" and rows["AA:BB:CC:DD:EE:01"][6] == "-40"
+    assert rows["AA:BB:CC:DD:EE:02"][1] == "NetB" and rows["AA:BB:CC:DD:EE:02"][6] == "-55"
+    assert s.ap_count == 2
+    assert s.per_board == {"COM3": 1, "COM4": 1}

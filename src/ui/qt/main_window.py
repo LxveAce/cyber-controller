@@ -896,7 +896,10 @@ class CyberControllerWindow(QMainWindow):
                 continue  # already connected and live
             self._pterm_conns.pop(port, None)  # stale/dead entry -> fall through and reopen
             try:
-                conn = self._dm.open_connection(port, owner="pterm")
+                # Use the same configured baud rate as the Devices tab.
+                from src.config.settings import load_settings
+                baud = load_settings().get("serial", {}).get("default_baud", 115200)
+                conn = self._dm.open_connection(port, baud=baud, owner="pterm")
                 self._pterm_conns[port] = conn
                 # Routing and STOP ALL need a firmware even for terminal connections. Fill only
                 # missing values so a manual selection wins.
@@ -974,6 +977,16 @@ class CyberControllerWindow(QMainWindow):
             conn = self._pterm_conns[port]
             color = self._pterm_port_colors.get(port, "#58a6ff")
             try:
+                # Firmware may be unknown when the port opens. Pick the terminator per port
+                # because devices in one broadcast can require different line endings.
+                try:
+                    from src.protocols import line_ending_for
+                    _dev = self._dm.get_device(port)
+                    _fw = (getattr(_dev, "firmware", "") or "").strip()
+                    if _fw:
+                        conn.line_ending = line_ending_for(_fw)
+                except Exception:
+                    pass
                 conn.write(cmd)
                 self._pterm_output.append(
                     f'<span style="color:{color};">[{port}] &gt; {cmd}</span>'

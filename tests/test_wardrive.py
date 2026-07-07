@@ -47,6 +47,17 @@ def test_parse_marauder_ap():
     assert wd.parse_marauder_ap("no mac here") is None
 
 
+def test_parse_marauder_ap_ssid_not_overcaptured_without_pipe():
+    # Without pipes, the next field name ends the SSID. Anything extra would be uploaded to
+    # WiGLE as part of the name.
+    a = wd.parse_marauder_ap("SSID: MyNet BSSID: aa:bb:cc:dd:ee:ff Ch: 6 RSSI: -52")
+    assert a is not None
+    assert a.ssid == "MyNet"
+    assert a.bssid == "aa:bb:cc:dd:ee:ff" and a.channel == 6 and a.rssi == -52
+    b = wd.parse_marauder_ap("SSID: MyNet | BSSID: aa:bb:cc:dd:ee:ff | Ch: 6 | RSSI: -52")
+    assert b is not None and b.ssid == "MyNet"
+
+
 def test_to_wigle_row():
     obs = wd.ApObservation(bssid="aa:bb:cc:dd:ee:ff", ssid="Net", channel=6, rssi=-40, auth="[WPA2][ESS]")
     fix = wd.GpsFix(lat=48.1173, lon=11.5167, alt=545.4, has_fix=True)
@@ -124,3 +135,42 @@ def test_missing_rssi_does_not_overwrite_strong_reading():
     rows = [ln for ln in buf.getvalue().splitlines()[2:] if ln]
     assert len(rows) == 1
     assert rows[0].split(",")[6] == "-40" and rows[0].split(",")[7] == "48.117300"
+
+
+def test_multiline_marauder_scanall_is_reassembled():
+    # Marauder v1.12.3 and later can split one AP across serial lines. Wait for both BSSID and
+    # RSSI before writing a row.
+    buf = io.StringIO()
+    s = wd.WardriveSession(buf)
+    s.start()
+    s.update_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+    wrote = [s.observe(ln, now="2026-06-27 00:00:00")
+             for ln in ["ESSID: MyNet", "BSSID: aa:bb:cc:dd:ee:ff", "Ch: 6", "RSSI: -52"]]
+    assert wrote == [False, False, False, True]
+    rows = [ln for ln in buf.getvalue().splitlines()[2:] if ln]
+    assert len(rows) == 1
+    cols = rows[0].split(",")
+    assert cols[0] == "AA:BB:CC:DD:EE:FF"
+    assert cols[1] == "MyNet"
+    assert cols[4] == "6" and cols[5] == "2437"
+    assert cols[6] == "-52"
+    assert s.ap_count == 1
+
+
+def test_multiline_scanall_dedup_keeps_strongest_rssi():
+    # Missing RSSI looks like zero, so a parser that loses it would pin each AP to its first
+    # fix.
+    buf = io.StringIO()
+    s = wd.WardriveSession(buf)
+    s.start()
+    s.update_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+    for ln in ["ESSID: Cam", "BSSID: aa:bb:cc:dd:ee:ab", "RSSI: -70"]:
+        s.observe(ln, now="2026-06-27 00:00:00")
+    assert s.seen["aa:bb:cc:dd:ee:ab"] == -70
+    for ln in ["ESSID: Cam", "BSSID: aa:bb:cc:dd:ee:ab", "RSSI: -80"]:
+        s.observe(ln, now="2026-06-27 00:00:01")
+    assert s.seen["aa:bb:cc:dd:ee:ab"] == -70
+    for ln in ["ESSID: Cam", "BSSID: aa:bb:cc:dd:ee:ab", "RSSI: -30"]:
+        s.observe(ln, now="2026-06-27 00:00:02")
+    assert s.seen["aa:bb:cc:dd:ee:ab"] == -30
+    assert s.ap_count == 1

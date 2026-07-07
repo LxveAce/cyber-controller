@@ -131,6 +131,47 @@ def test_win_swap_script_gates_move_failure_with_breadcrumb():
     assert 'del "%~f0"' in s
 
 
+def test_apply_windows_writes_non_ascii_path_script(monkeypatch, tmp_path):
+    """The script's code page must preserve accented paths so cmd.exe moves and starts the right
+    file.
+    """
+    spawned = {}
+
+    def fake_popen(argv, **kw):
+        spawned["argv"] = argv
+        return object()  # the real code ignores the return value
+
+    monkeypatch.setattr(su.subprocess, "Popen", fake_popen)
+
+    cur = r"C:\Users\José\AppData\Local\Programs\cyber-controller\cyber-controller.exe"
+    new = cur + ".new"
+    su._apply_windows(cur, new, pid=4242)  # must not raise
+
+    script = spawned["argv"][-1]
+    assert os.path.isfile(script)
+    try:
+        with open(script, "rb") as fh:
+            text = fh.read().decode(su._oem_encoding())
+        assert "José" in text
+        assert "4242" in text
+        assert '\r\n' in text
+    finally:
+        os.remove(script)
+
+
+def test_apply_windows_encode_failure_is_fail_closed(monkeypatch):
+    """Callers handle SelfUpdateError even when the path can't be encoded."""
+    monkeypatch.setattr(su, "_oem_encoding", lambda: "ascii")  # force the accented path to be unencodable
+
+    def _no_spawn(*a, **k):
+        raise AssertionError("must not spawn the swap helper when the script can't be written")
+
+    monkeypatch.setattr(su.subprocess, "Popen", _no_spawn)
+
+    with pytest.raises(su.SelfUpdateError):
+        su._apply_windows(r"C:\Users\José\app.exe", r"C:\Users\José\app.exe.new", pid=1)
+
+
 def test_failed_update_marker_roundtrip(tmp_path):
     cur = tmp_path / "cyber-controller.exe"
     cur.write_bytes(b"OLD")

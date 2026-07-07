@@ -112,36 +112,86 @@ def channel_to_frequency(ch: int) -> int:
 
 
 _MAC_RE = re.compile(r"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})")
+_RSSI_RE = re.compile(r"RSSI[:=]?\s*(-?\d+)", re.I)
+_CH_RE = re.compile(r"\bCh(?:annel)?[:=]?\s*(\d+)", re.I)
+# Space-separated rows lack pipes. Stop at the next field and require a word boundary so BSSID
+# cannot double as an SSID label.
+_SSID_RE = re.compile(
+    r"\bE?SSID[:=]?\s*(.+?)(?:\s*\||\s+(?:B?SSID|Ch(?:annel)?|RSSI)[:=]|\s*$)", re.I
+)
+_AUTH_RE = re.compile(r"\b(WPA3|WPA2|WPA|WEP|OPEN)\b", re.I)
+
+
+def _extract_ap_fields(line: str) -> Dict[str, object]:
+    """Extract whatever AP fields appear on ONE serial line.
+
+    Returns a dict holding only the keys found among ``bssid`` / ``rssi`` / ``channel`` / ``ssid`` /
+    ``auth``. Shared by the single-line :func:`parse_marauder_ap` and the multi-line
+    :class:`_ApAccumulator` so both read a given field identically.
+    """
+    fields: Dict[str, object] = {}
+    m = _MAC_RE.search(line)
+    if m:
+        fields["bssid"] = m.group(1).lower()
+    rm = _RSSI_RE.search(line)
+    if rm:
+        fields["rssi"] = int(rm.group(1))
+    cm = _CH_RE.search(line)
+    if cm:
+        fields["channel"] = int(cm.group(1))
+    sm = _SSID_RE.search(line)
+    if sm:
+        fields["ssid"] = sm.group(1).strip()
+    am = _AUTH_RE.search(line)
+    if am:
+        tok = am.group(1).upper()
+        fields["auth"] = "[ESS]" if tok == "OPEN" else f"[{tok}][ESS]"
+    return fields
+
+
+def _obs_from_fields(fields: Dict[str, object]) -> ApObservation:
+    return ApObservation(
+        bssid=str(fields["bssid"]),
+        ssid=str(fields.get("ssid", "")),
+        channel=int(fields.get("channel", 0)),   # type: ignore[arg-type]
+        rssi=int(fields.get("rssi", 0)),          # type: ignore[arg-type]
+        auth=str(fields.get("auth", "[ESS]")),
+    )
 
 
 def parse_marauder_ap(line: str) -> Optional[ApObservation]:
-    """Tolerantly parse one ESP32/Marauder AP scan line into an :class:`ApObservation`.
-
-    Requires a BSSID (MAC). RSSI/channel/SSID/encryption are extracted if present (formats vary across
-    Marauder versions, so this is field-extraction rather than a fixed column parse).
+    """Parse one complete ESP32/Marauder line into an ApObservation. Require a BSSID. Extract
+    optional RSSI, channel, SSID and encryption by field because layouts vary. _ApAccumulator
+    handles multiline output from v1.12.3 onward.
     """
-    m = _MAC_RE.search(line)
-    if not m:
+    fields = _extract_ap_fields(line)
+    if "bssid" not in fields:
         return None
-    bssid = m.group(1).lower()
-    rssi = 0
-    rm = re.search(r"RSSI[:=]?\s*(-?\d+)", line, re.I)
-    if rm:
-        rssi = int(rm.group(1))
-    ch = 0
-    cm = re.search(r"\bCh(?:annel)?[:=]?\s*(\d+)", line, re.I)
-    if cm:
-        ch = int(cm.group(1))
-    ssid = ""
-    sm = re.search(r"\bE?SSID[:=]?\s*(.+?)\s*(?:\||$)", line, re.I)  # \b so 'BSSID' is not matched
-    if sm:
-        ssid = sm.group(1).strip()
-    auth = "[ESS]"
-    am = re.search(r"\b(WPA3|WPA2|WPA|WEP|OPEN)\b", line, re.I)
-    if am:
-        tok = am.group(1).upper()
-        auth = "[ESS]" if tok == "OPEN" else f"[{tok}][ESS]"
-    return ApObservation(bssid=bssid, ssid=ssid, channel=ch, rssi=rssi, auth=auth)
+    return _obs_from_fields(fields)
+
+
+class _ApAccumulator:
+    """Use one accumulator per serial stream. Marauder v1.12.3+ splits AP records across ESSID,
+    BSSID, RSSI and optional Ch lines, so parsing each line alone loses fields. Start fresh
+    at ESSID or SSID to prevent carryover. Emit an ApObservation once BSSID and RSSI are
+    present. Complete legacy and GhostESP pipe records emit immediately.
+    """
+
+    def __init__(self) -> None:
+        self._record: Optional[Dict[str, object]] = None
+
+    def feed(self, line: str) -> Optional[ApObservation]:
+        fields = _extract_ap_fields(line)
+        if not fields:
+            return None
+        if "ssid" in fields or self._record is None:
+            self._record = {}
+        self._record.update(fields)
+        if "bssid" in self._record and "rssi" in self._record:
+            obs = _obs_from_fields(self._record)
+            self._record = None
+            return obs
+        return None
 
 
 # An untrusted SSID can run a formula when Excel or Calc opens the file, even if the field
@@ -201,6 +251,7 @@ class WardriveSession:
     ap_count: int = 0
     seen: Dict[str, int] = field(default_factory=dict)  # bssid -> best RSSI
     _header_written: bool = False
+    _parser: _ApAccumulator = field(default_factory=_ApAccumulator)  # stitches multi-line AP records
 
     def start(self) -> None:
         self.out.write(wigle_preheader(self.app_version) + "\n")
@@ -225,7 +276,7 @@ class WardriveSession:
         """
         if not self._header_written:
             self.start()
-        obs = parse_marauder_ap(line)
+        obs = self._parser.feed(line)
         if obs is None or not self.has_fix:
             return False
         prev = self.seen.get(obs.bssid)
@@ -252,6 +303,9 @@ class MultiWardriveSession:
     seen: Dict[str, int] = field(default_factory=dict)          # bssid -> best RSSI (shared across boards)
     per_board: Dict[str, int] = field(default_factory=dict)     # port -> unique APs first seen by that board
     _header_written: bool = False
+    # Each port needs its own accumulator or simultaneous multi-line reports could combine
+    # fields from different boards.
+    _parsers: Dict[str, _ApAccumulator] = field(default_factory=dict)
 
     def start(self) -> None:
         self.out.write(wigle_preheader(self.app_version) + "\n")
@@ -288,7 +342,7 @@ class MultiWardriveSession:
         if not self._header_written:
             self.start()
         self.per_board.setdefault(port, 0)
-        obs = parse_marauder_ap(line)
+        obs = self._parsers.setdefault(port, _ApAccumulator()).feed(line)
         if obs is None or not self.has_fix:
             return False
         prev = self.seen.get(obs.bssid)
