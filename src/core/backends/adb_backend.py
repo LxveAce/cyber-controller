@@ -632,7 +632,10 @@ def install_manual(daemon_binary_path: str, on_line: Line,
 
     rc, output = adb_shell(f"test -f {_DEVICE_CONFIG} && echo EXISTS || echo MISSING",
                            on_line, serial=serial)
-    if "MISSING" in output:
+    # The probe exits zero for both answers. A failed or inconclusive probe leaves the config
+    # unknown. Skip the push only on a clean EXISTS because the daemon needs config.toml to
+    # start.
+    if not (rc == 0 and "EXISTS" in output):
         on_line("[rayhunter] pushing default config...")
         config_tmp = os.path.join(tempfile.gettempdir(), "rayhunter_config.toml")
         config_rc = 0

@@ -167,3 +167,58 @@ def test_loaded_validated_map_sends_stop(qapp, monkeypatch):
     tab._bj_stop()
     assert sent and sent[0][0] == "POST" and sent[0][1].endswith("/mode")
     assert "stop sent" in tab._bj_status.text().lower()
+
+
+def test_bj_http_request_translates_transport_error_to_control_unavailable(qapp, monkeypatch):
+    """Uncaught exceptions in Qt slots can abort the app. Transport failures must
+    surface as ControlUnavailable just like HTTP error responses.
+    """
+    import urllib.error
+    import urllib.request
+    from src.core.bluejammer_control import ControlUnavailable
+    from src.ui.qt.device_tab import DeviceTab
+
+    def _boom(*a, **k):
+        raise urllib.error.URLError("Network is unreachable")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    with pytest.raises(ControlUnavailable):
+        DeviceTab._bj_http_request("POST", "http://192.168.1.1/mode", "idle")
+
+
+def test_stop_with_validated_map_but_unreachable_device_is_safe(qapp, monkeypatch):
+    """When STOP cannot reach the device, show the power and web UI fallback guidance."""
+    import urllib.error
+    import urllib.request
+    from src.core.bluejammer_control import ControlMap, Mode
+
+    def _boom(*a, **k):
+        raise urllib.error.URLError("Network is unreachable")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    tab = _tab()
+    tab._bj_map = ControlMap(http_calls={Mode.IDLE: ("POST", "/mode", "idle")}, validated=True)
+    tab._bj_build_controller()
+    tab._bj_stop()
+    assert "unavailable" in tab._bj_status.text().lower()
+    assert "web ui" in tab._bj_status.text().lower()
+
+
+def test_arm_with_validated_map_but_unreachable_device_is_safe(qapp, monkeypatch):
+    """A timeout must leave the panel usable and report the failure."""
+    import socket
+    import urllib.request
+    from PyQt5.QtWidgets import QMessageBox
+    from src.core.bluejammer_control import ControlMap, Mode
+
+    def _timeout(*a, **k):
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _timeout)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Yes)
+    tab = _tab()
+    tab._bj_attest.setChecked(True)
+    tab._bj_map = ControlMap(http_calls={Mode.WIFI: ("POST", "/mode", "wifi")}, validated=True)
+    tab._bj_build_controller()
+    tab._bj_set_mode(Mode.WIFI)
+    assert "unavailable" in tab._bj_status.text().lower()

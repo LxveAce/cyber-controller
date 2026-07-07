@@ -35,7 +35,8 @@ def test_parse_bare_esp32_is_not_a_cyd():
     raw = _block("no", "none", "none", "resistive", "none", 0, 82)
     r = parse_report(raw)
     assert not r.is_cyd
-    assert r.variant == ""  # 'none' normalizes to empty so nothing gets pre-selected
+    assert r.responded
+    assert r.variant == ""
     assert "No CYD" in r.summary
 
 
@@ -57,6 +58,22 @@ def test_parse_uses_last_complete_block():
 def test_parse_empty_is_safe():
     r = parse_report("")
     assert not r.is_cyd and r.variant == "" and r.confidence == "none"
+
+
+def test_no_report_is_not_reported_as_bare_esp32():
+    # A missing report can mean a timeout or a missed reset. Calling it a bare ESP32 could lead
+    # to a build that blanks or mirrors the screen. Report no response so the user can retry.
+    for raw in ("", "boot noise\r\nrst:0x1 (POWERON)\r\nno probe here\r\n"):
+        r = parse_report(raw)
+        assert not r.responded, f"expected no-response for {raw!r}"
+        assert not r.is_cyd
+        assert "No CYD" not in r.summary
+        assert "No response" in r.summary
+
+
+def test_real_report_marks_responded():
+    r = parse_report(_block("yes", "high", "ILI9341", "resistive", "cyd_2432S028", 1, 2100))
+    assert r.responded and r.is_cyd
 
 
 def test_probe_binary_is_bundled():

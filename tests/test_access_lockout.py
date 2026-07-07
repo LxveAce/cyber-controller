@@ -115,8 +115,103 @@ def test_absent_gate_config_is_still_a_noop(temp_gate):
 def test_secure_delete_overwrites_and_removes(tmp_path):
     f = tmp_path / "secret.bin"
     f.write_bytes(b"sensitive-data" * 64)
-    pk._secure_delete(f)
+    assert pk._secure_delete(f) is True
     assert not f.exists()
+
+
+def test_secure_delete_reports_false_when_file_cannot_be_removed(tmp_path, monkeypatch):
+    """A file that survives both removal attempts may still contain the secret. Report
+    failure.
+    """
+    import pathlib
+
+    f = tmp_path / "secret.bin"
+    f.write_bytes(b"sensitive-data" * 64)
+
+    def _boom(*_a, **_k):
+        raise PermissionError("held open")
+
+    # Both the primary os.remove and the fallback path.unlink fail -> file survives.
+    monkeypatch.setattr(pk.os, "remove", _boom)
+    monkeypatch.setattr(pathlib.Path, "unlink", _boom)
+
+    assert pk._secure_delete(f) is False
+    assert f.exists()
+
+
+def test_duress_wipe_reports_false_when_a_secret_survives(temp_gate, tmp_path, monkeypatch):
+    """A locked or read-only file can leave recoverable ciphertext on disk. Both the
+    wipe and the gate must report failure.
+    """
+    import pathlib
+    from src.security import vault
+
+    data = tmp_path / "vault.enc"
+    data.write_bytes(b"ciphertext-that-must-not-survive" * 64)
+    hdr = tmp_path / "vault.hdr.json"  # absent -> skipped by the wipe
+    monkeypatch.setattr(vault, "_data_path", lambda: data)
+    monkeypatch.setattr(vault, "_hdr_path", lambda: hdr)
+
+    pk.set_admin_password("secret")   # gives _config_path() a real (removable) secret to target
+    pk.set_policy("password")
+
+    real_remove = pk.os.remove
+    real_unlink = pathlib.Path.unlink
+
+    def _blocked_remove(p, *a, **k):
+        if pathlib.Path(p) == data:
+            raise PermissionError("vault held open")
+        return real_remove(p, *a, **k)
+
+    def _blocked_unlink(self, *a, **k):
+        if pathlib.Path(self) == data:
+            raise PermissionError("vault held open")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(pk.os, "remove", _blocked_remove)
+    monkeypatch.setattr(pathlib.Path, "unlink", _blocked_unlink)
+
+    assert pk.trigger_duress_wipe() is False
+    assert data.exists(), "the vault ciphertext could not be deleted (as set up)"
+
+
+def test_check_access_does_not_report_wipe_that_did_not_happen(temp_gate, tmp_path, monkeypatch):
+    """Reaching the threshold alone cannot justify reporting a successful wipe."""
+    import pathlib
+    from src.security import vault
+
+    data = tmp_path / "vault.enc"
+    data.write_bytes(b"ciphertext" * 128)
+    hdr = tmp_path / "vault.hdr.json"
+    monkeypatch.setattr(vault, "_data_path", lambda: data)
+    monkeypatch.setattr(vault, "_hdr_path", lambda: hdr)
+
+    pk.set_admin_password("secret")
+    pk.set_policy("password")
+    pk.set_wipe_on_failures(3)
+
+    real_remove = pk.os.remove
+    real_unlink = pathlib.Path.unlink
+
+    def _blocked_remove(p, *a, **k):
+        if pathlib.Path(p) == data:
+            raise PermissionError("vault held open")
+        return real_remove(p, *a, **k)
+
+    def _blocked_unlink(self, *a, **k):
+        if pathlib.Path(self) == data:
+            raise PermissionError("vault held open")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(pk.os, "remove", _blocked_remove)
+    monkeypatch.setattr(pathlib.Path, "unlink", _blocked_unlink)
+
+    results = [pk.check_access(password="wrong") for _ in range(3)]
+    last_ok, last_reason = results[-1]
+
+    assert last_ok is False
+    assert data.exists(), "the vault ciphertext survived the blocked delete"
+    assert "wipe" not in last_reason.lower(), "must not claim a secure wipe that did not happen"
 
 
 def test_console_waits_for_key_under_default_both_policy(temp_gate, tmp_path, monkeypatch):

@@ -304,6 +304,10 @@ class MacroTab(QWidget):
                 self._display_macro(self._current_macro)
             except Exception as exc:
                 log.error("Failed to load macro: %s", exc)
+                # A failed load must not leave the previous macro ready to play.
+                self._current_macro = None
+                self._clear_display()
+                QMessageBox.warning(self, "Load Error", f"Failed to load macro:\n{exc}")
 
     def _on_load_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

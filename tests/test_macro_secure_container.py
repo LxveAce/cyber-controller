@@ -87,6 +87,33 @@ def test_macro_refuses_plaintext_when_enabled_but_locked(tmp_path, monkeypatch):
     assert not md.exists() or not any(md.glob("*.json"))
 
 
+def test_list_skips_malformed_plaintext_macros(tmp_path, monkeypatch):
+    """One unreadable macro must leave the rest of the catalog available."""
+    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+    monkeypatch.setattr(ss, "enabled", lambda: False)
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
+
+    rec = MacroRecorder(macros_dir=tmp_path / "macros")
+    good = rec.save_macro(Macro(name="Good", steps=[MacroStep(command="scanap")]))
+    assert good.suffix == ".json"
+
+    md = tmp_path / "macros"
+    (md / "bad_array.json").write_text("[]", encoding="utf-8")
+    (md / "bad_steps.json").write_text('{"name":"x","steps":5}', encoding="utf-8")
+    (md / "not_json.json").write_text("{not json", encoding="utf-8")
+
+    listed = rec.list_saved_macros()
+
+    by_name = {x["name"]: x for x in listed}
+    assert "Good" in by_name
+    assert by_name["Good"]["step_count"] == 1
+    assert not any(x["path"].endswith("bad_array.json") for x in listed)
+    # An object with invalid steps still has a catalog entry with zero steps.
+    assert all(isinstance(x["step_count"], int) for x in listed)
+    salvaged = [x for x in listed if x["path"].endswith("bad_steps.json")]
+    assert all(x["step_count"] == 0 for x in salvaged)
+
+
 def test_enabled_fails_closed_on_settings_error(monkeypatch):
     """Treating a settings error as disabled would allow a plaintext write."""
     import src.config.settings as settings_mod

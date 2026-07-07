@@ -39,10 +39,18 @@ class CydResult:
     variant: str = ""            # marauder variant key ("" when not a CYD)
     label: str = ""
     ldr: int = -1
+    responded: bool = False      # True only when a parseable probe report block was actually seen
     raw: str = ""                # the parsed probe block, for the log / bug reports
 
     @property
     def summary(self) -> str:
+        # A missing report can mean the probe isn't running or we missed the reset window during
+        # USB re-enumeration. It can't establish that the board is a bare ESP32.
+        if not self.responded:
+            return (
+                "No response from the detection probe — the board emitted no readable report. "
+                "Re-flash the probe and retry (this is NOT a confirmed bare ESP32)."
+            )
         if not self.is_cyd:
             return "No CYD display detected on this board (looks like a bare ESP32)."
         return f"Detected {self.label or self.variant}  —  confidence: {self.confidence}"
@@ -56,6 +64,7 @@ def _grab(text: str, pattern: str, default: str = "") -> str:
 def parse_report(raw: str) -> CydResult:
     """Parse the probe's serial output into a CydResult, using the last complete report block."""
     blocks = [b for b in raw.split("=====CYD_PROBE=====") if "CYD=" in b]
+    responded = bool(blocks)  # no CYD= block means the probe never reported — can't judge the panel
     block = blocks[-1] if blocks else raw
     is_cyd = _grab(block, r"CYD=(\w+)") == "yes"
     conf = _grab(block, r"CONF=(\w+)", "none")
@@ -74,6 +83,7 @@ def parse_report(raw: str) -> CydResult:
         variant=variant,
         label=VARIANT_LABELS.get(variant, variant),
         ldr=ldr,
+        responded=responded,
         raw=block.strip(),
     )
 
