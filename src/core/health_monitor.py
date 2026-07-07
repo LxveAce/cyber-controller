@@ -17,16 +17,9 @@ _DEFAULT_INTERVAL = 5.0
 
 
 class HealthMonitor:
-    """Monitor system and device health metrics.
-
-    Runs a background polling thread that calls registered callbacks
-    with updated metrics every ``interval`` seconds.
-
-    System metrics (via psutil):
-        cpu_percent, memory_percent, disk_percent, battery_percent, gps_fix
-
-    Device metrics (via serial query):
-        firmware_version, uptime, signal_strength, last_seen
+    """Send system and device metrics to callbacks every ``interval`` seconds on the polling
+    thread. Device connections supply status and last_seen. The handshake can supply
+    firmware_version. Uptime and signal strength keep their registered defaults.
     """
 
     def __init__(self, interval: float = _DEFAULT_INTERVAL) -> None:
@@ -41,6 +34,8 @@ class HealthMonitor:
         self._callbacks: list[HealthCallback] = []
 
         self._device_connections: dict[str, Any] = {}
+
+        self._dm: Any = None
 
     def on_update(self, callback: HealthCallback) -> None:
         """Register a callback fired on each polling cycle.
@@ -74,6 +69,19 @@ class HealthMonitor:
             self._device_connections.pop(port, None)
             self._device_health.pop(port, None)
         log.debug("HealthMonitor: unregistered device %s", port)
+
+    def attach_device_manager(self, device_manager: Any) -> None:
+        """Register known devices and follow the manager's connect and disconnect events.
+        Detection precedes opening the serial port, so each poll asks the manager for the
+        live connection again.
+        """
+        self._dm = device_manager
+        for dev in device_manager.list_devices():
+            self.register_device(dev.port, device_manager.get_connection(dev.port))
+        device_manager.on_device_connected(
+            lambda d: self.register_device(d.port, device_manager.get_connection(d.port))
+        )
+        device_manager.on_device_disconnected(lambda d: self.unregister_device(d.port))
 
     @staticmethod
     def get_system_health() -> dict[str, Any]:
@@ -116,8 +124,10 @@ class HealthMonitor:
     def get_device_health(self, port: str) -> dict[str, Any]:
         """Get health metrics for a specific device.
 
-        If a serial connection is available, attempts to query the device
-        for firmware version and uptime. Otherwise returns cached data.
+        If a live serial connection is available for the port, refreshes
+        ``last_seen``/``status`` from its connection state; otherwise returns the
+        cached data. ``firmware_version``/``uptime``/``signal_strength`` are not yet
+        queried over serial and stay at their registered defaults.
 
         Args:
             port: Serial port identifier.
@@ -156,6 +166,23 @@ class HealthMonitor:
         with self._lock:
             return {port: dict(info) for port, info in self._device_health.items()}
 
+    def _refresh_device_health(self) -> None:
+        """Refresh each registered device's cache once per poll. Ask the manager for each
+        connection again because the serial link can open after detection.
+        """
+        with self._lock:
+            ports = list(self._device_connections.keys())
+            dm = self._dm
+        for port in ports:
+            if dm is not None:
+                conn = dm.get_connection(port)
+                with self._lock:
+                    if port in self._device_connections:
+                        self._device_connections[port] = conn
+            health = self.get_device_health(port)
+            with self._lock:
+                self._device_health[port] = health
+
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
@@ -186,13 +213,7 @@ class HealthMonitor:
                 with self._lock:
                     self._system_health = system
 
-                # Update device health
-                with self._lock:
-                    ports = list(self._device_connections.keys())
-                for port in ports:
-                    health = self.get_device_health(port)
-                    with self._lock:
-                        self._device_health[port] = health
+                self._refresh_device_health()
 
                 payload = {
                     "system": system,

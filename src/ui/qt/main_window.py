@@ -160,8 +160,9 @@ class CyberControllerWindow(QMainWindow):
         self._dms_auth.set_auth_handler(self._dms_password_prompt)
         self._dms_auth.set_result_handler(self._dms_auth_result)
 
-        # Start health monitor polling
+        # The monitor needs connection events to populate device health.
         self._health.start()
+        self._health.attach_device_manager(self._dm)
 
         self.setWindowTitle(f"Cyber Controller v{_VERSION}")
         # The desktop minimum can exceed the screen on a small panel. Clamp both the minimum and
@@ -390,6 +391,7 @@ class CyberControllerWindow(QMainWindow):
         # Device list
         self._sidebar_device_list = QListWidget()
         self._sidebar_device_list.currentItemChanged.connect(self._on_sidebar_device_selected)
+        self.device_selected.connect(self._focus_device_in_devices_tab)
         sidebar_layout.addWidget(self._sidebar_device_list)
 
         # Quick-action buttons
@@ -473,7 +475,7 @@ class CyberControllerWindow(QMainWindow):
         # leads, with Health (host + device-health gauges) alongside it. Both are RE-PARENTED into one inner
         # QTabWidget here, never recreated, so every self._device_tab / self._health_tab reference (dual-depth
         # fan-out, the serial-mirror path, palette, tests) keeps working. Navigate via _show_subtab().
-        self._device_tab = DeviceTab(self._dm, self._pool, self._ingestor)
+        self._device_tab = DeviceTab(self._dm, self._pool, self._ingestor, recorder=self._macro)
         self._device_tab._dms_auth = self._dms_auth
         self._health_tab = HealthTab(self._health)
         self._connect_surface = QTabWidget()
@@ -1109,6 +1111,16 @@ class CyberControllerWindow(QMainWindow):
         if port:
             self.device_selected.emit(port)
 
+    def _focus_device_in_devices_tab(self, port: str) -> None:
+        """Sync a sidebar device selection to the Devices tab: select the matching device there (so the
+        tab's active device — Send / Connect / terminal — follows the sidebar) and focus that tab. This
+        is the subscriber for the device_selected signal; without it the sidebar selection drove nothing."""
+        tab = getattr(self, "_device_tab", None)
+        if tab is None or not port:
+            return
+        if tab.select_port(port):
+            self._show_subtab(self._connect_surface, self._device_tab)
+
     def _on_sidebar_scan(self) -> None:
         """Scan ports and refresh the sidebar."""
         for dev in self._dm.scan_ports():
@@ -1129,6 +1141,8 @@ class CyberControllerWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._mode_badge)
 
         self._refresh_status()
+        # The interface mode is applied before the status bar exists.
+        self._sync_mode_chrome()
 
     def _refresh_status(self) -> None:
         n = len(self._dm.list_connected())

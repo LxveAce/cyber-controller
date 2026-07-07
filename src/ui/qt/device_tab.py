@@ -84,12 +84,14 @@ class _ProbeSignal(QObject):
 
 class DeviceTab(QWidget):
 
-    def __init__(self, dm: DeviceManager, pool=None, ingestor=None) -> None:
+    def __init__(self, dm: DeviceManager, pool=None, ingestor=None, recorder=None) -> None:
         super().__init__()
         self._dm = dm
         # The shared pool makes sightings available to other devices through AutoRouter.
         self._pool = pool
         self._ingestor = ingestor
+        # The shared recorder ignores commands outside a recording.
+        self._recorder = recorder
         if self._pool is not None and self._ingestor is None:
             from src.core.target_ingest import TargetIngestor
             self._ingestor = TargetIngestor(self._pool)
@@ -359,6 +361,21 @@ class DeviceTab(QWidget):
             if not self._dm.get_device(dev.port):
                 self._dm.add_device(dev)
         self._refresh_devices()
+
+    def select_port(self, port: str) -> bool:
+        """Refresh first to include newly added devices. Selecting a matching row
+        triggers _on_device_selected to sync the port, connection, terminal label and
+        buttons. Return True on selection.
+        """
+        if not port:
+            return False
+        self._refresh_devices()
+        for i in range(self._device_list.count()):
+            item = self._device_list.item(i)
+            if item is not None and item.data(Qt.UserRole) == port:
+                self._device_list.setCurrentItem(item)
+                return True
+        return False
 
     def _on_device_selected(self, current: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
         if current is None:
@@ -873,6 +890,8 @@ class DeviceTab(QWidget):
             except Exception:
                 pass
             self._active_conn.write(cmd)
+            if self._recorder is not None:
+                self._recorder.record_command(cmd)
             self._terminal.append(f"> {cmd}")
             self._cmd_input.clear()
         except Exception as exc:

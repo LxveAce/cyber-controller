@@ -132,6 +132,7 @@ try:  # Keep projection helpers usable without Qt.
         QGraphicsView,
         QHBoxLayout,
         QLabel,
+        QPlainTextEdit,
         QPushButton,
         QVBoxLayout,
         QWidget,
@@ -263,6 +264,14 @@ try:  # Keep projection helpers usable without Qt.
             self._legend.setStyleSheet("color:#8b949e;")
             root.addWidget(self._legend)
 
+            # Keep worker diagnostics in the log. The status label returns to Idle immediately
+            # and can hide a startup failure.
+            self._live_log = QPlainTextEdit()
+            self._live_log.setReadOnly(True)
+            self._live_log.setMaximumHeight(90)
+            self._live_log.setPlaceholderText("Live scan messages appear here.")
+            root.addWidget(self._live_log)
+
             self.set_geojson({"type": "FeatureCollection", "features": []})
 
         def set_session(self, session: Any) -> None:
@@ -373,6 +382,7 @@ try:  # Keep projection helpers usable without Qt.
             self._live_worker = _FlockWorker(gps, 9600, dev, 115200, self._default_checkpoint_path())
             self._live_worker.updated.connect(self._on_live_update)
             self._live_worker.status.connect(self._on_live_status)
+            self._live_worker.line.connect(self._on_live_line)
             self._live_worker.stopped.connect(self._on_live_stopped)
             self._live_worker.start()
             self._btn_live.setText("Stop scan")
@@ -386,6 +396,10 @@ try:  # Keep projection helpers usable without Qt.
 
         def _on_live_status(self, fix_text: str, count: int) -> None:
             self._live_status.setText(f"Fix: {fix_text} · {count} camera(s)")
+
+        def _on_live_line(self, msg: str) -> None:
+            # A port error or missing dependency must stay visible after the worker stops.
+            self._live_log.appendPlainText(msg)
 
         def _on_live_stopped(self) -> None:
             self._live_worker = None

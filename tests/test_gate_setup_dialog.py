@@ -47,6 +47,69 @@ def test_gate_setup_dialog_sets_and_clears(qapp, monkeypatch, tmp_path):
     assert pk.is_configured() is False
 
 
+def test_gate_setup_dialog_password_change_rekeys_vault_in_sync(qapp, monkeypatch, tmp_path):
+    """Updating the gate before opening a password-only vault could lock the owner out of the
+    vault.
+    """
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path / "vault"))
+    from src.ui.qt import gate_setup_dialog as gsd
+    monkeypatch.setattr(gsd.QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(gsd.QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(gsd.pk, "list_removable_drives", lambda: [])
+
+    from src.security import physical_key as pk
+    from src.security import vault
+
+    d = gsd.GateSetupDialog()
+    # First-time setup has no vault to unlock.
+    d._pw1.setText("old"); d._pw2.setText("old")
+    d._set_password()
+    assert vault.is_provisioned() and "password" in vault.factors()
+    v = vault.open_vault({"password": b"old"})
+    assert v is not None
+    v.set("note", "launch codes")
+
+    # Re-keying the vault requires the current password.
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("old", True))
+    d._pw1.setText("new"); d._pw2.setText("new")
+    d._set_password()
+
+    assert pk.verify_admin_password("new") is True
+    assert pk.verify_admin_password("old") is False
+    v_new = vault.open_vault({"password": b"new"})
+    assert v_new is not None and v_new.get("note") == "launch codes"
+    assert vault.open_vault({"password": b"old"}) is None
+
+
+def test_gate_setup_dialog_wrong_current_password_no_desync(qapp, monkeypatch, tmp_path):
+    """If the current password cannot open the vault, the gate verifier must stay unchanged."""
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path / "vault"))
+    from src.ui.qt import gate_setup_dialog as gsd
+    monkeypatch.setattr(gsd.QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(gsd.QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(gsd.pk, "list_removable_drives", lambda: [])
+
+    from src.security import physical_key as pk
+    from src.security import vault
+
+    d = gsd.GateSetupDialog()
+    d._pw1.setText("old"); d._pw2.setText("old")
+    d._set_password()
+    vault.open_vault({"password": b"old"}).set("note", "keep")
+
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("WRONG", True))
+    d._pw1.setText("new"); d._pw2.setText("new")
+    d._set_password()
+
+    assert pk.verify_admin_password("old") is True
+    assert pk.verify_admin_password("new") is False
+    v_old = vault.open_vault({"password": b"old"})
+    assert v_old is not None and v_old.get("note") == "keep"
+    assert vault.open_vault({"password": b"new"}) is None
+
+
 def test_settings_tab_has_gate_button(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     from src.ui.qt.settings_tab import SettingsTab
