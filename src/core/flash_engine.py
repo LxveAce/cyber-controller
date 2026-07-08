@@ -990,6 +990,23 @@ class FlashEngine:
             on_line(f"[sd] target {device} is busy with another flash/backup/erase — aborted.")
             return False
 
+    def detect_cyd(self, port: str, *, flash_probe: bool = True,
+                   read_secs: float = 6.0, progress: Callable[[str], None] | None = None):
+        """Flash the bundled probe if requested and return its panel report as a
+        ``CydResult``. Share the flash, backup and erase reservation because two esptool
+        runs on one port can brick the board. Raise :class:`_PortBusy` on contention.
+        """
+        from src.core.cyd_detect import detect_cyd as _detect_cyd
+        with self._port_guard(port):
+            with self._lock:
+                self._status = FlashStatus.FLASHING
+            try:
+                return _detect_cyd(port, flash_probe=flash_probe,
+                                   read_secs=read_secs, progress=progress)
+            finally:
+                with self._lock:
+                    self._status = FlashStatus.DONE
+
     def backup(
         self,
         port: str,
