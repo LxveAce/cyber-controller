@@ -111,9 +111,12 @@ def test_generated_web_password_goes_to_console_not_logs(monkeypatch, capsys) ->
     assert generated
 
     err = capsys.readouterr().err
-    m = re.search(r"password:\s*(\S+)", err)
+    # Match the indented value line. A loose match can span the newline after the header and
+    # capture the next label.
+    m = re.search(r"(?m)^\s+password:\s*(\S+)", err)
     assert m, f"generated password not shown on the console: {err!r}"
     shown_pw = m.group(1)
+    assert ":" not in shown_pw, f"captured a label, not the password: {shown_pw!r}"
 
     assert all(shown_pw not in rec for rec in records), "generated web password leaked into logs"
     assert any("shown on the console" in rec for rec in records)

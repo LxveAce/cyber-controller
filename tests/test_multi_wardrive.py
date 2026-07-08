@@ -62,16 +62,15 @@ def test_no_fix_logs_nothing():
     assert s.ap_count == 0
 
 
-def test_missing_rssi_from_another_board_does_not_hijack_merged_row():
-    # A generic AP line lacking an RSSI token (common on a mixed-firmware deck) defaults rssi=0. A raw
-    # `0 <= -40` comparison would let it overwrite the merged strongest-RSSI row and its shared location.
+def test_zero_rssi_from_another_board_does_not_hijack_merged_row():
+    # RSSI 0 means no signal. Comparing it numerically would let it replace a stronger negative
+    # reading and its location.
     buf = io.StringIO()
     s = wd.MultiWardriveSession(buf)
     s.update_gps(FIX)
     assert s.observe("COM3", "BSSID:AA:BB:CC:DD:EE:FF RSSI:-40 Ch:6 ESSID:N") is True     # strong, first-seen
     assert list(s.seen.values()) == [-40]
-    # Same BSSID on another board, but no parseable RSSI -> rssi=0 (missing sentinel), must NOT overwrite.
-    assert s.observe("COM4", "BSSID:AA:BB:CC:DD:EE:FF Ch:6 ESSID:N") is False
+    assert s.observe("COM4", "BSSID:AA:BB:CC:DD:EE:FF RSSI:0 Ch:6 ESSID:N") is False
     assert list(s.seen.values()) == [-40]
     assert s.per_board.get("COM4", 0) == 0
     rows = [ln for ln in buf.getvalue().splitlines()[2:] if ln]
