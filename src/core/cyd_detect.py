@@ -34,6 +34,7 @@ VARIANT_LABELS = {
 class CydResult:
     is_cyd: bool = False
     confidence: str = "none"     # high / medium / low / none
+    ambiguous: bool = False      # ST7789 can be a fallback when the panel ID is unknown
     controller: str = "none"     # ILI9341 / ST7796 / ST7789 / none
     touch: str = ""              # resistive / capacitive
     variant: str = ""            # marauder variant key ("" when not a CYD)
@@ -53,6 +54,11 @@ class CydResult:
             )
         if not self.is_cyd:
             return "No CYD display detected on this board (looks like a bare ESP32)."
+        if self.ambiguous:
+            return (
+                f"Best guess {self.label or self.variant}  —  confidence: {self.confidence} "
+                "(panel controller not positively identified; verify the variant before flashing)."
+            )
         return f"Detected {self.label or self.variant}  —  confidence: {self.confidence}"
 
 
@@ -75,9 +81,25 @@ def parse_report(raw: str) -> CydResult:
         variant = ""
     ldr_vals = re.findall(r"LDR=(-?\d+)", block)
     ldr = int(ldr_vals[-1]) if ldr_vals else -1
+
+    # Probe confidence uses liveness and the LDR alone (tools/cyd_probe/src/main.cpp). A failed
+    # controller ID read can put a 2.8" ILI9341 in the ST7789 fallback even at high confidence.
+    # Check register 04 before trusting the variant.
+    ambiguous = False
+    if is_cyd and ctrl == "ST7789":
+        r04 = int(_grab(block, r"04=0x([0-9A-Fa-f]+)", "0"), 16)
+        r04hi = (r04 >> 24) & 0xFF or (r04 >> 16) & 0xFF  # matches the probe's r04hi derivation
+        cap = int(_grab(block, r"cap_i2c=0x([0-9A-Fa-f]+)", "0"), 16)
+        # Without a register signature or capacitive touch the probe defaults to 2-USB. That
+        # guess can leave an ILI9341 screen blank.
+        if r04hi not in (0x85, 0x81) and cap == 0:
+            ambiguous = True
+            conf = "low"
+
     return CydResult(
         is_cyd=is_cyd,
         confidence=conf,
+        ambiguous=ambiguous,
         controller=ctrl,
         touch=touch,
         variant=variant,
