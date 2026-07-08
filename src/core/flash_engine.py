@@ -41,7 +41,9 @@ class _PortBusy(Exception):
 
 ProgressCallback = Callable[[int, str], None]  # (percent, message)
 
-_RE_PROGRESS = re.compile(r"(\d+)\s*%")
+# Consume the fractional part so "27.6%" gives 27. Matching digits immediately before % would
+# give 6.
+_RE_PROGRESS = re.compile(r"(\d+)(?:\.\d+)?\s*%")
 
 
 class FlashStatus(Enum):
