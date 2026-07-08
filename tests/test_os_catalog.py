@@ -224,6 +224,38 @@ def test_verify_gpg_detached_no_fingerprint_defers_not_trusts(monkeypatch):
     assert oc.verify_gpg_detached("img", "sig", None, _silent) is None
 
 
+def test_verify_gpg_detached_missing_pubkey_defers_to_sha(monkeypatch):
+    # A fresh keyring can lack the signing key. NO_PUBKEY without VALIDSIG leaves the signature
+    # unknown, so SHA-256 still applies.
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is None
+
+
+def test_verify_gpg_detached_bad_signature_still_refuses(monkeypatch):
+    # BADSIG without a missing-key marker is evidence of tampering and must stop the write.
+    _mock_gpg_status(monkeypatch, f"[GNUPG:] BADSIG {_PARROT_FPR} signer\n")
+    assert oc.verify_gpg_detached("img", "sig", _PARROT_FPR, _silent) is False
+
+
+def test_verify_clearsigned_missing_pubkey_defers_to_sha(monkeypatch):
+    _mock_gpg_status(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is None
+
+
+def test_flash_kali_missing_pubkey_falls_to_sha_with_note(img, monkeypatch):
+    path, sha = img
+    _mock_gpg_status(monkeypatch, "[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: 0)
+    monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
+    r = oc.Resolved(image_id="kali", version="2026.2", image_url="https://x", image_type="iso",
+                    verify_model="checksums_sig", sha256=sha, gpg_fingerprint=_PARROT_FPR)
+    msgs: list[str] = []
+    rc = oc.flash_os_image(oc.get_image("kali"), r, path, r"\\.\PhysicalDrive9", msgs.append,
+                           checksums_path=path, checksums_sig_path=path + ".gpg", confirmed=True)
+    assert rc == 0
+    assert any("was not verified" in m for m in msgs), msgs
+
+
 def test_verify_clearsigned_good_matching_fingerprint(monkeypatch):
     _mock_gpg_status(monkeypatch, f"[GNUPG:] VALIDSIG {_PARROT_FPR}\n[GNUPG:] GOODSIG\n")
     assert oc.verify_gpg_clearsigned("hashes.txt", _PARROT_FPR, _silent) is True

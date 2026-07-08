@@ -35,7 +35,8 @@ DEFAULTS: dict[str, Any] = {
         "dedup_by_mac": True,
     },
     "vault": {
-        "dir": str(Path.home() / ".cyber-controller" / "firmware"),
+        # Keep this path in sync with firmware_vault._DEFAULT_VAULT_DIR.
+        "dir": str(Path.home() / ".cyber-controller" / "firmware_vault"),
     },
     # Warnings let the user proceed. suppress_all_warnings disables them without changing which
     # commands are available.
