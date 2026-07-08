@@ -59,6 +59,9 @@ class DeviceManager:
 
         self._on_connected: list[DeviceCallback] = []
         self._on_disconnected: list[DeviceCallback] = []
+        # The hub needs (port, conn) for both serial ports and injected links so scans reach the
+        # shared pool regardless of who opened the connection.
+        self._on_conn_opened: list = []
 
         self._hotplug: HotPlugMonitor | None = None
 
@@ -67,6 +70,12 @@ class DeviceManager:
 
     def on_device_disconnected(self, cb: DeviceCallback) -> None:
         self._on_disconnected.append(cb)
+
+    def on_connection_opened(self, cb) -> None:
+        """Call ``cb(port, conn)`` for a newly opened or attached connection so the hub
+        can attach its TargetIngestor to every live port.
+        """
+        self._on_conn_opened.append(cb)
 
     def add_device(self, device: Device) -> None:
         """Add or update a device in the registry."""
@@ -189,6 +198,8 @@ class DeviceManager:
                 to_close.disconnect()  # outside the lock (disconnect joins the reader thread)
             if removed:
                 raise KeyError(f"Device on port {port} was removed during connect")
+            # Notify the hub once per new connection, outside the state lock.
+            self._fire_conn_opened(port, conn)
             return conn
 
     def close_connection(self, port: str, owner: str | None = None) -> None:
@@ -260,6 +271,7 @@ class DeviceManager:
             if owner:
                 self._conn_owners.setdefault(port, set()).add(owner)
         self._fire_connected(device)
+        self._fire_conn_opened(port, conn)
         return conn
 
     def probe(self, port: str, *, timeout: float = 0.8):
@@ -352,6 +364,13 @@ class DeviceManager:
                 cb(device)
             except Exception:
                 log.exception("on_disconnected callback error")
+
+    def _fire_conn_opened(self, port: str, conn: Any) -> None:
+        for cb in self._on_conn_opened:
+            try:
+                cb(port, conn)
+            except Exception:
+                log.exception("on_connection_opened callback error")
 
     def shutdown(self) -> None:
         """Stop hotplug monitor and close all connections."""

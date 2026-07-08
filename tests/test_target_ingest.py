@@ -42,6 +42,25 @@ def _wire():
     return conn, pool, routed
 
 
+def test_opened_connection_auto_feeds_pool_via_hub():
+    # Wardrive, Broadcast and injected links can open connections without the Devices tab. The
+    # hub must attach the ingestor through the common connection hook.
+    from src.core.cross_comm_hub import CrossCommHub
+    from src.core.device_manager import DeviceManager
+    from src.models.device import Device
+
+    dm = DeviceManager()
+    hub = CrossCommHub(dm)
+    dev = Device(port="COM_W", name="Wardrive board", firmware="marauder")
+    conn = _FakeConn("COM_W")
+    dm.attach_connection(dev, conn)
+
+    assert hub.pool.count == 0
+    conn.feed(_AP_LINE)
+    macs = [t.mac.lower() for t in hub.pool.all()]
+    assert "de:ad:be:ef:00:11" in macs, "an opened device's scan must feed the shared pool automatically"
+
+
 def test_parser_line_actually_matches():
     ev = get_protocol("marauder").parse_line(_AP_LINE)
     assert ev is not None and ev.event_type == "ap_found", ev
