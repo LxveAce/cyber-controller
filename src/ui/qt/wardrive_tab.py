@@ -407,6 +407,24 @@ class WardriveTab(QWidget):
         self._btn_start.setEnabled(True)
         self._btn_stop.setEnabled(False)
 
+    def shutdown(self) -> None:
+        """The main window must call this from closeEvent because child tabs receive no
+        close event. Stop the scan, release the owned ports and flush and close the
+        WiGLE CSV.
+        """
+        if self._btn_stop.isEnabled():   # a capture is active
+            try:
+                self._on_stop()
+            except Exception:            # noqa: BLE001 — teardown must never raise
+                pass
+        # The _dm-less fallback worker is a QThread; join it so it isn't destroyed mid-run on exit.
+        w = getattr(self, "_worker", None)
+        try:
+            if w is not None and hasattr(w, "isRunning") and w.isRunning():
+                w.wait(3000)
+        except RuntimeError:
+            pass
+
     def _logmsg(self, msg: str) -> None:
         self._log.appendPlainText(msg)
         log.info("WardriveTab: %s", msg)
