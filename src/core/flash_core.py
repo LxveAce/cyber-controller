@@ -1761,15 +1761,7 @@ class MinigotchiV3Profile(FirmwareProfile):
         return "0x0"
 
 
-# --------------------------------------------------------------------------- #
-# Generic JSON-driven profile  (Stage 1 hybrid model)
-# --------------------------------------------------------------------------- #
-# Reproduces the hardcoded FirmwareProfile subclasses above from a JSON config +
-# a small named-resolver registry (modeled on os_catalog._RESOLVERS), so adding a
-# firmware/board becomes "drop a JSON". The golden-locked base flash_assets() is
-# REUSED UNCHANGED. See command-center/projects/flasher-stage1-DESIGN.md. The old
-# subclasses remain the equivalence ORACLE (tests/test_generic_equiv.py) until the
-# registry swap — GenericProfile is additive and not yet wired into PROFILES.
+# tests/test_generic_equiv.py checks the JSON resolvers against the built-in profiles.
 
 def _regex_flags(names: Optional[List[str]]) -> int:
     flags = 0

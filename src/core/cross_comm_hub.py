@@ -1,19 +1,6 @@
-"""Cross-comm hub — the single assembly point for the device-node spine.
-
-Before this, the six cross-comm parts (EventBus, TargetPool, TargetIngestor, AutoRouter, BroadcastEngine,
-ActionResolver) plus the "write a routed command to a port" callback were hand-wired inside the Qt main
-window's ``__init__`` — six independently-constructed peers tangled up with UI setup. That is exactly the
-"clunky cross-comm" the rework targets.
-
-:class:`CrossCommHub` collapses that assembly into one place and one object. Given a
-:class:`DeviceManager` (the node registry), it builds and owns the whole cross-comm layer and exposes each
-part as an attribute, so a UI is a *thin consumer* (``hub.router``, ``hub.pool``, …) instead of the assembler.
-The routed-command sink (:meth:`send_to_port`) lives here too — it is pure core logic (resolve the target's
-line terminator, write to its serial connection), with no Qt dependency, so it belongs on the spine rather
-than on a window.
-
-This is behavior-preserving: same parts, same wiring, just assembled once in core. See command-center
-``cc-rework-PLAN.md`` (stage S2).
+"""Connect the DeviceManager registry to the shared event bus, target pool and routing
+rules. The hub owns the subscriptions and handles routed serial writes, including each
+device's line ending, without Qt.
 """
 
 from __future__ import annotations

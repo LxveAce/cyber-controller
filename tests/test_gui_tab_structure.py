@@ -1,12 +1,5 @@
-"""S0 characterization — locks the current main-window tab structure.
-
-This is a *characterization* test (a safety net), not a behavior change: it captures the tab set,
-their titles, order, and the widget identity behind each tab exactly as they are today. The S4 GUI
-overhaul will regroup these tabs — when it does, this test fails loudly and forces an intentional,
-reviewed update of the expected structure rather than a silent drift. Pairs with the tab-grouping
-inventory + IA proposal in command-center/projects/cc-GUI-OVERHAUL-PROGRAM.md.
-
-Construction mirrors tests/test_dual_depth_ui.py::_make_window (offscreen Qt, real core objects).
+"""The main window must mount the same widget instances its attributes expose, in the order shown
+on the navigation rail.
 """
 
 from __future__ import annotations

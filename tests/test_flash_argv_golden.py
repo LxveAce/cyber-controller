@@ -3,32 +3,6 @@
 Normalize paths for portability. Downloads and esptool are stubbed and no hardware is
 used. Update only after a reviewed change.
 
-Stage 0 of the flasher-consolidation (see command-center/projects/
-flasher-consolidation-PLAN.md). This LOCKS the per-profile, flash-critical
-decisions so a future generic / JSON-driven profile rewrite (Stage 1) can be
-proven *argv-identical* to today's hardware-validated behavior before anything
-is shipped.
-
-What it captures, per profile in ``flash_core.PROFILES`` × chip:
-    * ``image_model`` (merged-single-bin vs multi-file-offsets) + ``supports_suicide``;
-    * per-chip ``app_offset`` and the **app-mode** esptool argv;
-    * the **full-mode** support-file offsets (bootloader / partitions / boot_app0 —
-      incl. the hardware-critical ESP32-C5 0x2000 bootloader) and the full-mode argv.
-
-Deterministic by construction: NO network, NO esptool, NO device. We monkeypatch
-``flash_core._run_stream`` (captures argv instead of spawning esptool) and the
-download helpers ``download_to`` / ``download_and_extract`` / ``_github_latest``
-(so ``support_files`` returns its offset map without fetching anything — the
-offset KEYS are computed locally; only the file PATHS would be downloaded).
-``sys.executable`` (argv[0]) is normalized to ``"<py>"`` and downloaded paths to
-``"<file>"`` so the golden is portable across machines.
-
-NOTE: a few profiles flash via a non-esptool backend at runtime (rtl8720/adb/sd),
-but they still inherit the shared ``flash_assets``; capturing it locks that shared
-plumbing too. Merged-image profiles legitimately have no support files (recorded
-as ``{"support": null}``).
-
-Regenerate INTENTIONALLY (only after a reviewed behavior change):
     UPDATE_FLASH_GOLDEN=1 py -m pytest tests/test_flash_argv_golden.py -q
 """
 

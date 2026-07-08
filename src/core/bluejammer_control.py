@@ -1,11 +1,4 @@
-"""BlueJammer-V2 remote controller — UART-first (no AP/IP), with the Wi-Fi web UI as an option.
-
-The device exposes two control surfaces (see command-center/projects/cc-bluejammer-reverse-eng-PLAN.md):
-
-* **UART (primary, no AP/IP):** the inter-board link the BW16 uses to command the ESP32 (115200, with a
-  handshake/ack envelope). A USB-TTL adapter on that wire lets Cyber Controller send the same frames — no
-  Wi-Fi, no AP, no IP. This is the deep, CC-native path.
-* **Web UI (optional):** HTTP to ``http://192.168.1.1`` after joining the device's own AP.
+"""BlueJammer-V2 controller with a primary UART transport and optional web UI.
 
 The exact UART frames and HTTP endpoints are **closed-source** and must be **captured + validated on real
 hardware** before use. Until a validated :class:`ControlMap` is supplied, the controller **refuses to send**

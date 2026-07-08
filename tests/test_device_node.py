@@ -1,7 +1,4 @@
-"""DeviceNode enrichment (cross-comm rework, S1): a connected device surfaces its firmware capabilities as a
-node. Additive + read-only over the protocol capability map — the first building block of the comms rework
-(see command-center cc-rework-PLAN.md). No existing behavior changes; this just gives each node a capability view.
-"""
+"""Nodes expose a read-only view of the protocol's capabilities."""
 from __future__ import annotations
 
 import pytest
