@@ -122,22 +122,15 @@ class HealthMonitor:
         }
 
     def get_device_health(self, port: str) -> dict[str, Any]:
-        """Get health metrics for a specific device.
-
-        If a live serial connection is available for the port, refreshes
-        ``last_seen``/``status`` from its connection state; otherwise returns the
-        cached data. ``firmware_version``/``uptime``/``signal_strength`` are not yet
-        queried over serial and stay at their registered defaults.
-
-        Args:
-            port: Serial port identifier.
-
-        Returns:
-            Dict with firmware_version, uptime, signal_strength, last_seen, status.
+        """Return cached health for the port, refreshing last_seen and status from the serial
+        connection and firmware_version from the handshake when available. Uptime and
+        signal_strength keep their registered defaults because neither is queried over
+        serial.
         """
         with self._lock:
             cached = self._device_health.get(port, {})
             conn = self._device_connections.get(port)
+            dm = self._dm
 
         if not cached:
             return {
@@ -149,12 +142,30 @@ class HealthMonitor:
                 "status": "not_registered",
             }
 
-        # If we have a connection, try to update firmware_version
+        # Some device managers lack get_device and cannot supply the handshake result.
+        dev = None
+        get_device = getattr(dm, "get_device", None)
+        if callable(get_device):
+            try:
+                dev = get_device(port)
+            except Exception:
+                dev = None
+        if dev is not None:
+            fw = getattr(dev, "firmware", "") or getattr(dev, "fw_banner", "")
+            if fw:
+                cached["firmware_version"] = fw
+        dev_health = getattr(dev, "health", "unknown") if dev is not None else "unknown"
+
+        # A hung board can hold its CDC link open. Freeze last_seen on no-reply. A live link
+        # without a CLI or probe result still counts as connected.
         if conn is not None:
             try:
                 if hasattr(conn, "is_connected") and conn.is_connected:
-                    cached["last_seen"] = datetime.now(timezone.utc).isoformat()
-                    cached["status"] = "connected"
+                    if dev_health == "no-reply":
+                        cached["status"] = "no-reply"
+                    else:
+                        cached["status"] = "connected"
+                        cached["last_seen"] = datetime.now(timezone.utc).isoformat()
                 else:
                     cached["status"] = "disconnected"
             except Exception:
