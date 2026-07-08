@@ -181,6 +181,7 @@ class FlipperProtocol(BaseProtocol):
     def get_commands(self) -> list[CommandInfo]:
         """Flipper Zero CLI command set (ported from source command catalog)."""
         return [
+            CommandInfo("device_info", "System", "Device / firmware info"),
             CommandInfo("subghz rx", "SubGHz", "Receive SubGHz signals"),
             CommandInfo("subghz tx", "SubGHz", "Transmit SubGHz signal", danger="lab-only"),
             CommandInfo("subghz decode_raw", "SubGHz", "Decode raw SubGHz recording"),

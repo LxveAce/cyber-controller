@@ -23,9 +23,9 @@ from src.core.macro_recorder import (
 _BUILTIN_DIR = Path(__file__).resolve().parent.parent / "src" / "core" / "default_macros"
 
 
-def test_ships_fourteen_builtins():
+def test_ships_thirteen_builtins():
     files = sorted(_BUILTIN_DIR.glob("cc_*.json"))
-    assert len(files) == 14  # 12 safe-recon/util + 2 offensive templates
+    assert len(files) == 13
 
 
 def test_builtins_match_real_macro_shape():
@@ -37,13 +37,36 @@ def test_builtins_match_real_macro_shape():
         assert macro.to_dict()["steps"] == data["steps"]
 
 
-def test_exactly_two_offensive_templates():
+def test_builtins_use_real_protocol_commands():
+    """A verb the firmware ignores can leave later steps with an empty list. Raw passthrough
+    protocols have no catalog to check.
+    """
+    from src.protocols import get_protocol
+
+    def skeleton(cmd: str) -> tuple[str, ...]:
+        # Compare verbs and flags because templates and catalogs spell placeholders differently.
+        toks = cmd.split()
+        return (toks[0], *[t for t in toks[1:] if t.startswith("-")]) if toks else ()
+
+    for f in sorted(_BUILTIN_DIR.glob("cc_*.json")):
+        macro = Macro.from_dict(json.loads(f.read_text(encoding="utf-8")))
+        base = macro.device_protocol.removesuffix("-attack")
+        catalog = get_protocol(base).get_commands()
+        if not catalog:
+            continue  # Generic passthrough: nothing to validate against
+        known = {skeleton(c.name) for c in catalog}
+        for step in macro.steps:
+            skel = skeleton(step.command)
+            assert skel in known, f"{f.name}: step '{step.command}' -> {skel} is not a real {base} command"
+
+
+def test_exactly_one_offensive_template():
     offensive = []
     for f in sorted(_BUILTIN_DIR.glob("cc_*.json")):
         macro = Macro.from_dict(json.loads(f.read_text(encoding="utf-8")))
         if is_offensive_macro(macro):
             offensive.append(macro.name)
-    assert len(offensive) == 2
+    assert len(offensive) == 1
     assert all(n.startswith("[TEMPLATE") for n in offensive)
 
 
@@ -58,7 +81,7 @@ def test_excluded_firmwares_not_shipped():
 def test_first_run_seeds_all_builtins(tmp_path):
     rec = MacroRecorder(macros_dir=tmp_path / "macros")
     written = rec.seed_default_macros()
-    assert len(written) == 14
+    assert len(written) == 13
     listed = {m["name"] for m in rec.list_saved_macros()}
     assert "Marauder — AP scan + list" in listed
     # ledger is present but never surfaces as a macro
@@ -68,7 +91,7 @@ def test_first_run_seeds_all_builtins(tmp_path):
 
 def test_seeding_is_idempotent(tmp_path):
     rec = MacroRecorder(macros_dir=tmp_path / "macros")
-    assert len(rec.seed_default_macros()) == 14
+    assert len(rec.seed_default_macros()) == 13
     assert rec.seed_default_macros() == []
 
 
@@ -157,7 +180,7 @@ def test_safe_recon_macro_is_not_offensive():
         name="Marauder — AP scan + list",
         device_protocol="marauder",
         steps=[
-            MacroStep(command="scanap"),
+            MacroStep(command="scanall"),
             MacroStep(command="stopscan"),
             MacroStep(command="list -a"),
         ],
@@ -236,7 +259,7 @@ def test_safe_macro_plays_without_gate(qapp, tmp_path, monkeypatch):
     macro = Macro(
         name="Marauder — AP scan + list",
         device_protocol="marauder",
-        steps=[MacroStep(command="scanap"), MacroStep(command="stopscan")],
+        steps=[MacroStep(command="scanall"), MacroStep(command="stopscan")],
     )
     tab, rec = _make_tab(tmp_path, macro)
 
