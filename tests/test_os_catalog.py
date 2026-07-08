@@ -182,6 +182,21 @@ def test_flash_bad_signature_refuses(img, monkeypatch):
                           sig_path=path + ".sig", confirmed=True)
 
 
+def test_flash_no_anchor_warns_unverified_before_writing(img, monkeypatch):
+    # Erase confirmation still permits the write. Without a hash or signature to verify, the
+    # user must see the UNVERIFIED warning before the first write.
+    path, _sha = img
+    wrote = {"x": False}
+    monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: wrote.__setitem__("x", True) or 0)
+    monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
+    lines: list = []
+    r = _resolved_image_sig("arch", None)
+    rc = oc.flash_os_image(oc.get_image("arch"), r, path, r"\\.\PhysicalDrive9",
+                           lines.append, confirmed=True)
+    assert any("UNVERIFIED" in ln for ln in lines), lines
+    assert rc == 0 and wrote["x"] is True
+
+
 def test_flash_checksums_sig_kali_success(img, monkeypatch):
     path, sha = img
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: 0)
