@@ -574,7 +574,8 @@ try:  # Keep projection helpers usable without Qt.
             self._gps_worker = _GpsWorker(port, 9600)
             self._gps_worker.location.connect(self._on_location_fix)
             self._gps_worker.line.connect(self._on_live_line)
-            self._gps_worker.stopped.connect(self._on_gps_tracking_stopped)
+            # Capture the sender so queued stop signals can be matched to their reader.
+            self._gps_worker.stopped.connect(lambda w=self._gps_worker: self._on_gps_tracking_stopped(w))
             self._gps_worker.start()
 
         def _stop_gps_tracking(self) -> None:
@@ -586,9 +587,13 @@ try:  # Keep projection helpers usable without Qt.
                 w.wait(1500)
                 self._gps_worker = None
 
-        def _on_gps_tracking_stopped(self) -> None:
-            self._gps_worker = None
-            self.mark_gps_stale()                     # GPS feed ended -> grey the last pin
+        def _on_gps_tracking_stopped(self, worker: "Optional[object]" = None) -> None:
+            # A queued stop can arrive after another reader takes over. Clear only the matching
+            # worker and mark the pin stale only when no source remains.
+            if worker is None or worker is self._gps_worker:
+                self._gps_worker = None
+            if self._gps_worker is None and self._live_worker is None:
+                self.mark_gps_stale()                 # GPS feed ended -> grey the last pin
 
         def _draw_location_marker(self) -> None:
             """(Re)draw the 'you are here' marker at ``self._my_location``. Removes any existing one first;

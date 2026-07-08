@@ -570,3 +570,27 @@ def test_shutdown_stops_standalone_gps(qapp, monkeypatch):
     w.shutdown()
     assert worker.stopped_flag and worker.waited
     assert w._gps_worker is None
+
+
+def test_late_stop_from_superseded_worker_keeps_pin_live_during_scan(qapp, monkeypatch):
+    # A queued stop can arrive after a scan takes over GPS. The pin still has a live source.
+    w = _widget_with_fake_gps(monkeypatch, "COM9")
+    w._chk_mylocation.setChecked(True)
+    w.set_my_location(48.0, 11.0)
+    assert w._gps_live and w._location_marker.brush().color().name() == "#22d3ee"
+    old_worker = w._gps_worker
+    w._live_worker = object()
+    w._gps_worker = None
+    w._on_gps_tracking_stopped(old_worker)
+    assert w._gps_live
+    assert w._location_marker.brush().color().name() == "#22d3ee"
+
+
+def test_late_stop_does_not_orphan_a_newer_reader(qapp, monkeypatch):
+    # If a fresh reader is already running, a superseded worker's late 'stopped' must not null the new handle.
+    monkeypatch.setattr(_fh, "_GpsWorker", _FakeGpsWorker)
+    w = FlockHeatmapTab()
+    old_worker, new_worker = _FakeGpsWorker("COM9"), _FakeGpsWorker("COM9")
+    w._gps_worker = new_worker
+    w._on_gps_tracking_stopped(old_worker)
+    assert w._gps_worker is new_worker
