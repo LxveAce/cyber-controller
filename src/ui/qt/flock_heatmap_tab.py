@@ -87,6 +87,18 @@ def zoom_step(angle_delta: int, base: float = 1.2) -> float:
     return base ** (angle_delta / 120.0)
 
 
+def clamped_zoom_factor(cur_scale: float, factor: float, min_scale: float, max_scale: float) -> float:
+    """Return the wheel zoom factor, or 1.0 if already at a limit and moving farther
+    out. Fitting a wide set of cameras on the world basemap can put the scale below
+    min_scale. Allow steps toward the valid range even if one notch won't reach it.
+    """
+    if factor > 1.0 and cur_scale >= max_scale:
+        return 1.0
+    if factor < 1.0 and cur_scale <= min_scale:
+        return 1.0
+    return factor
+
+
 # All layers share the same Web Mercator pixel coordinates.
 _WORLD_PX = 40_075_016.0
 
@@ -235,11 +247,11 @@ try:  # Keep projection helpers usable without Qt.
             self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
 
         def wheelEvent(self, ev) -> None:  # noqa: N802 (Qt override)
-            f = zoom_step(ev.angleDelta().y())
-            new = self.transform().m11() * f
-            if new < self._MIN_SCALE or new > self._MAX_SCALE:
-                return                                              # clamp: ignore the notch at the limit
-            self.scale(f, f)
+            f = clamped_zoom_factor(self.transform().m11(), zoom_step(ev.angleDelta().y()),
+                                    self._MIN_SCALE, self._MAX_SCALE)
+            if f != 1.0:
+                self.scale(f, f)
+            ev.accept()   # consume the notch so it can't fall through to the scrollbars as a pan
 
     class _FlockWorker(QThread):
         """Drive a live Flock scan on its own thread: read GPS + the Flock-You device serial, feed them
