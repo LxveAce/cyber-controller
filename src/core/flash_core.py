@@ -169,6 +169,32 @@ def flash_size_mismatch_warning(declared_mb: Optional[int], detected_mb: Optiona
     return None
 
 
+# esptool takes the last flag. A profile that overrides --flash_size detect could leave the
+# wrong size in the header and cause a boot loop.
+_RESERVED_EXTRA_FLAGS = frozenset({"--flash_size", "--flash-size"})
+
+
+def strip_reserved_extra_args(extra_args: List[str], on_line: Line) -> List[str]:
+    """Drop engine-owned flags (currently --flash_size and its value) from a profile's extra_args,
+    warning when one is present, so the engine's `--flash_size detect` safety patch always wins.
+    Handles both the space form (`--flash_size 16MB`) and the equals form (`--flash_size=16MB`)."""
+    out: List[str] = []
+    skip_value = False
+    for tok in extra_args:
+        if skip_value:
+            skip_value = False
+            continue
+        flag = str(tok).split("=", 1)[0].lower()
+        if flag in _RESERVED_EXTRA_FLAGS:
+            on_line(f"[warning] ignoring reserved flag {tok!r} in profile extra_args — the flasher "
+                    f"controls --flash_size (detect) to prevent a wrong-size bootloop.")
+            if "=" not in str(tok):
+                skip_value = True
+            continue
+        out.append(tok)
+    return out
+
+
 _SUPPORT_DIR = {
     "esp32": "MarauderV4",
     "esp32s2": "FlipperZeroDevBoard",
@@ -659,7 +685,8 @@ class FirmwareProfile:
         if flash_freq:
             extra += ["--flash_freq", flash_freq]
         if extra_args:
-            extra += list(extra_args)
+            # A profile must not be able to override the engine's --flash_size detect safeguard.
+            extra += strip_reserved_extra_args(list(extra_args), on_line)
         argv = esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
                             "--before", "default_reset", "--after", "hard_reset",
                             "write_flash", "-z", "--flash_size", "detect", *extra, *files)
