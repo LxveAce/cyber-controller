@@ -170,6 +170,51 @@ def test_factors_on_non_dict_header_fails_closed(v):
     assert v.factors() == []
 
 
+def test_vault_save_is_atomic_a_failed_commit_keeps_old_data(v, monkeypatch):
+    """A failed atomic replacement must preserve the last complete ciphertext. Truncating in
+    place could lose every stored key.
+    """
+    import os
+
+    v.set_factor("password", b"pw")
+    v.open_vault({"password": b"pw"}).set("a", 1)
+
+    def boom(*_a, **_k):
+        raise OSError("simulated power loss at commit")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        v.open_vault({"password": b"pw"}).set("b", 2)
+
+    # Reopening only reads, so os.replace can stay patched.
+    reopened = v.open_vault({"password": b"pw"})
+    assert reopened is not None
+    data = reopened.load()
+    assert data.get("a") == 1
+    assert "b" not in data
+
+
+def test_save_hdr_is_atomic_a_failed_commit_keeps_the_vault_openable(v, monkeypatch):
+    """The header holds the only wrapped copy of the data key. A failed rekey must leave the old
+    header and factor usable.
+    """
+    import os
+
+    v.set_factor("password", b"old")
+    v.open_vault({"password": b"old"}).set("k", "v")
+
+    def boom(*_a, **_k):
+        raise OSError("simulated power loss at commit")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        v.set_factor("password", b"new", unlock_with={"password": b"old"})
+
+    # Neither read needs os.replace.
+    assert v.factors() == ["password"]
+    assert v.open_vault({"password": b"old"}).get("k") == "v"
+
+
 def test_set_factor_on_header_missing_salt_raises_need_existing(v):
     """The password command handles NeedExistingFactor if the header lacks a salt."""
     import json as _json

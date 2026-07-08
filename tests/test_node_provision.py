@@ -193,6 +193,29 @@ def test_reservation_lockfile_is_released(tmp_path, monkeypatch):
     assert not (tmp_path / NP._LOCK_NAME).exists()
 
 
+def test_release_only_removes_its_own_lockfile(tmp_path, monkeypatch):
+    """A successor can replace a stale lock at the same path. Releasing by name could remove its
+    live lock and let two sessions reserve the same epoch.
+    """
+    import os
+
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path))
+    lockpath = tmp_path / NP._LOCK_NAME
+
+    handle = NP._acquire_file_lock()
+    assert lockpath.exists()
+    NP._release_file_lock(handle)
+    assert not lockpath.exists()
+
+    # A mismatched identity simulates a successor's lock at the same path.
+    handle = NP._acquire_file_lock()
+    fd, path, ident = handle
+    mismatched = (fd, path, (ident[0], ident[1] + 1) if ident else (0, 1))
+    NP._release_file_lock(mismatched)
+    assert lockpath.exists(), "release-by-name deleted a lockfile the holder did not create"
+    os.unlink(lockpath)                 # cleanup (fd already closed by _release_file_lock)
+
+
 def test_open_forwards_role_and_seeds_rx_state():
     v = FakeVault()
     NP.provision_node(v, 6, key=FAKE_KEY, role="node")

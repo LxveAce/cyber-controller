@@ -89,6 +89,70 @@ def test_concurrent_failed_attempts_are_not_lost(temp_gate):
     assert pk.lockout_status()["failed_attempts"] == n
 
 
+def test_save_config_is_atomic_a_failed_commit_keeps_the_gate_openable(temp_gate, monkeypatch):
+    """A failed atomic rename must leave the complete config readable. A partial file
+    would lock the owner out.
+    """
+    import os
+
+    pk.set_admin_password("secret")
+    pk.set_policy("password")
+    pk.check_access(password="wrong")
+
+    real_replace = os.replace
+
+    def boom(*_a, **_k):
+        raise OSError("simulated power loss at commit")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        pk.record_failed_attempt()
+
+    # A successful unlock records the result, so restore os.replace before checking access.
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert pk.config_is_corrupt() is False
+    ok, _ = pk.check_access(password="secret")
+    assert ok is True
+
+
+def test_factor_write_does_not_roll_back_a_concurrent_counter_increment(temp_gate, monkeypatch):
+    """Password changes rewrite the whole config. Without the counter lock, a stale
+    snapshot could undo a concurrent failed attempt.
+    """
+    import threading
+    import time
+
+    pk.set_admin_password("orig")
+    pk.set_policy("password")
+    pk.record_successful_unlock()
+
+    real_save = pk.save_config
+
+    def slow_save(cfg):
+        time.sleep(0.3)             # widen the load->save window so an unlocked writer interleaves
+        return real_save(cfg)
+
+    monkeypatch.setattr(pk, "save_config", slow_save)
+
+    start = threading.Barrier(2)
+
+    def do_increment():
+        start.wait()
+        pk.record_failed_attempt()
+
+    def do_set_password():
+        start.wait()
+        pk.set_admin_password("new")
+
+    ta = threading.Thread(target=do_increment)
+    tb = threading.Thread(target=do_set_password)
+    ta.start(); tb.start()
+    ta.join(); tb.join()
+
+    assert int(pk.load_config().get("failed_attempts", 0)) == 1
+    assert pk.verify_admin_password("new") is True
+
+
 def test_corrupt_gate_config_fails_closed(temp_gate):
     """Treating an unreadable config as absent would grant access."""
     pk.set_admin_password("secret")

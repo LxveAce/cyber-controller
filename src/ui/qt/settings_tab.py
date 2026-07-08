@@ -261,7 +261,12 @@ class SettingsTab(QWidget):
         self._updates_enabled_check.setChecked(bool(updates.get("enabled", True)))
 
     def _gather(self) -> dict:
-        """Read the current UI state into a settings dict."""
+        """Overlay widget values on a fresh read of the settings file. An update check,
+        Ctrl+M or a loadout edit can write while this tab is visible. Closing a modal
+        doesn't trigger showEvent, so saving the cached snapshot could undo interface
+        changes, update bookkeeping or one-time acknowledgements.
+        """
+        disk = load_settings()
         return {
             # Only widget-backed keys are gathered; the other keys DEFAULTS carries for these sections
             # (serial.timeout, flash.verify/auto_backup/mode) had no consumer in the Qt app, so their
@@ -290,21 +295,18 @@ class SettingsTab(QWidget):
             # Preserve the one-time disclaimer ack: _gather rebuilds the whole dict,
             # so without carrying it forward a Save would reset it to False and
             # re-show the first-run disclaimer on next launch.
-            "_disclaimer_ack": self._settings.get("_disclaimer_ack", False),
+            "_disclaimer_ack": disk.get("_disclaimer_ack", False),
             # Same hazard for the interface section (Simple/Pro mode + the de-bloat loadout) and its
             # first-run ack — this tab owns no widgets for them, so rebuilding the dict without
             # carrying them forward makes save_settings' deep-merge reset mode to 'pro', DROP the
             # loadout, and reset _interface_mode_ack to False: a plain Save silently undoes the Simple
             # choice + loadout and re-arms both first-run choosers on the next launch.
-            "interface": self._settings.get("interface", {}),
-            "_interface_mode_ack": self._settings.get("_interface_mode_ack", False),
-            # CRITICAL carry-forward: this tab owns only the `enabled` toggle for `updates`, but _gather
-            # rebuilds the WHOLE settings dict. Without preserving the rest of the section, a plain Save
-            # would wipe the suppression bookkeeping (suppressed / suppressed_at_behind / dismissed_version
-            # / offline_error_suppressed / last_seen_latest / last_check_iso). Start from the stored block
-            # and overlay only the widget-backed `enabled`.
+            "interface": disk.get("interface", {}),
+            "_interface_mode_ack": disk.get("_interface_mode_ack", False),
+            # This tab edits only updates.enabled. Preserve the saved check results and
+            # suppression choices.
             "updates": {
-                **self._settings.get("updates", {}),
+                **disk.get("updates", {}),
                 "enabled": self._updates_enabled_check.isChecked(),
             },
         }

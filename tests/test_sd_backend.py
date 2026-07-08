@@ -175,3 +175,33 @@ def test_get_pi_profile_known_and_unknown():
 
 def test_max_sd_bytes_is_256_gib():
     assert sd._MAX_SD_BYTES == 256 * (1 << 30)
+
+
+def test_download_image_streams_to_temp_not_the_shared_dest(tmp_path, monkeypatch):
+    """Concurrent downloads share a cache path. Publishing only the complete file keeps readers
+    from seeing partial or interleaved writes.
+    """
+    url = "https://github.com/o/r/releases/download/v1/pi.img"
+    dest = tmp_path / "pi.img"
+    seen = {"dest_existed_mid_stream": None}
+
+    class FakeResp:
+        is_redirect = False
+        is_permanent_redirect = False
+        headers = {"content-length": "6"}
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=1):
+            for c in (b"abc", b"def"):
+                seen["dest_existed_mid_stream"] = dest.exists()
+                yield c
+
+    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: FakeResp())
+
+    out = sd.download_image(url, str(tmp_path), _noline)
+
+    assert out == str(dest)
+    assert dest.read_bytes() == b"abcdef"
+    assert seen["dest_existed_mid_stream"] is False

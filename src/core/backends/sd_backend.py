@@ -184,12 +184,26 @@ def download_image(url: str, dest_dir: str, on_line: Line,
     resp.raise_for_status()
     total = int(resp.headers.get("content-length", 0))
     written = 0
-    with open(dest, "wb") as f:
-        for chunk in resp.iter_content(chunk_size=_CHUNK):
-            f.write(chunk)
-            written += len(chunk)
-            if on_progress and total > 0:
-                on_progress(min(written / total, 1.0))
+    # Concurrent downloads share a cache path. Publish each complete image atomically from its
+    # own temporary file. A torn image could pass verification because the card is checked
+    # against that same file.
+    fd, tmp = tempfile.mkstemp(dir=real_dir, prefix=name + ".", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=_CHUNK):
+                f.write(chunk)
+                written += len(chunk)
+                if on_progress and total > 0:
+                    on_progress(min(written / total, 1.0))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     on_line(f"[download] {written} bytes -> {dest}")
     return dest
 
