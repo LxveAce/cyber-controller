@@ -49,6 +49,8 @@ def _build() -> int:
 
     cmd: list[str] = [
         sys.executable, "-m", "PyInstaller",
+        # The overwrite prompt can hang a headless rebuild or raise EOFError.
+        "--noconfirm",
         "--onedir" if onedir else "--onefile",
         "--windowed",
         "--name", _NAME,
