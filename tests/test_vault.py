@@ -152,3 +152,30 @@ def test_vault_load_tampered_raises_clean_valueerror(tmp_path, monkeypatch):
     vd = vaultmod.Vault(os.urandom(32))
     with pytest.raises(ValueError, match="corrupt or tampered"):
         vd.load()
+
+
+def test_factors_on_truncated_header_fails_closed(v):
+    """A truncated header can still look provisioned. The status command needs an empty factor
+    list if the header can't be decoded.
+    """
+    v.set_factor("password", b"hunter2")
+    v._hdr_path().write_text("", encoding="utf-8")
+    assert v.is_provisioned() is True
+    assert v.factors() == []
+
+
+def test_factors_on_non_dict_header_fails_closed(v):
+    v.set_factor("password", b"hunter2")
+    v._hdr_path().write_text("null", encoding="utf-8")   # valid JSON, wrong type
+    assert v.factors() == []
+
+
+def test_set_factor_on_header_missing_salt_raises_need_existing(v):
+    """The password command handles NeedExistingFactor if the header lacks a salt."""
+    import json as _json
+    v.set_factor("password", b"hunter2")
+    hdr = _json.loads(v._hdr_path().read_text(encoding="utf-8"))
+    hdr.pop("salt", None)
+    v._hdr_path().write_text(_json.dumps(hdr), encoding="utf-8")
+    with pytest.raises(v.NeedExistingFactor):
+        v.set_factor("password", b"newpass", unlock_with={"password": b"hunter2"})

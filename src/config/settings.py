@@ -83,12 +83,14 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     merged: dict[str, Any] = {}
     for key, base_val in base.items():
         over_val = override.get(key)
-        if isinstance(base_val, dict) and isinstance(over_val, dict):
-            merged[key] = {**base_val, **over_val}
+        if isinstance(base_val, dict):
+            # Ignore malformed sections such as a null serial setting. Callers expect a
+            # dictionary.
+            merged[key] = {**base_val, **over_val} if isinstance(over_val, dict) else dict(base_val)
         elif key in override:
             merged[key] = over_val
         else:
-            merged[key] = dict(base_val) if isinstance(base_val, dict) else base_val
+            merged[key] = base_val
     for key, over_val in override.items():
         if key not in merged:
             merged[key] = over_val

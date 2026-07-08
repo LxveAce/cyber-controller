@@ -54,6 +54,32 @@ def test_password_change_rekeys_vault_in_sync(gate_and_vault, monkeypatch):
     assert vault.open_vault({"password": b"old"}) is None
 
 
+def test_password_change_falls_back_when_key_not_a_vault_slot(gate_and_vault, monkeypatch):
+    """A USB key registered with the gate may have no vault slot. Even with the key
+    inserted, changing the password then requires the current admin password.
+    """
+    _provision(monkeypatch, "old")
+    vault.open_vault({"password": b"old"}).set("note", "keep")
+
+    usb = gate_and_vault / "usb"
+    usb.mkdir()
+    pk.create_physical_key(usb)
+    monkeypatch.setattr(pk, "list_removable_drives", lambda: [usb])
+
+    assert pk.has_physical_key() is True
+    assert "key" not in vault.factors()
+    assert pk.present_key_secret() is not None
+
+    _feed_getpass(monkeypatch, [("Current admin password", "old"),
+                                ("New admin password", "new"), ("Confirm", "new")])
+    assert access_gate.set_password_cli() == 0
+
+    assert pk.verify_admin_password("new") is True
+    v_new = vault.open_vault({"password": b"new"})
+    assert v_new is not None and v_new.get("note") == "keep"
+    assert vault.open_vault({"password": b"old"}) is None
+
+
 def test_wrong_current_password_aborts_without_desync(gate_and_vault, monkeypatch):
     _provision(monkeypatch, "old")
     vault.open_vault({"password": b"old"}).set("note", "keep")

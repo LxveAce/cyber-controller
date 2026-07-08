@@ -83,6 +83,16 @@ def test_normalize_drops_junk():
     assert lo["full_stack"] is True
 
 
+def test_normalize_coerces_non_list_containers():
+    """A hand-edited loadout can have a null or scalar firmware list. Keep the other settings."""
+    lo = L.normalize({"configured": True, "firmwares": None, "hardware": ["esp32", "gps"]})
+    assert lo["firmwares"] == []
+    assert lo["hardware"] == ["esp32", "gps"]
+    assert lo["configured"] is True
+    assert L.normalize({"firmwares": 5, "hardware": "esp32"})["firmwares"] == []
+    assert L.normalize({"firmwares": 5, "hardware": "esp32"})["hardware"] == []
+
+
 def test_default_loadout_is_unconfigured():
     d = L.default_loadout()
     assert d["configured"] is False

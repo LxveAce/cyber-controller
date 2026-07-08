@@ -146,6 +146,27 @@ def test_decompress_xz_dispatch_and_name(tmp_path, monkeypatch):
     assert calls["dest"].endswith("kali.img")
 
 
+def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
+    # Discovery ignores case and keeps the asset name, so decompression must accept uppercase
+    # extensions.
+    routed = {}
+
+    def fake_xz(src, dest, on_line, on_progress):
+        routed["dest"] = dest
+        return dest
+
+    monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
+    out = sd.decompress(str(tmp_path / "Raspyjack-v2.0.IMG.XZ"), str(tmp_path / "out"), lambda _l: None)
+    assert out.endswith("Raspyjack-v2.0.IMG")
+    assert routed["dest"].endswith("Raspyjack-v2.0.IMG")
+
+
+def test_decompress_uppercase_img_passthrough(tmp_path):
+    src = str(tmp_path / "Already.IMG")
+    out = sd.decompress(src, str(tmp_path / "out"), lambda _l: None)
+    assert out == src
+
+
 def test_get_pi_profile_known_and_unknown():
     assert sd.get_pi_profile("pwnagotchi")["repo"] == "jayofelony/pwnagotchi"
     with pytest.raises(KeyError):

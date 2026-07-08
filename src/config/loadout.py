@@ -75,8 +75,11 @@ def normalize(loadout: "dict | None") -> dict:
     """Coerce a stored loadout into a clean dict; unknown ids dropped. Fail-open on junk."""
     if not isinstance(loadout, dict):
         return default_loadout()
-    fw = [f for f in loadout.get("firmwares", []) if f in FIRMWARES]
-    hw = [h for h in loadout.get("hardware", []) if h in HARDWARE]
+    # A hand-edited list may be null. Ignore it so an invalid loadout cannot hide the tabs.
+    fw_raw = loadout.get("firmwares")
+    hw_raw = loadout.get("hardware")
+    fw = [f for f in fw_raw if f in FIRMWARES] if isinstance(fw_raw, list) else []
+    hw = [h for h in hw_raw if h in HARDWARE] if isinstance(hw_raw, list) else []
     return {
         "full_stack": bool(loadout.get("full_stack", False)),
         "configured": bool(loadout.get("configured", False)),
