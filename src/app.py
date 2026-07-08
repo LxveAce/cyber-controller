@@ -265,6 +265,24 @@ def main(argv: list[str] | None = None) -> int:
     # esptool, so dispatch it before the single-instance lock can reject the child.
     _argv = sys.argv[1:] if argv is None else argv
     if _argv and _argv[0] == "--_run-esptool":
+        # Windowed builds set Python's stdout and stderr to None. A progress print can then
+        # raise OSError and mask the connection result. Bind them to the pipe from
+        # flash_core._run_stream or use devnull if a descriptor is missing. Keep the shared
+        # descriptors open on cleanup.
+        import os
+        for _fd, _name in ((1, "stdout"), (2, "stderr")):
+            _s = getattr(sys, _name, None)
+            try:
+                if _s is None:
+                    raise OSError
+                _s.write("")
+                _s.flush()
+            except Exception:
+                try:
+                    setattr(sys, _name, os.fdopen(_fd, "w", encoding="utf-8",
+                                                  errors="replace", closefd=False))
+                except OSError:
+                    setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
         import esptool
         return esptool.main(_argv[1:])
 
