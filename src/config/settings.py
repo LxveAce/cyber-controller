@@ -22,7 +22,9 @@ log = logging.getLogger(__name__)
 DEFAULTS: dict[str, Any] = {
     "serial": {
         "default_baud": 115200,
-        "timeout": 5,
+        # Keep the on-disk field in sync with SerialConnection's default. The UI never sets it
+        # and device_manager omits the timeout argument.
+        "timeout": 1.0,
     },
     "flash": {
         "flash_baud": 921600,
