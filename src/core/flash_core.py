@@ -1080,11 +1080,13 @@ class HaleHoundProfile(FirmwareProfile):
             name = a.get("name", "")
             if not name.endswith(".bin"):
                 continue
+            # The OTA file contains only the app. Never write it at zero. Match both spellings
+            # excluded by halehound.json because the comparison is case-sensitive.
+            if "OTA" in name or "ota" in name:
+                continue
             label = "HaleHound CYD"
             if "FULL" in name.upper():
                 label += " (merged full)"
-            elif "OTA" in name.upper():
-                label += " (OTA update)"
             assets.append({
                 "name": name,
                 "url": a.get("browser_download_url"),
