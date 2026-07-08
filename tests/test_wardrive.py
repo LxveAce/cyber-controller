@@ -246,3 +246,34 @@ def test_wardrive_summary_cli(tmp_path, capsys):
 
     assert wd.wardrive_summary_cli(str(tmp_path / "nope.csv")) == 1
     assert "no such file" in capsys.readouterr().out
+
+
+# These lines come from a physical Marauder v1.12.3 running scanall. The leading signed number
+# is the RSSI, with no label.
+_REAL_SCANALL_LINES = [
+    "-71 Ch: 2 0e:73:be:f8:72:74 ESSID: SpectrumSetup-7272 11 15",
+    "-85 Ch: 2 a0:8a:06:a7:d1:51 ESSID: SpectrumSetup-D154 31 14",
+    "-74 Ch: 2 b4:bf:e9:11:19:ad ESSID: ESP_1119AD 21 04",
+    "-54 Ch: 6 00:04:ea:7b:f7:ee ESSID: DIRECT-50-HP Smart Tank 5100 11 05",
+]
+
+
+def test_ap_accumulator_parses_real_marauder_scanall_lines():
+    acc = wd._ApAccumulator()
+    aps = [o for o in (acc.feed(ln) for ln in _REAL_SCANALL_LINES) if o]
+    assert len(aps) == 4
+    assert aps[0].bssid == "0e:73:be:f8:72:74"
+    assert aps[0].rssi == -71 and aps[0].channel == 2
+    assert aps[0].ssid == "SpectrumSetup-7272"
+    # Only the trailing pair is metadata. Numbers inside the SSID belong to the name.
+    assert aps[3].bssid == "00:04:ea:7b:f7:ee" and aps[3].rssi == -54
+    assert aps[3].ssid == "DIRECT-50-HP Smart Tank 5100"
+
+
+def test_extract_ap_fields_leading_rssi_and_labelled_still_work():
+    f = wd._extract_ap_fields("-64 Ch: 6 00:04:ea:7b:f7:ee ESSID: MyNet")
+    assert f["rssi"] == -64 and f["channel"] == 6 and f["bssid"] == "00:04:ea:7b:f7:ee"
+    f2 = wd._extract_ap_fields("SSID: Net BSSID: aa:bb:cc:dd:ee:ff Ch: 6 RSSI: -40")
+    assert f2["rssi"] == -40
+    f3 = wd._extract_ap_fields("BSSID: aa:bb:cc:dd:ee:ff Ch: 11")
+    assert "rssi" not in f3
