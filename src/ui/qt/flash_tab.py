@@ -624,6 +624,13 @@ class FlashTab(QWidget):
         self._suicide_checkbox.setChecked(value)
 
     def _on_flash(self) -> None:
+        # Reject overlapping single and batch runs before a new worker can replace the running
+        # thread or contend for the port.
+        if (self._worker is not None and self._worker.isRunning()) or (
+            self._batch_worker is not None and self._batch_worker.isRunning()
+        ):
+            self._log("A flash is already in progress — wait for it to finish.")
+            return
         port = self._port_combo.currentData()
         profile_name = self._profile_combo.currentText()
         if not port:
@@ -705,7 +712,9 @@ class FlashTab(QWidget):
             self._log(f"Flashing {profile.name} [{variant}] to {port} at {profile.baud} baud...")
         else:
             self._log(f"Flashing {profile.name} to {port} at {profile.baud} baud...")
+        # Disable both entry points so a batch cannot start during a single flash.
         self._btn_flash.setEnabled(False)
+        self._btn_flash_queue.setEnabled(False)
         self._progress.setValue(0)
 
         self._worker = _FlashWorker(self._fe, port, profile)
@@ -784,6 +793,9 @@ class FlashTab(QWidget):
         if self._batch_jobs or (self._batch_worker is not None and self._batch_worker.isRunning()):
             self._log("Batch flash already in progress.")
             return
+        if self._worker is not None and self._worker.isRunning():
+            self._log("A single flash is already in progress — wait for it to finish.")
+            return
         jobs: list[tuple[str, str]] = []
         for i in range(self._queue_list.count()):
             data = self._queue_list.item(i).data(Qt.UserRole)
@@ -858,6 +870,7 @@ class FlashTab(QWidget):
 
     def _on_flash_done(self, success: bool) -> None:
         self._btn_flash.setEnabled(True)
+        self._btn_flash_queue.setEnabled(True)
         if success:
             self._progress.setValue(100)
             self._log("Flash completed successfully.")
