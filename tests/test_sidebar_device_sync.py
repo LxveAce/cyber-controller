@@ -109,3 +109,29 @@ def test_device_selected_signal_has_a_subscriber(make_window):
     win._dm.add_device(Device(port="COM7", name="Solo"))
     win.device_selected.emit("COM7")
     assert win._device_tab._active_port == "COM7"
+
+
+def test_periodic_sidebar_refresh_does_not_force_the_devices_tab(make_window):
+    """A timer refresh restores the highlight every three seconds. Emitting device_selected then
+    would keep pulling the user back to Devices.
+    """
+    from PyQt5.QtCore import Qt
+    from src.models.device import Device
+
+    win = make_window()
+    win._dm.add_device(Device(port="COMB", name="Board B"))
+    win._refresh_sidebar_devices()
+    _select_in_sidebar(win, "COMB")
+    assert win._device_tab._active_port == "COMB"
+
+    # Settings is always in the loadout.
+    win._tabs.setCurrentWidget(win._settings_tab)
+    assert win._tabs.currentWidget() is win._settings_tab
+
+    win._refresh_sidebar_devices()
+
+    assert win._tabs.currentWidget() is win._settings_tab, (
+        "periodic sidebar refresh force-switched the main tabs back to Connect > Devices"
+    )
+    cur = win._sidebar_device_list.currentItem()
+    assert cur is not None and cur.data(Qt.UserRole) == "COMB"

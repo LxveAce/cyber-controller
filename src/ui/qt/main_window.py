@@ -1091,7 +1091,11 @@ class CyberControllerWindow(QMainWindow):
             self._sidebar_device_list.addItem(item)
 
             if dev.port == current_port:
+                # Restoring selection during a timed refresh must not navigate to Devices. Only
+                # a user selection should move focus.
+                self._sidebar_device_list.blockSignals(True)
                 self._sidebar_device_list.setCurrentItem(item)
+                self._sidebar_device_list.blockSignals(False)
 
         total = len(devices)
         self._device_count_label.setText(
