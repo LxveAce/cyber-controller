@@ -256,6 +256,41 @@ def test_widget_location_fix_signal_respects_toggle(qapp):
     w.clear_my_location()
     assert w._my_location is None
     assert w._location_marker is None
+
+
+def test_widget_follow_recenters_on_fix(qapp):
+    w = FlockHeatmapTab()
+    assert not w._chk_follow.isChecked()
+    w._chk_mylocation.setChecked(True)
+    w.set_my_location(48.1, 11.1)
+    calls = []
+    w.center_on_me = lambda: calls.append(1)
+    w.set_my_location(48.2, 11.2)
+    assert calls == []
+    w._chk_follow.setChecked(True)
+    assert calls == [1]
+    w.set_my_location(48.3, 11.3)
+    assert calls == [1, 1]
+
+
+def test_widget_center_on_me_is_safe_without_fix(qapp):
+    w = FlockHeatmapTab()
+    w.center_on_me()
+    w._chk_mylocation.setChecked(True)
+    w.center_on_me()
+    w.set_my_location(40.0, -74.0)
+    w.center_on_me()
+
+
+def test_widget_gps_stale_greys_the_pin(qapp):
+    w = FlockHeatmapTab()
+    w._chk_mylocation.setChecked(True)
+    w.set_my_location(48.0, 11.0)
+    assert w._location_marker.brush().color().name() == "#22d3ee"
+    w.mark_gps_stale()
+    assert w._location_marker.brush().color().name() == "#6e7681"
+    w.set_my_location(48.0, 11.0)
+    assert w._location_marker.brush().color().name() == "#22d3ee"
     w.set_geojson({"type": "FeatureCollection", "features": []})
     w.reset_view()
 

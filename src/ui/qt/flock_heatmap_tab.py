@@ -90,6 +90,10 @@ def zoom_step(angle_delta: int, base: float = 1.2) -> float:
 # All layers share the same Web Mercator pixel coordinates.
 _WORLD_PX = 40_075_016.0
 
+# Mute the last fix when the scan stops so it cannot be mistaken for a current position.
+_GPS_LIVE_FILL = "#22d3ee"
+_GPS_STALE_FILL = "#6e7681"
+
 
 def world_px(lat: float, lon: float, world: float = _WORLD_PX) -> Tuple[float, float]:
     """Project (lat, lon) into the shared global-mercator pixel plane [0, world]. Pure + Qt-free — the
@@ -362,9 +366,19 @@ try:  # Keep projection helpers usable without Qt.
                                             "marker at your real-world position. Off by default; needs a GPS fix.")
             self._chk_mylocation.setChecked(False)
             self._chk_mylocation.stateChanged.connect(lambda _s: self._draw_location_marker())
+            self._chk_follow = QCheckBox("Follow")
+            self._chk_follow.setToolTip("Keep the map centred on your GPS position as it updates (like a car "
+                                        "sat-nav). Needs 'My location (GPS)' on.")
+            self._chk_follow.setChecked(False)
+            self._chk_follow.stateChanged.connect(lambda _s: self.center_on_me())
+            self._btn_center = QPushButton("Center on me")
+            self._btn_center.setToolTip("Recentre the map on your GPS position once (after you've panned away).")
+            self._btn_center.clicked.connect(self.center_on_me)
             map_row.addWidget(self._btn_reset_view)
             map_row.addWidget(self._chk_basemap)
             map_row.addWidget(self._chk_mylocation)
+            map_row.addWidget(self._chk_follow)
+            map_row.addWidget(self._btn_center)
             map_row.addStretch(1)
             root.addLayout(map_row)
 
@@ -386,10 +400,10 @@ try:  # Keep projection helpers usable without Qt.
             self._basemap_rings = basemap_paths(load_world_basemap())
             self._basemap_group = None
 
-            # "You are here" GPS marker: last known (lat,lon) + its scene item (recreated each _rebuild since
-            # scene.clear() drops it). Fed by the live worker's `location` signal; only drawn when the toggle is on.
+            # Recreate the marker from the last fix after scene.clear().
             self._my_location = None
             self._location_marker = None
+            self._gps_live = True
 
             self.set_geojson({"type": "FeatureCollection", "features": []})
 
@@ -446,20 +460,38 @@ try:  # Keep projection helpers usable without Qt.
             self._basemap_group = group
 
         def set_my_location(self, lat: float, lon: float) -> None:
-            """Record the live GPS position and (if the toggle is on) draw/move the 'you are here' marker.
-            Public so the live worker's `location` signal and tests can drive it without a serial port."""
+            """Mark the GPS fix live, update the marker if enabled and recenter in
+            Follow mode. Accept location signals without requiring a serial port.
+            """
             self._my_location = (float(lat), float(lon))
+            self._gps_live = True
             self._draw_location_marker()
+            if self._chk_follow.isChecked():
+                self.center_on_me()
 
         def clear_my_location(self) -> None:
             """Forget the GPS position and remove the marker (e.g. GPS lost / scan stopped)."""
             self._my_location = None
             self._draw_location_marker()
 
+        def mark_gps_stale(self) -> None:
+            """The live GPS feed stopped: keep the last position but grey the pin so a stale fix doesn't
+            read as your current one."""
+            self._gps_live = False
+            self._draw_location_marker()
+
+        def center_on_me(self) -> None:
+            """Recentre the view on the GPS marker. No-op if the toggle is off or no fix is known."""
+            if self._my_location is None or not self._chk_mylocation.isChecked():
+                return
+            x, y = world_px(*self._my_location)
+            self._view.centerOn(x, y)
+
         def _draw_location_marker(self) -> None:
             """(Re)draw the 'you are here' marker at ``self._my_location``. Removes any existing one first;
             no-op if the toggle is off or no fix is known. Uses ItemIgnoresTransformations so the marker stays
-            a fixed on-screen size (a real map pin) at any zoom, drawn above the dots + basemap."""
+            a fixed on-screen size (a real map pin) at any zoom, drawn above the dots + basemap. Cyan while the
+            fix is live, grey once it's stale (scan stopped)."""
             if self._location_marker is not None:
                 self._scene.removeItem(self._location_marker)
                 self._location_marker = None
@@ -467,9 +499,10 @@ try:  # Keep projection helpers usable without Qt.
                 return
             x, y = world_px(*self._my_location)
             r = 8.0
+            fill = _GPS_LIVE_FILL if self._gps_live else _GPS_STALE_FILL
             item = self._scene.addEllipse(
                 -r, -r, 2 * r, 2 * r,
-                QPen(QColor("#ffffff"), 3), QBrush(QColor("#22d3ee")))   # white ring + cyan core, distinct from heat
+                QPen(QColor("#ffffff"), 3), QBrush(QColor(fill)))         # white ring + cyan/grey core
             item.setFlag(QGraphicsItem.ItemIgnoresTransformations, True)  # fixed screen size = a map pin
             item.setZValue(10000)                                         # above every other layer
             item.setPos(x, y)
@@ -639,6 +672,7 @@ try:  # Keep projection helpers usable without Qt.
             self._btn_live.setEnabled(True)
             self._btn_live.setText("Start scan")
             self._live_status.setText("Idle")
+            self.mark_gps_stale()            # GPS feed ended -> grey the last-known pin so it doesn't look live
 
         # Keep recording while hidden and refresh on return.
         def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
