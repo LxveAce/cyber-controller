@@ -129,6 +129,26 @@ def get_protocol_by_display(display: str) -> BaseProtocol:
     return get_protocol(name)
 
 
+def resolve_protocol_name(name: str) -> str | None:
+    """Return the registered name, ignoring case and separators. For example, ghost_esp
+    and Ghost ESP resolve to ghost-esp. Return None for unknown names and generic or raw
+    so callers can distinguish detection from get_protocol's fallback.
+    """
+    if not name:
+        return None
+    key = name.strip().lower()
+    for candidate in (key, key.replace("_", "-")):
+        cls = PROTOCOLS.get(candidate)
+        if cls is not None and cls is not GenericProtocol:
+            return candidate
+    # Tolerate a missing/space separator: 'ghostesp' / 'Ghost ESP' vs the registry key 'ghost-esp'.
+    squashed = key.replace("_", "").replace("-", "").replace(" ", "")
+    for reg_name, cls in PROTOCOLS.items():
+        if cls is not GenericProtocol and reg_name.replace("-", "") == squashed:
+            return reg_name
+    return None
+
+
 def list_protocols() -> list[str]:
     """Return internal names."""
     return list(PROTOCOLS.keys())
@@ -219,6 +239,7 @@ __all__ = [
     "PROTOCOL_DISPLAY_NAMES",
     "get_protocol",
     "get_protocol_by_display",
+    "resolve_protocol_name",
     "get_protocol_module",
     "list_protocols",
     "capabilities_for",
