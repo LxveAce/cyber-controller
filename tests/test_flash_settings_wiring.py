@@ -60,6 +60,10 @@ def test_flash_uses_configured_flash_baud(qapp, flash_settings, monkeypatch):
     monkeypatch.setattr(FT._FlashWorker, "__init__", _spy_init)
     monkeypatch.setattr(FT._FlashWorker, "start", lambda self: None)
 
+    # Accept the generic variant warning so the worker receives the selected baud rate.
+    from PyQt5.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
+
     tab._on_flash()
 
     assert captured.get("profile") is not None, "the plain flash path must construct a flash worker"
