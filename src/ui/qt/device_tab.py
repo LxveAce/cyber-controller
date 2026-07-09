@@ -102,6 +102,7 @@ class DeviceTab(QWidget):
         self._line_signal = _LineSignal()
         self._line_signal.line_received.connect(self._on_line_received)
         self._devtab_line_cbs: dict = {}  # port -> our on_line cb, so disconnect removes exactly it
+        self._ingest_proto: dict[str, str] = {}  # port -> protocol_name the ingestor is parsing with
         # Probe results arrive off the GUI thread.
         self._probe_signal = _ProbeSignal()
         self._probe_signal.probe_done.connect(self._on_probe_done)
@@ -426,7 +427,10 @@ class DeviceTab(QWidget):
             # the Marauder parser; a per-device firmware selector can refine this later.
             if self._ingestor is not None:
                 try:
-                    self._ingestor.attach(conn, self._selected_protocol())
+                    proto = self._selected_protocol()
+                    self._ingestor.attach(conn, proto)
+                    # Only swap the parser if the handshake identifies a different firmware.
+                    self._ingest_proto[port] = proto.protocol_name
                 except Exception as exc:
                     self._terminal.append(f"[cross-comm ingest attach failed: {exc}]")
             self._terminal.clear()
@@ -464,6 +468,7 @@ class DeviceTab(QWidget):
                         pass
             if self._ingestor is not None:
                 self._ingestor.detach(conn)
+        self._ingest_proto.pop(port, None)
         self._dm.close_connection(port, owner="devices_tab")
         self._active_conn = None
         self._terminal.append(f"[Disconnected from {port}]")
@@ -509,9 +514,69 @@ class DeviceTab(QWidget):
             self._probe_signal.probe_done.emit(port)
 
     def _on_probe_done(self, port: str) -> None:
-        """Qt-thread slot: the probe for *port* finished — refresh the health label if that port is shown."""
+        """On the Qt thread, update the Auto-detect parser after a probe and refresh
+        health if this port is visible.
+        """
+        self._reautodetect_after_probe(port)
         if port == getattr(self, "_active_port", ""):
             self._update_health_label()
+
+    def _reautodetect_after_probe(self, port: str) -> None:
+        """In Auto-detect only, route ingest using fw_banner after the handshake. Even
+        an unprobed board can have the provisional Marauder value in dev.firmware. Honor
+        explicit choices and keep detection failures from disrupting the completion slot
+        or connection.
+        """
+        try:
+            if self._firmware_combo.currentText() != _AUTO_DETECT:
+                return
+            dev = self._dm.get_device(port)
+            if dev is None or not dev.connected:
+                return
+            banner = (getattr(dev, "fw_banner", "") or "").strip()
+            if not banner:
+                return
+            from src.core.device_detect import match_firmware
+            name = resolve_protocol_name((match_firmware(banner)[0] or "").strip())
+            if name is None:
+                return
+            proto = get_protocol(name)
+            if proto.protocol_name == self._ingest_proto.get(port):
+                return
+            # Keep the resolver / broadcast / palette / capabilities in sync (all key off Device.firmware,
+            # which _selected_protocol() re-resolves), then swap the live ingest parser.
+            dev.firmware = proto.protocol_name
+            if not self._reattach_ingest(port, proto):
+                return
+            if port == getattr(self, "_active_port", ""):
+                self._update_bj_panel()  # -> _apply_line_ending + _update_capabilities off the new firmware
+                try:
+                    self._terminal.append(
+                        f"[auto-detected {proto.protocol_name} — cross-comm parser switched]"
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001 - purely a UX refinement; never disturb the probe-done slot
+            log.debug("re-autodetect after probe failed on %s", port, exc_info=True)
+
+    def _reattach_ingest(self, port: str, proto) -> bool:
+        """Swap the cross-comm ingest parser for *port* to *proto*. Returns True if the swap happened.
+
+        :meth:`TargetIngestor.attach` is idempotent (it drops the port's prior on_line before adding), so a
+        re-attach cleanly replaces the parser without double-parsing.
+        """
+        if self._ingestor is None:
+            return False
+        conn = self._dm.get_connection(port)
+        if conn is None:
+            return False
+        try:
+            self._ingestor.attach(conn, proto)
+        except Exception:  # noqa: BLE001
+            log.debug("re-attach ingest failed on %s", port, exc_info=True)
+            return False
+        self._ingest_proto[port] = proto.protocol_name
+        return True
 
     def _set_probing_label(self) -> None:
         if hasattr(self, "_health_label"):
