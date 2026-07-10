@@ -2253,6 +2253,10 @@ _PROFILE_FILES = (
     # from the same cached zip by flash_engine (no support_files ABC change). Members verified live @ 1.86;
     # nRF boards excluded. danger "" (legit LoRa transport). Offsets verify: until the Phase-F HW gate.
     "rnode.json",
+    # justcallmekoko/ESP32DualBandWardriver (MIT) is a passive dual-band WiGLE logger. The C5
+    # build omits boot_app0. Hashes come from v2.3.0 assets. Offsets await hardware
+    # verification.
+    "esp32_wardriver.json",
     # Hydra32 / ESP32-Deauther uses pinned hashes and offsets from partitions.csv. Authorized
     # testing only. Deauthentication requires the safety gate.
     "hydra32.json",
