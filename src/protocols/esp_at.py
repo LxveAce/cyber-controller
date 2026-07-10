@@ -97,18 +97,13 @@ class EspAtProtocol(BaseProtocol):
         return cmd
 
     def identify(self, line: str) -> bool:
-        """Return True if the line looks like ESP-AT output.
-
-        Claims the unambiguous AT+GMR version banner and the boot-complete "ready"
-        line, plus a CRLF-framed OK reply. A bare stripped "OK" is deliberately NOT
-        claimed on its own — too generic — so auto-detect doesn't steal another
-        firmware's status line.
+        """Recognize the AT+GMR version banner or boot-time ready line. Other firmware
+        also prints OK. The serial layer splits and strips lines before detection, so
+        surrounding CRLF cannot distinguish an ESP-AT reply.
         """
         if not line:
             return False
         banners = ("AT version:", "SDK version:", "Bin version:", "compile time")
         if any(b in line for b in banners):
-            return True
-        if "\r\nOK\r\n" in line:
             return True
         return line.strip() == "ready"
