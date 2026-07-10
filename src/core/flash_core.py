@@ -2201,11 +2201,7 @@ def build_generic_profile(cfg: Dict) -> "GenericProfile":
 # The module-level API and preconfigured bundles still use the Marauder instance.
 _MARAUDER = MarauderProfile()
 
-# Stage 1 SWAP: PROFILES are built from the hybrid JSON profiles (GenericProfile), not the
-# hardcoded classes. Every GenericProfile was proven argv/release/variant-identical to its
-# oracle class before this swap. Only the 18 flash-core-backed profiles are built here (NOT
-# the sd/adb-only kali_arm/pwnagotchi/raspyjack/rayhunter, which carry no engine block) and
-# they are keyed by canonical core id (cfg.core_id or cfg.id).
+# Only profiles with an engine block belong here. SD and ADB profiles use their own backends.
 _PROFILE_FILES = (
     "marauder.json", "esp32_div.json", "bruce.json", "ghost_esp.json", "halehound.json",
     "rtl8720.json", "bluejammer_esp32.json", "bluejammer_bw16.json", "meshtastic.json",
