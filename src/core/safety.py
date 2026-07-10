@@ -90,6 +90,15 @@ _ILLEGAL_TX_KEYWORDS: tuple[str, ...] = (
     "jam_reader",
     "tag_disrupt",
     "protokill",
+    # A typed BlueStress command can lack CommandInfo. Apply its illegal-tx classification to
+    # the command text too. Descriptions use a narrower rule below.
+    "flood",
+)
+
+#: In descriptions, "flood" can describe a lab-only operation. It does not by itself identify
+#: BlueStress's disruption command.
+_DESC_ILLEGAL_TX_KEYWORDS: tuple[str, ...] = tuple(
+    kw for kw in _ILLEGAL_TX_KEYWORDS if kw != "flood"
 )
 
 
@@ -148,7 +157,7 @@ def _description_level(desc: str) -> str:
     level = SAFE
     if any(kw in low for kw in _DESC_LAB_ONLY_KEYWORDS):
         level = LAB_ONLY
-    if any(kw in low for kw in _ILLEGAL_TX_KEYWORDS):
+    if any(kw in low for kw in _DESC_ILLEGAL_TX_KEYWORDS):
         level = ILLEGAL_TX
     return level
 

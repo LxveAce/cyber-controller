@@ -2213,6 +2213,10 @@ _PROFILE_FILES = (
     # atsamd21/atmega HID-companion assets; verified live against SpacehuhnTech/WiFiDuck v1.1.0 (2026-07-08).
     # Keystroke injection labelled/gated by the safety layer, never operated. Real-hw flash pending Stage-5 gate.
     "wifi_duck.json",
+    # BlueStress (LxveLabs) is for lab use only. On-air operation is illegal (FCC 47 U.S.C.
+    # 333). The device boots idle and the app gates its controls. The unpublished build has
+    # placeholder pins. A real commit and verified digests are required before flashing.
+    "bluestress.json",
 )
 
 
