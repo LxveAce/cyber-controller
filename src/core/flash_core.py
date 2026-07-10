@@ -2257,6 +2257,10 @@ _PROFILE_FILES = (
     # build omits boot_app0. Hashes come from v2.3.0 assets. Offsets await hardware
     # verification.
     "esp32_wardriver.json",
+    # tobozo/ESP32-BLECollector (MIT) passively logs BLE adverts to SD. Upstream ships app
+    # images only. They require the factory bootloader and a large app partition. No full flash
+    # is available.
+    "ble_collector.json",
     # Hydra32 / ESP32-Deauther uses pinned hashes and offsets from partitions.csv. Authorized
     # testing only. Deauthentication requires the safety gate.
     "hydra32.json",
