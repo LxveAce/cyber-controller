@@ -119,7 +119,11 @@ def fetch_latest_release() -> dict | None:
         "tag": rel.get("tagName"),
         "url": rel.get("url"),
         "published_at": rel.get("publishedAt"),
-        "assets": [a.get("name") for a in rel.get("assets", []) if a.get("name")],
+        # Sites use the asset URL and size to build download links.
+        "assets": [
+            {"name": a.get("name"), "url": a.get("url"), "size": a.get("size")}
+            for a in rel.get("assets", []) if a.get("name")
+        ],
     }
 
 
