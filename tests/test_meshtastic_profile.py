@@ -23,7 +23,9 @@ def test_meshtastic_chip_zip_discovery(monkeypatch):
     s3 = core.variants_for_chip(assets, "esp32s3")
     hv3 = next(a for a in s3 if "heltec-v3" in a["name"])
     assert hv3["zip_name"] == "firmware-esp32s3-2.7.15.abc.zip"
-    assert hv3["zip_member"] == "firmware-heltec-v3-2.7.15.abc.bin"
+    # Only the merged .factory.bin belongs at 0x0. Writing the app-only 0x10000 image there can
+    # brick the board. Keep the profile's member_template in sync.
+    assert hv3["zip_member"] == "firmware-heltec-v3-2.7.15.abc.factory.bin"
     assert hv3["offset"] == "0x0" and hv3["merged"] is True and hv3["url"] == "u_s3"
 
     e32 = core.variants_for_chip(assets, "esp32")
