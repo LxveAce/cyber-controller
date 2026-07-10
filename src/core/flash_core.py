@@ -2212,6 +2212,9 @@ _PROFILE_FILES = (
     # 333). The device boots idle and the app gates its controls. The unpublished build has
     # placeholder pins. A real commit and verified digests are required before flashing.
     "bluestress.json",
+    # Espressif distributes ESP-AT outside the GitHub allowlist. Use the locally extracted
+    # factory image. The ESP32-WROOM-32 bench reference is v2.4.0.
+    "esp_at.json",
 )
 
 
