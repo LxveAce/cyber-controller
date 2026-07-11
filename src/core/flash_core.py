@@ -2291,6 +2291,10 @@ _PROFILE_FILES = (
     # Makerdiary boards. Active transmission is labelled lab-only. The label doesn't block
     # flashing. Hash verification is pending.
     "whad_butterfly.json",
+    # Nordic Semiconductor's nRF Sniffer for 802.15.4 is receive-only. The repository contains a
+    # raw HEX file that requires packaging. Fetch only from upstream (license NOASSERTION).
+    # Commit and digest verification are pending.
+    "nrf802154_sniffer.json",
     # Sniffle (nccgroup, GPL-3.0) includes active scanning and relay functions. Lab use only.
     # The Intel HEX file carries its own addresses. Offset, baud and digest checks await
     # hardware.
