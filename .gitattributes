@@ -5,3 +5,6 @@ src/ui/web/static/vendor/** -text
 # Keep the exact SecLists bytes for the SHA-256 checks in wordlist_manager.CATALOG.
 # On Windows, CRLF conversion can also leave a literal \r at the end of each entry.
 src/config/wordlists/*.txt -text
+
+# The encrypted tool packs are binary AES archives.
+src/config/tools/*.pack -text binary
