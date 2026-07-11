@@ -40,13 +40,12 @@ def test_available_backends_matrix() -> None:
         return {n: ToolStatus(n, path=("/x/" + n if present.get(n) else None)) for n in
                 ("hcxpcapngtool", "hashcat", "aircrack-ng")}
 
-    # hashcat path needs BOTH converter and hashcat; aircrack needs only itself.
-    assert available_backends(s({"hcxpcapngtool": True, "hashcat": True})) == ["hashcat"]
-    assert available_backends(s({"aircrack-ng": True})) == ["aircrack"]
-    assert available_backends(s({"hashcat": True})) == []  # converter missing -> no hashcat path
+    assert available_backends(s({"hcxpcapngtool": True, "hashcat": True})) == ["native", "hashcat"]
+    assert available_backends(s({"aircrack-ng": True})) == ["native", "aircrack"]
+    assert available_backends(s({"hashcat": True})) == ["native"]
     both = available_backends(s({"hcxpcapngtool": True, "hashcat": True, "aircrack-ng": True}))
-    assert both == ["hashcat", "aircrack"]  # hashcat preferred first
-    assert available_backends(s({})) == []
+    assert both == ["native", "hashcat", "aircrack"]
+    assert available_backends(s({})) == ["native"]
 
 
 def test_detect_tools_all_absent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,7 +149,7 @@ def test_capability_text_is_honest() -> None:
     t = capability_text().lower()
     assert "dictionary" in t
     assert "does not brute-force" in t
-    assert "does not bundle" in t  # tools are fetched/found, never bundled into CC
+    assert "built-in" in t and "native" in t
 
 
 def test_missing_tools_text() -> None:
