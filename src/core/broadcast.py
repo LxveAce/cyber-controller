@@ -113,9 +113,7 @@ BROADCAST_ACTIONS: dict[BroadcastVerb, BroadcastAction] = {
     BroadcastVerb.BLE_SPAM: BroadcastAction(
         BroadcastVerb.BLE_SPAM, "BLE Spam", _I_SPAM, ActionCategory.ATTACK,
         base_danger="lab-only", description="BLE advertisement spam (controlled-lab only)."),
-    BroadcastVerb.MESH_RELAY: BroadcastAction(
-        BroadcastVerb.MESH_RELAY, "Mesh Status", _I_MESH, ActionCategory.UTILITY,
-        description="Query mesh nodes (Meshtastic)."),
+    # Meshtastic uses a protobuf stream and has no text command for MESH_RELAY.
     BroadcastVerb.STOP_ALL: BroadcastAction(
         BroadcastVerb.STOP_ALL, "STOP ALL", _I_STOP, ActionCategory.UTILITY,
         description="Stop the current operation on every device. Always safe."),
