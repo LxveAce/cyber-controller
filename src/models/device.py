@@ -40,6 +40,8 @@ class Device:
     port: str
     name: str = ""
     firmware: str = ""
+    #: A manual firmware choice must survive automatic detection after a probe.
+    firmware_forced: bool = False
     protocol: Protocol = Protocol.UNKNOWN
     connected: bool = False
     serial_number: str = ""

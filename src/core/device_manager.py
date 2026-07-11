@@ -62,6 +62,8 @@ class DeviceManager:
         # The hub needs (port, conn) for both serial ports and injected links so scans reach the
         # shared pool regardless of who opened the connection.
         self._on_conn_opened: list = []
+        # Firmware and forced-state changes update the Broadcast panel without polling.
+        self._on_changed: list[DeviceCallback] = []
 
         self._hotplug: HotPlugMonitor | None = None
 
@@ -76,6 +78,12 @@ class DeviceManager:
         can attach its TargetIngestor to every live port.
         """
         self._on_conn_opened.append(cb)
+
+    def on_device_changed(self, cb: DeviceCallback) -> None:
+        """Call ``cb(device)`` when :meth:`set_firmware` changes the firmware or forced
+        flag so Broadcast can refresh without polling.
+        """
+        self._on_changed.append(cb)
 
     def add_device(self, device: Device) -> None:
         """Add or update a device in the registry."""
@@ -107,6 +115,23 @@ class DeviceManager:
     def list_connected(self) -> list[Device]:
         with self._lock:
             return [d for d in self._devices.values() if d.connected]
+
+    def set_firmware(self, port: str, firmware: str, *, forced: bool = False) -> bool:
+        """The single authoritative way to set a device's firmware. Updates ``Device.firmware`` + the
+        ``firmware_forced`` flag and fires :meth:`on_device_changed`. ``forced=True`` marks a manual
+        user choice (Broadcast/Devices) that re-autodetect must not clobber. Returns True if a device
+        exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
+        Broadcast panel and the terminal all stay in sync from one call + one notification."""
+        with self._lock:
+            dev = self._devices.get(port)
+            if dev is None:
+                return False
+            changed = dev.firmware != firmware or dev.firmware_forced != forced
+            dev.firmware = firmware
+            dev.firmware_forced = forced
+        if changed:
+            self._fire_changed(dev)
+        return True
 
     @staticmethod
     def _warn_baud_mismatch(port: str, existing: SerialConnection, requested_baud: int) -> None:
@@ -371,6 +396,13 @@ class DeviceManager:
                 cb(port, conn)
             except Exception:
                 log.exception("on_connection_opened callback error")
+
+    def _fire_changed(self, device: Device) -> None:
+        for cb in self._on_changed:
+            try:
+                cb(device)
+            except Exception:
+                log.exception("on_device_changed callback error")
 
     def shutdown(self) -> None:
         """Stop hotplug monitor and close all connections."""
