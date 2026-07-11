@@ -319,6 +319,11 @@ class FlashEngine:
                     self._status = FlashStatus.FLASHING
                 try:
                     backend = (profile.backend or "esptool").lower()
+                    # A profile can carry a UF2 sub-family (e.g. Meshtastic's nRF52840/RP2040/RP2350
+                    # boards flash by drag-drop, while the profile's default backend is esptool for
+                    # the ESP32 family). If the SELECTED chip is in that sub-family, route to
+                    # the uf2 backend so we never try to esptool-write a .uf2.
+                    backend = self._uf2_family_backend(profile) or backend
                     handler = self._backends.get(backend)
                     if handler is None:
                         if progress:
@@ -339,6 +344,21 @@ class FlashEngine:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")
             return False
+
+    @staticmethod
+    def _uf2_family_backend(profile: FirmwareProfile) -> str | None:
+        """Return ``"uf2"`` for chips listed in ``chip_uf2_boards`` even if the profile
+        defaults to esptool. Boards such as Meshtastic's nRF52840, RP2040 and RP2350
+        take UF2 files by drive copy. Never hand them to esptool. Check locally and
+        return None for other chips.
+        """
+        chip = (profile.chip or "").lower()
+        if not chip or chip == "auto":
+            return None
+        uf2 = (profile.raw.get("resolver_params", {}) or {}).get("chip_uf2_boards", {}) or {}
+        if chip in (uf2.get("boards_by_chip", {}) or {}):
+            return "uf2"
+        return None
 
     def _flash_esptool(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None

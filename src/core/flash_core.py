@@ -1352,15 +1352,16 @@ _MESHTASTIC_CHIP_ZIP = re.compile(r"^firmware-(esp32|esp32s2|esp32s3|esp32c3|esp
 _MESHTASTIC_BOARDS: Dict[str, List[str]] = {
     "esp32s3": [
         "heltec-v3", "heltec-wireless-tracker", "heltec-wsl-v3", "tbeam-s3-core",
-        "t-deck", "t-watch-s3", "t-eth-elite", "seeed-xiao-s3", "station-g2",
-        "tlora-t3s3-v1", "m5stack-cores3", "picomputer-s3", "unphone",
+        "t-deck", "t-deck-pro", "t-watch-s3", "t-eth-elite", "seeed-xiao-s3", "station-g2",
+        "station-g3", "tlora-t3s3-v1", "tlora-pager", "m5stack-cores3", "picomputer-s3", "unphone",
     ],
+    # tbeam0_7 / heltec-v1 / heltec-v2_0 / heltec-v2_1 pruned 2026-07-10: verified ABSENT from the
+    # 2.7.26 manifest, so they were advertised-but-unflashable (download_and_extract "no member").
     "esp32": [
-        "tbeam", "tbeam0_7", "tlora-v2-1-1_6", "tlora-v2-1-1_8", "heltec-v2_1",
-        "heltec-v2_0", "heltec-v1", "rak11200", "station-g1", "nano-g1",
+        "tbeam", "tlora-v2-1-1_6", "tlora-v2-1-1_8", "rak11200", "station-g1", "nano-g1",
         "m5stack-coreink", "t-lora-v1",
     ],
-    "esp32c3": ["esp32-c3-devkitm-1", "heltec-ht-ct62"],
+    "esp32c3": ["heltec-hru-3601", "heltec-ht62-esp32c3-sx1262"],
     # The Heltec Mesh Node T114 uses an nRF52840. Its UF2 image belongs to the Nordic bundle and
     # won't appear in an ESP32-C6 archive.
     "esp32c6": ["m5stack-unitc6l", "tlora-c6"],
@@ -1880,7 +1881,12 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             return ("source-only", [])
         raise
     if am.get("expand") == "chip_zip_boards":
-        return tag, _expand_chip_zip_boards(p, raw)
+        assets = _expand_chip_zip_boards(p, raw)
+        # Meshtastic also ships UF2 builds for Nordic and RP boards. These variants need their
+        # own backend even when the profile defaults to esptool.
+        if p.get("chip_uf2_boards"):
+            assets = assets + _expand_chip_uf2_boards(p, raw)
+        return tag, assets
     if am.get("expand") == "per_board_zip":
         return tag, _expand_per_board_zip(p, raw)
     inc_re = re.compile(am["include_regex"], _regex_flags(am.get("regex_flags"))) if am.get("include_regex") else None
@@ -1943,6 +1949,40 @@ def _expand_chip_zip_boards(p: Dict, raw: List[Dict]) -> List[Dict]:
                 "merged": True,
                 "zip_name": czb["zip_name_template"].format(chip=chip, version=version),
                 "zip_member": czb["member_template"].format(board=board, chip=chip, version=version),
+            })
+    return out
+
+
+def _expand_chip_uf2_boards(p: Dict, raw: List[Dict]) -> List[Dict]:
+    """For Meshtastic nRF52840, RP2040 and RP2350 boards, pair each board list with its
+    ``firmware-{chip}-{ver}.zip``. Select the self-addressing .uf2 member for the BOOT
+    volume and ignore .hex and -ota.zip DFU packages. Set ``flash_method="uf2"`` to
+    override esptool. No offset is needed.
+    """
+    cub = p["chip_uf2_boards"]
+    zip_re = re.compile(cub["zip_regex"])
+    boards_by_chip = cub["boards_by_chip"]
+    member_tmpl = cub.get("member_template", "firmware-{board}-{version}.uf2")
+    name_tmpl = cub.get("asset_name_template", "meshtastic-{board}-{version}")
+    label_tmpl = cub.get("label_template", "{board}")
+    zipname_tmpl = cub.get("zip_name_template", "firmware-{chip}-{version}.zip")
+    out: List[Dict] = []
+    for a in raw:
+        name = a.get("name", "")
+        m = zip_re.match(name)
+        if not m:
+            continue
+        chip = m.group(cub.get("chip_group", 1))
+        version = m.group(cub.get("version_group", 2))
+        for board in boards_by_chip.get(chip, []):
+            out.append({
+                "name": name_tmpl.format(board=board, chip=chip, version=version),
+                "url": a.get("browser_download_url"),
+                "chip": chip,
+                "label": label_tmpl.format(board=board, chip=chip, version=version),
+                "zip_name": zipname_tmpl.format(chip=chip, version=version),
+                "zip_member": member_tmpl.format(board=board, chip=chip, version=version),
+                "flash_method": "uf2",
             })
     return out
 
