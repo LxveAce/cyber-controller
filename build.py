@@ -87,6 +87,11 @@ def _build() -> int:
     if maps_dir.is_dir():
         cmd.extend(["--add-data", f"{maps_dir}{sep}src/config/maps"])
 
+    # The offline picker needs these text files from SecLists (MIT). PyInstaller skips them.
+    wordlists_dir = _ROOT / "src" / "config" / "wordlists"
+    if wordlists_dir.is_dir():
+        cmd.extend(["--add-data", f"{wordlists_dir}{sep}src/config/wordlists"])
+
     # Device-View per-firmware skin palettes (DV3) — resource_path("src","ui","qt","skins") reads these in
     # the frozen build, so they must be bundled or every skin silently falls back to the default palette.
     skins_dir = _ROOT / "src" / "ui" / "qt" / "skins"
