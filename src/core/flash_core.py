@@ -2302,6 +2302,10 @@ _PROFILE_FILES = (
     # CatSniffer V3 (ElectronicCats, AGPL-3.0) has separate radio and bridge images. Exclude the
     # active transmitter bundled with the passive sniffer. Hashes await hardware verification.
     "catsniffer.json",
+    # PortaPack Mayhem (portapack-mayhem) includes EPIRB, SAME, P25 and POCSAG transmitters.
+    # Keep the illegal-tx warning. The app only flashes firmware. The archive digest awaits
+    # hardware verification.
+    "mayhem.json",
 )
 
 

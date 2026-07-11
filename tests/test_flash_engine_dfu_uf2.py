@@ -327,6 +327,7 @@ def test_backends_registered():
     assert eng._backends["uf2"] == eng._flash_uf2
     assert eng._backends["nrf_dfu"] == eng._flash_nrf_dfu
     assert eng._backends["cc2538_bsl"] == eng._flash_cc2538_bsl
+    assert eng._backends["hackrf_spiflash"] == eng._flash_hackrf_spiflash
 
 
 def test_cc2538_bsl_builds_argv_and_succeeds(monkeypatch):
@@ -358,3 +359,36 @@ def test_cc2538_bsl_missing_tool_returns_false(monkeypatch):
     monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
     prof = FirmwareProfile(backend="cc2538_bsl", core_id="sniffle", local_path="")
     assert FlashEngine()._flash_cc2538_bsl("COM9", prof, None) is False
+
+
+def test_hackrf_spiflash_builds_argv_and_succeeds(monkeypatch):
+    from src.core import flash_core, flash_engine
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
+
+    rec = {}
+
+    def _which(name):
+        return "/usr/bin/hackrf_spiflash" if name == "hackrf_spiflash" else None
+
+    monkeypatch.setattr(flash_engine.shutil, "which", _which)
+    _wire_download(monkeypatch, flash_core, "/tmp/firmware_hackrf.bin")
+
+    def fake_run(argv, on_line):
+        rec["argv"] = list(argv)
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run)
+
+    prof = FirmwareProfile(backend="hackrf_spiflash", core_id="pico", local_path="")
+    # HackRF is libusb-addressed, so the serial port is unused; -R resets into the new firmware.
+    assert FlashEngine()._flash_hackrf_spiflash("AUTO", prof, None) is True
+    assert rec["argv"] == ["/usr/bin/hackrf_spiflash", "-R", "-w", "/tmp/firmware_hackrf.bin"]
+
+
+def test_hackrf_spiflash_missing_tool_returns_false(monkeypatch):
+    from src.core import flash_engine
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
+
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda name: None)
+    prof = FirmwareProfile(backend="hackrf_spiflash", core_id="mayhem", local_path="")
+    assert FlashEngine()._flash_hackrf_spiflash("AUTO", prof, None) is False
