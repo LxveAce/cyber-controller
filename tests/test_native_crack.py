@@ -75,3 +75,27 @@ def test_crack_empty_handshakes():
     res = nc.crack([], "nonexistent")
     assert not res.cracked
     assert "nothing to crack" in res.detail
+
+
+def test_native_declines_aes_cmac_handshake(tmp_path):
+    # Unsupported descriptors must be reported separately. Ordinary mismatches could falsely imply
+    # the wordlist was exhausted.
+    import dataclasses
+    cmac = dataclasses.replace(_eapol_hs(), key_version=3)
+    assert nc.verify(cmac, "hashcat!") is False
+    wl = tmp_path / "w.txt"
+    wl.write_text("hashcat!\n", encoding="utf-8")
+    res = nc.crack([cmac], str(wl))
+    assert not res.cracked
+    assert "CMAC" in res.detail or "hashcat" in res.detail
+
+
+def test_native_cracks_supported_and_skips_cmac(tmp_path):
+    # An unsupported entry should not invalidate the entire capture.
+    import dataclasses
+    good = _eapol_hs()
+    cmac = dataclasses.replace(good, key_version=3)
+    wl = tmp_path / "w.txt"
+    wl.write_text("nope1234\nhashcat!\n", encoding="utf-8")
+    res = nc.crack([cmac, good], str(wl))
+    assert res.cracked and res.password == "hashcat!"

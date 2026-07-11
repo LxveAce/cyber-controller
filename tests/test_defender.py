@@ -14,6 +14,14 @@ def test_exclusion_command_names_the_path():
     assert r"C:\Users\x\.cyber-controller\tools" in cmd
 
 
+def test_exclusion_command_escapes_single_quotes():
+    # Double embedded quotes in Windows paths. A stray quote could let path text run elevated.
+    cmd = defender.exclusion_command(r"C:\Users\O'Brien\tools")
+    assert "O''Brien" in cmd
+    assert cmd.count("'") % 2 == 0
+    assert "O'Brien" not in cmd.replace("O''Brien", "")
+
+
 def test_is_windows_is_bool():
     assert isinstance(defender.is_windows(), bool)
 

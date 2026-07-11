@@ -340,9 +340,13 @@ class BroadcastBar(QWidget):
             try:
                 results = self._engine.dispatch(plan, confirmed=True)
                 sent = sum(1 for r in results if r.status == "sent")
-                failed = len(results) - sent
+                # dispatch() omits unfinished writes. Count missing replies as timeouts so STOP
+                # ALL cannot report success for a device it may have missed.
+                timed_out = max(0, len(plan.concrete) - len(results))
+                failed = (len(results) - sent) + timed_out
+                tail = f" ({timed_out} timed out)" if timed_out else ""
                 msg = (f"Broadcast '{plan.action.label}' → {sent} sent, "
-                       f"{failed} failed, {len(plan.skipped)} skipped.")
+                       f"{failed} failed, {len(plan.skipped)} skipped.{tail}")
                 act.emit_line("broadcast", msg, "success" if failed == 0 else "warn")
             except Exception as exc:  # never let a dispatch error kill the UI
                 msg = f"Broadcast error: {exc}"
