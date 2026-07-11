@@ -115,8 +115,9 @@ class DeviceTab(QWidget):
 
         # Auto-refresh device list every 3 seconds
         self._timer = QTimer(self)
+        self._timer.setInterval(3000)
         self._timer.timeout.connect(self._refresh_devices)
-        self._timer.start(3000)
+        # Pause list polling while hidden. Serial I/O continues independently.
 
     def _build_ui(self) -> None:
         root = QHBoxLayout(self)
@@ -334,6 +335,15 @@ class DeviceTab(QWidget):
                   getattr(self, "_cmd_palette", None)):
             if w is not None:
                 w.setVisible(pro)
+
+    def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().showEvent(ev)
+        self._refresh_devices()
+        self._timer.start()
+
+    def hideEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().hideEvent(ev)
+        self._timer.stop()
 
     def _refresh_devices(self) -> None:
         """Update the list widget from the device manager."""

@@ -213,10 +213,11 @@ class NetworkTab(QWidget):
 
         # The bus runs on the ingest thread. Queue one layout update per burst on the GUI thread
         # and retain dragged positions. Without a bus the graph refreshes manually.
+        self._dirty = False   # a bus target-change arrived while hidden -> rebuild on the next show
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(400)
-        self._refresh_timer.timeout.connect(self.rebuild)
+        self._refresh_timer.timeout.connect(self._debounced_rebuild)
         self._targets_changed.connect(self._refresh_timer.start)  # queued → GUI thread restarts the timer
         if self._bus is not None:
             for topic in ("target.added", "target.updated", "target.removed", "target.cleared"):
@@ -228,6 +229,22 @@ class NetworkTab(QWidget):
     def _on_bus_target_event(self, _topic: str, _payload) -> None:
         """Request a debounced GUI-thread rebuild from any EventBus thread."""
         self._targets_changed.emit()
+
+    def _debounced_rebuild(self) -> None:
+        """Rebuild only while visible; if hidden, mark dirty and defer to the next showEvent, so a scan
+        burst doesn't repeatedly rebuild an off-screen QGraphicsScene."""
+        if self.isVisible():
+            self.rebuild()
+        else:
+            self._dirty = True
+
+    def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().showEvent(ev)
+        if self._dirty:
+            self._dirty = False
+            self.rebuild()          # catch up on any target changes that arrived while hidden
+        else:
+            self._view.fit_content()   # re-frame in case the view was resized while hidden
 
     def set_ui_mode(self, mode: str) -> None:
         """Simple hides the whole experimental graph — a real send surface (double-click a node to

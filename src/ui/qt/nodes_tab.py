@@ -49,7 +49,16 @@ class NodesTab(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(2000)
         self._timer.timeout.connect(self._refresh)
+        # Pause the table refresh while the tab is hidden.
+
+    def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().showEvent(ev)
+        self._refresh()
         self._timer.start()
+
+    def hideEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().hideEvent(ev)
+        self._timer.stop()
 
     def _build_ui(self) -> None:
         _scroll = QScrollArea(self)
