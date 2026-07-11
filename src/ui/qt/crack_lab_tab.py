@@ -1,14 +1,8 @@
-"""Wi-Fi Audit tab — the user-facing entry point for the offline WPA key-recovery pipeline.
+"""Offline recovery for a capture you made and a wordlist you provide.
 
-The engines (``crack_pipeline`` + ``wordlist_manager``) are finished + unit-tested, but before 1.7.0
-they had NO reachable UI. This tab wires them honestly:
-
-  pick a capture you made  ->  pick a wordlist you provide  ->  a per-run CONSENT affirmation
-  ->  convert (hcxpcapngtool) + crack (your hashcat OR aircrack-ng)  ->  streamed log + result.
-
-It is dictionary-only (no brute force), bundles/installs no cracking tools, and gates every run
-behind :func:`crack_pipeline.consent_prompt_text`. The heavy subprocess work runs in a
-``_CrackWorker(QThread)`` so the GUI never blocks; the worker streams tool output back via a signal.
+It is dictionary-only (no brute force) and gates every run behind
+:func:`crack_pipeline.consent_prompt_text`. _CrackWorker keeps subprocesses off the GUI
+thread and streams output by signal.
 """
 from __future__ import annotations
 
@@ -67,13 +61,13 @@ class _CrackWorker(QThread):
                     n = cp.convert_capture(self._capture, hash_file, emit, tools=tools)
                     emit(f"[convert] {n} crackable hash(es) extracted.")
                 result = cp.run_hashcat(hash_file, self._wordlist, emit, tools=tools)
-        except Exception as exc:  # never let a worker exception kill the thread silently
+        except Exception as exc:
             log.exception("wifi-audit crack worker failed")
             result = cp.CrackResult(detail=f"error: {exc}")
         self.done.emit(result)
 
 
-class WifiAuditTab(QWidget):
+class CrackLabTab(QWidget):
     """Reachable UI for the offline WPA dictionary attack (capture -> wordlist -> crack)."""
 
     def __init__(self) -> None:
@@ -159,7 +153,6 @@ class WifiAuditTab(QWidget):
         self._refresh_tools()
         self._refresh_wordlists()
 
-    # ── populate ─────────────────────────────────────────────────────
     def _refresh_tools(self) -> None:
         tools = cp.detect_tools()
         parts = []
@@ -184,7 +177,6 @@ class WifiAuditTab(QWidget):
             if idx >= 0:
                 self._wordlist_combo.setCurrentIndex(idx)
 
-    # ── pickers ──────────────────────────────────────────────────────
     def _pick_capture(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose a Wi-Fi capture", "",
@@ -209,21 +201,20 @@ class WifiAuditTab(QWidget):
         QMessageBox.information(self, "Wordlist catalog",
                                 wm.catalog_text() + "\n\n" + wm.install_choices_text())
 
-    # ── run ──────────────────────────────────────────────────────────
     def _on_run(self) -> None:
         capture = self._capture_edit.text().strip()
         wordlist = self._wordlist_combo.currentData() or ""
         backend = self._backend_combo.currentText()
         if backend not in ("hashcat", "aircrack"):
-            QMessageBox.warning(self, "Wi-Fi Audit", "Install hashcat or aircrack-ng first.")
+            QMessageBox.warning(self, "Crack Lab", "Install hashcat or aircrack-ng first.")
             return
         try:
             cp.validate_capture(capture)
             cp.validate_wordlist(wordlist)
         except ValueError as exc:
-            QMessageBox.warning(self, "Wi-Fi Audit", str(exc))
+            QMessageBox.warning(self, "Crack Lab", str(exc))
             return
-        # per-run consent affirmation — always shown, never bypassed
+        # Every run requires consent.
         if QMessageBox.question(
                 self, "Authorization required", cp.consent_prompt_text(),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -248,7 +239,7 @@ class WifiAuditTab(QWidget):
     def _append_line(self, text: str) -> None:
         self._log.appendPlainText(text.rstrip("\n"))
 
-    def _on_done(self, result) -> None:  # result: cp.CrackResult
+    def _on_done(self, result) -> None:
         self._reset_run_buttons()
         if result.cracked:
             who = result.ssid or result.bssid or "network"
