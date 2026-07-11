@@ -2283,6 +2283,14 @@ _PROFILE_FILES = (
     # Espressif distributes ESP-AT outside the GitHub allowlist. Use the locally extracted
     # factory image. The ESP32-WROOM-32 bench reference is v2.4.0.
     "esp_at.json",
+    # markqvist/RNode_Firmware ships Nordic legacy DFU packages for nRF52840 boards. The
+    # licensed-transmission caveat applies. The backend, offsets and hashes await hardware
+    # validation.
+    "rnode_nrf.json",
+    # WHAD ButteRFly (whad-team/butterfly) uses different package formats for Nordic and
+    # Makerdiary boards. Active transmission is labelled lab-only. The label doesn't block
+    # flashing. Hash verification is pending.
+    "whad_butterfly.json",
 )
 
 
