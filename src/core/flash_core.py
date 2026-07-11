@@ -2295,6 +2295,13 @@ _PROFILE_FILES = (
     # The Intel HEX file carries its own addresses. Offset, baud and digest checks await
     # hardware.
     "sniffle.json",
+    # Z-Stack coordinator (Koenkk) - Zigbee 3.x coordinator/router for CC2652/
+    # CC1352 dongles (Sonoff ZBDongle-E primary). 2nd cc2538_bsl consumer; per-board .zip wraps ONE
+    # .hex (resolver unzips). danger "" (legit-protocol TX radio). app_offset/baud verify: until HW.
+    "zstack_coordinator.json",
+    # CatSniffer V3 (ElectronicCats, AGPL-3.0) has separate radio and bridge images. Exclude the
+    # active transmitter bundled with the passive sniffer. Hashes await hardware verification.
+    "catsniffer.json",
 )
 
 
