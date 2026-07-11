@@ -989,6 +989,13 @@ class DeviceTab(QWidget):
             if self._recorder is not None:
                 self._recorder.record_command(cmd)
             self._terminal.append(f"> {cmd}")
+            # The persistent terminal receives commands through the activity bus. Logging
+            # failures must not break a send.
+            try:
+                from src.core.activity_log import activity_log
+                activity_log().emit_line("cmd", f"[{self._active_port}] > {cmd}")
+            except Exception:  # noqa: BLE001
+                pass
             self._cmd_input.clear()
         except Exception as exc:
             self._terminal.append(f"[Send error: {exc}]")

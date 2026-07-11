@@ -1102,6 +1102,13 @@ class FlashTab(QWidget):
     def _log(self, msg: str) -> None:
         self._log_output.append(msg)
         log.info("FlashTab: %s", msg)
+        # The progress adapter also carries subprocess output. Forward it to the terminal
+        # without letting logging errors interrupt a flash.
+        try:
+            from src.core.activity_log import activity_log
+            activity_log().emit_line("flash", msg)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ── Firmware Vault ───────────────────────────────────────────────
 

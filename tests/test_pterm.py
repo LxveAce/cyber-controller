@@ -193,3 +193,39 @@ def test_dms_auth_result_message_html_escaped(qapp, isolated_settings):
         assert '<b>trusted</b><img src=x>' in text, "DMS message must be shown verbatim, not as HTML"
     finally:
         win.close()
+
+
+def test_pterm_reflects_activity_bus(qapp, isolated_settings):
+    from src.core.activity_log import activity_log
+    win = _make_window()
+    try:
+        activity_log().emit_line("flash", "Writing at 0x10000...", "info")
+        text = win._pterm_output.toPlainText()
+        assert "[flash]" in text
+        assert "Writing at 0x10000..." in text
+    finally:
+        win.close()
+
+
+def test_pterm_activity_line_html_escaped(qapp, isolated_settings):
+    # The activity bus also carries untrusted tool output.
+    from src.core.activity_log import activity_log
+    win = _make_window()
+    try:
+        activity_log().emit_line("crack", "<span style='color:#3fb950'>KEY FOUND</span>", "info")
+        text = win._pterm_output.toPlainText()
+        assert "<span" in text, "untrusted markup must be escaped to literal text, not rendered"
+    finally:
+        win.close()
+
+
+def test_activity_log_emit_shape_and_blank_drop(qapp):
+    from src.core.activity_log import ActivityLog
+    bus = ActivityLog()
+    seen = []
+    bus.line.connect(lambda s, lvl, t: seen.append((s, lvl, t)))
+    bus.emit_line("flash", "")
+    bus.emit_line("flash", "hello")
+    bus.emit_line("crack", "bad", "nonsense")
+    bus.emit_line("crack", "err", "error")
+    assert seen == [("flash", "info", "hello"), ("crack", "info", "bad"), ("crack", "error", "err")]
