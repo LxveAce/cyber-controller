@@ -26,3 +26,12 @@ TERMINAL = "#7ee787"  # live serial-output text (soft green on the deep backgrou
 
 FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace'
 FONT_SANS = '"Segoe UI", "Inter", sans-serif'
+
+# apply_theme substitutes these colors for the token placeholders in cyber_dark.qss.
+PALETTE = {
+    "BG_DEEP": BG_DEEP, "BG_SURFACE": BG_SURFACE, "BG_CARD": BG_CARD, "BG_INPUT": BG_INPUT,
+    "BORDER": BORDER, "TEXT_PRIMARY": TEXT_PRIMARY, "TEXT_MUTED": TEXT_MUTED,
+    "TEXT_DISABLED": TEXT_DISABLED, "ACCENT": ACCENT, "ACCENT_BRIGHT": ACCENT_BRIGHT,
+    "ACCENT_DIM": ACCENT_DIM, "SUCCESS": SUCCESS, "WARNING": WARNING, "ERROR": ERROR,
+    "INFO": INFO, "TERMINAL": TERMINAL,
+}
