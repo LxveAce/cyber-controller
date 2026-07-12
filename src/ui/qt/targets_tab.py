@@ -592,8 +592,8 @@ class TargetsTab(QWidget):
                 status = "failed"
                 detail = "No device manager available"
 
-            # Publish result on the event bus (we handle it ourselves since we
-            # passed event_bus=None to execute_action to avoid double-publishing).
+            # Publish once here because execute_action received no bus. The correlator needs
+            # target_mac to match the result.
             self._bus.publish("action.executed", {
                 "action": action_name,
                 "port": port,
@@ -601,6 +601,7 @@ class TargetsTab(QWidget):
                 "target_ssid": target.ssid,
                 "status": status,
                 "detail": detail,
+                "chain_events": list(getattr(action, "chain_events", None) or []),
             })
 
             # Update status bar via parent window

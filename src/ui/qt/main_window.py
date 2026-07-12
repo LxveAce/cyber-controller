@@ -823,6 +823,17 @@ class CyberControllerWindow(QMainWindow):
         self._activity_log = activity_log()
         self._activity_log.line.connect(self._pterm_on_activity)
 
+        # The ingest thread reports matches through a queued signal. A timer catches timeouts
+        # even if no further events arrive.
+        hub = getattr(self, "_hub", None)
+        if hub is not None and getattr(hub, "correlator", None) is not None:
+            self._bus.subscribe("capture.confirmed", self._on_capture_confirmed)
+            self._bus.subscribe("capture.timeout", self._on_capture_timeout)
+            self._capture_sweep_timer = QTimer(self)
+            self._capture_sweep_timer.setInterval(5000)
+            self._capture_sweep_timer.timeout.connect(hub.correlator.sweep)
+            self._capture_sweep_timer.start()
+
         # Refresh device checklist
         self._pterm_refresh_ports()
 
@@ -1094,6 +1105,22 @@ class CyberControllerWindow(QMainWindow):
         self._pterm_output.append(
             f'<span style="color:{color};">[{html.escape(source)}]</span> {html.escape(text)}'
         )
+
+    def _on_capture_confirmed(self, _topic: str, payload: dict) -> None:
+        """A deauth was followed by a matching handshake in the window — surface the good news."""
+        bssid = payload.get("bssid") or "?"
+        elapsed = payload.get("elapsed_s")
+        tail = f" ({elapsed:g}s after deauth)" if isinstance(elapsed, (int, float)) else ""
+        self._activity_log.emit_line(
+            "capture", f"handshake captured from {bssid}{tail} — deauth confirmed", "success")
+
+    def _on_capture_timeout(self, _topic: str, payload: dict) -> None:
+        """A deauth window passed with no matching handshake — report it (no false success)."""
+        bssid = payload.get("bssid") or "?"
+        win = payload.get("window_s")
+        span = f"{win:g}s" if isinstance(win, (int, float)) else "the window"
+        self._activity_log.emit_line(
+            "capture", f"no handshake from {bssid} within {span} of the deauth", "warn")
 
     def _dms_password_prompt(self) -> str | None:
         """Show a password dialog for DMS authentication. Returns password or None."""
