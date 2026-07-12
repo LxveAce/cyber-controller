@@ -1,0 +1,99 @@
+"""The offscreen capture panel reads existing records and receives updates through the hub.
+Without a hub, manual use must still work.
+"""
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+pytest.importorskip("PyQt5.QtWidgets")
+from PyQt5.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
+
+from src.core.capture_store import CaptureStore  # noqa: E402
+from src.core.cross_comm import EventBus  # noqa: E402
+from src.models.capture import CaptureRecord  # noqa: E402
+from src.ui.qt.crack_lab_tab import CrackLabTab  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def _hub_with_store():
+    """A minimal stand-in for CrossCommHub: only the shared capture store the tab reads."""
+    return SimpleNamespace(captures=CaptureStore(EventBus()))
+
+
+def _rec(bssid="AA:BB:CC:DD:EE:FF", **kw):
+    return CaptureRecord(bssid=bssid, capture_type="eapol", ssid="HomeNet", channel=6,
+                         device_source="COM7", pcap_path="/sd/hs_01.pcapng", **kw)
+
+
+def test_capture_present_at_construction_paints_a_row(qapp):
+    hub = _hub_with_store()
+    hub.captures.add(_rec())
+    tab = CrackLabTab(hub)
+    assert tab._captures_table.rowCount() == 1
+    from src.core.capture_export import CAPTURE_CSV_COLUMNS
+    col = CAPTURE_CSV_COLUMNS.index("ssid")
+    assert tab._captures_table.item(0, col).text() == "HomeNet"
+
+
+def test_live_capture_over_bus_appears(qapp):
+    hub = _hub_with_store()
+    tab = CrackLabTab(hub)
+    assert tab._captures_table.rowCount() == 0
+    hub.captures.add(_rec(bssid="11:22:33:44:55:66"))
+    qapp.processEvents()                       # flush the queued bridge signal to the GUI thread
+    assert tab._captures_table.rowCount() == 1
+
+
+def test_double_click_loads_file_and_sets_active_key(qapp):
+    hub = _hub_with_store()
+    rec = _rec()
+    hub.captures.add(rec)
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    assert tab._capture_edit.text() == "/sd/hs_01.pcapng"
+    assert tab._active_capture_key == rec.key
+    assert tab._bssid_edit.text() == "AA:BB:CC:DD:EE:FF"
+
+
+def test_crack_result_writes_back_onto_capture(qapp):
+    hub = _hub_with_store()
+    rec = _rec()
+    hub.captures.add(rec)
+    tab = CrackLabTab(hub)
+    tab._active_capture_key = rec.key
+    result = SimpleNamespace(cracked=True, password="hunter2", ssid="HomeNet",
+                             bssid="AA:BB:CC:DD:EE:FF", detail="found in rockyou")
+    tab._on_done(result)
+    stored = hub.captures.get(rec.key)
+    assert stored.crack_status == "cracked" and stored.password == "hunter2"
+
+
+def test_export_writes_csv(qapp, monkeypatch, tmp_path):
+    hub = _hub_with_store()
+    hub.captures.add(_rec())
+    tab = CrackLabTab(hub)
+    out = tmp_path / "caps.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), "CSV"))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: 0)
+    tab._on_export_captures()
+    assert out.exists()
+    body = out.read_text(encoding="utf-8")
+    assert "capture_type" in body.splitlines()[0] and "AA:BB:CC:DD:EE:FF" in body
+
+
+def test_hub_none_degrades_without_crash(qapp, monkeypatch):
+    tab = CrackLabTab()
+    assert tab._captures is None
+    assert tab._captures_table.rowCount() == 0
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: 0)
+    tab._on_export_captures()
+    tab._on_capture_activated(0, 0)
