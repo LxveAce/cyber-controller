@@ -432,8 +432,30 @@ class DeviceTab(QWidget):
             self._btn_connect.setEnabled(not connected)
             self._btn_disconnect.setEnabled(connected)
             self._btn_send.setEnabled(connected)
+            self._sync_firmware_combo_to(dev)  # re-point the global combo at THIS device before judging it
         self._update_health_label()
         self._update_bj_panel()
+
+    def _sync_firmware_combo_to(self, dev) -> None:
+        """Keep the shared firmware selector, device panel and Send button in sync with
+        the selected port. Otherwise another port's choice can disable Send or show the
+        wrong controls.
+
+        Only firmware_forced pins a choice. Keep Auto-detect for all other devices so a
+        probe can replace the connection default. Block signals to avoid saving the
+        selection or updating the panel twice. The caller refreshes the panel.
+        """
+        forced = bool(getattr(dev, "firmware_forced", False))
+        fw = getattr(dev, "firmware", "") or ""
+        display = PROTOCOL_DISPLAY_NAMES.get(fw) if (forced and fw) else None
+        target = display if (display and self._firmware_combo.findText(display) >= 0) else _AUTO_DETECT
+        if self._firmware_combo.currentText() == target:
+            return
+        blocked = self._firmware_combo.blockSignals(True)
+        try:
+            self._firmware_combo.setCurrentText(target)
+        finally:
+            self._firmware_combo.blockSignals(blocked)
 
     def _on_connect(self) -> None:
         port = self._active_port

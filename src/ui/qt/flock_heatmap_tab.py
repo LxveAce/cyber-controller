@@ -857,6 +857,21 @@ try:  # Keep projection helpers usable without Qt.
             from pathlib import Path
             return str(Path(self._flock_data_dir()) / "live-drive.geojson")
 
+        def _new_checkpoint_path(self) -> str:
+            """Give each scan a timestamped checkpoint. A worker starts with an empty
+            session and replaces its file at the first located camera. Reusing a path
+            would overwrite the previous drive. Separate files let Load reopen any scan.
+            """
+            from datetime import datetime
+            from pathlib import Path
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            base = Path(self._flock_data_dir()) / f"live-drive-{stamp}.geojson"
+            path, n = base, 1
+            while path.exists():  # guard the rare same-second restart
+                path = base.with_name(f"live-drive-{stamp}-{n}.geojson")
+                n += 1
+            return str(path)
+
         def _toggle_live(self) -> None:
             if self._live_worker is not None:            # running -> ask it to stop
                 self._live_worker.stop()
@@ -868,8 +883,9 @@ try:  # Keep projection helpers usable without Qt.
                 self._live_status.setText("Pick the Flock device port first.")
                 return
             gps = self._gps_combo.currentText().strip()
-            self._stop_gps_tracking()                    # a full scan opens the GPS port — release the standalone reader first
-            self._live_worker = _FlockWorker(gps, 9600, dev, 115200, self._default_checkpoint_path())
+            self._stop_gps_tracking()                    # The scan needs the GPS port.
+            # A checkpoint must never replace a previous drive's data.
+            self._live_worker = _FlockWorker(gps, 9600, dev, 115200, self._new_checkpoint_path())
             self._live_worker.updated.connect(self._on_live_update)
             self._live_worker.status.connect(self._on_live_status)
             self._live_worker.location.connect(self._on_location_fix)
