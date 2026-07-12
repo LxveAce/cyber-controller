@@ -91,16 +91,25 @@ class _CrackWorker(QThread):
                                          tools=tools, bssid=self._bssid, on_proc=self._register_proc)
             else:
                 # hashcat path: convert the capture to .hc22000 first (unless already one)
+                result = None
                 if os.path.splitext(self._capture)[1].lower() == ".hc22000":
                     hash_file = self._capture
                 else:
                     fd, hash_file = tempfile.mkstemp(suffix=".hc22000", prefix="cc_wifi_")
                     os.close(fd)
                     tmp_hash = hash_file  # ours to clean up (never the user's own .hc22000)
-                    n = cp.convert_capture(self._capture, hash_file, emit, tools=tools)
+                    # Pass on_proc so Stop can kill hcxpcapngtool mid-convert (a large capture is slow).
+                    n = cp.convert_capture(self._capture, hash_file, emit, tools=tools,
+                                           on_proc=self._register_proc)
                     emit(f"[convert] {n} crackable hash(es) extracted.")
-                result = cp.run_hashcat(hash_file, self._wordlist, emit, tools=tools,
-                                        on_proc=self._register_proc)
+                    if n == 0:
+                        # An empty input would make the tool report an error for a capture with
+                        # no usable records.
+                        result = cp.CrackResult(
+                            cracked=False, detail="no PMKID or handshake found in this capture")
+                if result is None:
+                    result = cp.run_hashcat(hash_file, self._wordlist, emit, tools=tools,
+                                            on_proc=self._register_proc)
         except Exception as exc:
             log.exception("wifi-audit crack worker failed")
             result = cp.CrackResult(detail=f"error: {exc}")
@@ -110,9 +119,9 @@ class _CrackWorker(QThread):
                     os.remove(tmp_hash)
                 except OSError:
                     pass
-        if self._stop:
-            # The user cancelled: the killed child's nonzero exit would otherwise read as a tool error,
-            # so report an honest "stopped" instead.
+        if self._stop and not result.cracked:
+            # Cancellation can cause a nonzero exit. Keep a result that completed before Stop
+            # arrived.
             result = cp.CrackResult(detail="stopped")
         self.done.emit(result)
 
@@ -724,7 +733,8 @@ class CrackLabTab(QWidget):
         # Durable capture <-> outcome link: if this run came from double-clicking a logged capture,
         # write the recovered key back onto its record (turns the row green via capture.cracked).
         if result.cracked and self._captures is not None and self._active_capture_key:
-            wordlist = self._wordlist_combo.currentData() or ""
+            # The selection may change during a run. Record the worker's original input.
+            wordlist = self._worker._wordlist if self._worker is not None else ""
             self._captures.mark_cracked(
                 self._active_capture_key, result.password, result.detail or "", wordlist)
             self._forget_active_capture()   # one write-back per load; a re-run must re-bind
