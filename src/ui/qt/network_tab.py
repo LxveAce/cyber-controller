@@ -174,6 +174,7 @@ class NetworkTab(QWidget):
         self._send_cmd = send_cmd
         self._bus = event_bus
         self._nodes: "dict[str, _Node]" = {}
+        self._device_fp: tuple = ()   # last-seen device fingerprint; drives the device-change poll
 
         root = QVBoxLayout(self)
         # Toolbar lives in its own container so Simple mode can hide the whole control row at once.
@@ -226,6 +227,12 @@ class NetworkTab(QWidget):
                 except Exception:  # noqa: BLE001 — never let bus wiring break tab construction
                     pass
 
+        # The bus reports target changes only. Poll for device changes such as a different
+        # firmware after reconnecting.
+        self._device_timer = QTimer(self)
+        self._device_timer.setInterval(2500)
+        self._device_timer.timeout.connect(self._poll_devices)
+
     def _on_bus_target_event(self, _topic: str, _payload) -> None:
         """Request a debounced GUI-thread rebuild from any EventBus thread."""
         self._targets_changed.emit()
@@ -238,13 +245,35 @@ class NetworkTab(QWidget):
         else:
             self._dirty = True
 
+    def _device_fingerprint(self) -> tuple:
+        """Track (port, connected, firmware) per device so reconnects and firmware
+        changes after flashing trigger a rebuild.
+        """
+        return tuple(
+            (getattr(d, "port", ""), bool(getattr(d, "connected", False)),
+             getattr(d, "firmware", "") or "")
+            for d in self._devices()
+        )
+
+    def _poll_devices(self) -> None:
+        """Visibility-gated device-change check (see the _device_timer wiring). Rebuilds only when
+        the fingerprint changed, so a reflashed board resurfaces in the graph without waiting on a
+        target.* event that a stalled ingest may never send."""
+        if self.isVisible() and self._device_fingerprint() != self._device_fp:
+            self.rebuild()   # rebuild() refreshes _device_fp, so it won't re-fire until it changes
+
     def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
         super().showEvent(ev)
-        if self._dirty:
+        self._device_timer.start()   # resume the device-change poll while the tab is visible
+        if self._dirty or self._device_fingerprint() != self._device_fp:
             self._dirty = False
-            self.rebuild()          # catch up on any target changes that arrived while hidden
+            self.rebuild()   # catch up on target/device changes (e.g. a reflash) while hidden
         else:
             self._view.fit_content()   # re-frame in case the view was resized while hidden
+
+    def hideEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().hideEvent(ev)
+        self._device_timer.stop()    # don't poll an off-screen graph
 
     def set_ui_mode(self, mode: str) -> None:
         """Simple hides the whole experimental graph — a real send surface (double-click a node to
@@ -325,6 +354,8 @@ class NetworkTab(QWidget):
                 restored.add(k)
         self._auto_arrange(skip=restored)
         self._view.fit_content()   # frame the (re)built graph until the user zooms
+        # A target refresh can also pick up device changes. Avoid a second rebuild.
+        self._device_fp = self._device_fingerprint()
 
     @staticmethod
     def _target_kind(t) -> str:

@@ -53,6 +53,60 @@ def test_builds_device_and_target_nodes_with_edge(qapp):
     assert tab._nodes["dev:COM7"]._edges, "device node should have an edge to its discovered target"
 
 
+def test_reflash_refreshes_graph_via_device_poll(qapp):
+    """DeviceManager emits no lifecycle events for the graph. Polling the device fingerprint
+    catches firmware changes after a reflash without rebuilding on every tick.
+    """
+    tab, _sent = _make_tab()
+    tab.isVisible = lambda: True  # Poll directly so the test never needs to show the widget.
+
+    calls = []
+    real_rebuild = tab.rebuild
+
+    def _spy():
+        calls.append(1)
+        real_rebuild()
+
+    tab.rebuild = _spy
+
+    tab._poll_devices()
+    assert calls == [], "poll must not rebuild when the device set is unchanged"
+
+    dev = tab._dm.get_device("COM7")
+    dev.firmware = "ghostesp"
+    assert tab._device_fingerprint() != tab._device_fp, "a firmware change must move the fp"
+    tab._poll_devices()
+    assert calls == [1], "poll must rebuild exactly once when the device changed (graph un-stales)"
+    assert tab._device_fp == tab._device_fingerprint(), "rebuild must refresh the recorded fp"
+
+    tab._poll_devices()
+    assert calls == [1], "poll must not re-fire once the fingerprint is current again"
+
+
+def test_device_disconnect_reconnect_cycle_refreshes_graph(qapp):
+    """A reflash can disconnect and reconnect a board without changing its firmware name. Both
+    transitions must refresh the graph.
+    """
+    tab, _sent = _make_tab()
+    tab.isVisible = lambda: True
+    dev = tab._dm.get_device("COM7")
+
+    fp_connected = tab._device_fp
+    dev.connected = False
+    assert tab._device_fingerprint() != fp_connected
+    tab._poll_devices()
+    fp_disconnected = tab._device_fp
+    assert fp_disconnected == tab._device_fingerprint()
+
+    dev.connected = True
+    assert tab._device_fingerprint() != fp_disconnected
+    calls = []
+    real = tab.rebuild
+    tab.rebuild = lambda: (calls.append(1), real())[1]
+    tab._poll_devices()
+    assert calls == [1], "the reconnect after a reflash must rebuild the graph"
+
+
 def test_device_node_command_routes_through_send_cmd(qapp):
     tab, sent = _make_tab()
     dev_node = tab._nodes["dev:COM7"]
