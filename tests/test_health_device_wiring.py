@@ -103,6 +103,23 @@ def test_poll_refresh_reflects_link_opened_after_detection():
     assert info["last_seen"], "last_seen must be refreshed once the device is live"
 
 
+def test_closed_link_flips_connected_to_disconnected():
+    # Disconnecting in the Devices tab closes the link without unplugging the board.
+    hm = HealthMonitor()
+    dm = _FakeDM()
+    hm.attach_device_manager(dm)
+    dm.fire_connected(SimpleNamespace(port="COM7"))
+    dm.conns["COM7"] = SimpleNamespace(is_connected=True)
+    hm._refresh_device_health()
+    assert hm.get_all_device_health()["COM7"]["status"] == "connected"
+
+    del dm.conns["COM7"]
+    hm._refresh_device_health()
+    assert hm.get_all_device_health()["COM7"]["status"] == "disconnected", (
+        "a closed-but-plugged device must not keep reading connected"
+    )
+
+
 class _FakeDMWithDevices(_FakeDM):
     def __init__(self) -> None:
         super().__init__()

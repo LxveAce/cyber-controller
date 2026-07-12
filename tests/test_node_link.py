@@ -136,6 +136,34 @@ def test_close_spares_shared_gateway_and_removes_both_callbacks():
     assert b._on_gateway_line in gw._line_cbs and b._emit_state in gw._state_cbs, "node B stays wired"
 
 
+def test_reconnect_reattaches_callbacks_so_link_is_not_deaf():
+    # Connection state mirrors the gateway even with no callbacks attached. Receiving another
+    # frame proves that reconnect restored the callbacks.
+    host, host_gw, node, node_gw = _pair()
+    got: list[str] = []
+    node.on_line(got.append)
+
+    host.write("before")
+    pump(host_gw, node_gw)
+    assert got == ["before"]
+
+    node.disconnect()
+    node.connect()
+
+    host.write("after")
+    pump(host_gw, node_gw)
+    assert got == ["before", "after"], "reconnected NodeLink must not be deaf to inbound frames"
+
+
+def test_reconnect_does_not_stack_duplicate_gateway_callbacks():
+    # Duplicate line callbacks would decode each frame twice.
+    _, _, node, node_gw = _pair()
+    n_line = len(node_gw._line_cbs)
+    node.disconnect(); node.connect()
+    node.disconnect(); node.connect()
+    assert len(node_gw._line_cbs) == n_line, "reconnect must not stack duplicate line callbacks"
+
+
 def test_on_rx_advance_fires_only_on_accepted_frames():
     # Only accepted frames advance the replay window. Dropped frames must never trigger
     # persistence.

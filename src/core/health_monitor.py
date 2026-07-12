@@ -170,6 +170,10 @@ class HealthMonitor:
                     cached["status"] = "disconnected"
             except Exception:
                 cached["status"] = "error"
+        elif cached.get("status") in ("connected", "no-reply"):
+            # Disconnect can release the port while the board stays plugged in. Keep last_seen
+            # and leave ports that never connected at their registered status.
+            cached["status"] = "disconnected"
 
         return dict(cached)
 

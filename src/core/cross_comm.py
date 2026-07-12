@@ -277,9 +277,10 @@ class AutoRouter:
                     cutoff = now - max((r.cooldown for r in rules), default=60.0)
                     self._cooldowns = {k: t for k, t in self._cooldowns.items() if t >= cutoff}
 
-            # Validate the MAC shape before it is interpolated; reject anything odd outright.
-            if mac and not _MAC_RE.match(str(mac)):
-                log.warning("AutoRouter: rejecting target with malformed MAC %r", mac)
+            # Some devices use the mac field for a frequency, UID or scan index. Only a MAC
+            # placeholder requires an address. _safe_render still sanitizes every value.
+            if "{mac}" in rule.command_template and mac and not _MAC_RE.match(str(mac)):
+                log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
                 continue
             cmd = _safe_render(rule.command_template, mac, ssid, channel)
             # Log the match at INFO with only rule + target key (whose MAC diagnostics.redact scrubs in any
