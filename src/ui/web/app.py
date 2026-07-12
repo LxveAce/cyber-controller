@@ -286,7 +286,12 @@ def create_app(
     @app.route("/")
     @requires_auth
     def dashboard():
-        devices = device_manager.list_devices()
+        # Merged live scan, not the raw registry: a board plugged in BEFORE the server started is seeded
+        # into the hotplug monitor's _known_ports without an add_device, so list_devices() alone reports
+        # "0 devices" on the landing page while /devices (which already uses this helper) shows it. Count
+        # what's actually attached. connected_count still keys off d.connected, so a scanned-but-unconnected
+        # port correctly reads present-not-connected.
+        devices = _devices_for_display()
         n_connected = len([d for d in devices if d.connected])
         return render_template(
             "dashboard.html",
@@ -413,6 +418,11 @@ def create_app(
             return jsonify({"error": f"Port {port} is busy with another operation"}), 409
         _audit("flash", user=session.get("user"), port=port, profile=profile_name)
 
+        # Release the monitor before esptool opens the port. Windows holds an exclusive
+        # handle. On POSIX the monitor could consume replies and corrupt the flash.
+        # The connect and command routes also refuse busy ports.
+        device_manager.close_connection(port)
+
         def progress_cb(pct: int, msg: str) -> None:
             socketio.emit("flash_progress", {"port": port, "percent": pct, "message": msg})
 
@@ -444,6 +454,9 @@ def create_app(
         port = str(data.get("port", ""))
         if not port:
             return jsonify({"error": "port is required"}), 400
+        # A second opener on esptool's UART can corrupt a flash and brick the board.
+        if flash_engine.is_port_busy(port):
+            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
         if device_manager.get_device(port) is None:
             match = next((d for d in device_manager.scan_ports() if d.port == port), None)
             if match is None:
@@ -487,6 +500,9 @@ def create_app(
             return jsonify({"error": "command too long"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
+        # A stray write to the UART during a flash can brick the board.
+        if flash_engine.is_port_busy(port):
+            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
 
         conn = device_manager.get_connection(port)
         if not conn or not conn.is_connected:
@@ -615,7 +631,8 @@ def create_app(
     @app.route("/api/devices")
     @requires_auth
     def api_devices():
-        return jsonify([d.to_dict() for d in device_manager.list_devices()])
+        # The registry can miss boards that were plugged in before startup.
+        return jsonify([d.to_dict() for d in _devices_for_display()])
 
     @app.route("/api/targets")
     @requires_auth
@@ -625,7 +642,7 @@ def create_app(
     @app.route("/api/health")
     @requires_auth
     def api_health():
-        devices = device_manager.list_devices()
+        devices = _devices_for_display()
         # The shared status can show DONE while another port is still writing.
         # Keep controls disabled until every port is idle.
         active = flash_engine.active_ports()
@@ -651,7 +668,10 @@ def create_app(
             log.warning("Rejected unauthenticated WebSocket from %s", _client_ip())
             _audit("ws_reject_unauth")
             return False
-        if not csrf_valid(session.get("csrf"), (auth or {}).get("csrf")):
+        # A malformed handshake must still reach the CSRF refusal and audit path.
+        if not isinstance(auth, dict):
+            auth = {}
+        if not csrf_valid(session.get("csrf"), auth.get("csrf")):
             log.warning("Rejected WebSocket with bad CSRF from %s", _client_ip())
             _audit("ws_reject_csrf")
             return False

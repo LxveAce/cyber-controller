@@ -1,0 +1,93 @@
+"""esptool needs exclusive access to the port. A competing connection can prevent a flash on
+Windows or corrupt it on POSIX. Device counts must include boards found by the live scan even
+when the registry is empty."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("flask")
+
+import src.ui.web.app as webapp
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.models.device import Device
+from src.ui.web.app import create_app
+
+
+@pytest.fixture(autouse=True)
+def _creds(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+
+
+def _client(dm, fe=None):
+    app, _sio = create_app(dm, fe or FlashEngine(), EventBus(), TargetPool())
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["csrf"] = "tok"
+    return client
+
+
+def _csrf(client, path, body):
+    return client.post(path, json={**body, "_csrf": "tok"}, headers={"X-CSRF-Token": "tok"})
+
+
+def test_api_devices_and_health_count_startup_present_port(monkeypatch):
+    # A board plugged in before startup can be absent from the registry.
+    dm = DeviceManager()
+    monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
+    assert dm.list_devices() == []
+    client = _client(dm)
+
+    listing = client.get("/api/devices")
+    assert listing.status_code == 200
+    assert any(d["port"] == "COM5" for d in listing.get_json())
+
+    health = client.get("/api/health").get_json()
+    assert health["device_count"] == 1
+    assert health["connected_count"] == 0
+
+    dash = client.get("/")
+    assert dash.status_code == 200
+
+
+def test_flash_releases_managed_connection_before_esptool(monkeypatch):
+    dm = DeviceManager()
+    monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
+    closed: list[str] = []
+    monkeypatch.setattr(dm, "close_connection", lambda port, owner=None: closed.append(port))
+
+    fe = FlashEngine()
+    monkeypatch.setattr(fe, "load_profile", lambda path: object())
+    monkeypatch.setattr(fe, "flash", lambda *a, **k: True)  # no real esptool
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
+
+    resp = _csrf(_client(dm, fe), "/api/flash", {"port": "COM5", "profile_id": "test-fw"})
+    assert resp.status_code == 200
+    # Release the managed connection before the flash thread takes the UART.
+    assert closed == ["COM5"]
+
+
+def test_connect_rejected_while_port_is_flashing(monkeypatch):
+    dm = DeviceManager()
+    monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
+    fe = FlashEngine()
+    monkeypatch.setattr(fe, "is_port_busy", lambda port: port == "COM5")
+
+    resp = _csrf(_client(dm, fe), "/api/connect", {"port": "COM5"})
+    assert resp.status_code == 409
+    assert "busy" in resp.get_json()["error"].lower()
+
+
+def test_command_rejected_while_port_is_flashing(monkeypatch):
+    dm = DeviceManager()
+    monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
+    fe = FlashEngine()
+    monkeypatch.setattr(fe, "is_port_busy", lambda port: port == "COM5")
+
+    resp = _csrf(_client(dm, fe), "/api/command", {"port": "COM5", "command": "help"})
+    assert resp.status_code == 409
+    assert "busy" in resp.get_json()["error"].lower()
