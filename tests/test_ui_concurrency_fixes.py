@@ -1,23 +1,6 @@
-"""Concurrency / teardown hardening for the Qt UI (subsystem: ui-qt-core).
-
-Regression coverage for three confirmed defects:
-
-  #1 FlashTab's background worker QThreads (variant loader / flash / detect / vault / backup-erase)
-     were never join()ed. A tab is a child widget, so it never gets its own closeEvent when the main
-     window closes — the still-running QThread was then GC'd with the window and its C++ dtor aborted
-     the process ('QThread: Destroyed while thread is still running'), most visible in the frozen build.
-     Fix: FlashTab.shutdown() waits every in-flight worker; main_window.closeEvent calls it.
-
-  #2 main_window.closeEvent never waited on the update / self-update check QThreads (started on launch
-     and on a manual check) — same GC-abort on exit. Fix: closeEvent joins them.
-
-  #3 A serial port co-owned by BOTH the persistent terminal and the Devices tab double-processed a
-     Dead Man's Switch auth prompt: one received line fired both on_line callbacks, so check_line ran
-     twice -> a second modal password dialog stacked on the first and the boot password was written to
-     the gate TWICE (a wrong/extra attempt the DMS can read as tamper -> wipe/brick). Fix: the Devices
-     tab is the sole DMS owner for any port it has connected; the terminal defers on those ports.
-
-Offscreen; builds a real CyberControllerWindow so the wiring under test is exercised end-to-end.
+"""Child tabs don't get a close event when their parent closes. The main window must wait for
+flash and update workers because destroying a running QThread can abort the process. Shared
+serial connections also need a single owner for password prompts.
 """
 
 from __future__ import annotations
@@ -155,5 +138,49 @@ def test_dms_pterm_still_handles_port_it_owns_alone(qapp, isolated_settings):
         line = "suicide-gate: enter 'unlock <password>'"
         win._pterm_on_line("COM7", line)
         assert calls == [line], "terminal must handle DMS on a port it owns alone"
+    finally:
+        win.close()
+
+
+def test_flashtab_shutdown_joins_batch_worker(qapp, isolated_settings):
+    # The batch worker lives outside _bg_workers. Destroying it mid-write can leave the board
+    # unbootable or send callbacks to deleted widgets.
+    win = _make_window()
+    ft = win._flash_tab
+    batch_w = _FakeWorker()
+    ft._batch_worker = batch_w
+    try:
+        ft.shutdown()
+        assert batch_w.wait_ms is not None, "shutdown did not wait on the batch worker"
+        assert batch_w.isRunning() is False
+    finally:
+        win.close()
+
+
+def test_flash_releases_open_port_before_esptool(qapp, isolated_settings, monkeypatch):
+    # Windows opens COM ports exclusively. Release the serial monitor before esptool tries to
+    # open the same port.
+    win = _make_window()
+    ft = win._flash_tab
+    released: list[str] = []
+    monkeypatch.setattr(ft._dm, "close_connection", lambda port, owner=None: released.append(port))
+    try:
+        ft._release_port_for_flash("COM7")
+        assert released == ["COM7"], "flash must release the port before spawning esptool"
+    finally:
+        win.close()
+
+
+def test_release_port_for_flash_never_raises(qapp, isolated_settings, monkeypatch):
+    # A monitor cleanup error mustn't block flashing.
+    win = _make_window()
+    ft = win._flash_tab
+
+    def _boom(port, owner=None):
+        raise RuntimeError("dm exploded")
+
+    monkeypatch.setattr(ft._dm, "close_connection", _boom)
+    try:
+        ft._release_port_for_flash("COM7")
     finally:
         win.close()

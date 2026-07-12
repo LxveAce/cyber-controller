@@ -780,6 +780,16 @@ class FlashTab(QWidget):
         )
         return resp == QMessageBox.Yes
 
+    def _release_port_for_flash(self, port: str) -> None:
+        """Free the exclusive COM port before esptool opens it. If the Devices tab (or any panel) holds
+        a serial monitor open on this port via the DeviceManager, esptool's second exclusive open raises
+        'Access is denied' on Windows and the flash never starts. A no-owner release force-closes it
+        regardless of owner; it is a safe no-op when nothing is connected on *port*."""
+        try:
+            self._dm.close_connection(port)
+        except Exception:  # noqa: BLE001 — releasing a port must never block a flash
+            log.debug("pre-flash port release failed for %s", port, exc_info=True)
+
     def _on_flash(self) -> None:
         # Reject overlapping single and batch runs before a new worker can replace the running
         # thread or contend for the port.
@@ -896,6 +906,7 @@ class FlashTab(QWidget):
         self._btn_flash_queue.setEnabled(False)
         self._progress.setValue(0)
 
+        self._release_port_for_flash(port)  # release an open monitor so esptool can claim the port
         self._worker = _FlashWorker(self._fe, port, profile)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_flash_done)
@@ -1041,6 +1052,7 @@ class FlashTab(QWidget):
             log.debug("vault get_cached lookup failed", exc_info=True)
         self._log(f"Batch [{self._batch_idx + 1}/{len(self._batch_jobs)}]: flashing {profile.name} "
                   f"to {port} at {profile.baud} baud...")
+        self._release_port_for_flash(port)  # release an open monitor so esptool can claim the port
         self._batch_worker = _FlashWorker(self._fe, port, profile)
         self._batch_worker.progress.connect(self._on_progress)
         self._batch_worker.finished.connect(self._on_batch_item_done)
@@ -1087,7 +1099,10 @@ class FlashTab(QWidget):
         Child tabs receive no closeEvent, so the main window calls this on close.
         Detached tabs handle their own closeEvent.
         """
-        workers = list(self._bg_workers) + [self._worker, self._detect_worker, self._op_worker]
+        # The batch worker lives outside _bg_workers. Join it explicitly to avoid callbacks into
+        # deleted widgets or a partial write that can brick the board.
+        workers = list(self._bg_workers) + [
+            self._worker, self._batch_worker, self._detect_worker, self._op_worker]
         for w in workers:
             try:
                 if w is not None and w.isRunning():
