@@ -70,6 +70,23 @@ def is_offensive_macro(macro: Macro) -> bool:
     return False
 
 
+#: Limit delays to an hour so a hand-edited value cannot stall playback indefinitely.
+_MAX_DELAY_MS = 3_600_000
+
+
+def _coerce_delay_ms(value: Any) -> int:
+    """Normalize a step's delay to a sane non-negative int in [0, _MAX_DELAY_MS].
+
+    Macro JSON is hand-editable / untrusted: a delay_ms of ``"100"`` (string), ``None``, a negative, or an
+    absurd value would otherwise crash the playback loop's ``delay_ms > 0`` compare (TypeError) or hang it.
+    """
+    try:
+        ms = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(ms, _MAX_DELAY_MS))
+
+
 @dataclass
 class MacroStep:
     """Wait delay_ms after the previous step before sending the serial command. An optional
@@ -106,8 +123,14 @@ class Macro:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Macro:
-        """Deserialize from a dict."""
-        steps = [MacroStep(**s) for s in data.get("steps", [])]
+        """Coerce each delay_ms to a bounded non-negative integer. Hand-edited JSON can contain
+        invalid or huge delays that would crash or hang playback.
+        """
+        steps = []
+        for s in data.get("steps", []):
+            step = MacroStep(**s)
+            step.delay_ms = _coerce_delay_ms(step.delay_ms)
+            steps.append(step)
         return cls(
             name=data.get("name", "Untitled"),
             description=data.get("description", ""),
@@ -193,8 +216,8 @@ class MacroRecorder:
         """Return the builtin filenames already seeded once (empty set if absent/unreadable)."""
         try:
             data = json.loads(ledger_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
-            return set()
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, OSError):
+            return set()  # Invalid ledgers count as unseeded.
         names = data.get("seeded", []) if isinstance(data, dict) else data
         return {str(n) for n in names} if isinstance(names, list) else set()
 
@@ -382,6 +405,12 @@ class MacroRecorder:
             if complete:
                 complete(True, "Playback complete")
 
+        except Exception as exc:
+            # The completion callback re-enables Play even when a malformed step stops the
+            # worker.
+            log.exception("Macro playback failed: %s", macro.name)
+            if complete:
+                complete(False, f"Playback error: {exc}")
         finally:
             with self._lock:
                 self._playing = False
@@ -485,7 +514,8 @@ class MacroRecorder:
                         "created_at": data.get("created_at", ""),
                         "secured": False,
                     })
-                except (json.JSONDecodeError, OSError):
+                except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                    # A single file with invalid UTF-8 must not hide the other macros.
                     continue
         # Macros saved while the secure container was active (only listable while unlocked).
         try:
