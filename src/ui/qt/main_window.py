@@ -1971,7 +1971,7 @@ class CyberControllerWindow(QMainWindow):
                 pass
         # Software and map workers have no Qt parent. Each tab must join its own threads.
         for _tab_attr in ("_software_tab", "_flock_heatmap", "_wardrive_tab", "_wardrive_multi_tab",
-                          "_crack_lab_tab"):
+                          "_crack_lab_tab", "_device_tab"):
             _tab = getattr(self, _tab_attr, None)
             _shutdown = getattr(_tab, "shutdown", None)
             if callable(_shutdown):
