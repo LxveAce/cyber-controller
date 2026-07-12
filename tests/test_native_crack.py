@@ -90,6 +90,36 @@ def test_native_declines_aes_cmac_handshake(tmp_path):
     assert "CMAC" in res.detail or "hashcat" in res.detail
 
 
+def test_crack_tries_multibyte_8_byte_passphrase(tmp_path):
+    """The length limit counts bytes. A multibyte character can change the result."""
+    pw = "señor12"                               # 'señor12': 7 code points, 8 UTF-8 bytes (ñ = 2)
+    assert len(pw) == 7 and len(pw.encode("utf-8")) == 8
+    ap = bytes.fromhex("fc690c158264")
+    sta = bytes.fromhex("f4747f87f9f4")
+    real_pmkid = nc.compute_pmkid(nc.pmk(pw, "netbyte"), ap, sta)
+    hs = nc.Handshake(kind="pmkid", essid="netbyte", ap_mac=ap, sta_mac=sta, pmkid=real_pmkid)
+    wl = tmp_path / "w.txt"
+    wl.write_text("aaaaaaaa\n" + pw + "\n", encoding="utf-8")
+    res = nc.crack([hs], str(wl))
+    assert res.cracked and res.password == pw
+
+
+def test_crack_uses_raw_essid_octets_as_salt(tmp_path):
+    """The display string may lose bytes from a non-UTF-8 SSID."""
+    raw_essid = b"caf\xe9-net"  # A single Latin-1 accented e is invalid as a standalone UTF-8 byte.
+    pw = "password1"
+    ap = bytes.fromhex("fc690c158264")
+    sta = bytes.fromhex("f4747f87f9f4")
+    real_pmkid = nc.compute_pmkid(nc.pmk(pw, raw_essid), ap, sta)   # salt = the raw octets
+    hs = nc.Handshake(kind="pmkid", essid=raw_essid.decode("utf-8", "replace"),
+                      essid_bytes=raw_essid, ap_mac=ap, sta_mac=sta, pmkid=real_pmkid)
+    assert nc.compute_pmkid(nc.pmk(pw, hs.essid), ap, sta) != real_pmkid
+    wl = tmp_path / "w.txt"
+    wl.write_text("nope1234\n" + pw + "\n", encoding="utf-8")
+    res = nc.crack([hs], str(wl))
+    assert res.cracked and res.password == pw
+
+
 def test_native_cracks_supported_and_skips_cmac(tmp_path):
     # An unsupported entry should not invalidate the entire capture.
     import dataclasses
