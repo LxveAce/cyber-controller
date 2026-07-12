@@ -129,3 +129,51 @@ def test_hub_exposes_and_wires_capture_store():
     hub = CrossCommHub(DeviceManager())
     assert isinstance(hub.captures, CaptureStore)
     assert hub.ingestor._captures is hub.captures
+
+
+def test_pcap_attach_does_not_bump_times_seen():
+    # Attaching a file to an existing observation must leave times_seen unchanged.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    hs = ParsedEvent(event_type="handshake_captured", data={"bssid": "AA:BB:CC:DD:EE:FF"}, raw="HS")
+    pcap = ParsedEvent(event_type="pcap_saved", data={"path": "/sd/hs.pcapng"}, raw="PCAP")
+    conn = _Conn("COM7")
+    ing.attach(conn, _Proto({"HS": hs, "PCAP": pcap}))
+    conn.feed("HS")
+    conn.feed("PCAP")
+    c = store.get("eapol:aa:bb:cc:dd:ee:ff")
+    assert c is not None and c.pcap_path == "/sd/hs.pcapng" and c.times_seen == 1
+
+
+def test_second_unrelated_pcap_does_not_clobber_handshake_file():
+    # A pending attachment is single-use. A later standalone file needs its own record.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    hs = ParsedEvent(event_type="handshake_captured", data={"bssid": "AA:BB:CC:DD:EE:FF"}, raw="HS")
+    p1 = ParsedEvent(event_type="pcap_saved", data={"path": "/sd/hs.pcapng"}, raw="P1")
+    p2 = ParsedEvent(event_type="pcap_saved", data={"path": "/sd/raw_0.pcap"}, raw="P2")
+    conn = _Conn("COM7")
+    ing.attach(conn, _Proto({"HS": hs, "P1": p1, "P2": p2}))
+    conn.feed("HS")
+    conn.feed("P1")
+    conn.feed("P2")
+    hs_rec = store.get("eapol:aa:bb:cc:dd:ee:ff")
+    assert hs_rec is not None and hs_rec.pcap_path == "/sd/hs.pcapng"
+    bare = store.get("eapol:")
+    assert bare is not None and bare.pcap_path == "/sd/raw_0.pcap"
+
+
+def test_detach_clears_recent_capture_state():
+    # Drop pending attachments on detach. A new device can reuse the port.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    hs = ParsedEvent(event_type="handshake_captured", data={"bssid": "AA:BB:CC:DD:EE:FF"}, raw="HS")
+    conn = _Conn("COM7")
+    ing.attach(conn, _Proto({"HS": hs}))
+    conn.feed("HS")
+    assert ing._recent_capture.get("COM7")
+    ing.detach(conn)
+    assert "COM7" not in ing._recent_capture

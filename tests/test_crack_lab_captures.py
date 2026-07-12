@@ -97,3 +97,41 @@ def test_hub_none_degrades_without_crash(qapp, monkeypatch):
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: 0)
     tab._on_export_captures()
     tab._on_capture_activated(0, 0)
+
+
+def test_browse_clears_writeback_binding_so_wrong_record_is_not_marked(qapp, monkeypatch):
+    # Browsing to a different file must break the binding or a result could overwrite an
+    # unrelated record.
+    hub = _hub_with_store()
+    rec = _rec()
+    hub.captures.add(rec)
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    assert tab._active_capture_key == rec.key
+    monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                        lambda *a, **k: ("/some/other.pcapng", "Captures"))
+    tab._pick_capture()
+    assert tab._active_capture_key == ""
+    tab._on_done(SimpleNamespace(cracked=True, password="wrong", ssid="", bssid="", detail=""))
+    assert hub.captures.get(rec.key).crack_status == "uncracked"
+
+
+def test_writeback_binding_cleared_after_a_successful_writeback(qapp):
+    # A binding is good for one result. Reusing it risks updating the wrong record.
+    hub = _hub_with_store()
+    rec = _rec()
+    hub.captures.add(rec)
+    tab = CrackLabTab(hub)
+    tab._active_capture_key = rec.key
+    tab._on_done(SimpleNamespace(cracked=True, password="hunter2", ssid="", bssid="", detail=""))
+    assert hub.captures.get(rec.key).crack_status == "cracked"
+    assert tab._active_capture_key == ""
+
+
+def test_capture_confirm_label_is_not_hardcoded_deauth():
+    # The activity log must name the actual action. Only Deauth AP should be labeled deauth.
+    from src.ui.qt.main_window import CyberControllerWindow as W
+    assert W._capture_trigger({"action": "Deauth AP"}) == "deauth"
+    assert W._capture_trigger({"action": "Capture Handshake"}) == "Capture Handshake"
+    assert W._capture_trigger({"action": "Evil Portal"}) == "Evil Portal"
+    assert W._capture_trigger({}) == "action"

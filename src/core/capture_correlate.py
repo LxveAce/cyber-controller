@@ -54,9 +54,10 @@ class CaptureCorrelator:
         now = self._clock()
         deadline = now + (self._window_s if window_s is None else window_s)
         with self._lock:
-            self._prune_locked(now)
+            expired = self._take_expired_locked(now)
             self._pending[(bssid.lower(), port)] = {
                 "deadline": deadline, "action": action_name, "armed_at": now, "bssid": bssid}
+        self._emit_timeouts(expired)   # displaced windows still time out
 
     def _on_capture(self, _topic: str, payload: dict) -> None:
         """Publish ``capture.confirmed`` on a match within the window."""
@@ -66,14 +67,15 @@ class CaptureCorrelator:
         port = str(payload.get("device_source") or "")
         now = self._clock()
         with self._lock:
-            self._prune_locked(now)
+            expired = self._take_expired_locked(now)
             meta = self._pending.pop((bssid.lower(), port), None)
             if meta is None:
-                # The capture's port may be blank or differ from the arm port; match on BSSID alone.
-                for k in list(self._pending):
-                    if k[0] == bssid.lower():
-                        meta = self._pending.pop(k)
-                        break
+                # The capture may report a different port or none at all. Use the newest window
+                # for this BSSID.
+                cands = [k for k in self._pending if k[0] == bssid.lower()]
+                if cands:
+                    meta = self._pending.pop(max(cands, key=lambda k: self._pending[k]["armed_at"]))
+        self._emit_timeouts(expired)
         if meta is None:
             return
         elapsed = max(0.0, now - meta["armed_at"])
@@ -85,24 +87,26 @@ class CaptureCorrelator:
             "elapsed_s": round(elapsed, 1),
         })
 
-    def _prune_locked(self, now: float) -> None:
-        """Drop expired windows silently (caller holds the lock) so no stale confirm can fire."""
-        for k in [k for k, m in self._pending.items() if m["deadline"] <= now]:
-            del self._pending[k]
+    def _take_expired_locked(self, now: float) -> list[dict]:
+        """Remove and return the metas of every window past its deadline (caller holds the lock)."""
+        keys = [k for k, m in self._pending.items() if m["deadline"] <= now]
+        return [self._pending.pop(k) for k in keys]
 
-    def sweep(self) -> list[str]:
-        """Publish ``capture.timeout`` for every window that has expired; return their BSSIDs.
-
-        Driven by a Qt timer so the honest "no handshake within the window" case is surfaced with
-        correct timing (rather than only when a later event happens to prune it)."""
-        now = self._clock()
-        with self._lock:
-            timed_out = [self._pending.pop(k) for k, m in list(self._pending.items())
-                         if m["deadline"] <= now]
-        for meta in timed_out:
+    def _emit_timeouts(self, expired: list[dict]) -> None:
+        """Publish ``capture.timeout`` per expired window outside the lock."""
+        for meta in expired:
             self._bus.publish("capture.timeout", {
                 "bssid": meta["bssid"], "action": meta["action"], "window_s": self._window_s})
-        return [meta["bssid"] for meta in timed_out]
+
+    def sweep(self) -> list[str]:
+        """Publish ``capture.timeout`` for each expired window and return their BSSIDs.
+        A Qt timer drives this even if no other event arrives.
+        """
+        now = self._clock()
+        with self._lock:
+            expired = self._take_expired_locked(now)
+        self._emit_timeouts(expired)
+        return [meta["bssid"] for meta in expired]
 
     @property
     def pending_count(self) -> int:

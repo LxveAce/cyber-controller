@@ -127,3 +127,41 @@ def test_hub_wires_correlator_and_capture_confirms_end_to_end():
     hub.captures.add(CaptureRecord(bssid="AA:BB:CC:DD:EE:FF", capture_type="eapol",
                                    device_source="COM7"))
     assert len(confirmed) == 1 and confirmed[0]["bssid"] == "AA:BB:CC:DD:EE:FF"
+
+
+def test_arm_emits_timeout_for_displaced_expired_window():
+    # Lazy pruning during arm must publish the same timeout as an explicit sweep.
+    bus, clock = EventBus(), _Clock()
+    CaptureCorrelator(bus, clock=clock, window_s=20.0)
+    timeouts = _recorder(bus, "capture.timeout")
+    _fire_deauth(bus, bssid="AA:BB:CC:DD:EE:FF")
+    clock.t += 25.0
+    _fire_deauth(bus, bssid="11:22:33:44:55:66")
+    assert [t["bssid"] for t in timeouts] == ["AA:BB:CC:DD:EE:FF"]
+
+
+def test_capture_event_emits_timeout_for_expired_window():
+    # An unrelated capture can also trigger pruning. The timeout still needs to reach listeners.
+    bus, clock = EventBus(), _Clock()
+    CaptureCorrelator(bus, clock=clock, window_s=20.0)
+    timeouts = _recorder(bus, "capture.timeout")
+    _fire_deauth(bus, bssid="AA:BB:CC:DD:EE:FF")
+    clock.t += 25.0
+    _capture(bus, bssid="99:99:99:99:99:99")
+    assert [t["bssid"] for t in timeouts] == ["AA:BB:CC:DD:EE:FF"]
+
+
+def test_two_windows_same_bssid_confirms_newest_not_oldest():
+    # When only the BSSID matches, the newest window takes precedence. The older one remains
+    # pending until it expires.
+    bus, clock = EventBus(), _Clock()
+    corr = CaptureCorrelator(bus, clock=clock, window_s=20.0)
+    confirmed = _recorder(bus, "capture.confirmed")
+    _fire_deauth(bus, bssid="AA:BB:CC:DD:EE:FF", port="COM3")
+    clock.t += 2.0
+    _fire_deauth(bus, bssid="AA:BB:CC:DD:EE:FF", port="COM5")
+    clock.t += 1.0
+    _capture(bus, bssid="AA:BB:CC:DD:EE:FF", port="COM7")       # no exact port -> bssid fallback
+    assert len(confirmed) == 1
+    assert confirmed[0]["elapsed_s"] == 1.0
+    assert corr.pending_count == 1
