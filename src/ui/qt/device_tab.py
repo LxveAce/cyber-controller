@@ -359,6 +359,12 @@ class DeviceTab(QWidget):
             self._device_list.addItem(item)
             if dev.port == selected_port:
                 self._device_list.setCurrentItem(item)
+        # QListWidget leaves new items unselected. Connect and Disconnect need an active port,
+        # but a refresh must preserve the user's selection.
+        if not self._active_port and self._device_list.count():
+            first = self._device_list.item(0)
+            if first is not None and bool(first.flags() & Qt.ItemIsSelectable):
+                self._device_list.setCurrentItem(first)
         # Empty-state guidance (same shape as software_tab's empty-combo entry): a single
         # non-selectable hint row telling the user the next step.
         if self._device_list.count() == 0:
