@@ -91,6 +91,42 @@ def test_host_allowlist():
         tails._require_tails_url("http://download.tails.net/x.img")
 
 
+def _mock_gpg(monkeypatch, status):
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda cand: "gpg" if cand in ("gpg", "gpg2") else None)
+
+    class _P:
+        def __init__(self):
+            self.stdout, self.stderr = status, ""
+
+    monkeypatch.setattr(tails.subprocess, "run", lambda *a, **k: _P())
+
+
+def test_verify_gpg_missing_key_defers_to_sha(monkeypatch):
+    # A missing signing key leaves the signature unverified. Defer to SHA-256 so a missing local
+    # key doesn't look like a bad signature.
+    _mock_gpg(monkeypatch, "[GNUPG:] ERRSIG 0123 1 8 00 1\n[GNUPG:] NO_PUBKEY 0123456789ABCDEF\n")
+    assert tails.verify_gpg("img", "sig", _silent) is None
+
+
+def test_verify_gpg_bad_signature_refuses(monkeypatch):
+    # A bad signature still requires refusal.
+    _mock_gpg(monkeypatch, f"[GNUPG:] BADSIG {tails.TAILS_SIGNING_KEY_FINGERPRINT} signer\n")
+    assert tails.verify_gpg("img", "sig", _silent) is False
+
+
+def test_verify_gpg_valid_tails_key(monkeypatch):
+    fpr = tails.TAILS_SIGNING_KEY_FINGERPRINT
+    _mock_gpg(monkeypatch, f"[GNUPG:] VALIDSIG {fpr}\n[GNUPG:] GOODSIG\n")
+    assert tails.verify_gpg("img", "sig", _silent) is True
+
+
+def test_verify_gpg_good_sig_from_wrong_key_is_not_valid(monkeypatch):
+    # A signature from another key must fail even if GPG reports VALIDSIG.
+    _mock_gpg(monkeypatch, "[GNUPG:] VALIDSIG DEADBEEFDEADBEEF\n[GNUPG:] GOODSIG\n")
+    assert tails.verify_gpg("img", "sig", _silent) is False
+
+
 # Streamed responses keep their sockets until closed, even when a redirect or HTTP error aborts
 # the download before the body is read.
 

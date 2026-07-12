@@ -626,13 +626,17 @@ def create_app(
     @requires_auth
     def api_health():
         devices = device_manager.list_devices()
+        # The shared status can show DONE while another port is still writing.
+        # Keep controls disabled until every port is idle.
+        active = flash_engine.active_ports()
         return jsonify(
             {
                 "status": "ok",
                 "device_count": len(devices),
                 "connected_count": len([d for d in devices if d.connected]),
                 "target_count": target_pool.count,
-                "flash_status": flash_engine.status.value,
+                "flash_status": "flashing" if active else flash_engine.status.value,
+                "busy_ports": active,
             }
         )
 

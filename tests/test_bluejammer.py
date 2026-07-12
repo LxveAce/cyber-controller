@@ -62,9 +62,10 @@ def test_esp32_support_files_have_no_boot_app0(monkeypatch):
     support = flash_core.get_profile("bluejammer-esp32").support_files("esp32", "/tmp", lambda s: None)
     assert set(support.keys()) == {"0x1000", "0x8000"}
     assert "0xe000" not in support and "0xE000" not in support
-    # both support files were fetched (and would have been hash-verified)
-    assert "BlueJammer-V2.ino.bootloader.bin" in fetched
-    assert "BlueJammer-V2.ino.partitions.bin" in fetched
+    # Assets from different profiles can share a basename, so cache names include the profile
+    # ID.
+    assert "bluejammer-esp32_BlueJammer-V2.ino.bootloader.bin" in fetched
+    assert "bluejammer-esp32_BlueJammer-V2.ino.partitions.bin" in fetched
 
 
 def test_bw16_bundle_reuses_rtl8720_boot_and_loader():

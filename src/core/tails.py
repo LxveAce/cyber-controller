@@ -94,8 +94,20 @@ def verify_gpg(img_path: str, sig_path: str, on_line: Line) -> Optional[bool]:
         on_line(f"[tails] gpg verify error: {exc}")
         return None
     status = proc.stdout + proc.stderr
+    flat = status.replace(" ", "")
     fpr = TAILS_SIGNING_KEY_FINGERPRINT
-    good = ("VALIDSIG" in status or "GOODSIG" in status) and fpr in status.replace(" ", "")
+    have_good = ("VALIDSIG" in status or "GOODSIG" in status)
+    if not have_good:
+        # We never import the signing key automatically. A missing key leaves verification
+        # unavailable, so defer to SHA-256 as when GPG is absent. A bad signature without a
+        # missing-key marker must still stop the write.
+        if "NO_PUBKEY" in flat or "ERRSIG" in flat:
+            on_line("[tails] the Tails signing key isn't in your keyring — can't verify the GPG signature; "
+                    "deferring to the SHA-256 check (import the Tails key for full PGP assurance).")
+            return None
+        on_line("[tails] GPG signature NOT valid for the Tails signing key")
+        return False
+    good = fpr.replace(" ", "") in flat
     on_line("[tails] GPG signature " + ("VALID (Tails signing key)" if good else "NOT valid for the Tails key"))
     return good
 

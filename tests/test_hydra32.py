@@ -45,7 +45,11 @@ def test_hydra32_support_offsets(monkeypatch):
     # The single factory partition needs no boot_app0.
     assert set(support.keys()) == {"0x1000", "0x8000", "0x190000"}
     assert "0xe000" not in support and "0xE000" not in support
-    assert {"bootloader.bin", "partition-table.bin", "storage.bin"}.issubset(set(fetched))
+    # Hydra32 and esp32_wifi_pentest share filenames. Without a profile-specific cache, one
+    # profile can get the other's file and fail its integrity check.
+    assert {"hydra32_bootloader.bin", "hydra32_partition-table.bin",
+            "hydra32_storage.bin"}.issubset(set(fetched))
+    assert all(n.startswith("hydra32_") for n in fetched), f"names must be profile-namespaced: {fetched}"
 
 
 def test_hydra32_lawful_framing():

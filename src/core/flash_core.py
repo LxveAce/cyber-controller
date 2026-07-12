@@ -2162,7 +2162,9 @@ class GenericProfile(FirmwareProfile):
         if sf["source"] == "pinned":
             out = {}
             for nm, meta in sf["pinned_files"].items():
-                path = download_to(_pinned_url(self.cfg, meta["source"], nm), cache, nm, on_line)
+                # Different profiles may both ship bootloader.bin. Include the profile ID in the
+                # cache name so one build can't reuse another's bytes and fail its digest check.
+                path = download_to(_pinned_url(self.cfg, meta["source"], nm), cache, f"{self.id}_{nm}", on_line)
                 if sf.get("verify_sha256"):
                     verify_sha256(path, meta["sha256"], on_line)
                 out[meta["offset"]] = path

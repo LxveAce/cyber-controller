@@ -1,0 +1,34 @@
+"""A shared status can say done while another port is still writing. Health checks need the
+per-port reservations. No hardware is used.
+"""
+
+from __future__ import annotations
+
+from src.core.flash_engine import FlashEngine, FlashStatus
+
+
+def test_active_ports_reflects_reserved_ports():
+    eng = FlashEngine()
+    assert eng.active_ports() == []
+    with eng._port_guard("COM3"):
+        assert eng.active_ports() == ["COM3"]
+        with eng._port_guard("COM7"):
+            assert eng.active_ports() == ["COM3", "COM7"]   # sorted snapshot
+        assert eng.active_ports() == ["COM3"]               # COM7 released
+    assert eng.active_ports() == []                         # both released
+
+
+def test_active_ports_is_independent_of_the_shared_status():
+    # The single shared status can read DONE while another port is still busy; active_ports stays truthful
+    # so a web /api/health poller won't re-enable controls mid-flash on another port.
+    eng = FlashEngine()
+    with eng._port_guard("COM3"):
+        eng._status = FlashStatus.DONE          # a DIFFERENT port's op just finished
+        assert eng.active_ports() == ["COM3"]
+
+
+def test_falsy_port_is_not_reserved():
+    # SD/UF2/DFU paths pass a blank port; those aren't serial reservations and must not appear as active.
+    eng = FlashEngine()
+    with eng._port_guard(""):
+        assert eng.active_ports() == []
