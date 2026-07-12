@@ -59,3 +59,24 @@ def test_save_then_load_roundtrip(tmp_path) -> None:
 def test_empty_passphrase_rejected() -> None:
     with pytest.raises(ValueError):
         SecureStorage("")
+
+
+def test_save_is_atomic_a_failed_commit_keeps_the_prior_entry(tmp_path, monkeypatch) -> None:
+    """A failed save must leave the prior ciphertext intact."""
+    import os
+
+    store = SecureStorage("file-pass")
+    path = tmp_path / "vault.bin"
+    store.save({"keep": "me"}, path)              # a good, complete entry on disk
+    good_before = path.read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("simulated power loss at commit")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        store.save({"keep": "OVERWRITE"}, path)   # commit fails mid-save
+
+    assert path.read_bytes() == good_before
+    assert store.load(path) == {"keep": "me"}      # and still decryptable
+    assert not list(tmp_path.glob("vault.bin.*.tmp"))

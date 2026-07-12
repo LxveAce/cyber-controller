@@ -216,6 +216,41 @@ def test_release_only_removes_its_own_lockfile(tmp_path, monkeypatch):
     os.unlink(lockpath)                 # cleanup (fd already closed by _release_file_lock)
 
 
+def test_stale_lock_is_stolen_atomically_and_leaves_no_debris(tmp_path, monkeypatch):
+    """Recover a stale lock by atomically renaming it. Unlinking by name could remove a new
+    holder's lock. Only the new lock should remain after recovery.
+    """
+    import os
+
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path))
+    lockpath = tmp_path / NP._LOCK_NAME
+    lockpath.write_bytes(b"")                       # simulate a crashed holder's leftover lock
+    os.utime(lockpath, (0, 0))                      # far in the past -> older than `stale`
+
+    handle = NP._acquire_file_lock(timeout=1.0, stale=30.0)
+    try:
+        assert handle is not None
+        assert lockpath.exists()
+        debris = list(tmp_path.glob(NP._LOCK_NAME + ".stale.*"))
+        assert debris == [], f"steal left rename debris behind: {debris}"
+    finally:
+        NP._release_file_lock(handle)
+    assert not lockpath.exists()
+
+
+def test_fresh_lock_is_not_stolen(tmp_path, monkeypatch):
+    """A second caller must time out while a fresh lock is held. Concurrent reservations could
+    reuse a nonce.
+    """
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path))
+    first = NP._acquire_file_lock()
+    try:
+        with pytest.raises(NP.NodeProvisionError):
+            NP._acquire_file_lock(timeout=0.2, stale=30.0)
+    finally:
+        NP._release_file_lock(first)
+
+
 def test_open_forwards_role_and_seeds_rx_state():
     v = FakeVault()
     NP.provision_node(v, 6, key=FAKE_KEY, role="node")

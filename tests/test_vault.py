@@ -170,6 +170,43 @@ def test_factors_on_non_dict_header_fails_closed(v):
     assert v.factors() == []
 
 
+def test_set_factor_refuses_reprovision_on_unreadable_header(v):
+    """A missing header and a temporarily unreadable one can both look empty. Replacing the data
+    key would orphan the encrypted node and container keys. Leave the vault untouched until
+    the header can be read.
+    """
+    v.set_factor("password", b"hunter2")
+    v.open_vault({"password": b"hunter2"}).set("secret", "keep-me")
+    good_hdr = v._hdr_path().read_bytes()
+    enc_before = v._data_path().read_bytes()
+
+    v._hdr_path().write_text("{ this is not valid json", encoding="utf-8")
+    with pytest.raises(v.NeedExistingFactor):
+        v.set_factor("password", b"new-password")
+
+    assert v._data_path().read_bytes() == enc_before
+    v._hdr_path().write_bytes(good_hdr)
+    assert v.open_vault({"password": b"hunter2"}).get("secret") == "keep-me"
+
+
+def test_set_factor_refuses_reprovision_when_only_data_present(v):
+    """Existing ciphertext without a header still belongs to its original key. Never provision
+    over it.
+    """
+    v.set_factor("password", b"pw")
+    v.open_vault({"password": b"pw"}).set("x", 1)
+    v._hdr_path().unlink()                                 # header gone, vault.enc remains
+    assert v.exists() is True
+    with pytest.raises(v.NeedExistingFactor):
+        v.set_factor("password", b"pw")
+
+
+def test_set_factor_still_provisions_on_true_clean_slate(v):
+    assert v.exists() is False
+    v.set_factor("password", b"first")
+    assert v.open_vault({"password": b"first"}) is not None
+
+
 def test_vault_save_is_atomic_a_failed_commit_keeps_old_data(v, monkeypatch):
     """A failed atomic replacement must preserve the last complete ciphertext. Truncating in
     place could lose every stored key.
