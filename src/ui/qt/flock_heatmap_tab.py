@@ -974,12 +974,22 @@ try:  # Keep projection helpers usable without Qt.
                 self._legend.setText(f"Could not write CSV: {exc}")
 
         def _on_load(self) -> None:
-            from PyQt5.QtWidgets import QFileDialog
+            from PyQt5.QtCore import Qt
+            from PyQt5.QtWidgets import QApplication, QFileDialog
             path, _ = QFileDialog.getOpenFileName(
                 self, "Open Flock scan (cameras.geojson)", self._flock_data_dir(),
                 "GeoJSON (*.geojson *.json);;All files (*)")
-            if path:
+            if not path:
+                return
+            # Building the scene for a nationwide import can block the GUI. Show a busy cursor
+            # and prevent a second load until the first one finishes.
+            self._btn_load.setEnabled(False)
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
                 self.load_geojson_file(path)
+            finally:
+                QApplication.restoreOverrideCursor()
+                self._btn_load.setEnabled(True)
 
         def _open_data_folder(self) -> None:
             """Reveal the canonical Flock data folder in the OS file manager (best-effort)."""
