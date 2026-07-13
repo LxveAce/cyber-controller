@@ -774,6 +774,10 @@ def create_app(
         if not _known_port(port):
             emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
             return
+        # A terminal write during a flash can brick the board.
+        if flash_engine.is_port_busy(port):
+            emit("serial_output", {"port": port, "line": f"[Port {port} is busy with a flash]"})
+            return
         conn = device_manager.get_connection(port)
         if conn and conn.is_connected:
             try:
