@@ -133,7 +133,6 @@ class TargetsTab(QWidget):
 
         self._bridge = _BusBridge()
         # Each sighting emits an event. Coalesce bursts so the table rebuilds once per batch.
-        self._dirty = False   # a bus event arrived while hidden -> refresh on the next show
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(400)
@@ -274,12 +273,9 @@ class TargetsTab(QWidget):
         self._bridge.changed.emit()
 
     def _debounced_refresh(self) -> None:
-        """Rebuild only while visible; if hidden, mark dirty and defer to the next showEvent so a scan
-        burst doesn't repeatedly rebuild an off-screen table."""
+        """Skip hidden tables during scan bursts because showEvent refreshes on return."""
         if self.isVisible():
             self._refresh()
-        else:
-            self._dirty = True
 
     def _refresh(self) -> None:
         """Rebuild the table from :meth:`TargetPool.all`."""
@@ -679,7 +675,6 @@ class TargetsTab(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 — Qt naming
         super().showEvent(event)
-        self._dirty = False  # about to refresh; clear any deferred-while-hidden flag
         self._refresh()
         self._timer.start()
 
