@@ -52,7 +52,7 @@ class CrossCommHub:
         # timeouts.
         self.correlator = CaptureCorrelator(self.bus)
 
-        self.ingestor = TargetIngestor(self.pool, captures=self.captures)
+        self.ingestor = TargetIngestor(self.pool, captures=self.captures, devices=self.dm)
 
         # Attach the ingestor to EVERY connection the DeviceManager opens — Devices-tab Connect, Wardrive,
         # Broadcast, or an injected NodeLink — so a scan on ANY opened device feeds the pool, not only a

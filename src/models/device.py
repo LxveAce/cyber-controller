@@ -55,10 +55,40 @@ class Device:
     # (no-reply) from an untested link (unknown) and a driver without a text CLI (no-cli).
     health: str = "unknown"
     fw_banner: str = ""  # an identifying line captured from the probe reply (best-effort)
+    # A headless build can report radios at runtime even when its static capability list is
+    # empty. Keep the decoded device_info flags here.
+    runtime_capabilities: "frozenset[str]" = frozenset()
+    #: Live device telemetry from the same device_info (fw version, board, chip, ui, panel, the
+    #: ready/planned/unavailable ops tally, free heap). Display-only; refreshed on each device_info.
+    telemetry: dict = field(default_factory=dict)
+
+    #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
+    #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
+    _TELEMETRY_KEYS = ("fw", "board", "chip", "ui", "panel", "ops", "heap", "proto_version")
 
     def __post_init__(self) -> None:
         if not self.name:
             self.name = f"Device@{self.port}"
+
+    def apply_device_info(self, data: dict) -> bool:
+        """Update runtime_capabilities from decoded caps_tokens and refresh telemetry.
+        Return True on change. Skip absent fields so a shorter info reply can follow a
+        full status report without clearing capabilities.
+        """
+        if not isinstance(data, dict):
+            return False
+        changed = False
+        tokens = data.get("caps_tokens")
+        if isinstance(tokens, (list, tuple, set, frozenset)):
+            new_caps = frozenset(str(t) for t in tokens)
+            if new_caps != self.runtime_capabilities:
+                self.runtime_capabilities = new_caps
+                changed = True
+        for key in self._TELEMETRY_KEYS:
+            if key in data and self.telemetry.get(key) != data[key]:
+                self.telemetry[key] = data[key]
+                changed = True
+        return changed
 
     @property
     def display_name(self) -> str:
@@ -68,10 +98,14 @@ class Device:
 
     @property
     def capabilities(self) -> "frozenset[str]":
-        """Capability tokens this node's firmware supports (wifi / ble / subghz / nfc / ir / gps / lora / …).
-        A read-only view over the protocol capability map, so a connected device can be treated as a node with
-        known abilities (network view + Broadcast/AutoRouter applicability). Empty for an unknown firmware or
-        one that declares none. The firmware identifier is the lookup key; the protocol enum is the fallback."""
+        """Read-only capability tokens for the network view, Broadcast and AutoRouter.
+        Prefer runtime_capabilities from device_info because a board may report radios
+        missing from the static map. Otherwise look up the firmware ID, falling back to
+        the protocol enum. Unknown firmware or no declared capabilities gives an empty
+        set.
+        """
+        if self.runtime_capabilities:
+            return self.runtime_capabilities
         from src.protocols import (
             capabilities_for,  # lazy: keep models independent of the protocols package
         )
@@ -105,6 +139,9 @@ class Device:
             "tags": self.tags,
             "health": self.health,
             "fw_banner": self.fw_banner,
+            # frozenset isn't JSON-serializable; persist as a sorted list, restored in from_dict.
+            "runtime_capabilities": sorted(self.runtime_capabilities),
+            "telemetry": dict(self.telemetry),
         }
 
     @classmethod
@@ -112,4 +149,6 @@ class Device:
         data = dict(data)
         data["protocol"] = Protocol(data.get("protocol", "unknown"))
         data["board_type"] = BoardType(data.get("board_type", "unknown"))
+        if "runtime_capabilities" in data:
+            data["runtime_capabilities"] = frozenset(data["runtime_capabilities"])
         return cls(**data)
