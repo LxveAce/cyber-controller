@@ -50,6 +50,8 @@ def test_available_backends_matrix() -> None:
 
 def test_detect_tools_all_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cp.shutil, "which", lambda _n: None)
+    # Stub the fallback too. A local installation could otherwise affect tool detection.
+    monkeypatch.setattr(cp, "_installed_fallback", lambda _n: None)
     tools = detect_tools()
     assert set(tools) == {"hcxpcapngtool", "hashcat", "aircrack-ng"}
     assert all(not t.present for t in tools.values())
