@@ -7,8 +7,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from src.core import oui
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
+
+# Only look up vendors for IEEE MACs. A hexadecimal tag serial or frequency could match an
+# unrelated manufacturer. ALPR already supplies a vendor.
+_MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +55,9 @@ class TargetIngestor:
                 return
             target = self._event_to_target(ev, port)
             if target is not None:
+                if not target.vendor and target.target_type in _MAC_TARGET_TYPES:
+                    # OUI→vendor enrichment; "" for unknown / randomized MACs (never fabricated).
+                    target.vendor = oui.lookup_vendor(target.mac)
                 self._pool.add(target)  # publishes 'target.added' -> AutoRouter
             # Capture log — runs in addition to the target branch (a pcap_saved line has no Target
             # but still registers a capture). Only when a CaptureStore is given (the hub ingestor).
