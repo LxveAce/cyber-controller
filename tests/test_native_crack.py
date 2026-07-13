@@ -129,3 +129,27 @@ def test_native_cracks_supported_and_skips_cmac(tmp_path):
     wl.write_text("nope1234\nhashcat!\n", encoding="utf-8")
     res = nc.crack([cmac, good], str(wl))
     assert res.cracked and res.password == "hashcat!"
+
+
+def test_pmk_accepts_bytes_and_str_identically():
+    """Equivalent UTF-8 text and bytes must produce identical results."""
+    assert nc.pmk(b"password", b"IEEE") == nc.pmk("password", "IEEE")
+    assert nc.pmk("ThisIsAPassword", "ThisIsASSID") == nc.pmk(b"ThisIsAPassword", b"ThisIsASSID")
+
+
+def test_crack_reads_wordlist_as_raw_bytes_not_lossy_utf8(tmp_path):
+    """Lossy decoding can silently change an entry and lead to a false negative."""
+    key = b"secret\xff9"  # Eight bytes with invalid UTF-8.
+    assert len(key) == 8
+    ap = bytes.fromhex("fc690c158264")
+    sta = bytes.fromhex("f4747f87f9f4")
+    real_pmkid = nc.compute_pmkid(nc.pmk(key, b"NetX"), ap, sta)
+    hs = nc.Handshake(kind="pmkid", essid="NetX", essid_bytes=b"NetX",
+                      ap_mac=ap, sta_mac=sta, pmkid=real_pmkid)
+    assert not nc.verify(hs, key.decode("utf-8", "ignore"))
+    wl = tmp_path / "w.bin"
+    wl.write_bytes(b"tooearly\n" + key + b"\nafterwards\n")
+    res = nc.crack([hs], str(wl))
+    assert res.cracked
+    assert res.password.startswith("secret")           # lossy 'replace' render for display
+    assert key.hex() in res.detail  # The note preserves the original bytes.
