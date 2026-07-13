@@ -1095,6 +1095,13 @@ class DeviceTab(QWidget):
             except Exception:
                 pass
             self._active_conn.write(cmd)
+            # Terminal writes bypass the hub. Apply the same scan reset here so a clear or
+            # reboot cannot leave stale row numbers pointing to a different network.
+            if self._ingestor is not None:
+                try:
+                    self._ingestor.note_command_sent(self._active_port, cmd)
+                except Exception:  # noqa: BLE001 — scan-state bookkeeping must never fail a send
+                    pass
             if self._recorder is not None:
                 self._recorder.record_command(cmd)
             self._terminal.append(f"> {cmd}")
