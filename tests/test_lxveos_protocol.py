@@ -4,6 +4,9 @@ single status line and four info lines match lxveos_cli.c.
 
 from __future__ import annotations
 
+import types
+
+from src.core.handshake import DEFAULT_PROBE_COMMANDS, detect_firmware, learn_vocabulary
 from src.protocols import get_protocol, resolve_protocol_name
 from src.protocols.lxveos import LxveOSProtocol
 
@@ -13,6 +16,16 @@ _STATUS = (
 )
 _INFO = [
     "fw    : LxveOS 0.1.0-m0", "board : bare_esp32_headless", "chip  : esp32", "ui    : headless",
+]
+
+# The help excerpt includes the linenoise prompt that follows the command summaries.
+_HELP_REPLY = [
+    "help", "help  [<string>] [-v <0|1>]",
+    "Print the summary of all registered commands if no arguments are given,",
+    "agree", "Accept the authorized-use terms to unlock commands",
+    "info", "status", "One machine-readable status line (Cyber Controller bridge format)",
+    "caps", "sysinfo", "loglevel", "nvs", "reboot",
+    "lxveos>",
 ]
 
 
@@ -81,3 +94,22 @@ def test_commands_are_all_passive_no_tx():
     names = {c.name for c in cmds}
     assert {"info", "status", "help", "reboot"} <= names
     assert all(c.danger == "" for c in cmds), "no LxveOS M0 command should be flagged dangerous"
+
+
+def test_default_probe_reply_auto_detects_lxveos():
+    # CC probes an unknown text-CLI device with `help` (DEFAULT_PROBE_COMMANDS). LxveOS's reply +
+    # `lxveos>` prompt must resolve to the lxveos protocol, not fall back to generic — HW-confirmed
+    # on the live COM23 board (beat 224).
+    assert DEFAULT_PROBE_COMMANDS == ("help",)
+    assert detect_firmware(_HELP_REPLY) == "lxveos"
+
+
+def test_status_line_alone_auto_detects_lxveos():
+    assert detect_firmware([_STATUS]) == "lxveos"
+
+
+def test_learn_vocabulary_confirms_lxveos_commands_from_help():
+    # The command catalog must agree with the names advertised in help.
+    dev = types.SimpleNamespace(firmware="lxveos", driver_type="text-cli")
+    vocab = learn_vocabulary(_HELP_REPLY, dev)
+    assert {"info", "status", "caps", "sysinfo", "reboot"} <= vocab
