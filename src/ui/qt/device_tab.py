@@ -84,6 +84,11 @@ class _ProbeSignal(QObject):
     probe_done = pyqtSignal(str)  # port whose probe just finished
 
 
+# Destroying a running QThread aborts the process. DNS resolution can outlast both the HTTP
+# timeout and the shutdown wait, so keep the worker alive until it finishes.
+_BJ_KEEPALIVE_WORKERS: set = set()
+
+
 class _BjCommandQueue(QThread):
     """One FIFO worker keeps blocking HTTP calls (urlopen timeout=4) off the GUI thread
     without letting concurrent requests reorder button presses.
@@ -953,17 +958,21 @@ class DeviceTab(QWidget):
 
         self._bj_enqueue("arm", act, f"Arming {mode.value}…")
 
-    def shutdown(self) -> None:
-        """Stop the BlueJammer serializing worker before the tab (and window) is torn down, so its
-        unparented QThread isn't destroyed mid-run ('QThread: Destroyed while thread is still running')
-        on exit. Abandons any queued (not-yet-started) op and joins the in-flight one with a bounded
-        wait (each op is a short <=4s HTTP call). Invoked from MainWindow.closeEvent."""
+    def shutdown(self, wait_ms: int = 5000) -> None:
+        """MainWindow.closeEvent discards queued work and waits up to wait_ms for the
+        active worker. A DNS lookup can outlast urlopen's four-second socket timeout.
+        Keep a running worker in the module set because destroying its unparented
+        QThread aborts the app. Allow for the C++ object already being gone.
+        """
         q = self._bj_queue
         if q is None:
             return
         q.request_stop()
-        if q.isRunning():
-            q.wait(5000)
+        try:
+            if q.isRunning() and not q.wait(wait_ms) and q.isRunning():
+                _BJ_KEEPALIVE_WORKERS.add(q)  # Keep the blocked worker alive.
+        except RuntimeError:  # C++ side already gone
+            pass
 
     def _bj_attest_changed(self, on: bool) -> None:  # noqa: ARG002 — state read in _bj_refresh_arm_enabled
         self._bj_refresh_arm_enabled()
