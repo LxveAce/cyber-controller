@@ -37,13 +37,14 @@ from flask import (
 )
 from flask_socketio import SocketIO, emit
 
+from src.core import node_provision
 from src.core.channel_survey import survey_channels
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
-from src.core import node_provision
+from src.core.target_freshness import summarize_freshness
 from src.security import physical_key
 from src.security.web_auth import (
     RateLimiter,
@@ -359,6 +360,7 @@ def create_app(
     def device_view_page(port: str):
         # The menu shares Qt's tree. Its leaves go through the usual command checks.
         import json as _json
+
         from src.core.device_menus import menu_tree
         device = device_manager.get_device(port)
         tree = menu_tree(device.firmware) if device else None
@@ -680,6 +682,11 @@ def create_app(
     @requires_auth
     def api_channels():
         return jsonify(survey_channels(target_pool.all()))
+
+    @app.route("/api/freshness")
+    @requires_auth
+    def api_freshness():
+        return jsonify(summarize_freshness(target_pool.all()))
 
     @app.route("/api/health")
     @requires_auth
