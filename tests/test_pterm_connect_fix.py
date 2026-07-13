@@ -102,3 +102,14 @@ def test_pterm_connect_multiple_unticked_opens_nothing(qapp, monkeypatch):
         assert opened == [], "with several devices and none ticked, Connect must not open any"
     finally:
         win.close()
+
+
+def test_pterm_disconnect_gives_feedback_when_nothing_connected(qapp):
+    """Give feedback even when there is nothing to disconnect."""
+    win, _dm = _build_window(qapp)
+    try:
+        assert win._pterm_conns == {}
+        win._pterm_on_disconnect()
+        assert "No connected devices to disconnect" in win._pterm_output.toPlainText()
+    finally:
+        win.close()
