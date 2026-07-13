@@ -33,11 +33,19 @@ def _combo_index(combo, needle):
 
 
 def _drain_bj(tab, qapp):
-    """STOP/arm now run the (blocking, up-to-4s) controller HTTP call on a QThread so the GUI never
-    freezes; the result lands in _bj_status via a queued signal. Wait for the worker + pump the event
-    loop so the final status is observable in a test."""
-    for w in list(tab._bj_workers):
-        w.wait()
+    """A single worker keeps blocking requests in order. Process queued signals until
+    the final status reaches the UI.
+    """
+    import time
+    q = tab._bj_queue
+    if q is not None:
+        for _ in range(1000):
+            qapp.processEvents()
+            with q._cond:
+                idle = not q._deque and not q._processing
+            if idle:
+                break
+            time.sleep(0.002)
     qapp.processEvents()
 
 
@@ -258,7 +266,7 @@ def test_bj_stop_runs_off_the_gui_thread(qapp, monkeypatch):
     tab._bj_build_controller()
 
     tab._bj_stop()
-    assert tab._bj_workers, "STOP should have spawned a worker"
+    assert tab._bj_queue is not None, "STOP should have started the serializing worker"
     assert "stop…" in tab._bj_status.text().lower()
 
     _drain_bj(tab, qapp)
@@ -281,4 +289,77 @@ def test_bj_shutdown_joins_workers(qapp, monkeypatch):
     tab._bj_stop()
     tab.shutdown()
     qapp.processEvents()
-    assert all(not w.isRunning() for w in tab._bj_workers)
+    assert tab._bj_queue is not None and not tab._bj_queue.isRunning()
+
+
+def test_arm_then_stop_last_payload_is_idle(qapp, monkeypatch):
+    """A stale request must never undo STOP. Check the final state on the mock
+    transport.
+    """
+    from PyQt5.QtWidgets import QMessageBox
+
+    from src.core.bluejammer_control import ControlMap, Mode
+    from src.ui.qt.device_tab import DeviceTab
+
+    sent = []
+    monkeypatch.setattr(
+        DeviceTab, "_bj_http_request",
+        staticmethod(lambda method, url, body: sent.append(body) or 200),
+    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Yes)
+    tab = _tab()
+    tab._bj_map = ControlMap(
+        http_calls={Mode.IDLE: ("POST", "/mode", "idle"), Mode.WIFI: ("POST", "/mode", "wifi")},
+        validated=True,
+    )
+    tab._bj_build_controller()
+    tab._bj_attest.setChecked(True)
+
+    tab._bj_set_mode(Mode.WIFI)
+    tab._bj_stop()
+    _drain_bj(tab, qapp)
+
+    assert sent, "something should have reached the device"
+    assert sent[-1] == "idle", f"last payload must be the Idle/STOP frame, got {sent!r}"
+    assert "stop sent" in tab._bj_status.text().lower()
+
+
+def test_queue_stop_purges_pending_arms_but_keeps_stop(qapp):
+    """Inspect the queue before starting the worker. STOP must survive and supersede
+    pending arm requests regardless of scheduling.
+    """
+    from src.ui.qt.device_tab import _BjCommandQueue
+
+    q = _BjCommandQueue()
+    q.enqueue(1, "arm", lambda: "a1")
+    q.enqueue(2, "arm", lambda: "a2")
+    q.enqueue(3, "stop", lambda: "stop")
+    assert [op[1] for op in q._deque] == ["stop"]
+    assert q._deque[0][0] == 3
+    q.enqueue(4, "arm", lambda: "a4")
+    assert [op[1] for op in q._deque] == ["stop", "arm"]
+
+
+def test_arm_disabled_while_op_pending_reenabled_when_idle(qapp, monkeypatch):
+    """Disable arming while work is pending to prevent a race with STOP. STOP must
+    remain available.
+    """
+    from PyQt5.QtWidgets import QMessageBox
+
+    from src.core.bluejammer_control import ControlMap, Mode
+    from src.ui.qt.device_tab import DeviceTab
+
+    monkeypatch.setattr(DeviceTab, "_bj_http_request", staticmethod(lambda *a, **k: 200))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Yes)
+    tab = _tab()
+    tab._bj_map = ControlMap(http_calls={Mode.WIFI: ("POST", "/mode", "wifi")}, validated=True)
+    tab._bj_build_controller()
+    tab._bj_attest.setChecked(True)
+    assert all(b.isEnabled() for b in tab._bj_arm_btns)
+
+    tab._bj_set_mode(Mode.WIFI)   # enqueue emits busy_changed(True) synchronously on the GUI thread
+    assert all(not b.isEnabled() for b in tab._bj_arm_btns)
+    assert tab._bj_stop_btn.isEnabled()
+
+    _drain_bj(tab, qapp)
+    assert all(b.isEnabled() for b in tab._bj_arm_btns)
