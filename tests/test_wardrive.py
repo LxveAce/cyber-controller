@@ -218,6 +218,19 @@ def test_summarize_wigle_csv():
     assert s["top_channels"][0] == (6, 2)
 
 
+def test_summarize_wigle_csv_counts_gps_from_any_sighting_not_just_rssi_winner():
+    # A weaker sighting may have the only GPS fix for the network.
+    text = (
+        wd.WIGLE_HEADER + "\n"
+        "AA:BB:CC:DD:EE:10,Roam,[WPA2][ESS],2026-06-27 00:00:00,6,2437,-70,48.1,11.5,0.0,0,,,WIFI\n"
+        "AA:BB:CC:DD:EE:10,Roam,[WPA2][ESS],2026-06-27 00:00:01,6,2437,-40,,,0.0,0,,,WIFI\n"
+    )
+    s = wd.summarize_wigle_csv(text)
+    assert s["networks"] == 1
+    assert s["rssi_strongest"] == -40
+    assert s["with_gps"] == 1
+
+
 def test_summarize_wigle_csv_header_only_and_empty():
     s = wd.summarize_wigle_csv("WigleWifi-1.6,x\n" + wd.WIGLE_HEADER + "\n")
     assert s["networks"] == 0 and s["top_channels"] == [] and s["rssi_strongest"] is None
