@@ -424,7 +424,14 @@ class FlashEngine:
             return False
         variant = self._resolve_variant(core, assets, chip, profile.variant, on_line)
         if not variant:
-            on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
+            # Only a successful lookup with no assets can indicate a source-only release. If
+            # other chips have builds, report the missing chip instead.
+            rp = profile.raw.get("resolver_params") or {}
+            if not assets and rp.get("on_error") == "source_only_empty":
+                on_line(f"[error] {core_id} publishes no prebuilt firmware binaries (source-only) "
+                        "— build it from source; there is nothing for the flasher to download")
+            else:
+                on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
             return False
 
         cache = flash_core.cache_dir()
