@@ -24,17 +24,15 @@ _table: dict[str, str] | None = None
 
 
 def normalize_oui(mac: str) -> str | None:
-    """Return *mac*'s 24-bit OUI prefix (6 uppercase hex chars), or None if it has no IEEE vendor.
-
-    Strips the usual separators (``: - .`` and spaces). Returns None for anything without at least
-    6 leading hex digits and — importantly — for multicast (group bit) or locally-administered
-    (randomized-privacy) MACs: those first octets are self-assigned, carry NO registered vendor, and
-    resolving one would fabricate a manufacturer.
+    """Return six uppercase hex digits or None. Strip colons, hyphens, periods and spaces.
+    Require all 12 hex digits because synthetic keys like ``idx:COM7:196`` can contain enough
+    hex for a false OUI match (DC7196). Reject multicast and locally administered addresses,
+    including randomized ones, because they have no IEEE vendor.
     """
     if not mac:
         return None
     hex_only = _NON_HEX.sub("", mac)
-    if len(hex_only) < 6:
+    if len(hex_only) < 12:   # A partial address has no reliable OUI.
         return None
     first_octet = int(hex_only[:2], 16)
     if first_octet & 0b01:   # multicast / group address

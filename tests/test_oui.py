@@ -15,9 +15,12 @@ def test_normalize_oui_strips_separators_and_uppercases(mac):
 
 @pytest.mark.parametrize("mac", [
     "",
-    "D4:8A",                  # < 6 hex digits
-    "zz:zz:zz:11:22:33",      # no hex
-    "02:11:22:33:44:55",      # locally administered (randomized privacy MAC) — not vendor-assigned
+    "D4:8A",                  # too few hex digits
+    "D4:8A:FC",  # A prefix alone is not a device address.
+    "idx:COM7:196",  # The synthetic key contains six hex digits, DC7196.
+    "idx:COM3:714",
+    "zz:zz:zz:11:22:33",
+    "02:11:22:33:44:55",  # Randomized local addresses have no assigned vendor.
     "01:00:5e:00:00:fb",      # multicast / group bit set
     "FF:FF:FF:FF:FF:FF",      # broadcast
 ])
@@ -115,6 +118,15 @@ def test_ingest_leaves_vendor_empty_for_randomized_mac():
     pool = _drive(_Ev("ap_found", bssid="02:11:22:33:44:55", ssid="Rand"))
     (t,) = pool.all()
     assert t.vendor == ""               # a randomized privacy MAC must NOT get a fabricated vendor
+
+
+def test_ingest_leaves_vendor_empty_for_macless_index_key():
+    # BW16 Vampire supplies a scan index without a BSSID. The synthetic key idx:COM7:196 happens
+    # to contain enough hex digits to resemble a vendor prefix.
+    pool = _drive(_Ev("ap_found", index=196, ssid="Vamp"))
+    (t,) = pool.all()
+    assert t.mac == "idx:COM7:196"
+    assert t.vendor == ""
 
 
 def test_ingest_preserves_preset_flock_vendor():
