@@ -347,7 +347,9 @@ def test_nrf_dfu_raw_hex_generates_pkg_first_classic(monkeypatch):
                        "--sd-req", "0x00", "--application"]
     assert gen[8] == "/tmp/sniffer.hex"
     out_zip = gen[9]
-    assert out_zip.endswith("cc_nrf_dfu_pkg.zip")
+    # Separate directories prevent collisions between simultaneous builds.
+    assert out_zip.endswith(("/pkg.zip", "\\pkg.zip"))
+    assert "cc_nrf_dfu_" in out_zip
     assert flash == ["/usr/bin/nrfutil", "dfu", "usb-serial", "-pkg", out_zip, "-p", "COM7"]
 
 
@@ -378,7 +380,9 @@ def test_nrf_dfu_raw_hex_adafruit_uses_genpkg(monkeypatch):
     gen = calls[0]
     assert gen[:5] == ["/usr/bin/adafruit-nrfutil", "dfu", "genpkg", "--dev-type", "0x0052"]
     assert gen[5:7] == ["--application", "/tmp/sniffer.hex"]
-    assert gen[7].endswith("cc_nrf_dfu_pkg.zip")
+    # Each invocation needs its own package directory.
+    assert gen[7].endswith(("/pkg.zip", "\\pkg.zip"))
+    assert "cc_nrf_dfu_" in gen[7]
 
 
 def test_nrf_dfu_raw_hex_pkg_generate_failure_aborts(monkeypatch):
