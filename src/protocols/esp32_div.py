@@ -135,7 +135,11 @@ class Esp32DivProtocol(BaseProtocol):
         if not line:
             return None
 
-        m = _RE_AP.search(line) or _RE_AP_ALT.search(line)
+        # A nearby device can put AP or station text in its BLE name. Parsing that name as a row
+        # would shift every later index. Genuine AP and station rows lack the BLE device marker.
+        ble = _RE_BLE.search(line)
+
+        m = None if ble else (_RE_AP.search(line) or _RE_AP_ALT.search(line))
         if m:
             bssid = m.group(2)
             return ParsedEvent(
@@ -151,7 +155,7 @@ class Esp32DivProtocol(BaseProtocol):
                 raw=line,
             )
 
-        m = _RE_STA.search(line) or _RE_STA_ALT.search(line)
+        m = None if ble else (_RE_STA.search(line) or _RE_STA_ALT.search(line))
         if m:
             mac = m.group(1)
             return ParsedEvent(
@@ -165,7 +169,7 @@ class Esp32DivProtocol(BaseProtocol):
                 raw=line,
             )
 
-        m = _RE_BLE.search(line)
+        m = ble
         if m:
             return ParsedEvent(
                 event_type="ble_found",

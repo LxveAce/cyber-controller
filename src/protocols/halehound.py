@@ -29,57 +29,60 @@ from src.models.action import TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
-# --- Regex patterns for HaleHound serial output (ported verbatim) ---
+# Only a marker at the start of a line identifies a record. A network name can contain a second
+# marker and turn a rogue AP alert into an ordinary sighting if matched anywhere else. Exclude
+# the pipe delimiter from fields to avoid excessive backtracking on missing delimiters. Callers
+# trim whitespace.
 
 # WiFi AP
 _RE_WIFI_AP = re.compile(
-    r"\[WIFI\]\s*SSID:\s*(.+?)\s*\|\s*BSSID:\s*([0-9A-Fa-f:]{17})"
+    r"^\[WIFI\]\s*SSID:([^|]+?)\|\s*BSSID:\s*([0-9A-Fa-f:]{17})"
     r"\s*\|\s*CH:\s*(\d+)\s*\|\s*RSSI:\s*(-?\d+)"
 )
 
 # WiFi Station
 _RE_WIFI_STA = re.compile(
-    r"\[WIFI_STA\]\s*MAC:\s*([0-9A-Fa-f:]{17})\s*\|\s*RSSI:\s*(-?\d+)"
+    r"^\[WIFI_STA\]\s*MAC:\s*([0-9A-Fa-f:]{17})\s*\|\s*RSSI:\s*(-?\d+)"
 )
 
 # BLE device
 _RE_BLE = re.compile(
-    r"\[BLE\]\s*Name:\s*(.+?)\s*\|\s*ADDR:\s*([0-9A-Fa-f:]{17})\s*\|\s*RSSI:\s*(-?\d+)"
+    r"^\[BLE\]\s*Name:([^|]+?)\|\s*ADDR:\s*([0-9A-Fa-f:]{17})\s*\|\s*RSSI:\s*(-?\d+)"
 )
 
 # SubGHz signal (with RSSI)
 _RE_SUBGHZ = re.compile(
-    r"\[SUBGHZ\]\s*Freq:\s*([\d.]+\s*MHz)\s*\|\s*Mod:\s*(\w+)\s*\|\s*Data:\s*(.+?)\s*\|\s*RSSI:\s*(-?\d+)"
+    r"^\[SUBGHZ\]\s*Freq:\s*([\d.]+\s*MHz)\s*\|\s*Mod:\s*(\w+)\s*\|\s*Data:([^|]+?)\|\s*RSSI:\s*(-?\d+)"
 )
 
 # SubGHz without RSSI
 _RE_SUBGHZ_NORSSI = re.compile(
-    r"\[SUBGHZ\]\s*Freq:\s*([\d.]+\s*MHz)\s*\|\s*Mod:\s*(\w+)\s*\|\s*Data:\s*(.+)"
+    r"^\[SUBGHZ\]\s*Freq:\s*([\d.]+\s*MHz)\s*\|\s*Mod:\s*(\w+)\s*\|\s*Data:\s*(.+)"
 )
 
 # NFC tag
 _RE_NFC = re.compile(
-    r"\[NFC\]\s*UID:\s*([0-9A-Fa-f:]+)\s*\|\s*ATQA:\s*(\w+)\s*\|\s*SAK:\s*(\w+)"
+    r"^\[NFC\]\s*UID:\s*([0-9A-Fa-f:]+)\s*\|\s*ATQA:\s*(\w+)\s*\|\s*SAK:\s*(\w+)"
 )
 
 # NRF24 packet
 _RE_NRF24 = re.compile(
-    r"\[NRF24\]\s*Channel:\s*(\d+)\s*\|\s*Addr:\s*([0-9A-Fa-f:]+)\s*\|\s*Payload:\s*(\S+)"
+    r"^\[NRF24\]\s*Channel:\s*(\d+)\s*\|\s*Addr:\s*([0-9A-Fa-f:]+)\s*\|\s*Payload:\s*(\S+)"
 )
 
 # MouseJack device
 _RE_MOUSEJACK = re.compile(
-    r"\[MOUSEJACK\]\s*Device:\s*(.+?)\s*\|\s*Addr:\s*([0-9A-Fa-f:]+)\s*\|\s*Type:\s*(\w+)"
+    r"^\[MOUSEJACK\]\s*Device:([^|]+?)\|\s*Addr:\s*([0-9A-Fa-f:]+)\s*\|\s*Type:\s*(\w+)"
 )
 
 # IoT Recon result
 _RE_IOT = re.compile(
-    r"\[IOT\]\s*IP:\s*([\d.]+)\s*\|\s*MAC:\s*([0-9A-Fa-f:]{17})\s*\|\s*Service:\s*(\w+)"
+    r"^\[IOT\]\s*IP:\s*([\d.]+)\s*\|\s*MAC:\s*([0-9A-Fa-f:]{17})\s*\|\s*Service:\s*(\w+)"
 )
 
 # Guardian rogue AP
 _RE_GUARDIAN = re.compile(
-    r"\[GUARDIAN\]\s*ROGUE\s*AP:\s*(.+?)\s*\|\s*BSSID:\s*([0-9A-Fa-f:]{17})"
+    r"^\[GUARDIAN\]\s*ROGUE\s*AP:([^|]+?)\|\s*BSSID:\s*([0-9A-Fa-f:]{17})"
     r"\s*\|\s*CH:\s*(\d+)\s*\|\s*RSSI:\s*(-?\d+)"
 )
 
