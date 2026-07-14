@@ -161,6 +161,13 @@ class SerialConnection:
             self._set_state(ConnectionState.ERROR)
             self._emit_error(exc)
             raise
+        except Exception as exc:
+            # Thread startup can fail after open succeeds. Release the exclusive handle even
+            # for non-serial errors or Windows can keep the port locked until exit.
+            self._release_serial()
+            self._set_state(ConnectionState.ERROR)
+            self._emit_error(exc)
+            raise
 
     def disconnect(self) -> None:
         """Stop the reader thread and close the port."""

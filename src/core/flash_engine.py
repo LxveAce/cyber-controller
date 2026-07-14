@@ -1185,11 +1185,16 @@ class FlashEngine:
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
-                return _detect_cyd(port, flash_probe=flash_probe,
-                                   read_secs=read_secs, progress=progress)
-            finally:
+                result = _detect_cyd(port, flash_probe=flash_probe,
+                                     read_secs=read_secs, progress=progress)
+            except Exception:
+                # Polling clients need ERROR when a probe raises, even if cleanup succeeds.
                 with self._lock:
-                    self._status = FlashStatus.DONE
+                    self._status = FlashStatus.ERROR
+                raise
+            with self._lock:
+                self._status = FlashStatus.DONE
+            return result
 
     def backup(
         self,

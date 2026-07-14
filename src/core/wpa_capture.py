@@ -209,10 +209,12 @@ def parse_capture(path: str) -> list[Handshake]:
 
 def _consume_eapol(f: bytes, eapol: bytes, ssids, pmkids, m1, eapol_hs) -> None:
     """Decode one EAPOL-Key frame and accumulate PMKID / handshake state. Fail-soft."""
-    if len(eapol) < 95 or eapol[1] != 3:   # 802.1X type 3 = EAPOL-Key
+    # Slice assignment can extend a truncated buffer and make a short record look complete.
+    # Reject it before modifying the copy.
+    if len(eapol) < 99 or eapol[1] != 3:   # 802.1X type 3 = EAPOL-Key; 99 = 4 hdr + 95 fixed body
         return
     body = eapol[4:]                        # skip 802.1X header (version,type,length[2])
-    if len(body) < 91:
+    if len(body) < 95:
         return
     key_info = struct.unpack(">H", body[1:3])[0]
     nonce = body[13:45]

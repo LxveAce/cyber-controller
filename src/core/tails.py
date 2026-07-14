@@ -96,7 +96,14 @@ def verify_gpg(img_path: str, sig_path: str, on_line: Line) -> Optional[bool]:
     status = proc.stdout + proc.stderr
     flat = status.replace(" ", "")
     fpr = TAILS_SIGNING_KEY_FINGERPRINT
-    have_good = ("VALIDSIG" in status or "GOODSIG" in status)
+    # GPG can report VALIDSIG for a revoked or expired key or an expired signature. Reject
+    # those statuses even when the fingerprint matches. Otherwise flash_local_image could skip
+    # its SHA-256 check on the strength of an invalid signature.
+    if any(m in flat for m in ("REVKEYSIG", "EXPKEYSIG", "EXPSIG")):
+        on_line("[tails] GPG signature is from a REVOKED or EXPIRED key/signature — REFUSING to "
+                "trust it (re-download the image + a current signature from tails.net).")
+        return False
+    have_good = "GOODSIG" in status
     if not have_good:
         # We never import the signing key automatically. A missing key leaves verification
         # unavailable, so defer to SHA-256 as when GPG is absent. A bad signature without a
