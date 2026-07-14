@@ -244,7 +244,9 @@ def _consume_eapol(f: bytes, eapol: bytes, ssids, pmkids, m1, eapol_hs) -> None:
             pmkids.append((ap, sta, pmkid))
     elif is_mic and not is_ack:          # message 2 (SNonce + MIC over this frame)
         anonce = m1.get((ap, sta))
-        if anonce:
+        # A later message can share these flags without repeating the nonce. Counting it would
+        # create a record that can never verify.
+        if anonce and nonce != b"\x00" * 32:
             # Trim to the 802.1X PDU length (4-byte header + declared body). A monitor-mode capture
             # often appends the 4-byte 802.11 FCS (or pad bytes), which are NOT part of the MIC input
             # (hashing them in makes the correct passphrase never verify). Fall back to the full frame
