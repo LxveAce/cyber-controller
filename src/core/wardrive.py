@@ -140,6 +140,9 @@ def channel_to_frequency(ch: int) -> int:
 
 
 _MAC_RE = re.compile(r"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})")
+# An SSID can look like a MAC address. Prefer the labelled BSSID so a network name cannot
+# control the deduplication key. Unlabelled scanall rows put the address first.
+_BSSID_LABELLED_RE = re.compile(r"\bBSSID[:=]?\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})", re.I)
 _RSSI_RE = re.compile(r"RSSI[:=]?\s*(-?\d+)", re.I)
 # Marauder v1.12.3 `scanall` prints each AP as "<rssi> Ch: <n> <bssid> ESSID: <name> ..." with the RSSI as a
 # BARE leading signed int and NO "RSSI" label (confirmed on real hardware, COM16). Without this fallback the
@@ -169,7 +172,8 @@ def _extract_ap_fields(line: str) -> Dict[str, object]:
     :class:`_ApAccumulator` so both read a given field identically.
     """
     fields: Dict[str, object] = {}
-    m = _MAC_RE.search(line)
+    bm = _BSSID_LABELLED_RE.search(line)
+    m = bm or _MAC_RE.search(line)
     if m:
         fields["bssid"] = m.group(1).lower()
     scanall_form = False
