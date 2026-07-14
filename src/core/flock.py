@@ -27,7 +27,8 @@ def _utcnow() -> str:
 def _as_int(value: object) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # JSON can parse 1e400 as infinity. Converting it to an integer raises OverflowError.
         return 0
 
 
@@ -289,7 +290,9 @@ class FlockSession:
                     last_seen=str(props.get("last_seen") or ""),
                     count=_as_int(props.get("count")),
                 )
-            except (KeyError, TypeError, ValueError, IndexError):
+            except (KeyError, TypeError, ValueError, IndexError, OverflowError):
+                # An oversized coordinate or infinite property can overflow during conversion.
+                # Skip only that feature.
                 continue
         return session
 

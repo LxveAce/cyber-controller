@@ -298,11 +298,10 @@ def parse_hashcat_show(text: str) -> list[dict]:
     return creds
 
 
-#: aircrack-ng success banner: ``KEY FOUND! [ mypassword ]`` (exactly one space padding inside the
-#: brackets). The inner padding is a LITERAL single space and the capture is GREEDY so a passphrase
-#: that itself contains ``]`` or a leading/trailing space survives verbatim — a non-greedy ``.*?`` with
-#: ``\s*`` padding truncated ``pa]s w0rd`` to ``pa`` and stripped genuine edge spaces (wrong-key bug).
-_AIRCRACK_KEY_RE = re.compile(r"KEY FOUND!\s*\[ (?P<key>.*) \]")
+#: The banner occupies a line of its own. A network name can imitate it inside a table row, so a
+#: substring match would allow a forged result. Preserve embedded brackets and spaces at either
+#: end of the value.
+_AIRCRACK_KEY_RE = re.compile(r"^[ \t]*KEY FOUND!\s*\[ (?P<key>.*) \][ \t]*$", re.MULTILINE)
 
 
 def parse_aircrack_output(text: str) -> Optional[str]:
