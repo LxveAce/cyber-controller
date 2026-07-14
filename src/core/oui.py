@@ -43,19 +43,30 @@ def normalize_oui(mac: str) -> str | None:
 
 
 def _load_table() -> dict[str, str]:
-    """Lazy-load the bundled gzipped ``prefix<TAB>org`` table into the module cache."""
+    """Load the gzipped prefix and organization table on first use. Publish the dictionary only
+    after a complete read. Missing, corrupt, truncated or misencoded data yields an empty
+    table so optional vendor lookup cannot break ingestion or the targets page.
+    """
     global _table
-    if _table is None:
-        _table = {}
-        try:
-            with gzip.open(_TABLE_PATH, "rt", encoding="utf-8") as f:
-                for line in f:
-                    pref, _sep, name = line.partition("\t")
-                    name = name.rstrip("\n")
-                    if len(pref) == 6 and name:
-                        _table[pref.upper()] = name
-        except FileNotFoundError:
-            log.warning("OUI table missing at %s; vendor lookups will return ''", _TABLE_PATH)
+    if _table is not None:
+        return _table
+    tbl: dict[str, str] = {}
+    try:
+        with gzip.open(_TABLE_PATH, "rt", encoding="utf-8") as f:
+            for line in f:
+                pref, _sep, name = line.partition("\t")
+                name = name.rstrip("\n")
+                if len(pref) == 6 and name:
+                    tbl[pref.upper()] = name
+    except FileNotFoundError:
+        log.warning("OUI table missing at %s; vendor lookups will return ''", _TABLE_PATH)
+        tbl = {}
+    except (OSError, EOFError, UnicodeDecodeError) as exc:
+        # Corrupt / truncated / mis-encoded table -> degrade to empty (same as missing), never raise
+        # into a caller and never cache the partial rows read before the failure.
+        log.warning("OUI table %s unreadable (%s); vendor lookups return ''", _TABLE_PATH, exc)
+        tbl = {}
+    _table = tbl
     return _table
 
 
