@@ -115,10 +115,28 @@ class TargetIngestor:
             fn = getattr(parser, "reset_scan_index", None)
             if callable(fn):
                 fn()
+            # Resetting the parser ordinal isn't enough: this port's pool AP targets seen before the
+            # clear keep a stale extra['index'] mapping to a DIFFERENT row. Invalidate it so a
+            # Deauth-AP {index} action is dropped until the AP is re-seen (which re-assigns a fresh
+            # ordinal). Not-re-seen rows would otherwise mis-bind `select ap {index}` to a wrong AP.
+            self._invalidate_pool_index(port, TargetType.AP)
         if is_reboot or norm.startswith("clearlist -s"):
             fn = getattr(parser, "reset_station_index", None)
             if callable(fn):
                 fn()
+            self._invalidate_pool_index(port, TargetType.CLIENT)
+
+    def _invalidate_pool_index(self, port: str, target_type: Any) -> None:
+        """Clear the stale per-device scan index on this port's pool targets after its list was
+        cleared (see note_command_sent). Guarded so a pool without invalidate_index (a stub) is a
+        no-op, and any pool error is logged, never propagated into the send path."""
+        fn = getattr(self._pool, "invalidate_index", None)
+        if not callable(fn):
+            return
+        try:
+            fn(port, target_type)
+        except Exception:
+            log.exception("TargetIngestor: pool index invalidation failed on %s", port)
 
     def _route(self, ev: Any, port: str) -> None:
         """Route one parsed event to the pool / capture log / device identity. Extracted from the
@@ -127,8 +145,10 @@ class TargetIngestor:
         branches, same order as the inline routing it replaced."""
         target = self._event_to_target(ev, port)
         if target is not None:
-            if not target.vendor and target.target_type in _MAC_TARGET_TYPES:
-                # OUI→vendor enrichment; "" for unknown / randomized MACs (never fabricated).
+            if (not target.vendor and target.target_type in _MAC_TARGET_TYPES
+                    and not target.mac.startswith("idx:")):
+                # A large synthetic index can contain enough hex digits to pass OUI
+                # normalization. Never assign a vendor to an addressless target.
                 target.vendor = oui.lookup_vendor(target.mac)
             self._pool.add(target)  # publishes 'target.added' -> AutoRouter
         # A saved file can belong in the capture log even without a target.
