@@ -88,6 +88,10 @@ def parse_nmea(line: str) -> Optional[GpsFix]:
             utc = parts[1]
             lat = _dm_to_dd(parts[2], parts[3], 90.0)
             lon = _dm_to_dd(parts[4], parts[5], 180.0)
+            # Receivers can report 0,0 while acquiring a fix and WiGLE rejects that pair.
+            # Either coordinate can be zero on its own.
+            if lat == 0.0 and lon == 0.0:
+                lat = lon = None
             fix_q = parts[6]
             # Parse altitude, satellite count and HDOP independently. A damaged optional field
             # should not discard a valid position.
@@ -112,6 +116,8 @@ def parse_nmea(line: str) -> Optional[GpsFix]:
             status = parts[2]
             lat = _dm_to_dd(parts[3], parts[4], 90.0)
             lon = _dm_to_dd(parts[5], parts[6], 180.0)
+            if lat == 0.0 and lon == 0.0:   # Null Island -> no position (see GGA note above)
+                lat = lon = None
             has_fix = status.upper() == "A" and lat is not None and lon is not None
             if lat is None or lon is None:
                 return GpsFix(0.0, 0.0, 0.0, False, utc)

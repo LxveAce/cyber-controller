@@ -324,7 +324,15 @@ def download_wordlist(spec: WordlistSpec, directory: Optional[str] = None,
         _rm(final_tmp)
         raise RuntimeError(f"integrity check failed, not installing: {msg}")
 
-    os.replace(final_tmp, dest)
+    # Windows can refuse replacement while another process holds the destination open. Clean
+    # up the verified temporary file on that path too.
+    try:
+        os.replace(final_tmp, dest)
+    except OSError as exc:
+        _rm(final_tmp)
+        raise RuntimeError(
+            f"could not install {os.path.basename(dest)} (is it open in another program?): {exc}"
+        ) from exc
     log(f"[wordlist] installed {os.path.basename(dest)} — {msg}")
     return dest
 
