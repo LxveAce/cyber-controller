@@ -239,8 +239,7 @@ def create_app(
         def decorated(*args, **kwargs):
             token = request.headers.get("X-CSRF-Token")
             if not token:
-                body = request.get_json(silent=True) or {}
-                token = body.get("_csrf")
+                token = _json_body().get("_csrf")
             if not csrf_valid(session.get("csrf"), token):
                 _audit("web_csrf_fail", path=request.path)
                 abort(403)
@@ -423,7 +422,7 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_flash():
-        data = request.get_json(force=True, silent=True) or {}
+        data = _json_body()
         port = str(data.get("port", ""))
         profile_name = str(data.get("profile_id", ""))
 
@@ -517,7 +516,7 @@ def create_app(
     def api_connect():
         # A board present at startup may be missing from the registry. Register the
         # scanned device before opening the managed connection used by the terminal.
-        data = request.get_json(force=True, silent=True) or {}
+        data = _json_body()
         port = str(data.get("port", ""))
         if not port:
             return jsonify({"error": "port is required"}), 400
@@ -541,7 +540,7 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_disconnect():
-        data = request.get_json(force=True, silent=True) or {}
+        data = _json_body()
         port = str(data.get("port", ""))
         if not port:
             return jsonify({"error": "port is required"}), 400
@@ -557,7 +556,7 @@ def create_app(
     def api_command():
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
-        data = request.get_json(force=True, silent=True) or {}
+        data = _json_body()
         port = str(data.get("port", ""))
         command = str(data.get("command", ""))
 
