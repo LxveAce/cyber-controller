@@ -128,7 +128,9 @@ class HealthMonitor:
         serial.
         """
         with self._lock:
-            cached = self._device_health.get(port, {})
+            # Build the snapshot outside the lock, then swap it in whole so readers never see
+            # a partial update.
+            cached = dict(self._device_health.get(port, {}))
             conn = self._device_connections.get(port)
             dm = self._dm
 
@@ -175,6 +177,9 @@ class HealthMonitor:
             # and leave ports that never connected at their registered status.
             cached["status"] = "disconnected"
 
+        with self._lock:
+            if port in self._device_health:
+                self._device_health[port] = cached
         return dict(cached)
 
     def get_all_device_health(self) -> dict[str, dict[str, Any]]:
