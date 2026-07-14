@@ -39,6 +39,29 @@ def _lock_dir() -> Path:
     return Path(os.environ.get("CC_VAULT_DIR") or (Path.home() / ".cyber-controller"))
 
 
+def _stat_if_stale(path: Path, stale: float) -> Optional[tuple]:
+    """Return (st_dev, st_ino) for a path older than *stale* seconds, else None. After atomic
+    rename, check the inode in case a competing process replaced the stale lock between check
+    and rename.
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if time.time() - st.st_mtime <= stale:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _same_inode(path: str, ident: tuple) -> bool:
+    """True iff *path* currently resolves to the pinned ``(st_dev, st_ino)`` in *ident*."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return (st.st_dev, st.st_ino) == ident
+
+
 def _acquire_file_lock(timeout: float = 10.0, stale: float = 30.0) -> Optional[tuple]:
     """Try O_CREAT|O_EXCL on Windows or POSIX. Return (fd, path, (st_dev, st_ino)) for the new
     lock. An unusable directory returns None, leaving only the in-process lock for
@@ -55,22 +78,24 @@ def _acquire_file_lock(timeout: float = 10.0, stale: float = 30.0) -> Optional[t
         try:
             fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            # Steal a lock left behind by a crashed holder — but ATOMICALLY. Unlinking the stale file BY
-            # NAME is racy: two processes that both read it as stale would each unlink then O_EXCL-create,
-            # and the second unlink deletes the FIRST's fresh lockfile, so both end up "holding" the lock
-            # and can reserve overlapping tx_epochs → catastrophic AES-GCM nonce reuse. os.rename is
-            # atomic: only one racer can move that specific inode; the losers' rename raises (the name is
-            # already gone, or on Windows a still-open live holder can't be renamed) and they retry. The
-            # winner deletes the renamed-away file and loops to O_EXCL-create its own.
-            try:
-                if time.time() - os.path.getmtime(path) > stale:
-                    stolen = f"{path}.stale.{os.getpid()}.{time.monotonic_ns()}"
-                    os.rename(path, stolen)  # atomic claim; a losing racer gets FileNotFoundError here
+            # Another process can replace a stale lock between stat and rename. Check the
+            # moved file against the original device and inode. If they differ, restore the
+            # live lock and back off or two opens could reserve the same epoch.
+            pinned = _stat_if_stale(path, stale)
+            if pinned is not None:
+                stolen = f"{path}.stale.{os.getpid()}.{time.monotonic_ns()}"
+                try:
+                    os.rename(path, stolen)
+                except OSError:
+                    pass  # Another process moved it first.
+                else:
+                    if _same_inode(stolen, pinned):
+                        with contextlib.suppress(OSError):
+                            os.unlink(stolen)
+                        continue
+                    # Restore the new holder's file so it can release the lock by identity.
                     with contextlib.suppress(OSError):
-                        os.unlink(stolen)
-                    continue
-            except OSError:
-                pass
+                        os.rename(stolen, path)
             if time.monotonic() > deadline:
                 raise NodeProvisionError("could not acquire node-provision lock (another op holds it)")
             time.sleep(0.02)
@@ -207,18 +232,23 @@ def provision_node(
     elif not isinstance(key, (bytes, bytearray)) or len(key) != KEY_LEN:
         raise ValueError(f"key must be exactly {KEY_LEN} bytes")
 
+    key_hex = bytes(key).hex()
     with _reservation_lock():
         table = _table(vault)
-        if nid in table and not overwrite:
+        existing = table.get(nid)
+        if existing is not None and not overwrite:
             raise NodeExistsError(f"node {nid} already provisioned; pass overwrite=True or rotate_key()")
+        # Only a new key gets fresh cursors. Resetting them on a label or role change would
+        # reuse AES-GCM nonces.
+        keep = existing is not None and existing.get("key") == key_hex
         table[nid] = {
-            "key": bytes(key).hex(),
+            "key": key_hex,
             "role": role,
             "label": str(label),
-            "tx_epoch": 0,
-            "tx_counter": 0,
-            "rx_epoch": None,
-            "rx_highest": -1,
+            "tx_epoch": int(existing.get("tx_epoch", 0)) if keep else 0,
+            "tx_counter": int(existing.get("tx_counter", 0)) if keep else 0,
+            "rx_epoch": existing.get("rx_epoch") if keep else None,
+            "rx_highest": int(existing.get("rx_highest", -1)) if keep else -1,
         }
         _write_table(vault, table)
     log.info("provisioned node %s (role=%s)", nid, role)
