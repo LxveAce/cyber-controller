@@ -247,7 +247,7 @@ class AutoRouter:
         self._bus = bus
         self._send = send_command
         self._rules: list[RoutingRule] = []
-        self._cooldowns: dict[str, float] = {}  # "rule:target_key" -> last_fire
+        self._cooldowns: dict[tuple[str, str], float] = {}  # (rule.name, target_key) -> last_fire
         self._lock = threading.Lock()
 
         self._bus.subscribe("target.added", self._on_target)
@@ -263,11 +263,10 @@ class AutoRouter:
             self._rules = [r for r in self._rules if r.name != name]
             removed = len(self._rules) < before
             if removed:
-                # Drop the removed rule's cooldown stamps (keys "name:target_key") so they neither
-                # linger as a slow leak nor skew the size-cap eviction cutoff once the rule is gone.
-                prefix = f"{name}:"
+                # Rule names can contain colons. Prefix matching would clear other rules'
+                # cooldowns and let them fire early. Stale entries also distort eviction.
                 self._cooldowns = {
-                    k: t for k, t in self._cooldowns.items() if not k.startswith(prefix)
+                    k: t for k, t in self._cooldowns.items() if k[0] != name
                 }
             return removed
 
@@ -290,7 +289,7 @@ class AutoRouter:
         for rule in rules:
             if not self._matches(rule, target_type, ssid, rssi):
                 continue
-            cooldown_key = f"{rule.name}:{target_key}"
+            cooldown_key = (rule.name, target_key)
             # Reader threads publish synchronously. Two radios can report the same target at
             # once, so check and stamp under one lock.
             with self._lock:

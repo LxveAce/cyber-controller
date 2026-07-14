@@ -809,6 +809,10 @@ def create_app(
             data = {}
         port = str(data.get("port", ""))
         command = str(data.get("command", ""))
+        # Writing an empty command still sends a line terminator to the board.
+        if not command:
+            emit("serial_output", {"port": port, "line": "[Empty command ignored]"})
+            return
         if len(command) > _MAX_COMMAND_LEN:
             emit("serial_output", {"port": port, "line": "[Command too long]"})
             return
