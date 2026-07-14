@@ -11,6 +11,7 @@ import csv
 import gzip
 import logging
 import re
+import zlib
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -61,9 +62,8 @@ def _load_table() -> dict[str, str]:
     except FileNotFoundError:
         log.warning("OUI table missing at %s; vendor lookups will return ''", _TABLE_PATH)
         tbl = {}
-    except (OSError, EOFError, UnicodeDecodeError) as exc:
-        # Corrupt / truncated / mis-encoded table -> degrade to empty (same as missing), never raise
-        # into a caller and never cache the partial rows read before the failure.
+    except (OSError, EOFError, UnicodeDecodeError, zlib.error) as exc:
+        # Treat a damaged table as missing so lookups still work without vendor names.
         log.warning("OUI table %s unreadable (%s); vendor lookups return ''", _TABLE_PATH, exc)
         tbl = {}
     _table = tbl
