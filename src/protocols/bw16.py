@@ -48,7 +48,9 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 # On RTL8720DN hardware the Vampire firmware prints channel and RSSI even for a hidden network.
 # The SSID can be empty or contain spaces.
 _RE_AP_VAMPIRE = re.compile(
-    r"^(?P<index>\d+):\s(?P<ssid>.*?)\s*"
+    # Bound the SSID so a missing channel field cannot cause quadratic backtracking on the
+    # reader thread. Empty names are valid.
+    r"^(?P<index>\d+):\s(?P<ssid>.{0,64}?)\s*"
     r"\(CH\s+(?P<channel>\d+),\s*RSSI\s+(?P<rssi>-?\d+)\)\s*$",
     re.IGNORECASE,
 )
@@ -58,7 +60,7 @@ _RE_AP_VAMPIRE = re.compile(
 # Channel, RSSI and BSSID are all optional so a sparse fork still parses.
 _RE_AP_BRACKET = re.compile(
     r"^\[(?P<index>\d+)\]\s+"
-    r"(?P<ssid>.+?)"
+    r"(?P<ssid>.{1,64}?)"   # bounded: see _RE_AP_VAMPIRE (same O(n^2)-backtracking guard)
     r"(?:\s+ch:\s*(?P<channel>\d+))?"
     r"(?:\s+(?P<rssi>-?\d+)\s*dBm)?"
     r"(?:\s+(?P<bssid>[0-9A-Fa-f:]{17}))?"

@@ -17,7 +17,9 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 from src.core.wardrive import _RSSI_LEAD_RE, _extract_ap_fields
 
 _RE_AP = re.compile(
-    r"(?:AP|SSID):\s*(.+?)\s+"
+    # Bound the SSID to avoid quadratic backtracking when BSSID is missing. A network name fits
+    # in 32 octets.
+    r"(?:AP|SSID):\s*(.{1,64}?)\s+"
     r"BSSID:\s*([\da-fA-F:]{17})\s+"
     r"Ch:\s*(\d+)\s+"
     r"RSSI:\s*(-?\d+)"
