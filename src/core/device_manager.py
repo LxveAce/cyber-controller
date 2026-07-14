@@ -433,8 +433,15 @@ class HotPlugMonitor(threading.Thread):
         self.join(timeout=self._interval + 1)
 
     def run(self) -> None:
-        # Seed with currently visible ports
-        self._known_ports = {d.port for d in self._manager.scan_ports()}
+        # Qt relies on the monitor for its initial device list. Ports present at startup need
+        # registration too, unless another caller already registered them.
+        initial = self._manager.scan_ports()
+        for dev in initial:
+            if self._manager.get_device(dev.port) is None:
+                self._manager.add_device(dev)
+                self._manager._fire_connected(dev)
+                log.info("HotPlug: device present at start — %s", dev.display_name)
+        self._known_ports = {d.port for d in initial}
         while not self._stop_event.is_set():
             try:
                 current = self._manager.scan_ports()

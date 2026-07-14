@@ -113,3 +113,57 @@ def test_pterm_disconnect_gives_feedback_when_nothing_connected(qapp):
         assert "No connected devices to disconnect" in win._pterm_output.toPlainText()
     finally:
         win.close()
+
+
+# Connecting the only device leaves its box unchecked. Send then falls back to the connected
+# ports.
+
+def test_resolve_send_checked_and_connected_wins():
+    r = CyberControllerWindow._resolve_pterm_send_targets(["COM4", "COM7"], ["COM4"])
+    assert r == ["COM4"]
+
+
+def test_resolve_send_falls_back_to_all_connected_when_none_ticked():
+    assert CyberControllerWindow._resolve_pterm_send_targets([], ["COM4"]) == ["COM4"]
+    both = CyberControllerWindow._resolve_pterm_send_targets([], ["COM4", "COM7"])
+    assert both == ["COM4", "COM7"]
+
+
+def test_resolve_send_empty_when_nothing_connected():
+    assert CyberControllerWindow._resolve_pterm_send_targets([], []) == []
+    assert CyberControllerWindow._resolve_pterm_send_targets(["COM4"], []) == []
+
+
+def test_pterm_send_reaches_no_tick_connected_device(qapp, monkeypatch):
+    from src.models.device import Device
+
+    win, dm = _build_window(qapp)
+    try:
+        dm.add_device(Device(port="COM_TESTD", name="Marauder", firmware="marauder"))
+
+        written: list[str] = []
+
+        class _FakeConn:
+            is_connected = True
+            line_ending = "\n"
+
+            def on_line(self, cb):
+                pass
+
+            def write(self, data):
+                written.append(data)
+
+        monkeypatch.setattr(dm, "open_connection", lambda port, **kw: _FakeConn())
+
+        win._pterm_refresh_ports()
+        win._pterm_on_connect()
+        assert win._pterm_checked_ports() == []
+        assert "COM_TESTD" in win._pterm_conns
+
+        win._pterm_input.setText("reboot")
+        win._pterm_on_send()
+
+        assert written == ["reboot"], "Send must reach the no-tick-connected device"
+        assert "connect a device first" not in win._pterm_output.toPlainText()
+    finally:
+        win.close()
