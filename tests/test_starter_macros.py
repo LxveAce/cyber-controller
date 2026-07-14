@@ -61,13 +61,22 @@ def test_builtins_use_real_protocol_commands():
 
 
 def test_exactly_one_offensive_template():
-    offensive = []
+    """Only one starter is marked as an attack template. Other starters may still require
+    confirmation if the terminal classifier flags a step.
+    """
+    from src.core import safety
+    templates = []
     for f in sorted(_BUILTIN_DIR.glob("cc_*.json")):
         macro = Macro.from_dict(json.loads(f.read_text(encoding="utf-8")))
-        if is_offensive_macro(macro):
-            offensive.append(macro.name)
-    assert len(offensive) == 1
-    assert all(n.startswith("[TEMPLATE") for n in offensive)
+        if macro.device_protocol.endswith("-attack"):
+            templates.append(macro.name)
+            assert is_offensive_macro(macro), f"{macro.name}: attack template must be arm-gated"
+        elif is_offensive_macro(macro):
+            assert any(safety.classify(s.command.strip()) for s in macro.steps), (
+                f"{macro.name}: arm-gated but no step safety.classify flags — gate over-gates"
+            )
+    assert len(templates) == 1
+    assert templates[0].startswith("[TEMPLATE")
 
 
 def test_excluded_firmwares_not_shipped():
