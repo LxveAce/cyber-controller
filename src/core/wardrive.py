@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Dict, Optional, TextIO
@@ -256,6 +257,28 @@ def _csv_field(s: str) -> str:
     if any(c in s for c in ',"\n\r'):
         return '"' + s.replace('"', '""') + '"'
     return s
+
+
+def _atomic_write_text(path, text: str, *, newline: str = "") -> None:
+    """Sync a temporary sibling before replacing the destination with os.replace. Direct writes
+    truncate immediately, so an interruption, full disk or lost drive could destroy a good
+    export.
+    """
+    target = os.fspath(path)
+    fd, tmp = tempfile.mkstemp(prefix=".cc-export-", suffix=".part",
+                               dir=os.path.dirname(os.path.abspath(target)))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:  # noqa: BLE001 - remove the temp on ANY failure, then re-raise (never swallow)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def to_wigle_row(obs: ApObservation, fix: GpsFix, first_seen: str) -> str:
