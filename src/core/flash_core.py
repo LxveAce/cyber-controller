@@ -2497,6 +2497,12 @@ def read_bundle_manifest(bundle_dir: str) -> Dict:
             raise ValueError(f'bundle.json "files"[{i}] must be an object with a "file" key')
         if entry.get("offset_hex") is None and entry.get("offset") is None:
             raise ValueError(f'bundle.json "files"[{i}] is missing an "offset_hex"/"offset"')
+        # Parse offsets here so a malformed manifest fails before flashing. The check follows
+        # universal-flasher's manifest validation.
+        try:
+            _bundle_offset(entry)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f'bundle.json "files"[{i}] has an unparseable offset: {e}')
         # Reject paths that escape the bundle before opening any image or starting esptool.
         try:
             _safe_bundle_join(bundle_dir, entry["file"])

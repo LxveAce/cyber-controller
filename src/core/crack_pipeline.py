@@ -512,6 +512,14 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
         # still hold the key), contradicting the "partial wordlist tried" line already logged. Mirror
         # run_aircrack's honest timeout negative.
         return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
+    if rc == 0:
+        # A successful exit with no readable result is a discrepancy. Reporting exhaustion would
+        # contradict the exit status.
+        detail = ("hashcat reported a crack (exit 0) but the recovered key could not be read back "
+                  "via --show — rerun or check the hashcat potfile; "
+                  "the negative is not trustworthy")
+        on_line(f"[crack] {detail}")
+        return CrackResult(cracked=False, detail=detail)
     return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
 
 
@@ -531,13 +539,27 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
     argv = build_aircrack_argv(capture, wordlist, ac.path or AIRCRACK, bssid=bssid)
     on_line("[crack] aircrack-ng dictionary attack started")
     try:
-        _, out, _err = _run_tool(argv, timeout, on_proc=on_proc)
+        rc, out, err = _run_tool(argv, timeout, on_proc=on_proc)
     except subprocess.TimeoutExpired:
         on_line("[crack] aircrack-ng timed out (partial wordlist tried)")
         return CrackResult(cracked=False, detail="timed out before exhausting the wordlist")
 
     key = parse_aircrack_output(out)
-    if key is None:
+    if key is not None:
+        on_line(f"[crack] KEY RECOVERED: {key}")
+        return CrackResult(cracked=True, password=key, bssid=bssid, detail="key recovered")
+
+    # An early exit can mean no entries were tested. Only report exhaustion when the output
+    # shows progress.
+    if "keys tested" in out.lower():
         return CrackResult(cracked=False, detail="key not in wordlist (dictionary exhausted)")
-    on_line(f"[crack] KEY RECOVERED: {key}")
-    return CrackResult(cracked=True, password=key, bssid=bssid, detail="key recovered")
+    detail = ("aircrack-ng tested no keys — the capture likely holds no valid WPA handshake for "
+              "this target; the wordlist was NOT tried, so this is not a real exhaustion")
+    if rc:
+        detail += f" (aircrack-ng exit {rc})"
+    last = err.strip().splitlines()[-1].strip() if err.strip() else ""
+    if last:
+        on_line(f"[aircrack] {last}")
+        detail += f": {last}"
+    on_line(f"[crack] {detail}")
+    return CrackResult(cracked=False, detail=detail)
