@@ -412,6 +412,10 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
                     written += len(chunk)
                     if on_progress and total:
                         on_progress(min(written / total, 1.0))
+            # iter_content can end early without raising. Check the advertised size before
+            # making a partial image available for flashing.
+            if total and written != total:
+                raise ValueError(f"incomplete download: got {written} of {total} bytes")
             on_line(f"[os] downloaded {written} bytes -> {dest}")
             return dest
         finally:

@@ -197,6 +197,10 @@ def download_image(url: str, dest_dir: str, on_line: Line,
                     on_progress(min(written / total, 1.0))
             f.flush()
             os.fsync(f.fileno())
+        # iter_content can stop early without raising. Check the declared length before
+        # replacing the cached image.
+        if total and written != total:
+            raise ValueError(f"incomplete download: got {written} of {total} bytes")
         os.replace(tmp, dest)
     except BaseException:
         try:
