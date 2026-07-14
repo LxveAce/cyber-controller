@@ -120,11 +120,16 @@ def create_app(
     # The signing key persists with mode 0600. Session validity also depends on the generation.
     app.secret_key = load_or_create_secret_key()
     tls_enabled = bool(os.environ.get("CC_WEB_CERT") and os.environ.get("CC_WEB_KEY"))
+    # Secure cookies stay off plaintext connections. Local TLS enables them by default.
+    # When a proxy terminates TLS, set CC_WEB_COOKIE_SECURE=1 because this process sees HTTP.
+    # Use 0 for plain HTTP. Never let a request header choose the policy.
+    _cookie_secure_env = os.environ.get("CC_WEB_COOKIE_SECURE")
+    cookie_secure = tls_enabled if _cookie_secure_env is None else _cookie_secure_env == "1"
     app.config.update(
         MAX_CONTENT_LENGTH=_MAX_CONTENT_LENGTH,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
-        SESSION_COOKIE_SECURE=tls_enabled,
+        SESSION_COOKIE_SECURE=cookie_secure,
         JSON_SORT_KEYS=False,
     )
 
