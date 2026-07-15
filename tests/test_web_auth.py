@@ -75,6 +75,15 @@ def test_csrf_valid_rejects(expected, provided) -> None:
     assert web_auth.csrf_valid(expected, provided) is False
 
 
+@pytest.mark.parametrize("provided", ["café", "tokén", "❤", "abc\x80def"])
+def test_csrf_valid_rejects_non_ascii_without_raising(provided) -> None:
+    """compare_digest raises TypeError for non-ASCII strings. Invalid tokens should return
+    403."""
+    expected = web_auth.new_csrf_token()  # ASCII url-safe base64
+    assert web_auth.csrf_valid(expected, provided) is False
+    assert web_auth.csrf_valid(provided, expected) is False
+
+
 def test_secret_key_at_least_32_bytes(tmp_path, monkeypatch) -> None:
     # Keep the signing key out of the user's home directory.
     key_file = tmp_path / "web_secret.key"
