@@ -182,6 +182,8 @@ class Device:
             "port": self.port,
             "name": self.name,
             "firmware": self.firmware,
+            # Without this flag, the next probe could override a manual choice.
+            "firmware_forced": self.firmware_forced,
             "protocol": self.protocol.value,
             "connected": self.connected,
             "serial_number": self.serial_number,

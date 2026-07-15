@@ -166,3 +166,72 @@ def test_poll_skips_firmware_without_a_status_verb(qapp):
     tab = _tab(dev, conn)
     tab._poll_tick()
     assert "status" not in conn.writes
+
+
+def test_send_blocks_offensive_verb_when_not_armed(qapp, monkeypatch):
+    # The buttons can lag a disarm by two seconds. Check the current arm state again at send
+    # time.
+    from src.models.device import Device
+    from src.protocols.base import CommandInfo
+    from src.ui.qt import operate_tab
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    dev.arm_state = "safe"
+    conn = _FakeConn()
+    tab = _tab(dev, conn)
+    ci = CommandInfo("evilportal", "Offensive", "rogue AP + captive portal", danger="lab-only")
+    tab._send("evilportal karma", ci)
+    assert conn.writes == []
+    assert "needs the device ARMED" in tab._log.toPlainText()
+    monkeypatch.setattr(operate_tab.safety, "should_confirm", lambda *a, **k: False)
+    dev.arm_state = "armed"
+    tab._send("evilportal karma", ci)
+    assert conn.writes == ["evilportal karma"]
+
+
+class _MultiDM:
+
+    def __init__(self, devices, conns=None) -> None:
+        self._devices = {d.port: d for d in devices}
+        self._conns = conns or {}
+
+    def list_devices(self):
+        return list(self._devices.values())
+
+    def get_device(self, port: str):
+        return self._devices.get(port)
+
+    def get_connection(self, port: str):
+        return self._conns.get(port)
+
+
+def test_tx_buttons_relock_on_switch_from_armed_to_safe(qapp):
+    from src.models.device import Device
+    from src.ui.qt.operate_tab import OperateTab
+
+    armed = Device(port="COM23", firmware="lxveos", connected=True)
+    armed.arm_state = "armed"
+    safe = Device(port="COM99", firmware="lxveos", connected=True)
+    safe.arm_state = "safe"
+    tab = OperateTab(_MultiDM([armed, safe]))
+    tab._active_port = "COM23"
+    tab._grid_fw = ""
+    tab._refresh()
+    assert tab._tx_buttons and all(b.isEnabled() for b in tab._tx_buttons)
+    # Both devices use the same firmware, so switching devices reuses the buttons.
+    tab._active_port = "COM99"
+    tab._refresh()
+    assert all(not b.isEnabled() for b in tab._tx_buttons)
+
+
+def test_on_line_received_from_other_port_does_not_repaint(qapp):
+    from src.models.device import Device
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    dev.arm_state = "safe"
+    tab = _tab(dev)
+    assert all(not b.isEnabled() for b in tab._tx_buttons)
+    # A line from another port must not trigger a refresh that enables transmission here.
+    dev.arm_state = "armed"
+    tab.on_line_received("COM99", "LXVEOS/1 arm state=armed")
+    assert all(not b.isEnabled() for b in tab._tx_buttons)
