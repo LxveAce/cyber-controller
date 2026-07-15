@@ -211,6 +211,12 @@ def test_alert_events_from_all_six_detectors():
     assert d["kind"] == "blehid" and d["rssi"] == -50 and d["name"] == "Key"
 
 
+def test_snapshot_airspace_summary_event():
+    d = LxveOSProtocol().parse_line("LXVEOS/1 snapshot aps=14 open=3 wps=2 bles=8 trackers=1").data
+    assert d["aps"] == 14 and d["open"] == 3 and d["wps"] == 2
+    assert d["bles"] == 8 and d["trackers"] == 1
+
+
 def test_ble_event_full_fields():
     # Optional BLE fields depend on the advertisement. The company number is a Bluetooth SIG ID.
     ev = LxveOSProtocol().parse_line(
