@@ -766,26 +766,42 @@ class FlashTab(QWidget):
         S3/S2/C3 Auto resolves to the CORRECT build and there is nothing to warn about."""
         return variant == "" and self._is_marauder(profile) and self._port_chip(port) is None
 
+    @staticmethod
+    def _generic_ili9341_message(
+        profile_name: str, count: int, picker_visible: bool
+    ) -> "tuple[str, str]":
+        """Return (title, body) for the generic ILI9341 confirmation. Keep the wording
+        conditional because the build resolves only at flash time. Recommend Detect
+        board (CYD) when the panel is unknown. In Simple mode point to Pro because the
+        picker and Detect are hidden.
+        """
+        if picker_visible:
+            how = ("click 'Detect board (CYD)' to identify the panel automatically, or pick it "
+                   "under 'Board / variant', first")
+        else:
+            how = ("switch to Pro mode (Ctrl+M) to run 'Detect board (CYD)' or pick your exact "
+                   "board first")
+        who = f"{count} queued Marauder job(s)" if count > 1 else f"'{profile_name}'"
+        body = (
+            f"{who} will flash with Auto. This board's chip isn't uniquely identified over USB, "
+            "so if it's a classic-ESP32 display board (a Cheap-Yellow-Display, M5, etc.) Auto "
+            "flashes the generic ILI9341 build — the wrong display driver for most such panels, "
+            "leaving the screen blank.\n\n"
+            f"Recommended: {how}. Or flash the per-chip default anyway."
+        )
+        return "Flash the per-chip default build?", body
+
     def _confirm_generic_ili9341(self, profile_name: str, *, count: int = 1) -> bool:
-        """Honest, mode-aware confirm for a Marauder Auto flash on an unidentified (classic-esp32-bucket)
-        board. Returns True to proceed. The remediation names controls that exist in the CURRENT interface
-        mode — Simple mode hides the variant picker + Detect, so it points at Ctrl+M / Pro instead. Phrased
-        conditionally ("if it's a CYD…") because we can't know the resolved build until flash time."""
+        """Return True to proceed with Marauder Auto on an unidentified classic ESP32.
+        Simple mode hides Detect and the picker, so direct users to Pro via Ctrl+M.
+        """
         from PyQt5.QtWidgets import QMessageBox
 
-        picker_visible = self._variant_combo.isVisibleTo(self)
-        how = ("pick your exact board under 'Board / variant' (or click 'Detect board (CYD)') first"
-               if picker_visible else
-               "switch to Pro mode (Ctrl+M) to pick your exact board first")
-        who = f"{count} queued Marauder job(s)" if count > 1 else f"'{profile_name}'"
-        text = (
-            f"{who} will flash with Auto. This board's chip isn't uniquely identified over USB, so if it's "
-            "a classic-ESP32 display board (a Cheap-Yellow-Display, M5, etc.) Auto flashes the generic "
-            "ILI9341 build — the wrong display driver for most such panels, leaving the screen blank.\n\n"
-            f"If you know your panel, {how}; otherwise flash the per-chip default."
+        title, text = self._generic_ili9341_message(
+            profile_name, count, self._variant_combo.isVisibleTo(self)
         )
         resp = QMessageBox.warning(
-            self, "Flash the per-chip default build?", text,
+            self, title, text,
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         )
         return resp == QMessageBox.Yes
