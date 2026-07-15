@@ -427,6 +427,10 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_flash():
+        # Share the command rate limit and check it before reading the body or touching
+        # the board. Repeated flash requests can leave a board unable to boot.
+        if not cmd_limiter.allow(_client_ip()):
+            return jsonify({"error": "rate limited"}), 429
         data = _json_body()
         port = str(data.get("port", ""))
         profile_name = str(data.get("profile_id", ""))

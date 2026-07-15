@@ -73,6 +73,26 @@ def test_flash_releases_managed_connection_before_esptool(monkeypatch):
     assert closed == ["COM5"]
 
 
+def test_flash_shares_the_per_ip_command_rate_limiter(monkeypatch):
+    # Commands and flashes share a per-IP limit. Exhaust it through the other route.
+    dm = DeviceManager()
+    monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
+    monkeypatch.setattr(dm, "close_connection", lambda port, owner=None: None)
+    fe = FlashEngine()
+    monkeypatch.setattr(fe, "is_port_busy", lambda port: False)
+    monkeypatch.setattr(fe, "load_profile", lambda path: object())
+    monkeypatch.setattr(fe, "flash", lambda *a, **k: True)
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
+    client = _client(dm, fe)
+
+    for i in range(60):
+        r = _csrf(client, "/api/command", {"port": "COM5", "command": "x"})
+        assert r.status_code != 429, f"cmd limiter tripped early at call {i}"
+    resp = _csrf(client, "/api/flash", {"port": "COM5", "profile_id": "test-fw"})
+    assert resp.status_code == 429
+    assert "rate" in resp.get_json()["error"].lower()
+
+
 def test_connect_rejected_while_port_is_flashing(monkeypatch):
     dm = DeviceManager()
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
