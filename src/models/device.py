@@ -71,6 +71,9 @@ class Device:
     #: surface "a detector fired". Display-only; refreshed on each alert.
     last_alert: dict = field(default_factory=dict)
     alert_count: int = 0
+    #: The device tab shows the latest airspace counts. Each snapshot replaces the last one, so
+    #: there is no event counter.
+    last_snapshot: dict = field(default_factory=dict)
 
     #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
     #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
@@ -125,6 +128,20 @@ class Device:
             return False
         self.last_alert = dict(data)
         self.alert_count += 1
+        return True
+
+    def apply_snapshot(self, data: dict) -> bool:
+        """Copy the latest LxveOS airspace summary. It counts APs (open and WPS
+        included), BLE devices and known trackers, clients and alerts. Return True only
+        for changes. Repeated snapshots describe current state and don't count as
+        detections. Ignore non-dicts.
+        """
+        if not isinstance(data, dict):
+            return False
+        new = dict(data)
+        if new == self.last_snapshot:
+            return False
+        self.last_snapshot = new
         return True
 
     @property
@@ -182,6 +199,7 @@ class Device:
             "arm_state": self.arm_state,
             "last_alert": dict(self.last_alert),
             "alert_count": self.alert_count,
+            "last_snapshot": dict(self.last_snapshot),
         }
 
     @classmethod
