@@ -72,6 +72,35 @@ def test_pmkid_needs_essid(tmp_path):
     assert wc.parse_capture(str(cap)) == []
 
 
+def _avs(frame, hdr_len=64):
+    """AVS uses a big-endian version and header length. The remaining header bytes are padding
+    in this fixture."""
+    hdr = bytearray(hdr_len)
+    struct.pack_into(">I", hdr, 0, 1)         # version
+    struct.pack_into(">I", hdr, 4, hdr_len)   # length = total AVS header size
+    return bytes(hdr) + frame
+
+
+def test_to_dot11_skips_avs_header():
+    beacon = _beacon(_AP, _ESSID)
+    assert wc._to_dot11(wc._LT_AVS, _avs(beacon)) == beacon
+    # A bad length leaves the frame boundary unknown.
+    bad = bytearray(_avs(beacon))
+    struct.pack_into(">I", bad, 4, 99999)
+    assert wc._to_dot11(wc._LT_AVS, bytes(bad)) == b""
+
+
+def test_parse_avs_linktype_capture(tmp_path):
+    cap = tmp_path / "avs.pcap"
+    frames = [_avs(_beacon(_AP, _ESSID)), _avs(_eapol_m1(_AP, _STA, b"\x11" * 32, _PMKID))]
+    cap.write_bytes(_pcap(frames, linktype=163))
+    handshakes = wc.parse_capture(str(cap))
+    assert handshakes, "AVS-wrapped PMKID handshake must be recovered (was silently dropped)"
+    hs = handshakes[0]
+    assert hs.kind == "pmkid" and hs.essid == _ESSID
+    assert hs.ap_mac == _AP and hs.pmkid == _PMKID
+
+
 # This fixture shares the verifier's MIC implementation, so it checks the parser's choice of
 # bytes. test_native_crack.py checks the cryptography separately against the hashcat mode-22000
 # vector.
