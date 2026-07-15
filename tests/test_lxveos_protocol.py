@@ -87,6 +87,22 @@ def test_status_tolerates_unknown_future_keys():
     assert ev.data["region"] == "us" and ev.data["newfield"] == "abc123"
 
 
+def test_hostile_long_digit_runs_never_crash_the_parser():
+    # A long digit run can exceed Python's integer conversion limit and interrupt the serial
+    # reader.
+    p = LxveOSProtocol()
+    big = "1" * 4301
+    ev = p.parse_line(f"LXVEOS/{big} status")
+    assert ev is None or ev.event_type == "info"
+    ev = p.parse_line(f"LXVEOS/1 status board=b chip=esp32 ui=headless ops={big}/2/3 heap=100")
+    assert ev is not None and ev.event_type == "device_info"
+    assert ev.data["ops"] == f"{big}/2/3"          # not coerced to a dict; no crash
+    # (c) arm-request prose: the token is a bounded capture (<=20 digits), never the full run.
+    ev = p.parse_line(f"arm requested; run arm {big}")
+    assert ev is not None and ev.event_type == "arm_state"
+    assert isinstance(ev.data["token"], int) and ev.data["token"] < 10**20   # bounded, no crash
+
+
 def test_info_block_accumulates_to_one_device_info():
     p = LxveOSProtocol()
     assert p.parse_line(_INFO[0]) is None
