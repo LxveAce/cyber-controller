@@ -594,12 +594,8 @@ class FlashTab(QWidget):
         for v in variants:
             label = v.get("label") or v.get("name", "")
             self._variant_combo.addItem(f"{label}  ({v.get('name', '')})", v.get("name", ""))
-        # Apply a variant chosen by board-detection now that the real list is in. If detection found a
-        # key the fetched list somehow lacks, add it so it stays selectable.
         if self._pending_variant:
-            if not self._select_variant(self._pending_variant):
-                self._variant_combo.addItem(f"{self._pending_variant}  (detected)", self._pending_variant)
-                self._select_variant(self._pending_variant)
+            self._apply_detected_variant(self._pending_variant)
 
     def _browse_profile(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -663,8 +659,13 @@ class FlashTab(QWidget):
         idx = self._profile_combo.findText("Marauder", Qt.MatchContains)
         if idx >= 0 and idx != self._profile_combo.currentIndex():
             self._profile_combo.setCurrentIndex(idx)  # triggers _reload_variants -> applied on load
-        elif not self._select_variant(result.variant):
-            pass  # not in the current list yet; _on_variants_loaded will add + select it
+        elif idx >= 0:
+            # Marauder is ALREADY current, so the switch is skipped and no variant reload fires --
+            # _on_variants_loaded (which applies a pending key) never runs. Apply the detected key
+            # here, or the picker silently stays on Auto and Flash writes the generic ILI9341
+            # default over the panel detection just identified.
+            self._apply_detected_variant(result.variant)
+        # else: no Marauder profile present -- keep _pending_variant for whenever its list loads.
         if getattr(result, "ambiguous", False) or result.confidence == "low":
             # The ST7789 fallback is a guess. Make the uncertainty visible even when
             # preselecting a variant.
@@ -688,6 +689,15 @@ class FlashTab(QWidget):
                 self._pending_variant = None
                 return True
         return False
+
+    def _apply_detected_variant(self, key: str) -> None:
+        """Select the detected board key, adding a synthetic '(detected)' item when
+        missing. The combo stores full asset names, so a bare key won't match a fresh
+        list. Without the extra item Flash would use Auto.
+        """
+        if not self._select_variant(key):
+            self._variant_combo.addItem(f"{key}  (detected)", key)
+            self._select_variant(key)
 
     def _on_suicide_toggled(self, checked: bool) -> None:
         """Update the card border to orange when the checkbox is active."""
