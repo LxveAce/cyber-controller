@@ -28,7 +28,7 @@ from dataclasses import dataclass
 log = logging.getLogger(__name__)
 
 # Every supported text CLI answers help with its current command list.
-DEFAULT_PROBE_COMMANDS = ("help",)
+DEFAULT_PROBE_COMMANDS = ("help", "status")
 
 
 @dataclass
