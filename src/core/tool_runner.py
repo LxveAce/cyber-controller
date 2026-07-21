@@ -33,6 +33,26 @@ def is_tool_command(first_token: str) -> bool:
     return _base(first_token) in KNOWN_TOOLS
 
 
+#: Valid send-target selector values for the persistent terminal input.
+SEND_TARGETS: tuple[str, ...] = ("auto", "serial", "computer")
+
+
+def route_terminal_send(target: str, first_token: str) -> str:
+    """Return ``tool`` or ``serial`` in auto mode according to whether first_token names a known
+    tool. Unknown targets use auto. An explicit serial target always reaches the board, even
+    for a matching tool name. An explicit computer target returns ``tool`` for known tools
+    and ``no-tool`` otherwise, so unrecognized input never leaks to a device or runs as an
+    arbitrary program.
+    """
+    t = (target or "auto").strip().lower()
+    if t == "serial":
+        return "serial"
+    if t == "computer":
+        return "tool" if is_tool_command(first_token) else "no-tool"
+    # "auto" (and any unknown target): known tool runs locally, everything else goes to the device.
+    return "tool" if is_tool_command(first_token) else "serial"
+
+
 def resolve_tool(name: str) -> Optional[str]:
     """Return the absolute executable path or None. Search enabled tools one directory deep for
     suites installed in subfolders, then PATH.

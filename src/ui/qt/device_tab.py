@@ -182,6 +182,10 @@ class DeviceTab(QWidget):
         # Never probe a port that showed an unlock prompt. An unsolicited command can cost an
         # attempt and trigger a wipe or brick the board.
         self._dms_seen: set[str] = set()
+        # Predicate: does the always-visible bottom terminal already own this port's connection? The
+        # main window overrides this after both are built (it renders that RX itself, so we must not
+        # double-echo). Defaults to "no" so a standalone Devices tab still echoes its returns to the bus.
+        self._pterm_owns_port = lambda port: False
 
         self._build_ui()
         self._refresh_devices()
@@ -1439,6 +1443,15 @@ class DeviceTab(QWidget):
         # (mightBeRichText), so escape it -- otherwise a board emitting <b>/<img>/<span> spoofs the
         # terminal (command-echo/output injection on a security tool).
         self._terminal.append(html.escape(line))
+        # The persistent terminal already renders ports it owns. Forward only other ports to
+        # avoid duplicate lines. The subscriber escapes device text and logging must not
+        # interrupt reception.
+        try:
+            if not self._pterm_owns_port(port):
+                from src.core.activity_log import activity_log
+                activity_log().emit_line(port, line)
+        except Exception:  # noqa: BLE001 — echoing must never break serial ingestion
+            pass
         # The ingestor updates the device before this slot runs. Refresh its indicators on each
         # line so alerts and arm changes appear between polls.
         if port == getattr(self, "_active_port", ""):

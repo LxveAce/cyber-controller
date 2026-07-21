@@ -224,6 +224,91 @@ def test_pterm_activity_line_html_escaped(qapp, isolated_settings):
         win.close()
 
 
+def test_pterm_target_serial_forces_device_send(qapp, isolated_settings):
+    # A tool name in device input must never start a local process.
+    from src.models.device import Device
+
+    win = _make_window()
+    try:
+        win._dm.add_device(Device(port="COM7", name="Marauder", firmware="marauder", connected=True))
+
+        class _Conn:
+            def __init__(self):
+                self.line_ending = "\n"
+                self.writes = []
+
+            def write(self, s):
+                self.writes.append(s)
+
+        conn = _Conn()
+        win._pterm_conns["COM7"] = conn
+        win._pterm_port_colors["COM7"] = "#39ff14"
+        win._pterm_checked_ports = lambda: ["COM7"]
+        win._pterm_target.setCurrentIndex(win._pterm_target.findData("serial"))
+        win._pterm_input.setText("aircrack-ng")
+        win._pterm_on_send()
+        assert conn.writes == ["aircrack-ng"], "Device(s) target must write to the board, not run the tool"
+    finally:
+        win.close()
+
+
+def test_pterm_target_computer_refuses_non_tool(qapp, isolated_settings):
+    # The Computer target accepts only bundled tools. Unknown input must never fall through to a
+    # device.
+    from src.models.device import Device
+
+    win = _make_window()
+    try:
+        win._dm.add_device(Device(port="COM7", name="Marauder", firmware="marauder", connected=True))
+
+        class _Conn:
+            def __init__(self):
+                self.line_ending = "\n"
+                self.writes = []
+
+            def write(self, s):
+                self.writes.append(s)
+
+        conn = _Conn()
+        win._pterm_conns["COM7"] = conn
+        win._pterm_checked_ports = lambda: ["COM7"]
+        win._pterm_target.setCurrentIndex(win._pterm_target.findData("computer"))
+        win._pterm_input.setText("reboot")
+        win._pterm_on_send()
+        assert conn.writes == [], "Computer target must not leak a non-tool word to a device"
+        assert "not a bundled tool" in win._pterm_output.toPlainText()
+    finally:
+        win.close()
+
+
+def test_device_tab_rx_echoes_to_bottom_terminal(qapp, isolated_settings):
+    # The terminal can only see this port's replies via the activity bus.
+    win = _make_window()
+    try:
+        win._device_tab._on_line_received("COM9", "AP: HomeNet ch 6")
+        text = win._pterm_output.toPlainText()
+        assert "AP: HomeNet ch 6" in text
+        assert "[COM9]" in text
+    finally:
+        win.close()
+
+
+def test_device_tab_rx_not_double_echoed_when_bottom_owns_port(qapp, isolated_settings):
+    # The terminal already renders its own ports through _pterm_on_line. A bus echo would
+    # duplicate the line.
+    import types
+
+    win = _make_window()
+    try:
+        win._pterm_conns["COM9"] = types.SimpleNamespace(is_connected=True, write=lambda *_a: None)
+        win._device_tab._on_line_received("COM9", "AP: OwnedNet")
+        # This test calls the Devices handler directly, so the terminal's own callback won't
+        # run.
+        assert "AP: OwnedNet" not in win._pterm_output.toPlainText()
+    finally:
+        win.close()
+
+
 def test_activity_log_emit_shape_and_blank_drop(qapp):
     from src.core.activity_log import ActivityLog
     bus = ActivityLog()

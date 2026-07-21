@@ -96,6 +96,19 @@ class ActionResolver:
         return result
 
 
+def _echo_routed(device_port: str, cmd: str) -> None:
+    """Echo routed writes in the persistent terminal via ``activity_log``. A missing GUI
+    or PyQt must never affect a send, including in headless runs and tests.
+    """
+    if not cmd:
+        return
+    try:
+        from src.core.activity_log import activity_log
+        activity_log().emit_line("route", f"[{device_port}] > {cmd}")
+    except Exception:  # noqa: BLE001 — echoing must never break the send path
+        pass
+
+
 def execute_action(
     action: TargetAction,
     device_port: str,
@@ -133,10 +146,12 @@ def execute_action(
     for pre_cmd in action.pre_commands:
         log.info("Pre-command -> %s: %s", device_port, pre_cmd)
         conn.write(pre_cmd)
+        _echo_routed(device_port, pre_cmd)
 
     # Send main command
     log.info("Action -> %s: %s", device_port, action.command_template)
     conn.write(action.command_template)
+    _echo_routed(device_port, action.command_template)
 
     if event_bus and hasattr(event_bus, "publish"):
         event_bus.publish("action.executed", {

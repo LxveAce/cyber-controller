@@ -46,3 +46,31 @@ def test_run_tool_missing_is_honest(monkeypatch):
     tool_runner.run_tool(["aircrack-ng"], on_line=lines.append, on_exit=done.append)
     assert done == [127]
     assert any("isn't available" in ln for ln in lines)
+
+
+def test_route_terminal_send_auto():
+    assert tool_runner.route_terminal_send("auto", "aircrack-ng") == "tool"
+    assert tool_runner.route_terminal_send("auto", "hashcat.exe") == "tool"
+    assert tool_runner.route_terminal_send("auto", "scanap") == "serial"
+    assert tool_runner.route_terminal_send("auto", "") == "serial"
+
+
+def test_route_terminal_send_force_serial():
+    # Firmware verbs can share names with local tools. An explicit serial selection takes
+    # precedence.
+    assert tool_runner.route_terminal_send("serial", "aircrack-ng") == "serial"
+    assert tool_runner.route_terminal_send("serial", "scanap") == "serial"
+    assert tool_runner.route_terminal_send("serial", "") == "serial"
+
+
+def test_route_terminal_send_force_computer():
+    # The computer shell is limited to known tools. An unknown command must never leak to a
+    # board.
+    assert tool_runner.route_terminal_send("computer", "hashcat") == "tool"
+    assert tool_runner.route_terminal_send("computer", "reboot") == "no-tool"
+    assert tool_runner.route_terminal_send("computer", "rm") == "no-tool"
+
+
+def test_route_terminal_send_unknown_target_is_auto():
+    assert tool_runner.route_terminal_send("", "aircrack-ng") == "tool"
+    assert tool_runner.route_terminal_send("nonsense", "scanap") == "serial"
