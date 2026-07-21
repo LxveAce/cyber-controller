@@ -583,6 +583,17 @@ def test_streetmap_toggle_off_clears_tiles(qapp):
         w.shutdown()
 
 
+def test_online_tiles_off_by_default(qapp):
+    # The basemap starts enabled, but cache misses must stay offline until the user opts in.
+    w = FlockHeatmapTab()
+    try:
+        assert w._chk_streetmap.isChecked() is True
+        assert w._chk_online.isChecked() is False
+        assert w._tile_worker is None
+    finally:
+        w.shutdown()
+
+
 def test_update_tiles_is_a_noop_while_hidden(qapp):
     # Backgrounded tabs must not build tile items (the record/render split); showEvent re-schedules on return.
     w = FlockHeatmapTab()
