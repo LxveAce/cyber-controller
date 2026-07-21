@@ -84,6 +84,28 @@ def test_widget_ingests_events_and_fills_table(qapp):
     assert "2 present" in tab._header.text() and "1 tracker" in tab._header.text()
 
 
+def test_idle_until_a_scan_feeds_it(qapp):
+    # Opening the view does not imply a scan is running. Both header and graph need recent
+    # observations before indicating activity.
+    clock = [500.0]
+    tab = _make_tab(clock)
+    tab._refresh()
+    assert "not scanning" in tab._header.text().lower()
+    assert tab._graph._receiving is False
+    tab.on_ble_event("COM4", {"mac": "aa:bb:cc:dd:ee:01", "rssi": -55})
+    tab._refresh()
+    assert tab._graph._receiving is True
+    assert "1 present" in tab._header.text()
+
+
+def test_receiving_lapses_when_events_stop(qapp):
+    clock = [500.0]
+    tab = _make_tab(clock)
+    tab.on_ble_event("COM4", {"mac": "aa:bb:cc:dd:ee:01", "rssi": -55})
+    assert tab._is_receiving(clock[0]) is True
+    assert tab._is_receiving(clock[0] + tab._ACTIVE_WINDOW_S + 1) is False
+
+
 def test_render_native_ink_responds_to_data(qapp):
     from PyQt5.QtGui import QColor
     clock = [1000.0]
