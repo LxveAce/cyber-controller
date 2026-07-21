@@ -46,6 +46,9 @@ class Device:
     connected: bool = False
     serial_number: str = ""
     board_type: BoardType = BoardType.UNKNOWN
+    #: The read-only chip_id probe takes precedence over board_type. USB identifiers often
+    #: identify only the CP210x or CH340 bridge. Empty until probed.
+    detected_chip: str = ""
     baud_rate: int = 115200
     vid: str = ""
     pid: str = ""

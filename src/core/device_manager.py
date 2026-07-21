@@ -133,6 +133,24 @@ class DeviceManager:
             self._fire_changed(dev)
         return True
 
+    def set_detected_chip(self, port: str, chip: str) -> Device:
+        """Cache the chip id read by esptool and return the Device, registering one if
+        needed. Notify :meth:`on_device_changed`. Flash and Devices prefer this id
+        because a shared USB bridge can hide the ESP32 type. Pass ``chip=""`` to clear
+        it.
+        """
+        chip = chip or ""
+        with self._lock:
+            dev = self._devices.get(port)
+            if dev is None:
+                dev = Device(port=port)
+                self._devices[port] = dev
+            changed = dev.detected_chip != chip
+            dev.detected_chip = chip
+        if changed:
+            self._fire_changed(dev)
+        return dev
+
     @staticmethod
     def _warn_baud_mismatch(port: str, existing: SerialConnection, requested_baud: int) -> None:
         """Log a baud mismatch because a shared connection keeps its speed. Unreadable
