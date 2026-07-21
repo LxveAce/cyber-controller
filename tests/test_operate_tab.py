@@ -235,3 +235,47 @@ def test_on_line_received_from_other_port_does_not_repaint(qapp):
     dev.arm_state = "armed"
     tab.on_line_received("COM99", "LXVEOS/1 arm state=armed")
     assert all(not b.isEnabled() for b in tab._tx_buttons)
+
+
+# Firmware without arming still requires confirmation for dangerous commands.
+
+def test_non_arming_firmware_tx_buttons_enabled_when_connected(qapp):
+    from src.models.device import Device
+
+    dev = Device(port="COM23", firmware="marauder", connected=True)
+    tab = _tab(dev)
+    assert tab._tx_buttons, "marauder has offensive verbs -> classify() must flag them as TX buttons"
+    assert all(b.isEnabled() for b in tab._tx_buttons)
+    assert all(b.isEnabled() for b in tab._safe_buttons)
+    # isHidden() reports an explicit hide even when the parent window is offscreen.
+    assert tab._arm_box.isHidden()
+
+
+def test_non_arming_firmware_dangerous_send_confirms_then_sends(qapp, monkeypatch):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from src.models.device import Device
+
+    dev = Device(port="COM23", firmware="marauder", connected=True)
+    conn = _FakeConn()
+    tab = _tab(dev, conn)
+    seen = {"asked": False}
+
+    def _fake_warning(*_a, **_k):
+        seen["asked"] = True
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(_fake_warning))
+    tab._send("attack -t deauth")
+    assert seen["asked"], "a dangerous command on non-arming firmware must confirm, not hard-block"
+    assert conn.writes == ["attack -t deauth"]
+
+
+def test_arming_firmware_still_shows_arm_box_and_gates_tx(qapp):
+    from src.models.device import Device
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    dev.arm_state = "safe"
+    tab = _tab(dev)
+    assert not tab._arm_box.isHidden()
+    assert all(not b.isEnabled() for b in tab._tx_buttons)

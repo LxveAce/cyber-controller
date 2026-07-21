@@ -342,3 +342,20 @@ def test_real_cease_command_in_offensive_category_stays_safe():
     assert classify("stopscan", _ci("stopscan", "Attack", "Stop current attack")) == SAFE
     # An "off" prefix alone doesn't establish that the command stops anything.
     assert classify("offense_probe", _ci("offense_probe", "Attack", "probe request flood")) == LAB_ONLY
+
+
+def test_tx_hard_block_only_when_arming_firmware_not_armed():
+    assert safety.tx_hard_block("lab-only", supports_arm=True, arm_state="safe") is True
+    assert safety.tx_hard_block("illegal-tx", supports_arm=True, arm_state="") is True
+    assert safety.tx_hard_block("lab-only", supports_arm=True, arm_state="armed") is False
+
+
+def test_tx_hard_block_never_blocks_firmware_without_arm():
+    # Marauder, DIV, GhostESP and Bruce lack arming. They still require confirmation.
+    assert safety.tx_hard_block("lab-only", supports_arm=False, arm_state="") is False
+    assert safety.tx_hard_block("illegal-tx", supports_arm=False, arm_state="safe") is False
+
+
+def test_tx_hard_block_ignores_safe_commands():
+    assert safety.tx_hard_block("", supports_arm=True, arm_state="safe") is False
+    assert safety.tx_hard_block("", supports_arm=False, arm_state="") is False

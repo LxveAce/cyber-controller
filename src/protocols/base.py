@@ -56,6 +56,10 @@ class BaseProtocol(ABC):
     # commands.
     driver_type: str = "text-cli"
 
+    # Only firmware with an arm handshake can report arm_state. Other firmware requires
+    # confirmation at send time.
+    supports_arm: bool = False
+
     @property
     @abstractmethod
     def protocol_name(self) -> str:
