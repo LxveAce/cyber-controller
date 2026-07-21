@@ -606,6 +606,31 @@ def test_update_tiles_is_a_noop_while_hidden(qapp):
         w.shutdown()
 
 
+def test_stop_tile_worker_retains_until_reaped(qapp):
+    # Keep a reference until the finished signal arrives. Destroying a running QThread can abort
+    # the app.
+    w = FlockHeatmapTab()
+    try:
+        class _FakeWorker:
+            def __init__(self):
+                self.stopped = False
+
+            def stop(self):
+                self.stopped = True
+
+        fake = _FakeWorker()
+        w._tile_worker = fake
+        w._tile_workers = [fake]
+        w._stop_tile_worker()
+        assert fake.stopped is True
+        assert w._tile_worker is None
+        assert fake in w._tile_workers
+        w._reap_tile_worker(fake)
+        assert fake not in w._tile_workers
+    finally:
+        w.shutdown()
+
+
 def test_free_scene_resets_tiles_and_stops_worker(qapp, monkeypatch):
     # Unloading a backgrounded tab drops tile refs (scene.clear() freed the C++ items) and stops the fetcher.
     from PyQt5.QtWidgets import QGraphicsItemGroup

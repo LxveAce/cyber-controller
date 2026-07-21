@@ -612,7 +612,10 @@ try:  # Keep projection helpers usable without Qt.
             self._tile_group = None                  # QGraphicsItemGroup holding placed tile pixmaps
             self._tile_items: "dict" = {}            # (x,y,z) -> QGraphicsPixmapItem currently placed
             self._tile_needed: "set" = set()         # Ignore stale tile results.
-            self._tile_worker = None
+            self._tile_worker = None                 # the ACTIVE tile fetcher (or None)
+            self._tile_workers: "list" = []          # every live fetcher incl. superseded-but-still-finishing ones,
+            #                                          retained so a running QThread is never GC'd mid-run (reaped
+            #                                          on its finished signal); shutdown() joins them all
             self._tile_timer = QTimer(self)
             self._tile_timer.setSingleShot(True)
             self._tile_timer.setInterval(180)        # coalesce a pan/zoom burst into one tile refresh
@@ -725,10 +728,28 @@ try:  # Keep projection helpers usable without Qt.
                 self._clear_tiles()
 
         def _stop_tile_worker(self) -> None:
+            """Request a stop on pan or zoom without waiting for a network timeout on
+            the GUI thread. Retain the worker in _tile_workers until finished calls
+            _reap_tile_worker. Losing the last Python reference to a running QThread can
+            abort the app.
+            """
             w = self._tile_worker
             if w is not None:
                 w.stop()
-                self._tile_worker = None
+                self._tile_worker = None   # no longer the ACTIVE worker; still retained in _tile_workers till done
+
+        def _reap_tile_worker(self, w) -> None:
+            """The queued finished signal reaches the GUI thread after the C++ thread
+            exits. Release the reference and schedule deletion here.
+            """
+            try:
+                self._tile_workers.remove(w)
+            except ValueError:
+                pass
+            try:
+                w.deleteLater()
+            except Exception:  # noqa: BLE001 — already torn down
+                pass
 
         def _clear_tiles(self) -> None:
             """Remove every placed tile item and stop any in-flight fetch. Safe if none exist."""
@@ -761,11 +782,15 @@ try:  # Keep projection helpers usable without Qt.
             scale = self._view.transform().m11()
             if scale <= 0:
                 return
-            vis = self._view.mapToScene(self._view.viewport().rect()).boundingRect()
+            vp = self._view.viewport().rect()
+            vis = self._view.mapToScene(vp).boundingRect()
             if vis.isEmpty():
                 return
+            # Size the limit to the viewport plus a margin. A 4K window can need over 130 tiles,
+            # and exceeding the limit blanks the layer.
+            cap = (vp.width() // map_tiles.TILE_SIZE + 3) * (vp.height() // map_tiles.TILE_SIZE + 3)
             z, needed = map_tiles.tiles_for_viewport(
-                vis.left(), vis.top(), vis.right(), vis.bottom(), 1.0 / scale)
+                vis.left(), vis.top(), vis.right(), vis.bottom(), 1.0 / scale, cap=max(80, cap))
             self._tile_needed = set(needed)
             if self._tile_group is None:
                 self._tile_group = QGraphicsItemGroup()
@@ -791,9 +816,12 @@ try:  # Keep projection helpers usable without Qt.
                     misses.append((x, y, zz))
             if misses and self._chk_online.isChecked():
                 self._stop_tile_worker()
-                self._tile_worker = _TileFetchWorker(self._tile_cache, misses)
-                self._tile_worker.tile.connect(self._on_tile_ready)
-                self._tile_worker.start()
+                w = _TileFetchWorker(self._tile_cache, misses)
+                self._tile_workers.append(w)              # retain so a running QThread is never GC'd mid-run
+                w.tile.connect(self._on_tile_ready)
+                w.finished.connect(lambda w=w: self._reap_tile_worker(w))
+                self._tile_worker = w
+                w.start()
 
         def _place_tile(self, x: int, y: int, z: int, data: bytes) -> None:
             """Draw one tile pixmap at its world_px rectangle (a 256-px tile scaled to the tile's world size),
@@ -1156,11 +1184,13 @@ try:  # Keep projection helpers usable without Qt.
                 w.stop()
                 w.wait()
             self._stop_gps_tracking()        # also tear down the standalone GPS reader + free its port
-            tw = self._tile_worker           # and the tile fetcher, so no QThread is left running at teardown
-            if tw is not None:
+            # Superseded fetches can still be running. Join their threads as well before Qt
+            # tears down.
+            for tw in list(self._tile_workers):
                 tw.stop()
                 tw.wait(1500)
-                self._tile_worker = None
+            self._tile_workers = []
+            self._tile_worker = None
 
         def export_csv_to(self, path: str) -> int:
             """Write the cameras CURRENTLY on the map to *path* as CSV. Returns the row count written.

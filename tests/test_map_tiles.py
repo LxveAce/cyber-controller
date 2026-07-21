@@ -80,6 +80,17 @@ def test_tiles_for_viewport_matches_scale_and_caps():
     assert capped == []
 
 
+def test_tiles_for_viewport_large_view_needs_a_bigger_cap():
+    # A 4K viewport can need about 130 tiles. A fixed cap of 80 would blank the entire map.
+    lat, lon = 51.5074, -0.1278
+    wx, wy = world_px(lat, lon)
+    half_w, half_h = 3840 * 4 / 2, 2160 * 4 / 2          # ~4K view at ~4 world-units/screen-px
+    _, dropped = mt.tiles_for_viewport(wx - half_w, wy - half_h, wx + half_w, wy + half_h, 4.0, cap=80)
+    assert dropped == []
+    _, full = mt.tiles_for_viewport(wx - half_w, wy - half_h, wx + half_w, wy + half_h, 4.0, cap=400)
+    assert len(full) > 80
+
+
 def test_get_provider_fallback():
     assert mt.get_provider("osm").key == "osm"
     assert mt.get_provider("nonsense").key == mt.DEFAULT_PROVIDER
