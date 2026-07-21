@@ -83,3 +83,26 @@ def test_marauder_ap_actions_use_documented_grammar():
     assert by_name["Sniff PMKID"].pre_commands == ["channel -s {channel}"]
     assert not any("attack -t beacon -s" in a.command_template or "attack -t probe -s" in a.command_template
                    for a in TARGET_ACTIONS[TargetType.AP])
+
+
+def test_marauder_evil_portal_commands_present_and_gated():
+    """Keep the active commands from CommandLine.cpp behind the lab-only gate."""
+    from src.protocols import get_protocol
+    from src.core import safety
+
+    cmds = {c.name: c for c in get_protocol("marauder").get_commands()}
+    for name in ("evilportal -c start", "evilportal -c setap <idx>", "evilportal -c sethtml <file>"):
+        assert name in cmds, f"missing documented evil-portal verb: {name}"
+        assert safety.classify(name, cmds[name]) == safety.LAB_ONLY
+    # Keep serial-only variants and unimplemented commands out of the button list.
+    assert "evilportal -c reset" not in cmds
+    assert "evilportal -c ack" not in cmds
+    assert "evilportal -c sethtmlstr" not in cmds
+
+
+def test_marauder_evil_portal_ap_action_uses_real_grammar():
+    from src.protocols.marauder import TARGET_ACTIONS
+    from src.models.target import TargetType
+    by_name = {a.name: a for a in TARGET_ACTIONS[TargetType.AP]}
+    assert by_name["Evil Portal"].command_template == "evilportal -c start"
+    assert by_name["Evil Portal"].pre_commands == ["evilportal -c setap {index}"]

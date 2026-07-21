@@ -1,9 +1,6 @@
-"""RF-transmit commands must be danger-annotated so the lab-only safety gate fires.
-
-Regression: several TX commands carried danger="" and no keyword the substring scan catches, so
-safety.classify returned SAFE and device_tab._on_send transmitted them with NO confirmation —
-HaleHound tesla_charge (315/433 MHz opener), nfc_clone, and Bruce/Flipper 'subghz tx' /
-'subghz tx_from_file' (SubGHz replay, which the disclaimer explicitly names). Pure logic."""
+"""Keyword matching can miss transmit commands. Explicit danger labels ensure that replay
+commands covered by the disclaimer require confirmation.
+"""
 
 from __future__ import annotations
 
@@ -25,8 +22,6 @@ def _ci(fw, name):
     ("bruce", "subghz tx"),
     ("bruce", "subghz tx_from_file"),
     ("flipper", "subghz tx"),
-    ("halehound", "tesla_charge"),
-    ("halehound", "nfc_clone"),
 ])
 def test_rf_transmit_commands_are_gated(fw, name):
     ci = _ci(fw, name)

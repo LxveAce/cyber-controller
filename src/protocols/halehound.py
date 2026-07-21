@@ -96,6 +96,14 @@ class HaleHoundProtocol(BaseProtocol):
 
     capabilities = frozenset({"ble", "nfc", "nrf24", "subghz", "wifi"})
 
+    # HaleHound is a menu/touch-driven firmware (CYD touchscreen): it has NO scriptable serial
+    # command shell. Text written to the port is not a control channel, so we must not present
+    # "send" buttons that the device silently ignores. Control lives on the device itself; CC's
+    # honest role here is flash + serial-monitor (read/parse the lines it prints). driver_type
+    # "controlmap" tells the UI there is no text command channel (no fake "sent"). See the coverage
+    # plan: cc-control-coverage-PLAN.md — "HaleHound … no scriptable CLI exists".
+    driver_type = "controlmap"
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         line = line.strip()
         if not line:
@@ -230,44 +238,12 @@ class HaleHoundProtocol(BaseProtocol):
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)
 
     def get_commands(self) -> list[CommandInfo]:
-        """HaleHound command set (ported from source command catalog)."""
-        return [
-            # ---- WiFi ----
-            CommandInfo("wifi_scan", "WiFi", "Scan WiFi access points"),
-            CommandInfo("wifi_deauth", "WiFi", "WiFi deauth attack"),
-            # ---- IoT ----
-            CommandInfo(
-                "iot_recon",
-                "IoT",
-                "IoT Recon -- automated LAN scan + credential brute force",
-            ),
-            # ---- BLE ----
-            CommandInfo("ble_scan", "BLE", "BLE device scan"),
-            CommandInfo("ble_cinder", "BLE", "BLE Cinder attack"),
-            # ---- SubGHz ----
-            CommandInfo("subghz_scan", "SubGHz", "SubGHz spectrum scan (CC1101)"),
-            CommandInfo("subghz_replay", "SubGHz", "SubGHz replay attack"),
-            CommandInfo("subghz_brute", "SubGHz", "SubGHz brute force"),
-            CommandInfo(
-                "tesla_charge", "SubGHz", "Tesla charge port opener (315/433MHz)",
-                danger="lab-only",
-            ),
-            # ---- NFC ----
-            CommandInfo("nfc_scan", "NFC", "NFC card scan (PN532)"),
-            CommandInfo("nfc_read", "NFC", "NFC card read"),
-            CommandInfo("nfc_clone", "NFC", "NFC card clone", danger="lab-only"),
-            # ---- NRF24 ----
-            CommandInfo("nrf_scan", "NRF24", "NRF24 2.4GHz scan"),
-            # ---- MouseJack ----
-            CommandInfo("mousejack", "MouseJack", "MouseJack keystroke injection"),
-            # ---- Guardian ----
-            CommandInfo("guardian", "Guardian", "WiFi Guardian -- rogue AP detection"),
-            CommandInfo("stalkerware", "Guardian", "Stalkerware Detect"),
-            # ---- System ----
-            CommandInfo("stop", "System", "Stop current operation"),
-            CommandInfo("status", "System", "Device status"),
-            CommandInfo("reboot", "System", "Reboot device"),
-        ]
+        """Keep the catalog empty unless a serial CLI is confirmed on hardware.
+        HaleHound uses a touchscreen. The board ignores menu names on serial, which
+        could make the app report an offensive transmission as sent when nothing left
+        the host. The app handles flashing and serial monitoring only.
+        """
+        return []
 
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:
         """Format a command for HaleHound serial transmission."""
@@ -292,15 +268,5 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
 }
 
 
-# --- Unified Action Broadcast capability map (verb -> (pre_commands, command)).
-# Commands are each firmware's NATIVE realization; absent verb == device skipped. ---
-from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
-
-BROADCAST_CAPABILITIES = {
-    BroadcastVerb.FIND_APS:     ((), "wifi_scan"),
-    BroadcastVerb.BLE_SCAN:     ((), "ble_scan"),
-    BroadcastVerb.SUBGHZ_SCAN:  ((), "subghz_scan"),
-    BroadcastVerb.DEAUTH_ALL:   ((), "wifi_deauth"),
-    BroadcastVerb.BLE_SPAM:     ((), "ble_cinder"),
-    BroadcastVerb.STOP_ALL:     ((), "stop"),
-}
+# An empty map keeps Broadcast from reporting a send to a device that ignores serial commands.
+BROADCAST_CAPABILITIES: dict = {}

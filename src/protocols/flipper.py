@@ -192,15 +192,18 @@ class FlipperProtocol(BaseProtocol):
         """Flipper Zero CLI command set (ported from source command catalog)."""
         return [
             CommandInfo("device_info", "System", "Device / firmware info"),
+            # loader_cli.c registers both subcommands. Opening an app requires a name.
+            CommandInfo("loader list", "System", "List installed apps"),
+            CommandInfo("loader open <app>", "System", "Launch installed app by name", "app"),
             CommandInfo("subghz rx", "SubGHz", "Receive SubGHz signals"),
             CommandInfo("subghz tx", "SubGHz", "Transmit SubGHz signal", danger="lab-only"),
             CommandInfo("subghz decode_raw", "SubGHz", "Decode raw SubGHz recording"),
             # ---- NFC ----
             CommandInfo("nfc detect", "NFC", "Detect NFC tags"),
             CommandInfo("nfc read", "NFC", "Read NFC tag data"),
-            CommandInfo("nfc emulate", "NFC", "Emulate NFC tag"),
+            CommandInfo("nfc emulate", "NFC", "Emulate NFC tag", danger="lab-only"),
             CommandInfo("rfid read", "RFID", "Read 125kHz RFID"),
-            CommandInfo("rfid emulate", "RFID", "Emulate RFID tag"),
+            CommandInfo("rfid emulate", "RFID", "Emulate RFID tag", danger="lab-only"),
             CommandInfo("ir rx", "IR", "Receive IR signal"),
             CommandInfo("ir tx", "IR", "Transmit IR signal"),
             CommandInfo("bt info", "Bluetooth", "Bluetooth info"),

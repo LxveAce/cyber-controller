@@ -1,21 +1,7 @@
-"""Bruce protocol — serial parser for Bruce multi-tool firmware.
-
-Bruce is a multi-tool firmware for ESP32 boards (CYD, Cardputer, M5Stack, …).
-Its serial interface is a Flipper-CLI-style shell: it echoes the command it is
-running, prints any output, then reports a pass/fail result and re-draws the
-prompt. The radio/menu features (WiFi / BLE / NFC scanning and attacks) are
-driven from the on-device UI, the loader, or the JS interpreter — they are NOT
-exposed as named serial commands. So this parser surfaces shell status/info
-events only and never fabricates target discoveries.
-
-Source-verified serial commands: info, free, uptime, reboot, ir rx, ir tx,
-subghz rx, subghz tx, subghz tx_from_file, badusb run_from_file, loader open.
-
-Example serial exchange:
-    COMMAND: info
-    Bruce v1.x | board: ...
-    [CLI] Result: TRUE
-    #
+"""Bruce serial shell for ESP32 boards. The shell echoes the command, prints output and
+a pass or fail result, then redraws the prompt. Wi-Fi, BLE and NFC scans and attacks use
+the device menu or scripts and have no dedicated serial verbs. Report shell status and
+info only. Shell output cannot establish a target discovery.
 """
 
 from __future__ import annotations
@@ -74,25 +60,59 @@ class BruceProtocol(BaseProtocol):
     def get_commands(self) -> list[CommandInfo]:
         """Bruce serial-CLI command set (source-verified).
 
-        Only the commands the Bruce serial shell actually accepts are listed.
-        The former WiFi/BLE/NFC entries were fabricated — there is no such
-        serial command (those features live in the on-device menu / loader /
-        JS interpreter) — so they are removed rather than shipped as broken
-        buttons.
+        Every entry is a real verb registered in the firmware's
+        src/core/serial_commands/*.cpp (cross-checked against the 2026-07-15
+        command-surface audit). The former WiFi/BLE/NFC entries were fabricated
+        — there is no such dedicated serial command (WiFi/BLE/NFC scanning and
+        attacks are driven on-device or scripted via the `js` interpreter) — so
+        they stay removed rather than shipped as dead buttons.
+
+        Danger flags: active RF/HID emitters (ir tx*, subghz tx*, badusb run_*,
+        js run_*) are lab-only; passive rx/raw captures, file management, and
+        recon (i2c/gpio read/settings/webui) are safe.
         """
         return [
             CommandInfo("info", "System", "Show device / firmware info"),
             CommandInfo("free", "System", "Show free heap memory"),
             CommandInfo("uptime", "System", "Show device uptime"),
             CommandInfo("reboot", "System", "Reboot device"),
-            CommandInfo("ir rx", "IR", "Receive an IR signal"),
-            CommandInfo("ir tx", "IR", "Transmit an IR signal"),
-            CommandInfo("subghz rx", "SubGHz", "Receive SubGHz signals"),
+            CommandInfo("webui", "System", "Start the on-device web UI / server"),
+            CommandInfo("settings", "Config", "Dump device settings as JSON"),
+            CommandInfo("settings <key> <value>", "Config", "Read or change a setting", "key,value"),
+            CommandInfo("ir rx", "IR", "Receive (decode) an IR signal"),
+            CommandInfo("ir rx raw", "IR", "Capture raw (unparsed) IR timing"),
+            CommandInfo("ir tx", "IR", "Transmit an IR signal", danger="lab-only"),
+            CommandInfo("ir tx_from_file <path>", "IR", "Replay a saved .ir capture", "path",
+                        danger="lab-only"),
+            CommandInfo("subghz rx", "SubGHz", "Receive (decode) SubGHz signals"),
+            CommandInfo("subghz rx raw", "SubGHz", "Capture raw (unparsed) SubGHz samples"),
             CommandInfo("subghz tx", "SubGHz", "Transmit a SubGHz signal", danger="lab-only"),
             CommandInfo("subghz tx_from_file", "SubGHz", "Replay a saved SubGHz capture",
                         danger="lab-only"),
-            # ---- BadUSB ----
-            CommandInfo("badusb run_from_file <script>", "BadUSB", "Run a BadUSB/Ducky script file", "script"),
+            # HID injection
+            CommandInfo("badusb run_from_file <script>", "BadUSB", "Run a BadUSB/Ducky script file",
+                        "script", danger="lab-only"),
+            CommandInfo("badusb run_from_buffer", "BadUSB", "Run a Ducky/HID payload streamed over serial",
+                        danger="lab-only"),
+            # Scripts can reach menu and radio functions.
+            CommandInfo("js run_from_file <path>", "Scripting", "Run an on-device JavaScript automation script",
+                        "path", danger="lab-only"),
+            CommandInfo("js run_from_buffer <size>", "Scripting", "Run a JS payload streamed over serial",
+                        "size", danger="lab-only"),
+            # SD and LittleFS file management is passive.
+            CommandInfo("storage list <path>", "Storage", "List files at a path", "path"),
+            CommandInfo("storage read <path>", "Storage", "Read a file over serial", "path"),
+            CommandInfo("storage write <path>", "Storage", "Write a file over serial", "path"),
+            CommandInfo("storage remove <path>", "Storage", "Delete a file", "path"),
+            CommandInfo("storage mkdir <path>", "Storage", "Create a directory", "path"),
+            CommandInfo("storage rename <old> <new>", "Storage", "Rename a file", "old,new"),
+            CommandInfo("storage copy <src> <dst>", "Storage", "Copy a file", "src,dst"),
+            CommandInfo("storage md5 <path>", "Storage", "MD5 checksum of a file", "path"),
+            CommandInfo("storage crc32 <path>", "Storage", "CRC32 checksum of a file", "path"),
+            CommandInfo("i2c scan", "Hardware", "Enumerate I2C bus addresses"),
+            CommandInfo("gpio read <pin>", "Hardware", "Read a GPIO pin", "pin"),
+            CommandInfo("gpio mode <pin>", "Hardware", "Set a GPIO pin mode", "pin"),
+            CommandInfo("gpio set <pin> <0/1>", "Hardware", "Drive a GPIO pin high/low", "pin,value"),
             CommandInfo("loader open <app>", "Apps", "Open an app / module by name", "app"),
         ]
 
