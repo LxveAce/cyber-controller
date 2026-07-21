@@ -531,6 +531,29 @@ class DeviceTab(QWidget):
         self._update_alert_line()
         self._update_snapshot_line()  # airspace snapshot is device-specific too
 
+    def _is_auto_selected(self) -> bool:
+        """Auto-detect is always index 0. Check the index because its label changes with
+        the detected firmware.
+        """
+        return self._firmware_combo.currentIndex() == 0
+
+    def _set_auto_detect_label(self, dev) -> None:
+        """Name the firmware only when fw_banner confirms it. Otherwise show plain
+        Auto-detect because the connection default is a guess. Change only the label at
+        index 0 with signals blocked, preserving selection and item data.
+        """
+        fw = (getattr(dev, "firmware", "") if dev is not None else "") or ""
+        banner = (getattr(dev, "fw_banner", "") if dev is not None else "") or ""
+        disp = PROTOCOL_DISPLAY_NAMES.get(fw, "") if (fw and banner.strip()) else ""
+        text = f"{_AUTO_DETECT} (detected: {disp})" if disp else _AUTO_DETECT
+        if self._firmware_combo.itemText(0) == text:
+            return
+        blocked = self._firmware_combo.blockSignals(True)
+        try:
+            self._firmware_combo.setItemText(0, text)
+        finally:
+            self._firmware_combo.blockSignals(blocked)
+
     def _sync_firmware_combo_to(self, dev) -> None:
         """Keep the shared firmware selector, device panel and Send button in sync with
         the selected port. Otherwise another port's choice can disable Send or show the
@@ -543,12 +566,16 @@ class DeviceTab(QWidget):
         forced = bool(getattr(dev, "firmware_forced", False))
         fw = getattr(dev, "firmware", "") or ""
         display = PROTOCOL_DISPLAY_NAMES.get(fw) if (forced and fw) else None
-        target = display if (display and self._firmware_combo.findText(display) >= 0) else _AUTO_DETECT
-        if self._firmware_combo.currentText() == target:
+        # Target by INDEX (not text): a forced firmware's item if present, else the Auto-detect item (0).
+        target_index = self._firmware_combo.findText(display) if (display and self._firmware_combo.findText(display) >= 0) else 0
+        if target_index == 0:
+            # Landing on Auto-detect: refresh its label to this device's detected firmware (or plain).
+            self._set_auto_detect_label(dev)
+        if self._firmware_combo.currentIndex() == target_index:
             return
         blocked = self._firmware_combo.blockSignals(True)
         try:
-            self._firmware_combo.setCurrentText(target)
+            self._firmware_combo.setCurrentIndex(target_index)
         finally:
             self._firmware_combo.blockSignals(blocked)
 
@@ -631,7 +658,8 @@ class DeviceTab(QWidget):
         self._btn_disconnect.setEnabled(False)
         self._btn_send.setEnabled(False)
         if hasattr(self, "_health_label"):
-            self._health_label.setText("")  # link closed — the last probe result is now stale
+            self._health_label.setText("")
+        self._set_auto_detect_label(None)
         self._dms_seen.discard(port)  # re-evaluate afresh if something else is later connected on this port
         self._refresh_devices()
         self._update_bj_panel()
@@ -683,7 +711,7 @@ class DeviceTab(QWidget):
         or connection.
         """
         try:
-            if self._firmware_combo.currentText() != _AUTO_DETECT:
+            if not self._is_auto_selected():
                 return
             dev = self._dm.get_device(port)
             if dev is None or not dev.connected:
@@ -708,6 +736,7 @@ class DeviceTab(QWidget):
                 return
             if port == getattr(self, "_active_port", ""):
                 self._update_bj_panel()  # -> _apply_line_ending + _update_capabilities off the new firmware
+                self._set_auto_detect_label(dev)
                 try:
                     self._terminal.append(
                         f"[auto-detected {proto.protocol_name} — cross-comm parser switched]"
@@ -780,10 +809,9 @@ class DeviceTab(QWidget):
         its own parser and CR terminator. ESP32 and unknown boards default to Marauder.
         USB VID alone cannot distinguish Marauder, GhostESP and Bruce.
         """
-        choice = self._firmware_combo.currentText()
-        if choice == _AUTO_DETECT:
+        if self._is_auto_selected():
             return self._autodetect_protocol()
-        return get_protocol_by_display(choice)
+        return get_protocol_by_display(self._firmware_combo.currentText())
 
     def _autodetect_protocol(self):
         from src.models.device import BoardType
@@ -833,7 +861,7 @@ class DeviceTab(QWidget):
                 return
             # Route through the central setter so the Broadcast panel (and anything on on_device_changed)
             # stays in sync. An explicit (non-Auto) pick is a manual FORCE that re-autodetect must honour.
-            forced = self._firmware_combo.currentText() != _AUTO_DETECT
+            forced = not self._is_auto_selected()
             self._dm.set_firmware(port, fw, forced=forced)
 
     def _open_bj_webui(self) -> None:
