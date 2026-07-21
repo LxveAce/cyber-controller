@@ -27,3 +27,19 @@ def test_div_deauth_without_mac_still_registers():
     ev = get_protocol("esp32-div").parse_line("Deauth sent")
     assert ev.event_type == "deauth_sent"
     assert ev.data["target"] == ""
+
+
+def test_div_offensive_verbs_carry_explicit_danger():
+    """Keep the serial fork's lab-only and illegal-transmission labels visible."""
+    from src.core import safety
+    from src.protocols import get_protocol
+
+    cmds = {ci.name: ci for ci in get_protocol("esp32-div").cached_commands()}
+    for verb in ("deauth", "deauth all", "beacon", "beacon target", "probe", "rickroll",
+                 "blespam", "blespam apple"):
+        assert safety.classify(cmds[verb].name, cmds[verb]) == safety.LAB_ONLY, verb
+    assert safety.classify(cmds["nrf jam"].name, cmds["nrf jam"]) == safety.ILLEGAL_TX
+    # Genuinely passive verbs stay safe (no false danger on scans / sniffs / captures).
+    # The classifier also matches the stop command, so even stopping can request confirmation.
+    for verb in ("scanwifi", "nrf sniff", "sniff", "handshake", "pmkid"):
+        assert safety.classify(cmds[verb].name, cmds[verb]) == safety.SAFE, verb
