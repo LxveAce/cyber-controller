@@ -87,21 +87,22 @@ def test_snapshot_counts_are_typed_ints():
 
 
 def test_caps_bitmask_decodes_in_firmware_bit_order():
-    # Bit order is the firmware's lxveos_cap_t enum (lxveos_caps): wifi=0 ble=1 bt_classic=2
-    # display=3 storage=4 gps=5 ir=6 subghz=7 nrf24=8 nfc=9. Locked so a bit-order drift is caught.
+    # The bit order follows lxveos_cap_t. IR receive keeps bit 6 and transmit uses bit 11.
     assert _decode_caps(0x000) == []
     assert _decode_caps(0x007) == ["wifi", "ble", "bt_classic"]
     assert _decode_caps(0x0a0) == ["gps", "subghz"]
-    assert _decode_caps(0x3ff) == [
-        "wifi", "ble", "bt_classic", "display", "storage", "gps", "ir", "subghz", "nrf24", "nfc",
+    assert _decode_caps(0xc00) == ["wifi_5ghz", "ir_tx"]
+    assert _decode_caps(0xfff) == [
+        "wifi", "ble", "bt_classic", "display", "storage", "gps", "ir_rx", "subghz", "nrf24", "nfc",
+        "wifi_5ghz", "ir_tx",
     ]
 
 
 def test_caps_decode_surfaces_unknown_future_bits():
-    # A set bit beyond the known M0 range must be surfaced (capN), not dropped — an M1 capability
-    # firmware reports can't silently vanish from the operator's view.
-    assert _decode_caps(0x400) == ["cap10"]
-    assert _decode_caps(0x401) == ["wifi", "cap10"]
+    # Unknown bits must stay visible as capN so users can see capabilities added by newer
+    # firmware.
+    assert _decode_caps(0x1000) == ["cap12"]
+    assert _decode_caps(0x1001) == ["wifi", "cap12"]
 
 
 def test_status_tolerates_unknown_future_keys():

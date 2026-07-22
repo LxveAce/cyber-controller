@@ -56,11 +56,11 @@ _RE_ARM_TXOFF = re.compile(r"compiled\s+OUT", re.IGNORECASE)
 _RE_ARM_STATE = re.compile(r"^arm\s+state:\s*(\w+)", re.IGNORECASE)
 _RE_ARM_ARMED = re.compile(r"\bARMED\b")  # the confirm reply; \b keeps it from matching DISARMED
 
-# LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
-# (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR=6, SUBGHZ=7,
-# NRF24=8, NFC=9). Verified against source AND a live board (COM23 caps=0x007 -> wifi/ble/bt_classic).
+# Match the bit order in lxveos_cap_t. IR receive stays at bit 6 and transmit at bit 11 because
+# some boards only receive. A live board reported 0x007 for Wi-Fi, BLE and classic Bluetooth.
 _CAP_SLUGS = (
-    "wifi", "ble", "bt_classic", "display", "storage", "gps", "ir", "subghz", "nrf24", "nfc",
+    "wifi", "ble", "bt_classic", "display", "storage", "gps", "ir_rx", "subghz", "nrf24", "nfc",
+    "wifi_5ghz", "ir_tx",
 )
 
 # Entries give the event type, integer keys and hex text keys. MAC addresses stay strings.
