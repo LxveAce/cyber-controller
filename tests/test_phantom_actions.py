@@ -17,6 +17,14 @@ def test_flipper_ble_spam_broadcast_removed():
     assert BroadcastVerb.BLE_SPAM not in flipper.BROADCAST_CAPABILITIES
 
 
+def test_flipper_ble_scan_broadcast_removed():
+    # Stock Flipper reports adapter information here. It does not scan for nearby devices.
+    from src.core.broadcast import BroadcastVerb
+    from src.protocols import flipper
+    assert BroadcastVerb.BLE_SCAN not in flipper.BROADCAST_CAPABILITIES
+    assert BroadcastVerb.SUBGHZ_SCAN in flipper.BROADCAST_CAPABILITIES
+
+
 def test_surviving_flipper_actions_intact():
     """The real Flipper actions are untouched."""
     from src.models.target import TargetType

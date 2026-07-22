@@ -47,6 +47,14 @@ def test_get_protocol_resolves_both_spellings():
     assert isinstance(get_protocol("flock-you"), FlockYouProtocol)
 
 
+def test_passive_sensor_is_not_text_cli():
+    # A passive sensor has no command channel. Classifying it as a CLI would send an unsolicited
+    # probe.
+    proto = FlockYouProtocol()
+    assert proto.driver_type != "text-cli"
+    assert proto.get_commands() == []
+
+
 def test_profile_binds_the_parser():
     import json
     from pathlib import Path
