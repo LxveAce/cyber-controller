@@ -159,4 +159,7 @@ class MultiWardriveController:
                  "aps": per_board.get(b["port"], 0), "started": b["conn"] is not None}
                 for b in self._boards
             ],
+            # Include startup failures so missing boards and GPS receivers have an
+            # explanation.
+            "errors": list(self.errors),
         }

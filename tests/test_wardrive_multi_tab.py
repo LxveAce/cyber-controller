@@ -66,6 +66,20 @@ def test_apply_snapshot_renders_status_table(qapp):
     assert "48.07, 11.51" in tab._total_label.text()
 
 
+def test_apply_snapshot_surfaces_open_errors(qapp):
+    # A board that fails to open never appears as started. The banner is the only explanation.
+    tab = WardriveMultiTab(device_manager=_FakeDM([]))
+    tab._apply_snapshot({"running": True, "fix": "No Fix", "total_aps": 0, "boards": [],
+                         "errors": [("COM7", "could not open port 'COM7'")]})
+    assert not tab._errors_label.isHidden()
+    assert "COM7" in tab._errors_label.text()
+    tab._apply_snapshot({"boards": [], "errors": []})
+    assert tab._errors_label.isHidden()
+    # Older snapshots can omit the errors key.
+    tab._apply_snapshot({"boards": []})
+    assert tab._errors_label.isHidden()
+
+
 def test_start_guards_when_no_board_selected(qapp):
     tab = WardriveMultiTab(device_manager=_FakeDM([("COM3", "marauder")]))
     tab._board_list.item(0).setCheckState(Qt.Unchecked)
