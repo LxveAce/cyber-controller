@@ -534,8 +534,13 @@ class CyberControllerWindow(QMainWindow):
         self._operate_console = OperateTab(
             self._dm, self._ingestor, recorder=self._macro, dms_seen=self._device_tab._dms_seen,
         )
-        from src.ui.qt.ble_analyzer_tab import BleAnalyzerTab
-        self._ble_analyzer = BleAnalyzerTab() if BleAnalyzerTab is not None else None
+        from src.ui.qt.ble_analyzer_tab import BleAnalyzerTab, BleScanController
+        # A3: the analyzer's Start/Stop drives a BLE scan on every connected device via the SAME
+        # shared broadcast engine the Console/All-Devices tabs use (each runs its own scan verb),
+        # and the sends surface in the shared terminal — so scanning cross-talks across surfaces.
+        _ble_scan = BleScanController(self._broadcast) if BleAnalyzerTab is not None else None
+        self._ble_analyzer = (BleAnalyzerTab(scan_controller=_ble_scan)
+                              if BleAnalyzerTab is not None else None)
 
         # Operate — the live action loop.
         self._operate_surface = QTabWidget()
