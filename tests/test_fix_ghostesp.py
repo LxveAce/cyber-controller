@@ -39,20 +39,24 @@ def _broadcast_precommands() -> set[str]:
 def test_renamed_command_verbs_present() -> None:
     names = _command_names()
     for verb in (
-        "attack -d",        # was "deauth"
-        "beaconspam -r",    # was "beacon"
-        "beaconspam -rr",   # was "rickroll"
-        "startportal",      # was "portal start"
-        "stopportal",       # was "portal stop"
-        "capture -eapol",   # was "capture start"
-        "capture -stop",    # was "capture stop"
-        "startwd",          # was "wardrive start"
-        "startwd -s",       # was "wardrive stop"
-        "list -a",          # was "list ap"
-        "list -s",          # was "list sta"
-        "chipinfo",         # was "info" / "version"
-        "blescan -s",       # was "blestop"
-        "stop",             # was "stopattack"
+        "attack -d",
+        "beaconspam -r",
+        "beaconspam -rr",
+        "startportal",
+        "stopportal",
+        "capture -eapol",
+        "capture -stop",
+        "startwd",
+        "startwd -s",
+        "list -a",
+        "list -s",
+        "chipinfo",
+        "blescan -s",
+        "stop",
+        "aerialscan",
+        "trackgatt",
+        "rgbmode",
+        "blebridge",
     ):
         assert verb in names, f"expected renamed verb {verb!r} in get_commands()"
 
@@ -79,6 +83,15 @@ _OLD_VERBS = (
     "version",
     "blestop",
     "stopattack",
+    "probe",
+    "airtag scan",
+    "bletrack",
+    "bleskimmer",
+    "led set <r> <g> <b>",
+    "setch <ch>",
+    "getch",
+    "flipper bt",
+    "flipper gps",
 )
 
 

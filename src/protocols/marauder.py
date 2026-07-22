@@ -335,9 +335,7 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("select -s <idx>", "Selection", "Select station by index", "idx"),
             CommandInfo("select -a all", "Selection", "Select all APs"),
             CommandInfo("select -s all", "Selection", "Select all stations"),
-            CommandInfo("deselect -a <idx>", "Selection", "Deselect AP by index", "idx"),
-            CommandInfo("deselect -s <idx>", "Selection", "Deselect station by index", "idx"),
-            # ---- Attack ----
+            # The firmware has no separate deselect operation.
             CommandInfo("attack -t deauth", "Attack", "Deauthentication attack on selected"),
             CommandInfo("attack -t deauth -c <ch>", "Attack", "Deauth on specific channel", "ch"),
             CommandInfo("attack -t beacon -l", "Attack", "Beacon spam (AP list)"),
@@ -392,7 +390,8 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("wardrive", "Wardrive", "Start wardriving (GPS required)"),
             CommandInfo("wardrive -s", "Wardrive", "Stop wardriving"),
             # ---- Signal Strength ----
-            CommandInfo("sigmon", "Signal", "Signal strength monitor"),
+            # Real Marauder verb is `foxhunt` (CommandLine.h SIGSTREN_CMD); `sigmon` was phantom.
+            CommandInfo("foxhunt", "Signal", "Signal-strength monitor / fox-hunt (-b/-w)"),
             CommandInfo("info", "System", "Show firmware info"),
             CommandInfo("help", "System", "Show help text"),
             CommandInfo("save", "System", "Save settings to flash"),
