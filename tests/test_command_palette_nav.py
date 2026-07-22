@@ -1,0 +1,98 @@
+"""A palette jump must focus both the destination and its nested tab. Use the offscreen
+window with background work disabled.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+pytest.importorskip("PyQt5.QtWidgets")
+from PyQt5.QtCore import QTimer  # noqa: E402
+from PyQt5.QtWidgets import QApplication  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _no_blocking_sd_probe(monkeypatch):
+    """Constructing SoftwareTab can invoke Get-Disk on Windows. Stub it to avoid probing
+    disks.
+    """
+    import src.core.backends.sd_backend as sd
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda *a, **k: [])
+
+
+def _make_window():
+    from src.core.device_manager import DeviceManager
+    from src.core.flash_engine import FlashEngine
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.ui.qt.main_window import CyberControllerWindow
+
+    bus = EventBus()
+    return CyberControllerWindow(DeviceManager(), FlashEngine(), bus, TargetPool(bus))
+
+
+def _quiesce(win) -> None:
+    try:
+        win._health.stop()
+    except Exception:  # noqa: BLE001
+        pass
+    for timer in win.findChildren(QTimer):
+        timer.stop()
+
+
+@pytest.fixture
+def win(qapp):
+    w = _make_window()
+    _quiesce(w)
+    yield w
+    try:
+        w.close()
+    except Exception:  # noqa: BLE001 — teardown must never raise
+        pass
+    w.deleteLater()
+    qapp.processEvents()
+
+
+def _run_palette_command(win, label: str) -> None:
+    matches = [c for c in win._palette._commands if c.label == label]
+    assert matches, f"no palette command labelled {label!r}"
+    assert len(matches) == 1, f"duplicate palette command {label!r}"
+    matches[0].callback()
+
+
+# (palette label, surface attr, sub-tab attr) — the four sub-views A5 #18 added a route for.
+NAV_CASES = [
+    ("Control Device", "_operate_surface", "_operate_console"),
+    ("Manage Nodes", "_connect_surface", "_nodes_tab"),
+    ("Crack Lab", "_network_surface", "_crack_lab_tab"),
+    ("BLE Analyzer", "_network_surface", "_ble_analyzer"),
+]
+
+
+@pytest.mark.parametrize("label,surface_attr,sub_attr", NAV_CASES)
+def test_palette_navigates_to_subview(win, label, surface_attr, sub_attr):
+    surface = getattr(win, surface_attr)
+    sub = getattr(win, sub_attr)
+    if sub is None:
+        pytest.skip(f"{sub_attr} not built in this config")
+
+    # Start somewhere else so the assertion proves the jump, not a coincidental starting position.
+    win._tabs.setCurrentWidget(win._settings_tab)
+    _run_palette_command(win, label)
+
+    assert win._tabs.currentWidget() is surface
+    assert surface.currentWidget() is sub
+
+
+def test_ble_palette_entry_matches_widget_presence(win):
+    """Omit the palette command when the optional analyzer is unavailable."""
+    has_entry = any(c.label == "BLE Analyzer" for c in win._palette._commands)
+    assert has_entry == (win._ble_analyzer is not None)
