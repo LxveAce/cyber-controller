@@ -241,7 +241,7 @@ class TargetsTab(QWidget):
         root.addWidget(self._table, stretch=1)
 
         self._HINT_NEVER_SCANNED = (
-            "No targets yet — run a scan from Operate ▸ Broadcast, or send a scan command "
+            "No targets yet — run a scan from Operate ▸ All Devices, or send a scan command "
             "on the Devices tab. Discovered targets land here in the shared pool."
         )
         self._HINT_AFTER_CLEAR = (

@@ -109,3 +109,15 @@ def test_flash_done_reenables_both_flash_buttons(flash_tab):
 
     assert ft._btn_flash.isEnabled()
     assert ft._btn_flash_queue.isEnabled()
+
+
+def test_flash_done_reenables_the_serial_op_buttons(flash_tab):
+    # Competing serial operations can corrupt a flash. Restore their controls only after
+    # completion.
+    ft = flash_tab
+    ops = (ft._btn_backup, ft._btn_erase, ft._btn_detect, ft._btn_detect_chip)
+    for b in ops:
+        b.setEnabled(False)   # as _on_flash's _set_detect_busy(True) leaves them
+    ft._on_flash_done(True)
+    for b in ops:
+        assert b.isEnabled()

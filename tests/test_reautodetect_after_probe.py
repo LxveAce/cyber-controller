@@ -98,3 +98,16 @@ def test_auto_item_stays_plain_without_a_real_banner(_qapp):
     dev.fw_banner = ""
     tab._reautodetect_after_probe("C_M")
     assert tab._firmware_combo.itemText(0) == "Auto-detect"
+
+
+def test_auto_item_stays_plain_when_banner_does_not_identify_the_firmware(_qapp):
+    # fw_banner can contain just the first reply line. Showing the default firmware as detected
+    # would be misleading.
+    tab, dev, _conn = _tab("C_M", MARAUDER_HELP, provisional="marauder")
+    dev.fw_banner = "Commands:"                          # a reply line that identifies nothing
+    tab._set_auto_detect_label(dev)
+    assert tab._firmware_combo.itemText(0) == "Auto-detect"
+    dev.fw_banner = "ESP32 Marauder v1.2.3"
+    tab._set_auto_detect_label(dev)
+    disp = PROTOCOL_DISPLAY_NAMES["marauder"]
+    assert tab._firmware_combo.itemText(0) == f"Auto-detect (detected: {disp})"
