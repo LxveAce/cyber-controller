@@ -46,6 +46,11 @@ def test_keyword_classifies_at_least_lab_only(kw: str) -> None:
     assert level != SAFE
 
 
+def test_nfc_clone_command_is_lab_only() -> None:
+    # Copying an NFC credential on LxveOS requires confirmation.
+    assert classify("nfc read begin 21 22 clone 04AABBCC11") == LAB_ONLY
+
+
 @pytest.mark.parametrize(
     "kw, expected",
     [

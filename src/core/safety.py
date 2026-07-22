@@ -77,6 +77,7 @@ _LAB_ONLY_KEYWORDS: tuple[str, ...] = (
     "cinder",       # HaleHound BLE attack
     "mousejack",    # keystroke injection over RF
     "replay",       # SubGHz replay TX
+    "clone",        # NFC card cloning copies an access credential
 )
 
 #: Substrings whose transmission is illegal in most jurisdictions.
