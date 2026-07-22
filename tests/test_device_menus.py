@@ -43,10 +43,7 @@ def test_needs_arg_leaves_preserved():
 
 
 def test_danger_tags_flag_offensive_not_passive():
-    div = {leaf["command"]: leaf["danger"] for leaf in _leaves(menu_tree("esp32div")["root"])}
-    assert div["deauth"] == "lab-only" and div["beacon"] == "lab-only"
-    assert div["nrf jam"] == "illegal-tx"              # jamming is the strongest level
-    assert div["scanwifi"] == "" and div["sniff"] == "" and div["reboot"] == ""
+    # GhostESP has command leaves. Stock ESP32-DIV is touch-only.
     ghost = {leaf["command"]: leaf["danger"] for leaf in _leaves(menu_tree("ghostesp")["root"])}
     assert ghost["attack -d"] == "lab-only"
     assert ghost["startportal"] == "lab-only"          # danger via the protocol's CommandInfo/category

@@ -34,12 +34,13 @@ def test_div_offensive_verbs_carry_explicit_danger():
     from src.core import safety
     from src.protocols import get_protocol
 
-    cmds = {ci.name: ci for ci in get_protocol("esp32-div").cached_commands()}
+    # Stock ESP32-DIV is touch-only (no serial CLI); the offensive verbs live on the serial fork.
+    cmds = {ci.name: ci for ci in get_protocol("esp32-div-serial").cached_commands()}
     for verb in ("deauth", "deauth all", "beacon", "beacon target", "probe", "rickroll",
                  "blespam", "blespam apple"):
         assert safety.classify(cmds[verb].name, cmds[verb]) == safety.LAB_ONLY, verb
     assert safety.classify(cmds["nrf jam"].name, cmds["nrf jam"]) == safety.ILLEGAL_TX
     # Genuinely passive verbs stay safe (no false danger on scans / sniffs / captures).
     # The classifier also matches the stop command, so even stopping can request confirmation.
-    for verb in ("scanwifi", "nrf sniff", "sniff", "handshake", "pmkid"):
+    for verb in ("scanwifi", "nrf sniff", "sniff start", "handshake start", "pmkid start"):
         assert safety.classify(cmds[verb].name, cmds[verb]) == safety.SAFE, verb
