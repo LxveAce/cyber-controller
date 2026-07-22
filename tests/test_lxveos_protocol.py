@@ -63,6 +63,29 @@ def test_status_tx_and_arm_fields_typed():
     assert d["arm"] == "bogus"
 
 
+def test_surveil_alert_subcounts_are_typed_ints():
+    p = LxveOSProtocol()
+    ev = p.parse_line(
+        "LXVEOS/1 alert kind=surveil count=3 tracker=1 flock=0 meta=1 flipper=0 skimmer=1"
+    )
+    assert ev is not None and ev.event_type == "alert"
+    d = ev.data
+    assert d["kind"] == "surveil"
+    for key, want in {"count": 3, "tracker": 1, "flock": 0,
+                      "meta": 1, "flipper": 0, "skimmer": 1}.items():
+        assert d[key] == want and isinstance(d[key], int), f"{key} should be int, got {d[key]!r}"
+
+
+def test_snapshot_counts_are_typed_ints():
+    # The firmware snapshot omits station and alert counts (lxveos_cli.c).
+    p = LxveOSProtocol()
+    ev = p.parse_line("LXVEOS/1 snapshot aps=12 open=3 wps=1 bles=7 trackers=2")
+    assert ev is not None and ev.event_type == "snapshot"
+    d = ev.data
+    for key, want in {"aps": 12, "open": 3, "wps": 1, "bles": 7, "trackers": 2}.items():
+        assert d[key] == want and isinstance(d[key], int)
+
+
 def test_caps_bitmask_decodes_in_firmware_bit_order():
     # Bit order is the firmware's lxveos_cap_t enum (lxveos_caps): wifi=0 ble=1 bt_classic=2
     # display=3 storage=4 gps=5 ir=6 subghz=7 nrf24=8 nfc=9. Locked so a bit-order drift is caught.
