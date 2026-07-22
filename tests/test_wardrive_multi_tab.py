@@ -90,7 +90,9 @@ def test_start_guards_when_no_board_selected(qapp):
 
 def test_no_device_manager_is_safe(qapp):
     tab = WardriveMultiTab(device_manager=None)
-    assert tab._board_list.count() == 0                    # nothing to list, no crash
+    assert tab._board_list.count() == 1
+    assert "No boards connected" in tab._board_list.item(0).text()
+    assert tab._checked_boards() == []
     tab._on_start()
     assert tab._controller is None
 
@@ -114,4 +116,23 @@ def test_unchecked_board_stays_unchecked_across_refresh(qapp):
     assert tab._checked_boards() == [("COM3", "marauder")]
 
     tab._refresh_boards()
+    assert tab._checked_boards() == [("COM3", "marauder")]
+
+
+def test_empty_board_list_shows_guidance_placeholder(qapp):
+    tab = WardriveMultiTab(device_manager=_FakeDM([]))
+    assert tab._board_list.count() == 1
+    item = tab._board_list.item(0)
+    assert "No boards connected" in item.text()
+    assert item.flags() == Qt.NoItemFlags
+    assert tab._checked_boards() == []
+
+
+def test_placeholder_replaced_when_a_board_appears(qapp):
+    dm = _MutableDM([])
+    tab = WardriveMultiTab(device_manager=dm)
+    assert tab._board_list.count() == 1 and tab._checked_boards() == []
+    dm.set([("COM3", "marauder")])
+    tab._refresh_boards()
+    assert tab._board_list.count() == 1
     assert tab._checked_boards() == [("COM3", "marauder")]
