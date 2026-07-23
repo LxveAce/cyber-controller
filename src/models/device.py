@@ -77,6 +77,10 @@ class Device:
     #: The device tab shows the latest airspace counts. Each snapshot replaces the last one, so
     #: there is no event counter.
     last_snapshot: dict = field(default_factory=dict)
+    #: latest LxveNode ``link_state`` (tier / rssi / snr / latency_ms / dr / mode / role / peer / ...),
+    #: merged latest-wins so a `stats`- or `tier`-only line updates its fields without clearing the rest.
+    #: Feeds the Operate/Devices Link strip; empty until a relay node reports a link.
+    link: dict = field(default_factory=dict)
 
     #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
     #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
@@ -154,6 +158,20 @@ class Device:
         if new == self.last_snapshot:
             return False
         self.last_snapshot = new
+        return True
+
+    def apply_link_state(self, data: dict) -> bool:
+        """Merge LxveNode link, tier, stats and tele fields for the Link strip. Partial
+        updates preserve other readings. Ignore non-dicts so they cannot clear a live
+        indicator. Return True on change.
+        """
+        if not isinstance(data, dict):
+            return False
+        merged = dict(self.link)
+        merged.update(data)
+        if merged == self.link:
+            return False
+        self.link = merged
         return True
 
     @property

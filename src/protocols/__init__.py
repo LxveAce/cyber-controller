@@ -21,6 +21,7 @@ from src.protocols.flock_you import FlockYouProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.halehound import HaleHoundProtocol
 from src.protocols.lxveos import LxveOSProtocol
+from src.protocols.lxvenode import LxveNodeProtocol
 from src.protocols.marauder import MarauderProtocol
 from src.protocols.meshtastic import MeshtasticProtocol
 from src.protocols.nrf_bluenullifier import NrfBlueNullifier2Protocol
@@ -66,6 +67,7 @@ PROTOCOLS: dict[str, type[BaseProtocol]] = {
     "flipper": FlipperProtocol,
     "halehound": HaleHoundProtocol,
     "lxveos": LxveOSProtocol,
+    "lxvenode": LxveNodeProtocol,
     "meshtastic": MeshtasticProtocol,
     "esp32-div": Esp32DivProtocol,
     "esp32-div-serial": Esp32DivSerialProtocol,
@@ -87,6 +89,8 @@ PROTOCOL_DISPLAY_NAMES: dict[str, str] = {
     "flipper": "Flipper Zero",
     "halehound": "HaleHound",
     "lxveos": "LxveOS",
+    # LxveNode can parse relay telemetry. Keep it out of the public count until the private
+    # board ships with a flash profile.
     "meshtastic": "Meshtastic",
     "esp32-div": "ESP32-DIV",
     # NOTE: "esp32-div-serial" (the LxveLabs serial fork) is registered in PROTOCOLS above and works via
@@ -214,6 +218,7 @@ _NAME_TO_MODULE: dict[str, str] = {
     "flipper": "src.protocols.flipper",
     "halehound": "src.protocols.halehound",
     "lxveos": "src.protocols.lxveos",
+    "lxvenode": "src.protocols.lxvenode",
     "meshtastic": "src.protocols.meshtastic",
     "esp32-div": "src.protocols.esp32_div",
     "bw16": "src.protocols.bw16",
@@ -259,6 +264,7 @@ __all__ = [
     "NrfBlueNullifier2Protocol",
     "FlockYouProtocol",
     "LxveOSProtocol",
+    "LxveNodeProtocol",
     "EspAtProtocol",
     "GenericProtocol",
     "PROTOCOLS",
