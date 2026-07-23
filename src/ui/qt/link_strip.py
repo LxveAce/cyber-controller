@@ -26,6 +26,10 @@ _LOW_BANDWIDTH_TIERS = frozenset({"lora"})
 POLL_BASE_MS = 2000
 POLL_THROTTLED_MS = 15000
 
+# A relay can go silent without sending DOWN. Allow for the slowest poll before ignoring its
+# last tier for streaming and polling decisions.
+LINK_STALE_S = 45.0
+
 
 @dataclass(frozen=True)
 class LinkStripView:
@@ -58,23 +62,20 @@ def _is_constrained(link: dict) -> bool:
 
 
 def poll_interval_ms(link: dict, base_ms: int = POLL_BASE_MS,
-                     throttled_ms: int = POLL_THROTTLED_MS) -> int:
-    """Tier-aware status-poll cadence in ms.
+                     throttled_ms: int = POLL_THROTTLED_MS, stale: bool = False) -> int:
+    """Return milliseconds between status polls. Slow down on LoRa and compact links to
+    avoid saturating the relay, and on stale links because the relay may be gone. Use
+    normal timing for Wi-Fi, ESP-NOW and direct connections.
+    """
+    return throttled_ms if (stale or _is_constrained(link)) else base_ms
 
-    On a low-bandwidth far/relayed link (LoRa, or a firmware-declared ``mode=compact``) CC lengthens the
-    poll so the ``status`` probe itself doesn't saturate a constrained mesh link; on Wi-Fi/ESP-NOW-near —
-    or a plain non-relayed device with no link dict at all — it polls at the normal cadence. Pure."""
-    return throttled_ms if _is_constrained(link) else base_ms
 
-
-def stream_blocked(link: dict) -> bool:
-    """Whether high-bandwidth "stream" verbs (live pcap / packet monitor / sniff dump / wardrive tail /
-    video) should be disabled for the active link.
-
-    True on a constrained LoRa/compact relay link, False on Wi-Fi/ESP-NOW-near or a plain non-relayed
-    device. The relayed target's console text still streams back either way (it is compact line text) —
-    only the firehose verbs the link can't carry are gated. Pure."""
-    return _is_constrained(link)
+def stream_blocked(link: dict, stale: bool = False) -> bool:
+    """Block high-bandwidth commands on LoRa, compact or stale links that may lack
+    capacity or have gone silent. Allow them on fresh Wi-Fi, ESP-NOW and direct
+    connections. Compact console output still passes in either case.
+    """
+    return stale or _is_constrained(link)
 
 
 def _badge_label(tier: str) -> str:
@@ -130,13 +131,12 @@ def _role_peer_str(link: dict) -> str:
     return role or peer
 
 
-def link_strip_render(link: dict) -> LinkStripView:
-    """Derive the Link strip from a ``Device.link`` dict.
-
-    Hidden (``visible=False``) when the device reported no link — a plain USB target that isn't relayed
-    never grows a strip. Otherwise a compact, single line: an active-tier badge, the link quality, the
-    most-recent failover (if the last event was one), and the role/peer. A link the node reports DOWN
-    (``up=0``) renders red and says DOWN rather than showing a stale-looking green tier. Read-only."""
+def link_strip_render(link: dict, stale: bool = False) -> LinkStripView:
+    """Hide the strip when Device.link is empty. Otherwise show the tier, quality, role
+    and peer, plus failover details if the last event was a tier change. Mark up=0 red
+    and DOWN. If the caller reports silence since the last update without a DOWN frame,
+    mute the last tier and mark it stale. Read-only.
+    """
     if not isinstance(link, dict) or not link:
         return LinkStripView(False, "", _MUTED)
 
@@ -149,6 +149,10 @@ def link_strip_render(link: dict) -> LinkStripView:
     if link.get("up") is False:
         parts.append(f"⛌ {badge} DOWN")
         color = _DOWN
+    elif stale:
+        # Mute the last tier when the relay stops reporting.
+        parts.append(f"⚠ {badge} stale")
+        color = _MUTED
     else:
         parts.append(f"▮ {badge}")
 

@@ -291,8 +291,11 @@ try:
                     "Not scanning. Start a Wi-Fi scan on a connected device to see access points.")
             else:
                 strongest = "—" if s["strongest"] is None else f"{s['strongest']} dBm"
+                # A sighting stays fresh for 30 seconds, but the receiving indicator expires
+                # after 10 seconds.
+                prefix = "" if receiving else "Scan stopped · showing last seen — "
                 self._header.setText(
-                    f"{s['fresh']} present · {s['total']} seen · {s['open']} open · "
+                    f"{prefix}{s['fresh']} present · {s['total']} seen · {s['open']} open · "
                     f"{s['handshakes']} handshakes · {s['clients']} clients · top {strongest}")
             self._update_stats(s, receiving)
             self._fill_table(now)
