@@ -50,7 +50,7 @@ def test_real_status_line_types_live_values():
     assert d["board"] == "bare_esp32_headless" and d["chip"] == "esp32" and d["ui"] == "headless"
     assert d["fw"] == "0.1.0-m0"
     assert d["caps"] == 0x007 and d["caps_tokens"] == ["wifi", "ble", "bt_classic"]
-    assert d["ops"] == {"ready": 17, "planned": 7, "unavailable": 12}
+    assert d["ops"] == {"ready": 17, "planned": 7, "attachable_unavailable": 12}
     assert d["heap"] == 157244
     assert d["arm"] == "safe" and d["tx"] is True
 
@@ -128,5 +128,5 @@ def test_real_boot_to_arm_session_drives_device_state():
     assert dev.runtime_capabilities == frozenset({"wifi", "ble", "bt_classic"})
     assert dev.telemetry["board"] == "bare_esp32_headless"
     assert dev.telemetry["heap"] == 157244
-    assert dev.telemetry["ops"] == {"ready": 17, "planned": 7, "unavailable": 12}
+    assert dev.telemetry["ops"] == {"ready": 17, "planned": 7, "attachable_unavailable": 12}
     assert dev.arm_state == "safe"
