@@ -40,6 +40,14 @@ def test_biscuit_not_misdetected_as_marauder():
     assert fw != "marauder"
 
 
+def test_biscuit_driver_type_is_controlmap():
+    # The driver type keeps serial probes and multi-wardrive off both chips and informs the
+    # network badge.
+    from src.protocols import driver_type_for
+    assert driver_type_for("biscuit") == "controlmap"
+    assert driver_type_for("marauder") == "text-cli"
+
+
 def test_biscuit_ultra_matched_by_name():
     # Ultra detection relies on its name and shared BLE design (biscuitshop.us). Its boot output
     # remains unverified, so keep serial control disabled.

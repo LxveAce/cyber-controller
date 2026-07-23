@@ -57,6 +57,20 @@ def _ctrl(dm, gps="COM_GPS"):
     return MultiWardriveController(dm, io.StringIO(), gps_port=gps)
 
 
+def test_no_cli_board_is_skipped_not_blind_written():
+    # The Biscuit uses BLE control and has no serial CLI. Sending scan commands to it would
+    # make a working board look unresponsive.
+    dm = _FakeDM()
+    c = _ctrl(dm)
+    c.add_board("COM3", firmware="marauder")
+    c.add_board("COM6", firmware="biscuit")
+    c.start()
+    assert ("COM3", "wardrive-multi") in dm.opened
+    assert "scanall" in dm.conns["COM3"].written
+    assert "COM6" not in dm.conns
+    assert any(p == "COM6" and "no serial command CLI" in m for p, m in c.errors)
+
+
 def test_two_boards_share_one_gps_and_merge():
     dm = _FakeDM()
     c = _ctrl(dm)

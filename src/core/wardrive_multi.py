@@ -9,6 +9,7 @@ import threading
 from typing import Any, Callable, Optional, TextIO
 
 from src.core.wardrive import MultiWardriveSession, scan_commands_for
+from src.protocols import driver_type_for
 
 
 class MultiWardriveController:
@@ -57,6 +58,13 @@ class MultiWardriveController:
                 self._gps_conn = None
         for b in self._boards:
             conn = cb = None
+            # Skip boards known to lack a text CLI. They cannot answer serial scan commands
+            # and would look unresponsive. Unknown firmware still defaults to text CLI.
+            dt = driver_type_for(b["firmware"])
+            if dt != "text-cli":
+                self.errors.append((b["port"], f"{b['firmware']}: no serial command CLI "
+                                    f"(driver_type '{dt}') — can't wardrive over serial; skipped"))
+                continue
             try:
                 conn = self._dm.open_connection(b["port"], b["baud"], owner=self.OWNER)
                 cb = self._make_dev_cb(b["port"])

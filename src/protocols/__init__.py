@@ -20,8 +20,8 @@ from src.protocols.flipper import FlipperProtocol
 from src.protocols.flock_you import FlockYouProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.halehound import HaleHoundProtocol
-from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.lxvenode import LxveNodeProtocol
+from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.marauder import MarauderProtocol
 from src.protocols.meshtastic import MeshtasticProtocol
 from src.protocols.nrf_bluenullifier import NrfBlueNullifier2Protocol
@@ -186,11 +186,21 @@ def capabilities_for(name: str) -> "frozenset[str]":
         return frozenset()
 
 
+# Keep this list in sync with core.device_detect.NON_SERIAL_CLI_FIRMWARE. Devices controlled by
+# BLE or a separate app must not default to a serial CLI.
+_DETECTED_NO_CLI_DRIVER_TYPE = {
+    "biscuit": "controlmap",   # Biscuit Pro/Ultra: BLE-app-driven, no USB serial CLI (HIL-verified 2026-07-23)
+}
+
+
 def driver_type_for(name: str) -> str:
-    """The transport/driver kind CC uses to talk to a firmware: "text-cli" (a line-based command shell —
-    the default), "stream" (a binary/framed link with no text command channel, e.g. Meshtastic protobuf), or
-    "controlmap" (no serial command channel at all, e.g. BlueJammer's web-UI control). Lets a node say
-    honestly whether it even has a sendable command channel. Falls back to "text-cli" for unknown firmwares."""
+    """Return text-cli for line commands and unknown firmware. A stream like Meshtastic
+    carries binary frames without a text channel. A controlmap device such as BlueJammer
+    or the Biscuit uses its own controls and has no serial command channel.
+    """
+    override = _DETECTED_NO_CLI_DRIVER_TYPE.get(name)
+    if override:
+        return override
     try:
         return getattr(get_protocol(name), "driver_type", "text-cli") or "text-cli"
     except Exception:  # noqa: BLE001
