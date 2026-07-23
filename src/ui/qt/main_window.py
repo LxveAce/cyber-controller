@@ -406,12 +406,14 @@ class CyberControllerWindow(QMainWindow):
 
         # Device list
         self._sidebar_device_list = QListWidget()
+        # Elide long device rows instead of growing a horizontal scrollbar in the narrow sidebar.
+        self._sidebar_device_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._sidebar_device_list.currentItemChanged.connect(self._on_sidebar_device_selected)
         self.device_selected.connect(self._focus_device_in_devices_tab)
         sidebar_layout.addWidget(self._sidebar_device_list)
 
-        # Quick-action buttons
-        quick_actions = QHBoxLayout()
+        # Stack the buttons so labels fit in a narrow sidebar.
+        quick_actions = QVBoxLayout()
         quick_actions.setContentsMargins(4, 4, 4, 4)
         quick_actions.setSpacing(4)
 
