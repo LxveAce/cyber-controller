@@ -38,3 +38,11 @@ def test_biscuit_is_not_serial_controllable():
 def test_biscuit_not_misdetected_as_marauder():
     fw, _ = match_firmware(WROOM_BANNER)
     assert fw != "marauder"
+
+
+def test_biscuit_ultra_matched_by_name():
+    # Ultra detection relies on its name and shared BLE design (biscuitshop.us). Its boot output
+    # remains unverified, so keep serial control disabled.
+    fw, _ = match_firmware("  BISCUIT V2 - WROOM BLE Gateway\r\n  Device name: Biscuit Ultra\r\n")
+    assert fw == "biscuit"
+    assert has_serial_cli("biscuit") is False
