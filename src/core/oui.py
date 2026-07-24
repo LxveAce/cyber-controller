@@ -14,9 +14,12 @@ import re
 import zlib
 from pathlib import Path
 
+from src.core.resources import resource_path
+
 log = logging.getLogger(__name__)
 
-_TABLE_PATH = Path(__file__).resolve().parent.parent / "config" / "oui_table.tsv.gz"
+# resource_path finds the bundled vendor table under _MEIPASS in PyInstaller builds.
+_TABLE_PATH = resource_path("src", "config", "oui_table.tsv.gz")
 _HEX6 = re.compile(r"[0-9A-Fa-f]{6}")
 _NON_HEX = re.compile(r"[^0-9A-Fa-f]")
 

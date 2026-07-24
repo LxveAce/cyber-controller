@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from src.core.ble_numbers import lookup_company
+
 # Bound memory even during a flood of advertisements.
 _MAX_DEVICES = 4096      # stalest device is evicted when a new address arrives at the cap
 _MAX_SAMPLES = 240       # a few minutes of RSSI at about 1 Hz
@@ -88,6 +90,7 @@ class BleDevice:
     name: str = ""
     vendor: str = ""
     company: str = ""          # raw company/manufacturer id when a firmware sends one (LxveOS ble)
+    company_name: str = ""     # the id resolved to a Bluetooth-SIG vendor name (e.g. 76 -> "Apple, Inc.")
     addr_type: str = ""        # "public" / "random" when reported
     tracker: bool = False
     rssi: Optional[int] = None
@@ -125,6 +128,7 @@ class BleDevice:
             "name": self.name,
             "vendor": self.vendor,
             "company": self.company,
+            "company_name": self.company_name,
             "addr_type": self.addr_type,
             "tracker": self.tracker,
             "rssi": self.rssi,
@@ -177,6 +181,12 @@ class BleAnalyzerModel:
                 setattr(dev, dst, val.strip())
             elif val is not None and not isinstance(val, str):
                 setattr(dev, dst, str(val))  # keep numeric company IDs as string tags
+        if dev.company:
+            # Keep the raw SIG ID even if the lookup fails. An unknown ID mustn't clear a known
+            # vendor.
+            resolved = lookup_company(dev.company)
+            if resolved:
+                dev.company_name = resolved
         if _truthy(data.get("tracker")):
             dev.tracker = True  # sticky: a tracker verdict isn't un-flagged by a later plain hit
 
