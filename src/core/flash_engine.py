@@ -1240,8 +1240,9 @@ class FlashEngine:
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
-                result = _detect_cyd(port, flash_probe=flash_probe,
-                                     read_secs=read_secs, progress=progress)
+                # The default retry rereads a missed report without reflashing.
+                result = _detect_cyd(port, flash_probe=flash_probe, read_secs=read_secs,
+                                     progress=progress)
             except Exception:
                 # Polling clients need ERROR when a probe raises, even if cleanup succeeds.
                 with self._lock:

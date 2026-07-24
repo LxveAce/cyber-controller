@@ -96,3 +96,44 @@ def test_real_report_marks_responded():
 def test_probe_binary_is_bundled():
     assert PROBE_BIN.is_file(), f"probe image missing at {PROBE_BIN}"
     assert PROBE_BIN.stat().st_size > 100_000  # merged esp32 image, ~340 KB
+
+
+def _valid_report():
+    # The reader waits for two END markers.
+    return _block("yes", "high", "ST7789", "resistive", "cyd_2432S028", 1, 2100) * 2
+
+
+def test_detect_cyd_rereads_a_missed_report_without_reflashing(monkeypatch):
+    # A late reader can miss the first report. Retry the read without writing the probe again.
+    reads = ["", _valid_report()]
+    flashes = []
+    monkeypatch.setattr(cyd_detect, "_flash_probe", lambda port, *a, **k: flashes.append(port))
+    monkeypatch.setattr(cyd_detect, "_read_report", lambda port, secs=6.0: reads.pop(0))
+    r = cyd_detect.detect_cyd("COM_FAKE", read_retries=2)
+    assert r.responded
+    assert flashes == ["COM_FAKE"]
+    assert reads == []
+
+
+def test_detect_cyd_gives_up_after_retries_when_truly_silent(monkeypatch):
+    calls = {"reads": 0}
+
+    def _silent(port, secs=6.0):
+        calls["reads"] += 1
+        return ""
+
+    monkeypatch.setattr(cyd_detect, "_flash_probe", lambda *a, **k: None)
+    monkeypatch.setattr(cyd_detect, "_read_report", _silent)
+    r = cyd_detect.detect_cyd("COM_FAKE", read_retries=2)
+    assert not r.responded
+    assert calls["reads"] == 3
+
+
+def test_detect_cyd_flash_probe_false_is_non_destructive(monkeypatch):
+    # Read-only retries must leave flash untouched.
+    flashed = []
+    monkeypatch.setattr(cyd_detect, "_flash_probe", lambda *a, **k: flashed.append(1))
+    monkeypatch.setattr(cyd_detect, "_read_report", lambda port, secs=6.0: _valid_report())
+    r = cyd_detect.detect_cyd("COM_FAKE", flash_probe=False)
+    assert r.responded
+    assert flashed == []
