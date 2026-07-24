@@ -54,11 +54,22 @@ class CrossCommHub:
 
         self.ingestor = TargetIngestor(self.pool, captures=self.captures, devices=self.dm)
 
+        # Per-port Meshtastic StreamAPI backends. A stream device has no text line channel, so instead of
+        # the line ingestor it gets a MeshtasticBackend on the raw byte path (protobuf decode + typed send).
+        # Decoded node/channel/text state fans onto the bus under ``mesh.*`` topics; the UI reads it via
+        # :meth:`mesh_backend`. Keyed by port; the parallel ``_mesh_conns`` map makes re-attach idempotent.
+        self.mesh_backends: dict = {}
+        self._mesh_conns: dict = {}
+
         # Attach the ingestor to EVERY connection the DeviceManager opens — Devices-tab Connect, Wardrive,
         # Broadcast, or an injected NodeLink — so a scan on ANY opened device feeds the pool, not only a
         # Devices-tab Connect (which was the sole attach site before, leaving the Targets tab empty during
         # wardriving/broadcasting). Re-attach is idempotent (TargetIngestor dedups per port).
         self.dm.on_connection_opened(self._attach_ingestor)
+
+        # Identification can finish after the port opens. Attach or detach the stream backend
+        # when the firmware changes.
+        self.dm.on_device_changed(self._on_device_changed)
 
         self.router = AutoRouter(self.bus, self.send_to_port)
 
@@ -86,6 +97,96 @@ class CrossCommHub:
             self.ingestor.attach(conn, get_protocol(fw))
         except Exception:
             log.exception("cross-comm: ingestor auto-attach failed for %s", port)
+
+        # Meshtastic sends protobuf on the raw stream. The line ingestor never sees those
+        # frames.
+        try:
+            from src.protocols import driver_type_for
+
+            if driver_type_for(fw) == "stream":
+                self._attach_stream_backend(port, conn)
+        except Exception:
+            log.exception("cross-comm: stream backend attach failed for %s", port)
+
+    def _attach_stream_backend(self, port: str, conn) -> None:
+        """Attach a :class:`MeshtasticBackend` to a stream device's raw byte path (idempotent per conn).
+
+        Flips the connection into raw mode, wires the protobuf decoder to ``on_bytes``, fans decoded state
+        onto the bus under ``mesh.*`` topics + debug lines under ``mesh.log``, and kicks off the want_config
+        handshake so the node streams its nodes/channels/config. Re-attaching to the SAME live connection is
+        a no-op (guarded by ``_mesh_conns``); a fresh reconnect builds a new backend."""
+        if self._mesh_conns.get(port) is conn:
+            return  # already wired to this exact connection
+        from src.protocols.meshtastic_stream import MeshtasticBackend
+
+        def _on_event(event_type: str, data: dict, _port: str = port) -> None:
+            # "mesh_node" -> bus topic "mesh.node"; carry the source port so a multi-node UI can key on it.
+            topic = "mesh." + (event_type[5:] if event_type.startswith("mesh_") else event_type)
+            self.bus.publish(topic, {"port": _port, **data})
+
+        def _on_text(line: str, _port: str = port) -> None:
+            self.bus.publish("mesh.log", {"port": _port, "line": line})
+
+        conn.raw = True
+        backend = MeshtasticBackend(conn.write_bytes, on_event=_on_event, on_text=_on_text)
+        conn.on_bytes(backend.feed_bytes)
+        self.mesh_backends[port] = backend
+        self._mesh_conns[port] = conn
+        # The Meshtastic panel has a connection but no hub reference.
+        conn.mesh_backend = backend
+
+        # Without a connection-closed hook, disconnect must clear the backend and its port
+        # entries here.
+        def _on_conn_state(state, _port=port, _conn=conn):
+            from src.core.serial_handler import ConnectionState
+            if state in (ConnectionState.DISCONNECTED, ConnectionState.ERROR):
+                if self._mesh_conns.get(_port) is _conn:
+                    self._detach_stream_backend(_port)
+
+        conn.on_state_change(_on_conn_state)
+        backend.start()  # read-only config request
+        log.info("cross-comm: Meshtastic stream backend attached on %s", port)
+
+    def _detach_stream_backend(self, port: str) -> None:
+        """Drop the stream backend for *port*: remove it from tracking, unhook its byte callback, restore the
+        connection to line mode, and clear ``conn.mesh_backend``. Safe if none is attached."""
+        backend = self.mesh_backends.pop(port, None)
+        conn = self._mesh_conns.pop(port, None)
+        if conn is not None:
+            conn.raw = False  # restore text-line mode for the next (text-CLI) firmware on this port
+            if backend is not None:
+                try:
+                    conn.remove_byte_callback(backend.feed_bytes)
+                except Exception:  # noqa: BLE001
+                    pass
+            if getattr(conn, "mesh_backend", None) is backend:
+                conn.mesh_backend = None
+
+    def _on_device_changed(self, dev) -> None:
+        """A device's firmware changed: attach the stream backend if it is now a stream device with a live
+        connection, or detach it if it changed away from one. Covers the first-Connect timing (firmware set
+        after open) and a mid-session firmware switch / auto-detect result."""
+        port = getattr(dev, "port", "") or ""
+        if not port:
+            return
+        conn = self.dm.get_connection(port)
+        if conn is None or not getattr(conn, "is_connected", False):
+            return  # a backend only matters for a live connection
+        from src.protocols import driver_type_for
+
+        fw = getattr(dev, "firmware", "") or ""
+        try:
+            if driver_type_for(fw) == "stream":
+                self._attach_stream_backend(port, conn)  # idempotent per conn
+            elif self._mesh_conns.get(port) is conn:
+                self._detach_stream_backend(port)  # firmware changed off a stream device
+        except Exception:
+            log.exception("cross-comm: stream backend (re)attach on device-change failed for %s", port)
+
+    def mesh_backend(self, port: str):
+        """The :class:`MeshtasticBackend` for a connected stream device on *port*, or ``None``. The UI's
+        Meshtastic panel reads node/channel state and drives ``send_text`` through this."""
+        return self.mesh_backends.get(port)
 
     def send_to_port(self, port: str, command: str) -> None:
         """Deliver a command to a connected device (the AutoRouter / Network-tab send sink).

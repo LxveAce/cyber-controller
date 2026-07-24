@@ -48,6 +48,7 @@ from src.protocols import (
     resolve_protocol_name,
 )
 from src.ui.qt.arm_lamp import arm_lamp_render
+from src.ui.qt.meshtastic_panel import MeshtasticPanel
 from src.ui.qt.theme import colors as C
 
 log = logging.getLogger(__name__)
@@ -401,6 +402,12 @@ class DeviceTab(QWidget):
         right_layout.addWidget(self._bj_panel)
         self._bj_load_map_from_settings()
 
+        # Meshtastic uses a framed stream and cannot accept typed commands.
+        _mesh_bus = getattr(self._pool, "bus", None) if self._pool is not None else None
+        self._mesh_panel = MeshtasticPanel(self._dm, bus=_mesh_bus)
+        self._mesh_panel.setVisible(False)
+        right_layout.addWidget(self._mesh_panel)
+
         self._term_label = QLabel("Serial Terminal")
         self._term_label.setObjectName("card_title")
         self._term_label.setWordWrap(True)
@@ -603,17 +610,16 @@ class DeviceTab(QWidget):
             # falls back to open_connection's hardcoded 115200, so a device whose serial monitor runs at a
             # non-default baud (e.g. 9600 or 230400) connects at the wrong speed and produces garbled TX/RX.
             baud = load_settings().get("serial", {}).get("default_baud", 115200)
-            conn = self._dm.open_connection(port, baud=baud, owner="devices_tab")
-            self._active_conn = conn
-            # Persist the chosen firmware onto the Device so the ActionResolver + BroadcastEngine resolve
-            # the SAME protocol the ingestor parses with (both key off Device.firmware, which scan_ports
-            # never sets — without this the resolver returns zero actions and broadcast/STOP-ALL no-op).
+            # The connection hook reads Device.firmware when the port opens. Set it first so
+            # stream devices get their backend immediately and routing agrees with the parser.
             dev = self._dm.get_device(port)
             if dev is not None:
                 try:
                     dev.firmware = self._selected_protocol().protocol_name
                 except Exception:
                     pass
+            conn = self._dm.open_connection(port, baud=baud, owner="devices_tab")
+            self._active_conn = conn
             # Preserve the source port for unlock replies. Keep the callback so it can be
             # removed on disconnect even if another tab keeps the connection open.
             cb = lambda line, p=port: self._line_signal.line_received.emit(p, line)
@@ -899,6 +905,22 @@ class DeviceTab(QWidget):
         self._btn_send.setEnabled(False if is_bj else self._btn_disconnect.isEnabled())
         self._apply_line_ending()
         self._update_capabilities()
+        self._update_mesh_panel()
+
+    def _update_mesh_panel(self) -> None:
+        """Show the panel only for an active Meshtastic device. Its stream has no text
+        command channel, so disable terminal Send and use the panel's text box.
+        """
+        try:
+            is_mesh = self._selected_protocol().protocol_name == "meshtastic"
+        except Exception:  # noqa: BLE001
+            is_mesh = False
+        self._mesh_panel.setVisible(is_mesh)
+        if is_mesh:
+            self._mesh_panel.set_port(getattr(self, "_active_port", "") or "")
+            self._cmd_input.setEnabled(False)
+            self._cmd_palette.setEnabled(False)
+            self._btn_send.setEnabled(False)
 
     def _update_capabilities(self) -> None:
         """Show the active node's capability tokens (its 'node' role) as a chip line. Prefers a
