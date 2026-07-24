@@ -1,0 +1,89 @@
+"""Pure, Qt-free layout resolver for the adaptive GUI rebuild (Wave 3).
+
+Only use depth_hint to seed an unset preference on first run. Never override the user's
+Simple or Pro choice in interface.mode or hide Pro controls based on screen size.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# Breakpoints in reference points (device-independent; 96 dpi == 1 px per point).
+COMPACT_MAX = 600.0
+REGULAR_MAX = 1024.0
+
+REFERENCE_DPI = 96.0
+
+# Minimum interactive hit-target edge, in reference points (callers scale back up by dpi/96).
+TOUCH_TARGET_PT = 44    # Apple/Material touch minimum
+POINTER_TARGET_PT = 28  # comfortable for a mouse/trackpad
+
+
+@dataclass(frozen=True)
+class LayoutProfile:
+    """Immutable description of how the UI should arrange itself for one geometry + input pair."""
+
+    size: str            # "compact" | "regular" | "expanded"
+    density: str         # "touch" | "pointer"
+    depth_hint: str      # The user's Ctrl+M choice takes precedence.
+    columns: int         # suggested column count for grid surfaces
+    min_target_pt: int   # minimum hit-target edge in reference points
+    dense_chrome: bool   # collapse toolbars / prefer overflow menus when True
+    ref_width: float     # dpi-normalized width the classification was made on
+    ref_height: float    # dpi-normalized height
+
+    @property
+    def is_compact(self) -> bool:
+        return self.size == "compact"
+
+    @property
+    def is_expanded(self) -> bool:
+        return self.size == "expanded"
+
+    @property
+    def is_touch(self) -> bool:
+        return self.density == "touch"
+
+
+def _size_class(ref_width: float) -> str:
+    if ref_width < COMPACT_MAX:
+        return "compact"
+    if ref_width < REGULAR_MAX:
+        return "regular"
+    return "expanded"
+
+
+def layout_profile(
+    width: float,
+    height: float,
+    touch: bool = False,
+    dpi: float = REFERENCE_DPI,
+) -> LayoutProfile:
+    """Use raw pixel dimensions and logical DPI. At the default 96 DPI, pixels equal
+    reference points. Clamp nonpositive dimensions to zero and fall back to 96 for
+    invalid DPI to avoid division by zero.
+    """
+    safe_dpi = dpi if dpi and dpi > 0 else REFERENCE_DPI
+    scale = REFERENCE_DPI / safe_dpi
+    ref_width = max(0.0, width) * scale
+    ref_height = max(0.0, height) * scale
+
+    size = _size_class(ref_width)
+    density = "touch" if touch else "pointer"
+
+    # Use the layout only to suggest an initial mode. Keep the user's choice.
+    depth_hint = "simple" if (size == "compact" or touch) else "pro"
+
+    columns = 1 if size == "compact" else 2 if size == "regular" else 3
+    min_target_pt = TOUCH_TARGET_PT if touch else POINTER_TARGET_PT
+    dense_chrome = size == "compact"
+
+    return LayoutProfile(
+        size=size,
+        density=density,
+        depth_hint=depth_hint,
+        columns=columns,
+        min_target_pt=min_target_pt,
+        dense_chrome=dense_chrome,
+        ref_width=ref_width,
+        ref_height=ref_height,
+    )
