@@ -41,12 +41,13 @@ class CrossCommHub:
         device_manager: DeviceManager,
         bus: EventBus | None = None,
         pool: TargetPool | None = None,
+        captures_persist_path: str | None = None,
     ) -> None:
         self.dm = device_manager
         self.bus = bus or EventBus()
         self.pool = pool if pool is not None else TargetPool(self.bus)
 
-        self.captures = CaptureStore(self.bus)
+        self.captures = CaptureStore(self.bus, persist_path=captures_persist_path)
 
         # The correlator only observes bus events. The window timer calls sweep() to report
         # timeouts.

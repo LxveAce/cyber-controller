@@ -169,13 +169,11 @@ class CyberControllerWindow(QMainWindow):
         self._vault = firmware_vault or FirmwareVault(configured_vault_dir())
         self._health = health_monitor or HealthMonitor()
         self._macro = macro_recorder or MacroRecorder()
-        # The cross-comm layer is now assembled in one place — the CrossCommHub spine (src/core/
-        # cross_comm_hub.py) — rather than hand-wired here. The window is a thin consumer: it holds the
-        # hub and aliases each part so the rest of the UI keeps its familiar self._router/_ingestor/... refs.
-        # (Router feeds off target.added and dispatches via hub.send_to_port; ingestor feeds the shared pool,
-        # so a scan on device A -> target.added -> a command on device B. DeviceTab attaches the ingestor
-        # per-connection. Broadcast fans one verb out to every connected device. ActionResolver is optional.)
-        self._hub = CrossCommHub(self._dm, self._bus, self._pool)
+        # The tabs share the hub's router and ingestor. Supplying a capture directory enables
+        # automatic saves and restores. Headless tests can leave it unset.
+        from src.core.install import captures_dir
+        self._hub = CrossCommHub(self._dm, self._bus, self._pool,
+                                 captures_persist_path=str(captures_dir() / "captures.json"))
         self._router = self._hub.router
         self._ingestor = self._hub.ingestor
         self._broadcast = self._hub.broadcast
