@@ -159,6 +159,25 @@ def test_decode_node_info_negative_altitude():
     assert n.altitude == -240 and n.role_label == "TRACKER"
 
 
+def test_decode_node_info_hops_away_and_via_mqtt():
+    # Field 9 counts RF hops. Field 8 marks delivery over MQTT.
+    user = _fake_user("!abcd1234", "Relayed", "RLY", 43)
+    ni = (mp.field_varint(1, 0xABCD1234) + mp.field_bytes(2, user)
+          + mp.field_varint(8, 1) + mp.field_varint(9, 3))
+    n = mp.decode_fromradio(mp.field_bytes(4, ni)).node
+    assert n.hops_away == 3 and n.via_mqtt is True
+    assert n.long_name == "Relayed"
+
+
+def test_decode_node_info_hops_and_mqtt_are_honest_defaults_when_absent():
+    # With both fields absent, proto3 defaults via_mqtt to false but leaves the optional hop count
+    # unknown.
+    user = _fake_user("!11223344", "Direct", "DIR", 43)
+    ni = mp.field_varint(1, 0x11223344) + mp.field_bytes(2, user)
+    n = mp.decode_fromradio(mp.field_bytes(4, ni)).node
+    assert n.via_mqtt is False and n.hops_away is None
+
+
 def test_decode_channel():
     settings = mp.field_bytes(3, b"LongFast")  # ChannelSettings.name = field 3
     channel = mp.field_varint(1, 0) + mp.field_bytes(2, settings) + mp.field_varint(3, 1)  # role PRIMARY

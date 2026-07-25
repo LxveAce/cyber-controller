@@ -73,9 +73,9 @@ class MeshtasticPanel(QWidget):
         root.addWidget(self._status)
 
         # Node table
-        self._nodes = QTableWidget(0, 7)
+        self._nodes = QTableWidget(0, 8)
         self._nodes.setHorizontalHeaderLabels(
-            ["Node", "Name", "HW", "Role", "SNR", "Batt", "Location"])
+            ["Node", "Name", "HW", "Role", "SNR", "Batt", "Hops", "Location"])
         self._nodes.verticalHeader().setVisible(False)
         self._nodes.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self._nodes.setSelectionMode(QAbstractItemView.NoSelection)
@@ -188,10 +188,17 @@ class MeshtasticPanel(QWidget):
             batt = "" if n.battery is None else f"{n.battery}%"
             # Missing coordinates must not look like a fix at zero latitude and longitude.
             loc = f"{n.latitude:.5f}, {n.longitude:.5f}" if n.has_position else "—"
-            fields = (n.node_id, name, n.hw_model_name, n.role_label, snr, batt, loc)
+            # MQTT delivery has no radio hop count. Zero hops means a direct radio link.
+            if n.via_mqtt:
+                hops = "☁"
+            elif n.hops_away is not None:
+                hops = str(n.hops_away)
+            else:
+                hops = "—"
+            fields = (n.node_id, name, n.hw_model_name, n.role_label, snr, batt, hops, loc)
             for col, val in enumerate(fields):
                 item = QTableWidgetItem(str(val))
-                if col in (4, 5):  # SNR + Batt right-align (numeric)
+                if col in (4, 5, 6):  # SNR + Batt + Hops right-align (numeric)
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self._nodes.setItem(row, col, item)
 
