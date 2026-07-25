@@ -8,7 +8,7 @@ import types
 
 from src.core.handshake import DEFAULT_PROBE_COMMANDS, detect_firmware, learn_vocabulary
 from src.protocols import get_protocol, resolve_protocol_name
-from src.protocols.lxveos import LxveOSProtocol, _decode_caps
+from src.protocols.lxveos import _EVENT_MAP, LxveOSProtocol, _decode_caps
 
 _STATUS = (
     "LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0.1.0-m0 "
@@ -398,3 +398,32 @@ def test_learn_vocabulary_confirms_lxveos_commands_from_help():
     dev = types.SimpleNamespace(firmware="lxveos", driver_type="text-cli")
     vocab = learn_vocabulary(_HELP_REPLY, dev)
     assert {"info", "status", "caps", "sysinfo", "reboot"} <= vocab
+
+
+# Types come from lxveos_evt_begin calls in lxveos_evt and the lines printed directly by
+# lxveos_cli.c. The firmware test type x has no production emitter.
+_FIRMWARE_EMITTED_TYPES = frozenset({
+    "ap", "sta", "probe", "sniff", "ble", "alert", "done", "snapshot", "status", "bridge", "hs", "arm",
+})
+
+
+def test_parser_maps_every_firmware_emitted_event_type():
+    # Every type the firmware emits must resolve to a TYPED CC event, never the forward-compat `info`.
+    proto = LxveOSProtocol()
+    for etype in sorted(_FIRMWARE_EMITTED_TYPES):
+        ev = proto.parse_line(f"LXVEOS/1 {etype}")
+        assert ev is not None, f"LXVEOS/1 {etype!r} produced no event"
+        assert ev.event_type != "info", (
+            f"LXVEOS/1 {etype!r} falls through to a generic `info` event — map it in _EVENT_MAP "
+            f"(or special-case it), or a real firmware event is being silently untyped."
+        )
+        assert "lxveos_event" not in (ev.data or {}), (
+            f"LXVEOS/1 {etype!r} hit the forward-compat unknown-type path instead of a real mapping."
+        )
+
+
+def test_event_map_covers_the_firmware_types_at_the_map_level():
+    # `status` is special-cased in _parse_event (-> device_info); every other emitted type is in _EVENT_MAP.
+    mapped = set(_EVENT_MAP) | {"status"}
+    missing = _FIRMWARE_EMITTED_TYPES - mapped
+    assert not missing, f"firmware-emitted LXVEOS/1 types with no parser mapping: {sorted(missing)}"
