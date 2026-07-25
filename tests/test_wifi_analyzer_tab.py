@@ -79,11 +79,30 @@ def test_encryption_cell_shows_the_3tier_security_color(qapp):
                        "encryption": "WPA2"})
     tab._refresh()
     # Look up colors by SSID because signal strength determines row order.
-    seen = {tab._table.item(r, 1).text(): tab._table.item(r, 4).foreground().color().name()
+    seen = {tab._table.item(r, 1).text(): tab._table.item(r, 5).foreground().color().name()
             for r in range(tab._table.rowCount())}
     assert seen["OpenNet"] == _ENC_COLORS["open"].name()
     assert seen["WepNet"] == _ENC_COLORS["weak"].name()
     assert seen["SafeNet"] == _ENC_COLORS["strong"].name()
+
+
+def test_vendor_column_shows_the_resolved_oui_vendor(qapp):
+    """Resolve the manufacturer from the bundled IEEE table."""
+    from src.core.oui import lookup_vendor
+    clock = [4000.0]
+    tab = _make_tab(clock)
+    bssid = "00:00:01:aa:bb:cc"   # OUI 00:00:01 is a real registered prefix in the bundled table
+    tab.on_wifi_event("COM4", "ap_found",
+                      {"bssid": bssid, "ssid": "Net", "rssi": -55, "encryption": "WPA2"})
+    tab._refresh()
+    vendor = lookup_vendor(bssid)
+    assert vendor, "expected the bundled OUI table to resolve 00:00:01 to a real vendor"
+    matched = False
+    for r in range(tab._table.rowCount()):
+        if tab._table.item(r, 2).text() == bssid:
+            assert tab._table.item(r, 3).text() == vendor
+            matched = True
+    assert matched
 
 
 def test_stat_grid_mirrors_the_summary(qapp):
