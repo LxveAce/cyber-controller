@@ -3,28 +3,10 @@ esp_console. The header polls the versioned status line for identity and telemet
 the bridge enabled, event lines use the same LXVEOS/<v> framing. See
 docs/EVENT-PROTOCOL.md and LXVEOS-CC-CONTROL-SPEC.md.
 
-LxveOS (``LxveAce/lxveos``) is an ESP-IDF security-panel OS. Its esp_console CLI is the headless
-control surface on every board. Two machine-readable surfaces feed the Cyber Controller bridge, both
-using the ``LXVEOS/<v>`` framing (see the firmware ``docs/EVENT-PROTOCOL.md`` +
-``LXVEOS-CC-CONTROL-SPEC.md``):
-
-1. The ``status`` line — one versioned identity/telemetry line, always available, polled for the header:
-
-       LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0.1.0-m0 panel=none \
-           caps=0x007 ops=12/3/6 heap=184988 arm=safe
-
-2. Event lines — emitted by the recon/defense/capture/arm ops when the operator (or CC) runs ``bridge on``:
-
-       LXVEOS/1 ap bssid=de:ad:be:ef:00:01 ssid=4d794e6574 ch=6 rssi=-42 auth=wpa2
-       LXVEOS/1 hs kind=pmkid bssid=de:ad:be:ef:00:01 essid=4e6574
-       LXVEOS/1 arm state=pending token=123456789 window=30
-
-Free-text / arbitrary-byte fields (SSIDs, BLE names) are HEX-encoded on the wire so a space in an SSID
-can't break the space-split line; this parser decodes them back to text (keeping the raw hex as
-``<field>_hex``). Every line keys on FIELD NAMES, not position, and unknown event types / unknown keys
-are surfaced rather than dropped — so a newer firmware never breaks an older CC.
-
-The ``info`` command still prints a four-line human summary, accumulated into one ``device_info``.
+Read fields by name and preserve unknown keys and event types for newer firmware. Hex
+encoding keeps spaces in SSIDs and BLE names from splitting fields. Keep the original
+hex as <field>_hex alongside decoded text. Collect the four human-readable info lines
+into one device_info event.
 """
 
 from __future__ import annotations
@@ -71,14 +53,16 @@ _EVENT_MAP: dict[str, tuple[str, "frozenset[str]", "frozenset[str]"]] = {
     "probe":    ("probe_request",      frozenset({"rssi", "seen"}),                  frozenset({"ssid"})),
     "sniff":    ("wifi_sniff",         frozenset({"total", "mgmt", "data", "ctrl", "misc", "dwells"}), frozenset()),
     "ble":      ("ble_found",          frozenset({"rssi", "appr", "company", "fp", "tracker"}), frozenset({"name"})),
-    "hs":       ("handshake_captured", frozenset(),                                  frozenset({"essid"})),
+    # The firmware embeds the network name in the record instead of sending a separate field.
+    "hs":       ("handshake_captured", frozenset(),                                  frozenset()),
     "pcap":     ("pcap_saved",         frozenset({"bytes"}),                         frozenset()),
     "arm":      ("arm_state",          frozenset({"token", "window", "idle"}),       frozenset()),
-    # `tracker/flock/meta/flipper/skimmer` are the kind=surveil sweep subcounts (one uint tally per
-    # category) — typed here so they arrive as ints, not strings.
+    # EVENT-PROTOCOL.md defines these alert counts as integers. The applicable counters depend
+    # on the alert kind.
     "alert":    ("alert",              frozenset({"count", "bssids", "rate", "deauth", "disassoc",
                                                    "open", "enc", "grade", "wps", "uniq", "rssi",
-                                                   "tracker", "flock", "meta", "flipper", "skimmer"}),
+                                                   "tracker", "flock", "meta", "flipper", "skimmer",
+                                                   "handshakes", "likely"}),
                                         frozenset({"ssid", "name"})),
     "bridge":   ("bridge_state",       frozenset(),                                  frozenset()),
     "done":     ("batch_done",         frozenset({"n"}),                             frozenset()),
