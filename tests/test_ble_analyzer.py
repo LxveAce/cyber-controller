@@ -63,6 +63,34 @@ def test_tracker_flag_is_sticky():
     assert m.get("11:22:33:44:55:66").tracker is True
 
 
+def test_airtag_kind_flags_a_tracker():
+    # GhostESP identifies an AirTag by kind alone. It still counts as a tracker.
+    m = BleAnalyzerModel()
+    d = m.observe({"mac": "aa:bb:cc:dd:ee:f1", "rssi": -55, "kind": "airtag"}, now=1.0)
+    assert d.kind == "airtag" and d.tracker is True
+    assert m.summary(now=1.0)["trackers"] == 1
+
+
+def test_flipper_kind_is_carried_but_is_not_a_tracker():
+    # Show the Flipper Zero's kind without counting it as a tracker.
+    m = BleAnalyzerModel()
+    d = m.observe(
+        {"mac": "aa:bb:cc:dd:ee:f0", "rssi": -60, "kind": "flipper", "name": "Flipper"}, now=1.0)
+    assert d.kind == "flipper" and d.tracker is False
+    assert m.summary(now=1.0)["trackers"] == 0
+
+
+def test_ghostesp_airtag_detection_flags_a_tracker_end_to_end():
+    from src.protocols.ghost_esp import GhostESPProtocol
+    proto = GhostESPProtocol()
+    lines = ["[0] AirTag Found (Total: 2)", "MAC: AA:BB:CC:DD:EE:F1,", "RSSI: -55 dBm (Near),"]
+    ev = next(e for ln in lines if (e := proto.parse_line(ln)) is not None)
+    assert ev.event_type == "ble_found" and ev.data.get("kind") == "airtag"
+    m = BleAnalyzerModel()
+    dev = m.observe(ev.data, now=1.0)
+    assert dev is not None and dev.tracker is True and dev.kind == "airtag"
+
+
 def test_lxveos_company_and_type_captured():
     m = BleAnalyzerModel()
     d = m.observe({"addr": "66:55:44:33:22:11", "type": "random", "rssi": -55,
