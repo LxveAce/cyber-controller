@@ -185,7 +185,15 @@ class MeshtasticPanel(QWidget):
         for row, n in enumerate(nodes):
             name = (n.long_name or "").strip() + (" (this node)" if n.is_local else "")
             snr = "" if n.snr is None else f"{n.snr:.1f}"
-            batt = "" if n.battery is None else f"{n.battery}%"
+            # Meshtastic uses 101 for external power. Some nodes report voltage alone.
+            if n.battery is not None and 0 < n.battery <= 100:
+                batt = f"{n.battery}%"
+            elif n.battery is not None and n.battery > 100:
+                batt = "ext"
+            elif n.voltage is not None:
+                batt = f"{n.voltage:.2f}V"
+            else:
+                batt = ""
             # Missing coordinates must not look like a fix at zero latitude and longitude.
             loc = f"{n.latitude:.5f}, {n.longitude:.5f}" if n.has_position else "—"
             # MQTT delivery has no radio hop count. Zero hops means a direct radio link.
