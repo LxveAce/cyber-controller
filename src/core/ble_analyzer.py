@@ -23,6 +23,9 @@ _DEFAULT_TTL = 30.0      # seconds since last_seen after which a device is consi
 # Keep these thresholds in sync with SignalBarsDelegate. Zero bars means no reading.
 _BAR_THRESHOLDS = ((-50, 4), (-65, 3), (-75, 2))
 
+# GhostESP can report a device kind without a name.
+_KIND_LABELS = {"airtag": "AirTag", "flipper": "Flipper"}
+
 
 def _as_int(value: object) -> Optional[int]:
     """Coerce an event field to int, or None if unusable. None (not 0) keeps a missing RSSI distinct
@@ -105,8 +108,14 @@ class BleDevice:
     samples: List[Tuple[float, int]] = field(default_factory=list)
 
     def display_name(self) -> str:
-        """Name for the row, or a placeholder when the advert is nameless (most are)."""
-        return self.name if self.name else "(unknown)"
+        """Prefer the advertised name, then the firmware's kind, then a placeholder.
+        Most adverts have no name.
+        """
+        if self.name:
+            return self.name
+        if self.kind:
+            return _KIND_LABELS.get(self.kind, self.kind.title())
+        return "(unknown)"
 
     def age(self, now: float) -> float:
         """Seconds since this device was last heard (>= 0)."""
