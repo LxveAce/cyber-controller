@@ -709,6 +709,20 @@ class CrackLabTab(QWidget):
         capture = self._capture_edit.text().strip()
         wordlist = self._wordlist_combo.currentData() or ""
         backend = self._backend_combo.currentText()
+        # Keep the saved result. Repeating a completed run with different inputs can give a
+        # false negative.
+        if self._captures is not None and self._active_capture_key:
+            done = self._captures.get(self._active_capture_key)
+            if done is not None and done.crack_status == "cracked" and done.password:
+                who = done.ssid or done.bssid or "this network"
+                if QMessageBox.question(
+                        self, "Already cracked",
+                        f"{who} was already cracked — the recovered key is:\n\n{done.password}\n\n"
+                        "Run the dictionary attack again anyway?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                    self._result_label.setText(
+                        f"✓ KEY (already recovered) for {who}: {done.password}")
+                    return
         if backend not in ("native", "hashcat", "aircrack"):
             QMessageBox.warning(self, "Crack Lab", "Choose a crack engine.")
             return

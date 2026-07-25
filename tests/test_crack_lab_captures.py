@@ -205,3 +205,32 @@ def test_double_click_inline_hashline_materializes_a_crackable_hc22000(qapp, mon
     with open(loaded, encoding="utf-8") as f:
         assert f.read().strip() == line
     assert tab._active_capture_key == "pmkid:aa:bb:cc:dd:ee:ff"
+
+
+def test_run_on_already_cracked_capture_surfaces_key_without_re_running(qapp, monkeypatch):
+    # A different wordlist could miss a known key. Show the stored result before offering
+    # another run.
+    hub = _hub_with_store()
+    hub.captures.add(_rec())                          # pcap_path set, uncracked
+    hub.captures.mark_cracked("eapol:aa:bb:cc:dd:ee:ff", "hunter2", detail="native")
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    assert tab._worker is None
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    tab._on_run()
+    assert "hunter2" in tab._result_label.text()
+    assert tab._worker is None
+
+
+def test_run_on_uncracked_capture_does_not_short_circuit(qapp, monkeypatch):
+    # The missing fixture file should still trigger validation for an unsolved capture.
+    hub = _hub_with_store()
+    hub.captures.add(_rec())                  # uncracked; pcap_path /sd/hs_01.pcapng (absent)
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    tab._on_run()
+    assert "already recovered" not in tab._result_label.text().lower()
+    assert warned
