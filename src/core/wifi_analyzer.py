@@ -104,6 +104,26 @@ def is_open(enc: str) -> bool:
     return isinstance(enc, str) and enc.strip().lower() in _OPEN_TOKENS
 
 
+def security_grade(enc: str) -> str:
+    """Match tokens within combined firmware labels. Check WEP and WPS first because a broken
+    cipher or insecure setup downgrades even a WPA2 or WPA3 label. These and deprecated
+    WPA1/TKIP are weak (yellow). WPA2, WPA3, SAE and RSN are strong (green). Open, none, opn
+    and - indicate open (red). Empty or unrecognized labels stay unknown.
+    """
+    if not isinstance(enc, str) or not enc.strip():
+        return "unknown"
+    e = enc.strip().lower()
+    if e in _OPEN_TOKENS:
+        return "open"
+    if "wep" in e or "wps" in e:  # weak regardless of WPA level
+        return "weak"
+    if "wpa3" in e or "sae" in e or "wpa2" in e or "rsn" in e:
+        return "strong"
+    if "wpa" in e:  # deprecated WPA1 or TKIP
+        return "weak"
+    return "unknown"
+
+
 def rssi_bars(rssi: Optional[int]) -> int:
     """Map an RSSI to 0-4 signal bars (0 = unknown/missing). Pure so graph, table, and header agree;
     thresholds mirror SignalBarsDelegate."""
