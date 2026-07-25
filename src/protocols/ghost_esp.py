@@ -90,6 +90,16 @@ _RE_HS_TRIGGER = re.compile(r"Handshake\s+found", re.IGNORECASE)
 _RE_HS_AP = re.compile(r"AP=\s*([\da-fA-F:]{17})", re.IGNORECASE)
 _RE_HS_PAIR = re.compile(r"Pair=\s*(\S+)", re.IGNORECASE)
 
+# Flipper and AirTag records end with RSSI. Both are passive BLE sightings. The former includes
+# a name and the latter includes the total seen.
+_RE_FLIPPER_START = re.compile(
+    r"^\[(\d+)\]\s*(White|Black|Transparent)?\s*Flipper\s+Found", re.IGNORECASE)
+_RE_AIRTAG_START = re.compile(
+    r"^\[(\d+)\]\s*AirTag\s+Found(?:\s*\(Total:\s*(\d+)\))?", re.IGNORECASE)
+_RE_TRK_MAC = re.compile(r"^MAC:\s*([\da-fA-F:]{17})", re.IGNORECASE)
+_RE_TRK_NAME = re.compile(r"^Name:\s*([^,\n]*)", re.IGNORECASE)
+_RE_TRK_RSSI = re.compile(r"^RSSI:\s*(-?\d+)\s*dBm", re.IGNORECASE)
+
 
 class GhostESPProtocol(BaseProtocol):
     """Parser and command formatter for GhostESP firmware."""
@@ -112,6 +122,8 @@ class GhostESPProtocol(BaseProtocol):
         # lines ("Handshake found!" / "AP=<bssid>" / "Pair=<x>/<y>"); we emit on the AP line and swallow
         # the Pair line. See _RE_HS_* below.
         self._handshake_stage: str | None = None
+        self._flipper_record: dict | None = None
+        self._airtag_record: dict | None = None
 
     def reset_scan_index(self) -> None:
         """Reset the AP scan ordinals — call when the device's AP list is cleared
@@ -249,6 +261,41 @@ class GhostESPProtocol(BaseProtocol):
             self._handshake_stage = None
             if _RE_HS_PAIR.search(line):
                 return None  # swallow the Pair line that follows the emitted handshake
+
+        # The header identifies the tracker. Continuation lines belong to whichever record is
+        # open.
+        m = _RE_FLIPPER_START.match(line)
+        if m:
+            self._flipper_record = {"kind": "flipper", "index": int(m.group(1)),
+                                    "flipper_type": (m.group(2) or "Unknown").strip().title()}
+            return None
+        m = _RE_AIRTAG_START.match(line)
+        if m:
+            rec = {"kind": "airtag", "index": int(m.group(1))}
+            if m.group(2):
+                rec["total"] = int(m.group(2))
+            self._airtag_record = rec
+            return None
+        active = self._flipper_record if self._flipper_record is not None else self._airtag_record
+        if active is not None:
+            m = _RE_TRK_MAC.match(line)
+            if m:
+                active["mac"] = m.group(1)
+                return None
+            m = _RE_TRK_NAME.match(line)
+            if m:
+                active["name"] = m.group(1).strip().rstrip(",").strip()
+                return None
+            m = _RE_TRK_RSSI.match(line)
+            if m:
+                active["rssi"] = int(m.group(1))
+                if self._flipper_record is active:  # clear whichever record just closed
+                    self._flipper_record = None
+                else:
+                    self._airtag_record = None
+                if active.get("mac"):  # A record without a MAC cannot identify a device.
+                    return ParsedEvent(event_type="ble_found", data=active, raw=line)
+                return None
 
         # Probe request
         m = _RE_PROBE.search(line)
