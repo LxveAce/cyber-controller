@@ -177,3 +177,37 @@ def test_detach_clears_recent_capture_state():
     assert ing._recent_capture.get("COM7")
     ing.detach(conn)
     assert "COM7" not in ing._recent_capture
+
+
+def test_lxveos_hs_hashline_is_captured_as_crackable_material():
+    # LxveOS supplies a complete inline record without a separate BSSID. Preserve the line and
+    # its reported kind.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    line = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+    ev = ParsedEvent(event_type="handshake_captured",
+                     data={"kind": "pmkid", "line": line, "essid": "TestNet"}, raw="HS")
+    conn = _Conn("COM9")
+    ing.attach(conn, _Proto({"L": ev}))
+    conn.feed("L")
+
+    c = store.get("pmkid:aa:bb:cc:dd:ee:ff")
+    assert c is not None
+    assert c.capture_type == "pmkid"
+    assert c.hc22000_line == line
+    assert c.bssid == "aa:bb:cc:dd:ee:ff"
+
+
+def test_handshake_without_a_hashline_stays_a_plain_eapol_record():
+    # Marauder and ESP32-DIV can supply just the BSSID. The file arrives separately.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    ev = ParsedEvent(event_type="handshake_captured", data={"bssid": "AA:BB:CC:DD:EE:FF"}, raw="HS")
+    conn = _Conn("COM7")
+    ing.attach(conn, _Proto({"L": ev}))
+    conn.feed("L")
+
+    c = store.get("eapol:aa:bb:cc:dd:ee:ff")
+    assert c is not None and c.capture_type == "eapol" and c.hc22000_line == ""
