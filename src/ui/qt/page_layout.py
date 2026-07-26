@@ -168,6 +168,21 @@ class PageLayout(QWidget):
             d.setChecked(k == key)
         self.destination_selected.emit(key)
 
+    def highlight_destination(self, key: str) -> None:
+        """Reflect a host navigation change without emitting a signal that would
+        navigate again.
+        """
+        if key not in self._destinations:
+            return
+        for k, d in self._destinations.items():
+            d.setChecked(k == key)
+
+    def set_destination_visible(self, key: str, visible: bool) -> None:
+        """Match destination visibility to screen availability."""
+        dest = self._destinations.get(key)
+        if dest is not None:
+            dest.setVisible(visible)
+
     def set_badge(self, key: str, count: int) -> None:
         """Set a destination's live count badge (hidden at 0)."""
         dest = self._destinations.get(key)
