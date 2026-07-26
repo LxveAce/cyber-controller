@@ -1602,6 +1602,10 @@ class CyberControllerWindow(QMainWindow):
             self._pterm_refresh_ports()
 
         self._refresh_home_summary()
+        # Connection changes can affect both device count and arm state between bus events.
+        binder = getattr(self, "_app_shell_binder", None)
+        if binder is not None:
+            binder.refresh_devices()
 
     def _on_sidebar_device_selected(self, current: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
         if current is None:

@@ -134,3 +134,19 @@ def test_device_sidebar_folded_into_the_app_shell(win):
         anc = anc.parent()
     assert in_shell, "device-sidebar is not inside the app-shell"
     assert win._sidebar_device_list is not None
+
+
+def test_binder_refresh_devices_repushes_device_status(win):
+    # refresh_devices can invoke the binder repeatedly as the device set changes.
+    pushed = []
+    win._app_shell_binder._push_device_status = lambda: pushed.append(1)
+    win._app_shell_binder.refresh_devices()
+    assert pushed, "refresh_devices() did not re-push device status"
+
+
+def test_device_refresh_repushes_the_app_shell_status(win):
+    # Device count and armed status can change after construction, independently of bus badges.
+    calls = []
+    win._app_shell_binder.refresh_devices = lambda: calls.append(1)
+    win._refresh_sidebar_devices()
+    assert calls, "_refresh_sidebar_devices did not re-push the app-shell device status"

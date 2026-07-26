@@ -49,6 +49,12 @@ class PageLayoutBinder:
         self._layout.set_badge("captures", self._capture_count())
         self._push_device_status()
 
+    def refresh_devices(self) -> None:
+        """Refresh the link count and ARMED state on connect and disconnect. Bus events
+        keep target and capture badges current but don't cover device changes.
+        """
+        self._push_device_status()
+
     def _on_target_event(self, _topic: str, _payload: dict) -> None:
         self._layout.set_badge("targets", self._pool_count())
 
