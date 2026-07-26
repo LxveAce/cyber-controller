@@ -22,6 +22,8 @@ def _ci(fw, name):
     ("bruce", "subghz tx"),
     ("bruce", "subghz tx_from_file"),
     ("flipper", "subghz tx"),
+    # The Flipper and Bruce infrared transmit commands both require lab-only confirmation.
+    ("flipper", "ir tx"),
 ])
 def test_rf_transmit_commands_are_gated(fw, name):
     ci = _ci(fw, name)
