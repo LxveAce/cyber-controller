@@ -10,6 +10,13 @@ from src.protocols import PROTOCOLS, get_protocol
 _GATE_VERBS = {"arm", "disarm"}
 
 
+def _is_gate_or_cease(name: str) -> bool:
+    """arm/disarm (the gate) or any stop/clear/disable cease action. A cease verb that stops an
+    attack (e.g. `stopscan`) legitimately belongs in the Offensive group and is legitimately SAFE —
+    safety.py never escalates a cease action, so the guard excepts it too, not just arm/disarm."""
+    return name.strip().lower() in _GATE_VERBS or safety._is_cease(name)
+
+
 def _offensive_commands():
     for fw in sorted(PROTOCOLS):
         for ci in get_protocol(fw).get_commands():
@@ -21,7 +28,7 @@ def test_every_offensive_category_command_engages_the_gate():
     slipped = [
         f"{fw}:{ci.name!r} (danger={ci.danger!r})"
         for fw, ci in _offensive_commands()
-        if ci.name.strip().lower() not in _GATE_VERBS
+        if not _is_gate_or_cease(ci.name)
         and safety.classify(ci.name, ci) == safety.SAFE
     ]
     assert not slipped, (
@@ -29,6 +36,14 @@ def test_every_offensive_category_command_engages_the_gate():
         "give each an explicit danger= (_OFFENSIVE_CATEGORIES omits 'offensive' by design, "
         f"since arm/disarm live there): {slipped}"
     )
+
+
+def test_offensive_cease_action_is_excepted():
+    from src.protocols.base import CommandInfo
+
+    stop = CommandInfo("stopscan", "Offensive", "Stop the current offensive op")
+    assert safety.classify(stop.name, stop) == safety.SAFE
+    assert _is_gate_or_cease(stop.name)
 
 
 def test_the_guard_actually_sees_the_offensive_category():
