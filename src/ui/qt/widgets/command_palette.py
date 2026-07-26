@@ -144,6 +144,23 @@ class CommandPalette(QDialog):
         self._search.setFocus()
         self.exec_()
 
+    def prime_query(self, query: str) -> int:
+        """Pre-fill the search box with *query* and fuzzy-filter to it, selecting the top match.
+        Returns the match count. Split out from open_palette_with so a host (and tests) can prime
+        the filter without showing the modal dialog."""
+        q = query or ""
+        self._search.setText(q)
+        self._on_filter(q)
+        return self._list.count()
+
+    def open_palette_with(self, query: str) -> None:
+        """Preselect the top match for the omnibar query. Require Enter to run it so a
+        stray keystroke cannot trigger a command.
+        """
+        self.prime_query(query)
+        self._search.setFocus()
+        self.exec_()
+
     def _populate_list(self, commands: list[_Command]) -> None:
         self._list.clear()
         for cmd in commands:
