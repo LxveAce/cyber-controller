@@ -920,3 +920,22 @@ def test_osm_import_worker_parses_via_injected_fetcher(qapp):
     worker.imported.connect(lambda g: got.append(g))
     worker.run()                                           # synchronous: no live network, no thread
     assert got and len(got[0]["features"]) == 2
+
+
+def test_osm_import_failure_is_honest_not_a_silent_empty(qapp):
+    # A failed fetch must preserve the current map and report the error. An empty result would
+    # suggest there were no cameras.
+    def boom(_url):
+        raise OSError("no network")
+
+    w = FlockHeatmapTab()
+    w.set_session(_session_two_cameras())
+    assert w.camera_count == 2
+    got = []
+    worker = _fh._OsmImportWorker((0.0, 0.0, 0.1, 0.1), None, fetcher=boom)
+    worker.failed.connect(lambda m: got.append(m))
+    worker.run()
+    assert got and "no network" in got[0]
+    w._on_osm_failed(got[0])
+    assert w.camera_count == 2
+    assert "Overpass" in w._legend.text()

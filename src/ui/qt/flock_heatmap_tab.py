@@ -1322,7 +1322,8 @@ try:  # Keep projection helpers usable without Qt.
             self._btn_import_osm.setEnabled(True)
 
         def _on_osm_failed(self, msg: str) -> None:
-            self._legend.setText(f"OSM import failed: {msg}")
+            # A failed request says nothing about camera count. Preserve the existing layer.
+            self._legend.setText(f"Couldn't reach OpenStreetMap / Overpass — import failed. {msg}")
             self._btn_import_osm.setEnabled(True)
 
         def _reap_osm_worker(self, worker) -> None:
