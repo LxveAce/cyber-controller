@@ -81,9 +81,28 @@ def test_shell_nav_selects_the_surface_in_the_tabs(win):
     assert win._tabs.currentWidget() is win._operate_home
 
 
-def test_tab_bar_still_visible_this_slice(win):
-    # slice A keeps the tab-bar (hiding it is slice C) — nothing is lost, both navs work
-    assert win._tabs.tabBar().isVisibleTo(win._tabs) or not win._tabs.tabBar().isHidden()
+def test_tab_bar_is_hidden_sidebar_is_sole_nav(win):
+    assert win._tabs.tabBar().isHidden()
+    win._app_shell.select_destination("survey")
+    assert win._tabs.currentWidget() is win._survey_surface
+    win._app_shell.select_destination("flash")
+    assert win._tabs.currentWidget() is win._flash_surface
+
+
+def test_tab_bar_stays_hidden_after_a_loadout_change(win):
+    # Rebuilding the tabs for a loadout must leave the strip hidden. Qt preserves the explicit
+    # hide while tabBarAutoHide is off.
+    from src.config.loadout import default_loadout
+    win.apply_loadout(default_loadout(), persist=False)
+    assert win._tabs.tabBar().isHidden()
+
+
+def test_detach_stays_reachable_with_the_bar_hidden(win):
+    # With the tab strip hidden, detach must remain available from the palette, shortcut and
+    # API.
+    labels = [c.label for c in win._palette._commands]
+    assert "Detach Current Tab" in labels
+    assert callable(win._tabs.detach_current)
 
 
 def test_shell_sidebar_mirrors_the_visible_tab_set(win):
