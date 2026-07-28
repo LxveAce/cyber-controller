@@ -325,6 +325,7 @@ class MarauderProtocol(BaseProtocol):
         return [
             # Version 1.12.3 combines AP and station scans.
             CommandInfo("scanall", "Scanning", "Scan for APs and stations (combined)"),
+            CommandInfo("packetcount", "Scanning", "Passive per-channel packet-rate monitor"),
             CommandInfo("stopscan", "Scanning", "Stop current scan"),
             CommandInfo("list -a", "Scanning", "List discovered APs"),
             CommandInfo("list -s", "Scanning", "List discovered stations"),
@@ -358,6 +359,10 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("sniffpmkid", "Sniffing", "Sniff PMKID frames"),
             CommandInfo("sniffpwn", "Sniffing", "Sniff-then-deauth for handshakes"),
             CommandInfo("sniffraw", "Sniffing", "Raw 802.11 packet sniffing"),
+            CommandInfo("sniffprobe", "Sniffing", "Sniff probe-request frames"),
+            CommandInfo("sniffsae", "Sniffing", "Sniff WPA3 SAE-commit frames"),
+            CommandInfo("sniffpinescan", "Sniffing", "Sniff Pinescan (Pwnagotchi) frames"),
+            CommandInfo("sniffmultissid", "Sniffing", "Sniff multi-SSID (Karma-probe) frames"),
             CommandInfo("stopscan", "Sniffing", "Stop sniffing"),
             CommandInfo("ssid -a -n <name>", "SSID", "Add named SSID to list", "name"),
             CommandInfo("ssid -r <idx>", "SSID", "Remove SSID by index", "idx"),
