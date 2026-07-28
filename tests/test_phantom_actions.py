@@ -26,8 +26,11 @@ def test_flipper_ble_scan_broadcast_removed():
 
 
 def test_surviving_flipper_actions_intact():
-    """The real Flipper actions are untouched."""
+    """Flipper NFC emulation needs the interactive prompt (nfc_cli.c:107). A target action can send
+    only a single line.
+    """
     from src.models.target import TargetType
     from src.protocols import flipper
     assert flipper.TARGET_ACTIONS.get(TargetType.SUBGHZ)
-    assert flipper.TARGET_ACTIONS.get(TargetType.NFC)
+    assert flipper.TARGET_ACTIONS.get(TargetType.RFID)
+    assert not flipper.TARGET_ACTIONS.get(TargetType.NFC)

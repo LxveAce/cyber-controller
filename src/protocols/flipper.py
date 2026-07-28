@@ -203,11 +203,8 @@ class FlipperProtocol(BaseProtocol):
             CommandInfo("subghz tx_from_file <file>", "Offensive",
                         "Transmit a saved .sub file (opt: <repeat> <device 0|1>)", "file",
                         danger="lab-only"),
-            # ---- NFC ----
-            # flipper nfc opens an INTERACTIVE sub-REPL and discards same-line args, so a bare
-            # 'nfc <subcmd>' won't run as one line (nfc_cli.c:107). detect/read = phantoms; real
-            # subcmds: apdu/raw/emulate/mfu/scanner/dump/field. nfc emulate = real but REPL-only.
-            CommandInfo("nfc emulate", "Offensive", "Emulate an .nfc tag", danger="lab-only"),
+            # The NFC shell discards arguments on the opening line (nfc_cli.c).
+            CommandInfo("nfc", "NFC", "Open the interactive NFC sub-CLI (scanner/emulate/dump)"),
             CommandInfo("rfid read", "RFID", "Read 125kHz RFID"),
             CommandInfo("rfid emulate", "Offensive", "Emulate RFID tag", danger="lab-only"),
             CommandInfo("ir rx", "IR", "Receive IR signal"),
@@ -255,9 +252,8 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.SUBGHZ: [
         TargetAction("SubGHz Replay", "subghz tx", "Replay SubGHz signal via Flipper", ActionCategory.ATTACK),
     ],
-    TargetType.NFC: [
-        TargetAction("NFC Emulate", "nfc emulate", "Emulate NFC tag via Flipper", ActionCategory.ATTACK),
-    ],
+    # No NFC target action: nfc emulate no-ops as a one-liner (the flipper nfc CLI is an interactive
+    # sub-REPL, nfc_cli.c:107). NFC is reached via the bare nfc REPL-entry command, not a target action.
     TargetType.RFID: [
         TargetAction("RFID Emulate", "rfid emulate", "Emulate 125 kHz RFID tag via Flipper", ActionCategory.ATTACK),
     ],
