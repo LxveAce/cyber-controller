@@ -2112,11 +2112,18 @@ def _resolve_local(cfg: Dict) -> Tuple[str, List[Dict]]:
     return ("local", [])
 
 
+def _tree_url(sf: Dict, branch: str, rel_path: str) -> str:
+    """Share the raw branch URL between ``_fetch_tree`` and the web manifest so browser
+    and desktop fetch the same support file.
+    """
+    return sf["raw_base"].format(branch=branch).rstrip("/") + "/" + rel_path.lstrip("/")
+
+
 def _fetch_tree(sf: Dict, rel_path: str, cache: str, dest_name: str, on_line: Line) -> str:
     """Fetch a support file from a repo raw tree, trying configured branches in order."""
     last_exc: Optional[Exception] = None
     for branch in sf.get("branches", ["main", "master"]):
-        url = sf["raw_base"].format(branch=branch).rstrip("/") + "/" + rel_path.lstrip("/")
+        url = _tree_url(sf, branch, rel_path)
         try:
             return download_to(url, cache, dest_name, on_line)
         except Exception as exc:  # noqa: BLE001 — try the next branch
