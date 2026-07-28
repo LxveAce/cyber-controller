@@ -150,6 +150,28 @@ def _is_cease(name: str) -> bool:
     return (name or "").strip().lower().startswith(_CEASE_PREFIXES)
 
 
+#: These exact verbs name attacks they monitor or stop. Their firmware handlers were checked
+#: for transmission and send nothing. Keep the keyword checks for every other verb, including
+#: active scans. Explicit danger metadata still takes precedence.
+_PASSIVE_RX_VERBS: frozenset[str] = frozenset({
+    "stopspam",         # ghost_esp: cease — beacon_spam_stop(); every esp_wifi_80211_tx unreachable
+    "stopdeauth",       # ghost_esp: cease — 7 teardown fns; every TX gated behind a running flag
+    "capture -deauth",  # ghost_esp: RX pcap of deauth frames (promiscuous MGMT filter), no send
+    "capture -beacon",  # ghost_esp: RX pcap of beacon frames, no broadcast
+    "sniffbeacon",      # marauder: WIFI_SCAN_AP monitor (WIFI_MODE_NULL promiscuous RX), no TX
+    "sniffdeauth",      # marauder: WIFI_SCAN_DEAUTH monitor, RX-only
+    "bleflood",         # lxveos uses passive BLE discovery to detect advert floods
+    "defend",           # lxveos detects deauth and disassociation via a read-only STA callback
+})
+
+
+def _is_passive_rx(name: str) -> bool:
+    """True for a verb on the proven-passive allowlist — a monitor/detector/cease whose only danger
+    signal is a keyword in a passive context. Suppresses escalation ONLY for these exact, per-verb-
+    verified names (never a prefix/heuristic, so a real attack can't slip through)."""
+    return (name or "").strip().lower() in _PASSIVE_RX_VERBS
+
+
 def _description_level(desc: str) -> str:
     """Worst danger implied by a command's free-text description (narrow, unambiguous set)."""
     if not desc:
@@ -201,6 +223,9 @@ def classify(cmd: str, info: CommandInfo | None = None) -> str:
         danger = danger.strip()
         if danger:
             return danger
+    # Only exact, verified passive verbs bypass keyword escalation.
+    if _is_passive_rx(cmd):
+        return SAFE
     level = _keyword_level(cmd)
     if info is not None:
         level = worst_of(level, _metadata_level(info))

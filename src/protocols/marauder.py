@@ -379,7 +379,8 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("sniffbeacon", "Sniffing", "Sniff beacon frames"),
             CommandInfo("sniffdeauth", "Sniffing", "Sniff deauth frames"),
             CommandInfo("sniffpmkid", "Sniffing", "Sniff PMKID frames"),
-            CommandInfo("sniffpwn", "Sniffing", "Sniff-then-deauth for handshakes"),
+            # RunPwnScan in WiFiScan.cpp only listens for beacons. It never transmits.
+            CommandInfo("sniffpwn", "Sniffing", "Passively sniff Pwnagotchi beacons/handshakes"),
             CommandInfo("sniffraw", "Sniffing", "Raw 802.11 packet sniffing"),
             CommandInfo("sniffprobe", "Sniffing", "Sniff probe-request frames"),
             CommandInfo("sniffsae", "Sniffing", "Sniff WPA3 SAE-commit frames"),

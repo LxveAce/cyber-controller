@@ -325,7 +325,7 @@ def test_raw_command_without_info_unchanged():
 
 def test_hardening_never_downgrades_any_real_command():
     """Metadata must never lower a shipped command's danger level outside the passive allowlist."""
-    from src.core.safety import _SEVERITY, _keyword_level
+    from src.core.safety import _SEVERITY, _is_passive_rx, _keyword_level
     from src.protocols import PROTOCOLS, get_protocol
 
     def _old(ci):
@@ -337,15 +337,15 @@ def test_hardening_never_downgrades_any_real_command():
         if pname in ("generic", "raw"):
             continue
         for ci in get_protocol(pname).get_commands():
+            # Only exact names whose handlers send nothing qualify for the passive exception.
+            if _is_passive_rx(ci.name):
+                assert classify(ci.name, ci) == safety.SAFE, f"{pname}/{ci.name}: must be SAFE"
+                continue
             old, new = _old(ci), classify(ci.name, ci)
             assert _SEVERITY.get(new, 0) >= _SEVERITY.get(old, 0), f"{pname}/{ci.name}: {old} -> {new} DOWNGRADE"
             changed += old != new
-    # Description-keyword escalation still fires on real commands (e.g. marauder's `sniffpwn`,
-    # "sniff-then-deauth"). The CATEGORY-escalation path no longer fires on any shipped command by
-    # design: the Offensive rollout gives every offensive verb an explicit danger= ("Offensive" is
-    # deliberately NOT in _OFFENSIVE_CATEGORIES — see test_offensive_category_danger), so category
-    # escalation is now a BACKSTOP for un-annotated commands, proven directly in
-    # test_metadata_escalation_mechanism_is_live.
+    # Shipped offensive commands declare danger explicitly, so the category fallback needs a
+    # synthetic case.
     assert changed >= 1, "description-keyword escalation must still fire on a real command"
 
 
@@ -359,6 +359,46 @@ def test_metadata_escalation_mechanism_is_live():
     desc = CommandInfo("frobnicate", "Misc", "runs a deauth flood against the AP")
     assert _metadata_level(desc) == LAB_ONLY, "description-keyword escalation went dead"
     assert _metadata_level(CommandInfo("ping", "System", "check liveness")) == safety.SAFE
+
+
+def test_passive_rx_allowlist_ungates_only_proven_passive():
+    """Only verified passive commands may bypass the gate."""
+    from src.protocols import get_protocol
+
+    def _ci(fw, name):
+        return next((c for c in get_protocol(fw).get_commands() if c.name == name), None)
+
+    for fw, name in [
+        ("ghost_esp", "capture -deauth"), ("ghost_esp", "capture -beacon"),
+        ("ghost_esp", "stopspam"), ("ghost_esp", "stopdeauth"),
+        ("marauder", "sniffbeacon"), ("marauder", "sniffdeauth"),
+        ("lxveos", "bleflood"), ("lxveos", "defend"),
+    ]:
+        ci = _ci(fw, name)
+        assert ci is not None, f"{fw}/{name} not shipped — allowlist entry is stale"
+        assert classify(name, ci) == safety.SAFE, f"{fw}/{name} must be SAFE (proven passive)"
+
+    # sniffpwn only listens. blescan -ds sends SCAN_REQ and needs confirmation.
+    for fw, name in [
+        ("marauder", "attack -t deauth"), ("marauder", "blespam -t all"),
+        ("marauder", "spoofat -t <idx>"), ("ghost_esp", "attack -d"),
+        ("ghost_esp", "saeflood <password>"), ("ghost_esp", "blescan -ds"),
+        ("ghost_esp", "badusb run <file>"), ("esp32_div_serial", "nrf jam"),
+        ("bruce", "subghz txp"), ("bruce", "ir tx_raw <freq> <samples>"),
+        ("bruce", "RfSend <json>"),
+    ]:
+        ci = _ci(fw, name)
+        got = classify(name, ci) if ci else classify(name)
+        assert got != safety.SAFE, f"{fw}/{name} must STAY gated, got SAFE!"
+
+
+def test_passive_rx_allowlist_is_narrow_and_exact():
+    """A shared prefix says nothing about whether the command transmits."""
+    from src.core.safety import _is_passive_rx
+    assert _is_passive_rx("stopspam") and _is_passive_rx("Capture -Deauth".lower())
+    # sniffpwn relies on its description alone.
+    assert not _is_passive_rx("sniffpwn")
+    assert not _is_passive_rx("sniffbeaconflood") and not _is_passive_rx("stopspam-and-attack")
 
 
 def test_real_cease_command_in_offensive_category_stays_safe():

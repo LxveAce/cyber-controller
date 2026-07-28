@@ -521,6 +521,10 @@ class GhostESPProtocol(BaseProtocol):
             CommandInfo("beaconshow", "Offensive", "Show the beacon-spam list", danger="lab-only"),
             CommandInfo("beaconspamlist", "Offensive", "Beacon-spam every SSID on the list",
                         danger="lab-only"),
+            # Stopping a transmission must remain available. The stop path in cmd_wifi.c cannot
+            # transmit.
+            CommandInfo("stopspam", "Offensive", "Stop the beacon-spam attack"),
+            CommandInfo("stopdeauth", "Offensive", "Stop the deauth attack"),
             CommandInfo("karma start", "Offensive", "KARMA evil-twin: answer probes with the SSIDs clients ask for", danger="lab-only"),
             CommandInfo("karma stop", "Offensive", "Stop KARMA"),
             CommandInfo("dhcpstarve start", "Offensive", "DHCP-starvation flood (exhaust a LAN's address pool)", danger="lab-only"),
