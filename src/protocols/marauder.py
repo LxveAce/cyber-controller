@@ -409,6 +409,14 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("stopscan", "BLE", "Stop BLE operation"),
             # The firmware ignores requests without the required index.
             CommandInfo("karma -p <idx>", "Offensive", "Karma evil-twin AP (by index)", "idx"),
+            # MAC spoofing requires a lab warning even when the command name has no danger
+            # keyword.
+            CommandInfo("randapmac", "Offensive", "Randomize the AP MAC", danger="lab-only"),
+            CommandInfo("randstamac", "Offensive", "Randomize the station MAC", danger="lab-only"),
+            CommandInfo("cloneapmac -a <idx>", "Offensive", "Clone a scanned AP's MAC by index",
+                        "idx", danger="lab-only"),
+            CommandInfo("clonestamac -s <idx>", "Offensive", "Clone a scanned station MAC by index",
+                        "idx", danger="lab-only"),
             # The firmware ignores the wardrive stop argument.
             CommandInfo("wardrive", "Wardrive", "Start wardriving (GPS required)"),
             # ---- Signal Strength ----
