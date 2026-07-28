@@ -473,6 +473,10 @@ class GhostESPProtocol(BaseProtocol):
             CommandInfo("snmpprobe", "WiFi", "Probe for SNMP hosts on the joined LAN"),
             CommandInfo("enumscan", "WiFi", "Enumerate services/hosts on the joined LAN"),
             CommandInfo("congestion", "WiFi", "Channel-congestion analyzer"),
+            # On-device Flock detection is passive and independent of the OSM map import.
+            CommandInfo("flockscan", "Flock", "Scan for Flock Safety ALPR cameras"),
+            CommandInfo("flocklist", "Flock", "List detected Flock ALPR cameras"),
+            CommandInfo("flockstop", "Flock", "Stop the Flock ALPR scan"),
             # WiFi attacks
             CommandInfo("attack -d", "Offensive", "Deauthentication attack (needs a prior select -a)", danger="lab-only"),
             CommandInfo("attack -e", "Offensive", "EAPOL logoff (works where 802.11w PMF blocks classic deauth)", danger="lab-only"),
