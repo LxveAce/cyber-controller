@@ -319,3 +319,28 @@ def test_activity_log_emit_shape_and_blank_drop(qapp):
     bus.emit_line("crack", "bad", "nonsense")
     bus.emit_line("crack", "err", "error")
     assert seen == [("flash", "info", "hello"), ("crack", "info", "bad"), ("crack", "error", "err")]
+
+
+def test_scan_and_flash_tabs_tee_to_activity_bus(qapp, isolated_settings):
+    # Multi-board start and stop messages require a controller outside this fixture.
+    from src.core.activity_log import activity_log
+    from src.ui.qt.flock_heatmap_tab import FlockHeatmapTab
+    from src.ui.qt.software_tab import SoftwareTab
+    from src.ui.qt.wardrive_tab import WardriveTab
+
+    seen: "list[tuple[str, str]]" = []
+
+    def collector(source, _level, text):
+        seen.append((source, text))
+
+    activity_log().line.connect(collector)
+    try:
+        WardriveTab()._logmsg("scanning channel 6")
+        SoftwareTab()._log("writing image 50%")
+        FlockHeatmapTab()._on_live_line("COM7 busy, scan not started")
+    finally:
+        activity_log().line.disconnect(collector)
+
+    assert ("wardrive", "scanning channel 6") in seen
+    assert ("os-flash", "writing image 50%") in seen
+    assert ("flock", "COM7 busy, scan not started") in seen

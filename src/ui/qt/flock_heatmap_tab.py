@@ -1174,6 +1174,10 @@ try:  # Keep projection helpers usable without Qt.
         def _on_live_line(self, msg: str) -> None:
             # A port error or missing dependency must stay visible after the worker stops.
             self._live_log.appendPlainText(msg)
+            # Tee to the app-wide terminal too, so the persistent console reflects Flock live-scan
+            # activity instead of it dead-ending in this tab's own live-log pane.
+            from src.core.activity_log import activity_log
+            activity_log().emit_line("flock", msg)
 
         def _on_live_stopped(self) -> None:
             self._live_worker = None
