@@ -154,8 +154,10 @@ def _is_cease(name: str) -> bool:
 #: for transmission and send nothing. Keep the keyword checks for every other verb, including
 #: active scans. Explicit danger metadata still takes precedence.
 _PASSIVE_RX_VERBS: frozenset[str] = frozenset({
-    "stopspam",         # ghost_esp: cease — beacon_spam_stop(); every esp_wifi_80211_tx unreachable
-    "stopdeauth",       # ghost_esp: cease — 7 teardown fns; every TX gated behind a running flag
+    "stopspam",         # ghost_esp stops beacon spam. No transmit call is reachable.
+    "stopdeauth",       # ghost_esp teardown gates transmission on running flags
+    "stopsaeflood",     # ghost_esp stops the SAE flood without transmitting
+    "stopattack",       # esp32_div_serial stops the attack without transmitting
     "capture -deauth",  # ghost_esp: RX pcap of deauth frames (promiscuous MGMT filter), no send
     "capture -beacon",  # ghost_esp: RX pcap of beacon frames, no broadcast
     "sniffbeacon",      # marauder: WIFI_SCAN_AP monitor (WIFI_MODE_NULL promiscuous RX), no TX
