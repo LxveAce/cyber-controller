@@ -356,6 +356,16 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("attack -t beacon -a", "Offensive", "Beacon spam (rickroll SSIDs)"),
             CommandInfo("attack -t probe", "Offensive", "Probe request flood"),
             CommandInfo("attack -t rickroll", "Offensive", "Rickroll beacon attack"),
+            # Keep explicit danger labels even where the command name triggers a warning.
+            CommandInfo("attack -t badmsg", "Offensive", "Malformed-frame (bad-msg) attack",
+                        danger="lab-only"),
+            CommandInfo("attack -t sae", "Offensive", "WPA3 SAE-commit flood", danger="lab-only"),
+            CommandInfo("attack -t csa", "Offensive", "Channel-switch-announcement attack",
+                        danger="lab-only"),
+            CommandInfo("attack -t quiet", "Offensive", "802.11 Quiet-element attack",
+                        danger="lab-only"),
+            CommandInfo("attack -t sleep", "Offensive", "Force-sleep (power-save) attack",
+                        danger="lab-only"),
             CommandInfo("stopscan", "Offensive", "Stop current attack"),
             # The captive portal collects credentials. Keep its stop action available. The
             # firmware leaves reset and acknowledgement unimplemented and expects streamed HTML
