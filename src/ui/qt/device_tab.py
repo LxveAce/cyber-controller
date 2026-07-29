@@ -219,6 +219,10 @@ class DeviceTab(QWidget):
 
     def _apply_device_layout(self, layout) -> None:
         self._splitter.setOrientation(Qt.Vertical if layout.stack_panels else Qt.Horizontal)
+        # Compact layouts must keep the arm indicator, detector alerts and connection health
+        # visible. Interface mode controls a separate set of widgets.
+        for lbl in (self._caps_label, self._telemetry_label, self._snapshot_label):
+            lbl.setVisible(not layout.collapse_chrome)
 
     def _build_ui(self) -> None:
         root = QHBoxLayout(self)
