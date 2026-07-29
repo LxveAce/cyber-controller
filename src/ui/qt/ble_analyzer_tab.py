@@ -311,8 +311,17 @@ try:
             self._timer = QTimer(self)
             self._timer.setInterval(1000)
             self._timer.timeout.connect(self._refresh)
-            self._timer.start()
             self._relayout_ble(force=True)   # seed the stat-grid column count
+
+        # Pause the refresh timer while hidden.
+        def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+            super().showEvent(ev)
+            self._refresh()
+            self._timer.start()
+
+        def hideEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+            super().hideEvent(ev)
+            self._timer.stop()
 
         # ── responsive layout (Wave-3) ──
         def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
