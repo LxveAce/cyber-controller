@@ -1,9 +1,5 @@
-"""Perf: the Broadcast / Wi-Fi / BLE tabs' refresh timers run only while the tab is visible.
-
-These three tabs previously started a 1s (analyzers) / 4s (broadcast) refresh timer in __init__ and
-never stopped it, so a hidden tab kept recomputing + repainting off-screen forever. They now start
-the timer on showEvent and stop it on hideEvent (like Operate/Health/Nodes), so a background tab
-costs ~0. Offscreen Qt.
+"""Hidden tabs should stop periodic refreshes to avoid recomputing invisible views. Single-shot
+debounce timers stop themselves and wardrive timers follow the scan lifecycle.
 """
 from __future__ import annotations
 
@@ -42,7 +38,32 @@ def _ble():
     return BleAnalyzerTab()
 
 
-@pytest.mark.parametrize("factory", [_broadcast, _wifi, _ble])
+def _operate():
+    from src.core.device_manager import DeviceManager
+    from src.ui.qt.operate_tab import OperateTab
+    return OperateTab(DeviceManager())
+
+
+class _FakeNodesCtrl:
+    def is_unlocked(self):
+        return True
+
+    def list_rows(self):
+        return []
+
+
+def _nodes():
+    from src.ui.qt.nodes_tab import NodesTab
+    return NodesTab(controller=_FakeNodesCtrl())
+
+
+def _health():
+    from src.core.health_monitor import HealthMonitor
+    from src.ui.qt.health_tab import HealthTab
+    return HealthTab(HealthMonitor())
+
+
+@pytest.mark.parametrize("factory", [_broadcast, _wifi, _ble, _operate, _nodes, _health])
 def test_refresh_timer_runs_only_while_visible(qapp, factory):
     tab = factory()
     assert not tab._timer.isActive()
