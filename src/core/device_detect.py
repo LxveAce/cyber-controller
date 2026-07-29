@@ -54,6 +54,13 @@ FIRMWARE_SIGNATURES: Dict[str, str] = {
     "esp32-div":  r"ESP32.?DIV\s+[Vv]?([\d.]+)",
     "flipper":    r"Flipper\s+Zero\s+[Vv]?([\d.]+)",
     "evil-portal": r"Evil.?Portal\s+[Vv]?([\d.]+)",
+    # Vampire Deauther — the AmebaD / BW16 (RTL8720DN) deauth firmware CC flashes via the rtl8720
+    # backend's "Vampire Deauther AmebaD bundle". HIL-grounded on its runtime banner
+    # `[Vampire Deauther Ready]` (machine `extra`, COM38, 2026-07-28). Checked BEFORE the generic
+    # "bw16" Realtek-SDK boot banner so a running board is named by its firmware, not the bare chip
+    # family (it shares the BW16's CH340 VID/PID, so the app banner is the only reliable tell).
+    # Closes CC-DEAUTHER-UNDETECTED-0724 — the board was unidentified: no signature matched it.
+    "vampire-deauther": r"Vampire\s+Deauther(?:\s+v?([\d.]+))?",
     # The Realtek SDK banner distinguishes BW16 from ESP32 even without a version.
     "bw16":       r"(?:RTL8720|BW16|AmebaD|rltk_wlan|RTL_HalBleMacInit|hci_read_rom_check)\w*\s*v?([\d.]*)",
     # LxveOS (the LxveAce security-panel firmware): the machine-readable "LXVEOS/1 status …" line or a

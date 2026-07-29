@@ -49,6 +49,21 @@ def test_match_firmware_bw16_banner_version_is_empty_string():
     assert ver == ""
 
 
+def test_match_firmware_vampire_deauther_banner():
+    # The captured Vampire Deauther banner has no Realtek marker or version.
+    assert dd.match_firmware("[Vampire Deauther Ready]") == ("vampire-deauther", None)
+
+
+def test_match_firmware_vampire_deauther_captures_version():
+    assert dd.match_firmware("Vampire Deauther v2.1 ready") == ("vampire-deauther", "2.1")
+
+
+def test_match_firmware_vampire_beats_generic_bw16():
+    # A BW16 boot log can precede the app banner. Check the specific firmware first.
+    name, _ = dd.match_firmware("rltk_wlan init done\n[Vampire Deauther Ready]")
+    assert name == "vampire-deauther"
+
+
 def test_match_firmware_no_match():
     assert dd.match_firmware("nothing recognizable here") == (None, None)
 
