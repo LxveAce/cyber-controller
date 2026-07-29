@@ -23,6 +23,19 @@ def test_merged_firmware_is_one_segment_at_app_offset():
     assert entry["segments"] == [{"offset": "0x0", "url": "https://x/ESP32.bin"}]
 
 
+def test_zip_bundle_carries_the_member_to_extract():
+    # The manifest needs the member name so the browser extracts the same image as the desktop
+    # instead of writing the archive.
+    ghost = fc.get_profile("ghostesp")
+    asset = _asset("ACE_S3.zip", "https://x/ACE_S3.zip", "esp32s3")
+    asset["zip_member"] = "merged.bin"
+    seg = variant_entry(ghost, asset)["segments"][0]
+    assert seg["url"] == "https://x/ACE_S3.zip"
+    assert seg["zip_member"] == "merged.bin"
+    plain = variant_entry(ghost, _asset("ESP32.bin", "https://x/ESP32.bin", "esp32"))["segments"][0]
+    assert "zip_member" not in plain
+
+
 def test_marauder_multi_file_segments_have_the_right_offsets_and_flashfiles_urls():
     # Marauder ships only the app image. Resolve the supporting files from the profile through
     # the same URL helper the desktop downloader uses.
