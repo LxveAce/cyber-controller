@@ -127,6 +127,22 @@ class SettingsTab(QWidget):
         flash_outer.addLayout(flash_form)
         self._cards.append(flash_card)
 
+        iface_card, iface_outer = _make_card("Interface")
+        iface_form = QFormLayout()
+        iface_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self._touch_mode_combo = QComboBox()
+        self._touch_mode_combo.addItem("Auto (detect a touchscreen)", "auto")
+        self._touch_mode_combo.addItem("On (force touch-sized controls)", "on")
+        self._touch_mode_combo.addItem("Off (force pointer-sized controls)", "off")
+        self._touch_mode_combo.setToolTip(
+            "Touch mode sizes the responsive layout — bigger hit targets and the touch stacking on "
+            "the Nodes/Crack screens. Auto detects a touch device; force it On for a touchscreen "
+            "deck where detection is unreliable. Takes full effect on the next window resize or "
+            "restart. (Auto-detection is not yet validated on real touch hardware.)")
+        iface_form.addRow("Touch mode:", self._touch_mode_combo)
+        iface_outer.addLayout(iface_form)
+        self._cards.append(iface_card)
+
         # Sharing and deduplication are always on. The pool keys targets by type and MAC.
         self._comm_card, comm_outer = _make_card("Cross-Communication")
         comm_card = self._comm_card
@@ -290,7 +306,9 @@ class SettingsTab(QWidget):
         """
         from src.ui.qt.layout_profile import layout_profile, settings_layout
         dpi = self.logicalDpiX() or 96
-        profile = layout_profile(max(1, self.width()), max(1, self.height()), touch=False, dpi=dpi)
+        from src.ui.qt.touch_mode import touch_active
+        profile = layout_profile(max(1, self.width()), max(1, self.height()),
+                                 touch=touch_active(), dpi=dpi)
         if not force and profile.size == self._last_settings_size:   # debounce on the size class
             return
         self._last_settings_size = profile.size
@@ -354,10 +372,19 @@ class SettingsTab(QWidget):
         self._secure_container_check.toggled.connect(self._mark_dirty)
         self._wigle_token_edit.textChanged.connect(self._mark_dirty)
         self._wdgwars_token_edit.textChanged.connect(self._mark_dirty)
+        self._touch_mode_combo.currentIndexChanged.connect(self._on_touch_mode_changed)
 
     def _mark_dirty(self, *_args) -> None:
         if not self._loading:
             self._dirty = True
+
+    def _on_touch_mode_changed(self, *_args) -> None:
+        """Apply touch mode immediately for the next layout and mark the change for
+        Save. During load this sets the global override from the saved value.
+        """
+        from src.ui.qt.touch_mode import set_touch_mode
+        set_touch_mode(self._touch_mode_combo.currentData())
+        self._mark_dirty()
 
     def _load_into_ui(self, settings: dict) -> None:
         """Populate widgets from a settings dict. Sets _loading so the change signals wired in
@@ -374,6 +401,10 @@ class SettingsTab(QWidget):
 
         flash = settings.get("flash", {})
         self._set_combo_text(self._flash_baud_combo, str(flash.get("flash_baud", 921600)))
+
+        interface = settings.get("interface", {})
+        tm_idx = self._touch_mode_combo.findData(str(interface.get("touch_mode", "auto")))
+        self._touch_mode_combo.setCurrentIndex(tm_idx if tm_idx >= 0 else 0)
 
         sec = settings.get("safety", {})
         self._confirm_dangerous_check.setChecked(bool(sec.get("confirm_dangerous", True)))
@@ -428,12 +459,12 @@ class SettingsTab(QWidget):
             # so without carrying it forward a Save would reset it to False and
             # re-show the first-run disclaimer on next launch.
             "_disclaimer_ack": disk.get("_disclaimer_ack", False),
-            # Same hazard for the interface section (Simple/Pro mode + the de-bloat loadout) and its
-            # first-run ack — this tab owns no widgets for them, so rebuilding the dict without
-            # carrying them forward makes save_settings' deep-merge reset mode to 'pro', DROP the
-            # loadout, and reset _interface_mode_ack to False: a plain Save silently undoes the Simple
-            # choice + loadout and re-arms both first-run choosers on the next launch.
-            "interface": disk.get("interface", {}),
+            # Only touch mode has a control here. Preserve the interface mode, loadout and
+            # acknowledgement so Save cannot reset them or reopen the first-run dialogs.
+            "interface": {
+                **disk.get("interface", {}),
+                "touch_mode": self._touch_mode_combo.currentData(),
+            },
             "_interface_mode_ack": disk.get("_interface_mode_ack", False),
             # This tab edits only updates.enabled. Preserve the saved check results and
             # suppression choices.

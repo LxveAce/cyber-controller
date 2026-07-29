@@ -55,6 +55,9 @@ DEFAULTS: dict[str, Any] = {
     # chosen by each tab's set_ui_mode().
     "interface": {
         "mode": "pro",
+        # Auto uses QTouchDevice and remains unverified on touch hardware. The manual override
+        # forces touch sizing and stacking.
+        "touch_mode": "auto",
     },
     # Suppression controls the prompt. Enabled startup checks still run, and manual checks
     # ignore enabled. A larger release gap than suppressed_at_behind allows a new prompt.

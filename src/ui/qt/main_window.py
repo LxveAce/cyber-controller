@@ -236,7 +236,9 @@ class CyberControllerWindow(QMainWindow):
             return
         from src.ui.qt.layout_profile import layout_profile
         dpi = self.logicalDpiX() or 96
-        profile = layout_profile(max(1, self.width()), max(1, self.height()), touch=False, dpi=dpi)
+        from src.ui.qt.touch_mode import touch_active
+        profile = layout_profile(max(1, self.width()), max(1, self.height()),
+                                 touch=touch_active(), dpi=dpi)
         if profile.size == self._last_shell_size:   # debounce: relayout only on a size-class change
             return
         self._last_shell_size = profile.size
@@ -505,6 +507,14 @@ class CyberControllerWindow(QMainWindow):
         self._refresh_home_summary()
 
         self._apply_ui_mode(self._load_ui_mode(), persist=False)
+
+        # Apply the saved touch setting before the first layout pass.
+        try:
+            from src.config.settings import load_settings
+            from src.ui.qt.touch_mode import set_touch_mode
+            set_touch_mode(str(load_settings().get("interface", {}).get("touch_mode", "auto")))
+        except Exception:  # noqa: BLE001 — never let a settings read block window construction
+            pass
 
         try:
             self._tabs.restore_detached(self._qsettings.value("detached_tabs", "") or "")
