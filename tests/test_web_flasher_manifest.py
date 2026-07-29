@@ -35,6 +35,13 @@ def test_zip_bundle_carries_the_member_to_extract():
     plain = variant_entry(ghost, _asset("ESP32.bin", "https://x/ESP32.bin", "esp32"))["segments"][0]
     assert "zip_member" not in plain
 
+    # esptool-js can't write UF2 images. Leave them unavailable in the browser.
+    uf2 = _asset("meshtastic-rak4631.zip", "https://x/firmware-nrf52.zip", "esp32s3")
+    uf2["zip_member"] = "firmware-rak4631.uf2"
+    uf2["offset"] = "0x0"
+    uf2_seg = variant_entry(ghost, uf2)["segments"][0]
+    assert "zip_member" not in uf2_seg
+
 
 def test_marauder_multi_file_segments_have_the_right_offsets_and_flashfiles_urls():
     # Marauder ships only the app image. Resolve the supporting files from the profile through
