@@ -538,6 +538,17 @@ try:  # Keep projection helpers usable without Qt.
             self._osm_fetcher = None   # Tests can supply a fetcher in place of network access.
 
             root = QVBoxLayout(self)
+            # There is no built-in offline catalog. Data comes from scans, saved files or OSM
+            # imports.
+            self._wip_banner = QLabel(
+                "⚠ Work in progress — the offline known-camera catalog (F3) isn't built yet. "
+                "Today this maps only live-scan, loaded, and OSM-imported detections.")
+            self._wip_banner.setObjectName("flockWipBanner")
+            self._wip_banner.setWordWrap(True)
+            self._wip_banner.setStyleSheet(
+                "color:#d29922;background:#1c1908;border:1px solid #493c0e;"
+                "border-radius:4px;padding:5px 8px;font-weight:600;")
+            root.addWidget(self._wip_banner)
             self._last_flock_size: "Optional[str]" = None   # Wave-3: size class (debounce)
             _note = QLabel(
                 "Cameras appear from a live scan or a loaded cameras.geojson, on a real street "

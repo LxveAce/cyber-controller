@@ -239,6 +239,15 @@ def test_widget_empty_is_safe(qapp):
     assert (img.width(), img.height()) == (800, 600)
 
 
+def test_wip_banner_is_present_and_honest(qapp):
+    # The known-camera catalog is incomplete. Make that visible in the tab.
+    w = FlockHeatmapTab()
+    assert w._wip_banner.isVisibleTo(w)
+    text = w._wip_banner.text().lower()
+    assert "work in progress" in text
+    assert "f3" in text
+
+
 def test_widget_renders_cameras_from_session(qapp):
     w = FlockHeatmapTab()
     w.set_session(_session_two_cameras())
