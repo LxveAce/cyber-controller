@@ -19,6 +19,15 @@ from src.ui.qt.theme.colors import ACCENT
 # Tab / surface label -> icon basename (from the wiring kit's 1:1 map). Used both for direct wiring and for the
 # detached-tab restore path, so a tab keeps its icon after being popped out and back in.
 TAB_ICONS = {
+    "RIG": "connect",
+    "HUNT": "analyze",
+    "OPERATE": "operate",
+    "CRACK": "crack-lab",
+    "MAP": "survey",
+    "Home": "operate",             # the OPERATE launcher sub-view
+    "Mesh": "cross-comm",
+    "Wi-Fi": "network",            # HUNT Wi-Fi analyzer sub-view
+    "BLE": "ble",                  # HUNT BLE analyzer sub-view
     "Connect": "connect",
     "Operate": "operate",
     "Network": "network",

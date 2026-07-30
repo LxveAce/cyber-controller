@@ -54,15 +54,12 @@ def test_apply_loadout_hides_unused_tabs(qapp, isolated_settings):
         lo = {"full_stack": False, "configured": True, "firmwares": ["meshtastic"], "hardware": []}
         win.apply_loadout(lo, persist=False)
         labels = _labels(win)
-        # WS-6 A + capstone fix: post-reorg every surface is ALWAYS (Analyze is now always shown because it
-        # holds the offline Crack Lab + BLE Analyzer), so a mesh-only loadout hides no top-level SURFACE — it
-        # only ever grouped the sub-views. This test now locks the grouping invariant: sub-views are never
-        # top-level, and all six surfaces stay reachable. ("Network" is gone entirely — replaced by "Analyze".)
-        assert "Network" not in labels
-        for subview in ("Devices", "Health", "Software OS", "Targets", "All Devices", "Macros",
-                        "Wardrive", "Cross-Comm", "Crack Lab", "Flock Map"):
-            assert subview not in labels  # grouped into a surface, never a top-level label post-regroup
-        for core in ("Flash", "Connect", "Operate", "Survey", "Analyze", "Settings"):
+        # A mesh-only loadout still needs all five top-level tabs and Settings.
+        assert "Network" not in labels and "Analyze" not in labels
+        for subview in ("Devices", "Health", "Software OS", "Targets", "Control", "Macros",
+                        "Wardrive", "Cross-Comm", "Crack Lab", "Flock Map", "Graph"):
+            assert subview not in labels
+        for core in ("RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
             assert core in labels
         win.apply_loadout(L.full_stack_loadout(), persist=False)
         assert len(_labels(win)) == len(L.TAB_ORDER)
@@ -77,9 +74,8 @@ def test_loadout_gps_and_usb_os_gates(qapp, isolated_settings):
               "firmwares": ["marauder"], "hardware": ["esp32", "gps", "usb_os"]}
         win.apply_loadout(lo, persist=False)
         labels = _labels(win)
-        # S4 regroup: Wardrive/Targets are Operate sub-views and Software OS is a Flash sub-view now, so at top
-        # level we assert the always-shown "Operate" + "Flash" surfaces (which hold them) are present.
-        assert "Operate" in labels and "Flash" in labels
+        # Wardrive, Targets and Software OS appear inside MAP, HUNT and DEVICE respectively.
+        assert "MAP" in labels and "HUNT" in labels and "RIG" in labels
         for sub in ("Wardrive", "Targets", "Software OS"):
             assert sub not in labels
     finally:

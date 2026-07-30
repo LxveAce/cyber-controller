@@ -33,9 +33,9 @@ def _tab_labels(win):
 
 def test_operate_home_tab_is_embedded_additively(window):
     labels = _tab_labels(window)
-    assert "Operate Home" in labels
-    # every existing top-level tab is still present — the embed is additive, not a disruption
-    for existing in ("Flash", "Connect", "Operate", "Survey", "Analyze", "Settings"):
+    assert "OPERATE" in labels
+    assert window._operate_surface.widget(0) is window._operate_home   # Home leads the OPERATE sub-views
+    for existing in ("RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
         assert existing in labels
 
 
@@ -47,11 +47,10 @@ def test_operate_home_has_no_duplicate_analyzers(window):
 
 
 def test_operate_home_wifi_tile_navigates_to_the_real_analyzer(window):
-    # tapping the Wi-Fi tile routes to the Analyze surface's ONE real analyzer, not an embedded dupe
     if window._wifi_analyzer is None:
         pytest.skip("no Wi-Fi analyzer in this build")
     window._operate_home._grid.domain_selected.emit("wifi")
-    assert window._network_surface.currentWidget() is window._wifi_analyzer
+    assert window._hunt_surface.currentWidget() is window._wifi_analyzer
 
 
 def test_the_one_real_wifi_analyzer_is_fed_by_the_shared_tap(window):

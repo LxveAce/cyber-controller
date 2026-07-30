@@ -23,51 +23,41 @@ def test_empty_configured_fails_open():
 
 
 def test_core_tabs_always_visible():
-    # S4 regroup: Devices+Health folded into the always-shown "Connect" surface and Macros into "Operate", so
-    # the core always-visible top-level tabs are the surfaces (Connect/Operate), not their members.
+    # Loadouts can group tools under a tab but must leave every top-level tab reachable.
     lo = {"full_stack": False, "configured": True, "firmwares": ["meshtastic"], "hardware": []}
     vis = L.visible_tabs(lo)
-    for core in ("Flash", "Connect", "Operate", "Settings"):
+    for core in ("RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
         assert core in vis
     for sub in ("Devices", "Health"):
-        assert sub not in vis  # Connect sub-views now, never top-level
+        assert sub not in vis  # RIG sub-views now, never top-level
 
 
-def test_analyze_surface_always_shown_holds_offline_tools():
-    # WS-6 A + capstone fix: "Analyze" (the surface previously labelled "Network") is now ALWAYS shown, not
-    # wifi-gated. Unlike the old Network (Graph + Cross-Comm only), Analyze also holds the OFFLINE Crack Lab
-    # (cracks a saved .pcap/.hc22000, no radio) and the BLE Analyzer (BLE, not wifi_scanning) — gating the
-    # whole surface on wifi would hide those functional, hardware-independent tools from a mesh-only loadout.
-    # So no top-level surface is wifi-gated anymore; real de-bloat is firmware-level + a per-sub-tab follow-up.
+def test_offline_tools_live_under_always_shown_verbs():
+    # A Wi-Fi requirement would hide offline captures and BLE tools from mesh users.
     lo = {"full_stack": False, "configured": True, "firmwares": ["meshtastic"], "hardware": []}
     vis = L.visible_tabs(lo)
-    assert "Analyze" in vis                # always shown now — holds the offline Crack Lab + BLE Analyzer
-    assert "Network" not in vis            # the old label is gone
-    for sub in ("Targets", "All Devices", "Cross-Comm", "Crack Lab", "Graph"):
-        assert sub not in vis              # sub-views now, never top-level
-    # Every surface shows for any configured loadout (all surfaces are ALWAYS post-reorg).
+    assert "CRACK" in vis and "HUNT" in vis
+    assert "Analyze" not in vis and "Network" not in vis
+    for sub in ("Targets", "Control", "Cross-Comm", "Crack Lab", "Graph"):
+        assert sub not in vis
     assert set(vis) == set(L.TAB_ORDER)
 
 
-def test_operate_surface_always_shown_holds_wardrive():
-    # S4 regroup: Wardrive (gps-gated) is now a sub-view of the always-shown "Operate" surface, so gps no
-    # longer gates a *top-level* tab. Per-sub-tab gps gating inside Operate is a tracked follow-up (loadout is
-    # surface-granularity today). Operate itself is always present because Macros (ALWAYS) anchors it.
+def test_map_surface_always_shown_holds_wardrive():
+    # Wardrive belongs to MAP. GPS availability cannot hide the whole tab.
     no_gps = {"full_stack": False, "configured": True, "firmwares": ["marauder"], "hardware": ["esp32"]}
-    assert "Operate" in L.visible_tabs(no_gps)
-    assert "Wardrive" not in L.visible_tabs(no_gps)  # not a top-level tab — it's an Operate sub-view
+    assert "MAP" in L.visible_tabs(no_gps)
+    assert "Wardrive" not in L.visible_tabs(no_gps)
     with_gps = {**no_gps, "hardware": ["esp32", "gps"]}
-    assert "Operate" in L.visible_tabs(with_gps)
+    assert "MAP" in L.visible_tabs(with_gps)
 
 
-def test_software_os_is_a_flash_subview():
-    # S4 regroup: Software OS folded into the always-shown "Flash" surface, so it is no longer a usb_os-gated
-    # top-level tab. Per-sub-tab gating (hide Software OS inside Flash when no usb_os hardware) is a documented
-    # follow-up — same tradeoff as Wardrive/gps inside the Operate surface.
+def test_software_os_is_a_rig_subview():
+    # Software OS shares DEVICE with Firmware, so the tab stays visible without usb_os.
     no_os = {"full_stack": False, "configured": True, "firmwares": ["marauder"], "hardware": ["esp32"]}
     vis = L.visible_tabs(no_os)
-    assert "Software OS" not in vis   # not a top-level tab anymore (it's a Flash sub-view)
-    assert "Flash" in vis            # the surface that holds it is always shown
+    assert "Software OS" not in vis   # not a top-level tab anymore (it's a RIG sub-view)
+    assert "RIG" in vis              # the surface that holds it is always shown
 
 
 def test_firmware_filtering():
