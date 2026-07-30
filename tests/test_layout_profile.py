@@ -246,3 +246,32 @@ def test_deciders_dpi_normalized():
     p = layout_profile(1920, 1080, dpi=192)
     assert p.size == "regular"
     assert settings_layout(p).columns == 2 and operate_layout(p).columns == 2
+
+
+def test_nav_mode_desktop_is_docked_sidebar():
+    p = layout_profile(1440, 900)
+    assert p.nav_mode == "sidebar" and p.terminal_docked is True and p.rail_px == 200
+
+
+def test_nav_mode_regular_pointer_is_sidebar():
+    p = layout_profile(900, 700)  # regular width with a pointer
+    assert p.nav_mode == "sidebar" and p.terminal_docked is True
+
+
+def test_nav_mode_touch_deck_collapses_to_rail():
+    # A seven-inch touch display can have regular width and still need the icon rail.
+    p = layout_profile(800, 480, touch=True)
+    assert p.size == "regular"
+    assert p.nav_mode == "rail" and p.rail_px == 64 and p.terminal_docked is False
+
+
+def test_nav_mode_phone_is_bottombar():
+    p = layout_profile(400, 800, touch=True)
+    assert p.nav_mode == "bottombar" and p.rail_px == 0 and p.terminal_docked is False
+
+
+def test_nav_fields_default_on_bare_construction():
+    # Existing callers can omit the navigation fields.
+    p = LayoutProfile(size="regular", density="pointer", depth_hint="pro", columns=2,
+                      min_target_pt=28, dense_chrome=False, ref_width=900.0, ref_height=700.0)
+    assert p.nav_mode == "sidebar" and p.rail_px == 200 and p.terminal_docked is True

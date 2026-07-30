@@ -30,6 +30,10 @@ class LayoutProfile:
     dense_chrome: bool   # collapse toolbars / prefer overflow menus when True
     ref_width: float     # dpi-normalized width the classification was made on
     ref_height: float    # dpi-normalized height
+    # Touch density can change navigation even at the same width.
+    nav_mode: str = "sidebar"
+    rail_px: int = 200              # nav rail/sidebar width in reference points (0 when bottombar)
+    terminal_docked: bool = True    # docked terminal (True) vs a pull-up/full-screen sheet
 
     @property
     def is_compact(self) -> bool:
@@ -77,6 +81,15 @@ def layout_profile(
     min_target_pt = TOUCH_TARGET_PT if touch else POINTER_TARGET_PT
     dense_chrome = size == "compact"
 
+    if size == "compact":
+        nav_mode, rail_px, terminal_docked = "bottombar", 0, False          # phone: bottom tab bar
+    elif size == "regular" and touch:
+        # An 800 by 480 touch display has regular width but still needs a narrow rail and an
+        # undocked terminal.
+        nav_mode, rail_px, terminal_docked = "rail", 64, False
+    else:
+        nav_mode, rail_px, terminal_docked = "sidebar", 200, True   # desktop / regular-pointer
+
     return LayoutProfile(
         size=size,
         density=density,
@@ -86,6 +99,9 @@ def layout_profile(
         dense_chrome=dense_chrome,
         ref_width=ref_width,
         ref_height=ref_height,
+        nav_mode=nav_mode,
+        rail_px=rail_px,
+        terminal_docked=terminal_docked,
     )
 
 
