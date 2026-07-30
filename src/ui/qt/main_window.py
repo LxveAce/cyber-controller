@@ -242,6 +242,7 @@ class CyberControllerWindow(QMainWindow):
 
     def _apply_shell_layout(self, profile) -> None:
         self._app_shell.set_nav_mode(profile.nav_mode)
+        self._app_shell.set_touch_density(profile.min_target_pt)   # 44px+ hit targets on touch
         # A second splitter pane, when present, holds the terminal.
         splitter = getattr(self, "_main_splitter", None)
         if splitter is not None and splitter.count() > 1:

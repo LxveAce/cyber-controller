@@ -105,6 +105,16 @@ def layout_profile(
     )
 
 
+def min_target_qss(min_target_pt: int) -> str:
+    """Return QSS for a minimum hit height. A nonpositive target returns '' so the
+    widget can clear touch styling for a pointer.
+    """
+    pt = int(min_target_pt)
+    if pt <= 0:
+        return ""
+    return f"QPushButton, QToolButton, QComboBox, QLineEdit {{ min-height: {pt}px; }}"
+
+
 # ── Per-screen layout decisions (pure; the widgets apply them) ──────────────────────────────────
 # Wave-3 rebuild: keep each screen's "how do I arrange for this profile" decision here as pure data,
 # so it's unit-testable without a live Qt widget. The widget only maps the decision to Qt calls.
