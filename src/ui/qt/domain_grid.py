@@ -21,6 +21,9 @@ _DOMAINS: tuple[tuple[str, str, str, str], ...] = (
     ("settings", "⚙", "Settings", "Device, interface, and accessibility"),
 )
 
+# These domains have no screen yet. Leave their tiles disabled.
+_ROADMAP: dict[str, str] = {"gps": "P4 · opens in MAP", "subghz": "P4 · opens in MAP"}
+
 
 class DomainGrid(QWidget):
     """The OPERATE HOME domain tile grid. ``domain_selected(key)`` fires when a tile is chosen."""
@@ -32,9 +35,14 @@ class DomainGrid(QWidget):
         self._cards: dict[str, OperationCard] = {}
         tiles: list[QWidget] = []
         for key, icon, title, desc in _DOMAINS:
-            card = OperationCard(icon, title, desc)
-            # Bind the key per-iteration; activating the card announces which domain was chosen.
-            card.activated.connect(lambda _=False, k=key: self.domain_selected.emit(k))
+            roadmap = _ROADMAP.get(key)
+            card = OperationCard(icon, title, roadmap or desc)
+            if roadmap:
+                # Disabled tiles cannot emit domain_selected.
+                card.setEnabled(False)
+            else:
+                # Bind the key per-iteration; activating the card announces which domain was chosen.
+                card.activated.connect(lambda _=False, k=key: self.domain_selected.emit(k))
             self._cards[key] = card
             tiles.append(card)
         self._grid = ResponsiveTileGrid(tiles)
@@ -45,6 +53,10 @@ class DomainGrid(QWidget):
     def domain_keys(self) -> list[str]:
         """The domain keys, in display order."""
         return [d[0] for d in _DOMAINS]
+
+    def roadmap_keys(self) -> list[str]:
+        """Disabled domains shown in grey."""
+        return list(_ROADMAP)
 
     @property
     def grid(self) -> ResponsiveTileGrid:
