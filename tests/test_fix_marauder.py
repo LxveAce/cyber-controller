@@ -13,11 +13,20 @@ def test_marauder_tokens_corrected():
     assert any("sniffbt" in n for n in names)
     assert "blescan" not in names and "bletrack" not in names
     assert any("sourapple" in n for n in names) and not any("blespam -t apple" == n for n in names)
-    # Real signal verb is `sigmon` (CommandLine.h:67 SIGSTREN_CMD="sigmon"); `foxhunt` is the
-    # phantom — absent from v1.12.3. (A prior QA-6 fix had this inverted; corrected 2026-07-26 by
-    # re-grounding vs the real source.) No `deselect` verb (only `select` + `clearlist`).
-    assert "sigmon" in names and "foxhunt" not in names
+    # The signal monitor changed names in v1.14.0. Both firmware generations remain supported.
+    assert "sigmon" in names and any(n.startswith("foxhunt") for n in names)
     assert not any(n.startswith("deselect") for n in names)
+
+
+def test_marauder_v1_14_0_commands_present():
+    # Version-specific names follow justcallmekoko/ESP32Marauder.
+    from src.protocols import get_protocol
+    cmds = {c.name: c for c in get_protocol("marauder").get_commands()}
+    assert "list -b" in cmds                          # list discovered Bluetooth devices
+    assert "upload -d <wdg/wigle/both>" in cmds        # upload wardrive logs
+    assert "foxhunt -b" in cmds and "foxhunt -w" in cmds
+    for safe in ("list -b", "upload -d <wdg/wigle/both>", "foxhunt -b"):
+        assert not cmds[safe].danger, f"{safe} should be passive/safe"
 
 
 def test_marauder_multiline_ap_parse():
