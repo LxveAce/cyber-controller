@@ -38,10 +38,22 @@ def test_kept_system_commands_present():
 
 
 def test_fabricated_serial_commands_removed():
+    # Menu features do not necessarily have serial equivalents.
     names = _command_names()
-    for phantom in ("wifi scan", "wifi deauth", "wifi beacon",
-                    "ble scan", "ble spam", "nfc read", "nfc emulate"):
+    for phantom in ("wifi scan", "wifi deauth", "wifi beacon", "ble scan", "ble spam"):
         assert phantom not in names, f"fabricated command still present: {phantom}"
+
+
+def test_rfid_nfc_commands_present_and_gated():
+    # pr3y/Bruce registers both aliases in rfid_commands.cpp. Tag changes require confirmation.
+    # Source only, unverified on hardware.
+    cmds = {ci.name: ci for ci in BruceProtocol().get_commands()}
+    assert "rfid read [timeout]" in cmds and "rfid info" in cmds        # passive reads present
+    for offensive in ("rfid write [timeout]", "rfid clone [timeout]", "rfid emulate <args>",
+                      "rfid erase", "rfid ndef <args>"):
+        assert offensive in cmds, f"missing rfid command: {offensive}"
+        assert cmds[offensive].danger == "lab-only", f"{offensive} must be lab-only"
+    assert not cmds["rfid read [timeout]"].danger and not cmds["rfid info"].danger  # passive = safe
 
 
 def test_old_verb_names_replaced():
