@@ -226,8 +226,9 @@ class PageLayout(QWidget):
             dest.set_count(count)
 
     def set_content(self, widget: QWidget) -> None:
-        """Set the central content widget (replaces any previous). Inserted ABOVE the primary-action
-        bar so a docked Start/Stop stays pinned to the bottom."""
+        """Replace the content above the primary action bar so expanding content keeps
+        Start/Stop at the bottom.
+        """
         if self._content is not None:
             self._content.setParent(None)
         self._content = widget
