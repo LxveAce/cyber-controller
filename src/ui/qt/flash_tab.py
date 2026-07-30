@@ -1,4 +1,4 @@
-"""Flash tab — firmware flashing UI with progress and batch queue."""
+"""Firmware flashing, progress and batch queue for Rig."""
 
 from __future__ import annotations
 
