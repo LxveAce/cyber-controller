@@ -1,11 +1,6 @@
-"""Wave-3 Batch A — the app-shell (main_window) responds to window size: the sidebar folds to an
-icon rail and the bottom terminal hides on a compact canvas, restoring when there's room. The
-decision is the pure `layout_profile` size class; this exercises the widget wiring. Offscreen, so
-visibility is checked with `isHidden()` (isVisible() is always False without a shown top-level).
-
-`_apply_shell_layout` is tested with constructed profiles rather than `resize()` because the window
-carries a minimum size (`adaptive_minimum_size`) that clamps a resize back up on a desktop screen —
-compact is only physically reachable on a small deck panel, but the apply logic is the same."""
+"""Constructed profiles bypass the desktop window's minimum size so the shell can exercise compact
+layouts. Offscreen widgets always report isVisible() as false, so these tests check isHidden().
+"""
 
 from __future__ import annotations
 

@@ -220,12 +220,8 @@ class CyberControllerWindow(QMainWindow):
         self._sidebar_timer.start(3000)
         self._scan_worker: "_PortScanWorker | None" = None  # in-flight Scan-Ports enumeration (off-GUI-thread)
 
-    # ── Adaptive shell layout (Wave-3 Batch A) ──────────
-    # Make the app-shell respond to the window size: on a cramped canvas the sidebar folds to an
-    # icon rail and the bottom terminal hides (a 35%-tall terminal wastes a tiny window). The
-    # DECISION is the pure `layout_profile` size class (unit-tested without Qt); here we only map it
-    # to the shell collapse + the terminal pane's visibility. Size-driven only — never touches the
-    # user's Simple/Pro depth choice. Debounced on size-class, mirroring flash_tab.
+    # Use nav_mode because touch density can call for a narrow rail even at regular width.
+    # Resizing must leave the user's interface mode alone.
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().resizeEvent(event)
         self._relayout_shell()
@@ -245,9 +241,6 @@ class CyberControllerWindow(QMainWindow):
         self._apply_shell_layout(profile)
 
     def _apply_shell_layout(self, profile) -> None:
-        # touch deck resolves to 'rail' at ~800x480 though it is NOT compact, so the old
-        # touch deck resolves to 'rail' at ~800x480 even though it is NOT 'compact', so the old
-        # is_compact gate left it with desktop chrome; nav_mode fixes that (see layout_profile v2).
         self._app_shell.set_collapsed(profile.nav_mode != "sidebar")
         # A second splitter pane, when present, holds the terminal.
         splitter = getattr(self, "_main_splitter", None)
