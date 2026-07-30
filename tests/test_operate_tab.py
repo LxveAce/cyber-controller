@@ -352,3 +352,58 @@ def test_stream_gate_does_not_touch_non_stream_verbs(qapp):
     # A scan doesn't require a continuous stream.
     non_stream_safe = [b for b in tab._safe_buttons if b not in tab._stream_buttons]
     assert non_stream_safe and all(b.isEnabled() for b in non_stream_safe)
+
+
+def test_selecting_a_command_builds_an_oppanel_on_the_real_send(qapp):
+    from src.models.device import Device
+    from src.protocols.base import CommandInfo
+    from src.ui.qt.operate_tab import OperateTab
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    conn = _FakeConn()
+    tab = _tab(dev, conn)
+    tab._on_command_selected(CommandInfo("scan", "Recon", "Passive Wi-Fi AP scan"))
+    panel = tab._op_panel
+    assert panel is not None
+    # Binding to a different console could check the wrong device.
+    assert panel._send == tab._send
+    assert panel._send.__self__ is tab
+    assert panel._send.__func__ is OperateTab._send
+    panel.detail.start_requested.emit()
+    assert conn.writes == ["scan"]
+
+
+def test_selecting_an_offensive_command_cannot_one_tap_on_the_console(qapp, monkeypatch):
+    from src.models.device import Device
+    from src.protocols.base import CommandInfo
+    from src.ui.qt import operate_tab
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    dev.arm_state = "safe"
+    conn = _FakeConn()
+    tab = _tab(dev, conn)
+    tab._on_command_selected(CommandInfo("evilportal", "Offensive", "rogue AP", danger="lab-only"))
+    panel = tab._op_panel
+    assert not panel.detail._btn.isEnabled()
+    # A forced Start still has to pass the arm check.
+    panel.detail.start_requested.emit()
+    assert conn.writes == []
+    monkeypatch.setattr(operate_tab.safety, "should_confirm", lambda *a, **k: False)
+    dev.arm_state = "armed"
+    tab._refresh()
+    assert panel.detail._btn.isEnabled()
+    panel.detail.start_requested.emit()
+    assert conn.writes == ["evilportal"]
+
+
+def test_selecting_a_new_command_replaces_the_previous_op_panel(qapp):
+    from src.models.device import Device
+    from src.protocols.base import CommandInfo
+
+    dev = Device(port="COM23", firmware="lxveos", connected=True)
+    tab = _tab(dev, _FakeConn())
+    tab._on_command_selected(CommandInfo("scan", "Recon", "scan"))
+    first = tab._op_panel
+    tab._on_command_selected(CommandInfo("blescan", "Recon", "ble scan", args="[seconds]"))
+    assert tab._op_panel is not first
+    assert tab._op_arg_edit is not None

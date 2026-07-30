@@ -30,7 +30,6 @@ from PyQt5.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -52,6 +51,7 @@ from src.ui.qt.link_strip import (
     poll_interval_ms,
     stream_blocked,
 )
+from src.ui.qt.op_panel import OpPanel
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +82,8 @@ class OperateTab(QWidget):
         self._grid_cols: int = 3       # Wave-3 Batch C: command-grid columns (was hard-coded 3)
         self._hit_edge_pt: int = 0     # touch-target min-height for grid/arm buttons (0 = none yet)
         self._last_operate_size: "Optional[str]" = None   # last size class (relayout debounce)
+        self._op_panel = None
+        self._op_arg_edit = None
         self._build_ui()
         self._timer = QTimer(self)
         # The poll cadence is tier-aware (see _apply_poll_interval): base on USB/Wi-Fi, lengthened on a
@@ -186,6 +188,14 @@ class OperateTab(QWidget):
         self._grid_box = QGroupBox("Commands")
         self._grid_layout = QVBoxLayout(self._grid_box)
         root.addWidget(self._grid_box)
+
+        # Selection opens the detail pane. All writes still go through the guarded send path.
+        self._op_detail_box = QGroupBox("Selected operation")
+        self._op_detail_layout = QVBoxLayout(self._op_detail_box)
+        self._op_hint = QLabel("Select a command above to configure and run it.")
+        self._op_hint.setStyleSheet("color:#8b949e;")
+        self._op_detail_layout.addWidget(self._op_hint)
+        root.addWidget(self._op_detail_box)
 
         self._log = QTextEdit()
         self._log.setReadOnly(True)
@@ -369,7 +379,7 @@ class OperateTab(QWidget):
                     btn.setStyleSheet(f"QPushButton {{ border: 1px solid {color}; color: {color}; }}")
                 btn.setToolTip(tip)
                 btn.setProperty("base_tip", tip)   # so _refresh can append the "disabled until ARMED" hint
-                btn.clicked.connect(lambda _checked=False, c=ci: self._on_command_button(c))
+                btn.clicked.connect(lambda _checked=False, c=ci: self._on_command_selected(c))
                 grid.addWidget(btn, i // cols, i % cols)
                 if danger:
                     self._tx_buttons.append(btn)
@@ -379,21 +389,47 @@ class OperateTab(QWidget):
                     self._stream_buttons.append(btn)
             self._grid_layout.addWidget(box)
 
-    def _on_command_button(self, ci) -> None:
-        """A grid button was clicked. If the command takes arguments, prompt for the full argument
-        string (seeded with the verb); otherwise send the bare verb."""
-        cmd = ci.name
+    def _on_command_selected(self, ci) -> None:
+        """Open the selected command in the detail pane with readiness based on arm
+        state. Use the same guarded self._send as the console. Start routes
+        safety.classify + tx_hard_block (two-factor arm) + confirm, so an offensive op
+        is never one-tap and the floor is never re-implemented.
+        """
+        self._op_hint.setVisible(False)
+        if self._op_panel is not None:
+            self._op_panel.setParent(None)
+            self._op_panel.deleteLater()
+            self._op_panel = None
+        if self._op_arg_edit is not None:
+            self._op_arg_edit.setParent(None)
+            self._op_arg_edit.deleteLater()
+            self._op_arg_edit = None
+        panel = OpPanel(ci, self._send, ready_fn=self._op_ready_fn(ci))
+        # A command with args gets a seed field (placeholder = the firmware's arg spec) above the
+        # atom; its text feeds the panel's arg. No args -> the bare verb is sent.
         if getattr(ci, "args", ""):
-            text, ok = QInputDialog.getText(
-                self, f"{ci.name} — arguments", f"{ci.description}\n\nargs: {ci.args}",
-                QLineEdit.Normal, ci.name + " ",
-            )
-            if not ok:
-                return
-            cmd = text.strip()
-            if not cmd:
-                return
-        self._send(cmd, ci)
+            edit = QLineEdit()
+            edit.setPlaceholderText(f"args: {ci.args}")
+            edit.textChanged.connect(panel.set_arg)
+            self._op_detail_layout.addWidget(edit)
+            self._op_arg_edit = edit
+        self._op_detail_layout.addWidget(panel)
+        self._op_panel = panel
+
+    def _op_ready_fn(self, ci):
+        """A zero-arg readiness provider for the selected command's OpPanel Start: an offensive verb
+        is not ready ('arm to transmit') until the device is ARMED; a safe verb is ready
+        when connected. Mirrors the grid's tx-enable gate — the UX layer that pairs with the real
+        floor (``_send``'s tx_hard_block still hard-refuses at write time regardless of this)."""
+        def ready():
+            dev = self._active_device()
+            if dev is None or not getattr(dev, "connected", False):
+                return (False, "connect the device first")
+            if (safety.classify(ci.name, ci) and self._active_supports_arm()
+                    and getattr(dev, "arm_state", "") != "armed"):
+                return (False, "arm to transmit")
+            return (True, "")
+        return ready
 
     def _on_confirm_token(self) -> None:
         token = self._token_edit.text().strip()
@@ -551,6 +587,9 @@ class OperateTab(QWidget):
         self._btn_arm.setEnabled(connected and state != "armed")
         self._btn_confirm.setEnabled(connected and state == "pending")
         self._btn_disarm.setEnabled(connected)
+        # Refresh Start with the grid. The send path enforces the lockout independently.
+        if self._op_panel is not None:
+            self._op_panel.refresh_ready()
         # Apply stream limits after connection and arm checks. Compact links still carry console
         # text. Rebuild hints from the original tooltip so refreshes cannot duplicate them.
         link = getattr(dev, "link", {}) if dev is not None else {}
