@@ -79,8 +79,8 @@ def test_no_stray_home_frame_or_binder(win):
 
 def test_global_chrome_lives_once_on_the_app_shell(win):
     assert isinstance(win._app_shell, PageLayout)
-    assert "armed" in win._app_shell._status               # the device-truth status slot exists
-    assert win._app_shell._posture_btn is not None          # the global posture toggle exists
+    assert "armed" in win._app_shell._status
+    assert win._app_shell._posture_lbl is not None
 
 
 def test_operate_home_grid_navigates_domains(win):
