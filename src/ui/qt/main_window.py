@@ -241,7 +241,7 @@ class CyberControllerWindow(QMainWindow):
         self._apply_shell_layout(profile)
 
     def _apply_shell_layout(self, profile) -> None:
-        self._app_shell.set_collapsed(profile.nav_mode != "sidebar")
+        self._app_shell.set_nav_mode(profile.nav_mode)
         # A second splitter pane, when present, holds the terminal.
         splitter = getattr(self, "_main_splitter", None)
         if splitter is not None and splitter.count() > 1:
