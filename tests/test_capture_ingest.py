@@ -112,6 +112,23 @@ def test_ghostesp_credential_capture_is_not_logged_as_handshake():
     assert store.count == 0
 
 
+def test_handshake_lifts_essid_from_hashline_when_pool_never_saw_the_ap():
+    # An unscanned AP has no pool entry. Preserve the network name from the event so a sibling
+    # AP can still resolve the capture.
+    pool = TargetPool(EventBus())
+    store = CaptureStore()
+    ing = TargetIngestor(pool, captures=store)
+    # No separate BSSID is supplied here.
+    line = "WPA*02*0123456789abcdef0123456789abcdef*aabbccddeeff*112233445566*5368617265644e6574***"
+    hs = ParsedEvent(event_type="handshake_captured", data={"line": line}, raw="HS")
+    conn = _Conn("COM9")
+    ing.attach(conn, _Proto({"L": hs}))
+    conn.feed("L")
+
+    c = store.get("eapol:aa:bb:cc:dd:ee:ff")
+    assert c is not None and c.ssid == "SharedNet"
+
+
 def test_ingestor_without_captures_is_backward_compatible():
     # The Devices tab can construct the ingestor without a store.
     pool = TargetPool(EventBus())

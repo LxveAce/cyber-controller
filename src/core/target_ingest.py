@@ -8,7 +8,7 @@ import logging
 from typing import Any, Callable
 
 from src.core import oui
-from src.core.crack_pipeline import bssid_from_hashline, is_wpa_hashline
+from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
 
@@ -445,6 +445,10 @@ class TargetIngestor:
                                 hc22000_line=line if valid_line else "",
                                 device_source=port, raw=raw)
             self._join_from_pool(rec)
+            if not rec.ssid and valid_line:
+                # The record may be the only source of the network name when the pool has seen
+                # no beacon.
+                rec.ssid = essid_from_hashline(line)
             self._recent_capture[port] = rec.key
             return rec
 
