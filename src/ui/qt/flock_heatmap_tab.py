@@ -122,6 +122,9 @@ _GPS_STALE_FILL = "#6e7681"
 # Green separates access points from the camera heat scale.
 _AP_FILL = "#3fb950"
 
+# Amber keeps the trail distinct from the GPS pin and both map layers.
+_TRAIL_FILL = "#f59e0b"
+
 # Limit the query area to protect the shared Overpass service.
 _OSM_MAX_SPAN_DEG = 2.0
 
@@ -378,6 +381,32 @@ try:  # Keep projection helpers usable without Qt.
                 x, y, r, color = self._dots[i]
                 painter.setBrush(color)
                 painter.drawEllipse(QRectF(x - r, y - r, 2 * r, 2 * r))
+
+    class _TrailLayer(QGraphicsItem):
+        """One polyline through (x, y) world_px points covers the full trail bounds. A
+        cosmetic pen keeps its on-screen width fixed at any zoom.
+        """
+
+        def __init__(self, points, bounds) -> None:
+            super().__init__()
+            self._points = points
+            self._bounds = bounds
+
+        def boundingRect(self):  # noqa: N802 (Qt override)
+            return self._bounds
+
+        def paint(self, painter, option, widget=None) -> None:  # noqa: N802 (Qt override)
+            if len(self._points) < 2:
+                return
+            pen = QPen(QColor(_TRAIL_FILL))
+            pen.setCosmetic(True)                                # fixed on-screen width at any zoom
+            pen.setWidthF(2.5)
+            painter.setPen(pen)
+            path = QPainterPath()
+            path.moveTo(self._points[0][0], self._points[0][1])
+            for x, y in self._points[1:]:
+                path.lineTo(x, y)
+            painter.drawPath(path)
 
     class _FlockWorker(QThread):
         """Drive a live Flock scan on its own thread: read GPS + the Flock-You device serial, feed them
@@ -674,6 +703,11 @@ try:  # Keep projection helpers usable without Qt.
                                           "over the cameras. Awareness-only: maps APs, drives no device.")
             self._chk_wardrive.setChecked(True)   # a loaded wardrive shows at once
             self._chk_wardrive.stateChanged.connect(lambda _s: self._rebuild())
+            self._chk_trail = QCheckBox("Trail")
+            self._chk_trail.setToolTip("Draw a drive trail behind the live GPS position as you go "
+                                       "(session-only). Awareness-only -- traces where you went.")
+            self._chk_trail.setChecked(True)
+            self._chk_trail.stateChanged.connect(lambda _s: self._update_trail_layer())
             self._chk_streetmap = QCheckBox("Street map")
             self._chk_streetmap.setToolTip("Show a real street basemap (OpenStreetMap tiles) under the cameras, "
                                            "so a scan sits on actual roads. Offline-first: cached tiles render "
@@ -711,6 +745,7 @@ try:  # Keep projection helpers usable without Qt.
             map_row.addWidget(self._chk_basemap)
             map_row.addWidget(self._chk_flock)
             map_row.addWidget(self._chk_wardrive)
+            map_row.addWidget(self._chk_trail)
             map_row.addWidget(self._chk_mylocation)
             map_row.addWidget(self._chk_follow)
             map_row.addWidget(self._btn_center)
@@ -768,6 +803,9 @@ try:  # Keep projection helpers usable without Qt.
             self._my_location = None
             self._location_marker = None
             self._gps_live = True
+            # Keep trail fixes in memory across unloads and rebuild the polyline with the scene.
+            self._trail: "List[Tuple[float, float]]" = []
+            self._trail_layer = None
             self._gps_worker = None      # Standalone GPS tracking can run without a scan.
 
             self.set_geojson({"type": "FeatureCollection", "features": []})
@@ -1026,7 +1064,13 @@ try:  # Keep projection helpers usable without Qt.
             """Mark the GPS fix live, update the marker if enabled and recenter in
             Follow mode. Accept location signals without requiring a serial port.
             """
-            self._my_location = (float(lat), float(lon))
+            lat, lon = float(lat), float(lon)
+            # Extend the drive trail past the move-threshold (pure gate), then cap it.
+            # _draw_location_marker rebuilds the layer from self._trail below.
+            if trail_accept(self._trail[-1] if self._trail else None, lat, lon):
+                self._trail.append((lat, lon))
+                self._trail = trail_decimate(self._trail)
+            self._my_location = (lat, lon)
             self._gps_live = True
             self._draw_location_marker()
             if self._chk_follow.isChecked():
@@ -1101,6 +1145,7 @@ try:  # Keep projection helpers usable without Qt.
             no-op if the toggle is off or no fix is known. Uses ItemIgnoresTransformations so the marker stays
             a fixed on-screen size (a real map pin) at any zoom, drawn above the dots + basemap. Cyan while the
             fix is live, grey once it's stale (scan stopped)."""
+            self._update_trail_layer()
             if self._location_marker is not None:
                 self._scene.removeItem(self._location_marker)
                 self._location_marker = None
@@ -1117,12 +1162,34 @@ try:  # Keep projection helpers usable without Qt.
             item.setPos(x, y)
             self._location_marker = item
 
+        def _update_trail_layer(self) -> None:
+            """Rebuild the drive-trail layer from self._trail (one polyline in the world_px plane,
+            above cameras/APs, below the pin). Cheap: removes + re-adds a single item; projects the
+            capped list. No-op when the "Trail" toggle is off or the trail has < 2 points -- the
+            DATA is retained either way, so toggling or an unload/reload keeps the drive so far."""
+            if self._trail_layer is not None:
+                try:
+                    self._scene.removeItem(self._trail_layer)
+                except RuntimeError:
+                    pass                                    # already dropped by a scene.clear()
+                self._trail_layer = None
+            if not self._chk_trail.isChecked() or len(self._trail) < 2:
+                return
+            pts = [world_px(lat, lon) for lat, lon in self._trail]
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            bounds = QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+            self._trail_layer = _TrailLayer(pts, bounds)
+            self._trail_layer.setZValue(2)     # above cameras (0) + APs (1); the pin is on top
+            self._scene.addItem(self._trail_layer)
+
         def _rebuild(self) -> None:
             self._scene.clear()
             self._camera_layer = None
             self._camera_bounds = QRectF()
             self._wardrive_layer = None                        # scene.clear() freed it; a handle
             self._wardrive_bounds = QRectF()                   # would dangle if not nulled here
+            self._trail_layer = None                           # ditto; re-added below
             self._basemap_group = None
             self._location_marker = None                       # scene.clear() dropped it; redraw below
             self._tile_group = None                            # scene.clear() dropped the tiles too
@@ -1355,6 +1422,7 @@ try:  # Keep projection helpers usable without Qt.
             self._camera_bounds = QRectF()
             self._wardrive_layer = None
             self._wardrive_bounds = QRectF()
+            self._trail_layer = None               # scene.clear() freed it; self._trail survives
             self._basemap_group = None
             self._location_marker = None
             self._reset_tile_state()               # drop tile refs + stop the fetch worker (scene.clear() freed them)
