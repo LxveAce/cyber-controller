@@ -211,6 +211,43 @@ def _as_count(props: Any) -> int:
         return 1
 
 
+# Keep fixes in geographic coordinates. Project them at paint time so the trail stays aligned
+# with the camera and access point layers.
+_TRAIL_MIN_MOVE_DEG = 3.0e-5    # ~3.3 m at the equator: coarse enough to skip a parked cloud,
+_TRAIL_MAX_POINTS = 5000        # fine enough to trace a street. Cap a long drive, then decimate.
+
+
+def trail_accept(last: "Optional[Tuple[float, float]]", lat: float, lon: float,
+                 min_move_deg: float = _TRAIL_MIN_MOVE_DEG) -> bool:
+    """Reject non-finite or out-of-range GPS fixes and the (0, 0) no-fix marker. With a
+    previous point, require movement of at least min_move_deg on either axis (Chebyshev
+    distance) so a stopped vehicle doesn't grow the trail.
+    """
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        return False
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return False
+    if lat == 0.0 and lon == 0.0:
+        return False
+    if last is None:
+        return True
+    return max(abs(lat - last[0]), abs(lon - last[1])) >= min_move_deg
+
+
+def trail_decimate(trail: "List[Tuple[float, float]]",
+                   max_points: int = _TRAIL_MAX_POINTS) -> "List[Tuple[float, float]]":
+    """Down-sample *trail* to <= *max_points*: keep every k-th point (k = ceil(n / max_points)) so a
+    very long drive stays bounded in memory + paint while keeping the trail's shape (the live pin,
+    drawn separately, still marks the exact current position). Pure; unchanged when within the cap;
+    a max_points < 1 is treated as 1."""
+    n = len(trail)
+    cap = max(1, int(max_points))
+    if n <= cap:
+        return trail
+    k = (n + cap - 1) // cap          # ceil(n / cap): the stride that brings len down to <= cap
+    return trail[::k]
+
+
 def _flock_pump(session: Any, gps_line: str, dev_line: str, checkpoint_path: str = "") -> bool:
     """Apply the optional NMEA line to the session's last fix before the optional device
     line. For a new or relocated camera, try to save checkpoint_path and return True.
