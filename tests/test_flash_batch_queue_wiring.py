@@ -53,11 +53,8 @@ def _stub_worker(monkeypatch, flashed):
 
 @pytest.fixture
 def tab(qapp, isolated_settings, monkeypatch):
-    # FlashTab.__init__ starts a _VariantLoader QThread (hits the network via list_variants). Stub it
-    # to return instantly (the convention other flash test files use), and shut the tab down in
-    # teardown so the QThread is JOINED before GC drops it (destroyed-while-running -> a C++ abort,
-    # EXIT=127, no traceback, in some orderings). Teardown fires even on an assert-fail, so no leak.
-    # (Atlas-characterized; joins via the existing shutdown(), touches no connections.)
+    # Stub variant loading to avoid the network. Always join the loader during teardown because
+    # destroying a running QThread can abort the process.
     monkeypatch.setattr(FlashEngine, "list_variants", lambda self, profile: [])
     t = FT.FlashTab(DeviceManager(), FlashEngine())
     yield t
