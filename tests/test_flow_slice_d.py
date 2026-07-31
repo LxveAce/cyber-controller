@@ -167,3 +167,14 @@ def test_import_wardrive_bad_file_is_safe(qapp, tmp_path):
     w = FlockHeatmapTab()
     assert w.load_wardrive_log(str(tmp_path / "nope.netxml")) == 0
     assert w.wardrive_count == 0
+
+
+def test_import_oversized_field_is_safe_not_a_crash(qapp, tmp_path):
+    # csv.reader raises on oversized fields. Letting the exception escape a Qt slot can abort the
+    # app.
+    from src.ui.qt.flock_heatmap_tab import FlockHeatmapTab
+    p = tmp_path / "huge.csv"
+    p.write_text("AA:BB:CC:DD:EE:FF," + "x" * 200000)
+    w = FlockHeatmapTab()
+    assert w.load_wardrive_log(str(p)) == 0
+    assert w.load_wardrive_csv(str(p)) == 0
