@@ -261,6 +261,38 @@ def test_wardrive_summary_cli(tmp_path, capsys):
     assert "no such file" in capsys.readouterr().out
 
 
+def test_wigle_csv_to_points():
+    # EE:03 has no position.
+    pts = wd.wigle_csv_to_points(_SUMMARY_CSV)
+    by_bssid = {bssid: (lat, lon, ssid) for lat, lon, ssid, bssid in pts}
+    assert set(by_bssid) == {"AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:04"}
+    assert by_bssid["AA:BB:CC:DD:EE:04"] == (48.2, 11.6, "Fast4")
+    assert all(lat != 0.0 or lon != 0.0 for lat, lon, _s, _b in pts)
+
+
+def test_wigle_csv_to_points_plots_at_the_strongest_positioned_sighting():
+    # The strongest reading lacks a fix. Use the weaker sighting to place the AP.
+    text = (
+        wd.WIGLE_HEADER + "\n"
+        "AA:BB:CC:DD:EE:10,Roam,[WPA2][ESS],t,6,2437,-70,48.1,11.5,0.0,0,,,WIFI\n"
+        "AA:BB:CC:DD:EE:10,Roam,[WPA2][ESS],t,6,2437,-40,,,0.0,0,,,WIFI\n"
+    )
+    pts = wd.wigle_csv_to_points(text)
+    assert pts == [(48.1, 11.5, "Roam", "AA:BB:CC:DD:EE:10")]
+
+
+def test_wigle_csv_to_points_tolerates_headers_and_garbage():
+    text = (
+        "WigleWifi-1.6,x\n" + wd.WIGLE_HEADER + "\n"
+        "not,enough,cols\n"                                             # too few columns
+        "NOTAMAC,x,[ESS],t,6,2437,-40,48.1,11.5,0.0,0,,,WIFI\n"        # field 0 isn't a MAC
+        "AA:BB:CC:DD:EE:20,NullIsle,[ESS],t,6,2437,-40,0.0,0.0,0.0,0,,,WIFI\n"  # (0,0) sentinel
+        "AA:BB:CC:DD:EE:21,Real,[ESS],t,6,2437,-40,48.1,11.5,0.0,0,,,WIFI\n"
+    )
+    assert wd.wigle_csv_to_points(text) == [(48.1, 11.5, "Real", "AA:BB:CC:DD:EE:21")]
+    assert wd.wigle_csv_to_points("") == []
+
+
 # These lines come from a physical Marauder v1.12.3 running scanall. The leading signed number
 # is the RSSI, with no label.
 _REAL_SCANALL_LINES = [
