@@ -293,6 +293,18 @@ def test_wigle_csv_to_points_tolerates_headers_and_garbage():
     assert wd.wigle_csv_to_points("") == []
 
 
+def test_wigle_csv_to_points_rejects_out_of_range_coords():
+    # world_px doesn't clamp longitude. Even a finite value can stretch the map by millions of
+    # world widths.
+    text = (
+        wd.WIGLE_HEADER + "\n"
+        "AA:BB:CC:DD:EE:30,Wild,[ESS],t,6,2437,-40,37.77,1e9,0.0,0,,,WIFI\n"     # lon out of range
+        "AA:BB:CC:DD:EE:31,Polar,[ESS],t,6,2437,-40,120.0,11.5,0.0,0,,,WIFI\n"   # lat > 90
+        "AA:BB:CC:DD:EE:32,Real,[ESS],t,6,2437,-40,37.77,-122.4,0.0,0,,,WIFI\n"
+    )
+    assert wd.wigle_csv_to_points(text) == [(37.77, -122.4, "Real", "AA:BB:CC:DD:EE:32")]
+
+
 # These lines come from a physical Marauder v1.12.3 running scanall. The leading signed number
 # is the RSSI, with no label.
 _REAL_SCANALL_LINES = [
