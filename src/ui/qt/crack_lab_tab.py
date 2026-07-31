@@ -612,6 +612,16 @@ class CrackLabTab(QWidget):
         if self._captures is None or not (0 <= row < len(self._cap_row_keys)):
             return
         rec = self._captures.get(self._cap_row_keys[row])
+        if rec is not None:
+            self.load_capture(rec)
+
+    def load_capture(self, rec) -> None:
+        """Load the capture field and BSSID or explain why no usable file is available.
+        Double-click and the Wi-Fi analyzer use the same path.
+
+        **LOADS ONLY** — it never starts a crack; the per-run consent gate in
+        :meth:`_on_run` stays the single arming point.
+        """
         if rec is None:
             return
         path = rec.pcap_path or rec.hc22000_path

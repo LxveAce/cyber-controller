@@ -269,6 +269,23 @@ class OperateTab(QWidget):
         self._last_arm_state = None  # force a lamp repaint for the newly-selected device
         self._refresh()
 
+    def select_device(self, port: str) -> bool:
+        """Select the port requested by Targets and return True only if found and
+        selected. It touches ONLY the picker combo, driving the normal read-only
+        :meth:`_on_device_changed` refresh + lamp repaint. It never sends, never sets
+        ``arm_state``, never touches the arm token or the TX buttons — the SAFE/ARMED
+        two-factor arm stays the single arming gate, so a hand-off can never one-tap a
+        send.
+        """
+        if not port:
+            return False
+        self._reload_devices()
+        idx = self._device_combo.findData(port)
+        if idx < 0:
+            return False
+        self._device_combo.setCurrentIndex(idx)   # fires _on_device_changed -> read-only refresh only
+        return True
+
     def _on_fw_changed(self, _idx: int) -> None:
         """Set or clear the firmware override. set_firmware triggers on_device_changed
         so _refresh rebuilds the command grid.
