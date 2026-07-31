@@ -113,6 +113,9 @@ class TargetsTab(QWidget):
     """
 
     fill_macro_requested = pyqtSignal(object)
+    # Only preselect the device that reported the target. Navigation must never arm it or send
+    # commands.
+    operate_device_requested = pyqtSignal(object)
 
     _COLUMNS = ["Type", "SSID", "MAC", "RSSI", "Ch", "Source", "Enc", "Last Seen"]
     # Abbreviated / technical columns hidden in Simple mode (kept in Pro). Indices into _COLUMNS.
@@ -567,6 +570,11 @@ class TargetsTab(QWidget):
         use_macro = menu.addAction("Use as macro target")
         use_macro.setToolTip("Fill the Macros tab's MAC / SSID / channel fields from this target.")
         use_macro.triggered.connect(lambda: self.fill_macro_requested.emit(target))
+        if target.device_source:
+            op = menu.addAction("Operate this device")
+            op.setToolTip("Open OPERATE with this target's device pre-selected "
+                          "(navigation only - nothing is armed or sent).")
+            op.triggered.connect(lambda: self.operate_device_requested.emit(target))
         copy_mac = menu.addAction("Copy MAC")
         copy_mac.triggered.connect(lambda: self._copy_to_clipboard(target.mac))
         copy_ssid = menu.addAction("Copy SSID")
