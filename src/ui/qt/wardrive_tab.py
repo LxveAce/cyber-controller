@@ -306,11 +306,16 @@ class _UploadWorker(QThread):
 class WardriveTab(QWidget):
     """Live GPS-tagged Wi-Fi capture -> WiGLE CSV."""
 
+    # Open the completed CSV only on request. The map displays the data without sending
+    # commands.
+    view_wardrive_on_map_requested = pyqtSignal(str)
+
     def __init__(self, device_manager=None) -> None:
         super().__init__()
         self._dm = device_manager                       # when present, capture routes through it (no COM clash)
         self._worker = None
         self._last_wd_size: "str | None" = None          # Wave-3: size class (debounce)
+        self._last_csv_path = ""                          # finished drive's CSV, for "View on map"
         self._build_ui()
         self._refresh_ports()
 
@@ -397,6 +402,12 @@ class WardriveTab(QWidget):
         self._btn_stop.setEnabled(False)
         self._btn_stop.clicked.connect(self._on_stop)
         ctrl.addWidget(self._btn_stop)
+        self._btn_view_map = QPushButton("View on map")
+        self._btn_view_map.setToolTip("Show this drive's Wi-Fi APs on the MAP, over the Flock "
+                                      "cameras (awareness-only -- plots APs, drives no device).")
+        self._btn_view_map.setEnabled(False)   # enabled once a drive has written a CSV
+        self._btn_view_map.clicked.connect(self._emit_view_on_map)
+        ctrl.addWidget(self._btn_view_map)
         root.addLayout(ctrl)
 
         self._status = QLabel("GPS: —    APs logged: 0")
@@ -535,6 +546,19 @@ class WardriveTab(QWidget):
     def _on_stopped(self) -> None:
         self._btn_start.setEnabled(True)
         self._btn_stop.setEnabled(False)
+        # Use the worker's final path for the map. Avoiding a filename collision can change the
+        # requested name.
+        path = getattr(self._worker, "_out_path", "") or ""
+        if path and os.path.isfile(path):
+            self._last_csv_path = path
+            self._btn_view_map.setEnabled(True)
+
+    def _emit_view_on_map(self) -> None:
+        """Open the finished CSV on the map only on request. Awareness-only — the map
+        plots the drive's located APs; nothing is armed or sent.
+        """
+        if self._last_csv_path:
+            self.view_wardrive_on_map_requested.emit(self._last_csv_path)
 
     def shutdown(self) -> None:
         """The main window must call this from closeEvent because child tabs receive no

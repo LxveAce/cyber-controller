@@ -609,6 +609,8 @@ class CyberControllerWindow(QMainWindow):
 
         self._targets_tab.fill_macro_requested.connect(self._on_use_target_as_macro)
         self._targets_tab.operate_device_requested.connect(self._on_operate_device_requested)
+        if self._wardrive_tab is not None:
+            self._wardrive_tab.view_wardrive_on_map_requested.connect(self._on_view_wardrive_on_map)
 
         self._cross_comm_tab = CrossCommTab(self._bus, self._pool, self._router, self._dm)
         from src.ui.qt.network_tab import NetworkTab
@@ -662,14 +664,12 @@ class CyberControllerWindow(QMainWindow):
             "crack": self._crack_surface, "map": self._map_surface, "settings": self._settings_tab,
         }
 
-        # P3 flow-spine: cross-surface hand-off targets, (surface_key, sub_view) -> (nav_surface,
-        # nav_widget, receive_widget). dispatch_intent navigates to nav_widget then calls the intent's
-        # action on receive_widget. Slice A ships the two backed by real receive methods (Crack Lab's
-        # load_capture, the Operate console's select_device); the per-surface EMITTERS + a map target are
-        # later P3 slices. safety.py untouched — the receive methods load / pre-select only, never arm.
+        # The navigation destination and the receiver can differ. Receivers may load data or
+        # preselect an item. They must never arm a device.
         self._flow_targets: "dict[tuple, tuple]" = {
             ("crack", "crack_lab"): (self._crack_surface, self._crack_lab_tab, self._crack_lab_tab),
             ("operate", "control"): (self._operate_surface, self._operate_action, self._operate_console),
+            ("map", "flock"): (self._map_surface, self._flock_heatmap, self._flock_heatmap),
         }
 
         # Let visible_nav omit pages without a provider.
@@ -841,6 +841,17 @@ class CyberControllerWindow(QMainWindow):
         if not port:
             return
         self.dispatch_intent(FlowIntent("operate", "select_device", port, sub_view="control"))
+
+    def _on_view_wardrive_on_map(self, csv_path: str) -> bool:
+        """P3 flow D (wardrive->MAP): a finished wardrive's "View on map" opens its CSV on the MAP
+        as a Wi-Fi AP layer. Routes FlowIntent("map","load_wardrive_csv", path, sub_view="flock") ->
+        FlockHeatmapTab.load_wardrive_csv (returns 0 on a bad file, so it never crashes).
+        Awareness-only: the map plots located APs; nothing is armed or sent."""
+        from src.core.flow_intent import FlowIntent
+        if not csv_path:
+            return False
+        intent = FlowIntent("map", "load_wardrive_csv", csv_path, sub_view="flock")
+        return self.dispatch_intent(intent)
 
     def _on_home_navigate(self, key: str) -> None:
         """An Operate-Home 'external' tile asks to open its real surface — route there, not a placeholder.
