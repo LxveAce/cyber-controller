@@ -293,9 +293,16 @@ class SoftwareTab(QWidget):
         self._drive_combo.addItem("Scanning drives…", None)
         self._drive_scan = _DriveScanWorker()
         self._drive_scan.done.connect(self._on_drives_scanned)
-        # Clear the ref only once the thread has truly finished, so a fresh scan can't drop a running worker.
-        self._drive_scan.finished.connect(lambda: setattr(self, "_drive_scan", None))
+        # Hold the worker until it finishes. A bound slot lets Qt discard a queued callback when
+        # the tab is destroyed. A lambda could still call into the deleted widget.
+        self._drive_scan.finished.connect(self._clear_drive_scan)
         self._drive_scan.start()
+
+    def _clear_drive_scan(self) -> None:
+        """Bind the drive worker's finished signal to this tab so deletion disconnects
+        the slot.
+        """
+        self._drive_scan = None
 
     def _on_drives_scanned(self, drives, error: str) -> None:
         self._drive_combo.clear()
@@ -347,10 +354,12 @@ class SoftwareTab(QWidget):
         self._os_status.setText("Resolving…")
         self._resolver = _ResolveWorker(e, self._offline_cb.isChecked())
         self._resolver.done.connect(self._on_resolved)
-        # Clear the reference only once the thread has truly finished (QThread.finished fires after run()
-        # returns), so a fresh resolve can start without ever dropping a running worker.
-        self._resolver.finished.connect(lambda: setattr(self, "_resolver", None))
+        self._resolver.finished.connect(self._clear_resolver)   # Qt drops bound slots on teardown.
         self._resolver.start()
+
+    def _clear_resolver(self) -> None:
+        """Use a bound finished slot so the resolver cannot call back into a deleted tab."""
+        self._resolver = None
 
     def _on_resolved(self, resolved, log_text: str) -> None:
         self._btn_check.setEnabled(True)
