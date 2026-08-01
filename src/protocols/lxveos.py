@@ -56,7 +56,7 @@ _EVENT_MAP: dict[str, tuple[str, "frozenset[str]", "frozenset[str]"]] = {
     # The firmware embeds the network name in the record instead of sending a separate field.
     "hs":       ("handshake_captured", frozenset(),                                  frozenset()),
     "pcap":     ("pcap_saved",         frozenset({"bytes"}),                         frozenset()),
-    "arm":      ("arm_state",          frozenset({"token", "window", "idle"}),       frozenset()),
+    "arm":      ("arm_state",          frozenset({"token", "window"}),               frozenset()),
     # EVENT-PROTOCOL.md defines these alert counts as integers. The applicable counters depend
     # on the alert kind.
     "alert":    ("alert",              frozenset({"count", "bssids", "rate", "deauth", "disassoc",
@@ -208,6 +208,13 @@ class LxveOSProtocol(BaseProtocol):
         """Dispatch one `LXVEOS/<version> <etype> <rest>` line to a typed event."""
         kv = dict(_RE_KV.findall(rest))
 
+        if version > 1:
+            # EVENT-PROTOCOL.md allows new keys and types within version 1. A new major version
+            # can change existing fields, so display those records without interpreting them.
+            return ParsedEvent(event_type="info",
+                               data={"lxveos_event": etype, "fields": kv, "proto_version": version,
+                                     "unsupported_major": True}, raw=raw)
+
         if etype == "status":
             data: dict = {"proto_version": version, "source": "status_line"}
             for key, val in kv.items():
@@ -265,7 +272,8 @@ class LxveOSProtocol(BaseProtocol):
             C("features", "System", "Operation catalog (ready/planned/attachable/unavailable per op)"),
             C("sysinfo", "System", "Chip / reset-reason / heap system details"),
             C("loglevel", "System", "Set ESP-IDF log verbosity", args="<tag|*> <level>"),
-            C("nvs", "System", "Operator key/value store", args="get|set <key> [value]"),
+            C("nvs", "System", "Operator key/value store",
+              args="get | set <key> [value] | export | import <blob>"),
             C("reboot", "System", "Reboot the device"),
             # Wi-Fi monitoring is passive.
             C("scan", "Recon-WiFi", "Passive Wi-Fi AP scan"),
@@ -283,9 +291,9 @@ class LxveOSProtocol(BaseProtocol):
             C("blescan", "Recon-BLE", "BLE device scan (+vendor/appearance/service-UUIDs)", args="[seconds]"),
             C("blewardrive", "Recon-BLE", "BLE wardrive CSV (addr,name,rssi,vendor,tracker)", stream=True),
             C("subghz", "Recon-Radio", "CC1101 sub-GHz (add-on module)",
-              args="begin <sclk> <miso> <mosi> <cs> | rssi <mhz> | capture <gdo0> <mhz> [s] | replay <gdo0> | end"),
+              args="begin <sclk> <miso> <mosi> <cs> | rssi <mhz> | capture <gdo0> <mhz> [s] | replay <gdo0> | decode | end"),
             C("nrf24", "Recon-Radio", "nRF24 2.4GHz (add-on module)",
-              args="begin <sck> <miso> <mosi> <csn> <ce> | scan | sniff | mousejack <text> | end"),
+              args="begin <sck> <miso> <mosi> <csn> <ce> | scan [sweeps] | sniff | mousejack <text> | end"),
             C("nfc", "Recon-Radio", "PN532 NFC (add-on module)",
               args="begin <sda> <scl> | read [seconds] | clone <8hexUID> | end"),
             C("ir", "Recon-Radio", "IR capture + replay (universal remote)",

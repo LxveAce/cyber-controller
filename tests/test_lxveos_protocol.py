@@ -427,3 +427,19 @@ def test_event_map_covers_the_firmware_types_at_the_map_level():
     mapped = set(_EVENT_MAP) | {"status"}
     missing = _FIRMWARE_EMITTED_TYPES - mapped
     assert not missing, f"firmware-emitted LXVEOS/1 types with no parser mapping: {sorted(missing)}"
+
+
+def test_newer_major_version_is_refused_not_misparsed():
+    # A new major version may repurpose fields. EVENT-PROTOCOL.md reserves additive changes for
+    # the same major, so applying v1 types to a newer major is unsafe.
+    p = LxveOSProtocol()
+    assert p.parse_line("LXVEOS/1 ap bssid=aa:bb:cc:dd:ee:01 ssid=4d79 ch=6 rssi=-42 auth=wpa2"
+                        ).event_type == "ap_found"
+    ev = p.parse_line("LXVEOS/2 ap bssid=aa:bb:cc:dd:ee:01 repurposed=x")
+    assert ev.event_type == "info"
+    assert ev.data.get("unsupported_major") is True and ev.data.get("proto_version") == 2
+
+
+def test_arm_event_has_no_phantom_idle_field():
+    # cmd_arm and cmd_disarm never report an idle field.
+    assert "idle" not in _EVENT_MAP["arm"][1]
