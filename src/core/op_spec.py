@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.core import safety
+from src.core.placeholders import placeholder_tokens, sanitize_arg, substitute_tokens
 
 
 def op_help_spec(ci: Any) -> dict:
@@ -33,14 +34,32 @@ def op_modes(ci: Any) -> list[str]:
 
 
 def op_command(ci: Any, arg: str = "") -> str:
-    """Resolve the command string to send: the bare verb, or ``"verb <arg>"`` when an arg is given.
+    """Build the same line as the Devices terminal. Replace ``<...>`` tokens in occurrence order
+    with substitute_tokens. A single token takes the whole argument. With several tokens the
+    last takes the remainder, preserving spaces. Return an empty string for incomplete input
+    so the guarded send skips partial commands and literal placeholders.
 
-    This is the one place the ``operate_tab`` QInputDialog string-building lives, so the widget can
-    stop hand-splicing verbs. If the operator's *arg* already begins with the verb (they retyped it,
-    as the old dialog seeded), it is used verbatim — the verb is never doubled.
+    For plain commands return the verb alone or with its argument. If the argument already
+    starts with the verb, use it verbatim to avoid duplication.
+
+    Pure string-building only. The guarded send (``safety.classify`` + ``tx_hard_block``
+    two-factor arm + confirm) still authorizes the write in ``operate_tab._send``; this only
+    shapes the string.
     """
     name = (getattr(ci, "name", "") or "").strip()
     arg = (arg or "").strip()
+    tokens = placeholder_tokens(name)
+    if tokens:
+        n = len(tokens)
+        # One arg field -> one value per placeholder occurrence (the last absorbs any remainder).
+        parts = arg.split(None, n - 1) if arg else []
+        values = [sanitize_arg(v) for v in parts]
+        if len(values) < n or any(v == "" for v in values):
+            # Not every placeholder is filled -> "" so the guarded send no-ops, mirroring the
+            # Devices terminal's blank-field cancel. Never emit a literal "<path>" or a dangling
+            # half-command, and never StopIteration in substitute_tokens (values are complete here).
+            return ""
+        return substitute_tokens(name, values)
     if not arg:
         return name
     if arg == name or arg.startswith(name + " "):
