@@ -126,7 +126,7 @@ class Esp32DivProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "esp32-div"
 
-    capabilities = frozenset({"ble", "nrf24", "wifi"})
+    capabilities = frozenset({"ble", "nrf24", "wifi", "gps"})  # gps: source-confirmed GPS Wardriver (gps.cpp)
 
     # Stock cifertech ESP32-DIV is TOUCH/button-operated and speaks nothing STRUCTURED over serial
     # (verified vs the firmware; re-verified 2026-07-30 vs cifertech/ESP32-DIV wifi.cpp — its Serial
@@ -281,8 +281,8 @@ class Esp32DivProtocol(BaseProtocol):
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)
 
     def get_commands(self) -> list[CommandInfo]:
-        # Stock DIV is touch/button-operated with no serial CLI (see the driver_type note).
-        # The sendable command catalog lives on the ESP32-DIV serial fork (esp32_div_serial.py).
+        # The firmware reads filters only while the sniffer screen is open. They are unavailable
+        # as general serial commands.
         return []
 
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:
