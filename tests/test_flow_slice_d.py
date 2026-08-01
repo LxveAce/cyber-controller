@@ -178,3 +178,11 @@ def test_import_oversized_field_is_safe_not_a_crash(qapp, tmp_path):
     w = FlockHeatmapTab()
     assert w.load_wardrive_log(str(p)) == 0
     assert w.load_wardrive_csv(str(p)) == 0
+
+
+def test_import_wardrive_dot_log_extension(qapp, tmp_path):
+    # Koko's ESP32 Marauder stores WiGLE content in .log files. Detect the format by content.
+    from src.ui.qt.flock_heatmap_tab import FlockHeatmapTab
+    p = _wardrive_csv(tmp_path / "wardrive_1.log", n=2)
+    w = FlockHeatmapTab()
+    assert w.load_wardrive_log(p) == 2 and w.wardrive_count == 2
