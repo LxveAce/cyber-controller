@@ -37,6 +37,21 @@ def test_subghz_tx_from_file_declares_its_file_arg():
     assert ci.args, "subghz tx_from_file must declare a file arg so Operate/Devices prompt for it"
 
 
+def test_bruce_tx_verbs_carry_their_documented_args():
+    # Argument requirements come from ir_commands.cpp and rf_commands.cpp.
+    c = {x.name: x for x in BruceProtocol().get_commands()}
+    assert c["ir tx"].args == "protocol address value"
+    assert c["subghz tx"].args == "value freq te count"
+
+
+def test_bruce_wifi_and_rfid_serial_blocks_are_real_do_not_remove():
+    # BruceDevices/firmware documents these commands in the serial_commands sources more fully
+    # than the wiki does.
+    names = _command_names()
+    for v in ("wifi on", "wifi off", "arp", "sniffer", "rfid read [timeout]", "rfid clone [timeout]"):
+        assert v in names, f"source-verified Bruce serial verb wrongly removed: {v}"
+
+
 def test_kept_system_commands_present():
     names = _command_names()
     for keep in ("info", "free", "uptime", "reboot"):
