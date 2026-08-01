@@ -297,7 +297,8 @@ def to_wigle_row(obs: ApObservation, fix: GpsFix, first_seen: str) -> str:
         f"{fix.lat:.6f}",
         f"{fix.lon:.6f}",
         f"{fix.alt:.1f}",
-        "0",          # AccuracyMeters (unknown from beacon-only capture)
+        # WiGLE and Marauder estimate accuracy as 2.5 times HDOP. Zero means unknown.
+        f"{2.5 * fix.hdop:.1f}" if fix.hdop > 0 else "0",
         "",           # RCOIs
         "",           # MfgrId
         obs.kind,
