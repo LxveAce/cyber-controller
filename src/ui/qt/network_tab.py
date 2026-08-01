@@ -545,9 +545,7 @@ class NetworkTab(QWidget):
     def _run_device_cmd(self, port: str, cmd: str, ci=None) -> None:
         if self._send_cmd is None or not port:
             return
-        # This is a real send surface, so dangerous commands (deauth / jam / spam) must clear the same
-        # safety gate as the Devices tab (_on_send) and Device View — otherwise the experimental Network
-        # tab is a silent bypass that fires attack commands with no confirmation.
+        # Device commands need the same confirmation checks here as in Devices and Operate.
         from src.config.settings import load_settings
         from src.core import safety
         danger = safety.classify(cmd, ci)

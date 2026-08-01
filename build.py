@@ -100,12 +100,6 @@ def _build() -> int:
     if tools_dir.is_dir():
         cmd.extend(["--add-data", f"{tools_dir}{sep}src/config/tools"])
 
-    # Device-View per-firmware skin palettes (DV3) — resource_path("src","ui","qt","skins") reads these in
-    # the frozen build, so they must be bundled or every skin silently falls back to the default palette.
-    skins_dir = _ROOT / "src" / "ui" / "qt" / "skins"
-    if skins_dir.is_dir():
-        cmd.extend(["--add-data", f"{skins_dir}{sep}src/ui/qt/skins"])
-
     # The Software tab and --flash-os need the catalog offline.
     os_catalog = _ROOT / "src" / "config" / "os_catalog.json"
     if os_catalog.is_file():

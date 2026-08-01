@@ -1,14 +1,6 @@
-"""Detachable / pop-out tabs.
-
-Any tab can pop out into its own resizable, top-level window — drag it to a second monitor, resize it
-freely, and re-dock back onto the tab strip, or just close it (closing re-docks by default so
-a working panel is never lost). This is the foundation for the per-firmware "Device View" pop-outs and for
-multi-monitor cyberdeck ops.
-
-Design (see the internal device-view notes §2): a thin ``DetachableTabWidget(QTabWidget)``
-plus a ``PopoutWindow(QWidget)``. The rest of the app is untouched — and because the app navigates tabs by
-*widget reference* (``setCurrentWidget(self._flash_tab)``), removing/re-inserting a page never breaks a
-stored reference. Works under ``QT_QPA_PLATFORM=offscreen`` so it stays unit-testable with no display.
+"""Move tabs to resizable top-level windows. Closing a window docks its page by default
+so the panel stays available. Navigation holds widget references that survive removal
+and reinsertion. Tests can use QT_QPA_PLATFORM=offscreen.
 """
 
 from __future__ import annotations
