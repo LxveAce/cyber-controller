@@ -51,8 +51,9 @@ _HEADER_NAME: Dict[str, str] = {
 # junk that happens to share a token or two, and we keep the positional fallback.
 _REQUIRED = ("mac", "channel", "rssi", "lat", "lon")
 
-# The keys every yielded row carries (a field the active layout lacks — e.g. no Frequency in 1.4 — is "").
-_YIELD = ("mac", "ssid", "auth", "first_seen", "channel", "rssi", "lat", "lon")
+# Missing fields, such as Frequency in WiGLE 1.4, default to empty strings. Keep type so Wi-Fi
+# views can exclude other radios.
+_YIELD = ("mac", "ssid", "auth", "first_seen", "channel", "rssi", "lat", "lon", "type")
 
 
 def _map_from_header(fields: List[str]) -> Optional[Dict[str, int]]:

@@ -627,6 +627,10 @@ def wigle_csv_to_points(text: str) -> "list[tuple[float, float, str, str]]":
     # located sighting per address.
     best: dict = {}  # mac -> (rssi_or_None, lat, lon, ssid)
     for r in iter_wigle_rows(text):
+        # Exclude Bluetooth and cellular records from the Wi-Fi layer. Older files can lack a
+        # type column, so require an explicit non-Wi-Fi type to discard a row.
+        if r["type"].strip().upper() not in ("", "WIFI"):
+            continue
         try:
             lat, lon = float(r["lat"]), float(r["lon"])
         except (ValueError, TypeError):
