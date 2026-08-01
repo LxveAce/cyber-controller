@@ -116,7 +116,7 @@ class BruceProtocol(BaseProtocol):
                         "start stop"),
             CommandInfo("subghz tx", "Offensive", "Transmit a SubGHz signal", danger="lab-only"),
             CommandInfo("subghz tx_from_file", "Offensive", "Replay a saved SubGHz capture",
-                        danger="lab-only"),
+                        "path", danger="lab-only"),
             # The emitters in rf_commands.cpp transmit and require explicit warnings.
             CommandInfo("subghz txp", "Offensive", "TX a SubGHz signal by protocol name",
                         "proto freq bits key te repeat", danger="lab-only"),
