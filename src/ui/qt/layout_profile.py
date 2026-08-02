@@ -178,6 +178,31 @@ def operate_layout(profile: LayoutProfile) -> OperateLayout:
 
 
 @dataclass(frozen=True)
+class OperateHomeLayout:
+    """Operate Home (WS3): how the 3-zone execution surface sheds chrome on a cramped canvas."""
+
+    stack: bool               # compact -> single-column zones (the tile grids self-reflow too)
+    collapse_chrome: bool     # dense chrome
+    hit_edge_pt: int          # min hit-target for the strip tiles + STOP
+    show_metric_chips: bool   # Zone A: show the devices/targets/captures chips (hidden on compact)
+    show_go_deeper_label: bool  # Zone C: show the "Go deeper" header (hidden on compact)
+
+
+def operate_home_layout(profile: LayoutProfile) -> OperateHomeLayout:
+    """On compact screens hide metric chips and the Go deeper label. Keep the state
+    line, connection pill and STOP visible. Tiles and STOP retain minimum hit sizes.
+    ResponsiveTileGrid handles columns, and size never changes Simple or Pro mode.
+    """
+    return OperateHomeLayout(
+        stack=profile.is_compact,
+        collapse_chrome=profile.dense_chrome,
+        hit_edge_pt=profile.min_target_pt,
+        show_metric_chips=not profile.is_compact,
+        show_go_deeper_label=not profile.is_compact,
+    )
+
+
+@dataclass(frozen=True)
 class CrackLayout:
     """Crack Lab panel split."""
 
