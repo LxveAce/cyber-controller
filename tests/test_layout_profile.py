@@ -18,6 +18,7 @@ from src.ui.qt.layout_profile import (
     nodes_layout,
     operate_home_layout,
     operate_layout,
+    page_screen_layout,
     settings_layout,
     wardrive_multi_layout,
 )
@@ -127,7 +128,7 @@ def test_flash_layout_stacks_on_compact():
 
 
 def test_flash_layout_is_a_row_on_regular_and_expanded():
-    for w in (800, 1600):  # regular, expanded
+    for w in (800, 1600):
         fl = flash_layout(layout_profile(w, 700))
         assert fl.stack_top_row is False
         assert fl.collapse_chrome is False
@@ -136,7 +137,6 @@ def test_flash_layout_is_a_row_on_regular_and_expanded():
 def test_flash_layout_is_size_driven_not_touch():
     # Touch changes target size independently of the available width.
     assert flash_layout(layout_profile(1600, 900, touch=True)).stack_top_row is False
-    # A compact touch surface stacks (because it's compact, not because it's touch).
     assert flash_layout(layout_profile(400, 800, touch=True)).stack_top_row is True
 
 
@@ -147,7 +147,7 @@ def test_device_layout_stacks_on_compact():
 
 
 def test_device_layout_is_side_by_side_on_regular_and_expanded():
-    for w in (800, 1600):  # regular, expanded
+    for w in (800, 1600):
         dl = device_layout(layout_profile(w, 700))
         assert dl.stack_panels is False
         assert dl.collapse_chrome is False
@@ -155,12 +155,11 @@ def test_device_layout_is_side_by_side_on_regular_and_expanded():
 
 def test_device_layout_is_size_driven_not_touch():
     assert device_layout(layout_profile(1600, 900, touch=True)).stack_panels is False
-    # A compact touch surface stacks (because it's compact, not because it's touch).
     assert device_layout(layout_profile(400, 800, touch=True)).stack_panels is True
 
 
-_DECIDERS = [operate_layout, operate_home_layout, crack_layout, settings_layout, macro_layout,
-             network_layout, nodes_layout, wardrive_multi_layout]
+_DECIDERS = [operate_layout, operate_home_layout, page_screen_layout, crack_layout, settings_layout,
+             macro_layout, network_layout, nodes_layout, wardrive_multi_layout]
 _SIZES = [(480, 800), (800, 600), (1440, 900)]
 
 
@@ -176,6 +175,15 @@ def test_decider_contract(decide, w, h, touch):
     for depth in ("simple", "pro"):
         assert decide(dataclasses.replace(p, depth_hint=depth)) == out
     assert out.collapse_chrome is p.dense_chrome
+
+
+def test_page_screen_layout_stacks_on_compact_and_folds_actions_on_regular():
+    compact = page_screen_layout(layout_profile(400, 800))
+    regular = page_screen_layout(layout_profile(800, 700))
+    expanded = page_screen_layout(layout_profile(1440, 900))
+    assert compact.stack is True and regular.stack is False and expanded.stack is False
+    assert compact.show_actions and not regular.show_actions and expanded.show_actions
+    assert page_screen_layout(layout_profile(800, 700, touch=True)).hit_edge_pt == 44
 
 
 def test_operate_home_layout_sheds_chrome_on_compact_only():

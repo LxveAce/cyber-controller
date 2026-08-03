@@ -203,6 +203,29 @@ def operate_home_layout(profile: LayoutProfile) -> OperateHomeLayout:
 
 
 @dataclass(frozen=True)
+class PageScreenLayout:
+    """The shared master/detail/actions scaffold every WS4 screen mounts into (F1)."""
+
+    stack: bool           # compact -> stack master/detail/actions vertically (else side-by-side)
+    show_actions: bool    # the actions region shows inline; folded on the 'regular' mid width
+    collapse_chrome: bool
+    hit_edge_pt: int
+
+
+def page_screen_layout(profile: LayoutProfile) -> PageScreenLayout:
+    """Stack master, detail and actions on compact screens. Expanded screens show
+    actions inline. Only regular widths hide the actions region and use the frame's
+    docked primary action. Leave the user's depth choice alone.
+    """
+    return PageScreenLayout(
+        stack=profile.is_compact,
+        show_actions=not (profile.size == "regular"),
+        collapse_chrome=profile.dense_chrome,
+        hit_edge_pt=profile.min_target_pt,
+    )
+
+
+@dataclass(frozen=True)
 class CrackLayout:
     """Crack Lab panel split."""
 
