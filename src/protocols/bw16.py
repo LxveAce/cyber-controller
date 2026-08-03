@@ -183,10 +183,17 @@ class BW16Protocol(BaseProtocol):
                 "Deauth all scanned networks",
                 danger="lab-only",
             ),
+            # The shipped firmware (km0_km4_image2.bin, b279c98) handles the all-network action
+            # separately from the indexed action.
+            CommandInfo(
+                "AT+DEAUTHALL",
+                "Offensive",
+                "Deauth all networks (firmware's dedicated deauth-all command)",
+                danger="lab-only",
+            ),
             # Deauth by SSID NAME (distinct from the index/ALL forms). Grounded in the shipped
             # km0_km4_image2.bin: literal "AT+DEAUTH=" + handlers "[DEAUTH] Deauthing: " /
-            # "[ERROR] SSID not found". (AT+DEAUTHALL exists too but is redundant with
-            # AT+DEAUTHIDX=ALL above, so it is deliberately not surfaced.)
+            # "[ERROR] SSID not found".
             CommandInfo(
                 "AT+DEAUTH=<ssid>",
                 "Offensive",
