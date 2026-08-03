@@ -359,6 +359,7 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("attack -t probe", "Offensive", "Probe request flood"),
             CommandInfo("attack -t rickroll", "Offensive", "Rickroll beacon attack"),
             # Keep explicit danger labels even where the command name triggers a warning.
+            CommandInfo("attack -t funny", "Offensive", "Beacon spam (funny SSIDs)", danger="lab-only"),
             CommandInfo("attack -t badmsg", "Offensive", "Malformed-frame (bad-msg) attack",
                         danger="lab-only"),
             CommandInfo("attack -t sae", "Offensive", "WPA3 SAE-commit flood", danger="lab-only"),
@@ -434,8 +435,10 @@ class MarauderProtocol(BaseProtocol):
                         danger="lab-only"),
             CommandInfo("blespam -t flipper", "Offensive", "BLE spam (Flipper)", danger="lab-only"),
             CommandInfo("blespam -t all", "Offensive", "BLE spam (all vendors)", danger="lab-only"),
-            # spoofat carries no danger keyword, so the explicit danger= is what gates it.
+            # spoofat / findmy carry no danger keyword, so the explicit danger= is what gates them.
             CommandInfo("spoofat -t <idx>", "Offensive", "Spoof a selected AirTag (by index)",
+                        "idx", danger="lab-only"),
+            CommandInfo("findmy -t <idx>", "Offensive", "Trigger FindMy sound on a selected AirTag (by index)",
                         "idx", danger="lab-only"),
             CommandInfo("stopscan", "BLE", "Stop BLE operation"),
             # The firmware ignores requests without the required index.
