@@ -1,0 +1,26 @@
+name: Lint
+
+# Ruff's F rules catch undefined names even in postponed annotations,
+# where an import can succeed despite a missing name. They also catch
+# unused imports and locals, redefinitions and shadowed imports.
+#
+# Existing files exceed the line limit. Review new lines separately
+# so existing E501 violations do not block unrelated changes.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ruff-f:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ruff
+        run: pip install ruff
+      - name: Ruff F-rules (undefined / unused / import bugs)
+        run: ruff check src tests --select F

@@ -24,7 +24,6 @@ def test_site_data_derived_block_matches_code():
 
 
 def test_site_data_internally_consistent():
-    gen = _load_gen()
     data = json.loads((_ROOT / "site-data.json").read_text(encoding="utf-8"))
 
     disk_profiles = len(list((_ROOT / "src" / "config" / "profiles").glob("*.json")))
