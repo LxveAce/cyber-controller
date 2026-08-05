@@ -13,7 +13,9 @@ def _ci(fw, name):
     from src.protocols import get_protocol
     proto = get_protocol(fw)
     for ci in proto.get_commands():
-        if ci.name == name:
+        # Command names can include argument placeholders. The space keeps a short verb from
+        # matching a longer one with the same prefix.
+        if ci.name == name or ci.name.startswith(name + " "):
             return ci
     raise AssertionError(f"{fw}: command {name!r} not found")
 
