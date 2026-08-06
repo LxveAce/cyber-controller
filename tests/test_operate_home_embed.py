@@ -34,7 +34,8 @@ def _tab_labels(win):
 def test_operate_home_tab_is_embedded_additively(window):
     labels = _tab_labels(window)
     assert "OPERATE" in labels
-    assert window._operate_surface.widget(0) is window._operate_home   # Home leads the OPERATE sub-views
+    # The shell still constructs Home but opens OPERATE on the console.
+    assert window._operate_surface.widget(0) is window._operate_action
     for existing in ("DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
         assert existing in labels
 

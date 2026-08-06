@@ -63,13 +63,10 @@ def test_all_top_level_tabs_survive_the_reconcile(win):
 def test_operate_home_tab_is_the_operate_home_directly(win):
     from src.ui.qt.operate_home import OperateHome
     assert isinstance(win._operate_home, OperateHome)
-    assert not isinstance(win._operate_home, PageLayout)    # the frame wrapper is gone
-    # P2.5: Operate Home is the launcher sub-view of the ONE OPERATE surface (the double-Operate died),
-    # so it resolves inside _operate_surface, and focusing it via _show_subtab still works.
-    assert win._operate_surface.indexOf(win._operate_home) >= 0
-    win._show_subtab(win._operate_surface, win._operate_home)
-    assert win._tabs.currentWidget() is win._operate_surface
-    assert win._operate_surface.currentWidget() is win._operate_home
+    assert not isinstance(win._operate_home, PageLayout)
+    # Home still exists even though the console opens first and the tile grid is hidden.
+    assert win._operate_surface.indexOf(win._operate_home) < 0
+    assert not win._operate_home.isVisible()
     assert not hasattr(win, "_oh_wifi") and not hasattr(win, "_oh_ble")
 
 
