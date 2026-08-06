@@ -150,8 +150,8 @@ class TargetsTab(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(3000)
         self._timer.timeout.connect(self._refresh)
-
-    # ── Layout ───────────────────────────────────────────────────────
+        from src.ui.qt import primer
+        primer.apply_primer(self)
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
