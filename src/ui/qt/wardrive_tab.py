@@ -417,7 +417,9 @@ class WardriveTab(QWidget):
         self._log.setReadOnly(True)
         self._log.setMinimumHeight(140)
         root.addWidget(self._log, 1)
-        self._relayout_wardrive(force=True)   # seed the cards-row orientation
+        from src.ui.qt import primer
+        primer.apply_primer(self)
+        self._relayout_wardrive(force=True)
 
     # ── responsive layout (Wave-3) ───────────────────────────────────
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
