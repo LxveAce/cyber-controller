@@ -162,7 +162,11 @@ class TargetsTab(QWidget):
         scroll.setFrameShape(QScrollArea.NoFrame)
 
         container = QWidget()
-        root = QVBoxLayout(container)
+        _croot = QVBoxLayout(container)
+        _croot.setContentsMargins(14, 12, 14, 12)
+        from src.ui.qt.flash_tab import _make_card
+        _card, root = _make_card("Targets — shared pool")
+        _croot.addWidget(_card, 1)
 
         # Search / filter bar
         self._search_input = QLineEdit()
