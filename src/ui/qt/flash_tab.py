@@ -71,17 +71,28 @@ def _uf2_chip_for_variant(
     return None
 
 
-def _make_card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
-    """Create a card-styled QFrame with optional title label."""
+def _make_card(title: str | None = None, meta: str = "") -> tuple[QFrame, QVBoxLayout]:
+    """Return (card, body_layout). Add content below the uppercase accent title and
+    optional dim text on the right.
+    """
     card = QFrame()
     card.setObjectName("card")
     layout = QVBoxLayout(card)
-    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setContentsMargins(13, 11, 13, 12)
     layout.setSpacing(8)
     if title:
-        lbl = QLabel(title)
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        lbl = QLabel(title.upper())             # Qt stylesheets cannot change text case.
         lbl.setObjectName("card_title")
-        layout.addWidget(lbl)
+        header.addWidget(lbl)
+        header.addStretch(1)
+        if meta:
+            m = QLabel(meta)
+            m.setObjectName("card_meta")
+            header.addWidget(m)
+        layout.addLayout(header)
     return card, layout
 
 
