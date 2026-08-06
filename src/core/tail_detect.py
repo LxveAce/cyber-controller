@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from src.core.metrics import Medium, MetricsModel, Reading, ReadingKind
+
 
 @dataclass
 class TailHit:
@@ -135,3 +137,20 @@ def attach_tail_detector(ingestor: Any, tracker: PersistenceTracker,
 
     ingestor.add_event_observer(_feed)
     return _feed
+
+
+def tails_to_alerts(tracker: PersistenceTracker, model: MetricsModel, now: float,
+                    min_persistence: float = 0.5) -> list[Reading]:
+    """Store and return per-device Dashboard ALERT readings for repeated sightings at
+    caller-supplied *now*. TailDetect polls this without taking any action against devices.
+    """
+    out: list[Reading] = []
+    for hit in tracker.tails(now, min_persistence):
+        pct = int(round(hit.persistence * 100))
+        label = f"possible tail: {hit.label or hit.device} ({pct}%, {hit.windows} windows)"
+        reading = Reading(ReadingKind.ALERT, Medium.UNKNOWN, hit.persistence, "", label,
+                          device_source=hit.device,
+                          extra={"tail": True, "persistence": hit.persistence,
+                                 "windows": hit.windows})
+        out.append(model.update(reading))
+    return out
