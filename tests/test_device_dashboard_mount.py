@@ -1,14 +1,6 @@
-"""Shell-side guard for the DEVICE > Dashboard front door (the reform landing).
-
-test_device_dashboard.py checks the STANDALONE widget re-homes a spot-check of widgets. This guards
-the MOUNTED path: when the real CyberControllerWindow builds, its `_device_dashboard` is the first
-DEVICE sub-tab AND carries the FULL REFORM-DENSITY-SPEC device field set (every readout, the serial
-terminal, and the three safety items) re-homed as live widgets. The re-composition wires by
-`getattr(host, "_attr", None)`, so a future rename of a DeviceTab/HealthTab attr would SILENTLY drop
-a field from the front door (the "a field went missing" regression). This makes that loud.
-
-The BlueJammer STOP is asserted present AND enabled — owner directive is that STOP stays ungated, so
-"the panel is mounted" is not enough; the STOP control must be reachable.
+"""The main window must mount the dashboard first under Device. Most controls come from the
+host tabs. Selected Device uses separate widgets with the host formatters so its readouts
+remain legible.
 """
 from __future__ import annotations
 
@@ -68,9 +60,8 @@ def win(qapp):
     qapp.processEvents()
 
 
-# (host attr on the window, widget attr, human label). The density-critical device readouts +
-# controls + safety items the front door carries (REFORM-DENSITY-SPEC Dashboard field set).
-_DENSITY = [
+# Check widget identity here. A copy would lose the host's live updates.
+_REHOMED = [
     ("_device_tab", "_device_list",     "device list"),
     ("_device_tab", "_btn_connect",     "connect button"),
     ("_device_tab", "_firmware_combo",  "firmware combo"),
@@ -79,12 +70,6 @@ _DENSITY = [
     ("_health_tab", "_disk_gauge",      "disk gauge"),
     ("_health_tab", "_batt_gauge",      "battery gauge"),
     ("_health_tab", "_gps_status",      "GPS status"),
-    ("_device_tab", "_arm_label",       "ARM/SAFE lamp"),
-    ("_device_tab", "_health_label",    "health chip"),
-    ("_device_tab", "_caps_label",      "capabilities readout"),
-    ("_device_tab", "_telemetry_label", "telemetry readout"),
-    ("_device_tab", "_alert_label",     "alert readout"),
-    ("_device_tab", "_snapshot_label",  "airspace snapshot"),
     ("_device_tab", "_terminal",        "serial terminal"),
     ("_device_tab", "_cmd_input",       "command input"),
     ("_device_tab", "_btn_send",        "send button"),
@@ -92,19 +77,37 @@ _DENSITY = [
     ("_device_tab", "_mesh_panel",      "Meshtastic panel"),
 ]
 
+# Each Selected Device readout, including the ARM/SAFE lamp, must be mounted.
+_MIRRORED = [
+    ("_sd_arm",    "ARM/SAFE lamp"),
+    ("_sd_health", "health chip"),
+    ("_sd_caps",   "capabilities readout"),
+    ("_sd_telem",  "telemetry readout"),
+    ("_sd_alert",  "alert readout"),
+    ("_sd_snap",   "airspace snapshot"),
+]
+
 
 def test_dashboard_is_the_first_device_subtab(win):
     assert win._rig_surface.widget(0) is win._device_dashboard
 
 
-@pytest.mark.parametrize("host_attr,widget_attr,label", _DENSITY,
-                         ids=[c[2] for c in _DENSITY])
-def test_density_widget_is_live_and_rehomed(win, host_attr, widget_attr, label):
+@pytest.mark.parametrize("host_attr,widget_attr,label", _REHOMED,
+                         ids=[c[2] for c in _REHOMED])
+def test_rehomed_widget_is_live_and_under_dashboard(win, host_attr, widget_attr, label):
     host = getattr(win, host_attr)
     widget = getattr(host, widget_attr, None)
     assert widget is not None, f"host lost {widget_attr} — density source gone ({label})"
     assert win._device_dashboard.isAncestorOf(widget), (
         f"{label} exists but is NOT under the mounted Dashboard — front door dropped it")
+
+
+@pytest.mark.parametrize("dash_attr,label", _MIRRORED, ids=[c[1] for c in _MIRRORED])
+def test_selected_device_field_is_surfaced_fresh(win, dash_attr, label):
+    widget = getattr(win._device_dashboard, dash_attr, None)
+    assert widget is not None, f"Selected Device mirror {dash_attr} missing — dropped ({label})"
+    assert win._device_dashboard.isAncestorOf(widget), (
+        f"{label} mirror exists but is NOT under the mounted Dashboard — front door dropped it")
 
 
 def test_bluejammer_stop_is_mounted_and_ungated(win):
