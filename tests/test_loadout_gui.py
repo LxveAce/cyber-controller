@@ -59,7 +59,7 @@ def test_apply_loadout_hides_unused_tabs(qapp, isolated_settings):
         for subview in ("Devices", "Health", "Software OS", "Targets", "Control", "Macros",
                         "Wardrive", "Cross-Comm", "Crack Lab", "Flock Map", "Graph"):
             assert subview not in labels
-        for core in ("RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
+        for core in ("DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
             assert core in labels
         win.apply_loadout(L.full_stack_loadout(), persist=False)
         assert len(_labels(win)) == len(L.TAB_ORDER)
@@ -75,7 +75,7 @@ def test_loadout_gps_and_usb_os_gates(qapp, isolated_settings):
         win.apply_loadout(lo, persist=False)
         labels = _labels(win)
         # Wardrive, Targets and Software OS appear inside MAP, HUNT and DEVICE respectively.
-        assert "MAP" in labels and "HUNT" in labels and "RIG" in labels
+        assert "MAP" in labels and "HUNT" in labels and "DEVICE" in labels
         for sub in ("Wardrive", "Targets", "Software OS"):
             assert sub not in labels
     finally:

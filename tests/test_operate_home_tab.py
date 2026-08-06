@@ -52,7 +52,7 @@ def win(qapp):
     qapp.processEvents()
 
 
-_EXPECTED_TABS = {"RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"}
+_EXPECTED_TABS = {"DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"}
 
 
 def test_all_top_level_tabs_survive_the_reconcile(win):

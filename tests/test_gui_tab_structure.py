@@ -28,8 +28,7 @@ from PyQt5.QtWidgets import (  # noqa: E402
 
 # Tab title and window attribute in nav_model.visible_nav() order.
 EXPECTED_TABS = [
-    # RIG — get a rig ready: Devices/Health/Nodes/Firmware/Software OS/Mesh. See test_rig_surface_subtabs.
-    ("RIG", "_rig_surface"),
+    ("DEVICE", "_rig_surface"),
     ("HUNT", "_hunt_surface"),
     ("OPERATE", "_operate_surface"),
     ("CRACK", "_crack_surface"),
@@ -70,33 +69,27 @@ def test_tab_count_is_6(qapp, isolated_settings):
     assert win._tabs.count() == len(EXPECTED_TABS) == 6
 
 
-def test_lands_on_operate_home_launcher(qapp, isolated_settings):
-    # P2.5: the double-Operate is gone — Operate Home is the launcher sub-view of the ONE OPERATE surface, and
-    # the window lands on it (OPERATE selected + its Home sub-view current).
+def test_lands_on_device_dashboard(qapp, isolated_settings):
     win = _make_window()
-    assert win._tabs.currentWidget() is win._operate_surface
-    assert win._operate_surface.currentWidget() is win._operate_home
+    assert win._tabs.currentWidget() is win._rig_surface
+    assert win._rig_surface.currentWidget() is win._device_dashboard
 
 
-def test_rig_surface_subtabs(qapp, isolated_settings):
-    # P2.5 folds the old Flash + Connect surfaces into RIG — Devices (leads), Health, Nodes, Firmware,
-    # Software OS, and Mesh (Cross-Comm re-homed here from the dissolved Analyze bundle). The re-parented
-    # widgets are the SAME objects the window still exposes on named attrs.
+def test_device_surface_subtabs(qapp, isolated_settings):
     win = _make_window()
     surface = win._rig_surface
     titles = [surface.tabText(i) for i in range(surface.count())]
-    assert titles == ["Devices", "Health", "Nodes", "Firmware", "Software OS", "Mesh"]
-    assert surface.widget(0) is win._device_tab, "Devices sub-tab must be the DeviceTab object"
-    assert surface.widget(1) is win._health_tab, "Health sub-tab must be the HealthTab object"
-    assert surface.widget(2) is win._nodes_tab, "Nodes sub-tab must be the NodesTab object"
-    assert surface.widget(3) is win._flash_tab, "Firmware sub-tab must be the FlashTab object"
-    assert surface.widget(4) is win._software_tab, "Software OS sub-tab must be the SoftwareTab object"
-    assert surface.widget(5) is win._cross_comm_tab, "Mesh sub-tab must be the CrossCommTab object"
-    # None of these are direct top-level tabs anymore (the old Flash/Connect labels are gone too).
+    assert titles == ["Dashboard", "Firmware", "Software OS", "Mesh"]
+    assert surface.widget(0) is win._device_dashboard, "Dashboard sub-tab must be the DeviceDashboard"
+    assert surface.widget(1) is win._flash_tab, "Firmware sub-tab must be the FlashTab object"
+    assert surface.widget(2) is win._software_tab, "Software OS sub-tab must be the SoftwareTab object"
+    assert surface.widget(3) is win._cross_comm_tab, "Mesh sub-tab must be the CrossCommTab object"
+    assert win._device_dashboard._device_tab is win._device_tab
+    assert win._device_dashboard._health_tab is win._health_tab
     toplevel = [win._tabs.tabText(i) for i in range(win._tabs.count())]
-    for gone in ("Devices", "Health", "Software OS", "Firmware", "Flash", "Connect", "Cross-Comm"):
-        assert gone not in toplevel, f"{gone!r} should be a RIG sub-tab, not top-level"
-    assert "RIG" in toplevel
+    for gone in ("Devices", "Health", "Nodes", "Software OS", "Firmware", "Flash", "Connect", "Cross-Comm"):
+        assert gone not in toplevel, f"{gone!r} should be a DEVICE sub-tab, not top-level"
+    assert "DEVICE" in toplevel
 
 
 def test_operate_surface_subtabs(qapp, isolated_settings):
@@ -211,7 +204,7 @@ def test_each_tab_widget_identity(qapp, isolated_settings):
 def test_verb_order_is_the_mission_arc(qapp, isolated_settings):
     win = _make_window()
     titles = [win._tabs.tabText(i) for i in range(win._tabs.count())]
-    assert titles == ["RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"]
+    assert titles == ["DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"]
 
 
 def test_broadcast_tab_widget_inventory(qapp, isolated_settings):

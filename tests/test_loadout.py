@@ -26,10 +26,10 @@ def test_core_tabs_always_visible():
     # Loadouts can group tools under a tab but must leave every top-level tab reachable.
     lo = {"full_stack": False, "configured": True, "firmwares": ["meshtastic"], "hardware": []}
     vis = L.visible_tabs(lo)
-    for core in ("RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
+    for core in ("DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"):
         assert core in vis
     for sub in ("Devices", "Health"):
-        assert sub not in vis  # RIG sub-views now, never top-level
+        assert sub not in vis
 
 
 def test_offline_tools_live_under_always_shown_verbs():
@@ -56,8 +56,8 @@ def test_software_os_is_a_rig_subview():
     # Software OS shares DEVICE with Firmware, so the tab stays visible without usb_os.
     no_os = {"full_stack": False, "configured": True, "firmwares": ["marauder"], "hardware": ["esp32"]}
     vis = L.visible_tabs(no_os)
-    assert "Software OS" not in vis   # not a top-level tab anymore (it's a RIG sub-view)
-    assert "RIG" in vis              # the surface that holds it is always shown
+    assert "Software OS" not in vis
+    assert "DEVICE" in vis
 
 
 def test_firmware_filtering():

@@ -36,9 +36,9 @@ ALWAYS = "*"
 # A match on any capability makes a tab visible. Keep each top-level tab available because it
 # also contains tools that work without a radio, such as the firmware vault and saved maps.
 TAB_REQUIREMENTS: "dict[str, object]" = {
-    "RIG": ALWAYS,       # Devices + Health + Nodes + Firmware + Software OS + Mesh
-    "HUNT": ALWAYS,      # Wi-Fi + BLE analyzers + Targets + Graph (passive awareness)
-    "OPERATE": ALWAYS,   # Home launcher + Control (merged fan-out + console) + Macros
+    "DEVICE": ALWAYS,
+    "HUNT": ALWAYS,
+    "OPERATE": ALWAYS,
     "CRACK": ALWAYS,     # the offline Crack Lab (no radio needed)
     "MAP": ALWAYS,       # Wardrive + Multi-Wardrive + Flock Map (Flock loads a saved map hardware-free)
     "Settings": ALWAYS,
@@ -46,7 +46,7 @@ TAB_REQUIREMENTS: "dict[str, object]" = {
 
 # Canonical tab order (matches main_window._tab_registry / nav_model.visible_nav); re-inserts tabs in order.
 TAB_ORDER = (
-    "RIG", "HUNT", "OPERATE", "CRACK", "MAP", "Settings",
+    "DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings",
 )
 
 
