@@ -63,14 +63,17 @@ def _make_window():
     return CyberControllerWindow(DeviceManager(), FlashEngine(), bus, TargetPool(bus))
 
 
-def test_window_folds_status_chrome_into_the_shell_and_toasts(qapp):
+def test_window_keeps_status_alive_offbar_and_toasts(qapp):
+    # Dashboard gauges already show system health. The refresh timer must still update the
+    # hidden label for readers.
     win = _make_window()
     try:
         shell = win._app_shell
         bar = shell._status_bar_layout
         widgets = {bar.itemAt(i).widget() for i in range(bar.count())}
-        assert win._status_label in widgets     # system-health line folded into the shell bar
-        assert win._mode_badge in widgets        # mode badge folded in (no separate bottom bar)
+        assert win._status_label not in widgets
+        assert win._mode_badge not in widgets
+        assert win._status_label is not None and win._mode_badge is not None
         win.toast("action ran", timeout=0)
         assert shell._toast_label.text() == "action ran"
         assert not shell._toast_label.isHidden()
