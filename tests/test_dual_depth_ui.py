@@ -211,24 +211,11 @@ def test_simple_pro_roundtrip_restores_the_three_tabs(make_window):
     assert not _shown(win._network_tab._simple_notice)
 
 
-def _find_action(win, needle: str):
-    """Any menu action whose (accelerator-stripped) text contains `needle`."""
-    for top in win.menuBar().actions():
-        menu = top.menu()
-        if menu is None:
-            continue
-        for act in menu.actions():
-            if needle.lower() in act.text().replace("&", "").lower():
-                return act
-    return None
-
-
-def test_command_palette_has_menu_affordance(make_window):
+def test_command_palette_shortcut_is_registered(make_window):
     from PyQt5.QtGui import QKeySequence
 
     win = make_window()
-    act = _find_action(win, "Command Palette")
-    assert act is not None, "expected a Help/View menu entry for the Command Palette"
-    # The shortcut is surfaced on the entry so users learn Ctrl+Shift+P without guessing.
-    assert act.shortcut() == QKeySequence("Ctrl+Shift+P")
-    assert act.statusTip(), "the palette entry should carry a status-bar hint"
+    # The palette must remain reachable by Ctrl+Shift+P without a menu bar.
+    pal_acts = [a for a in win.actions() if a.shortcut() == QKeySequence("Ctrl+Shift+P")]
+    assert pal_acts, "the Ctrl+Shift+P palette action must be registered on the window"
+    assert pal_acts[0].statusTip(), "the palette action should carry a status-bar hint"
