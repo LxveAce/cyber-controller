@@ -35,18 +35,18 @@ def _make():
 def test_rehomes_live_widgets_into_the_dashboard(qapp):
     dash, health, dev = _make()
     assert isinstance(dash, DeviceDashboard)
-    # the REAL live widgets are re-parented INTO the dashboard subtree (density: nothing rebuilt/dropped)
-    assert dash.isAncestorOf(health._cpu_gauge)      # a host gauge now lives in the dashboard
-    assert dash.isAncestorOf(dev._arm_label)         # the ARM/SAFE lamp is re-homed + present
-    assert dash.isAncestorOf(dev._terminal)          # the serial terminal is re-homed
-    assert dash.isAncestorOf(dev._device_list)       # the device list is re-homed
+    assert dash.isAncestorOf(health._cpu_gauge)
+    assert dash.isAncestorOf(dev._terminal)
+    assert dash.isAncestorOf(dev._device_list)
+    assert dash.isAncestorOf(dev._bj_panel)          # STOP must remain ungated after the move.
 
 
-def test_arm_lamp_and_bj_stop_survive_rehome(qapp):
-    dash, _health, dev = _make()
-    # safety-critical widgets are re-homed by reference (their host logic still drives them)
-    assert dash.isAncestorOf(dev._arm_label)
-    assert dash.isAncestorOf(dev._bj_panel)          # the ungated BlueJammer STOP rides inside, whole
+def test_selected_device_rendered_fresh_and_readable(qapp):
+    # Selected Device needs separate widgets so its readouts can be styled independently.
+    dash, _health, _dev = _make()
+    assert dash.isAncestorOf(dash._sd_arm)
+    assert dash._sd_arm.text()
+    dash._render_selected_device()
 
 
 def test_pumps_host_refreshes(qapp):
