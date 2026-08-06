@@ -33,9 +33,8 @@ EXPECTED_TABS = [
     ("OPERATE", "_operate_surface"),
     ("CRACK", "_crack_surface"),
     ("MAP", "_map_surface"),
-    # Settings — the pinned utility surface.
+    ("Terminal", "_term_frame"),
     ("Settings", "_settings_tab"),
-    # How-To is in the Help menu (CC-6); Operate Home is an OPERATE sub-view (P2.5) — neither is top-level.
 ]
 
 
@@ -62,11 +61,9 @@ def _make_window():
     return CyberControllerWindow(DeviceManager(), FlashEngine(), bus, TargetPool(bus))
 
 
-def test_tab_count_is_6(qapp, isolated_settings):
-    # 6 top-level surfaces: the 5 Spade verbs (RIG/HUNT/OPERATE/CRACK/MAP) + the pinned Settings. P2.5 wired
-    # the rail from nav_model.visible_nav(), collapsing the old 7 noun tabs (which included the double-Operate).
+def test_tab_count_is_7(qapp, isolated_settings):
     win = _make_window()
-    assert win._tabs.count() == len(EXPECTED_TABS) == 6
+    assert win._tabs.count() == len(EXPECTED_TABS) == 7
 
 
 def test_lands_on_device_dashboard(qapp, isolated_settings):
@@ -205,7 +202,7 @@ def test_each_tab_widget_identity(qapp, isolated_settings):
 def test_verb_order_is_the_mission_arc(qapp, isolated_settings):
     win = _make_window()
     titles = [win._tabs.tabText(i) for i in range(win._tabs.count())]
-    assert titles == ["DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Settings"]
+    assert titles == ["DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Terminal", "Settings"]
 
 
 def test_broadcast_tab_widget_inventory(qapp, isolated_settings):

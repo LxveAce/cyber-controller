@@ -57,13 +57,13 @@ _SURFACES = {"device", "hunt", "operate", "crack", "map", "settings"}
 
 def test_app_shell_is_the_splitter_top_widget(win):
     assert isinstance(win._app_shell, PageLayout)
-    assert win._main_splitter.widget(0) is win._app_shell   # shell is the top slot
-    assert win._main_splitter.count() == 2                  # shell + terminal (unchanged shape)
+    assert win._main_splitter.widget(0) is win._app_shell
+    assert win._main_splitter.count() == 1
 
 
 def test_tabs_live_inside_the_shell_content(win):
     assert win._app_shell._content is not None
-    assert win._tabs.count() == 6                            # the 5 verb surfaces + pinned Settings
+    assert win._tabs.count() == 7
 
 
 def test_shell_sidebar_has_a_destination_per_surface(win):
@@ -167,7 +167,8 @@ def test_rail_is_driven_by_nav_model(win):
     # Follow visible_nav() so a surface without a provider stays out of both navigation lists.
     import src.core.nav_model as nav
     titles = [win._tabs.tabText(i) for i in range(win._tabs.count())]
-    expected = [n.label for n in nav.visible_nav(win._nav_capabilities())] + [nav.settings_node().label]
+    # Terminal and Settings follow the model's visible tools.
+    expected = [n.label for n in nav.visible_nav(win._nav_capabilities())] + ["Terminal", nav.settings_node().label]
     assert titles == expected
     assert "SENSE" not in titles
     assert "sense" not in win._app_shell._destinations
