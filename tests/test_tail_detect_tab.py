@@ -98,3 +98,17 @@ def test_shutdown_detaches_and_stops(qapp):
     p.shutdown()
     assert ing.observers == []
     assert not p._timer.isActive()
+
+
+def test_model_tie_in_routes_alerts_only_when_wired(qapp, monkeypatch):
+    """Only a shared MetricsModel should receive dashboard alerts on refresh."""
+    import src.ui.qt.tail_detect_tab as mod
+    calls = []
+    monkeypatch.setattr(mod, "tails_to_alerts",
+                        lambda tracker, model, now, thr: calls.append((model, now, thr)))
+    sentinel = object()
+    TailDetectTab(tracker=_seeded_tracker(), now_fn=lambda: _NOW, model=sentinel)
+    assert calls and calls[-1][0] is sentinel and calls[-1][1] == _NOW
+    calls.clear()
+    TailDetectTab(tracker=_seeded_tracker(), now_fn=lambda: _NOW)
+    assert calls == []
