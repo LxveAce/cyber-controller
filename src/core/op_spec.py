@@ -5,6 +5,7 @@ confirm) stays exactly where it is in ``operate_tab._send``.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.core import safety
@@ -24,6 +25,23 @@ def op_help_spec(ci: Any) -> dict:
         "args": (getattr(ci, "args", "") or "").strip(),
         "danger": safety.classify(name, ci),
     }
+
+
+def pretty_label(ci: Any) -> str:
+    """Display fallback for commands without a description. Remove ``<...>`` and ``[...]``
+    tokens and flag arguments before title-casing. Only the raw name reaches op_command and
+    the send path.
+    """
+    name = (getattr(ci, "name", "") or "").strip()
+    if not name:
+        return "?"
+    cleaned = re.sub(r"[<\[][^>\]]*[>\]]", " ", name)      # <mac>, [idx] -> gone
+    cleaned = re.sub(r"(?:^|\s)-\S+", " ", cleaned)         # -t, -b flags -> gone
+    words = [w for w in re.split(r"[\s_-]+", cleaned) if w]
+    if not words:
+        return name
+    text = " ".join(words)
+    return text[:1].upper() + text[1:]
 
 
 def op_modes(ci: Any) -> list[str]:
