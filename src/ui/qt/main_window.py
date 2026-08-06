@@ -564,7 +564,7 @@ class CyberControllerWindow(QMainWindow):
         self._hunt_surface = _verb_surface(
             ("Wi-Fi", self._wifi_analyzer), ("BLE", self._ble_analyzer),
             ("Targets", self._targets_tab), ("Tail Detect", self._tail_detect_tab),
-            ("Graph", self._network_tab),
+            ("Node Graph", self._network_tab),
         )
         # OPERATE — the ONE action surface (kills the double-Operate): Home launcher · merged Control · Macros.
         # Control is the QA-1 splitter (fan-out Broadcast + single-device Console), preserved verbatim.
@@ -580,7 +580,7 @@ class CyberControllerWindow(QMainWindow):
         self._crack_surface = _verb_surface(("Crack Lab", self._crack_lab_tab))
         self._map_surface = _verb_surface(
             ("Wardrive", self._wardrive_tab), ("Multi-Wardrive", self._wardrive_multi_tab),
-            ("Flock Map", self._flock_heatmap),
+            ("Flock / ALPR", self._flock_heatmap),
         )
 
         # Subscribe after mounting the analyzers. The subscriptions follow the widgets across
