@@ -256,7 +256,9 @@ try:
             self._timer = QTimer(self)
             self._timer.setInterval(1000)
             self._timer.timeout.connect(self._refresh)
-            self._relayout_wifi(force=True)   # seed the stat-grid column count
+            from src.ui.qt import primer
+            primer.apply_primer(self)
+            self._relayout_wifi(force=True)
 
         # Pause refreshes while hidden.
         def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
