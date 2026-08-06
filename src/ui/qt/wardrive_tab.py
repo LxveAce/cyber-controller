@@ -395,6 +395,7 @@ class WardriveTab(QWidget):
 
         ctrl = QHBoxLayout()
         self._btn_start = QPushButton("Start wardrive")
+        self._btn_start.setObjectName("btnGreen")
         self._btn_start.setToolTip("Begin scanning + GPS-tagging APs to the WiGLE CSV.")
         self._btn_start.clicked.connect(self._on_start)
         ctrl.addWidget(self._btn_start)
