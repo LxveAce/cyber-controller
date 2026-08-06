@@ -1880,10 +1880,9 @@ class CyberControllerWindow(QMainWindow):
         self._mode_badge.setToolTip("Click (or Ctrl+M) to switch between Simple and Pro interface modes")
         self._mode_badge.mousePressEvent = lambda _ev: self._toggle_ui_mode()  # type: ignore[assignment]
 
-        if shell is not None:
-            shell.add_status_widget(self._status_label)
-            shell.add_status_widget(self._mode_badge)
-        else:  # pragma: no cover - defensive fallback
+        # Keep the status labels current for readers even when the dashboard displays the same
+        # values.
+        if shell is None:  # pragma: no cover - defensive fallback (no reformed shell, e.g. a bare test)
             self.statusBar().addPermanentWidget(self._status_label)
             self.statusBar().addPermanentWidget(self._mode_badge)
 
