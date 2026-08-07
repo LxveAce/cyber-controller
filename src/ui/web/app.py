@@ -457,6 +457,21 @@ def create_app(
 
         return jsonify(HealthMonitor.get_system_health())
 
+    @app.route("/api/nodes-status")
+    @requires_auth
+    def api_nodes_status():
+        """Mesh card status uses key-redacted list_rows() only. A locked or unreadable vault
+        returns unlocked=false and no rows, so no key bytes reach the response.
+        """
+        try:
+            unlocked = nodes.is_unlocked()
+            rows = nodes.list_rows() if unlocked else []
+            gateways = nodes.available_gateways() if unlocked else []
+        except Exception:
+            log.exception("nodes-status read failed")
+            unlocked, rows, gateways = False, [], []
+        return jsonify({"unlocked": unlocked, "rows": rows, "gateways": gateways})
+
     @app.route("/api/crack-tools")
     @requires_auth
     def api_crack_tools():
