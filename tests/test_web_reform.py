@@ -81,15 +81,15 @@ def test_system_health_requires_auth():
 
 
 def test_quick_commands_returns_real_registry_for_firmware():
-    # The OPERATE console loads its command grid from the firmware's own protocol registry (no
-    # phantom verbs). Marauder has a rich set; each command carries a danger label for the gate.
+    # Commands come from the firmware's own registry.
     c = _client(DeviceManager())
     data = c.get("/api/quick-commands?firmware=marauder").get_json()
     assert data["firmware"] == "marauder"
     assert data["groups"], "marauder should expose grouped commands"
+    assert all(g["category"] in {"Scanning", "Attack", "Network", "Other"} for g in data["groups"])
     cmds = [cmd for g in data["groups"] for cmd in g["commands"]]
     assert any(cmd["command"] == "scanall" for cmd in cmds)
-    assert all(set(cmd) == {"command", "label", "danger"} for cmd in cmds)
+    assert all(set(cmd) == {"command", "label", "danger", "native"} for cmd in cmds)
 
 
 def test_quick_commands_requires_auth():

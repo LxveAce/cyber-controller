@@ -1,7 +1,14 @@
 """Only complete catalog commands can run with one tap."""
 from __future__ import annotations
 
-from src.core.quick_commands import QuickCommand, grouped_quick_commands, quick_commands_for
+from src.core.quick_commands import (
+    CANONICAL_GROUPS,
+    QuickCommand,
+    canonical_group,
+    canonical_grouped_quick_commands,
+    grouped_quick_commands,
+    quick_commands_for,
+)
 from src.protocols import get_protocol
 
 
@@ -68,3 +75,39 @@ def test_grouping_preserves_categories_and_membership():
             assert isinstance(c, QuickCommand) and c.category == category
     flat = [c.command for _cat, cmds in groups for c in cmds]
     assert sorted(flat) == sorted(q.command for q in quick_commands_for("marauder"))
+
+
+def test_canonical_group_forces_dangerous_into_attack():
+    # The safety verdict takes precedence over the display category.
+    assert canonical_group("startportal", "General", danger="lab-only") == "Attack"
+    assert canonical_group("literally_anything", "", danger="illegal-tx") == "Attack"
+
+
+def test_canonical_group_keyword_mapping():
+    assert canonical_group("attack -t deauth", "Attack") == "Attack"
+    assert canonical_group("sniffbeacon", "WiFi") == "Attack"
+    assert canonical_group("scanall", "WiFi") == "Scanning"
+    assert canonical_group("list -a", "WiFi") == "Scanning"
+    assert canonical_group("sniffraw", "WiFi") == "Scanning"
+    assert canonical_group("connect", "WiFi") == "Network"
+    assert canonical_group("dhcpstart", "Network") == "Network"
+    assert canonical_group("reboot", "System") == "Other"
+
+
+def test_canonical_groups_cover_all_commands_in_canonical_order():
+    groups = canonical_grouped_quick_commands("marauder")
+    assert groups, "expected canonical groups for marauder"
+    names = [g for g, _ in groups]
+    assert names == [g for g in CANONICAL_GROUPS if g in names]
+    for _g, cmds in groups:
+        assert cmds
+    flat = [c.command for _g, cmds in groups for c in cmds]
+    assert sorted(flat) == sorted(q.command for q in quick_commands_for("marauder"))
+
+
+def test_canonical_attack_bucket_holds_every_dangerous_command():
+    groups = dict(canonical_grouped_quick_commands("marauder"))
+    attack = {c.command for c in groups.get("Attack", [])}
+    for q in quick_commands_for("marauder"):
+        if q.danger:
+            assert q.command in attack, f"dangerous {q.command!r} not grouped under Attack"
