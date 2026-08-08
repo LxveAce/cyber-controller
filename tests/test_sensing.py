@@ -3,7 +3,12 @@ what the radio actually senses.
 """
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from src.core import sensing as S
+
+_NODE_INO = Path(__file__).resolve().parents[1] / "firmware" / "node" / "node.ino"
 
 
 def test_presence_and_motion_are_proven():
@@ -78,3 +83,26 @@ def test_verdict_fits_nodelink():
     assert S.verdict_fits_nodelink("x" * S.NODELINK_MAX_PLAINTEXT) is True
     assert S.verdict_fits_nodelink("x" * (S.NODELINK_MAX_PLAINTEXT + 1)) is False
     assert S.NODELINK_MAX_PLAINTEXT == 219                                    # node_crypto cap
+
+
+# Read the format from node.ino so changes on either side of the wire are visible here.
+def test_node_firmware_emits_a_host_parseable_verdict():
+    src = _NODE_INO.read_text(encoding="utf-8")
+    m = re.search(r'snprintf\(line,[^,]+,\s*\n?\s*"([^"]*csi[^"]*)"', src)
+    assert m, "could not find the CSI verdict snprintf format in node.ino"
+    fmt = m.group(1)
+    assert "presence=%d" in fmt and "motion=%.2f" in fmt and "conf=%.2f" in fmt
+    line = fmt.replace("presence=%d", "presence=1").replace("motion=%.2f", "motion=0.42") \
+              .replace("conf=%.2f", "conf=0.82")
+    v = S.parse_verdict(line, node_id="1")
+    assert v is not None and v.presence is True
+    assert abs(v.motion - 0.42) < 1e-6 and abs(v.confidence - 0.82) < 1e-6
+    assert v.tier == S.PROVEN
+    # The firmware uses line[48] and the sealed frame allows 219 bytes.
+    assert S.verdict_fits_nodelink(line)
+
+
+def test_node_firmware_idle_verdict_parses():
+    v = S.parse_verdict("csi presence=0 motion=0.00 conf=0.00", node_id="1")
+    assert v is not None and v.presence is False
+    assert v.motion == 0.0 and v.confidence == 0.0

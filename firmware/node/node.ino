@@ -12,14 +12,22 @@
  * Never reuse a (key, nonce) pair. The counter increases within each epoch.
  * The node increments the epoch in NVS on boot to avoid repeating a nonce after reset.
  *
- * STATUS: real implementation, but NOT compiled or flashed in this environment (no arduino-cli/toolchain
- * here) and NOT hardware-validated.  Reviewed against ../PROTOCOL.md + node_crypto.py.  Target: ESP32
- * Arduino core 2.x (classic esp_now recv-cb signature).  On core 3.x update onEspNowRecv's first arg.
+ * Wi-Fi channel state information (CSI) stays on the node. Only the sealed
+ * presence and motion report crosses the relay. For example,
+ *     csi presence=1 motion=0.42 conf=0.82
+ * src/core/sensing.py parses this line with parse_verdict(). It reports changes
+ * on a 2.4 GHz link and cannot produce images through walls.
+ *
+ * Compiled with arduino-cli against esp32:esp32@2.0.11. No hardware validation
+ * or CSI capture on a board. This sketch targets ESP32 Arduino core 2.x and
+ * the IDF 4.4 CSI API. On core 3.x, update the first argument of onEspNowRecv
+ * and check the wifi_csi_config_t fields.
  */
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <Preferences.h>
+#include <math.h>
 #include "mbedtls/gcm.h"
 
 // ── provisioned identity — host node_provision.py OVERWRITES these at flash time. Never ship the demo key.
@@ -118,6 +126,84 @@ static void sendLine(const char *s) {
   if (n > 0) esp_now_send(BROADCAST, wire, n);
 }
 
+// Motion measures the mean change in energy between successive packets over about
+// a second. Either motion or a departure from the moving baseline can signal presence.
+//
+// Only packets on CHANNEL contribute samples, including ESP-NOW and ambient traffic.
+// Confidence falls with the sample count so a quiet channel gives little evidence
+// either way. Raw CSI stays on the node.
+//
+// The thresholds still need calibration with CSI captured on site.
+static const float    CSI_MOTION_SCALE    = 6.0f;    // mean-flux -> motion normalizer
+static const float    CSI_PRESENCE_MOTION = 0.15f;   // motion at/above this = occupied
+static const float    CSI_PRESENCE_DEV    = 0.08f;   // |energy-baseline|/baseline at/above = occupied
+static const uint32_t CSI_CONF_SAT_PKTS   = 50;      // packets that saturate confidence to 1.0
+static const uint32_t CSI_MIN_PKTS        = 5;       // fewer than this -> hedge the confidence
+
+static portMUX_TYPE csiMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t csiPkts = 0;          // packets seen this window
+static volatile float    csiEnergyAcc = 0.0f;  // sum of per-packet energies this window
+static volatile float    csiFluxAcc   = 0.0f;  // sum of |energy - prevEnergy| this window
+static float             csiPrevEnergy = 0.0f; // touched only inside the callback
+static float             csiBaseline = 0.0f;   // EWMA of window mean-energy (the "empty room")
+static bool              csiBaselineInit = false;
+
+// This runs on the Wi-Fi task. Hold the spinlock only to update the totals.
+// Leave threshold checks to emitVerdict().
+static void onCsi(void *ctx, wifi_csi_info_t *info) {
+  (void)ctx;
+  if (!info || !info->buf || info->len <= 0) return;
+  const int8_t *buf = info->buf;
+  int n = info->len / 2;                        // raw CSI is (imag, real) int8 pairs per subcarrier
+  if (n <= 0) return;
+  float energy = 0.0f;
+  for (int i = 0; i < n; i++) {
+    int im = buf[2 * i];
+    int re = buf[2 * i + 1];
+    energy += sqrtf((float)(re * re + im * im));
+  }
+  energy /= (float)n;                           // mean subcarrier amplitude for this packet
+  float flux = fabsf(energy - csiPrevEnergy);
+  csiPrevEnergy = energy;
+  portENTER_CRITICAL_ISR(&csiMux);
+  csiPkts++;
+  csiEnergyAcc += energy;
+  csiFluxAcc   += flux;
+  portEXIT_CRITICAL_ISR(&csiMux);
+}
+
+// Take a snapshot under the lock so the next packet starts a new window.
+static void emitVerdict() {
+  uint32_t pkts;
+  float energySum, fluxSum;
+  portENTER_CRITICAL(&csiMux);
+  pkts = csiPkts;  energySum = csiEnergyAcc;  fluxSum = csiFluxAcc;
+  csiPkts = 0;  csiEnergyAcc = 0.0f;  csiFluxAcc = 0.0f;
+  portEXIT_CRITICAL(&csiMux);
+
+  float motion = 0.0f, conf = 0.0f;
+  bool presence = false;
+  if (pkts > 0) {
+    float meanEnergy = energySum / (float)pkts;
+    float meanFlux   = fluxSum / (float)pkts;
+    if (!csiBaselineInit) { csiBaseline = meanEnergy; csiBaselineInit = true; }
+    float dev = csiBaseline > 0.0f ? fabsf(meanEnergy - csiBaseline) / csiBaseline : 0.0f;
+    motion = meanFlux / CSI_MOTION_SCALE;
+    if (motion > 1.0f) motion = 1.0f;
+    presence = (motion >= CSI_PRESENCE_MOTION) || (dev >= CSI_PRESENCE_DEV);
+    // Adapt slowly while occupied so the baseline doesn't absorb a stationary person.
+    float alpha = presence ? 0.01f : 0.1f;
+    csiBaseline = (1.0f - alpha) * csiBaseline + alpha * meanEnergy;
+    conf = (float)pkts / (float)CSI_CONF_SAT_PKTS;
+    if (conf > 1.0f) conf = 1.0f;
+    if (pkts < CSI_MIN_PKTS) conf *= 0.4f;      // too little evidence this window
+  }
+  char line[48];                                // "csi presence=1 motion=0.42 conf=0.82" = 36 B < 219
+  snprintf(line, sizeof(line), "csi presence=%d motion=%.2f conf=%.2f",
+           presence ? 1 : 0, motion, conf);
+  sendLine(line);
+}
+
 // Only "ping" has a handler. The "ran" reply echoes other commands without executing them.
 static void handleCommand(const uint8_t *pt, size_t len) {
   char cmd[MAX_PT + 1];
@@ -160,13 +246,34 @@ void setup() {
   peer.encrypt = false;                      // frames are already sealed end-to-end
   esp_now_add_peer(&peer);
 
+  // Use both LLTF and HTLTF for more subcarriers. Leave amplitude scaling
+  // to the radio because the comparison depends on relative energy.
+  // The Wi-Fi task delivers samples to onCsi while packets arrive.
+  wifi_csi_config_t csiCfg = {};
+  csiCfg.lltf_en          = true;
+  csiCfg.htltf_en         = true;
+  csiCfg.stbc_htltf2_en   = true;
+  csiCfg.ltf_merge_en     = true;
+  csiCfg.channel_filter_en = true;
+  csiCfg.manu_scale       = false;
+  csiCfg.shift            = 0;
+  esp_wifi_set_csi_config(&csiCfg);
+  esp_wifi_set_csi_rx_cb(onCsi, NULL);
+  esp_wifi_set_csi(true);
+
   sendLine("online");                        // announce ourselves through the relay
 }
 
 void loop() {
-  static uint32_t last = 0;
-  if (millis() - last > 30000) {             // heartbeat every 30 s
-    last = millis();
+  static uint32_t lastVerdict = 0;
+  static uint32_t lastBeat = 0;
+  uint32_t now = millis();
+  if (now - lastVerdict >= 1000) {           // one CSI verdict per second
+    lastVerdict = now;
+    emitVerdict();
+  }
+  if (now - lastBeat >= 30000) {             // liveness heartbeat every 30 s
+    lastBeat = now;
     sendLine("heartbeat");
   }
   delay(10);
