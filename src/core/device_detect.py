@@ -88,6 +88,11 @@ _SIG_COMPILED: Dict[str, re.Pattern] = {
 # it when the version regex misses. Match requires ALL tokens (no version is captured this way).
 _COMMAND_FINGERPRINTS: Dict[str, Tuple[str, ...]] = {
     "marauder": ("sniffbeacon", "sniffdeauth", "evilportal", "wardrive"),
+    # GhostESP: the version regex (`GhostESP v…`) MISSES the real firmware. HIL capture (2026-08-08,
+    # COM35, freshly flashed GhostESP): its `help` prints "Ghost ESP Command Categories:" (a SPACE,
+    # no version) with a `ghost>` prompt, so nothing matched → unidentified. These help tokens co-occur
+    # only in GhostESP (its YouTube-`cast` + Evil-`portal` categories under that header).
+    "ghostesp": ("ghost esp command categories", "help cast", "help portal"),
 }
 
 
