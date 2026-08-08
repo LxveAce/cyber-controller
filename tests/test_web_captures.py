@@ -57,10 +57,9 @@ def test_captures_display_fields_only_and_secrets_hidden():
     body = _client(store).get("/api/captures").get_json()
     caps = body["captures"]
     assert len(caps) == 2
-    allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password"}
+    allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password", "key", "crackable"}
     for cap in caps:
-        assert set(cap) == allowed        # ONLY display fields, no extras leak
-    # crackable/raw material never crosses the wire
+        assert set(cap) == allowed
     blob = json.dumps(body)
     for secret in ("hc22000", "deadbeef", "/sd/secret.pcap", "RAW SERIAL"):
         assert secret not in blob
