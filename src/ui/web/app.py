@@ -1192,6 +1192,27 @@ def create_app(
     def api_targets():
         return jsonify([t.to_dict() for t in target_pool.all()])
 
+    @app.route("/api/targets/clear", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_targets_clear():
+        # Clearing affects only scan results. The page asks for confirmation before sending.
+        n = target_pool.clear()
+        _audit("targets_clear", user=session.get("user"), count=n)
+        return jsonify({"status": "cleared", "count": n})
+
+    @app.route("/api/targets/export")
+    @requires_auth
+    def api_targets_export():
+        from src.core.target_export import targets_to_csv
+
+        csv_text = targets_to_csv(target_pool.all())
+        return Response(
+            csv_text,
+            mimetype="text/csv",
+            headers={"Content-Disposition": "attachment; filename=cc-targets.csv"},
+        )
+
     @app.route("/api/channels")
     @requires_auth
     def api_channels():
