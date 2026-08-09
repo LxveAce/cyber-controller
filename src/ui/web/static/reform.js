@@ -1812,10 +1812,18 @@
     var el = document.querySelector(".main .view.on");
     return el ? el.dataset.view : "";
   }
+  function _activeHuntSub() {
+    var el = document.querySelector('.view[data-view="hunt"] .sub.on');
+    return el ? el.dataset.sub : "";
+  }
   function _pollTick() {
     var v = _activeView();
     if (v === "device") { refreshHealth(); refreshDevices(); refreshTargets(); }
-    else if (v === "hunt") { refreshTargets(); if (window.__ccRefreshSense) window.__ccRefreshSense(); }
+    else if (v === "hunt") {
+      refreshTargets();
+      // Other Hunt tabs have no use for sensing data.
+      if (_activeHuntSub() === "sense" && window.__ccRefreshSense) window.__ccRefreshSense();
+    }
     // Remaining views are static or receive socket events.
   }
   var _pollTimer = null;
