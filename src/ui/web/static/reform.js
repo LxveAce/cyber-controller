@@ -125,6 +125,25 @@
       "\n\nControlled / authorized use only. Proceed?");
   }
 
+  // Only the desktop shell can return an absolute path from a file dialog.
+  // Qt publishes the bridge asynchronously and signals ccbridge-ready.
+  // Check at the time of use so an early call can still fall back to the
+  // manual path field. In a browser that field is the only option.
+  function hasNativeBridge() {
+    return !!(window.ccbridge && typeof window.ccbridge.pick === "function");
+  }
+  function nativePick(kind, cb) {
+    if (!hasNativeBridge()) return false;
+    window.ccbridge.pick(kind, function (path) { if (path) cb(path); });
+    return true;
+  }
+  // The bridge may arrive after the controls are built.
+  function revealNativeControls() {
+    if (!hasNativeBridge()) return;
+    document.querySelectorAll("[data-native-only]").forEach(function (el) { el.hidden = false; });
+  }
+  window.addEventListener("ccbridge-ready", revealNativeControls);
+
   // Pop out uses the hash to reopen the current view. The new window
   // shares this origin's session cookie, so it needs no second login.
   var popBtn = document.querySelector('.topbar .icon-btn[title="Pop out (detach)"]');
@@ -1411,6 +1430,12 @@
     }
     if (byoAdd) byoAdd.addEventListener("click", addByo);
     if (byoPath) byoPath.addEventListener("keydown", function (e) { if (e.key === "Enter") addByo(); });
+    // Desktop shell: a real OS file picker fills the path (revealed only when the native bridge exists).
+    var byoBrowse = document.getElementById("wl-byo-browse");
+    if (byoBrowse) byoBrowse.addEventListener("click", function () {
+      nativePick("wordlist", function (path) { byoPath.value = path; addByo(); });
+    });
+    revealNativeControls();   // in case the bridge was already ready before this init ran
     var refreshBtn = document.getElementById("wl-refresh");
     if (refreshBtn) refreshBtn.addEventListener("click", load);
     load();
