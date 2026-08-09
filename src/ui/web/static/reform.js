@@ -144,6 +144,30 @@
   }
   window.addEventListener("ccbridge-ready", revealNativeControls);
 
+  // Long operations can finish while the window is in the background.
+  // The desktop shell has a tray. In a browser, permission determines
+  // whether a notification can appear. A failure here must never change
+  // the result of the operation.
+  var _notifyAsked = false;
+  function notifyDesktop(title, body) {
+    try {
+      if (window.ccbridge && typeof window.ccbridge.notify === "function") {
+        window.ccbridge.notify(String(title || "Cyber Controller"), String(body || ""));
+        return;
+      }
+      if (typeof Notification === "undefined") return;
+      if (Notification.permission === "granted") {
+        new Notification(title || "Cyber Controller", { body: body || "" });
+      } else if (Notification.permission === "default" && !_notifyAsked) {
+        _notifyAsked = true;   // ask once; if granted, later events notify
+        Notification.requestPermission().then(function (p) {
+          if (p === "granted") new Notification(title || "Cyber Controller", { body: body || "" });
+        }).catch(function () {});
+      }
+    } catch (e) { /* A failed notice must not interrupt the caller. */ }
+  }
+  window.__ccNotify = notifyDesktop;   // shared by panels that finish work in the background
+
   // Pop out uses the hash to reopen the current view. The new window
   // shares this origin's session cookie, so it needs no second login.
   var popBtn = document.querySelector('.topbar .icon-btn[title="Pop out (detach)"]');
@@ -603,6 +627,8 @@
       if (!d || (fwPort && d.port && d.port !== fwPort)) return;
       if (bar && typeof d.percent === "number") bar.style.width = d.percent + "%";
       if (d.message) appendLine(logEl, d.done ? (d.success ? "ok" : "er") : "rx", d.message);
+      if (d.done) notifyDesktop(d.success ? "Flash complete" : "Flash failed",
+        (d.port || "device") + (d.message ? " — " + d.message : ""));
     });
   }
   initFirmware();
@@ -961,7 +987,12 @@
     var s = ensureSocket();
     if (s) {
       s.on("macro_progress", function (d) { d = d || {}; setStatus("step " + d.step + "/" + d.total + (d.message ? " · " + d.message : "")); });
-      s.on("macro_done", function (d) { d = d || {}; setStatus(d.success ? "✓ " + (d.message || "done") : "✗ " + (d.message || "failed"), !d.success); });
+      s.on("macro_done", function (d) {
+        d = d || {};
+        setStatus(d.success ? "✓ " + (d.message || "done") : "✗ " + (d.message || "failed"), !d.success);
+        notifyDesktop(d.success ? "Macro finished" : "Macro stopped",
+          (d.macro || "macro") + (d.message ? " — " + d.message : ""));
+      });
     }
   }
   initMacros();
@@ -1546,8 +1577,14 @@
     if (socket) {
       socket.on("crack_log", function (m) { if (m) logLine(m.line || ""); });
       socket.on("crack_done", function (m) {
-        if (m && m.cracked) logLine("RECOVERED → " + (m.ssid || "") + " : " + (m.password || ""), "ok");
-        else if (m) logLine("[done] " + (m.detail || "key not in wordlist"), "wa");
+        if (m && m.cracked) {
+          logLine("RECOVERED → " + (m.ssid || "") + " : " + (m.password || ""), "ok");
+          // notify the network name only — never the recovered password in an OS-level notice.
+          notifyDesktop("Key recovered", (m.ssid || m.key || "handshake") + " cracked");
+        } else if (m) {
+          logLine("[done] " + (m.detail || "key not in wordlist"), "wa");
+          notifyDesktop("Crack finished", m.detail || "key not in wordlist");
+        }
         running(false);
         if (window.__ccRefreshCaptures) window.__ccRefreshCaptures();
       });
