@@ -13,6 +13,7 @@ from src.protocols.bluejammer import BlueJammerProtocol
 from src.protocols.bluestress import BlueStressProtocol
 from src.protocols.bruce import BruceProtocol
 from src.protocols.bw16 import BW16Protocol
+from src.protocols.csi_sensor import CsiSensorProtocol
 from src.protocols.drone_mesh import DroneMeshProtocol
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.esp32_div_serial import Esp32DivSerialProtocol
@@ -78,6 +79,7 @@ PROTOCOLS: dict[str, type[BaseProtocol]] = {
     "bluestress": BlueStressProtocol,
     "flock-you": FlockYouProtocol,
     "drone-mesh": DroneMeshProtocol,
+    "csi-sensor": CsiSensorProtocol,
     "esp_at": EspAtProtocol,
     # Fallbacks (both names map to the same passthrough class).
     "generic": GenericProtocol,
@@ -104,11 +106,8 @@ PROTOCOL_DISPLAY_NAMES: dict[str, str] = {
     "nrf-bluenullifier2": "nRF BlueNullifier 2 (lab-only)",
     "bluestress": "BlueStress (lab-only)",
     "flock-you": "Flock-You (ALPR detector)",
-    # NOTE: "drone-mesh" (the drone-mesh-mapper Remote-ID detector) is registered in PROTOCOLS
-    # above and works via identify()/get_protocol (so a connected detector's Remote-ID serial output
-    # parses into drone_found -> DroneWatchModel), but is intentionally NOT given a display name
-    # yet — slice 1 is the parser + model only; the display name + the tab land in slice 2, so the
-    # advertised parser/firmware count stays untouched. Same posture as esp32-div-serial.
+    # drone-mesh has a parser and model only. csi-sensor compiles but still needs live capture
+    # verification. Neither belongs in the public firmware count.
     "esp_at": "ESP-AT (Espressif)",
     "generic": "Generic / Raw",
     "raw": "Generic / Raw",
