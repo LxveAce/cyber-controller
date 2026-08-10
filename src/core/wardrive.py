@@ -735,9 +735,28 @@ def wigle_csv_to_gpx(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def wigle_csv_to_geojson(text: str) -> str:
+    """Return a GeoJSON FeatureCollection sorted by BSSID. Each network gets one Point at its
+    strongest signal with ssid and bssid properties. Use RFC 7946 [lon, lat] order.
+    json.dumps escapes strings so they cannot inject markup. Awareness-only: reads metadata,
+    transmits nothing.
+    """
+    import json
+
+    features = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [round(lon, 7), round(lat, 7)]},
+            "properties": {"ssid": ssid, "bssid": bssid},
+        }
+        for lat, lon, ssid, bssid in sorted(wigle_csv_to_points(text), key=lambda p: p[3])
+    ]
+    return json.dumps({"type": "FeatureCollection", "features": features}, indent=2) + "\n"
+
+
 def wardrive_export_cli(csv_path: str, fmt: str) -> int:
-    """CLI for ``--wardrive-kml`` / ``--wardrive-gpx``: convert a WiGLE CSV to KML/GPX on stdout,
-    then exit (0 ok, 1 on a missing file or unknown format). Read-only; transmits nothing."""
+    """CLI for ``--wardrive-kml`` / ``--wardrive-gpx`` / ``--wardrive-geojson``: convert a WiGLE CSV
+    to KML/GPX/GeoJSON on stdout, then exit (0 ok, 1 on a missing file / bad format). Read-only."""
     if not os.path.isfile(csv_path):
         print(f"[wardrive] no such file: {csv_path}")
         return 1
@@ -747,6 +766,8 @@ def wardrive_export_cli(csv_path: str, fmt: str) -> int:
         print(wigle_csv_to_kml(text), end="")
     elif fmt == "gpx":
         print(wigle_csv_to_gpx(text), end="")
+    elif fmt == "geojson":
+        print(wigle_csv_to_geojson(text), end="")
     else:
         print(f"[wardrive] unknown export format: {fmt}")
         return 1
