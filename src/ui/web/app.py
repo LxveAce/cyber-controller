@@ -780,6 +780,35 @@ def create_app(
             headers={"Content-Disposition": "attachment; filename=cc-captures.csv"},
         )
 
+    @app.route("/api/wardrive/upload", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_wardrive_upload():
+        """Upload an existing WigleWifi CSV to WiGLE. Live surveys still require a connected GPS
+        device and have no web backend. Send nothing until Settings has a WiGLE token. Use only
+        wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
+        only WiGLE's transid and message, never the token or file bytes.
+        """
+        from src.core import wardrive_upload
+        data = _json_body()
+        path = str(data.get("path", "")).strip()
+        if not path:
+            return jsonify({"error": "path is required — pick a WiGLE CSV first"}), 400
+        if not os.path.isfile(path):
+            return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
+        token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
+        if not wardrive_upload.is_configured(token):
+            return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
+        _audit("wardrive_upload", user=session.get("user"))
+        try:
+            res = wardrive_upload.upload_csv(path, token, provider="wigle",
+                                             donate=bool(data.get("donate", False)))
+        except wardrive_upload.UploadError as exc:
+            # The rejection message is safe to show and contains no credentials.
+            return jsonify({"ok": False, "error": str(exc)}), 502
+        return jsonify({"ok": True, "transid": res.get("transid", ""),
+                        "message": res.get("message", "uploaded")})
+
     # Only one run can be active, so the worker can share a single stop flag.
     _crack_run = {"busy": False, "stop": False, "proc": None}
     _crack_lock = threading.Lock()
