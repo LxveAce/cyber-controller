@@ -535,6 +535,28 @@ def create_app(
             {"count": len(cams), "cameras": cams, "attribution": flock_osm.ODBL_ATTRIBUTION}
         )
 
+    @app.route("/api/antenna")
+    @requires_auth
+    def api_antenna():
+        """Antenna lengths from ?freq=433MHz or ?freq=433&unit=mhz, with optional velocity factor
+        ?vf=0.95. Return wavelength and full, 5/8, half, quarter and eighth elements in metric
+        and imperial units. Pure math, no device I/O, transmits nothing.
+        """
+        from src.core import antenna_calc
+
+        freq = request.args.get("freq", "")
+        if not str(freq).strip():
+            return jsonify({"error": "freq is required (e.g. freq=433MHz, or freq=433&unit=mhz)"}), 400
+        unit = request.args.get("unit", "mhz")
+        try:
+            vf = float(request.args.get("vf", "1.0"))
+        except ValueError:
+            return jsonify({"error": "vf must be a number in (0, 1]"}), 400
+        try:
+            return jsonify(antenna_calc.compute(freq, unit, vf))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @app.route("/api/nodes-status")
     @requires_auth
     def api_nodes_status():
