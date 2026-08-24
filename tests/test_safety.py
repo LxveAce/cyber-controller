@@ -162,10 +162,12 @@ def test_worst_of_picks_highest_severity() -> None:
     assert worst_of() == SAFE
 
 
-def test_worst_of_ignores_unknown_levels() -> None:
-    # An unrecognised level must never lower a real danger.
-    assert worst_of("bogus", LAB_ONLY) == LAB_ONLY
-    assert worst_of("bogus") == SAFE
+def test_worst_of_treats_unknown_as_most_severe() -> None:
+    # Treat unknown levels as the most severe so a batch can't bypass confirmation.
+    assert worst_of("bogus") == "bogus"
+    assert worst_of("bogus", LAB_ONLY) == "bogus"
+    assert worst_of(SAFE, "future-tx-tier") == "future-tx-tier"
+    assert should_confirm(worst_of(SAFE, "future-tx-tier"), None) is True
 
 
 def _settings(confirm: bool, suppress: bool, ack: bool = True) -> dict:
