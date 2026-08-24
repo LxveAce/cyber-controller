@@ -84,6 +84,12 @@ def test_bad_frequency_raises(bad):
         normalize_freq(bad)
 
 
+@pytest.mark.parametrize("value", ["433", 433])
+def test_bad_unit_raises_for_both_input_types(value):
+    with pytest.raises(ValueError):
+        normalize_freq(value, unit="lightyears")
+
+
 @pytest.mark.parametrize("vf", [0, -0.1, 1.5, 2])
 def test_bad_velocity_factor_raises(vf):
     with pytest.raises(ValueError):
