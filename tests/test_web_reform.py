@@ -69,6 +69,22 @@ def test_reform_polish_batch_honesty_and_wiring():
     assert 'class="split ops"' in body
 
 
+def test_reform_a11y_and_inert_toggle_removal():
+    body = _client(DeviceManager()).get("/reform").get_data(as_text=True)
+    # The flash engine ignores these options, so the page mustn't offer them.
+    assert "set-flash-verify" not in body and "set-flash-backup" not in body
+    assert "Verify after flash" not in body and "Back up flash before write" not in body
+    # The script adds roles and roving tabindex at runtime.
+    assert 'class="visually-hidden">Cyber Controller</h1>' in body
+    assert 'id="lamp-top" role="status"' in body
+    assert 'id="armlamp-op" role="status"' in body
+    assert body.count('role="status"') >= 2
+    assert 'rel="icon"' in body and "favicon.svg" in body
+    assert 'name="theme-color"' in body
+    assert 'id="os-rescan" class="linkbtn"' in body
+    assert 'href="#" id="os-rescan"' not in body
+
+
 def test_reform_selected_device_card_binds_live_fields():
     # The Selected Device card mirrors the mockup: capability chips + a board/fw/ui/ops/heap detail
     # line, bound to the connected device's live runtime_capabilities + telemetry (not invented).
