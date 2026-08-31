@@ -23,6 +23,9 @@ def enable_high_dpi() -> bool:
     try:
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+        # QtWebEngine requires shared GL contexts before QApplication exists, even if it is only
+        # used as a fallback.
+        QApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
     except Exception:  # noqa: BLE001 — very old Qt; best-effort
         pass
     # Keep fractional scaling on high-density screens.
