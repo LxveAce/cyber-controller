@@ -228,6 +228,15 @@ def _build() -> int:
         except ImportError:
             print(f"note: {_webpkg} not installed — the qtweb/web UI won't be fully bundled in this build.")
 
+    # launch_desktop imports pywebview lazily. Collect the platform backends explicitly so the
+    # installed app can open a native window. The build needs the [desktop] extra.
+    try:
+        __import__("webview")
+        cmd.extend(["--collect-all", "webview"])
+    except ImportError:
+        print("note: pywebview not installed — the Normal GUI (system webview) will NOT be bundled; "
+              "the packaged app would fall back to the browser UI. Install .[desktop] before building.")
+
     # Collect submodules for all UI variants
     cmd.extend([
         "--collect-submodules", "src.ui.qt",
