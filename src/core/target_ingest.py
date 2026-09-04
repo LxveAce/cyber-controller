@@ -311,6 +311,8 @@ class TargetIngestor:
             t = Target(
                 mac=mac, target_type=TargetType.AP, ssid=str(d.get("ssid", "")),
                 rssi=int(d.get("rssi", 0) or 0), channel=int(d.get("channel", 0) or 0),
+                # Missing encryption data must stay unknown across all firmware spellings.
+                encryption=str(d.get("encryption") or d.get("enc") or d.get("auth") or ""),
                 device_source=port,
             )
             if idx is not None:
