@@ -334,22 +334,46 @@ def test_web_connect_detects_firmware(monkeypatch):
 
 
 def test_remote_access_reveals_generated_password(monkeypatch):
-    # "what's the password?" — a windowed build swallows the one-time stderr print, so an authenticated
-    # operator must be able to read the generated credential in the UI to reach the server from a phone.
-    monkeypatch.delenv("CC_WEB_PASS", raising=False)  # force the generated-password path
-    c = _client(DeviceManager())
+    # A windowed build hides stderr. A signed-in desktop user needs the one-time password to
+    # connect a phone. Only reveal it on a loopback bind.
+    monkeypatch.delenv("CC_WEB_PASS", raising=False)
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
+    c = app.test_client()
+    with c.session_transaction() as sess:
+        sess["authenticated"] = True
     r = c.get("/api/remote-access")
     assert r.status_code == 200
     body = r.get_json()
     assert body["generated"] is True
+    assert body["revealed"] is True
     assert isinstance(body["password"], str) and len(body["password"]) >= 12
     assert body["username"] == "admin"
+
+
+def test_remote_access_withholds_password_over_lan(monkeypatch):
+    # A LAN response could expose a reusable password in cleartext. Report only whether one
+    # exists.
+    monkeypatch.delenv("CC_WEB_PASS", raising=False)
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=False)
+    c = app.test_client()
+    with c.session_transaction() as sess:
+        sess["authenticated"] = True
+    body = c.get("/api/remote-access").get_json()
+    assert body["generated"] is True
+    assert body["revealed"] is False
+    assert body["password"] is None
 
 
 def test_remote_access_never_echoes_user_set_password(monkeypatch):
     # Never return a user-chosen password, even on loopback.
     monkeypatch.setenv("CC_WEB_PASS", "owner-chosen-secret")
-    c = _client(DeviceManager())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
+    c = app.test_client()
+    with c.session_transaction() as sess:
+        sess["authenticated"] = True
     body = c.get("/api/remote-access").get_json()
     assert body["generated"] is False
     assert body["password"] is None
@@ -358,6 +382,25 @@ def test_remote_access_never_echoes_user_set_password(monkeypatch):
 def test_remote_access_requires_auth():
     c = _client(DeviceManager(), authed=False)
     assert c.get("/api/remote-access").status_code == 401
+
+
+def test_broadcast_metadata_danger_verb_gated_by_firmware():
+    # A command can require consent on just one target. The firmware metadata decides when the
+    # verb alone is ambiguous.
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM9", name="BlueStress", firmware="bluestress", connected=True))
+    dm._connections["COM9"] = _ProbeConn([])
+    app, _sio = create_app(dm, FlashEngine(), EventBus(), TargetPool())
+    c = app.test_client()
+    with c.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["csrf"] = "tok"
+    r = c.post("/api/broadcast", json={"command": "START", "ports": ["COM9"]},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 403
+    r2 = c.post("/api/broadcast", json={"command": "START", "ports": ["COM9"], "consent": True},
+                headers={"X-CSRF-Token": "tok"})
+    assert r2.status_code == 200
 
 
 def test_macro_run_offensive_refused_without_consent(tmp_path):

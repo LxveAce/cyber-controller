@@ -305,3 +305,17 @@ class BroadcastEngine:
                 pub(topic, payload)
             except Exception:
                 log.debug("broadcast bus publish failed", exc_info=True)
+
+
+def command_info_for(firmware: str, cmd: str):
+    """Return the firmware's ``CommandInfo`` or None. Broadcast, rule and macro consent
+    checks need the same danger metadata because text classification alone can miss it.
+    Unknown or blank firmware falls back to Generic with no commands, so the caller's
+    minimum danger still applies.
+    """
+    from src.protocols import get_protocol
+    try:
+        proto = get_protocol(firmware or "")
+    except Exception:  # noqa: BLE001 — resolution is best-effort; the string floor still gates
+        return None
+    return BroadcastEngine._command_info_for(proto, cmd)
