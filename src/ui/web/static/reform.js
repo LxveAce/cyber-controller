@@ -499,7 +499,12 @@
   }
   function ensureSocket() {
     if (socket || !window.io) return socket;
-    socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" } });
+    // Keep Socket.IO on long polling. Flask-SocketIO runs in threading mode
+    // under Werkzeug, and the frozen build omits simple-websocket. An upgrade
+    // can appear to succeed at the handshake and then drop the connection,
+    // silencing flash_progress, crack_log and serial_output. Polling handles
+    // the event rate without depending on WebSocket support.
+    socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
     socket.on("serial_output", function (msg) {
       if (!msg || !msg.port) return;
       (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "rx", msg.line); });
