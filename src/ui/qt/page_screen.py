@@ -1,15 +1,6 @@
-"""PageScreen — the shared master/detail/actions scaffold every WS4 screen mounts into (F1).
-
-The DESIGN-BRIEFS three-panel spine (Meshtastic Messages layout): a LEFT master (domain/scope), a
-CENTER detail (the live content — table, detail view), and a RIGHT actions region (contextual
-actions). A screen fills the three regions + declares its one primary action; it never touches the
-shell sidebar/status bar directly (that is the PageLayout frame's job). The scaffold reflows the
-three regions from side-by-side to a vertical stack via :meth:`relayout` off the shared
-``page_screen_layout`` decider, so every screen inherits the SAME responsive structure instead of
-ad-hoc inner chrome.
-
-Display only — no send path, no safety surface. A screen's actions route through the F0 guarded-send
-service, never through this scaffold.
+"""Lay out master, detail and contextual actions using page_screen_layout. Each screen
+supplies its primary action. PageLayout owns the sidebar and status bar. This widget
+only arranges content. Screen actions use the guarded send service.
 """
 from __future__ import annotations
 

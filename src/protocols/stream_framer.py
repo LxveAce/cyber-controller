@@ -1,18 +1,9 @@
-"""Meshtastic Stream-API frame codec (comms rework, S3-b).
+"""Frame Meshtastic StreamAPI payloads without decoding protobuf.
 
-Meshtastic's device serial link is NOT a text CLI — it's a length-delimited PROTOBUF stream. Each frame is:
-
-    0x94  0xC3  <len MSB>  <len LSB>  <payload …>
-
-i.e. a 2-byte magic header (START1=0x94, START2=0xC3), a **big-endian** unsigned 16-bit payload length, then
-that many protobuf bytes (a ToRadio client->device or FromRadio device->client message). The receiver treats a
-declared length > 512 as a corrupted frame. (Verified against the Meshtastic client-API docs, 2026-07-01.)
-
-This module owns ONLY the transport framing — turning a byte stream into complete payloads and back. It does
-**not** decode the protobuf payload into Node/Position/Message: that needs the `meshtastic` library's generated
-`.proto` types and a real radio to validate against, so it stays out of scope here (honest boundary). What this
-gives S3 is a reliable, hardware-free, test-gated frame boundary layer that `StreamDriver` uses for the raw path
-and that a future Meshtastic driver will feed into the protobuf decoder.
+The header is 0x94 0xC3 followed by an unsigned big-endian 16-bit length. Reject lengths
+over 512 as corrupt. The payload is a ToRadio message to the device or a FromRadio
+message from it. StreamDriver can use the raw frames independently of the protobuf
+decoder.
 """
 
 from __future__ import annotations

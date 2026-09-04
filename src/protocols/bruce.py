@@ -58,15 +58,9 @@ class BruceProtocol(BaseProtocol):
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)
 
     def get_commands(self) -> list[CommandInfo]:
-        """Bruce serial-CLI command set (source-verified).
-
-        Every entry is a real verb registered in the firmware's
-        src/core/serial_commands/*.cpp (cross-checked against the 2026-07-15
-        command-surface audit + a 2026-07-30 re-verify vs pr3y/Bruce). The former
-        WiFi/BLE SCAN/attack entries were fabricated — that scanning is menu-driven
-        or scripted via the `js` interpreter, not a named serial command — so they
-        stay removed. RFID/NFC TAG ops, by contrast, ARE real serial commands
-        (rfid_commands.cpp's `rfid,nfc` composite) and are included below.
+        """Use verbs registered in pr3y/Bruce src/core/serial_commands/*.cpp. Wi-Fi and
+        BLE scans and attacks use menus or scripts. RFID and NFC tag operations have a
+        serial entry in rfid_commands.cpp under rfid,nfc.
 
         Danger flags: active RF/HID emitters (ir tx*, subghz tx*, badusb run_*,
         js run_*) are lab-only; passive rx/raw captures, file management, and
@@ -89,12 +83,8 @@ class BruceProtocol(BaseProtocol):
                         danger="lab-only"),
             CommandInfo("settings", "Config", "Dump device settings as JSON"),
             CommandInfo("settings <key> <value>", "Config", "Read or change a setting", "key,value"),
-            # ---- WiFi (real serial CLI — wifi_commands.cpp; the docstring's "WiFi is menu-only"
-            # note is only true of the deauth/beacon ATTACK verbs, not these connect/recon ones).
-            # RE-CONFIRMED 2026-08-01: wifi_commands.cpp + rfid_commands.cpp DO exist in the real
-            # BruceDevices/firmware serial_commands/ tree — a docs/wiki grounding pass missed them (the
-            # wiki Serial page under-documents the registered serial commands), so these are real, not
-            # speculative. Do not remove on a wiki-only "not documented" claim. ----
+            # The Bruce wiki omits commands registered in wifi_commands.cpp and
+            # rfid_commands.cpp. Some Wi-Fi operations still require the device menu.
             CommandInfo("wifi on", "WiFi", "Connect to a known network (else start AP mode)"),
             CommandInfo("wifi off", "WiFi", "Disconnect from the current WiFi network"),
             CommandInfo("wifi add <ssid> <pwd>", "WiFi", "Save a WiFi credential", "ssid pwd"),
@@ -138,18 +128,16 @@ class BruceProtocol(BaseProtocol):
                         "entry", danger="lab-only"),
             CommandInfo("subghz mfcodes list", "SubGHz", "List the KeeLoq keystore"),
             CommandInfo("subghz mfcodes clear", "SubGHz", "Clear the KeeLoq keystore"),
-            # ---- RFID / NFC (rfid_commands.cpp: addCompositeCmd("rfid,nfc") — a "rfid" OR "nfc"
-            # prefix both work). read/info/save/loadfile/reset/autotest are passive/file-mgmt;
-            # write/clone/emulate/erase/ndef MODIFY or impersonate a tag (unauthorized-access
-            # territory) -> lab-only. Source-verified 2026-07-30 vs pr3y/Bruce (HW-unverified). ----
+            # Bruce registers both names for this command family. Changes to a tag or
+            # impersonation require lab authorization. Checked against pr3y/Bruce source only.
             CommandInfo("rfid read [timeout]", "RFID", "Read an RFID / NFC tag", "timeout"),
             CommandInfo("rfid info", "RFID", "Show info about the read tag"),
             CommandInfo("rfid save [filename] [format]", "RFID", "Save the read tag to a file",
                         "filename format"),
             CommandInfo("rfid loadfile [filepath]", "RFID", "Load a saved tag dump", "filepath"),
             CommandInfo("rfid reset", "RFID", "Reset the RFID / NFC reader"),
-            # autotest's default mode WRITES a tag (rfid_commands.cpp:306-367), so label it lab-only
-            # for honesty even though the write path is also reachable via `rfid write` (Atlas audit).
+            # The default autotest writes a tag, so it also needs the lab warning
+            # (rfid_commands.cpp).
             CommandInfo("rfid autotest [mode] [timeout]", "Offensive", "Run the reader autotest (default mode writes a tag)",
                         "mode timeout", danger="lab-only"),
             CommandInfo("rfid write [timeout]", "Offensive", "Write data to an RFID / NFC tag",

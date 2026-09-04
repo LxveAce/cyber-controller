@@ -196,11 +196,6 @@ class DeviceTab(QWidget):
         self._timer.timeout.connect(self._refresh_devices)
         # Pause list polling while hidden. Serial I/O continues independently.
 
-    # ── Adaptive layout (Wave-3) ─────────────────────────────────────
-    # Reflow the device list / detail split to match the window: side-by-side on a roomy canvas,
-    # stacked (list above detail) when it's cramped. The DECISION lives in the pure `device_layout`
-    # resolver (unit-tested without Qt); here we only translate it to the splitter orientation. This
-    # is size-driven only — it never touches the user's Simple/Pro depth (same as the Flash tab).
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().resizeEvent(event)
         self._relayout_for_size()
@@ -226,7 +221,7 @@ class DeviceTab(QWidget):
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         splitter = QSplitter(Qt.Horizontal)
-        self._splitter = splitter  # kept for the Wave-3 adaptive relayout (orientation flip)
+        self._splitter = splitter  # kept for the adaptive relayout (orientation flip)
 
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
@@ -582,10 +577,8 @@ class DeviceTab(QWidget):
         """
         fw = (getattr(dev, "firmware", "") if dev is not None else "") or ""
         banner = (getattr(dev, "fw_banner", "") if dev is not None else "") or ""
-        # Only claim a detection when the banner names this firmware — not just because a banner
-        # exists. fw_banner falls back to the first reply line even when nothing identified, and
-        # the connect-time default guess, so a bare "banner present" check would falsely assert
-        # "detected: <default>". Require match_firmware(banner) to resolve to fw (A5 #21).
+        # The banner can contain an unidentified reply. Claim a match only if it names the
+        # firmware.
         disp = ""
         if fw and banner.strip():
             from src.core.device_detect import match_firmware

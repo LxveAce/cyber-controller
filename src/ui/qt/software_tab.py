@@ -141,7 +141,7 @@ class SoftwareTab(QWidget):
         self._resolver: _ResolveWorker | None = None
         self._worker: _OSFlashWorker | None = None
         self._drive_scan: _DriveScanWorker | None = None
-        self._last_sw_size: "str | None" = None   # Wave-3: last size class (relayout debounce)
+        self._last_sw_size: "str | None" = None   # last size class (relayout debounce)
         self._build_ui()
         self._load_catalog()
         self._refresh_drives()
@@ -161,7 +161,7 @@ class SoftwareTab(QWidget):
             "this is for PC/USB operating systems."))
 
         top = QHBoxLayout()
-        self._top_row = top   # Wave-3: OS / USB / action columns stack on a compact canvas
+        self._top_row = top   # OS / USB / action columns stack on a compact canvas
         top.setSpacing(8)
 
         os_card, os_layout = _make_card("Operating System")
@@ -239,7 +239,6 @@ class SoftwareTab(QWidget):
         primer.apply_primer(self)
         self._relayout_software(force=True)
 
-    # ── responsive layout (Wave-3) ───────────────────────────────────
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().resizeEvent(event)
         self._relayout_software()

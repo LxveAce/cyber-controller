@@ -1,4 +1,6 @@
-"""Direct upload of a wardrive CSV to a wardriving service — the WS-8 "upload when connected to wifi" path.
+"""Upload WigleWifi-1.6 CSV to WiGLE or WDG Wars with explicit opt-in. Require a saved token for
+the selected service. Send only to its fixed HTTPS endpoint, never a supplied URL. WiGLE uses
+the encoded Basic token. WDG Wars uses a 64-hex X-API-Key.
 
 The Wardrive tab writes a WigleWifi-1.6 CSV; this module hands it straight to a wardriving upload service so
 the operator never has to open a browser. It's opt-in and credential-gated: nothing is sent until a per-service

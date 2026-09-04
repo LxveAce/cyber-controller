@@ -1,9 +1,5 @@
-"""Bind a PageLayout frame's live slots to the CrossCommHub (GUI rebuild, Wave-10 Phase B2/B3).
-
-Additive adapter: reads the hub's existing surface (pool / captures / dm / bus) and pushes it into
-the frame's badge + status slots, and mirrors the shell's display posture into src.core.posture.
-The frame stays app-agnostic and the hub is untouched; this is the only object that knows both.
-Nothing here mutates the hub or main_window — it just observes and updates the shell.
+"""Update PageLayout badges and status from CrossCommHub and mirror display posture into
+src.core.posture. Observe the hub and main window without changing either.
 """
 from __future__ import annotations
 

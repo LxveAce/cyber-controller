@@ -1,23 +1,13 @@
-"""Dependency-free minimal protobuf codec for the Meshtastic StreamAPI (comms rework, Wave 8).
+"""Encode ToRadio and decode FromRadio messages framed by StreamFramer.
 
 Only a subset of protobuf is needed for nodes, channels and text. Reading it directly
 avoids the protobuf runtime and upb extension. In frozen builds, importing the same
 *_pb2.py under two paths can register a file twice in the global descriptor pool.
 
-**Why hand-rolled, not the `protobuf` runtime + vendored `*_pb2.py`.** The vendored-pb2 path adds the
-`protobuf` dependency (plus its `upb` C extension) and is, per the Wave-8 research, the *main* PyInstaller
-frozen-build pitfall — the global descriptor pool throws "duplicate file name" when a `*_pb2` module is
-importable under two paths, and the upb backend is stricter still. CC's transport layer is already
-hand-rolled + fully tested (``StreamFramer``); this is its natural companion. Wave 8 needs only ~6 message
-types decoded (FromRadio, MeshPacket, Data, NodeInfo, User, Channel, MyNodeInfo) and 2 encoded (ToRadio
-variants). Protobuf's wire format is small and stable, and **field numbers are fixed by contract** (renumbering
-would break every existing Meshtastic client), so a minimal codec is safe, dependency-free, and — validated
-here against a real Heltec node's captured stream — honest. Every unrecognised field is skipped generically.
-
-Field numbers pinned from upstream ``meshtastic/protobufs`` (mesh.proto, portnums.proto, channel.proto).
-Re-verified 2026-07-30 vs canonical mesh.proto — FromRadio/NodeInfo/User/Position all still match
-(newer optional NodeInfo fields e.g. via_mqtt=8 / hops_away=9 are skipped generically).
-This module is PURE: no serial, no Qt, no I/O — trivially testable and validated against golden real-radio bytes.
+Field numbers are fixed by meshtastic/protobufs (mesh.proto, portnums.proto and
+channel.proto). Skip unknown fields so newer optional fields such as via_mqtt and
+hops_away remain compatible. The codec has no I/O, Qt or serial dependencies. Golden
+bytes come from a Heltec node.
 """
 
 from __future__ import annotations
@@ -337,10 +327,10 @@ def decode_fromradio(payload: bytes) -> FromRadioResult:
 
 
 def _decode_config(data) -> MeshConfig | None:
-    """Decode FromRadio.config (Config). Only the LoRaConfig variant (Config.lora = field 6) is surfaced —
-    region (LoRaConfig field 7) + modem_preset (field 2) + use_preset (field 1). Other Config variants
-    (device/position/power/…) return None so the frame falls through to 'other'. Field numbers are from
-    config.proto (retrieved 2026-07-24), not memory — this is the read-path label, never a write."""
+    """Read only Config.lora (field 6 in config.proto). LoRaConfig fields 7, 2 and 1
+    give region, modem_preset and use_preset. Return None for other variants so the
+    frame falls through to 'other'. Never write configuration here.
+    """
     if not isinstance(data, bytes):
         return None
     lora = _first(parse(data), 6)  # Config.lora (LoRaConfig)

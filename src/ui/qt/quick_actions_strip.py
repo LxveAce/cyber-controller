@@ -1,4 +1,6 @@
-"""Operate-Home Zone B: QuickActionsStrip (WS3) - hero one-tap actions for the connected firmware.
+"""Quick actions for the active firmware, plus a two-mode STOP. With no featured
+actions, show only a hint and STOP. Commands without arguments run on tap. Others open
+an inline OpPanel.
 
 Every tap reuses CC's guarded send verbatim (the ``run_fn`` / ``send`` / ``ready_fn`` /
 ``safe_state_fn`` from ``OperateTab``); this widget never re-implements ``safety.py`` or

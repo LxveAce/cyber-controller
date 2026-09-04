@@ -1,8 +1,6 @@
 """Tint the LxveLabs/CC SVG icons from assets/icons at load time. PyQt5's QIcon(path)
 ignores currentColor, so substitute the accent in the SVG before rendering with
 QSvgRenderer. One icon set serves all themes.
-
-Wiring kit + tab→icon map: ``command-center/projects/cc-app/CC-ICON-WIRING-2026-07-08.md`` (prepared by mmrla).
 """
 from __future__ import annotations
 
@@ -31,13 +29,10 @@ TAB_ICONS = {
     "Connect": "connect",
     "Operate": "operate",
     "Network": "network",
-    # WS-6 renamed the "Network" surface to "Analyze" and added a "Survey" surface + a "Console" sub-tab; the
-    # BLE Analyzer sub-tab has always had a "ble" asset. These four labels were unmapped, so those tabs rendered
-    # without an icon (owner-reported "some tabs dont have symbols"). Survey/Analyze/Console are their own glyphs.
     "Analyze": "analyze",
     "Survey": "survey",
     "Console": "console",
-    "Control": "console",          # QA-1 Option B renamed "Console" -> "Control" (same glyph)
+    "Control": "console",          # Renamed "Console" -> "Control" (same glyph)
     "BLE Analyzer": "ble",
     "Settings": "settings",
     "Devices": "devices",
@@ -47,7 +42,7 @@ TAB_ICONS = {
     "Nodes": "nodes",
     "Cross-Comm": "cross-comm",
     "Broadcast": "broadcast",
-    "All Devices": "broadcast",    # QA-1 Option B renamed "Broadcast" -> "All Devices" (same glyph)
+    "All Devices": "broadcast",    # Renamed "Broadcast" -> "All Devices" (same glyph)
     "Health": "health",
     "Macros": "macros",
     "Targets": "targets",

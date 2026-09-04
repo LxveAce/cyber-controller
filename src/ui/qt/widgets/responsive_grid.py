@@ -1,12 +1,6 @@
-"""Responsive tile grid — lays a fixed set of tiles into a ``QGridLayout`` whose COLUMN COUNT tracks
-the window size (1 compact / 2 regular / 3 expanded), from the pure ``layout_profile().columns``
-resolver.
-
-Part of the Wave-3 adaptive GUI rebuild: the column DECISION is the Qt-free resolver (unit-tested
-headless in ``test_layout_profile``); this widget only maps a column count to grid positions and
-reflows on resize. It debounces on the column count, so it re-lays only when the count actually
-changes. One shared engine delivers the real 2-col/3-up cases for the OPERATE HOME domain grid and
-any other tile surface — not a per-widget re-implementation.
+"""Arrange a fixed set of tiles in a QGridLayout. layout_profile determines the column
+count (one on compact, two on regular and three on expanded screens). Reflow on resize
+only when that count changes.
 """
 from __future__ import annotations
 

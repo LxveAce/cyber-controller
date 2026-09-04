@@ -12,27 +12,9 @@ Never repeat a nonce across restarts. A random u32 epoch only reduces collision 
 provisioning persists tx_epoch and tx_counter for restoration as epoch and counter. Restore
 rx_epoch and rx_highest for replay protection.
 
-Crypto wiring (important):
-  * The controller and its node share ONE 32-byte per-node key, but the nonce is only epoch‖counter
-    (``node_id`` is authenticated, not in the nonce — see node_crypto). Using the same key for BOTH
-    directions would collide nonces (host and node both start at counter 0 -> reuse -> GCM break).
-    So NodeLink **derives two directional sub-keys** via HKDF-SHA256 — ``host->node`` and
-    ``node->host`` — and seals with one, opens with the other, per ``role``. Disjoint keys -> disjoint
-    nonce spaces -> no reuse.
-  * **Restart safety:** a nonce must also never repeat across NodeLink *lifetimes* on the same key.
-    So the sender epoch defaults to a **random u32** (not 0) when no state is restored, which makes an
-    accidental collision astronomically unlikely; and for a hard guarantee the caller persists
-    ``tx_epoch``/``tx_counter`` (and ``rx_epoch``/``rx_highest`` for cross-restart anti-replay) and
-    passes them back via the ``epoch``/``counter``/``rx_epoch``/``rx_highest`` args. Host-side
-    provisioning (next step) owns that persistent store — until then, treat a process restart as a new
-    random epoch.
-  * Outbound text goes through the SAME control-byte guard as ``SerialConnection.write`` (reject C0 /
-    DEL) so a routed value such as a scanned SSID can't smuggle extra commands to the node.
-  * Inbound frames that fail authentication OR replay are **dropped silently — never surfaced** as a
-    line, so a forged/replayed frame can't inject fake scan results or poison the target pool.
-
-Keys are provided by the caller (host-side provisioning, next beat); NodeLink generates/stores no
-secret. Live RF is bench-gated — this module is pure host-side plumbing, tested over a mock gateway.
+Reject C0 and DEL as SerialConnection.write does so scanned names cannot inject commands.
+Silently discard unauthenticated and replayed frames before callbacks so forged results
+cannot enter the target pool. Mock gateway tests do not verify live RF.
 """
 from __future__ import annotations
 

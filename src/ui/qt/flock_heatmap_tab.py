@@ -130,8 +130,7 @@ _OSM_MAX_SPAN_DEG = 2.0
 
 
 def world_px(lat: float, lon: float, world: float = _WORLD_PX) -> Tuple[float, float]:
-    """Project (lat, lon) into the shared global-mercator pixel plane [0, world]. Pure + Qt-free — the
-    single projection both the camera layer and (Phase B) the world basemap are placed through."""
+    """Project (lat, lon) into [0, world] Mercator pixels shared by cameras and basemap."""
     x, y = web_mercator(lat, lon)
     return x * world, y * world
 
@@ -668,7 +667,7 @@ try:  # Keep projection helpers usable without Qt.
                 "color:#d29922;background:#1c1908;border:1px solid #493c0e;"
                 "border-radius:4px;padding:5px 8px;font-weight:600;")
             root.addWidget(self._wip_banner)
-            self._last_flock_size: "Optional[str]" = None   # Wave-3: size class (debounce)
+            self._last_flock_size: "Optional[str]" = None   # size class (debounce)
             from src.ui.qt import primer
             primer.apply_primer(self)
             _note = QLabel(
@@ -681,7 +680,7 @@ try:  # Keep projection helpers usable without Qt.
             _note.setStyleSheet("color:#8b949e;padding:4px 2px;")
             root.addWidget(_note)
             file_row = QHBoxLayout()
-            self._file_row = file_row   # Wave-3: control rows stack on a compact canvas
+            self._file_row = file_row   # control rows stack on a compact canvas
             self._btn_load = QPushButton("Load cameras.geojson…")
             self._btn_load.setToolTip("Open a saved Flock scan (the cameras.geojson a FlockSession writes).")
             self._btn_load.clicked.connect(self._on_load)
@@ -781,7 +780,7 @@ try:  # Keep projection helpers usable without Qt.
                                         "tiles for the area you're viewing and cache them for offline use later. "
                                         "Only the current view is fetched — never a bulk download. Off = fully "
                                         "offline (cached tiles only, no network).")
-            self._chk_online.setChecked(False)     # airgapped-by-default (owner 2026-07-21): no network unless asked
+            self._chk_online.setChecked(False)     # Network access requires an explicit request.
             self._chk_online.stateChanged.connect(lambda _s: self._schedule_tiles())
             self._provider_combo = QComboBox()
             self._provider_combo.setToolTip("Basemap style. CARTO's muted maps read cleanest; "
@@ -821,11 +820,8 @@ try:  # Keep projection helpers usable without Qt.
             map_row.addStretch(1)
             root.addLayout(map_row)
 
-            # Street basemap (WS-4): real XYZ map tiles under the cameras, in the SAME world_px plane, so a scan
-            # sits on actual roads. Offline-first — a disk cache serves tiles with no network; "Online tiles"
-            # opts into fetching the current view's missing tiles and caching them. The loader is viewport-driven
-            # and debounced so panning/zooming coalesces into one refresh; fetches run on _TileFetchWorker. Built
-            # BEFORE the attribution label below, which reads the active provider's required credit.
+            # Use cached tiles offline. Online mode fetches missing tiles only after the view
+            # settles. Set up the provider before reading its attribution.
             self._tile_cache = map_tiles.TileCache()
             self._tile_group = None                  # QGraphicsItemGroup holding placed tile pixmaps
             self._tile_items: "dict" = {}            # (x,y,z) -> QGraphicsPixmapItem currently placed
@@ -886,7 +882,6 @@ try:  # Keep projection helpers usable without Qt.
             self.set_geojson({"type": "FeatureCollection", "features": []})
             self._relayout_flock(force=True)
 
-        # ── responsive layout (Wave-3) ──
         def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
             super().resizeEvent(event)
             self._relayout_flock()
@@ -1060,7 +1055,6 @@ try:  # Keep projection helpers usable without Qt.
             self._scene.addItem(group)
             self._basemap_group = group
 
-        # ── street basemap tiles (WS-4) ──────────────────────────────
         def _schedule_tiles(self, *_a) -> None:
             """Coalesce scrollbar and zoom events into one tile refresh while visible.
             Accept either callback signature. showEvent schedules a refresh on return.

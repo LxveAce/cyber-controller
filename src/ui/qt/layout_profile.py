@@ -1,4 +1,6 @@
-"""Pure, Qt-free layout resolver for the adaptive GUI rebuild (Wave 3).
+"""Resolve layout from caller-supplied geometry, touch and logical DPI without Qt,
+global state or side effects. Convert raw pixels to reference points (px * 96 / dpi) so
+a small high-DPI panel uses its physical size for breakpoints.
 
 Only use depth_hint to seed an unset preference on first run. Never override the user's
 Simple or Pro choice in interface.mode or hide Pro controls based on screen size.
@@ -115,15 +117,13 @@ def min_target_qss(min_target_pt: int) -> str:
     return f"QPushButton, QToolButton, QComboBox, QLineEdit {{ min-height: {pt}px; }}"
 
 
-# ── Per-screen layout decisions (pure; the widgets apply them) ──────────────────────────────────
-# Wave-3 rebuild: keep each screen's "how do I arrange for this profile" decision here as pure data,
-# so it's unit-testable without a live Qt widget. The widget only maps the decision to Qt calls.
+# Keep layout decisions independent of Qt so they can be tested without a window.
 @dataclass(frozen=True)
 class FlashLayout:
     """How the Firmware view (RIG → Firmware) arranges its top row (port · profile · actions) for a profile."""
 
     stack_top_row: bool   # True = stack the three cards vertically (compact); else a horizontal row
-    collapse_chrome: bool  # dense chrome (compact) — collapse toolbars / trim non-essential status
+    collapse_chrome: bool
 
 
 def flash_layout(profile: LayoutProfile) -> FlashLayout:
@@ -138,7 +138,7 @@ class DeviceLayout:
     """How the Devices tab arranges its device-list / detail split for a given profile."""
 
     stack_panels: bool     # True = stack the list above the detail (compact); else side-by-side
-    collapse_chrome: bool  # dense chrome (compact) — collapse toolbars / trim non-essential status
+    collapse_chrome: bool
 
 
 def device_layout(profile: LayoutProfile) -> DeviceLayout:
@@ -149,13 +149,8 @@ def device_layout(profile: LayoutProfile) -> DeviceLayout:
     return DeviceLayout(stack_panels=profile.is_compact, collapse_chrome=profile.dense_chrome)
 
 
-# ── Batch C deciders — the 7 operator/config screens ──────
-# Per CC-GUI-DECIDER-CONTRACT-2026-07-28: per-screen frozen dataclasses (NOT one god-type), fields
-# drawn from ONE vocabulary — `columns` (primary-grid columns), `stack` (flip the primary axis to
-# vertical on a cramped canvas), `collapse_chrome` (dense chrome, == profile.dense_chrome), and
-# `hit_edge_pt` (min hit-target, == profile.min_target_pt, surfaced only where a screen uses it).
-# All pure + depth-invariant; the widgets apply them (Step 2). Two deliberate divergences: Crack
-# stacks at 1024 (not 600), and Nodes' columns are density-driven.
+# Crack stacks at 1024 pixels. Nodes uses density to choose the column count. Both are
+# independent of interface mode.
 
 
 @dataclass(frozen=True)
@@ -179,7 +174,7 @@ def operate_layout(profile: LayoutProfile) -> OperateLayout:
 
 @dataclass(frozen=True)
 class OperateHomeLayout:
-    """Operate Home (WS3): how the 3-zone execution surface sheds chrome on a cramped canvas."""
+    """Operate Home: how the 3-zone execution surface sheds chrome on a cramped canvas."""
 
     stack: bool               # compact -> single-column zones (the tile grids self-reflow too)
     collapse_chrome: bool     # dense chrome
@@ -204,7 +199,7 @@ def operate_home_layout(profile: LayoutProfile) -> OperateHomeLayout:
 
 @dataclass(frozen=True)
 class PageScreenLayout:
-    """The shared master/detail/actions scaffold every WS4 screen mounts into (F1)."""
+    """The shared master/detail/actions scaffold every screen mounts into."""
 
     stack: bool           # compact -> stack master/detail/actions vertically (else side-by-side)
     show_actions: bool    # the actions region shows inline; folded on the 'regular' mid width

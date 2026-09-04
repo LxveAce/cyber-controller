@@ -5,8 +5,7 @@ cannot pass for live RF sightings. Like
 Flock-You detection, this is awareness-only — it maps where cameras are, never an attack path.
 OSM data is ODbL-licensed: attribution is required wherever it is shown or exported.
 
-Grounded on a real Overpass response (verified 2026-07-26): the top-level object carries an
-``elements`` array of ``{"type": "node", "id": int, "lat": float, "lon": float, "tags": {...}}``; a
+Overpass elements contain nodes with integer ids and coordinates. A
 DeFlock ALPR node carries ``man_made=surveillance`` + ``surveillance:type=ALPR`` + ``manufacturer``
 (e.g. "Flock Safety") and/or ``operator``, often ``direction``. All tag values are strings.
 """
@@ -75,11 +74,9 @@ def geojson_from_overpass(overpass: dict) -> dict:
 
 def build_overpass_query(bbox: "tuple[float, float, float, float]", *,
                          limit: int = 2000, timeout: int = 60) -> str:
-    """Build an OverpassQL query for ALPR surveillance-camera nodes in *bbox*.
-
-    ``bbox`` = (south, west, north, east) decimal degrees (OverpassQL bbox order). Returns an
-    ``[out:json]`` node query for ``man_made=surveillance`` + ``surveillance:type=ALPR``, capped at
-    ``limit`` results. Grounded on the query verified working against overpass-api.de (2026-07-26).
+    """Return an OverpassQL JSON query for up to *limit* nodes tagged
+    ``man_made=surveillance`` and ``surveillance:type=ALPR``. Supply *bbox* in decimal
+    degrees, south, west, north, east.
     """
     s, w, n, e = (float(x) for x in bbox)
     if not (-90.0 <= s <= n <= 90.0 and -180.0 <= w <= e <= 180.0):

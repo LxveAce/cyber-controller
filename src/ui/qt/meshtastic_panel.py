@@ -1,4 +1,5 @@
-"""Meshtastic control panel — the live UI over a MeshtasticBackend (comms rework, Wave 8).
+"""Show nodes, channels and messages for the active port's conn.mesh_backend. Meshtastic
+uses the protobuf StreamAPI and has no text command channel. The panel uses send_text.
 
 CrossCommHub publishes mesh.* events on the serial reader thread. Forward every event
 through a queued pyqtSignal before touching widgets. Access from the reader thread can

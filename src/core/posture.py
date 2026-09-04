@@ -3,18 +3,8 @@ commands. The safety model is (1) a one-time first-run authorized-use consent an
 per-command pre-execution confirm (``safety.should_confirm``), plus the arm gate where a
 firmware implements it (``safety.tx_hard_block``).
 
-The app shell carries a Recon/Defense <-> Offense posture toggle. This module is the process-global
-state behind it, mirrored from the shell so any surface can read the current posture for display.
-
-**It does NOT gate command usage** (owner decision, 2026-07-29): CC is universally usable out of the
-box — offensive verbs are reachable by default. The safety model is (1) a one-time first-run
-authorized-use consent and (2) the per-command pre-execution confirm (``safety.should_confirm``),
-plus the arm gate where a firmware implements it (``safety.tx_hard_block``). safety.py stays the
-untouched floor. An earlier build made Recon hard-block offensive verbs until a switch to Offense;
-that forced-switch was removed per the owner — the toggle is a visible indicator, never a blocker.
-
-These string values are canonical; ``page_layout`` imports them from here so they can't drift, and
-``PageLayoutBinder`` mirrors the visible toggle into here via ``set_posture``.
+page_layout imports these canonical strings. PageLayoutBinder mirrors the visible toggle
+through set_posture.
 """
 from __future__ import annotations
 

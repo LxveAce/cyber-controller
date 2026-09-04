@@ -1,4 +1,6 @@
-"""Shared touch-mode resolution for the responsive layout deciders (GUI rebuild Wave-3).
+"""Resolve touch sizing for layout_profile. Settings can force on or off when detection
+is unreliable. The default auto checks for a nonempty QTouchDevice.devices() list. Load
+the override at startup and update it from Settings so relayouts never read disk.
 
 Automatic detection is unverified on touch hardware. Use on to force touch sizing.
 """

@@ -1,13 +1,6 @@
-"""Biscuit-style operation widgets — the reusable card→detail pattern (A2).
-
-Distilled from the Biscuit Manager teardown (`command-center/projects/cc-app/BISCUIT-UX-TEARDOWN-
-2026-07-21.md`): every operation is one CARD (icon + title + one-line description + chevron)
-DETAIL view with a big Start/Stop, an optional Mode segment, a live stat grid, and a Help sheet
-opening a DETAIL view (What-it-does / Modes / Statistics / Tips). Honest, discoverable control.
-
-These are presentation widgets: behavior is wired by the host surface via signals (start_requested /
-stop_requested / mode_changed / help_requested). Pure Qt, offscreen-testable, styled from theme
-tokens (LxveLabs: ACCENT purple + SUCCESS green; ERROR red = stop). Point-sized fonts (DPI-safe).
+"""Biscuit operation cards open a detail view with Start/Stop, statistics, help and an
+optional mode selector. The host handles requests through Qt signals. Use theme colors
+and point sizes for DPI scaling. The widgets work offscreen.
 """
 from __future__ import annotations
 

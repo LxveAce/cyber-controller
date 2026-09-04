@@ -46,20 +46,14 @@ FIRMWARE_SIGNATURES: Dict[str, str] = {
     "ghostesp":   r"GhostESP\s+[Vv]?([\w.]+)",
     "bruce":      r"Bruce\s+[Vv]?([\d.]+)",
     "halehound":  r"HaleHound.*?[Vv]?([\d.]+)",
-    # Meshtastic's serial banner is protobuf, not a "Meshtastic vX.Y" line — the reliable text tells are the
-    # boot line `S:B:<hw>,<ver>,<board>,meshtastic/firmware` and any `meshtastic/firmware` mention (verified
-    # against a real Heltec V3, 2026-07-23). The definitive detector is the StreamAPI probe in handshake.py
-    # (a running node has no text marker at all); this regex covers the boot-banner / debug-log fallback.
+    # A running Meshtastic node may emit only protobuf. The StreamAPI probe in handshake.py
+    # identifies it. These text patterns cover boot and debug output, as seen on a Heltec V3.
     "meshtastic": r"Meshtastic\s+[Vv]?([\d.]+)|meshtastic/firmware",
     "esp32-div":  r"ESP32.?DIV\s+[Vv]?([\d.]+)",
     "flipper":    r"Flipper\s+Zero\s+[Vv]?([\d.]+)",
     "evil-portal": r"Evil.?Portal\s+[Vv]?([\d.]+)",
-    # Vampire Deauther — the AmebaD / BW16 (RTL8720DN) deauth firmware CC flashes via the rtl8720
-    # backend's "Vampire Deauther AmebaD bundle". HIL-grounded on its runtime banner
-    # `[Vampire Deauther Ready]` (machine `extra`, COM38, 2026-07-28). Checked BEFORE the generic
-    # "bw16" Realtek-SDK boot banner so a running board is named by its firmware, not the bare chip
-    # family (it shares the BW16's CH340 VID/PID, so the app banner is the only reliable tell).
-    # Closes CC-DEAUTHER-UNDETECTED-0724 — the board was unidentified: no signature matched it.
+    # Match the Vampire Deauther banner before the generic BW16 signature. Both share the same
+    # USB bridge and SDK banner.
     "vampire-deauther": r"Vampire\s+Deauther(?:\s+v?([\d.]+))?",
     # The Realtek SDK banner distinguishes BW16 from ESP32 even without a version.
     "bw16":       r"(?:RTL8720|BW16|AmebaD|rltk_wlan|RTL_HalBleMacInit|hci_read_rom_check)\w*\s*v?([\d.]*)",
@@ -67,12 +61,9 @@ FIRMWARE_SIGNATURES: Dict[str, str] = {
     # "LxveOS vX.Y" banner. The protocol's identify() is the primary detector (handshake.detect_firmware);
     # this regex covers the scan_ports / post-probe re-detect fallback that keys off match_firmware.
     "lxveos":     r"LXVEOS/\d|LxveOS(?:\s+v?([\d.]+))?",
-    # Biscuit family (Pro + Ultra) — a closed dual-ESP appliance (WROOM BLE-gateway + ESP32-C5 scanner,
-    # "native 5GHz + WiFi 6, app-controlled"; the Ultra adds SD/battery/range) running its OWN custom
-    # firmware, NOT Marauder, driven ONLY over BLE-GATT — NEITHER USB port exposes a serial command CLI.
-    # The Pro is HIL-verified (2026-07-23, command-center hil/biscuit-pro-serial-transcript-2026-07-23.txt);
-    # the Ultra shares the architecture and is matched by name until its own HIL confirms. Detect it so CC
-    # names it correctly AND knows never to send it serial verbs (see NON_SERIAL_CLI_FIRMWARE / has_serial_cli).
+    # Biscuit Pro and Ultra use BLE GATT. Neither USB port accepts serial commands. The Pro
+    # signature comes from a serial transcript. The Ultra match is by name only and awaits
+    # hardware confirmation.
     "biscuit":    r"\bBiscuit\s+(?:Pro|Ultra)\b|BISCUIT\s+V\d|Ready for commands from WROOM",
 }
 
@@ -80,18 +71,11 @@ _SIG_COMPILED: Dict[str, re.Pattern] = {
     name: re.compile(pat, re.IGNORECASE) for name, pat in FIRMWARE_SIGNATURES.items()
 }
 
-# Command-set fingerprints — the fallback when a firmware's version banner is NOT in the captured
-# read window. Real-HW finding (HIL capture 2026-07-24, machine `extra`): three Marauder boards on
-# COM34/35/36 emitted the identical Marauder command list, yet only the one that happened to reprint
-# its "Marauder vX.Y" banner in the window matched above; the other two came back unidentified. A
-# firmware's command SET is a far more stable tell than a one-shot version banner, so fall back to
-# it when the version regex misses. Match requires ALL tokens (no version is captured this way).
+# A read can miss a one-time version banner. Require the full set of help tokens for a name-only
+# match.
 _COMMAND_FINGERPRINTS: Dict[str, Tuple[str, ...]] = {
     "marauder": ("sniffbeacon", "sniffdeauth", "evilportal", "wardrive"),
-    # GhostESP: the version regex (`GhostESP v…`) MISSES the real firmware. HIL capture (2026-08-08,
-    # COM35, freshly flashed GhostESP): its `help` prints "Ghost ESP Command Categories:" (a SPACE,
-    # no version) with a `ghost>` prompt, so nothing matched → unidentified. These help tokens co-occur
-    # only in GhostESP (its YouTube-`cast` + Evil-`portal` categories under that header).
+    # GhostESP help spells "Ghost ESP" with a space and omits the version.
     "ghostesp": ("ghost esp command categories", "help cast", "help portal"),
 }
 

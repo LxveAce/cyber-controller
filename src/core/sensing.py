@@ -1,15 +1,11 @@
-"""Wi-Fi CSI sensing — the pure, Qt-free core (WS1 / P0 feasibility spike).
+"""Infer occupancy and motion from changes in Wi-Fi multipath. Commodity sub-7 GHz CSI produces
+no pixels, images or faces. SENSING_TIERS distinguishes PROVEN and in-domain EXPERIMENTAL
+capabilities. Frontends must refuse NOT_SUPPORTED requests including imaging, pose and
+through-wall sensing.
 
-This is occupancy/motion SENSING, not a camera: no pixels, no image, no faces — only inference from
-how a moving body perturbs Wi-Fi multipath. :data:`SENSING_TIERS` below is the honesty spine of the
-whole feature: it fixes, up front, what commodity sub-7 GHz Wi-Fi CSI can (PROVEN), might in-domain
-(EXPERIMENTAL), and physically cannot (NOT_SUPPORTED) do — so every front-end labels each capability
-truthfully and HARD-REFUSES the impossible ones (imaging / pose / through-wall). Physics + refs:
-`command-center/projects/cc-app/WIFI-CAMERA-DESIGN-BRIEF-2026-07-29.md` §A.
-
-A node emits only a compact ~35 B verdict line (never raw CSI — it can't ride the 219 B sealed
-NodeLink frame, ``node_crypto.py``); this module parses + validates that verdict. numpy-optional:
-the parse/validate path is pure stdlib; heavier DSP (P2) degrades gracefully without numpy.
+Parse and validate the node's roughly 35-byte verdict with the standard library and no Qt.
+Raw CSI cannot fit a 219-byte sealed NodeLink frame. Heavier processing degrades gracefully
+without numpy.
 """
 from __future__ import annotations
 

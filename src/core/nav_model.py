@@ -1,24 +1,9 @@
 """Shared navigation tree for Spade renderers. No Qt dependency or side effects.
 
-The Spade design collapses the app to ~5 operator-job **surfaces** rendered as one two-axis
-navigation (Axis 1 = the surface rail; Axis 2 = a one-level drill-down in a surface). This module
-is that IA expressed once, as data, with **no Qt import and no side effects** — so it is fully
-unit-testable headless and every renderer (Qt sidebar/rail/bottom-bar, the web PWA, the tui) paints
-the SAME tree. It mirrors :mod:`src.ui.qt.layout_profile`: a small pure descriptor the UI consults.
-
-Two properties the design leans on:
-
-* **Verb surfaces, hard-capped at 5 + a pinned Settings.** ``RIG · HUNT · OPERATE · CRACK · MAP``
-  read left-to-right as the mission arc. (The verb labels vs the older WS-6 nouns are an owner call;
-  the ``key``s are stable, so a label flip never churns wiring.)
-* **Honest-functionality is structural.** A node may carry a ``capability_key``; :func:`visible_nav`
-  drops any node whose capability has no registered provider, so a surface with no real backing is
-  *absent from the tree* rather than shipped as a "coming soon" tile. The reserved **Sense**
-  (counter-surveillance) surface uses this: designed into the IA now but hidden until the
-  node-firmware provider exists.
-
-Nothing here wires into the app yet — P0 of the Spade plan is substrate only. ``_tab_registry``
-and the renderers consume this in a later phase.
+The rail holds at most five surfaces in order (Rig, Hunt, Operate, Crack, Map) plus pinned
+Settings. Each surface has one level of views. Labels can change independently of stable
+keys. Hide nodes that require an unregistered capability, including Sense until a provider
+supplies it.
 """
 from __future__ import annotations
 
@@ -58,10 +43,7 @@ def _n(key: str, label: str, icon: str = "", children: tuple = (), **kw) -> NavN
     return NavNode(key=key, label=label, icon=icon, children=tuple(children), **kw)
 
 
-# The canonical Spade surface set (Axis 1). Verb labels are the default (owner may flip to the
-# WS-6 nouns Flash/Connect/Operate/Survey/Analyze — keys stay). Children are the sub-views that
-# re-parent into each surface (per CC-SPADE-DESIGN §2). nrf/NFC browse tiles are absent
-# (honest-functionality: no real screen). Sense is capability-gated until node firmware.
+# Keys stay stable when labels change. Omit nRF and NFC until they have screens.
 _SURFACES: tuple[NavNode, ...] = (
     _n("rig", "DEVICE", "rig", primary_action="connect", children=(
         _n("dashboard", "Dashboard", "gauge"),
@@ -76,8 +58,8 @@ _SURFACES: tuple[NavNode, ...] = (
         _n("graph", "Graph", "graph"),
     )),
     _n("operate", "OPERATE", "console", primary_action="operate", children=(
-        _n("home", "Home", "operate"),        # the dual-axis launcher (leads the surface)
-        _n("control", "Control", "console"),  # QA-1 (owner #9): fan-out Broadcast + single-device Console, merged
+        _n("home", "Home", "operate"),
+        _n("control", "Control", "console"),
         _n("macros", "Macros", "macro"),
     )),
     _n("crack", "CRACK", "key", primary_action="crack", children=(

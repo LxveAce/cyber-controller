@@ -97,10 +97,8 @@ PROTOCOL_DISPLAY_NAMES: dict[str, str] = {
     # board ships with a flash profile.
     "meshtastic": "Meshtastic",
     "esp32-div": "ESP32-DIV",
-    # NOTE: "esp32-div-serial" (the LxveLabs serial fork) is registered in PROTOCOLS above and works via
-    # identify()/get_protocol, but is intentionally NOT given a public display name yet — its firmware fork
-    # doesn't exist, so it must not inflate the advertised parser count. Add the display name (and the
-    # "ESP32-DIV (stock)" rename) when the fork firmware ships. See ESP32-DIV-SERIAL-FORK-2026-07-21.md.
+    # The esp32-div-serial parser has no released firmware. Reserve the public name and the
+    # stock variant's rename until the fork ships.
     "bw16": "BW16 (RTL8720DN)",
     "bluejammer": "BlueJammer-V2 (lab-only)",
     "nrf-bluenullifier2": "nRF BlueNullifier 2 (lab-only)",
@@ -195,7 +193,7 @@ def capabilities_for(name: str) -> "frozenset[str]":
 # Keep this list in sync with core.device_detect.NON_SERIAL_CLI_FIRMWARE. Devices controlled by
 # BLE or a separate app must not default to a serial CLI.
 _DETECTED_NO_CLI_DRIVER_TYPE = {
-    "biscuit": "controlmap",   # Biscuit Pro/Ultra: BLE-app-driven, no USB serial CLI (HIL-verified 2026-07-23)
+    "biscuit": "controlmap",   # Biscuit Pro/Ultra: BLE-app-driven, no USB serial CLI
 }
 
 

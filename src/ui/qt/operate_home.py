@@ -1,4 +1,6 @@
-"""OPERATE HOME screen — a one-tap EXECUTION surface, not a browser (WS3).
+"""Operate Home shows connection health and quick actions for the active firmware. Each
+action uses the guarded _send path. The host supplies actions on connection or firmware
+changes and refreshes readiness on each poll.
 
 Domain cards emit navigate_requested for the host to open analyzers, Crack Lab or
 Settings. GPS and Sub-GHz stay disabled. Home owns no tab navigation.
@@ -27,8 +29,7 @@ class _HomeSummary(QWidget):
 
     def __init__(self, parent: "Optional[QWidget]" = None) -> None:
         super().__init__(parent)
-        # Connection/health pill (WS3 Zone A): green connected / amber arming / grey disconnected.
-        # The loudest, first thing on the line (WiGLE's rule) and the chip that never collapses.
+        # Keep connection health visible even when other details collapse.
         self._pill = QLabel("")
         self._pill.setObjectName("home_conn_pill")
         self._state = QLabel("")

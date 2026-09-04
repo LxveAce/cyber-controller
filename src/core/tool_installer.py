@@ -2,12 +2,7 @@ r"""Find external tools on PATH or in the tools directory. The installer offers 
 downloads where supported and installation guidance elsewhere.
 
 The crack pipeline (:mod:`src.core.crack_pipeline`) shells out to three tools: hcxpcapngtool, hashcat
-and aircrack-ng. CC does not vendor these GPL binaries into the app; instead this module gives an
-honest "get the tool" experience — auto-fetch where an official prebuilt binary exists, and accurate
-install guidance where it doesn't — and a tools directory that :func:`crack_pipeline.detect_tools`
-falls back to (so a tool installed here, hand-dropped here, or on PATH is all found the same way).
-
-Reality (verified 2026-07-11; see command-center research):
+and aircrack-ng. CC does not vendor these GPL binaries into the app.
 
 * **aircrack-ng** — Windows: an official ``.zip`` with a vendor-published SHA1. It is a COMPLETE crack
   backend on its own (reads the ``.pcap`` directly — no converter needed), so this one auto-fetch gives

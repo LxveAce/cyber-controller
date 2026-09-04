@@ -1,13 +1,7 @@
-"""Meshtastic reference enums — HardwareModel + PortNum + LoRa RegionCode/ModemPreset names.
-
-Snapshotted verbatim from the upstream protobuf definitions (meshtastic/protobufs mesh.proto HardwareModel,
-portnums.proto PortNum, config.proto LoRaConfig.RegionCode + ModemPreset), HardwareModel/PortNum retrieved
-2026-07-23 and RegionCode/ModemPreset retrieved 2026-07-24. Field/enum values are fixed by contract, so a
-static snapshot is safe; refresh by re-running the enum extractor against the current .proto.
-
-This replaces a small hand-typed hardware-model map that had SIX wrong values (e.g. 71 was labelled RAK4631
-when it is TRACKER_T1000_E, 4 was HELTEC_V1 when it is TBEAM) — the exact kind of from-memory error
-verify-never-fake exists to catch. Pure data + two pure helpers; no I/O.
+"""Meshtastic enum names from meshtastic/protobufs. HardwareModel comes from mesh.proto,
+PortNum from portnums.proto and LoRaConfig.RegionCode and ModemPreset from config.proto.
+Numeric values are fixed by the wire protocol. Refresh with the enum extractor against
+upstream definitions. No I/O.
 """
 
 from __future__ import annotations

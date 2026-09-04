@@ -62,17 +62,9 @@ _RE_CAPTURE = re.compile(
     r"Captured\s+(\w+)\s*:\s*(.*)",
     re.IGNORECASE,
 )
-# Name capture is LENGTH-CAPPED ({1,255}?, not .+?), leading \s* folded in. The old
-# `Name:\s*(.+?)\s+RSSI:` put a lazy dot between \s*/\s+ before the required `RSSI:`, so
-# `Name: <60k spaces>x` (no RSSI:) drove catastrophic backtracking on the reader thread (ReDoS,
-# twin of _RE_AP). A BLE GAP name is <= 248 bytes, so a 255-char cap bounds the lazy quantifier
-# without dropping a real name; the leading space is .strip()'d at the call site.
-# GROUNDING (2026-07-30, vs GhostESP-Revival — the canonical fork; Spooks4576 archived):
-# the single-line `BLE Device: <mac> Name:<name> RSSI:` appears only in the Revival DOCS,
-# not its current .c source. The live BLE paths (flipper_scan.c / airtag_scan.c /
-# device_detect_scan.c) are all MULTI-LINE (via _RE_FLIPPER/_RE_AIRTAG/_RE_TRK_*). Kept for
-# older-firmware / other-command compat; a stale pattern matches nothing (no wrong output).
-# Confirm on real Revival HW before removing. AP/Flipper/AirTag formats re-verified current.
+# Limit the name to prevent excessive backtracking on lines missing RSSI. A BLE GAP name fits in
+# 248 bytes. GhostESP Revival documents this single-line form but its current scanners print
+# multiline records. Check older hardware before dropping support.
 _RE_BLE = re.compile(
     r"BLE\s+Device:\s*([\da-fA-F:]{17})\s+Name:(.{1,255}?)\s+RSSI:\s*(-?\d+)"
 )
@@ -572,8 +564,7 @@ class GhostESPProtocol(BaseProtocol):
             CommandInfo("blescan -ds", "BLE", "Detect BLE-spam sources"),
             CommandInfo("blescan -r", "BLE", "Raw BLE traffic scan"),
             CommandInfo("trackgatt", "BLE", "Track a BLE (GATT) device by RSSI"),
-            # GhostESP DOES do BLE skimmer detection — via `capture -skimmer` (below); only the standalone
-            # `bleskimmer` verb name was phantom (corrected 2026-08-01 vs the real GhostESP-Revival source).
+            # The firmware exposes skimmer detection only as a capture mode.
             CommandInfo("blewardriving", "BLE", "BLE wardriving (GPS-tagged beacons)"),
             CommandInfo("blewardriving -s", "BLE", "Stop BLE wardriving"),
             # blespam takes a mode (cmd_ble.c L277-311); bare blespam only prints usage.
@@ -760,9 +751,7 @@ BROADCAST_CAPABILITIES = {
     BroadcastVerb.CAPTURE_HANDSHAKES: ((), "capture -eapol"),
     BroadcastVerb.DEAUTH_ALL:         (("select -a all",), "attack -d"),
     BroadcastVerb.BEACON_SPAM:        ((), "beaconspam -r"),
-    # NB: BLE_SPAM is deliberately NOT mapped — CC exposes `blespam` via the command palette only, not as
-    # a broadcast/per-target fan-out action (2026-07-15 audit decision, pinned by test_fix_ghostesp).
-    # `stop` is GhostESP's universal kill (stops attacks + scans + background tasks); `stopscan` only
-    # halts a scan, so STOP ALL must NOT use it or an in-progress deauth/beacon flood keeps transmitting.
+    # Keep BLE spam out of broadcast and target actions. STOP ALL must use stop. The narrower
+    # stopscan leaves active transmissions running.
     BroadcastVerb.STOP_ALL:           ((), "stop"),
 }
