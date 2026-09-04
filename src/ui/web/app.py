@@ -20,6 +20,7 @@ import functools
 import logging
 import os
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -1492,6 +1493,32 @@ def create_app(
             log.debug("web connect probe failed on %s", port, exc_info=True)
         _audit("device_connect", user=session.get("user"), port=port)
         return jsonify({"status": "connected", "port": port, "firmware": firmware})
+
+    @app.route("/api/remote-access")
+    @requires_auth
+    def api_remote_access():
+        # A desktop user may never see the password printed at startup. Only show the
+        # app-issued password to an authenticated local user. Never return CC_WEB_PASS
+        # or write the password to disk or logs.
+        host = request.host or ""
+        port = host.rsplit(":", 1)[1] if ":" in host else ""
+        lan_ip = ""
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("10.255.255.255", 1))  # Pick the interface without sending packets.
+                lan_ip = s.getsockname()[0]
+            finally:
+                s.close()
+        except OSError:
+            lan_ip = ""
+        return jsonify({
+            "username": creds.username,
+            "password": creds.generated_password,   # None when the user set CC_WEB_PASS
+            "generated": creds.generated_password is not None,
+            "lan_ip": lan_ip,
+            "port": port,
+        })
 
     @app.route("/api/disconnect", methods=["POST"])
     @requires_auth
