@@ -233,6 +233,8 @@ def _build() -> int:
     try:
         __import__("webview")
         cmd.extend(["--collect-all", "webview"])
+        # PyInstaller follows the WebView2 backend's import of clr only if pythonnet is
+        # installed. Without it Windows falls back to the browser.
     except ImportError:
         print("note: pywebview not installed — the Normal GUI (system webview) will NOT be bundled; "
               "the packaged app would fall back to the browser UI. Install .[desktop] before building.")
