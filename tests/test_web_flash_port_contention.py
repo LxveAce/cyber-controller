@@ -3,6 +3,8 @@ Windows or corrupt it on POSIX. Device counts must include boards found by the l
 when the registry is empty."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("flask")
@@ -63,7 +65,8 @@ def test_flash_releases_managed_connection_before_esptool(monkeypatch):
     monkeypatch.setattr(dm, "close_connection", lambda port, owner=None: closed.append(port))
 
     fe = FlashEngine()
-    monkeypatch.setattr(fe, "load_profile", lambda path: object())
+    # The route may set the saved baud rate on the profile.
+    monkeypatch.setattr(fe, "load_profile", lambda path: SimpleNamespace(baud=921600, variant=""))
     monkeypatch.setattr(fe, "flash", lambda *a, **k: True)  # no real esptool
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
 

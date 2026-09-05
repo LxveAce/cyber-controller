@@ -27,7 +27,9 @@ DEFAULTS: dict[str, Any] = {
         "timeout": 1.0,
     },
     "flash": {
-        "flash_baud": 921600,
+        # None keeps each profile's baud rate. Some loaders need a lower speed. An explicit
+        # override applies to every flash and backup read.
+        "flash_baud": None,
         "verify": True,
         "auto_backup": True,
         "mode": "dio",

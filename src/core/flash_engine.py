@@ -1263,6 +1263,7 @@ class FlashEngine:
         *,
         chip: str = "auto",
         size: str = "detect",
+        baud: int = 921600,
     ) -> bool:
         """Read flash into the exact *output_path* with esptool. Detect the chip
         for chip='auto' and the size for size='detect' (the default).
@@ -1284,7 +1285,7 @@ class FlashEngine:
                 if not size or size in ("detect", "auto"):
                     size, size_detected = self._detect_flash_size(port, chip, on_line)
                 argv = flash_core.esptool_argv(
-                    "--chip", chip, "--port", port, "--baud", "921600",
+                    "--chip", chip, "--port", port, "--baud", str(baud),
                     "read_flash", "0x0", size, str(output_path),
                 )
                 rc = flash_core._run_stream(argv, on_line)

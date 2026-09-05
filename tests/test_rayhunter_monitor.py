@@ -115,6 +115,46 @@ def test_null_positional_slot_is_allowed():
     assert out["events"][0]["analyzer"] == "cell"
 
 
+def test_metadata_without_report_version_is_incomplete():
+    # Without report_version the parser cannot confirm the v2 format.
+    meta = {"analyzers": [{"name": "imsi", "version": 1}]}
+    out = rm.parse_analysis_report(_ndjson(meta, {"packet_timestamp": "t", "events": []}))
+    assert out["complete"] is False and "missing-report-version" in out["coverage"]
+
+
+def test_metadata_with_non_list_analyzers_is_incomplete():
+    # A scalar cannot map event positions to analyzers.
+    meta = {"report_version": 2, "analyzers": 42}
+    out = rm.parse_analysis_report(_ndjson(meta, {"packet_timestamp": "t", "events": [{"event_type": "Low"}]}))
+    assert out["complete"] is False and "malformed-metadata" in out["coverage"]
+
+
+def test_row_missing_events_is_malformed_not_complete():
+    # A missing events list leaves coverage unknown.
+    out = rm.parse_analysis_report(_ndjson(META, {"packet_timestamp": "t"}))
+    assert out["complete"] is False and "malformed-row" in out["coverage"]
+
+
+def test_row_with_scalar_events_is_malformed_not_complete():
+    out = rm.parse_analysis_report(_ndjson(META, {"packet_timestamp": "t", "events": 42}))
+    assert out["complete"] is False and "malformed-row" in out["coverage"]
+
+
+def test_empty_events_list_stays_complete():
+    # An empty list is a complete row with no findings.
+    out = rm.parse_analysis_report(_ndjson(META, {"packet_timestamp": "t", "events": []}))
+    assert out["complete"] is True and out["coverage"] == "complete"
+
+
+def test_n03_export_propagates_incompleteness():
+    # Exports must disclose incomplete coverage too.
+    parsed = rm.parse_analysis_report(_ndjson({"analyzers": []}, {"packet_timestamp": "t", "events": 42}))
+    snap = rm.build_snapshot({"runtime_metadata": {"rayhunter_version": "0.12.0"}}, {}, {})
+    export = rm.build_report_export(snap, parsed, cc_version="test", exported_at="2026-09-04T00:00:00Z")
+    assert export["json"]["complete"] is False
+    assert "Incomplete coverage" in export["html"]
+
+
 def test_missing_timestamp_stays_unknown():
     out = rm.parse_analysis_report(_ndjson(META, {"events": [{"event_type": "Low"}]}))
     assert out["events"][0]["timestamp"] is None   # never coerced to epoch
