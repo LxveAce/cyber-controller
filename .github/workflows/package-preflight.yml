@@ -1,0 +1,70 @@
+# Run the desktop probe and read-only antivirus checks on a disposable
+# hosted Windows runner. Upload the results for inspection. This workflow
+# never downloads or runs a Cyber Controller release artifact and does
+# not modify releases, tags or source branches.
+#
+# Checkout uses GITHUB_TOKEN for the initial fetch. Public repositories
+# also allow anonymous fetches. For private repositories, checkout needs
+# contents: read, the only API scope granted to this job.
+#
+# With persist-credentials: false, checkout leaves no token in the local
+# Git configuration for later steps to reuse.
+#
+# The permissions block limits GITHUB_TOKEN API access only. It offers
+# no isolation for runtime tokens, environment variables, outbound
+# network traffic or logs.
+#
+# Keep the desktop result separate from the antivirus summary. Being
+# able to display a window says nothing about antivirus protection.
+
+name: package-preflight
+
+on:
+  workflow_dispatch: {}   # manual only; no push/PR/schedule triggers.
+
+permissions: {}           # deny-all default for the workflow; jobs opt back in minimally.
+
+concurrency:
+  group: package-preflight
+  cancel-in-progress: false
+
+jobs:
+  desktop-capability:
+    runs-on: windows-2022
+    timeout-minutes: 10     # hard ceiling on the whole job.
+    permissions:
+      contents: read        # ONLY scope needed: checkout fetching the repo.
+    defaults:
+      run:
+        shell: powershell   # Windows PowerShell 5.1: STA by default (WinForms child needs STA).
+    steps:
+      - name: Checkout (minimal scope, no credential persistence)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests (pure logic; no window, no AV read/change)
+        run: |
+          ./.github/preflight/tests/Run-Tests.ps1
+
+      - name: Read-only AV state summary + suitability verdict (no changes)
+        run: |
+          ./.github/preflight/Get-AvStateSummary.ps1 -OutDir preflight-out
+        continue-on-error: true   # AV measurement is a finding, not a gate.
+
+      - name: Synthetic-window desktop-capability probe (owned child, bounded, fail-closed)
+        id: probe
+        run: |
+          ./.github/preflight/Invoke-DesktopCapabilityPreflight.ps1 -OutDir preflight-out
+        # No continue-on-error: a non-visible window / unverified pattern / forced
+        # child kill fails the job. A failed preflight is a valid finding, never a
+        # trigger to weaken AV or desktop protection.
+
+      - name: Upload preflight evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-preflight-evidence
+          path: preflight-out/
+          if-no-files-found: warn
+          retention-days: 7
