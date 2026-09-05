@@ -5,10 +5,8 @@ build-release.yml runs python scripts/vt_release_scan.py <tag> <bindir> with req
 and an authenticated gh CLI (GH_TOKEN on Actions). Reruns replace the table between HTML
 markers.
 
-Usage:  VT_API_KEY=... python scripts/vt_release_scan.py <tag> <bindir>
-The key comes from the environment (a GitHub Actions repo secret `VT_API_KEY`) — it is NEVER hard-coded here.
-If VT_API_KEY is unset the script exits 0 (a no-op) so a missing secret never fails a release.
-Requires: requests, and the `gh` CLI authenticated (GH_TOKEN on Actions runners).
+Read VT_API_KEY only from the environment, supplied by the Actions repository secret.
+Exit nonzero if it is missing so an unscanned release cannot pass.
 """
 from __future__ import annotations
 
@@ -83,8 +81,8 @@ def stats_for(path: str, key: str):
 def main() -> int:
     key = os.environ.get("VT_API_KEY")
     if not key:
-        print("VT_API_KEY not set — skipping VirusTotal (no-op).", file=sys.stderr)
-        return 0
+        print("VT_API_KEY not set — VirusTotal scan cannot run; failing.", file=sys.stderr)
+        return 1
     if len(sys.argv) != 3:
         print("usage: vt_release_scan.py <tag> <bindir>", file=sys.stderr)
         return 2
