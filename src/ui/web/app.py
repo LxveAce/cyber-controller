@@ -1571,6 +1571,11 @@ def create_app(
         requested_variant = str(data.get("variant", "")).strip()
         if requested_variant:
             profile.variant = requested_variant
+        # Each request has its own profile. The saved baud sets the default for this
+        # flash only, subject to the engine's chip requirements.
+        _saved_flash_baud = app_settings.load_settings().get("flash", {}).get("flash_baud")
+        if _saved_flash_baud:
+            profile.baud = int(_saved_flash_baud)
         # Reject fast if the port is already mid flash/backup/erase — a second esptool on the same UART
         # can brick the board. (The engine's per-port guard is the hard backstop against the TOCTOU
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
@@ -1665,7 +1670,9 @@ def create_app(
                 return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
             device_manager.add_device(match)
         try:
-            device_manager.open_connection(port, owner="web")
+            # The connection default would ignore the saved serial baud.
+            serial_baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
+            device_manager.open_connection(port, baud=serial_baud, owner="web")
         except Exception:  # noqa: BLE001 — surface a clean 400; the OS/serial error text is logged, not leaked
             log.exception("web connect failed on %s", port)
             return jsonify({"error": f"Could not open a connection on {port}"}), 400
