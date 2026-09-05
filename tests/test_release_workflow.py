@@ -60,12 +60,25 @@ def test_no_bare_always_conditions():
     assert "always()" not in CODE
 
 
-def test_aggregation_jobs_gate_on_preflight_success():
+def test_required_builds_are_not_best_effort():
+    """If a required build fails, checksums could otherwise cover a stale asset from an earlier
+    run.
+    """
+    for job in BUILD_JOBS:
+        assert JOBS[job].get("continue-on-error") in (None, False), f"{job} is best-effort"
+        for s in _steps(job):
+            assert s.get("continue-on-error") in (None, False), \
+                f"{job} step {s.get('name')!r} is best-effort"
+
+
+def test_aggregation_jobs_require_all_upstream_success():
+    """Both checksum validation and scanning depend on every build succeeding."""
+    assert set(JOBS["checksums"]["needs"]) == {"preflight", *BUILD_JOBS}
+    assert set(JOBS["virustotal"]["needs"]) == {"preflight", "checksums"}
     for job in ("checksums", "virustotal"):
-        cond = JOBS[job]["if"]
-        assert "!cancelled()" in cond, f"{job} may run on cancellation"
-        assert "needs.preflight.result == 'success'" in cond, f"{job} not gated on preflight"
-    assert "needs.checksums.result == 'success'" in JOBS["virustotal"]["if"]
+        cond = JOBS[job].get("if", "") or ""
+        assert "always()" not in cond and "cancelled()" not in cond, \
+            f"{job} force-runs regardless of upstream failure"
 
 
 def test_every_checkout_pins_the_exact_tag():
@@ -77,15 +90,28 @@ def test_every_checkout_pins_the_exact_tag():
             assert s["with"]["ref"] == "${{ inputs.tag }}", f"{job} checkout not pinned to inputs.tag"
 
 
-def test_uploads_use_gh_cli_only_never_release_action():
-    """softprops/action-gh-release PUBLISHES an existing draft unless `draft: true` is repeated on
-    every call (per its docs) — one omission would publish a half-built release. `gh release upload`
-    touches assets only and cannot change draft status."""
+UPLOAD_WRAPPER = "scripts/release_upload.sh"
+
+
+def test_uploads_go_through_draft_guarded_wrapper():
+    """GitHub can reuse a successful preflight when rerunning one job after publication. Every
+    upload must recheck the draft immediately through release_upload.sh.
+    """
     assert "softprops/action-gh-release" not in CODE
-    uploads = [r for job in JOBS for r in _run_blocks(job) if "gh release upload" in r]
-    assert len(uploads) >= 6  # 4 platform binaries + installer + SHA256SUMS.txt
-    for r in uploads:
+    wrapper_calls = [r for job in JOBS for r in _run_blocks(job) if UPLOAD_WRAPPER in r]
+    assert len(wrapper_calls) >= 6  # 4 platform binaries + installer + SHA256SUMS.txt
+    for r in wrapper_calls:
         assert '"$TAG"' in r
+    for job in JOBS:
+        for r in _run_blocks(job):
+            assert "gh release upload" not in r, f"{job} uploads outside the wrapper"
+
+
+def test_upload_wrapper_rechecks_draft_before_uploading():
+    wrapper = (_ROOT / "scripts" / "release_upload.sh").read_text(encoding="utf-8")
+    assert "release_preflight.py" in wrapper and "gh release upload" in wrapper
+    assert wrapper.index("release_preflight.py") < wrapper.index("gh release upload"), \
+        "wrapper must re-verify draft status BEFORE uploading"
 
 
 def test_no_template_expansion_inside_run_blocks():
