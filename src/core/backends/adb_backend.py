@@ -910,25 +910,54 @@ def _sha256_file(path: str, chunk: int = 1 << 20) -> str:
 _ACTIVE_POINTER = "ACTIVE"
 
 
+def _valid_version_dir(tag: str, directory: str) -> bool:
+    """Require one safe directory name inside *directory* so a corrupt ``ACTIVE``
+    pointer cannot redirect the installer outside the tools directory.
+    """
+    if not tag or len(tag) > 128 or ".." in tag or "/" in tag or "\\" in tag:
+        return False
+    if any(ord(c) < 32 for c in tag):
+        return False
+    resolved = os.path.realpath(os.path.join(directory, tag))
+    return resolved == os.path.join(os.path.realpath(directory), tag)
+
+
+def _write_active_pointer(directory: str, tag: str) -> None:
+    """Write the ACTIVE version pointer atomically (temp file → os.replace), so an interrupted write
+    never leaves a torn pointer."""
+    tmp = os.path.join(directory, _ACTIVE_POINTER + ".tmp-" + os.urandom(4).hex())
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(tag)
+        os.replace(tmp, os.path.join(directory, _ACTIVE_POINTER))
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def find_installer(directory: Optional[str] = None) -> Optional[str]:
-    """Locate the active provisioned rayhunter installer binary, or None. Resolves the explicit
-    ``ACTIVE`` version pointer first so a leftover flat/legacy ``installer.exe`` can't be selected over
-    the promoted versioned install; only falls back to a directory walk when there is no pointer."""
+    """Return the active installer or None. ``ACTIVE`` must name a valid single
+    directory inside the tools directory that contains an installer. Return None for a
+    bad pointer to avoid picking a stale or foreign binary. Search the legacy flat
+    layout only if the pointer is absent.
+    """
     directory = directory or installer_tools_dir()
     if not os.path.isdir(directory):
         return None
-    try:
-        with open(os.path.join(directory, _ACTIVE_POINTER), encoding="utf-8") as fh:
-            tag = fh.read().strip()
-        if tag:
-            versioned = os.path.join(directory, tag)
-            if os.path.isdir(versioned):
-                found = _find_installer_binary(versioned)
-                if found:
-                    return found
-    except OSError:
-        pass
-    return _find_installer_binary(directory)  # no pointer / legacy layout
+    pointer = os.path.join(directory, _ACTIVE_POINTER)
+    if os.path.exists(pointer):
+        try:
+            with open(pointer, encoding="utf-8") as fh:
+                tag = fh.read().strip()
+        except (OSError, ValueError):  # ValueError covers a UnicodeDecodeError on a corrupt pointer
+            return None
+        if not _valid_version_dir(tag, directory):
+            return None
+        return _find_installer_binary(os.path.join(directory, tag))
+    return _find_installer_binary(directory)  # no pointer at all: legacy flat layout
 
 
 def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
@@ -978,21 +1007,15 @@ def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
     finally:
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
-    # Now the fresh version is in place + validated (never before): drop older version dirs AND any
-    # legacy flat-layout root files, then record the active version so discovery resolves exactly it.
+    # Switch ACTIVE before cleanup so an interruption can't select an older version. Leave
+    # unrelated files in the tools directory alone.
+    _write_active_pointer(directory, str(tag))
     for entry in os.listdir(directory):
         p = os.path.join(directory, entry)
         if entry == _ACTIVE_POINTER or entry.startswith("."):
             continue
         if os.path.isdir(p) and os.path.abspath(p) != os.path.abspath(dest):
             shutil.rmtree(p, ignore_errors=True)
-        elif os.path.isfile(p):  # a stray root-level installer artifact from the old flat layout
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-    with open(os.path.join(directory, _ACTIVE_POINTER), "w", encoding="utf-8") as fh:
-        fh.write(str(tag))
     inst = _find_installer_binary(dest)
     if not inst:
         raise RuntimeError("installer binary not found after install")
@@ -1081,15 +1104,20 @@ def _valid_ipv4(value: str) -> bool:
         return False
 
 
+#: Limit Orbic addresses to RFC1918, loopback and link-local. Python's is_private also accepts
+#: documentation and reserved ranges.
+_LOCAL_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8"))
+
+
 def _is_local_ipv4(value: str) -> bool:
-    """True for a private / loopback / link-local IPv4 — the only kind a local hardware device (the
-    Orbic over its RNDIS/Wi-Fi link) is ever at. Scopes the status request to the local-device feature
-    so it can't be aimed at an arbitrary routable host."""
+    """True only for an IPv4 in the explicit local-device networks (RFC1918 + loopback + link-local).
+    Scopes the status request to the local-device feature so it can't be aimed at an arbitrary host."""
     try:
         a = ipaddress.IPv4Address(value)
     except (ipaddress.AddressValueError, ValueError):
         return False
-    return a.is_private or a.is_loopback or a.is_link_local
+    return any(a in net for net in _LOCAL_NETS)
 
 
 #: Cap on the rayhunter status response we'll read into memory (the real payload is a few KB).
