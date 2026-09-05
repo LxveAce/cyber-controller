@@ -198,6 +198,36 @@ def create_app(
     login_limiter = RateLimiter(max_events=8, window_seconds=60.0)
     cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0)
 
+    # In-process callers need the live generation. Never serialize this object into a response.
+    app.extensions["cc_web_credentials"] = creds
+
+    # A password change, clear or restart invalidates cookies from the previous generation.
+    # Passive serial subscribers and live shells may never send another event, so track each
+    # socket's generation at connect time and disconnect stale sockets on rotation.
+    _connected_sids: dict[str, str] = {}
+    _sids_lock = threading.Lock()
+
+    def _session_generation_ok() -> bool:
+        """True iff the current request's session carries the live credential generation."""
+        return csrf_valid(creds.generation, session.get("cred_gen"))
+
+    def _revoke_other_sessions(new_generation: str) -> None:
+        """After the live generation rotates, disconnect every tracked socket whose generation no longer
+        matches. Called only once creds.generation is already the new value, so the connect handler's
+        under-lock re-check refuses any stale socket still mid-handshake — no stale socket can register
+        after this sweep. The acting operator's own socket is dropped here and auto-reconnects with the
+        re-stamped cookie (a brief stream blip); its NEW-generation reconnection is never swept."""
+        with _sids_lock:
+            stale = [sid for sid, gen in _connected_sids.items()
+                     if not csrf_valid(new_generation, gen)]
+            for sid in stale:
+                _connected_sids.pop(sid, None)
+        for sid in stale:
+            try:
+                socketio.server.disconnect(sid, namespace="/")
+            except Exception:  # noqa: BLE001 — a sid already gone is fine; keep sweeping the rest
+                log.debug("disconnect of stale socket %s failed (already gone?)", sid)
+
     # The host shell runs commands on this machine. Register its handlers only on loopback
     # with CC_WEB_HOST_SHELL=1 and LAN access disabled. The UI reads the reason from
     # /api/host-shell when the shell is unavailable.
@@ -259,15 +289,16 @@ def create_app(
             g._csp_nonce = nonce
         return nonce
 
-    def check_auth(username: str | None, password: str | None) -> bool:
-        return creds.verify(username, password)
-
     def requires_auth(f):
         @functools.wraps(f)
         def decorated(*args, **kwargs):
             if session.get("authenticated"):
-                _ensure_csrf()
-                return f(*args, **kwargs)
+                if _session_generation_ok():
+                    _ensure_csrf()
+                    return f(*args, **kwargs)
+                # A stale cookie triggers a new challenge. The cookie alone doesn't count
+                # as a failed password attempt.
+                session.clear()
             ip = _client_ip()
             if not login_limiter.allow(ip):
                 _audit("web_auth_ratelimited")
@@ -284,13 +315,17 @@ def create_app(
                     429,
                 )
             auth = request.authorization
-            if auth and check_auth(auth.username, auth.password):
+            # Verify and read the generation together. A concurrent password change mustn't
+            # stamp a session for the new password after verifying the old one.
+            login_generation = creds.verify_generation(auth.username, auth.password) if auth else None
+            if auth and login_generation is not None:
                 physical_key.record_successful_unlock()  # reset the shared persistent counter
                 # Discard any session or CSRF token an attacker could have set before sign-in.
                 session.clear()
                 session["authenticated"] = True
                 session["user"] = auth.username
                 session["csrf"] = new_csrf_token()
+                session["cred_gen"] = login_generation
                 _audit("web_auth_ok", user=auth.username)
                 return f(*args, **kwargs)
             # Only count a failure when credentials were actually PRESENTED but wrong. A request with no
@@ -509,6 +544,9 @@ def create_app(
         session["authenticated"] = True
         session["user"] = "cc-desktop"
         session["csrf"] = new_csrf_token()
+        # The token is spent. Bind this session to the current generation so a restart
+        # or password change revokes it too.
+        session["cred_gen"] = creds.generation
         physical_key.record_successful_unlock()
         _audit("desktop_auth_ok")
         return redirect("/reform")
@@ -1787,24 +1825,38 @@ def create_app(
         data = _json_body()
         if bool(data.get("reset")):
             try:
-                removed = web_auth.clear_stored_password()
+                # Deletion and rotation share the writer lock. If deletion fails, all current
+                # sessions must remain valid.
+                removed, new_gen = web_auth.clear_and_rotate(creds)
             except OSError as exc:
                 return jsonify({"error": f"could not clear the saved password: {exc}"}), 500
+            # Keep THIS operator signed in: re-stamp the acting session with the new generation (the
+            # response carries the updated signed cookie). Then drop every OTHER cookie/socket, which now
+            # carries the old generation. The acting tab's own socket is dropped too and auto-reconnects.
+            session["cred_gen"] = new_gen
+            _revoke_other_sessions(new_gen)
             _audit("web_password_reset", user=session.get("user"))
-            note = ("Saved password cleared. On the next start CC uses CC_WEB_PASS or a one-time "
-                    "password. The current session stays valid until restart.") if removed else \
-                   "No saved password was set — nothing to clear."
+            note = ("Signed out other sessions and open connections; this session stays active. The "
+                    "current password stays in effect until you restart, when CC reverts to CC_WEB_PASS "
+                    "or a one-time password.") if removed else \
+                   ("No saved password was set — nothing to clear. Signed out other sessions and open "
+                    "connections; this session stays active.")
             return jsonify({"ok": True, "reset": True, "removed": removed, "note": note})
         new_pw = str(data.get("new_password", ""))
         username = str(data.get("username", "") or creds.username).strip() or creds.username
         if len(new_pw) < web_auth.MIN_PASSWORD_LEN:
             return jsonify({"error": f"password must be at least {web_auth.MIN_PASSWORD_LEN} characters"}), 400
         try:
-            # Persist FIRST, publish to the live server only on success — a failed save leaves the
-            # current password working rather than half-changing it.
-            web_auth.apply_web_password(creds, new_pw, username)
+            # Publish the password and its generation together only after the save succeeds.
+            # A failed write must leave the current login working.
+            new_gen = web_auth.apply_web_password(creds, new_pw, username)
         except Exception as exc:  # noqa: BLE001 — surface the failure; do not change live credentials
             return jsonify({"error": f"could not save the password: {exc}"}), 500
+        # Keep the acting operator signed in with the EXACT generation just published (captured under the
+        # writer lock), so a genuinely-later concurrent change deterministically supersedes this one; then
+        # revoke every other cookie/socket carrying any other generation.
+        session["cred_gen"] = new_gen
+        _revoke_other_sessions(new_gen)
         _audit("web_password_set", user=session.get("user"), new_user=username)
         return jsonify({"ok": True, "username": username, "source": "saved"})
 
@@ -2388,11 +2440,12 @@ def create_app(
         )
 
     def _socket_authed() -> bool:
-        return bool(session.get("authenticated"))
+        # Check every event so a stale socket can't act while revocation is in progress.
+        return bool(session.get("authenticated")) and _session_generation_ok()
 
     @socketio.on("connect")
     def on_ws_connect(auth=None):
-        """Reject any socket that is not from an authenticated session with a valid
+        """Reject any socket that is not from an authenticated session (current generation) with a valid
         CSRF/connection token. Returning False refuses the connection."""
         if not _socket_authed():
             log.warning("Rejected unauthenticated WebSocket from %s", _client_ip())
@@ -2405,6 +2458,15 @@ def create_app(
             log.warning("Rejected WebSocket with bad CSRF from %s", _client_ip())
             _audit("ws_reject_csrf")
             return False
+        # Check again under the revocation lock. A password change during the handshake
+        # could otherwise let a stale socket register after the sweep.
+        sess_gen = session.get("cred_gen")
+        with _sids_lock:
+            if not csrf_valid(creds.generation, sess_gen):
+                log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)", _client_ip())
+                _audit("ws_reject_stale_gen")
+                return False
+            _connected_sids[request.sid] = sess_gen
         log.info("WebSocket client authenticated (%s)", session.get("user"))
         return True
 
@@ -2592,9 +2654,15 @@ def create_app(
             _close_host_shell(request.sid)
             emit("host_shell_status", {"open": False})
 
-        @socketio.on("disconnect")
-        def on_host_shell_disconnect() -> None:
-            _close_host_shell(request.sid)
+    # Flask-SocketIO keeps one handler per event. A separate shell disconnect handler
+    # would replace the session cleanup that every bind needs.
+    @socketio.on("disconnect")
+    def on_ws_disconnect() -> None:
+        sid = request.sid
+        with _sids_lock:
+            _connected_sids.pop(sid, None)
+        if host_shell_enabled:
+            _close_host_shell(sid)
 
     return app, socketio
 
