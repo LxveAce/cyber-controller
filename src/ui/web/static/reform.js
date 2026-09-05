@@ -533,6 +533,12 @@
   var socket = null;
   var serialSinks = {};   // port -> [DOM elements]
   var subscribedPorts = {};
+  // A password change revokes the old cookie and disconnects its socket.
+  // Socket.IO won't retry a server disconnect. Only the tab that saved
+  // or cleared the password has a response with the new cookie, so only
+  // that tab may reconnect once. A tab with a revoked cookie must stay
+  // disconnected.
+  var reconnectAfterAuthChange = false;
 
   function appendLine(el, cls, text) {
     if (!el) return;
@@ -564,7 +570,33 @@
         if (serialSinks[p] && serialSinks[p].length) subscribePort(p);
       });
     });
+    socket.on("disconnect", function (reason) {
+      // The server can revoke this socket when the password changes even
+      // though this tab already has a fresh HTTP cookie. Socket.IO leaves
+      // a server disconnect closed until the client asks to reconnect.
+      // Wait for our own save or clear response before making that request
+      // so the polling handshake carries the new cookie. Consume the flag
+      // once. Leave transport failures to Socket.IO's normal reconnection
+      // handling.
+      if (reason === "io server disconnect" && reconnectAfterAuthChange) {
+        reconnectAfterAuthChange = false;
+        if (socket) socket.connect();   // the "connect" handler above then re-subscribes every open sink
+      }
+    });
     return socket;
+  }
+  function recoverSocketAfterAuthChange() {
+    // The password response and forced disconnect can arrive in either
+    // order. The response supplies the new cookie. If the socket is still
+    // up, wait for the disconnect. Otherwise use the new cookie now.
+    // Either order allows just one reconnect attempt.
+    if (!socket) return;                   // nothing was streaming; a later ensureSocket() connects fresh
+    if (socket.connected) {
+      reconnectAfterAuthChange = true;     // wait for the server disconnect
+    } else {
+      reconnectAfterAuthChange = false;
+      socket.connect();                    // the new cookie is ready
+    }
   }
   function subscribePort(port) {
     if (!port) return;
@@ -1120,6 +1152,7 @@
           document.getElementById("pw-new").value = "";
           say("Password saved. Use it next time you log in (this session stays open).");
           loadRemote();
+          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
         }).catch(function (err) {
           say("Could not save: " + (typeof err === "string" ? err : "error"), true);
         }).then(function () { saveBtn.disabled = false; });
@@ -1129,6 +1162,7 @@
         postJSON("/api/web-password", { reset: true }).then(function (d) {
           say(d.note || "Saved password cleared.");
           loadRemote();
+          recoverSocketAfterAuthChange();   // our cookie is re-stamped; reconnect our revoked live socket
         }).catch(function (err) {
           say("Could not reset: " + (typeof err === "string" ? err : "error"), true);
         });

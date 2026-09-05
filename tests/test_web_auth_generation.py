@@ -109,18 +109,59 @@ def test_clear_and_rotate_idempotent_no_file_still_rotates(isolated):
     assert g1 != g0 and creds.generation == g1  # explicit clear still revokes other sessions
 
 
-def test_clear_and_rotate_delete_failure_raises_before_rotation(isolated, monkeypatch):
-    creds = web_auth.WebCredentials("admin", "keepme-123")
+def test_clear_and_rotate_delete_failure_leaves_file_and_generation(isolated, monkeypatch):
+    """Publish the new generation only after the saved file is gone. A failed clear must leave
+    sessions intact."""
+    web_auth.save_web_password("ace", "keepme-123")
+    creds, _ = web_auth.resolve_web_credentials(logging.getLogger("t"))
     g0 = creds.generation
 
-    class _FakePath:
-        def unlink(self):
-            raise PermissionError("file is locked")
+    def boom() -> bool:
+        raise PermissionError("file is locked")
 
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", _FakePath())
+    monkeypatch.setattr(web_auth, "_unlink_web_auth_file", boom)
     with pytest.raises(OSError):
         web_auth.clear_and_rotate(creds)
-    assert creds.generation == g0             # a clear that FAILED revokes nothing
+    assert creds.generation == g0
+    assert web_auth.has_stored_password()
+    assert creds.verify("ace", "keepme-123")
+
+
+def test_clear_and_rotate_entropy_failure_before_unlink_deletes_nothing(isolated, monkeypatch):
+    """Mint the generation before unlinking so a failure leaves the saved credential and live
+    sessions intact."""
+    web_auth.save_web_password("ace", "hunter2pw")
+    creds, _ = web_auth.resolve_web_credentials(logging.getLogger("t"))
+    g0 = creds.generation
+
+    def no_entropy() -> str:
+        raise OSError("no entropy available")
+
+    monkeypatch.setattr(web_auth, "_new_generation", no_entropy)
+    with pytest.raises(OSError):
+        web_auth.clear_and_rotate(creds)
+    assert web_auth.has_stored_password()
+    assert creds.generation == g0
+    assert creds.verify("ace", "hunter2pw")
+
+
+def test_apply_web_password_generation_mint_failure_leaves_everything_unchanged(isolated, monkeypatch):
+    """A new generation must be available before either the file or the live credential
+    changes."""
+    web_auth.save_web_password("admin", "old-password")
+    creds, _ = web_auth.resolve_web_credentials(logging.getLogger("t"))
+    g0 = creds.generation
+
+    def no_entropy() -> str:
+        raise OSError("no entropy available")
+
+    monkeypatch.setattr(web_auth, "_new_generation", no_entropy)
+    with pytest.raises(OSError):
+        web_auth.apply_web_password(creds, "brand-new-pw", "ace")
+    assert creds.generation == g0
+    assert creds.verify("admin", "old-password")
+    stored = web_auth.load_stored_credentials()
+    assert stored is not None and stored[0] == "admin"
 
 
 def test_clear_stored_password_signature_unchanged(isolated):

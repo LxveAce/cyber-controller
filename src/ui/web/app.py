@@ -211,15 +211,20 @@ def create_app(
         """True iff the current request's session carries the live credential generation."""
         return csrf_valid(creds.generation, session.get("cred_gen"))
 
-    def _revoke_other_sessions(new_generation: str) -> None:
-        """After the live generation rotates, disconnect every tracked socket whose generation no longer
-        matches. Called only once creds.generation is already the new value, so the connect handler's
-        under-lock re-check refuses any stale socket still mid-handshake — no stale socket can register
-        after this sweep. The acting operator's own socket is dropped here and auto-reconnects with the
-        re-stamped cookie (a brief stream blip); its NEW-generation reconnection is never swept."""
+    def _revoke_other_sessions() -> None:
+        """Disconnect sockets with a stale credential generation.
+
+        Read creds.generation under _sids_lock, where connect also rechecks it before
+        registering a socket. A change or clear may have overtaken the caller. Using the
+        caller's generation could drop a newer session or spare a stale one.
+
+        The acting tab loses its old socket too. Socket.IO won't reconnect after a server
+        disconnect, so recoverSocketAfterAuthChange in reform.js reconnects with the new cookie.
+        """
         with _sids_lock:
+            live_generation = creds.generation
             stale = [sid for sid, gen in _connected_sids.items()
-                     if not csrf_valid(new_generation, gen)]
+                     if not csrf_valid(live_generation, gen)]
             for sid in stale:
                 _connected_sids.pop(sid, None)
         for sid in stale:
@@ -1830,11 +1835,11 @@ def create_app(
                 removed, new_gen = web_auth.clear_and_rotate(creds)
             except OSError as exc:
                 return jsonify({"error": f"could not clear the saved password: {exc}"}), 500
-            # Keep THIS operator signed in: re-stamp the acting session with the new generation (the
-            # response carries the updated signed cookie). Then drop every OTHER cookie/socket, which now
-            # carries the old generation. The acting tab's own socket is dropped too and auto-reconnects.
+            # Keep this tab signed in with the generation returned by the clear. Its socket
+            # is stale too. The tab must reconnect after receiving the updated cookie because
+            # Socket.IO won't retry a server disconnect.
             session["cred_gen"] = new_gen
-            _revoke_other_sessions(new_gen)
+            _revoke_other_sessions()
             _audit("web_password_reset", user=session.get("user"))
             note = ("Signed out other sessions and open connections; this session stays active. The "
                     "current password stays in effect until you restart, when CC reverts to CC_WEB_PASS "
@@ -1852,11 +1857,10 @@ def create_app(
             new_gen = web_auth.apply_web_password(creds, new_pw, username)
         except Exception as exc:  # noqa: BLE001 — surface the failure; do not change live credentials
             return jsonify({"error": f"could not save the password: {exc}"}), 500
-        # Keep the acting operator signed in with the EXACT generation just published (captured under the
-        # writer lock), so a genuinely-later concurrent change deterministically supersedes this one; then
-        # revoke every other cookie/socket carrying any other generation.
+        # Stamp this session with the generation from our write. A concurrent change may
+        # already have superseded it, so the socket sweep checks the live generation.
         session["cred_gen"] = new_gen
-        _revoke_other_sessions(new_gen)
+        _revoke_other_sessions()
         _audit("web_password_set", user=session.get("user"), new_user=username)
         return jsonify({"ok": True, "username": username, "source": "saved"})
 

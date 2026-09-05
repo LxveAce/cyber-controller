@@ -5,6 +5,7 @@ and Socket.IO test clients with fake devices and shell processes."""
 from __future__ import annotations
 
 import base64
+import threading
 
 import pytest
 
@@ -287,3 +288,85 @@ def test_disconnect_deregisters_sid_no_double_disconnect(monkeypatch):
     monkeypatch.setattr(sio.server, "disconnect", spy)
     assert _change(actor, actor_csrf).status_code == 200
     assert disconnected == [], "a disconnected socket must not be swept again on rotation"
+
+
+def test_delayed_sweep_uses_live_generation_not_caller_captured(monkeypatch):
+    """Pause A's sweep until B changes the password again and connects. A must check the
+    current generation or it will disconnect B's newer socket."""
+    app, sio = _make()
+    a_published = threading.Event()
+    b_finished = threading.Event()
+
+    real_apply = web_auth.apply_web_password
+
+    def apply_with_pause(creds, new_pw, username):
+        gen = real_apply(creds, new_pw, username)
+        if new_pw == "first-pass-A":
+            a_published.set()
+            assert b_finished.wait(timeout=10)
+        return gen
+
+    monkeypatch.setattr(web_auth, "apply_web_password", apply_with_pause)
+
+    actor_a, csrf_a, _ = _login(app)
+    a_result: dict = {}
+
+    def do_a_change():
+        a_result["status"] = _change(actor_a, csrf_a, new_pw="first-pass-A").status_code
+
+    ta = threading.Thread(target=do_a_change)
+    ta.start()
+    assert a_published.wait(timeout=10)
+
+    actor_b = app.test_client()
+    assert actor_b.get("/api/health", headers=_basic("admin", "first-pass-A")).status_code == 200
+    with actor_b.session_transaction() as s:
+        csrf_b = s["csrf"]
+    assert _change(actor_b, csrf_b, new_pw="second-pass-B").status_code == 200
+    bsock = sio.test_client(app, flask_test_client=actor_b, auth={"csrf": csrf_b})
+    assert bsock.is_connected()
+
+    b_finished.set()
+    ta.join(timeout=10)
+    assert a_result.get("status") == 200
+
+    assert bsock.is_connected(), "a delayed earlier sweep must not disconnect a newer generation's socket"
+
+
+def test_old_cookie_rejected_during_change_before_sweep_runs(monkeypatch):
+    """Old cookies expire as soon as the credential changes, even while the socket sweep is
+    paused."""
+    app, _sio = _make()
+    published = threading.Event()
+    release = threading.Event()
+
+    real_apply = web_auth.apply_web_password
+
+    def apply_then_pause(creds, new_pw, username):
+        gen = real_apply(creds, new_pw, username)
+        published.set()
+        assert release.wait(timeout=10)
+        return gen
+
+    monkeypatch.setattr(web_auth, "apply_web_password", apply_then_pause)
+
+    actor, actor_csrf, _ = _login(app)
+    victim, _c, _g = _login(app)
+    t = threading.Thread(target=lambda: _change(actor, actor_csrf))
+    t.start()
+    try:
+        assert published.wait(timeout=10)
+        assert victim.get("/api/health").status_code == 401
+    finally:
+        release.set()
+        t.join(timeout=10)
+
+
+def test_connect_with_cookie_rotated_away_is_refused(monkeypatch):
+    """The generation can change during a handshake. Recheck it under the lock before
+    registering the socket."""
+    app, sio = _make()
+    victim, victim_csrf, _ = _login(app)
+    app.extensions["cc_web_credentials"].rotate_generation()
+    stale = sio.test_client(app, flask_test_client=victim, auth={"csrf": victim_csrf})
+    assert not stale.is_connected(), "a connect carrying a rotated-away generation must be refused"
