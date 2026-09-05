@@ -2408,16 +2408,9 @@ def create_app(
         log.info("WebSocket client authenticated (%s)", session.get("user"))
         return True
 
-    # One fan-out callback per port (audit M-1): without this, every subscribe_serial registered a
-    # NEW on_line callback that was never removed, so K subscribes => K emits per serial line
-    # (callback leak + self-amplifying DoS). We keep exactly one callback per port.
-    #
-    # SocketIO runs with async_mode="threading", so two authenticated clients subscribing to the SAME
-    # port execute this handler concurrently in separate threads. The check-then-act below (read prev,
-    # remove_line_callback, on_line, store) must be atomic per the shared map: without the lock, two
-    # threads can both see the same/None prev, both call conn.on_line(cb), and the last writer wins the
-    # store — orphaning the earlier callback on the SerialConnection with no way to ever remove it,
-    # re-introducing the exact untracked-callback leak this map exists to prevent.
+    # Keep one callback per port and remember the connection it belongs to. Concurrent
+    # subscribers can otherwise install two callbacks and lose the handle to one of them,
+    # duplicating every serial line. Reconnects need the original connection to detach it.
     _serial_subs: dict = {}
     _serial_subs_lock = threading.Lock()
 
@@ -2436,18 +2429,54 @@ def create_app(
         if not _known_port(port):
             emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
             return
-        conn = device_manager.get_connection(port)
-        if conn and conn.is_connected:
-            with _serial_subs_lock:
+        # A reconnect between lookup and registration could strand the callback on
+        # the old connection. Take the subscription lock before the device manager
+        # lock here and in the reconnect hook.
+        subscribed = False
+        with _serial_subs_lock:
+            conn = device_manager.get_connection(port)
+            if conn is not None and conn.is_connected:
                 prev = _serial_subs.get(port)
                 if prev is not None:
-                    conn.remove_line_callback(prev)  # drop any prior/stale callback first
+                    prev_cb, prev_conn = prev
+                    # The previous callback may belong to a replaced connection.
+                    if prev_conn is not None:
+                        prev_conn.remove_line_callback(prev_cb)
+                    conn.remove_line_callback(prev_cb)
                 cb = (lambda line, p=port: socketio.emit("serial_output", {"port": p, "line": line}))
                 conn.on_line(cb)
-                _serial_subs[port] = cb
+                _serial_subs[port] = (cb, conn)
+                subscribed = True
+        if subscribed:
             emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]"})
         else:
             emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+
+    def _reconcile_serial_on_open(port: str, _conn: Any) -> None:
+        """Move an active serial subscription to the port's current connection on open_connection
+        or attach_connection. A quick reconnect can replace it between polls, so the page may
+        never see a disconnect and resubscribe.
+
+        Read get_connection under the lock. A delayed or out-of-order notice may name a stale
+        _conn. Detach the old callback and bind once to the current connection for this port
+        only, so lines are neither duplicated nor delivered under another port. A repeat notice
+        for the same connection does nothing.
+        """
+        with _serial_subs_lock:
+            prev = _serial_subs.get(port)
+            if prev is None:
+                return
+            cb, prev_conn = prev
+            current = device_manager.get_connection(port)
+            if current is None or current is prev_conn:
+                return
+            if prev_conn is not None:
+                prev_conn.remove_line_callback(cb)
+            current.remove_line_callback(cb)  # Avoid registering the callback twice.
+            current.on_line(cb)
+            _serial_subs[port] = (cb, current)
+
+    device_manager.on_connection_opened(_reconcile_serial_on_open)
 
     @socketio.on("send_command")
     def on_send_command(data: dict) -> None:
