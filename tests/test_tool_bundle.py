@@ -237,9 +237,9 @@ def test_extract_pack_rejects_incomplete_archive(tmp_path, monkeypatch):
     assert "aircrack-ng" not in tool_installer.installed_tools(str(tools_dir))
 
 
-def test_extract_pack_serializes_concurrent_jobs(tmp_path, monkeypatch):
-    # Two concurrent publishes to the same dest must serialize (one writer per destination) and
-    # single valid install with no leftover staging.
+def test_extract_pack_concurrent_same_dest_admits_one(tmp_path, monkeypatch):
+    # Overlapping writers must never interleave files. Only a busy reservation can explain a
+    # rejected writer.
     good = b"MZ aircrack"
     packs = tmp_path / "packs"
     _write_ac_pack(packs, good, planted=False)
@@ -260,9 +260,10 @@ def test_extract_pack_serializes_concurrent_jobs(tmp_path, monkeypatch):
         t.start()
     for t in ts:
         t.join()
-    assert errors == []
+    assert all(isinstance(e, tb.DestinationBusy) for e in errors)
+    assert len(errors) <= 1
     assert (tools_dir / "aircrack-ng" / "aircrack-ng.exe").read_bytes() == good
-    assert not any(p.name.startswith(".cc-stage-") for p in tools_dir.iterdir())
+    assert not any(p.name.startswith((".cc-stage-", ".cc-backup-")) for p in tools_dir.iterdir())
 
 
 def test_extract_pack_cancellation_before_publish_leaves_prior(tmp_path, monkeypatch):
@@ -526,3 +527,133 @@ def test_post_publish_keyboardinterrupt_still_propagates(tmp_path, monkeypatch):
 
     with pytest.raises(KeyboardInterrupt):
         tb.enable_bundled_result(pack, on_line=ki_after_publish)
+
+
+def test_admission_acquire_conflict_and_independent(tmp_path):
+    d = str(tmp_path / "tools" / "x")
+    lease = tb.acquire_destination(d)
+    with pytest.raises(tb.DestinationBusy):
+        tb.acquire_destination(d)
+    other = tb.acquire_destination(str(tmp_path / "tools" / "y"))
+    assert tb.release_destination(lease) is True
+    lease2 = tb.acquire_destination(d)
+    tb.release_destination(lease2)
+    tb.release_destination(other)
+
+
+def test_admission_canonical_alias_conflicts(tmp_path):
+    base = tmp_path / "tools" / "x"
+    base.mkdir(parents=True)
+    lease = tb.acquire_destination(str(base))
+    alias = str(base / "sub" / "..")                   # realpath-equal to base -> same reservation
+    with pytest.raises(tb.DestinationBusy):
+        tb.acquire_destination(alias)
+    tb.release_destination(lease)
+
+
+def test_admission_foreign_and_stale_release_are_noops(tmp_path):
+    d = str(tmp_path / "tools" / "x")
+    lease = tb.acquire_destination(d)
+    foreign = tb._Lease(tb.canonical_dest(d), d, "deadbeef", 10 ** 9)
+    assert tb.release_destination(foreign) is False
+    assert tb.release_destination(lease) is True
+    lease2 = tb.acquire_destination(d)
+    assert tb.release_destination(lease) is False
+    tb.release_destination(lease2)
+
+
+def test_enable_bundled_result_conflicts_with_a_held_reservation(tmp_path, monkeypatch):
+    pack = _enable_ready(tmp_path, monkeypatch)
+    dest = os.path.join(str(tmp_path / "tools"), pack.tool)
+    held = tb.acquire_destination(dest)
+    with pytest.raises(tb.DestinationBusy):
+        tb.enable_bundled_result(pack)
+    assert tb.release_destination(held) is True
+    assert tb.enable_bundled_result(pack).status == "succeeded"
+
+
+def test_enable_bundled_result_borrows_without_double_acquire_or_releasing_owner(tmp_path, monkeypatch):
+    pack = _enable_ready(tmp_path, monkeypatch)
+    dest = os.path.join(str(tmp_path / "tools"), pack.tool)
+    lease = tb.acquire_destination(dest)
+    out = tb.enable_bundled_result(pack, lease=lease)
+    assert out.status == "succeeded"
+    # The borrower must leave the owner's reservation intact.
+    assert tb.release_destination(lease) is True
+    assert tb.release_destination(lease) is False
+
+
+def test_admission_forged_lease_with_evil_equality_cannot_release(tmp_path):
+    d = str(tmp_path / "tools" / "x")
+    lease = tb.acquire_destination(d)
+
+    class EvilStr(str):
+        def __eq__(self, other): return True
+        def __hash__(self): return hash(str(self))
+
+    class EvilInt(int):
+        def __eq__(self, other): return True
+        def __hash__(self): return hash(int(self))
+
+    forged = tb._Lease(EvilStr(tb.canonical_dest(d)), EvilStr(d), EvilStr("x"), EvilInt(lease.epoch))
+    assert tb.release_destination(forged) is False
+    with pytest.raises(tb.DestinationBusy):
+        with tb.borrow_destination(forged):
+            pass
+    assert tb.release_destination(lease) is True
+
+
+def test_admission_release_is_deferred_while_a_borrow_is_active(tmp_path):
+    d = str(tmp_path / "tools" / "x")
+    owner = tb.acquire_destination(d)
+    with tb.borrow_destination(owner):
+        # Defer release until the last borrower exits.
+        assert tb.release_destination(owner) is False
+        with pytest.raises(tb.DestinationBusy):
+            tb.acquire_destination(d)
+    freed = tb.acquire_destination(d)
+    tb.release_destination(freed)
+
+
+def test_admission_borrow_exit_does_not_clear_a_newer_holder(tmp_path):
+    d = str(tmp_path / "tools" / "x")
+    first = tb.acquire_destination(d)
+    with tb.borrow_destination(first):
+        pass
+    assert tb.release_destination(first) is True
+    second = tb.acquire_destination(d)
+    # A stale lease must never affect a new holder.
+    assert tb.release_destination(first) is False
+    with pytest.raises(tb.DestinationBusy):
+        with tb.borrow_destination(first):
+            pass
+    assert tb.release_destination(second) is True
+
+
+def test_admission_lease_is_bound_to_requested_destination(tmp_path, monkeypatch):
+    pack = _enable_ready(tmp_path, monkeypatch)
+    other = str(tmp_path / "tools" / "somewhere-else")
+    lease_for_other = tb.acquire_destination(other)
+    with pytest.raises(tb.DestinationBusy):
+        tb.enable_bundled_result(pack, lease=lease_for_other)
+    assert tb.release_destination(lease_for_other) is True
+    assert not (tmp_path / "tools" / pack.tool).exists()
+
+
+# The junction and its target share a reservation on the resolved path.
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are Windows-specific")
+def test_admission_junction_and_target_share_one_reservation(tmp_path):
+    import subprocess
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "link"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                   check=True, capture_output=True)
+    lease = tb.acquire_destination(str(link))
+    assert os.path.normcase(lease.path) == os.path.normcase(os.path.realpath(str(target)))
+    with pytest.raises(tb.DestinationBusy):
+        tb.acquire_destination(str(link))
+    with pytest.raises(tb.DestinationBusy):
+        tb.acquire_destination(str(target))
+    assert tb.release_destination(lease) is True

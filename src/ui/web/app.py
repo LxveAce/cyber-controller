@@ -17,6 +17,9 @@ records flashes, commands and authentication events.
 from __future__ import annotations
 
 import functools
+import hashlib
+import hmac
+import json
 import logging
 import os
 import secrets
@@ -24,6 +27,7 @@ import socket
 import tempfile
 import threading
 import time
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +55,7 @@ from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.security import physical_key
+from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
     RateLimiter,
     csrf_valid,
@@ -148,7 +153,7 @@ def create_app(
     allowed_origins: list[str] | None = None,
     nodes_controller: NodesController | None = None,
     trusted_proxies: list[str] | None = None,
-    desktop_token: str | None = None,
+    desktop_token: str | DesktopBootstrap | None = None,
     capture_store: Any = None,
     host_shell_loopback: bool = False,
     macro_recorder: Any = None,
@@ -162,7 +167,8 @@ def create_app(
     the CRACK captures surface can read it once wired; ``None`` keeps every existing caller (and
     the tests) unchanged.
 
-    ``desktop_token`` (loopback desktop shell only): a one-time bootstrap secret. When set, the
+    ``desktop_token`` (loopback desktop shell only): a one-time secret or an in-process
+    DesktopBootstrap holder whose owner can rotate the secret on renderer fallback. When set, the
     ``/desktop-auth?token=`` route consumes it once to establish a session WITHOUT credentials in the
     URL — a browser refuses relative fetch() from a ``user:pass@host`` document, so the desktop window
     must reach a clean URL. It is inert (404) for the LAN ``--ui web`` server, which never sets it, so
@@ -362,6 +368,57 @@ def create_app(
 
         return decorated
 
+    # A process-local HMAC key keeps clients from deriving job owner IDs.
+    from src.core import tool_jobs as _tool_jobs
+    _tool_job_registry = _tool_jobs.JobRegistry()
+    _tool_job_owner_key = secrets.token_bytes(32)
+    _TOOL_JOB_OWNER_DOMAIN = b"cc.tooljobs.owner.v1"
+
+    def _tool_job_owner() -> "str | None":
+        """Identify the job owner by an HMAC of the session CSRF token and credential generation
+        with a process-local key. Only the digest reaches the registry. Keep the raw token and
+        key in this process. Ignore request body fields. A refresh with the same cookie keeps
+        ownership, but a new login or generation loses it. Return None for an invalid session
+        so the route returns 401.
+        """
+        csrf_token = session.get("csrf")
+        cred_gen = session.get("cred_gen")
+        if not isinstance(csrf_token, str) or not csrf_token or not _session_generation_ok():
+            return None
+        msg = json.dumps([_TOOL_JOB_OWNER_DOMAIN.decode(), csrf_token, str(cred_gen)]).encode("utf-8")
+        return hmac.new(_tool_job_owner_key, msg, hashlib.sha256).hexdigest()
+
+    def _make_enable_worker(pack, lease):
+        """Borrow the queued destination lease and stream log lines to the job. At commit,
+        translate JobCancelled to ToolCancelled. Map a cancelled EnableOutcome back to
+        JobCancelled, a failure to an error (FAILED) and success to the typed result.
+        """
+        from src.core import tool_bundle
+
+        def worker(emit, should_cancel, begin_commit):
+            def on_line(line):
+                emit("", None, None, str(line))   # Leave phase and counters unchanged.
+
+            def bridged_begin_commit():
+                try:
+                    begin_commit()
+                except _tool_jobs.JobCancelled:
+                    raise tool_bundle.ToolCancelled("cancelled before commit")
+
+            outcome = tool_bundle.enable_bundled_result(
+                pack, on_line=on_line, should_cancel=should_cancel,
+                begin_commit=bridged_begin_commit, lease=lease)
+            if outcome.status == "cancelled":
+                raise _tool_jobs.JobCancelled(outcome.message)
+            if outcome.status == "failed":
+                raise RuntimeError(outcome.message)
+            return {"schema_version": 1, "tool": pack.tool, "path": outcome.exe,
+                    "version": pack.version, "source": "bundled",
+                    "verification_method": outcome.verification_method or "sha256",
+                    "state": "succeeded"}
+
+        return worker
+
     def _known_port(port: str) -> bool:
         """True if *port* is a registered device port OR a live, currently-present serial port.
 
@@ -531,20 +588,27 @@ def create_app(
             parts.append(f"heap {heap // 1024} KB")
         return "  ·  ".join(parts)
 
-    # Single-use bootstrap holder for the loopback desktop shell (see create_app docstring). A list
-    # so the route can null it after one use; None (LAN web) keeps the route inert.
-    _desktop_token = [desktop_token]
+    # Keep the same in-process holder the desktop shell owns, so fallback can rotate an already
+    # consumed token. Legacy string callers receive an equivalent single-use holder of their own.
+    _desktop_bootstrap = (desktop_token if isinstance(desktop_token, DesktopBootstrap)
+                          else DesktopBootstrap(desktop_token))
 
     @app.route("/desktop-auth")
     def desktop_auth():
-        want = _desktop_token[0]
-        if not want:
+        # A forwarded header never turns a remote peer into the local desktop. launch_web also
+        # refuses any non-loopback bind carrying a bootstrap holder, including an opted-in LAN bind.
+        try:
+            local_peer = ip_address(request.remote_addr or "").is_loopback
+        except ValueError:
+            local_peer = False
+        if not local_peer:
             abort(404)
-        got = str(request.args.get("token", ""))
-        if not (got and secrets.compare_digest(got, want)):
+        result = _desktop_bootstrap.consume(str(request.args.get("token", "")))
+        if result is BootstrapResult.ABSENT:
+            abort(404)
+        if result is not BootstrapResult.CONSUMED:
             _audit("desktop_auth_fail")
             abort(403)
-        _desktop_token[0] = None  # consume: one navigation only
         session.clear()
         session["authenticated"] = True
         session["user"] = "cc-desktop"
@@ -701,6 +765,7 @@ def create_app(
         Download + integrity-verify + extract + launch-probe, fail-closed — anything CC can't safely
         auto-install is refused here with the honest guidance instead. This grants NO authorization to
         crack: a crack RUN keeps its own separate per-run consent gate, never bypassed by installing a tool."""
+        from src.core import tool_bundle
         from src.core.tool_installer import install_tool, installable_tools, spec_for
 
         data = _json_body()
@@ -715,6 +780,10 @@ def create_app(
         log_lines: list[str] = []
         try:
             exe = install_tool(spec, on_line=lambda line: log_lines.append(str(line)))
+        except tool_bundle.DestinationBusy:
+            # A queued job can already own this destination.
+            return jsonify({"ok": False, "tool": tool,
+                            "error": "an install for this tool is already running"}), 409
         except Exception as exc:  # noqa: BLE001 — surface the honest failure to the panel, install nothing
             return jsonify({"ok": False, "tool": tool, "error": str(exc), "log": log_lines}), 502
         return jsonify({"ok": True, "tool": tool, "path": exe, "log": log_lines})
@@ -931,9 +1000,121 @@ def create_app(
             return jsonify({"ok": False, "error": f"no bundled pack for {name or 'that tool'}"}), 400
         _audit("crack_enable_bundled", user=session.get("user"), tool=pack.tool)
         log_lines: list[str] = []
-        ok, msg = tool_bundle.enable_bundled(pack, on_line=lambda line: log_lines.append(str(line)))
+        try:
+            ok, msg = tool_bundle.enable_bundled(pack, on_line=lambda line: log_lines.append(str(line)))
+        except tool_bundle.DestinationBusy:
+            # A queued install already counts as busy.
+            return jsonify({"ok": False, "error": "an install for this tool is already running"}), 409
         # The panel reads the explanation from a 200 response even if enabling failed.
         return jsonify({"ok": ok, "tool": pack.tool, "message": msg, "log": log_lines})
+
+    # Async jobs reserve their destination when queued and release it on every terminal outcome.
+
+    def _lookup_pack(name):
+        from src.core import tool_bundle
+        return next((p for p in tool_bundle.list_packs() if p.name == name or p.tool == name), None)
+
+    @app.route("/api/crack/enable-bundled/async", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_crack_enable_bundled_async():
+        """Start an async bundled-enable job. 202 {job_id}; 400 unknown pack; 409 destination busy; 503
+        launch failure. The tool identity in the snapshot/result is the TOOL (pack.tool), not the pack name."""
+        from src.core import tool_bundle
+        owner = _tool_job_owner()
+        if owner is None:
+            return jsonify({"error": "authentication required"}), 401
+        name = str(_json_body().get("pack") or "").strip()
+        pack = _lookup_pack(name)
+        if pack is None:
+            return jsonify({"error": f"no bundled pack for {name or 'that tool'}"}), 400
+        dest = os.path.join(tool_bundle.enable_dir(), pack.tool)
+        try:
+            lease = tool_bundle.acquire_destination(dest)
+        except tool_bundle.DestinationBusy:
+            return jsonify({"error": "an install for this tool is already running"}), 409
+        _audit("crack_enable_bundled_async", user=session.get("user"), tool=pack.tool)
+        worker = _make_enable_worker(pack, lease)
+        try:
+            job_id = _tool_job_registry.start(
+                pack.tool, dest, owner, worker,
+                on_finish=lambda: tool_bundle.release_destination(lease))
+        except _tool_jobs.JobConflict:
+            tool_bundle.release_destination(lease)
+            return jsonify({"error": "an install for this tool is already running"}), 409
+        except _tool_jobs.JobLaunchError:
+            tool_bundle.release_destination(lease)            # idempotent — no-op if the finalizer ran
+            return jsonify({"error": "could not start the install"}), 503
+        except Exception:  # noqa: BLE001 — R1: any pre-registration failure (e.g. dest resolution) leaves no
+            # job/finalizer to own the lease we already acquired; release it here so the destination doesn't
+            # stay stranded, and return a finite 503 (never the raw exception).
+            tool_bundle.release_destination(lease)
+            log.exception("tool job start failed for %s", pack.tool)
+            return jsonify({"error": "could not start the install"}), 503
+        return jsonify({"job_id": job_id}), 202
+
+    @app.route("/api/crack/install-tool/async", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_crack_install_tool_async():
+        """Async download is not implemented yet (install_tool has no staged transaction / commit boundary),
+        so it is honestly refused rather than faking a cancellable job. Use the bundled pack for now."""
+        if _tool_job_owner() is None:
+            return jsonify({"error": "authentication required"}), 401
+        return jsonify({"error": "async download is not available yet; use the bundled pack"}), 422
+
+    @app.route("/api/crack/job/<job_id>", methods=["GET"])
+    @requires_auth
+    def api_crack_job_status(job_id):
+        """On success (200), return the owner's snapshot with the last 200 log lines. Unknown
+        and foreign jobs both get 404.
+        """
+        owner = _tool_job_owner()
+        if owner is None:
+            return jsonify({"error": "authentication required"}), 401
+        snap = _tool_job_registry.get(job_id, owner)
+        if snap is None:
+            return jsonify({"error": "no such job"}), 404
+        snap["log"] = snap["log"][-200:]
+        return jsonify(snap), 200
+
+    @app.route("/api/crack/job/<job_id>/result", methods=["GET"])
+    @requires_auth
+    def api_crack_job_result(job_id):
+        """Read status and result atomically so pruning can't split them. Return 404 for unknown or
+        foreign jobs, 409 with the owner's job state until success, then 200 with the typed
+        result or a notice that its metadata was lost.
+        """
+        owner = _tool_job_owner()
+        if owner is None:
+            return jsonify({"error": "authentication required"}), 401
+        bundle = _tool_job_registry.status_and_result(job_id, owner)
+        if bundle is None:
+            return jsonify({"error": "no such job"}), 404
+        if not bundle["is_success"]:
+            return jsonify({"state": bundle["snapshot"]["state"]}), 409
+        result = bundle["result"]
+        if isinstance(result, dict) and result.get("schema_version") == 1:
+            return jsonify(result), 200
+        # The registry can discard oversized result metadata even when the job succeeded.
+        return jsonify({"state": "succeeded", "result_status": "unavailable",
+                        "error_code": "result_metadata_unavailable"}), 200
+
+    @app.route("/api/crack/job/<job_id>/cancel", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_crack_job_cancel(job_id):
+        """Return 404 for unknown or foreign jobs. On 200, cancel_requested is true if
+        the flag was set in time and false if too late. Only the cancelled state confirms a stop.
+        """
+        owner = _tool_job_owner()
+        if owner is None:
+            return jsonify({"error": "authentication required"}), 401
+        outcome = _tool_job_registry.cancel(job_id, owner)
+        if outcome is None:
+            return jsonify({"error": "no such job"}), 404
+        _audit("crack_job_cancel", user=session.get("user"), job=job_id, requested=bool(outcome))
+        return jsonify({"cancel_requested": bool(outcome)}), 200
 
     @app.route("/api/crack/defender-exclusion", methods=["POST"])
     @requires_auth
@@ -2137,6 +2318,14 @@ def create_app(
     def api_targets():
         return jsonify([t.to_dict() for t in target_pool.all()])
 
+    @app.route("/api/ble-observations")
+    @requires_auth
+    def api_ble_observations():
+        hub = app.config.get("cc_hub")
+        if hub is None:
+            return jsonify({"available": False, "observations": []})
+        return jsonify({"available": True, "observations": hub.ingestor.ble_observations()})
+
     @app.route("/api/targets/clear", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -2716,7 +2905,7 @@ def launch_web(
     host: str = "127.0.0.1",
     port: int = 5000,
     audit: Any = None,
-    desktop_token: str | None = None,
+    desktop_token: str | DesktopBootstrap | None = None,
 ) -> int:
     """Serve the web remote on 127.0.0.1 by default. A non-local bind requires CC_WEB_ALLOW_LAN=1.
     TLS via CC_WEB_CERT/CC_WEB_KEY is strongly recommended for LAN exposure.
@@ -2726,6 +2915,9 @@ def launch_web(
     strongly recommended for LAN exposure).
     """
     is_local = host in ("127.0.0.1", "localhost", "::1")
+    if desktop_token is not None and not is_local:
+        log.error("Desktop bootstrap credentials require a loopback-only bind.")
+        return 2
     if not is_local and os.environ.get("CC_WEB_ALLOW_LAN") != "1":
         log.error(
             "Refusing to bind the web remote to %s (non-local). The web UI controls "

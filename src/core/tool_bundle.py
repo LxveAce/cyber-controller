@@ -22,6 +22,7 @@ import os
 import shutil
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -62,6 +63,123 @@ def _lock_for_dest(dest_dir: str) -> threading.Lock:
             lock = threading.Lock()
             _dest_locks[key] = lock
         return lock
+
+
+# A queued job may hold a reservation before extraction begins. All install paths must share
+# this reservation for the entire operation or a synchronous install could publish into a
+# queued job's destination. The route maps DestinationBusy to HTTP 409.
+
+class DestinationBusy(RuntimeError):
+    """Raised when a destination is already reserved, or a supplied lease is not the active reservation."""
+
+
+@dataclass(frozen=True)
+class _Lease:
+    """Internal reservation from acquire_destination, independent of job authentication. Token
+    and epoch identify this reservation. Use captured ``dest`` for map lookups and resolved
+    ``path`` for all changes, probes and cleanup. Resolving the visible path again after a
+    junction swap could send writes outside the reserved directory.
+    """
+    dest: str
+    path: str
+    token: str
+    epoch: int
+
+
+_admissions: dict[str, _Lease] = {}       # captured key -> active lease
+_borrows: dict[str, int] = {}             # captured key -> live borrow count
+_pending_release: set[str] = set()        # keys whose owner released while borrowers were still active
+_admissions_guard = threading.Lock()
+_admission_epoch = 0
+
+
+def _minted_lease(lease: object) -> bool:
+    """Check exact built-in field types before any locked comparison or lookup so forged fields
+    cannot run foreign equality or hash methods. Only ``held is lease`` authorizes borrowing
+    or release.
+    """
+    return (type(lease) is _Lease and type(lease.dest) is str and type(lease.path) is str
+            and type(lease.token) is str and type(lease.epoch) is int)
+
+
+def acquire_destination(dest_dir: str) -> _Lease:
+    """Reserve *dest_dir* for one operation, capturing both its resolved real path (for the operation) and
+    its canonical map key (for the reservation). Raises :class:`DestinationBusy` if a different operation
+    already holds it. Only dict work happens under the guard (never I/O/callbacks)."""
+    global _admission_epoch
+    resolved = os.path.realpath(dest_dir)
+    key = os.path.normcase(resolved)
+    with _admissions_guard:
+        if key in _admissions:
+            raise DestinationBusy(f"another install is already using {dest_dir}")
+        _admission_epoch += 1
+        lease = _Lease(key, resolved, uuid.uuid4().hex, _admission_epoch)
+        _admissions[key] = lease
+        return lease
+
+
+def release_destination(lease: _Lease) -> bool:
+    """Release only the exact object held under its captured dest without resolving the path
+    again. Active borrowers defer removal until the last exit so cleanup cannot revoke a
+    running borrow. Return True only for immediate removal. Stale, foreign or forged leases
+    return False. Never raise in finalizers.
+    """
+    if not _minted_lease(lease):
+        return False
+    with _admissions_guard:
+        if _admissions.get(lease.dest) is not lease:
+            return False
+        if _borrows.get(lease.dest, 0) > 0:
+            _pending_release.add(lease.dest)
+            return False
+        del _admissions[lease.dest]
+        _pending_release.discard(lease.dest)
+        return True
+
+
+@contextmanager
+def borrow_destination(lease: _Lease):
+    """Borrow the active owner's reservation without reacquiring or releasing it. Defer owner
+    release until all borrowers exit. Raise DestinationBusy if the lease is no longer
+    current.
+    """
+    if not _minted_lease(lease):
+        raise DestinationBusy("invalid destination lease")
+    with _admissions_guard:
+        if _admissions.get(lease.dest) is not lease:
+            raise DestinationBusy("borrowed reservation is not the active one")
+        _borrows[lease.dest] = _borrows.get(lease.dest, 0) + 1
+    try:
+        yield lease
+    finally:
+        with _admissions_guard:
+            remaining = _borrows.get(lease.dest, 0) - 1
+            if remaining > 0:
+                _borrows[lease.dest] = remaining
+            else:
+                _borrows.pop(lease.dest, None)
+                if lease.dest in _pending_release and _admissions.get(lease.dest) is lease:
+                    del _admissions[lease.dest]
+                _pending_release.discard(lease.dest)
+
+
+@contextmanager
+def _admission(dest_dir: str, lease: Optional[_Lease]):
+    """Yield a new reservation and release it on exit, or borrow the caller's lease without
+    releasing it. Reject a different canonical destination with DestinationBusy so a lease
+    cannot authorize changes elsewhere. Use the yielded lease's pinned .path for all work.
+    """
+    if lease is None:
+        own = acquire_destination(dest_dir)
+        try:
+            yield own
+        finally:
+            release_destination(own)
+    else:
+        if not _minted_lease(lease) or os.path.normcase(os.path.realpath(dest_dir)) != lease.dest:
+            raise DestinationBusy("lease does not match the requested destination")
+        with borrow_destination(lease) as borrowed:
+            yield borrowed
 
 
 def packs_dir() -> str:
@@ -152,8 +270,21 @@ def _extract_verified(pack: ToolPack, into_dir: str, log: Line,
 
 def extract_pack(pack: ToolPack, dest_dir: str, on_line: Optional[Line] = None, *,
                  should_cancel: Optional[ShouldCancel] = None,
-                 begin_commit: Optional[BeginCommit] = None) -> str:
-    """Transactionally publish *pack* at *dest_dir* and return the primary-exe path.
+                 begin_commit: Optional[BeginCommit] = None,
+                 lease: Optional[_Lease] = None) -> str:
+    """Return the primary executable path after atomic publication at the pinned lease path.
+    Hold the reservation throughout. Validate and borrow a supplied lease without releasing
+    it. A conflicting reservation raises DestinationBusy.
+    """
+    with _admission(dest_dir, lease) as active:
+        return _extract_pack_transaction(pack, active.path, on_line,
+                                         should_cancel=should_cancel, begin_commit=begin_commit)
+
+
+def _extract_pack_transaction(pack: ToolPack, dest_dir: str, on_line: Optional[Line] = None, *,
+                              should_cancel: Optional[ShouldCancel] = None,
+                              begin_commit: Optional[BeginCommit] = None) -> str:
+    """The staged + atomically-promoted publish, WITHOUT admission (the caller holds the reservation).
 
     Decrypt + verify EVERY manifest member and confirm the primary exe into a UNIQUE staging dir — a
     sibling of *dest_dir* (same filesystem, for an atomic rename) that is NOT a resolver search path, so
@@ -249,30 +380,39 @@ class EnableOutcome:
 
 def enable_bundled_result(pack: ToolPack, on_line: Optional[Line] = None, *,
                           should_cancel: Optional[ShouldCancel] = None,
-                          begin_commit: Optional[BeginCommit] = None) -> EnableOutcome:
+                          begin_commit: Optional[BeginCommit] = None,
+                          lease: Optional[_Lease] = None) -> EnableOutcome:
     """Transactionally publish *pack* into ``enable_dir()/<tool>/`` and return a typed :class:`EnableOutcome`.
 
     Same transaction as :func:`extract_pack` (staged + atomically promoted; a failed/cancelled enable leaves
     any prior install intact and exposes no partial tree). ``begin_commit`` is threaded to the publish
     boundary. A pre-commit cancellation is reported as ``cancelled``; any extraction error or a Defender
-    block is ``failed`` — never a fake success. The caller MUST have already Defender-excluded
-    :func:`enable_dir`."""
+    block is ``failed`` — never a fake success.
+
+    Holds the destination admission across the WHOLE operation, including the post-install probe: acquires
+    its own reservation, or BORROWS *lease* when an outer operation (the async job) already owns it. Raises
+    :class:`DestinationBusy` if the destination is reserved by another operation. The caller MUST have
+    already Defender-excluded :func:`enable_dir`."""
     from . import defender
     log: Line = on_line or (lambda *_a: None)
     dest = os.path.join(enable_dir(), pack.tool)
-    try:
-        exe = extract_pack(pack, dest, log, should_cancel=should_cancel, begin_commit=begin_commit)
-    except ToolCancelled as exc:
-        return EnableOutcome("cancelled", str(exc))
-    except Exception as exc:  # noqa: BLE001
-        return EnableOutcome("failed", f"extract failed: {exc}")
-    if not os.path.isfile(exe):
-        return EnableOutcome("failed", "extracted, but the tool binary is missing — Windows Defender likely "
-                             "quarantined it. Add the exclusion (see the notice) for this folder and try again.")
-    if defender.is_windows() and not defender.exe_runs(exe):
-        return EnableOutcome("failed", "extracted, but the tool won't launch — Defender is still blocking it. "
-                             "Make sure the exclusion covers this folder, then try again.")
-    return EnableOutcome("succeeded", f"{pack.tool} enabled: {exe}", exe=exe, verification_method="sha256")
+    # Hold one lease through the install and probe. Extraction borrows the same resolved path.
+    with _admission(dest, lease) as active:
+        try:
+            exe = extract_pack(pack, active.path, log, should_cancel=should_cancel,
+                               begin_commit=begin_commit, lease=active)
+        except ToolCancelled as exc:
+            return EnableOutcome("cancelled", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return EnableOutcome("failed", f"extract failed: {exc}")
+        if not os.path.isfile(exe):
+            return EnableOutcome("failed", "extracted, but the tool binary is missing — Windows Defender "
+                                 "likely quarantined it. Add the exclusion (see the notice) for this folder "
+                                 "and try again.")
+        if defender.is_windows() and not defender.exe_runs(exe):
+            return EnableOutcome("failed", "extracted, but the tool won't launch — Defender is still blocking "
+                                 "it. Make sure the exclusion covers this folder, then try again.")
+        return EnableOutcome("succeeded", f"{pack.tool} enabled: {exe}", exe=exe, verification_method="sha256")
 
 
 def enable_bundled(pack: ToolPack, on_line: Optional[Line] = None, *,
