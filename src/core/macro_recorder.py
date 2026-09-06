@@ -50,6 +50,47 @@ def _builtin_macros_dir() -> Path:
     return resource_path("src", "core", "default_macros")
 
 
+def _substitute_variables(command: str, variables: dict[str, str]) -> str:
+    """Expand ``{{VARIABLE}}`` once. Keep unknown placeholders verbatim and never rescan
+    substituted values. Convert non-strings with ``str()`` because play() resolves commands
+    before launching playback. A TypeError here could escape to the UI slot.
+    """
+    def replacer(match: re.Match) -> str:
+        key = match.group(1)
+        if key in variables:
+            return str(variables[key])
+        return match.group(0)
+    return _VARIABLE_PATTERN.sub(replacer, command)
+
+
+def resolve_macro(macro: Macro, variables: dict[str, str] | None) -> Macro:
+    """Return a detached copy with only step commands expanded.
+
+    The consent invariant is that the exact strings that will be transmitted are the strings
+    that get classified (:func:`is_offensive_macro`) and shown for confirmation. A
+    harmless-looking placeholder can expand to a command that requires arming. Resolve once
+    before classification so later changes to ``variables`` cannot change what is sent. Keep
+    the name, description, device_protocol and created_at for display and protocol,
+    ``[TEMPLATE`` and ``-attack`` checks.
+    """
+    resolved_vars = variables or {}
+    steps = [
+        MacroStep(
+            command=_substitute_variables(step.command, resolved_vars),
+            delay_ms=step.delay_ms,
+            expected_response=step.expected_response,
+        )
+        for step in macro.steps
+    ]
+    return Macro(
+        name=macro.name,
+        description=macro.description,
+        steps=steps,
+        created_at=macro.created_at,
+        device_protocol=macro.device_protocol,
+    )
+
+
 def is_offensive_macro(macro: Macro) -> bool:
     """Return True if a macro transmits / can disrupt and therefore needs the play-time arm gate.
 
@@ -367,13 +408,21 @@ class MacroRecorder:
                    silently claimed as matched).
             async_: If True (default), run playback in a background thread.
         """
+        # Resolve variables into a DETACHED snapshot BEFORE the arm gate so classification and
+        # transmission act on the exact expanded strings. Classifying the raw template let a benign-
+        # looking ``{{ACTION}}`` pass the gate then expand to ``attack -d -t all`` at send time; the
+        # snapshot closes that. Substitution happens exactly once here (not again per step), and the
+        # snapshot is independent of the caller's dict, so no later mutation can change what is sent
+        # vs. what was gated.
+        resolved = resolve_macro(macro, variables)
+
         # Play-time arm gate, ENFORCED IN THE ENGINE (not just one UI): a transmitting/offensive
         # macro must be explicitly armed by the caller — else refuse. Previously only the Qt tab
         # gated this, so `--ui tk` (or any other caller) replayed attack templates with NO
         # confirmation. This is a confirm gate, never a hard block: the caller's arm IS the
         # always-available "Yes, proceed".
-        if is_offensive_macro(macro) and not armed:
-            log.warning("Refusing to play offensive macro %r: not armed", macro.name)
+        if is_offensive_macro(resolved) and not armed:
+            log.warning("Refusing to play offensive macro %r: not armed", resolved.name)
             if complete_callback:
                 complete_callback(
                     False,
@@ -390,10 +439,12 @@ class MacroRecorder:
             self._playing = True
             self._stop_playback.clear()
 
+        # The playback loop transmits the already-resolved snapshot; variables were applied once
+        # above, so no per-step re-substitution happens (no double expansion).
         if async_:
             t = threading.Thread(
                 target=self._playback_loop,
-                args=(macro, send_command, speed_multiplier, variables or {},
+                args=(resolved, send_command, speed_multiplier,
                       progress_callback, complete_callback, read_response),
                 name="macro-playback",
                 daemon=True,
@@ -401,7 +452,7 @@ class MacroRecorder:
             t.start()
         else:
             self._playback_loop(
-                macro, send_command, speed_multiplier, variables or {},
+                resolved, send_command, speed_multiplier,
                 progress_callback, complete_callback, read_response,
             )
 
@@ -414,12 +465,12 @@ class MacroRecorder:
         macro: Macro,
         send_command: Callable[[str], None],
         speed: float,
-        variables: dict[str, str],
         progress: PlaybackProgress | None,
         complete: PlaybackComplete | None,
         read_response: Callable[[float], str] | None = None,
     ) -> None:
-        """Internal playback loop."""
+        """Internal playback loop. *macro* is the already variable-resolved snapshot from
+        :func:`resolve_macro`, so each ``step.command`` is transmitted verbatim (no re-substitution)."""
         total = len(macro.steps)
         log.info("Macro playback: %s (%d steps, speed=%.1fx)", macro.name, total, speed)
         unverified = 0  # steps that declared expected_response but had no response channel to check
@@ -441,8 +492,9 @@ class MacroRecorder:
                             complete(False, f"Stopped during delay at step {i + 1}/{total}")
                         return
 
-                # Substitute variables
-                cmd = self._substitute_variables(step.command, variables)
+                # Send the exact string the gate classified. Never expand variables again
+                # here.
+                cmd = step.command
 
                 if progress:
                     progress(i, total, f"Sending: {cmd}")
@@ -499,11 +551,11 @@ class MacroRecorder:
 
     @staticmethod
     def _substitute_variables(command: str, variables: dict[str, str]) -> str:
-        """Replace ``{{VARIABLE}}`` placeholders in a command string."""
-        def replacer(match: re.Match) -> str:
-            key = match.group(1)
-            return variables.get(key, match.group(0))
-        return _VARIABLE_PATTERN.sub(replacer, command)
+        """Replace ``{{VARIABLE}}`` placeholders in a command string.
+
+        Thin back-compat delegator to the module-level :func:`_substitute_variables`, which
+        playback now applies once up front via :func:`resolve_macro` (before the arm gate)."""
+        return _substitute_variables(command, variables)
 
     def _resolve_default_macro_path(self, safe_name: str, macro_name: str) -> Path:
         """Default-save path for *safe_name*, rolling over so a DIFFERENT macro that sanitizes to

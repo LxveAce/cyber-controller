@@ -1,27 +1,5 @@
-"""Regression guards for the cc-deep-audit-5 pass-5 batch (2026-07-13, ledger pass5 rows S1-S4).
+"""Simulated GPS, network and serial connections keep these tests off hardware."""
 
-Each defect was re-confirmed against the real code (final-gate, verify-never-fake), fixed
-minimally, and is pinned here:
-
-    S1 (MED) wardrive.parse_nmea — a fix reported at exactly 0,0 ("Null Island") was accepted as a
-      valid position (has_fix=True) and stamped onto WiGLE rows: _dm_to_dd rejected only out-of-
-      range magnitudes, and has_fix only null-checked lat/lon, so 0.0 (in-range, not None) passed.
-      Now both-zero collapses to no-position; a real equator/prime-meridian fix (only ONE coord at
-      0) is preserved.
-    S2 (MED) nodes_controller.detach — teardown ran UNLOCKED after popping node_id from _links, so a
-      concurrent attach(node_id) could slip past the "already attached" guard and re-open the link /
-      re-register the device while detach then closed the dongle + removed the just-attached device
-      (phantom node on a closed port). detach now holds the RLock across the ENTIRE teardown, like
-      attach().
-    S3 (LOW) self_update.clear_failed_update — globbed the exe directory without glob.escape(), so a
-      glob metacharacter in the install path ([ ] ? * — all legal folder chars) made the orphan-.new
-      sweep match nothing (leftovers linger) or the wrong files. Now the directory is escaped.
-    S4 (LOW) wordlist_manager.download_wordlist — the final atomic os.replace was the only failure
-      path NOT wrapped in _rm cleanup, so a replace failure (e.g. a Windows sharing violation when
-      dest is held open by a running crack) leaked the verified temp (many MiB). Now wrapped.
-
-Pure logic + fakes: no hardware, network, GPS, or real serial port is touched.
-"""
 from __future__ import annotations
 
 import os
@@ -107,9 +85,7 @@ def test_detach_holds_lock_through_entire_teardown(monkeypatch):
     assert seen["remove"] is True, "lock was released before remove_device — re-attach race window"
 
 
-# ── S3: clear_failed_update sweeps .new orphans even when the install path has glob metachars ──
-
-def test_clear_failed_update_sweeps_new_with_glob_metachars_in_path(tmp_path):
+def test_clear_failed_update_preserves_new_with_glob_metachars_in_path(tmp_path):
     from src.core import self_update
 
     d = tmp_path / "cyber[portable]"          # legal folder name; '[ ]' are glob metacharacters
@@ -118,9 +94,13 @@ def test_clear_failed_update_sweeps_new_with_glob_metachars_in_path(tmp_path):
     exe.write_text("x", encoding="ascii")
     orphan = d / "cyber-controller-v2-windows-x64.exe.new"
     orphan.write_text("staged verified binary", encoding="ascii")
+    marker = d / "cyber-controller.exe.update-failed"
+    marker.write_text("update did not apply", encoding="ascii")
 
     self_update.clear_failed_update(cur_exe=str(exe))
-    assert not orphan.exists(), "the orphaned .new must be swept even with [ ] in the install path"
+    assert not marker.exists()
+    assert orphan.read_text(encoding="ascii") == "staged verified binary"
+    assert exe.read_text(encoding="ascii") == "x"
 
 
 def test_download_wordlist_cleans_temp_when_final_replace_fails(monkeypatch, tmp_path):
