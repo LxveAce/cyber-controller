@@ -714,3 +714,288 @@ def test_terminal_job_clears_the_spent_finalizer_reference():
     _wait_terminal(reg, jid, "s")
     time.sleep(0.02)
     assert reg._jobs[jid].on_finish is None
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, SystemExit])
+def test_start_control_exception_releases_destination(monkeypatch, exc):
+    reg = tj.JobRegistry()
+
+    def boom(self):
+        raise exc()
+
+    monkeypatch.setattr(tj.threading.Thread, "start", boom)
+    with pytest.raises(exc):
+        reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
+    monkeypatch.undo()
+    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
+    assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, SystemExit])
+def test_worker_control_exception_finalizes_job(exc):
+    reg = tj.JobRegistry()
+    finalized = []
+
+    def worker(emit, should_cancel, begin_commit):
+        raise exc()
+
+    jid = reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1))
+    snap = _wait_terminal(reg, jid, "s")
+    assert snap["state"] == tj.FAILED
+    assert finalized == [1]
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
+    assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
+
+
+def test_started_then_raise_retains_entered_ownership(monkeypatch):
+    reg = tj.JobRegistry()
+    entered, release, finalized = threading.Event(), threading.Event(), []
+
+    def worker(emit, should_cancel, begin_commit):
+        entered.set()
+        release.wait(2.0)      # stay alive while start()'s reported error is handled
+        return {"ok": True}
+
+    real_start = tj.threading.Thread.start
+
+    def start_then_raise(self):
+        real_start(self)
+        entered.wait(2.0)
+        raise RuntimeError("start reported an error after the thread began")
+
+    monkeypatch.setattr(tj.threading.Thread, "start", start_then_raise)
+    jid = reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1))
+    monkeypatch.undo()
+    snap = reg.get(jid, "s")
+    assert snap is not None and snap["state"] == tj.RUNNING
+    assert finalized == []
+    release.set()
+    assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
+    assert finalized == [1]
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, SystemExit])
+def test_started_control_is_preserved_without_releasing_entered_worker(monkeypatch, exc):
+    """A signal from Thread.start must propagate even after entry. The running worker still owns
+    cleanup, so the caller must leave its token registered.
+    """
+    reg = tj.JobRegistry()
+    entered, release, finalized = threading.Event(), threading.Event(), []
+
+    def worker(emit, should_cancel, begin_commit):
+        entered.set()
+        release.wait(2.0)
+        return {"ok": True}
+
+    real_start = tj.threading.Thread.start
+
+    def start_then_control(self):
+        real_start(self)
+        entered.wait(2.0)
+        raise exc()
+
+    monkeypatch.setattr(tj.threading.Thread, "start", start_then_control)
+    ownership = tj.DispatchOwnership()
+    with pytest.raises(exc):
+        reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1), ownership=ownership)
+    monkeypatch.undo()
+    assert ownership.registered is True
+    jid = next(iter(reg._jobs))
+    snap = reg.get(jid, "s")
+    assert snap is not None and snap["state"] == tj.RUNNING
+    assert finalized == []
+    release.set()
+    assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
+    assert finalized == [1]
+
+
+def test_result_normalizer_control_cannot_strand_finished_worker(monkeypatch):
+    """If serialization is interrupted after success, record the result as unavailable and
+    release the destination. The work still succeeded.
+    """
+    reg = tj.JobRegistry()
+    finalized = []
+
+    def worker(emit, should_cancel, begin_commit):
+        return {"ok": True}
+
+    monkeypatch.setattr(tj, "_bounded_result_json", lambda _r: (_ for _ in ()).throw(KeyboardInterrupt()))
+    jid = reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1))
+    snap = _wait_terminal(reg, jid, "s")
+    monkeypatch.undo()
+    assert snap["state"] == tj.SUCCEEDED
+    assert finalized == [1]
+    assert reg._jobs[jid].result_json == tj._RESULT_DROPPED_INTERRUPTED
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
+
+
+def test_error_formatter_control_cannot_strand_worker():
+    """An interruption while formatting an error must still leave a failed job and a free
+    destination.
+    """
+    reg = tj.JobRegistry()
+    finalized = []
+
+    class _NastyError(Exception):
+        def __str__(self):
+            raise KeyboardInterrupt()
+
+    def worker(emit, should_cancel, begin_commit):
+        raise _NastyError()
+
+    jid = reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1))
+    snap = _wait_terminal(reg, jid, "s")
+    assert snap["state"] == tj.FAILED
+    assert finalized == [1]
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
+
+
+def test_completed_queued_cancel_not_relabelled_by_late_start_error(monkeypatch):
+    """Cancellation before entry is final even if launch reports a later error."""
+    reg = tj.JobRegistry()
+    finalized = []
+
+    def worker(emit, should_cancel, begin_commit):
+        return {"ok": True}
+
+    def start_cancel_then_error(self):
+        jid = next(iter(reg._jobs))
+        reg._jobs[jid]._cancel = True
+        self.run()
+        raise RuntimeError("late startup error reported after the target already finished")
+
+    monkeypatch.setattr(tj.threading.Thread, "start", start_cancel_then_error)
+    jid = reg.start("t", "/tools/x", "s", worker, on_finish=lambda: finalized.append(1))
+    monkeypatch.undo()
+    snap = reg.get(jid, "s")
+    assert snap is not None and snap["state"] == tj.CANCELLED
+    assert finalized == [1]
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, SystemExit])
+def test_secondary_finalizer_control_preserves_original_worker_control(exc):
+    """Preserve the worker's exception and chain the finalizer failure as its cause."""
+    reg = tj.JobRegistry()
+    captured: list = []
+
+    class _FinalizerExit(SystemExit):
+        pass
+
+    def hook(args):
+        captured.append(args.exc_value)
+
+    def worker(emit, should_cancel, begin_commit):
+        raise exc()
+
+    def bad_finalizer():
+        raise _FinalizerExit("secondary control from the finalizer")
+
+    old_hook = threading.excepthook
+    threading.excepthook = hook
+    try:
+        jid = reg.start("t", "/tools/x", "s", worker, on_finish=bad_finalizer)
+        snap = _wait_terminal(reg, jid, "s")
+        time.sleep(0.05)   # let the worker thread's re-raise reach the excepthook
+    finally:
+        threading.excepthook = old_hook
+    assert snap["state"] == tj.FAILED
+    assert captured, "the worker thread propagated an exception"
+    assert isinstance(captured[0], exc)
+    assert isinstance(captured[0].__cause__, _FinalizerExit)
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
+    assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
+
+
+class _FinalizerExit(SystemExit):
+    """A distinct exception type makes it clear which failure propagated."""
+
+
+def _bad_finalizer():
+    raise _FinalizerExit("secondary control from the finalizer")
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, SystemExit])
+def test_pre_entry_start_control_preserved_over_finalizer_control(monkeypatch, exc):
+    """Before worker entry, a finalizer failure must leave the launch interruption primary."""
+    reg = tj.JobRegistry()
+
+    def boom(self):
+        raise exc()
+
+    monkeypatch.setattr(tj.threading.Thread, "start", boom)
+    with pytest.raises(exc) as ei:
+        reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True}, on_finish=_bad_finalizer)
+    monkeypatch.undo()
+    assert isinstance(ei.value.__cause__, _FinalizerExit)
+    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
+
+
+def test_start_error_formatter_control_preserved_over_finalizer_control(monkeypatch):
+    """An interruption while formatting a launch error takes precedence over a finalizer failure."""
+    reg = tj.JobRegistry()
+
+    class _NastyStart(Exception):
+        def __str__(self):
+            raise KeyboardInterrupt()
+
+    def boom(self):
+        raise _NastyStart()
+
+    monkeypatch.setattr(tj.threading.Thread, "start", boom)
+    with pytest.raises(KeyboardInterrupt) as ei:
+        reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True}, on_finish=_bad_finalizer)
+    monkeypatch.undo()
+    assert isinstance(ei.value.__cause__, _FinalizerExit)
+    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
+
+
+def test_worker_error_formatter_control_preserved_over_finalizer_control():
+    """A failing finalizer must preserve the interruption from formatting the worker error."""
+    reg = tj.JobRegistry()
+    captured: list = []
+
+    class _NastyError(Exception):
+        def __str__(self):
+            raise KeyboardInterrupt()
+
+    def worker(emit, should_cancel, begin_commit):
+        raise _NastyError()
+
+    old_hook = threading.excepthook
+    threading.excepthook = lambda args: captured.append(args.exc_value)
+    try:
+        jid = reg.start("t", "/tools/x", "s", worker, on_finish=_bad_finalizer)
+        snap = _wait_terminal(reg, jid, "s")
+        time.sleep(0.05)
+    finally:
+        threading.excepthook = old_hook
+    assert snap["state"] == tj.FAILED
+    assert captured and isinstance(captured[0], KeyboardInterrupt)
+    assert isinstance(captured[0].__cause__, _FinalizerExit)
+
+
+def test_result_normalizer_control_preserved_over_finalizer_control(monkeypatch):
+    """An interrupted result conversion takes precedence over the finalizer failure. Keep the
+    successful job and mark the result unavailable.
+    """
+    reg = tj.JobRegistry()
+    captured: list = []
+    monkeypatch.setattr(tj, "_bounded_result_json", lambda _r: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+    old_hook = threading.excepthook
+    threading.excepthook = lambda args: captured.append(args.exc_value)
+    try:
+        jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True}, on_finish=_bad_finalizer)
+        snap = _wait_terminal(reg, jid, "s")
+        time.sleep(0.05)
+    finally:
+        threading.excepthook = old_hook
+        monkeypatch.undo()
+    assert snap["state"] == tj.SUCCEEDED
+    assert reg._jobs[jid].result_json == tj._RESULT_DROPPED_INTERRUPTED
+    assert captured and isinstance(captured[0], KeyboardInterrupt)
+    assert isinstance(captured[0].__cause__, _FinalizerExit)

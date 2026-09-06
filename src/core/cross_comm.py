@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from src.models.target import Target, TargetType
+from src.models.target import Target, TargetType, normalize_target_key
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ class TargetPool:
 
     def get(self, key: str) -> Target | None:
         with self._lock:
-            return self._targets.get(key)
+            return self._targets.get(normalize_target_key(key))
 
     def add(self, target: Target) -> bool:
         """Add or update a target.
@@ -108,9 +109,21 @@ class TargetPool:
         """
         updated_payload: dict | None = None
         evicted: Target | None = None
+        if target.target_type is TargetType.BLE:
+            # Keep pool storage independent of the parser/caller's mutable metadata. Later BLE reports
+            # replace this record, so a reader holding an earlier row keeps its coherent source/signal/time.
+            target = replace(target, extra=copy.deepcopy(target.extra))
         with self._lock:
             existing = self._targets.get(target.key)
-            if existing:
+            if existing and target.target_type is TargetType.BLE:
+                # A BLE report belongs to one source. Carrying over RSSI or an address type
+                # would attribute stale data to the new source. Keep the first sighting and any
+                # known name.
+                latest = replace(target, timestamp=existing.timestamp, ssid=target.ssid or existing.ssid)
+                self._targets[target.key] = latest
+                updated_payload = latest.to_dict()
+                self._targets.move_to_end(target.key)
+            elif existing:
                 # Zero means unknown for channel and RSSI. Pass None to preserve a known value.
                 existing.update_seen(
                     rssi=target.rssi if target.rssi else None,
@@ -149,7 +162,7 @@ class TargetPool:
 
     def remove(self, key: str) -> Target | None:
         with self._lock:
-            t = self._targets.pop(key, None)
+            t = self._targets.pop(normalize_target_key(key), None)
         if t:
             self.bus.publish("target.removed", t.to_dict())
         return t
@@ -274,7 +287,21 @@ class AutoRouter:
         self._cooldowns: dict[tuple[str, str], float] = {}  # (rule.name, target_key) -> last_fire
         self._lock = threading.Lock()
 
-        self._bus.subscribe("target.added", self._on_target)
+        from src.core.lifecycle import CallbackScope
+
+        self._subscriptions = CallbackScope()
+        self._subscriptions.register(
+            lambda cb: self._bus.subscribe("target.added", cb),
+            lambda cb: self._bus.unsubscribe("target.added", cb),
+            self._on_target,
+        )
+
+    def close(self, timeout: float | None = 5.0) -> None:
+        """Stop receiving shared target events and drain an in-flight route."""
+        self._subscriptions.close(timeout)
+
+    def fence(self) -> None:
+        self._subscriptions.fence()
 
     def add_rule(self, rule: RoutingRule) -> None:
         with self._lock:

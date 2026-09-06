@@ -48,6 +48,8 @@ DEFAULT_MAX_TERMINAL = 200    #: retained terminal jobs (older ones pruned; acti
 #: Prebuilt (no allocation on the failure path) diagnostics for a result that can't be retained as-is.
 _RESULT_DROPPED_INVALID = '{"result_dropped": "worker result was not a valid tool-result envelope"}'
 _RESULT_DROPPED_TOO_LARGE = f'{{"result_dropped": "worker result exceeded {MAX_RESULT_BYTES} bytes"}}'
+# The worker finished before formatting was interrupted. Only the result is unavailable.
+_RESULT_DROPPED_INTERRUPTED = '{"result_dropped": "worker succeeded; result formatting was interrupted"}'
 #: Report cleanup failure without exposing exception text or changing the job outcome.
 _FINALIZER_FAILED_NOTE = ("[cleanup] post-job cleanup failed; this install destination may remain reserved "
                           "until the service restarts")
@@ -174,6 +176,20 @@ BeginCommit = Callable[[], None]
 Worker = Callable[[Emit, ShouldCancel, BeginCommit], object]
 
 
+class DispatchOwnership:
+    """Track who owns on_finish even when start() raises. Registration sets ``registered``
+    before thread creation. The registry then runs cleanup exactly once on worker exit or
+    launch failure. A control exception can escape after the worker enters, so relying on
+    normal return could release resources twice. Only a conflict or failure before
+    registration leaves registered=False and cleanup with the caller.
+    """
+
+    __slots__ = ("registered",)
+
+    def __init__(self) -> None:
+        self.registered = False
+
+
 @dataclass
 class _Job:
     job_id: str
@@ -191,6 +207,8 @@ class _Job:
     _cancel: bool = False
     _committing: bool = False
     _finalized: bool = False
+    _entered: bool = False    # The worker claims ownership on entry.
+    _revoked: bool = False    # A late worker must leave a finalized job alone.
 
     def snapshot(self) -> dict:
         """A JSON-serializable, owner-free view for the status endpoint / an event payload. Excludes
@@ -226,17 +244,21 @@ class JobRegistry:
         self._lock = threading.Lock()
 
     def start(self, tool: str, dest_key: str, owner: str, worker: Worker,
-              on_finish: Optional[Callable[[], None]] = None) -> str:
+              on_finish: Optional[Callable[[], None]] = None,
+              ownership: Optional["DispatchOwnership"] = None) -> str:
         """Return an opaque job ID for the canonical destination. JobConflict leaves cleanup
         with the caller. A launch failure before worker entry marks the job failed and
         releases its reservation before raising JobLaunchError.
 
-        *on_finish* (if given) runs EXACTLY ONCE when the job reaches ANY terminal state — success, failure,
-        an explicit cancel, a cancel that landed before the worker ran, or a thread-launch failure — so a
-        caller that reserved a resource for the whole job (e.g. a destination admission held from queue time)
-        can release it on every terminal path. It must be fast and non-reentrant (never call back into this
-        registry); it is invoked under the registry lock and its exceptions are swallowed. A JobConflict
-        (raised before any job exists) does NOT run it — the caller still owns its pre-start cleanup then."""
+        Registration sets ownership.registered before launch. From then on the registry runs
+        on_finish exactly once on every terminal path, including cancellation before entry
+        and launch failure. Callers must never release again, even if a control exception
+        escapes after entry.
+
+        The callback runs under the registry lock. Keep it fast and never reenter the
+        registry. Ordinary callback exceptions are swallowed. Control exceptions are noted
+        and raised again.
+        """
         key = canonical_dest(dest_key)
         with self._lock:
             if key in self._active_dest:
@@ -245,22 +267,44 @@ class JobRegistry:
             job.log = deque(maxlen=self._log_lines)
             self._jobs[job.job_id] = job
             self._active_dest[key] = job.job_id
+            if ownership is not None:
+                # The registry owns cleanup even if launch raises. The caller must not release
+                # twice.
+                ownership.registered = True
         try:
             threading.Thread(target=self._run, args=(job.job_id, worker),
                              name=f"tool-job-{tool}", daemon=True).start()
-        except Exception as exc:  # noqa: BLE001 — J3: a launch failure must not strand the reservation
-            error = _safe_error_text(exc, "could not start the install thread")
+        except BaseException as exc:  # noqa: BLE001 — control exceptions too (R-DL2): must not strand
             with self._lock:
-                job.state = FAILED
-                job.error = error
-                # J4a: a launch failure is a terminal transition like any other — route it through the same
-                # bookkeeping so its reservation is released AND the record is counted against the terminal
-                # cap. Popping only _active_dest (the J3 fix) freed the destination but left the failed
-                # record unpruned, so repeated launch failures grew _jobs without bound.
-                self._finish_locked(job)
-            # Use the already-safe text (never re-render str(exc)) so the caller always gets the advertised
-            # JobLaunchError — a directly unprintable launch exception can't turn this into a raw ValueError.
-            raise JobLaunchError(error) from exc
+                already_terminal = job.state in _TERMINAL
+                entered = job._entered
+                if not already_terminal and not entered:
+                    # Revoke before cleanup so a delayed worker cannot run after we release
+                    # the reservation. Count failed launches toward terminal retention too.
+                    job._revoked = True
+                    job.state = FAILED
+                    try:
+                        job.error = _safe_error_text(exc, "could not start the install thread")
+                    except BaseException as fmt_control:  # noqa: BLE001 — R-DL7: format itself interrupted by a
+                        # control signal. Use a fixed diagnostic and preserve the interruption
+                        # if cleanup also raises.
+                        job.error = _UNRENDERABLE_ERROR
+                        self._finish_preserving(job, fmt_control)
+                        raise
+                    if isinstance(exc, Exception):
+                        self._finish_locked(job)
+                    else:
+                        # Chain cleanup failure under the launch interruption.
+                        self._finish_preserving(job, exc)
+                # An entered worker owns cleanup. A late launch error must also leave any
+                # completed cancellation intact.
+            if isinstance(exc, Exception):
+                if entered or already_terminal:
+                    return job.job_id
+                # Reuse the safe message. Formatting the exception again can itself fail.
+                raise JobLaunchError(job.error or "could not start the install") from exc
+            # Propagate interruptions even if the worker took ownership or already finished.
+            raise
         return job.job_id
 
     def _run(self, job_id: str, worker: Worker) -> None:
@@ -304,10 +348,13 @@ class JobRegistry:
                 job._committing = True
 
         with self._lock:
+            if job._revoked or job.state in _TERMINAL:
+                return   # Launch failed or the job ended before this worker ran.
             if job._cancel:
                 job.state = CANCELLED          # a cancel that landed before we started still wins
                 self._finish_locked(job)
                 return
+            job._entered = True                # The worker now owns finalization.
             job.state = RUNNING
         try:
             result = worker(emit, should_cancel, begin_commit)
@@ -317,23 +364,62 @@ class JobRegistry:
                 self._finish_locked(job)
             return
         except Exception as exc:  # noqa: BLE001 — J2: any other error is a FAILURE, even if cancel was set
-            # _safe_error_text can't raise even if the exception's __str__ does, so error formatting can never
-            # escape before _finish_locked and strand the reservation (the inherited failure-path variant of J7).
-            error = _safe_error_text(exc)
+            # An interruption in __str__ must not strand the job in RUNNING.
+            try:
+                error = _safe_error_text(exc)
+            except BaseException as fmt_control:  # noqa: BLE001 — control from a pathological __str__ during
+                # formatting. Finish with a fixed error and keep this interruption primary.
+                with self._lock:
+                    if job.state not in _TERMINAL:
+                        job.state = FAILED
+                        job.error = _UNRENDERABLE_ERROR
+                        self._finish_preserving(job, fmt_control)
+                raise
             with self._lock:
-                job.state = FAILED
-                job.error = error
-                self._finish_locked(job)
+                if job.state not in _TERMINAL:
+                    job.state = FAILED
+                    job.error = error
+                    self._finish_locked(job)
             return
-        # J7: normalize the result OUTSIDE the lock. _bounded_result_json is exception-proof (a deep, cyclic,
-        # non-finite or oversized result all resolve to a bounded diagnostic), so a normalization failure can
-        # never escape between "state = SUCCEEDED" and _finish_locked and strand the destination reservation.
-        # It also keeps json.dumps off the registry-wide lock.
-        result_json = _bounded_result_json(result)
+        except BaseException as exc:  # noqa: BLE001 — R-DL3: a control interruption (KeyboardInterrupt/
+            # SystemExit) must still release the job. Chain any cleanup failure under the
+            # original interruption.
+            try:
+                error = _safe_error_text(exc)
+            except BaseException:  # noqa: BLE001 — even formatting the control exc was interrupted
+                error = _UNRENDERABLE_ERROR
+            with self._lock:
+                if job.state not in _TERMINAL:
+                    job.state = FAILED
+                    job.error = error
+                    self._finish_preserving(job, exc)
+            raise
+        # Serialize outside the registry lock. The worker succeeded even if result formatting
+        # is interrupted. Record an unavailable result before propagating the interruption.
+        try:
+            result_json = _bounded_result_json(result)
+        except BaseException as norm_control:  # noqa: BLE001 — control during result formatting; worker succeeded
+            with self._lock:
+                if job.state not in _TERMINAL:
+                    job.state = SUCCEEDED
+                    job.result_json = _RESULT_DROPPED_INTERRUPTED
+                    self._finish_preserving(job, norm_control)
+            raise
         with self._lock:
-            job.state = SUCCEEDED              # J1: a successful return is SUCCEEDED regardless of the flag
-            job.result_json = result_json
+            if job.state not in _TERMINAL:
+                job.state = SUCCEEDED          # A late cancel cannot undo completed work.
+                job.result_json = result_json
+                self._finish_locked(job)
+
+    def _finish_preserving(self, job: _Job, primary: BaseException) -> None:
+        """With self._lock held, run _finish_locked once and keep its cleanup note. The caller
+        normally re-raises primary. If cleanup also raises a control exception, propagate
+        primary with the cleanup exception as its cause.
+        """
+        try:
             self._finish_locked(job)
+        except BaseException as cleanup_error:  # noqa: BLE001 — R-DL9: keep the primary; chain cleanup as cause
+            raise primary from cleanup_error
 
     def _finish_locked(self, job: _Job) -> None:
         """On a terminal transition: release the destination reservation and prune old terminal jobs.
@@ -354,10 +440,16 @@ class JobRegistry:
             job.on_finish = None   # Release references held by the callback.
             try:
                 cb()               # Deferred release can return a false value.
-            except Exception:  # noqa: BLE001 — a finalizer must never break the terminal transition
+            except Exception:  # noqa: BLE001 — an ORDINARY finalizer failure must never break the transition
                 # The destination may remain reserved. Report that without exposing callback
                 # text or changing the completed result.
                 job.log.append(_FINALIZER_FAILED_NOTE)
+            except BaseException:  # noqa: BLE001 — R-DL9: a CONTROL signal (KeyboardInterrupt/SystemExit) from
+                # the finalizer must propagate. The caller can chain it under an earlier
+                # interruption. The registry has already released the destination and recorded
+                # the outcome.
+                job.log.append(_FINALIZER_FAILED_NOTE)
+                raise
 
     def _owned(self, job_id: str, owner: str) -> Optional[_Job]:
         job = self._jobs.get(job_id)
