@@ -1901,12 +1901,9 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             f"resolver_params.asset_match must be an object "
             f"(include_regex/include_suffixes), got {type(am).__name__}: {am!r}"
         )
-    try:
-        tag, raw = _github_latest(p["api_url"])
-    except Exception:
-        if p.get("on_error") == "source_only_empty":
-            return ("source-only", [])
-        raise
+    # source_only_empty applies only after a successful lookup. An API or network error says
+    # nothing about published binaries and may still allow a cached download.
+    tag, raw = _github_latest(p["api_url"])
     if am.get("expand") == "chip_zip_boards":
         assets = _expand_chip_zip_boards(p, raw)
         # Meshtastic also ships UF2 builds for Nordic and RP boards. These variants need their
