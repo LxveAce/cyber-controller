@@ -47,12 +47,28 @@ _dest_locks: dict[str, threading.Lock] = {}
 _dest_locks_guard = threading.Lock()
 
 
+def _canonical_key(resolved_path: str) -> str:
+    """Normalize a captured real path without resolving it again, so the reservation key stays
+    tied to the same path. Windows normcase folds case. Strip inconsistent extended-length
+    prefixes, including UNC, to avoid duplicate keys. Build backslashes with chr(92) to avoid
+    escaping errors. POSIX keeps the path unchanged.
+    """
+    key = os.path.normcase(resolved_path)
+    ext_prefix = chr(92) * 2 + "?" + chr(92)          # Windows extended-length device prefix
+    unc_prefix = ext_prefix + "unc" + chr(92)         # the UNC variant of that prefix (normcase-lowered)
+    if key.startswith(unc_prefix):
+        return chr(92) * 2 + key[len(unc_prefix):]
+    if key.startswith(ext_prefix):
+        return key[len(ext_prefix):]
+    return key
+
+
 def canonical_dest(dest_dir: str) -> str:
     """Jobs and transactions share a canonical destination key within this process only. Windows
     normcase folds case even for missing trailing components that realpath leaves unchanged.
     POSIX paths remain case-sensitive.
     """
-    return os.path.normcase(os.path.realpath(dest_dir))
+    return _canonical_key(os.path.realpath(dest_dir))
 
 
 def _lock_for_dest(dest_dir: str) -> threading.Lock:
@@ -108,7 +124,7 @@ def acquire_destination(dest_dir: str) -> _Lease:
     already holds it. Only dict work happens under the guard (never I/O/callbacks)."""
     global _admission_epoch
     resolved = os.path.realpath(dest_dir)
-    key = os.path.normcase(resolved)
+    key = _canonical_key(resolved)   # Resolving again can race a rename.
     with _admissions_guard:
         if key in _admissions:
             raise DestinationBusy(f"another install is already using {dest_dir}")
@@ -176,7 +192,7 @@ def _admission(dest_dir: str, lease: Optional[_Lease]):
         finally:
             release_destination(own)
     else:
-        if not _minted_lease(lease) or os.path.normcase(os.path.realpath(dest_dir)) != lease.dest:
+        if not _minted_lease(lease) or _canonical_key(os.path.realpath(dest_dir)) != lease.dest:
             raise DestinationBusy("lease does not match the requested destination")
         with borrow_destination(lease) as borrowed:
             yield borrowed

@@ -313,8 +313,12 @@ def test_server_thread_start_failure_closes_listener_and_app(monkeypatch):
 
     monkeypatch.setattr(server_lifecycle, "threading", types.SimpleNamespace(
         Thread=NotStarted, current_thread=threading.current_thread))
-    with pytest.raises(RuntimeError, match="synthetic"):
+    with pytest.raises(server_lifecycle.DesktopCleanupError) as ei:
         server.start()
+    err = ei.value
+    # If cleanup also fails, DesktopCleanupError must retain the startup cause and allow a retry.
+    assert isinstance(err.__cause__, RuntimeError) and "synthetic" in str(err.__cause__)
+    assert err.cleanup_owner is not None
     assert_closed(server, dm, bus, conn)
 
 

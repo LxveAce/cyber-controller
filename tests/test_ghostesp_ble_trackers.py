@@ -70,8 +70,9 @@ def test_tracker_resolves_end_to_end_to_a_ble_target() -> None:
     ev = _parse_all(_FLIPPER)[0]
     t = TargetIngestor._event_to_target(ev, "COM4")
     assert t is not None
-    assert t.mac == "AA:BB:CC:DD:EE:F0"
-    assert t.ssid == "Flipper Zynq"      # the advertised name carries onto the target
+    # Target normalizes the MAC address to lowercase. The parser keeps the original case.
+    assert t.mac == "aa:bb:cc:dd:ee:f0"
+    assert t.ssid == "Flipper Zynq"
     assert t.rssi == -60
 
 
