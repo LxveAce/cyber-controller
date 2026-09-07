@@ -606,7 +606,8 @@ def test_b21_profile_before_metadata_echo_and_stale_rx():
     "phase", ["initial", "A", "barrier", "B", "ready", "refresh", "failed", "retired"]
 )
 def test_b31_managed_public_and_generic_sends_refuse_without_writer_or_false_success(phase):
-    h = Harness()
+    # A live clock would change remaining_seconds between otherwise identical snapshots.
+    h = Harness(monotonic=Clock())
     if phase in {"ready", "refresh"}:
         h.ready()
         if phase == "refresh":
