@@ -34,7 +34,7 @@ import tempfile
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
-from src.core import flash_core, install, updater
+from src.core import flash_core, install, update_select, updater
 
 log = logging.getLogger(__name__)
 
@@ -106,21 +106,18 @@ def _non_onefile_refusal(kind: str) -> str:
 
 
 def platform_key(system: str | None = None, machine: str | None = None) -> str:
-    """Canonical asset key for the current (or given) platform — matches the release asset naming
-    (``cyber-controller-<tag>-<key>``). Parameterized so the mapping is table-testable.
-
-    We only publish x64 Windows and arm64 macOS, so those collapse to a single key regardless of the
-    reported machine; Linux splits x64 vs arm64.
+    """Return the canonical release asset key for one of the four published system and machine
+    combinations. Reject unsupported architectures so the UI can offer the release page. A
+    binary for another CPU can pass its checksum yet fail to run or require emulation.
     """
-    system = (system if system is not None else platform.system()).lower()
-    machine = (machine if machine is not None else platform.machine()).lower()
-    if system.startswith("win"):
-        return "windows-x64"
-    if system == "darwin":
-        return "macos-arm64"
-    if system == "linux":
-        return "linux-arm64" if machine in ("aarch64", "arm64") else "linux-x64"
-    raise SelfUpdateError(f"unsupported platform for self-update: {system}/{machine}")
+    system = system if system is not None else platform.system()
+    machine = machine if machine is not None else platform.machine()
+    try:
+        return update_select.supported_platform_key(system, machine)
+    except update_select.UnsupportedPlatform as exc:
+        raise SelfUpdateError(
+            f"no published build for this machine ({system}/{machine}); download the right build "
+            "from the release page") from exc
 
 
 def select_asset(assets: Sequence[Mapping[str, Any]], key: str, *,
