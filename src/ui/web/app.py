@@ -2893,14 +2893,15 @@ def create_app(
     def on_subscribe_serial(data: dict) -> None:
         if not _socket_authed():
             return
-        if not cmd_limiter.allow(_client_ip()):  # subscribe is now rate-limited too
-            emit("serial_output", {"port": "", "line": "[Rate limited]"})
-            return
         # Coerce any non-object payload (a bare scalar/array) to {} — mirrors _json_body() on the HTTP
         # twin so .get() below can't AttributeError on e.g. a list. `data or {}` only handles falsy.
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
+        # Both clients discard lines without a port, including rate-limit notices.
+        if not cmd_limiter.allow(_client_ip()):
+            emit("serial_output", {"port": port, "line": "[Rate limited]"})
+            return
         if not _known_port(port):
             emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
             return
@@ -2959,14 +2960,15 @@ def create_app(
     def on_send_command(data: dict) -> None:
         if not _socket_authed():
             return
-        if not cmd_limiter.allow(_client_ip()):
-            emit("serial_output", {"port": "", "line": "[Rate limited]"})
-            return
         # Coerce any non-object payload (a bare scalar/array) to {} — mirrors _json_body() on the HTTP
         # twin so .get() below can't AttributeError on e.g. a list. `data or {}` only handles falsy.
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
+        # Keep the port on refusals so the terminal displays them.
+        if not cmd_limiter.allow(_client_ip()):
+            emit("serial_output", {"port": port, "line": "[Rate limited]"})
+            return
         command = str(data.get("command", ""))
         # Writing an empty command still sends a line terminator to the board.
         if not command:
