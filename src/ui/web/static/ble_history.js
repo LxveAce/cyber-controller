@@ -117,9 +117,15 @@
     }
     function present(token) {
       if (token !== generation || suspended) return;
-      // `trimmed` is sticky for the view's lifetime once any older loaded rows were dropped, so a
-      // later non-overflowing (or empty) page never wrongly clears the "older rows trimmed" notice.
-      try { deliver(rows.slice(), { has_more: hasMore, trimmed: everTrimmed, count: rows.length }); }
+      // A later page can be empty even after the row limit forced us
+      // to drop earlier reports. Keep the trim notice for this view.
+      // A cursor still works after has_more becomes false. At that point
+      // the UI can offer a check for arrivals since the last page without
+      // starting over at the oldest retained report.
+      try {
+        deliver(rows.slice(), { has_more: hasMore, trimmed: everTrimmed, count: rows.length,
+                                can_check_newer: cursor !== null });
+      }
       catch (_) { /* a render observer cannot strand the read */ }
     }
 
@@ -235,6 +241,15 @@
       // The cursor points toward newer reports.
       loadMore: function () {
         if (suspended || !hasMore || cursor === null) return Promise.resolve(false);
+        return start(false, undefined, true);
+      },
+      // has_more describes the journal at the time of the last read.
+      // Once caught up, the user can check the same cursor for later
+      // reports without starting over. This only reads existing journal
+      // data and never starts a scan or sends a device command. It shares
+      // loadMore's request slot, expiry checks and cancellation.
+      checkNewer: function () {
+        if (suspended || cursor === null) return Promise.resolve(false);
         return start(false, undefined, true);
       },
       hasMore: function () { return hasMore; },

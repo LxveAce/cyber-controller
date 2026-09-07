@@ -78,6 +78,27 @@ def launch_desktop(
         close_preserving_primary(server, sys.exc_info()[1])
 
 
+# pywebview tries GTK first on Linux, but the frozen build only ships Qt.
+# scripts/verify_linux_bundle.py checks for QtPy and QtWebEngine.
+_FROZEN_LINUX_BACKEND = "qt"
+
+
+def _preferred_backend(*, platform: str | None = None, frozen: bool | None = None,
+                       environ=None) -> str | None:
+    """Only frozen Linux builds without PYWEBVIEW_GUI pass the bundled backend to webview.start.
+    Return None elsewhere so pywebview reads its own override or chooses the default. Leave the
+    environment alone.
+    """
+    platform = sys.platform if platform is None else platform
+    frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    environ = os.environ if environ is None else environ
+    if not frozen or not platform.startswith("linux"):
+        return None
+    if environ.get("PYWEBVIEW_GUI", "").strip():
+        return None
+    return _FROZEN_LINUX_BACKEND
+
+
 def _run_desktop_window(webview, port: int, bootstrap: DesktopBootstrap, token: str) -> int:
 
     url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
@@ -91,7 +112,13 @@ def _run_desktop_window(webview, port: int, bootstrap: DesktopBootstrap, token: 
             height=820,
             min_size=(900, 600),
         )
-        webview.start()  # blocks until the window is closed
+        backend = _preferred_backend()
+        if backend:
+            log.info("Frozen Linux build: using the bundled %s webview backend "
+                     "(set PYWEBVIEW_GUI to choose another)", backend)
+            webview.start(gui=backend)  # blocks until the window is closed
+        else:
+            webview.start()  # blocks until the window is closed; pywebview picks the backend
         return 0
     except Exception as exc:  # noqa: BLE001 — the system webview backend failed at RUNTIME
         # The most common Windows cause: the WebView2 runtime isn't installed, so pywebview can import
