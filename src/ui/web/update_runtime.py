@@ -51,15 +51,16 @@ class UpdateAvailability:
 class WebRuntimeCleanup:
     """Retain one runtime's unfinished cleanup, including a factory that never returned an app."""
 
-    def __init__(self, callbacks, hub):
+    def __init__(self, callbacks, hub, history=None):
         self.callbacks = callbacks
         self.hub = hub
+        self.history = history
         self.checker = None
         self.app_begin = self.app_finish = None
         self._close_lock = threading.Lock()
         self._fence_lock = threading.Lock()
         self._fenced = set()
-        self._checker_done = self._app_done = self._hub_done = False
+        self._checker_done = self._app_done = self._hub_done = self._history_done = False
         self.closed = False
 
     def attach_app(self, app):
@@ -129,6 +130,18 @@ class WebRuntimeCleanup:
                 try:
                     self.hub.close()
                     self._hub_done = True
+                except BaseException as exc:
+                    errors.append(exc)
+            # The hub may submit a final row as it drains. Close the journal afterwards.
+            # If a callback is still active or the drain times out, retry with the same
+            # journal so we keep its pending rows and handles.
+            if self._hub_done and not self._history_done:
+                try:
+                    result = self.history.close() if self.history is not None else None
+                    if result is None or (result.resolved and result.lock_released):
+                        self._history_done = True
+                    else:
+                        raise RuntimeError("BLE history journal cleanup is incomplete")
                 except BaseException as exc:
                     errors.append(exc)
             if errors:

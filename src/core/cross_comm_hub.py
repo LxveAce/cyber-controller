@@ -46,6 +46,8 @@ class CrossCommHub:
         bus: EventBus | None = None,
         pool: TargetPool | None = None,
         captures_persist_path: str | None = None,
+        *,
+        defer: bool = False,
     ) -> None:
         self.dm = device_manager
         self.bus = bus or EventBus()
@@ -58,16 +60,38 @@ class CrossCommHub:
         self._mesh_callbacks: dict = {}
         self._mesh_attach_lock = threading.RLock()
         self._mesh_state_lock = threading.Lock()
-        try:
-            self._initialize(captures_persist_path)
-        except BaseException as original:
+        self._captures_persist_path = captures_persist_path
+        self._init_lock = threading.Lock()
+        self._initialized = False
+        # Deferred initialization waits for a running history sink.
+        if not defer:
             try:
-                self.close()
-            except BaseException as cleanup_error:
-                raise original from cleanup_error
-            raise
+                self._initialize(captures_persist_path)
+                self._initialized = True
+            except BaseException as original:
+                try:
+                    self.close()
+                except BaseException as cleanup_error:
+                    raise original from cleanup_error
+                raise
 
-    def _initialize(self, captures_persist_path: str | None) -> None:
+    def initialize(self, *, journal=None) -> None:
+        """Initialize once with an optional running history sink. Reserve the attempt
+        under the state lock, rejecting repeats and fenced or closed hubs. Hold a
+        CallbackScope lease during subscription so close fences and waits. On failure
+        release the lease and propagate the exception for the owner to close. Never
+        retry partial setup.
+        """
+        with self._init_lock:
+            if self._initialized:
+                raise RuntimeError("CrossCommHub.initialize() is one-shot")
+            if self._callbacks.closed:
+                raise RuntimeError("cannot initialize a fenced/closed hub")
+            self._initialized = True   # reserve before unlocking; never held across callbacks
+        with self._callbacks.activity():
+            self._initialize(self._captures_persist_path, journal=journal)
+
+    def _initialize(self, captures_persist_path: str | None, *, journal=None) -> None:
 
         self.captures = CaptureStore(self.bus, persist_path=captures_persist_path)
 
@@ -75,7 +99,8 @@ class CrossCommHub:
         # timeouts.
         self.correlator = CaptureCorrelator(self.bus)
 
-        self.ingestor = TargetIngestor(self.pool, captures=self.captures, devices=self.dm)
+        self.ingestor = TargetIngestor(
+            self.pool, captures=self.captures, devices=self.dm, journal=journal)
 
         # CSI readings describe room occupancy. They are receive-only and must never create
         # targets.
