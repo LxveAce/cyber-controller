@@ -73,6 +73,20 @@ _PROFILES_DIR = resource_path("src", "config", "profiles")
 # resource_path finds the templates and static files bundled by build.py.
 _TEMPLATE_DIR = resource_path("src", "ui", "web", "templates")
 _STATIC_DIR = resource_path("src", "ui", "web", "static")
+_MAPS_DIR = resource_path("src", "config", "maps")
+
+
+def _world_outline_response(maps_dir: "Path | None" = None):
+    """Serve the bundled Natural Earth 1:110m country and coastline outline as
+    application/geo+json. Return JSON with 503 if missing. Only resource_path or the internal
+    maps_dir test override can select the asset. No request paths or providers, network access
+    or writes.
+    """
+    directory = Path(maps_dir) if maps_dir is not None else _MAPS_DIR
+    if not (directory / "world_110m.geojson").is_file():
+        return jsonify({"error": "world outline is currently unavailable"}), 503
+    return send_from_directory(directory, "world_110m.geojson", mimetype="application/geo+json")
+
 
 _MAX_CONTENT_LENGTH = 256 * 1024
 _MAX_COMMAND_LEN = 256
@@ -767,6 +781,14 @@ def create_app(
             return jsonify(antenna_calc.compute(freq, unit, vf))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+
+    @app.route("/api/maps/world-outline")
+    @requires_auth
+    def api_world_outline():
+        """Bundled application/geo+json for coarse offline orientation only. No streets, navigation
+        or location.
+        """
+        return _world_outline_response()
 
     @app.route("/api/ble-history")
     @requires_auth
