@@ -214,8 +214,12 @@
     // page with the held cursor. A superseded call never overwrites a newer read's slot.
     function start(fromOldest, parentToken, userAction) {
       if (suspended) return Promise.resolve(false);
-      if (active) active.cancel();
+      // Invalidate the read before cancelling it. Its finish() can run
+      // during cancel and would otherwise report a replacement as an error.
+      // Cancellation can also start a newer read or suspend this one,
+      // so check the generation again before claiming the request slot.
       const token = parentToken !== undefined ? parentToken : ++generation;
+      if (active) active.cancel();
       if (token !== generation || suspended) return Promise.resolve(false);
       if (userAction) recovered = false;   // a fresh user action re-arms the single auto-recovery
       const useCursor = fromOldest ? null : cursor;
