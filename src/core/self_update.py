@@ -43,7 +43,7 @@ import tempfile
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
-from src.core import flash_core, update_exe_format, update_select, updater
+from src.core import flash_core, relaunch_args, update_exe_format, update_select, updater
 
 log = logging.getLogger(__name__)
 
@@ -393,15 +393,16 @@ def _oem_encoding() -> str:
         return "utf-8"
 
 
-def _apply_windows(cur_exe: str, new_exe: str, pid: int) -> None:
+def _apply_windows(cur_exe: str, new_exe: str, pid: int, argv: Sequence[str]) -> None:
     """Spawn the detached swap helper and return; the CALLER then exits so the helper can swap the
     (now unlocked) binary and relaunch it.
 
-    The script text embeds the full ``cur_exe``/``new_exe`` paths, which can contain non-ASCII
-    characters (e.g. a Windows username with an accent). It is written in the console OEM code page
-    (:func:`_oem_encoding`) — the code page cmd.exe reads the .cmd in — so those paths reach the
-    ``move``/``start`` commands intact. If a path genuinely can't be encoded there we fail CLOSED as
-    :class:`SelfUpdateError` (the module's contract) rather than leak a raw ``UnicodeEncodeError``."""
+    Encode full paths in cmd.exe's OEM code page and raise SelfUpdateError if they cannot be
+    represented. Batch files cannot safely carry arbitrary arguments. After writing the
+    script, store argv[1:] in a per-attempt relaunch_args sidecar and pass its token only in
+    the child's copied environment. The new process restores the arguments. Sidecar failure
+    raises SelfUpdateError before launch and preserves both binaries.
+    """
     script_text = win_swap_script(pid, new_exe, cur_exe)
     try:
         # errors='strict' so an un-encodable path surfaces as UnicodeEncodeError (caught below),
@@ -411,10 +412,9 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int) -> None:
         raise SelfUpdateError(
             f"cannot encode the self-update swap script for path {cur_exe!r} in the console code "
             f"page ({exc}); update staged but not applied") from exc
-    # Binary mode: the script's CRLF line endings are written verbatim (no text-mode translation).
-    # The script is this attempt's own temporary file until the helper is running (the helper
-    # then deletes it). Any failure before that closes the descriptor and removes only that
-    # file, and surfaces as a finite error while the verified .new stays staged.
+    # Binary mode preserves CRLF. Until the helper starts, this attempt owns the script and
+    # sidecar. Remove only those on failure and leave the verified .new staged. The running
+    # helper removes its own script.
     try:
         fd, script = tempfile.mkstemp(prefix="cc-update-", suffix=".cmd")
     except OSError as exc:
@@ -435,10 +435,27 @@ def _apply_windows(cur_exe: str, new_exe: str, pid: int) -> None:
     try:
         with fh:
             fh.write(data)
-        subprocess.Popen(["cmd", "/c", script], close_fds=True,
-                         creationflags=_DETACHED)  # noqa: S603,S607
     except OSError as exc:
         _quiet_remove(script)
+        raise SelfUpdateError(
+            f"could not write the self-update swap script {script}: {exc}; update staged but "
+            "not applied") from exc
+    # Save arguments before launch so failure leaves both binaries intact. Pass the token only
+    # in the child's environment copy.
+    token = relaunch_args.new_token()
+    try:
+        sidecar = relaunch_args.write_sidecar(cur_exe, token, list(argv)[1:])
+    except relaunch_args.RelaunchArgsError as exc:
+        _quiet_remove(script)
+        raise SelfUpdateError(
+            f"could not save launch arguments for the self-update relaunch ({exc.reason}); "
+            "update staged but not applied") from exc
+    try:
+        subprocess.Popen(["cmd", "/c", script], close_fds=True, creationflags=_DETACHED,
+                         env={**os.environ, relaunch_args.TOKEN_ENV: token})  # noqa: S603,S607
+    except OSError as exc:
+        _quiet_remove(script)
+        _quiet_remove(sidecar)
         raise SelfUpdateError(
             f"could not launch the self-update swap helper: {exc}; update staged but not "
             "applied") from exc
@@ -479,7 +496,8 @@ def apply(cur_exe: str, staged: str, key: str, pid: int | None = None,
     # The caller owns the staged file. Refusal must leave it intact.
     validate_staged_executable(staged, key)
     if key.startswith("windows"):
-        _apply_windows(cur_exe, staged, pid if pid is not None else os.getpid())
+        _apply_windows(cur_exe, staged, pid if pid is not None else os.getpid(),
+                       argv if argv is not None else sys.argv)
     else:
         _apply_unix(cur_exe, staged, argv if argv is not None else sys.argv)
 

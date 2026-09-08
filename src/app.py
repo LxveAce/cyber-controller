@@ -153,11 +153,19 @@ def _setup_logging(level: str, log_file: str | None = None) -> None:
     except Exception:  # noqa: BLE001 — diagnostics capture must never block startup
         pass
 
-    # Optional file handler
+    # Optional file handler. It is a diagnostic sink, so a path the process cannot create (its
+    # parent is a regular file, it is itself a directory, its drive does not exist, or Python
+    # rejects the name) is reported once through the console and ring handlers above and startup
+    # continues without it; it must never end the launch in a traceback.
     if log_file:
-        path = Path(log_file)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fh = logging.FileHandler(str(path), encoding="utf-8")
+        try:
+            path = Path(log_file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fh = logging.FileHandler(str(path), encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            log.warning("log file %s could not be opened (%s); logging to the console only",
+                        log_file, exc)
+            return
         fh.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_LOG_DATE))
         root.addHandler(fh)
 
@@ -416,7 +424,71 @@ def _window_caveat(*, platform=None, frozen=None, environ=None):
     return None
 
 
+
+# Keep this name in sync with src.core.relaunch_args.TOKEN_ENV. Even builds without that module
+# must scrub the token.
+_RELAUNCH_TOKEN_ENV = "CC_RELAUNCH_TOKEN"
+
+
+def _relaunch_failure(reason: str, detail: str = "") -> int:
+    """Report an unusable marked handoff on stderr and exit nonzero before logging
+    starts. Record the failed update for the next launch. Never fall back to an ordinary
+    launch.
+    """
+    message = f"update relaunch could not restore your launch settings ({reason})"
+    if detail and detail != reason:
+        message += f": {detail}"
+    message += ". Start the app again with your usual options."
+    try:
+        if sys.stderr is not None:
+            print(message, file=sys.stderr)
+    except OSError:
+        pass
+    try:
+        from src.core import self_update
+        with open(self_update.failed_update_marker(sys.executable), "w", encoding="ascii",
+                  errors="replace") as fh:
+            fh.write(message)
+    except OSError:
+        log.debug("relaunch failure breadcrumb not written", exc_info=True)
+    return 1
+
+
+def _relaunch_handoff(argv: list[str] | None) -> int | None:
+    """Always remove the Windows update token from the environment first so children
+    cannot inherit it. Restore saved arguments only for a frozen Windows launch with no
+    arguments and no explicit argv. Otherwise keep the original arguments. Return None
+    for ordinary startup or a nonzero exit code for an unusable marked handoff.
+    """
+    token = os.environ.pop(_RELAUNCH_TOKEN_ENV, None)
+    if token is None:
+        return None
+    intended = (argv is None and not sys.argv[1:] and bool(getattr(sys, "frozen", False))
+                and sys.platform == "win32")
+    if not intended:
+        return None
+    try:
+        from src.core import relaunch_args
+    except ImportError:
+        return _relaunch_failure("unavailable", "this build has no relaunch handoff support")
+    try:
+        restored = relaunch_args.consume_sidecar(sys.executable, token)
+    except relaunch_args.RelaunchArgsError as exc:
+        return _relaunch_failure(getattr(exc, "reason", "error"), str(exc))
+    except Exception as exc:
+        # Unexpected handoff errors must still produce a launcher diagnostic without a
+        # traceback.
+        return _relaunch_failure("error", f"{type(exc).__name__}: {exc}")
+    # Both argparse and QApplication read sys.argv. They need the same restored arguments.
+    sys.argv = [sys.argv[0], *restored]
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Restore arguments and scrub the token before any code can read sys.argv or spawn a child.
+    _handoff = _relaunch_handoff(argv)
+    if _handoff is not None:
+        return _handoff
     # In a frozen build sys.executable points to this app. The GUI launches a second copy to run
     # esptool, so dispatch it before the single-instance lock can reject the child.
     _argv = sys.argv[1:] if argv is None else argv

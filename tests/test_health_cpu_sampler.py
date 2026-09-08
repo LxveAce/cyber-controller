@@ -7,7 +7,26 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from src.core import health_monitor as hm
+
+_SAMPLER_PARK = threading.Event()
+
+
+@pytest.fixture(autouse=True)
+def _reap_cpu_samplers(monkeypatch):
+    """Depend on monkeypatch so parked samplers wake and exit before teardown restores the real
+    psutil. Otherwise they can keep running in later tests.
+    """
+    _SAMPLER_PARK.clear()
+    yield
+    with hm._cpu_lock:
+        hm._cpu_gen += 1
+    _SAMPLER_PARK.set()
+    for t in list(threading.enumerate()):
+        if t.name == "cpu-sampler":
+            t.join(timeout=5.0)
 
 
 def _reset_sampler(monkeypatch):
@@ -20,7 +39,7 @@ def _reset_sampler(monkeypatch):
 def _slow_cpu(value=37.0):
     def fake(interval=None):
         if interval and interval >= 2:
-            time.sleep(30)   # emulate psutil's blocking sample so the loop calls once, never spins
+            _SAMPLER_PARK.wait(30)
         return value
     return fake
 
@@ -42,7 +61,7 @@ def test_reader_never_samples_psutil_itself(monkeypatch):
     def fake_cpu_percent(interval=None):
         caller_threads.add(threading.current_thread().name)
         if interval and interval >= 2:
-            time.sleep(30)
+            _SAMPLER_PARK.wait(30)
         return 37.0
 
     monkeypatch.setattr(hm.psutil, "cpu_percent", fake_cpu_percent)
