@@ -56,6 +56,7 @@ from src.core.lifecycle import CallbackScope, ScopeClosedError
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
+from src.ui.web import map_cache_api
 from src.security import physical_key
 from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
@@ -789,6 +790,21 @@ def create_app(
         or location.
         """
         return _world_outline_response()
+
+    @app.route("/api/maps/tile-providers")
+    @requires_auth
+    def api_tile_providers():
+        """Code-defined XYZ tile providers (id/label/attribution/max_zoom) + default id. No paths,
+        location, cache inventory, or upstream URLs."""
+        return map_cache_api.tile_providers_response()
+
+    @app.route("/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png")
+    @requires_auth
+    def api_map_tile(provider, z, x, y):
+        """Read a cached tile as PNG or JPEG by content, offline. Return 204 for a miss, 404 for an
+        unknown provider, 400 for bad coordinates or 502 for unusable data.
+        """
+        return map_cache_api.tile_response(provider, z, x, y)
 
     @app.route("/api/ble-history")
     @requires_auth
