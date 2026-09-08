@@ -868,14 +868,131 @@
   // disconnected.
   var reconnectAfterAuthChange = false;
 
+  var FOLLOW_EPS = 4;   // allow fractional pixels at the bottom
+  var NO_ECHO = NaN;   // no pending scroll event can match this coordinate
+
+  // Hidden terminal panes still receive output and trim to 300 lines.
+  // Keep the reader's place across that gap by tracking a line node.
+  // Its pixel offset can change while the pane is hidden. Someone at
+  // the bottom should keep following output when the pane reappears.
+  // Check for user scrolling before each append, ignoring echoes of
+  // our own writes. Panes survive disconnects in built{}, so install
+  // the listeners and observer just once per pane.
+  function ensurePaneController(el) {
+    if (el._ccPane) return el._ccPane;
+    var s = { follow: true, anchorNode: null, anchorTop: 0, anchorEvicted: false,
+              expected: NO_ECHO, laidOut: el.clientHeight > 0 };
+    el._ccPane = s;
+    el.style.overflowAnchor = "none";   // avoid compensating twice for a trim
+    // Only readers looking back can lose their place to the line limit.
+    // Tell them once when their line drops out. Keep the notice above
+    // the output and out of the tab order. Following the tail or starting
+    // a new session clears it.
+    s.notice = null; s.evictShown = false;
+    if (el.parentNode) {
+      s.notice = document.createElement("div");
+      s.notice.className = "term-notice";
+      s.notice.setAttribute("role", "status");
+      s.notice.setAttribute("aria-live", "polite");
+      // Screen readers need the live region to exist before its text changes.
+      // Leave it mounted and empty until a line is lost. The :empty rule
+      // gives it zero height, so it takes no space and needs no visibility
+      // toggle that could trigger a second announcement.
+      el.parentNode.insertBefore(s.notice, el);
+    }
+    s.showEvicted = function () {
+      if (s.evictShown || !s.notice) return;
+      s.evictShown = true;
+      s.notice.textContent = "Older output was removed while you were scrolled up.";   // update the existing live region once
+    };
+    s.clearEvicted = function () {
+      if (!s.evictShown || !s.notice) return;
+      s.evictShown = false;
+      s.notice.textContent = "";
+    };
+    // Read the position back because the browser may clamp it.
+    // A later event at that same position is our own scroll echo.
+    s.write = function (fn) { fn(); s.expected = el.scrollTop; };
+    function paneTop() { return el.getBoundingClientRect().top; }
+    function offsetOf(n) { return n.getBoundingClientRect().top - paneTop(); }
+    s.snapTail = function () { el.scrollTop = el.scrollHeight; };
+    s.repinAnchor = function () { el.scrollTop += offsetOf(s.anchorNode) - s.anchorTop; };
+    // Pin the line itself after a trim or when the pane reappears.
+    // Adding up the removed lines' heights can lose fractional pixels.
+    s.apply = function (onShow) {
+      if (s.follow) { s.snapTail(); }
+      else if (s.anchorNode && s.anchorNode.isConnected) { s.repinAnchor(); }
+      else if (onShow) { el.scrollTop = 0; s.anchorEvicted = true; s.showEvicted(); }
+    };
+    s.captureAnchor = function () {
+      var kids = el.childNodes, top = paneTop();
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i].nodeType === 1 && kids[i].getBoundingClientRect().bottom - top > 0) {
+          s.anchorNode = kids[i]; s.anchorTop = kids[i].getBoundingClientRect().top - top;
+          s.anchorEvicted = false; return;
+        }
+      }
+      s.anchorNode = null;
+    };
+    // The browser can repeat our last scroll position on show or send
+    // a delayed event for a scroll we made. Any other position reflects
+    // a reader move, regardless of the input device.
+    s.reconcile = function () {
+      if (el.clientHeight <= 0) return;
+      // Reaching the bottom resumes following even when the stream is quiet.
+      // There may be no further scroll event to signal the change.
+      if (el.scrollHeight - el.clientHeight - el.scrollTop <= FOLLOW_EPS) { s.follow = true; s.anchorNode = null; s.expected = NO_ECHO; s.clearEvicted(); return; }   // retire the old coordinate so a later return here is not misread as an echo
+      if (Math.abs(el.scrollTop - s.expected) < 1) return;   // our own scroll left the reader in history
+      s.follow = false; s.captureAnchor(); s.expected = NO_ECHO;   // a move away and back counts as two reader moves
+    };
+    el.addEventListener("scroll", s.reconcile);
+    var ro = null;
+    if (window.ResizeObserver) {
+      ro = new ResizeObserver(function () {
+        var now = el.clientHeight > 0;
+        if (now && !s.laidOut) {   // the browser may have restored a stale position
+          s.write(function () { s.apply(true); });   // a missing anchor puts the reader at the top
+        }
+        s.laidOut = now;
+      });
+      ro.observe(el);
+    }
+    s.dispose = function () { el.removeEventListener("scroll", s.reconcile); if (ro) ro.disconnect(); if (s.notice && s.notice.parentNode) s.notice.parentNode.removeChild(s.notice); el._ccPane = null; };
+    return s;
+  }
+
   function appendLine(el, cls, text) {
     if (!el) return;
+    var s = ensurePaneController(el);
+    // Clearing the pane detaches the old anchor. Start the next session
+    // at the tail even if the reader was browsing earlier output.
+    if (el.childNodes.length === 0) { s.follow = true; s.anchorNode = null; s.anchorEvicted = false; s.expected = NO_ECHO; s.clearEvicted(); }
+    var laidOut = el.clientHeight > 0;
+    if (!laidOut) {
+      s.laidOut = false;   // output arriving while hidden: track the hidden state here too, not only via the observer
+    } else if (!s.laidOut) {
+      // The first line after a pane reappears can beat ResizeObserver.
+      // The browser's restored position may point at a different line.
+      // Use the saved anchor or tail before accepting any new scroll.
+      s.laidOut = true;
+      s.write(function () { s.apply(true); });
+    } else {
+      // A scroll and a new line can land in the same frame. Read the current
+      // position first so following the tail won't undo a reader's move.
+      s.reconcile();
+    }
     var div = document.createElement("div");
     div.className = cls;
     div.textContent = text;
     el.appendChild(div);
-    while (el.childNodes.length > 300) el.removeChild(el.firstChild);
-    el.scrollTop = el.scrollHeight;
+    while (el.childNodes.length > 300) {
+      var first = el.firstChild;
+      if (first === s.anchorNode) { s.anchorNode = null; s.anchorEvicted = true; s.showEvicted(); }   // history reader's own line aged out
+      el.removeChild(first);
+    }
+    // Hidden panes have no useful layout. Wait until they reappear before
+    // pinning the reader's line or following the tail.
+    if (laidOut) s.write(function () { s.apply(false); });
   }
   function ensureSocket() {
     if (socket || !window.io) return socket;
@@ -2100,6 +2217,7 @@
       var id = osSel.value, dev = drvSel.value;
       if (log) {
         log.innerHTML = "";
+        if (log._ccPane) log._ccPane.clearEvicted();   // user cleared this pane -> reset the eviction notice now, without waiting for the next line
         if (!id || !dev) {
           appendLine(log, "er", "Pick an OS and a removable drive first.");
           return;
@@ -2734,7 +2852,7 @@
       if (!crackSel || !consent || !consent.checked) return;
       var wl = document.getElementById("wl-select");
       var wordlist = wl && wl.value ? wl.value : "";
-      if (logEl) logEl.innerHTML = "";
+      if (logEl) { logEl.innerHTML = ""; if (logEl._ccPane) logEl._ccPane.clearEvicted(); }   // user cleared this pane -> reset the eviction notice now
       logLine("[launch] " + (crackSel.ssid || crackSel.bssid), "tx");
       running(true);
       postJSON("/api/crack/run", { consent: true, capture_key: crackSel.key, wordlist: wordlist, engine: (document.getElementById("crack-engine") || {}).value || "native", bssid: crackSel.bssid || "" })
