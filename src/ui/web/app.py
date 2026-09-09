@@ -57,6 +57,7 @@ from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.ui.web import map_cache_api
+from src.ui.web import mesh_status_api
 from src.security import physical_key
 from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
@@ -180,6 +181,7 @@ def create_app(
     lifecycle: CallbackScope | None = None,
     availability=None,
     ble_history=None,
+    mesh_snapshot_provider=None,
 ) -> tuple[Flask, SocketIO]:
     """Return the Flask app and SocketIO server.
 
@@ -404,6 +406,19 @@ def create_app(
             if not token:
                 token = _json_body().get("_csrf")
             if not csrf_valid(session.get("csrf"), token):
+                _audit("web_csrf_fail", path=request.path)
+                abort(403)
+            return f(*args, **kwargs)
+
+        return decorated
+
+    def requires_csrf_header(f):
+        """Check only X-CSRF-Token before reading a raw body. A missing or invalid header must fail
+        without the JSON fallback used by requires_csrf.
+        """
+        @functools.wraps(f)
+        def decorated(*args, **kwargs):
+            if not csrf_valid(session.get("csrf"), request.headers.get("X-CSRF-Token")):
                 _audit("web_csrf_fail", path=request.path)
                 abort(403)
             return f(*args, **kwargs)
@@ -797,6 +812,34 @@ def create_app(
         """Code-defined XYZ tile providers (id/label/attribution/max_zoom) + default id. No paths,
         location, cache inventory, or upstream URLs."""
         return map_cache_api.tile_providers_response()
+
+    @app.route("/api/mesh/status")
+    @requires_auth
+    def api_mesh_status():
+        """Read-only status of the OWNED Meshtastic node (identity / battery / link SNR / observation
+        freshness). Reads only the injected ``mesh_snapshot_provider`` (the caller-owned
+        ``MeshConnectionSession.snapshot()``); when absent it reports unavailable. It never opens, scans,
+        probes, prepares, or writes a transport, and surfaces no GPS/neighbors/config/raw."""
+        import time as _time
+        return jsonify(mesh_status_api.build_status(mesh_snapshot_provider, now=_time.time()))
+
+    @app.route("/api/incidents/import", methods=["POST"])
+    @requires_auth
+    @requires_csrf_header
+    def api_incidents_import():
+        """Import local AntiHunter incidents.jsonl bytes and return the default-redacted
+        export_bytes with no-store. Header-only CSRF keeps the body unread until validation.
+        Invalid or negative raw CONTENT_LENGTH gives 411, never a normalized zero. Read
+        wsgi.input directly up to 2 MiB, bypassing Flask body accessors without raising the
+        global cap. No client paths, outbound sends, storage or device access.
+        """
+        from src.ui.web import incident_workspace_api
+        status, body, headers = incident_workspace_api.import_response(
+            content_type=request.content_type,
+            content_length=incident_workspace_api.validated_content_length(request.environ.get("CONTENT_LENGTH")),
+            read_body=lambda limit: request.environ["wsgi.input"].read(limit),
+        )
+        return Response(body, status=status, headers=headers)
 
     @app.route("/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png")
     @requires_auth
