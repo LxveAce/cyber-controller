@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,70 @@ def _node_bin():
         (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe") if os.path.exists(p)), None)
 
 
+_DIAG_MAX_STDERR_LINES = 15
+_DIAG_MAX_LINE_CHARS = 200
+_DIAG_MAX_STDERR_CHARS = 2000
+_DIAG_MAX_CHARS = 500
+_DIAG_MAX_TOTAL_CHARS = 4000
+
+
+def _diag_decode(raw):
+    """Decode bytes with replacement so a bad byte can't hide line breaks or mask the original
+    failure."""
+    try:
+        if raw is None:
+            return ""
+        if isinstance(raw, (bytes, bytearray)):
+            return bytes(raw).decode("utf-8", "replace")
+        return str(raw)
+    except Exception:  # noqa: BLE001 — decoding must never raise into the diagnostic
+        return ""
+
+
+def _sw_gate_diagnostic(kind, elapsed, stdout, stderr, **info):
+    """Keep diagnostics bounded even when a single line is huge. A missing marker doesn't rule
+    out startup, and a final marker proves neither a flush nor an exit. Formatting errors must
+    never hide the original failure."""
+    try:
+        parts = ["SW-gate harness failed: %s" % kind]
+        if elapsed is not None:
+            parts.append("elapsed=%.1fs (within-process monotonic; not a cross-process clock)" % elapsed)
+        for key, value in info.items():
+            parts.append(("%s=%r" % (key, value))[:_DIAG_MAX_LINE_CHARS])
+        text = _diag_decode(stderr)[-_DIAG_MAX_STDERR_CHARS:]
+        lines = [ln[:_DIAG_MAX_LINE_CHARS] for ln in text.splitlines() if ln.strip()][-_DIAG_MAX_STDERR_LINES:]
+        tail = "\n  ".join(lines)
+        parts.append("last stderr phase markers (bounded; absence != 'never started', final != 'flushed/exited'):"
+                     + ("\n  " + tail if tail else " <none captured>"))
+        preview = _diag_decode(stdout)[-_DIAG_MAX_CHARS:]
+        parts.append("stdout tail (bounded, %d chars): %r" % (len(preview), preview))
+        report = "\n".join(parts)
+        if len(report) > _DIAG_MAX_TOTAL_CHARS:
+            report = report[:_DIAG_MAX_TOTAL_CHARS - 20] + " ...[diag truncated]"
+        return report
+    except Exception as diag_exc:  # noqa: BLE001 — diagnostics must never mask the underlying failure
+        return ("SW-gate harness failed: %s (diagnostic unavailable: %r)" % (kind, diag_exc))[:_DIAG_MAX_TOTAL_CHARS]
+
+
+def _run_sw_gate_harness(node, harness, timeout=30):
+    """Return the child's JSON on success. Chain the original exception on failure and measure
+    elapsed time within one process."""
+    start = time.monotonic()
+    try:
+        proc = subprocess.run([node, harness], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(_sw_gate_diagnostic(
+            "timeout", time.monotonic() - start, exc.stdout, exc.stderr, timeout_s=timeout)) from exc
+    elapsed = time.monotonic() - start
+    if proc.returncode != 0:
+        # Preserve the exit status as the cause, as for timeouts and invalid JSON.
+        cause = subprocess.CalledProcessError(proc.returncode, [node, harness], output=proc.stdout,
+                                              stderr=proc.stderr)
+        raise AssertionError(_sw_gate_diagnostic(
+            "nonzero-exit", elapsed, proc.stdout, proc.stderr, returncode=proc.returncode)) from cause
+    return proc.stdout
+
+
 def test_sw_gate_behavioral():
     """An inverted return can pass the source checks. Run isShellAsset with Node's URL
     parser."""
@@ -133,8 +198,11 @@ def test_sw_gate_behavioral():
     if not node:
         pytest.skip("node not available for the behavioral SW-gate harness")
     harness = Path(__file__).parent / "_sw_gate_harness.js"
-    out = subprocess.check_output([node, str(harness)], text=True, timeout=30)
-    results = json.loads(out)
+    out = _run_sw_gate_harness(node, str(harness))
+    try:
+        results = json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(_sw_gate_diagnostic("malformed-output", None, out, "", parse_error=str(exc))) from exc
     for r in results:
         assert r["got"] == r["want"], f"gate({r['name']}) returned {r['got']}, expected {r['want']}"
     names = {r["name"] for r in results}
