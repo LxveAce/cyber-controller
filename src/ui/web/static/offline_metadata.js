@@ -17,6 +17,22 @@
   var MAX_BYTES = 262144; // The server checks the same limit independently.
   var MAX_VALUE_CHARS = 2000; // applies to the JSON text of structured values too
 
+  // Only these pairs prove the server refused the request before
+  // running the summarizer. A status on its own is ambiguous, as is
+  // a known error with a different status. Leave the outcome
+  // unconfirmed in either case.
+  var KNOWN_REJECTIONS = {
+    "400": ["incomplete-body", "invalid-body"],
+    "411": ["length-required"],
+    "413": ["payload-too-large"],
+    "415": ["unsupported-content-type"],
+  };
+  function isEstablishedRejection(status, error) {
+    if (!error) return false;
+    var allowed = KNOWN_REJECTIONS[String(status)];
+    return !!allowed && allowed.indexOf(error) !== -1;
+  }
+
   // The request limit counts UTF-8 bytes. When TextEncoder is missing
   // or throws, match its treatment of UTF-16 surrogates. A valid pair
   // encodes as four bytes. A lone surrogate becomes the replacement
@@ -209,8 +225,16 @@
         try { parsed = JSON.parse(r.text); } catch (e) { parsed = null; }
         if (!r.ok) {
           var code = parsed && parsed.error ? parsed.error : ("http-" + r.status);
-          setState("request-failure", "Request failed (" + code + ").");
-          detailEl.textContent = "The request was rejected before analysis. No metadata was interpreted.";
+          if (isEstablishedRejection(r.status, parsed && parsed.error)) {
+            // A documented status/error pair: the API guarantees rejection before the summarizer runs.
+            setState("request-failure", "Request failed (" + code + ").");
+            detailEl.textContent = "The request was rejected before analysis. No metadata was interpreted.";
+          } else {
+            // The status and error code must agree before we can say
+            // that analysis never started.
+            setState("request-failure", "Request outcome unconfirmed (" + code + ").");
+            detailEl.textContent = "The backend reported an error, but the processing outcome could not be confirmed. No summary was shown.";
+          }
           return;
         }
         if (!parsed) { setState("request-failure", "Malformed backend response."); detailEl.textContent = ""; return; }
@@ -219,8 +243,11 @@
         if (myGen !== gen || !viewActive()) return;   // aborted or navigated away: not a user-facing failure
         if (err && err.name === "AbortError") return;
         controller = null;
-        setState("request-failure", "Request failed (network).");
-        detailEl.textContent = "Could not reach the backend. No metadata was interpreted.";
+        // A rejected promise can mean the connection failed or the response
+        // was unreadable. In either case the server may have received the
+        // data and started analysis.
+        setState("request-failure", "Request outcome unconfirmed.");
+        detailEl.textContent = "The request could not be completed, so its outcome could not be confirmed. The backend may not have been reached, or a response may not have been readable.";
       });
     }
 
