@@ -841,6 +841,26 @@ def create_app(
         )
         return Response(body, status=status, headers=headers)
 
+    @app.route("/api/offline-metadata/summarize", methods=["POST"])
+    @requires_auth
+    @requires_csrf_header
+    def api_offline_metadata_summarize():
+        """Summarize pasted SigMF .sigmf-meta bytes for Offline Data with summarize_sigmf_metadata.
+        Return JSON with no-store. Header-only CSRF leaves the body unread until raw
+        CONTENT_LENGTH passes validation (411 if invalid or negative). Read wsgi.input directly
+        up to the parser's 262144-byte cap, bypassing Flask body accessors without raising the
+        global limit. No client paths, files, outbound sends, storage or device access.
+        """
+        from src.ui.web import offline_metadata_api
+        from src.core.sigmf_metadata import summarize_sigmf_metadata
+        status, body, headers = offline_metadata_api.summarize_response(
+            content_type=request.content_type,
+            content_length=offline_metadata_api.validated_content_length(request.environ.get("CONTENT_LENGTH")),
+            read_body=lambda limit: request.environ["wsgi.input"].read(limit),
+            summarize=summarize_sigmf_metadata,
+        )
+        return Response(body, status=status, headers=headers)
+
     @app.route("/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png")
     @requires_auth
     def api_map_tile(provider, z, x, y):
