@@ -3602,35 +3602,49 @@ def _serve_owned(app, host, port, scheme, ssl_args, ready):
     OwnedWebServer pattern), so no external listener or HTTP response can signal it, and a bind failure
     raises before any serving loop. The URL is derived from the real bound port and published through
     ``ready.serving`` before the event is set. One main-thread owner: the listener is closed on normal
-    exit and on a serving/hook failure, preserving the primary failure if the close also fails;
-    ``launch_web``'s outer finally still runs the runtime cleanup either way."""
+    exit and on a serving/hook failure. Cleanup preserves the first process-control failure and
+    retains any unresolved listener owner; ``launch_web`` still runs runtime cleanup either way."""
     from werkzeug.serving import make_server
+    from src.ui.web.server_lifecycle import close_preserving_primary, raise_cleanup_failure
 
-    ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
-    server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
-    url = _ready_url(scheme, host, server.server_port)
-    original_service_actions = server.service_actions
-    signalled = False
+    class _ListenerCleanup:
+        def __init__(self):
+            self.server = None
+            self._closed = False
+            self._close_lock = threading.Lock()
 
-    def service_actions():   # called each serve_forever iteration; the instance attr takes no self
-        nonlocal signalled
-        if not signalled:
-            signalled = True
-            ready.serving(url)   # publish the URL, then set the event, exactly once
-        original_service_actions()
+        def close(self):
+            try:
+                with self._close_lock:
+                    if self._closed:
+                        return
+                    if self.server is not None:
+                        self.server.server_close()
+                    self._closed = True
+            except BaseException as error:
+                raise_cleanup_failure(self, (error,), "web listener cleanup did not complete")
 
-    server.service_actions = service_actions
+    owner = _ListenerCleanup()
     try:
-        server.serve_forever()
-    except BaseException:
-        try:
-            server.server_close()
-        except BaseException:
-            pass                 # a close failure must not mask the serving/hook failure
-        raise
-    server.server_close()
-    return 0
+        ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
+        owner.server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
+        server = owner.server
+        url = _ready_url(scheme, host, server.server_port)
+        original_service_actions = server.service_actions
+        signalled = False
 
+        def service_actions():   # called each serve_forever iteration; the instance attr takes no self
+            nonlocal signalled
+            if not signalled:
+                signalled = True
+                ready.serving(url)   # publish the URL, then set the event, exactly once
+            original_service_actions()
+
+        server.service_actions = service_actions
+        server.serve_forever()
+    finally:
+        close_preserving_primary(owner, sys.exc_info()[1])
+    return 0
 
 def _serve_web_runtime(app, socketio, host, port, is_local, ready=None):
     ssl_args: dict[str, Any] = {}
