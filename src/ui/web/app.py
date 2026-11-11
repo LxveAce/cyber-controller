@@ -1830,8 +1830,12 @@ def create_app(
 
         def _apply_bool(section: str, key: str) -> None:
             v = _sec(section).get(key)
-            if v is not None:
-                _put(section, key, bool(v))
+            if v is None:
+                return
+            if type(v) is not bool:
+                errors.append(f"{section}.{key}")
+                return
+            _put(section, key, v)
 
         def _apply_flash_baud() -> None:
             # Omitting flash_baud keeps the stored value. Null or auto restores the firmware
