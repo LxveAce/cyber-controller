@@ -34,18 +34,35 @@ def cleanup_owner_from(error):
         if error is None or id(error) in seen:
             break
         seen.add(id(error))
-        if isinstance(error, DesktopCleanupError) and error.cleanup_owner is not None:
-            return error.cleanup_owner
-        error = error.__cause__ or error.__context__
+        if issubclass(type(error), DesktopCleanupError):
+            state = BaseException.__dict__["__dict__"].__get__(error)
+            owner = dict.get(state, "cleanup_owner")
+            if owner is not None:
+                return owner
+        cause = BaseException.__cause__.__get__(error)
+        error = cause if cause is not None else BaseException.__context__.__get__(error)
     return None
+
+
+def _raise_control(primary, carrier):
+    """Insert the cleanup owner without discarding the existing raw exception chain."""
+    BaseException.__cause__.__set__(carrier, BaseException.__cause__.__get__(primary))
+    BaseException.__context__.__set__(carrier, BaseException.__context__.__get__(primary))
+    BaseException.__suppress_context__.__set__(
+        carrier, BaseException.__suppress_context__.__get__(primary))
+    raise primary from carrier
 
 
 def raise_cleanup_failure(owner, errors, message):
     """Expose retained resources without formatting exceptions or masking a primary control."""
     carrier = DesktopCleanupError(message, cleanup_owner=owner, secondary_errors=errors)
     primary = errors[0]
-    if not isinstance(primary, Exception):
-        raise primary from carrier
+    for error in errors:
+        if not issubclass(type(error), Exception):
+            primary = error
+            break
+    if not issubclass(type(primary), Exception):
+        _raise_control(primary, carrier)
     raise carrier from primary
 
 
@@ -56,10 +73,13 @@ def close_preserving_primary(owner, primary=None):
     except BaseException as cleanup_error:
         if primary is None:
             raise
+        if issubclass(type(primary), Exception) and not issubclass(type(cleanup_error), Exception):
+            raise_cleanup_failure(owner, (primary, cleanup_error),
+                                  "runtime cleanup did not complete")
         carrier = DesktopCleanupError("runtime cleanup did not complete", cleanup_owner=owner,
                                       secondary_errors=(cleanup_error,))
-        if not isinstance(primary, Exception):
-            raise primary from carrier
+        if not issubclass(type(primary), Exception):
+            _raise_control(primary, carrier)
         raise carrier from primary
 
 
