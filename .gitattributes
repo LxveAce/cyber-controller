@@ -8,3 +8,8 @@ src/config/wordlists/*.txt -text
 
 # The encrypted tool packs are binary AES archives.
 src/config/tools/*.pack -text binary
+
+# Approved catalog resources must retain their recorded bytes on every checkout.
+data/recon/device_catalog.json -text
+data/recon/device_catalog.schema.json -text
+data/recon/PROVENANCE.md -text
