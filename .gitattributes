@@ -9,3 +9,8 @@ src/config/wordlists/*.txt -text
 
 # Encrypted bundled crack-tool packs — binary AES archives, never line-ending-normalized or diffed.
 src/config/tools/*.pack -text binary
+
+# Approved catalog resources must retain their recorded bytes on every checkout.
+data/recon/device_catalog.json -text
+data/recon/device_catalog.schema.json -text
+data/recon/PROVENANCE.md -text

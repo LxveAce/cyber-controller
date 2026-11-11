@@ -15,6 +15,8 @@ whatever files happen to be on disk. The generator:
     working file to exist and its bytes to equal ``git show <commit>:<path>`` -- a deleted or
     modified resource is a failure, not a silent omission. Untracked extra files under those dirs
     are reported. Hashes come from the immutable commit bytes.
+  * requires the three explicit data/recon catalog/support files in that pinned commit; an omitted
+    or untracked catalog asset cannot silently disappear from the expected set.
 
 Coverage (FRC-4/FR-5): the declared scope is complete over build.py's --add-data directories;
 ``.pack`` payloads are opaque (inventoried/hashed only, never decrypted). The conditional Dead Man's
@@ -28,7 +30,7 @@ of whether the commit records a submodule gitlink -- because build.py selects th
 ``is_dir()`` independent of Git submodule state, so a present unpinned file there (materialized-but-
 unpinned, unresolvable checkout, or no gitlink at all) cannot slip through. When not checked out the
 gate is not-materialized, never silently ignored, and an absent/empty optional checkout has no
-present files, so the optional checkout is never made mandatory. This walk reconciles to QA's
+present files, so the optional checkout is never made mandatory. The historical baseline is QA's
 inventory v2 (``80964ae6``, 147 --add-data data resources; the two qt/theme .py are
 --collect-submodules code, not data members).
 
@@ -55,9 +57,15 @@ DECLARED_DIRS = [
     "src/core/default_macros", "assets",
 ]
 DECLARED_GLOBS = [("src/ui/qt/theme", r"\.qss$")]
+RECON_RESOURCE_FILES = (
+    "data/recon/device_catalog.json",
+    "data/recon/device_catalog.schema.json",
+    "data/recon/PROVENANCE.md",
+)
 DECLARED_FILES = [
     "src/config/os_catalog.json", "src/config/oui_table.tsv.gz",
     "src/config/ble_company_ids.tsv.gz", "src/ui/tui/styles.tcss", "docs/HOWTO.md",
+    *RECON_RESOURCE_FILES,
 ]
 CONDITIONAL_DIRS = ["deadmans-switch/host", "deadmans-switch/firmware/partitions"]
 OPAQUE_SUFFIXES = (".pack",)
@@ -98,6 +106,9 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
 
     tracked = _git(source_root, "ls-tree", "-r", "--name-only", commit).decode().splitlines()
     expected = sorted(p for p in tracked if _is_declared(p))
+    missing_required = sorted(set(RECON_RESOURCE_FILES) - set(expected))
+    if missing_required:
+        raise ValueError(json.dumps({"missing_required_resources_in_commit": missing_required}))
 
     rows, missing, modified = [], [], []
     for rel in expected:  # FRC-1: the commit's inventory is authoritative
@@ -198,7 +209,7 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
                             "verified_against": "git"},
         "coverage": ("expected set = pinned commit inventory (git ls-tree) filtered to build.py "
                      "--add-data resources; each verified present + byte-identical to git show "
-                     "<commit>:<path>; reconciled to QA inventory v2 80964ae6 (147)"),
+                     "<commit>:<path>; includes three required data/recon catalog/support files"),
         "exclusions": [
             "encrypted tool .pack payloads are opaque (inventoried/hashed, not decrypted)",
             "generated runtime dependencies and platform inputs are out of scope",

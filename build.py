@@ -109,6 +109,12 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
 
     # Add data files
     sep = ";" if platform.system() == "Windows" else ":"
+    catalog_dir = _ROOT / "data" / "recon"
+    for name in ("device_catalog.json", "device_catalog.schema.json", "PROVENANCE.md"):
+        catalog_resource = catalog_dir / name
+        if not catalog_resource.is_file():
+            raise FileNotFoundError(f"Required catalog resource missing: {catalog_resource}")
+        cmd.extend(["--add-data", f"{catalog_resource}{sep}data/recon"])
     profiles_dir = _ROOT / "src" / "config" / "profiles"
     if profiles_dir.is_dir():
         cmd.extend(["--add-data", f"{profiles_dir}{sep}src/config/profiles"])

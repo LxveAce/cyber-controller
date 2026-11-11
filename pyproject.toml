@@ -128,6 +128,11 @@ src = [
 "share/cyber-controller/assets" = ["assets/*.ico", "assets/*.png"]
 "share/cyber-controller/assets/icons" = ["assets/icons/*.svg"]
 "share/cyber-controller/docs" = ["docs/HOWTO.md"]
+"share/cyber-controller/data/recon" = [
+    "data/recon/device_catalog.json",
+    "data/recon/device_catalog.schema.json",
+    "data/recon/PROVENANCE.md",
+]
 
 [build-system]
 requires = ["setuptools>=75"]

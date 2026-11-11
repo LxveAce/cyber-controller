@@ -40,6 +40,9 @@ REQUIRED_SUFFIXES = (
     "share/cyber-controller/assets/cc-logo.png",
     "share/cyber-controller/assets/icons/device-view.svg",
     "share/cyber-controller/docs/HOWTO.md",
+    "share/cyber-controller/data/recon/device_catalog.json",
+    "share/cyber-controller/data/recon/device_catalog.schema.json",
+    "share/cyber-controller/data/recon/PROVENANCE.md",
 )
 
 MINIMUM_PREFIX_COUNTS = {
