@@ -1114,7 +1114,7 @@ def create_app(
         if not tools.cli:
             return jsonify({"error": "qFlipper-cli not installed — use Get qFlipper first"}), 409
         needs_confirm = meta["destructive"] or op == "update"
-        if needs_confirm and not bool(data.get("confirm")):
+        if needs_confirm and data.get("confirm") is not True:
             return jsonify({"error": "confirm required", "needs_confirm": True,
                             "warning": meta["help"]}), 428
         cli = tools.cli
