@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import contextlib
 import logging
 import logging.handlers
 import multiprocessing
 import os
 import re
+import signal
 import sys
 import threading
 import time
@@ -256,6 +258,25 @@ def _bootstrap():
 # Two modes only: "desktop" (a native window over the reform web UI) and "web" (served for a browser).
 # The old widget interfaces (PyQt Classic, Tkinter, Textual) were retired from the launcher.
 
+@contextlib.contextmanager
+def _termination_as_interrupt():
+    """Treat SIGTERM and Windows Ctrl+Break as Ctrl+C so service stops and kill drain
+    work and close ports before exit. Use only around loops that handle SIGINT. If
+    Python never gets to run the handler, the signal is lost.
+    """
+    previous = {}
+    for name in ("SIGTERM", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            previous[signum] = signal.signal(
+                signum, lambda *_: signal.raise_signal(signal.SIGINT))
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
                 host="127.0.0.1", port=5000, audit=None) -> int:
     log.info("Launching Flask web remote UI")
@@ -276,8 +297,9 @@ def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
                 bootstrap = DesktopBootstrap()
                 sign_in = f"/desktop-auth?token={quote(bootstrap.rotate(), safe='')}"
             _open_browser_when_ready(ready, host, port, sign_in)
-        return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
-                          desktop_token=bootstrap, ready=ready)
+        with _termination_as_interrupt():
+            return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
+                              desktop_token=bootstrap, ready=ready)
     except ImportError as exc:
         log.exception("Browser UI startup import failed (module: %s)",
                       exc.name or "unspecified; see traceback")
@@ -305,7 +327,9 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
         log.info("Launching the desktop window (system webview via pywebview) over the reform UI")
         try:
             from src.ui.web.desktop import launch_desktop
-            rc = launch_desktop(dm, fe, bus, pool, audit=audit)
+            # A pywebview window answers SIGINT by closing, so the signals can be passed on.
+            with _termination_as_interrupt():
+                rc = launch_desktop(dm, fe, bus, pool, audit=audit)
             if rc == 0:
                 return rc
             log.warning("The system-webview shell did not start (rc=%s)", rc)
