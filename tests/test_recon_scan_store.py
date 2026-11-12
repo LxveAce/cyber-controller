@@ -143,3 +143,26 @@ def test_folder_path_escape_refused(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         store.delete(ID)
     assert (outside / "keep.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("loop_at", ["folder", "metadata"])
+def test_path_resolution_loop_does_not_hide_good_history(tmp_path, monkeypatch, loop_at):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path)
+    store.create(Scan(id=ID, state="done"))
+    bad_id = "20261112-000000-aaaa"
+    (tmp_path / bad_id).mkdir()
+    real_resolve = Path.resolve
+
+    def cyclic(self, *args, **kwargs):
+        if (loop_at == "folder" and self.name == bad_id) or (
+            loop_at == "metadata" and self.parent.name == bad_id and self.name == "scan.json"
+        ):
+            raise RuntimeError("Symlink loop")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", cyclic)
+    assert [scan.id for scan in store.list()] == [ID]
+    with pytest.raises(ValueError, match="resolved"):
+        store.load(bad_id)
