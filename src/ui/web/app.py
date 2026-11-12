@@ -62,6 +62,7 @@ from src.ui.web import macro_api
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
+from src.ui.web import ruview_api
 from src.security import physical_key
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
@@ -494,6 +495,11 @@ def create_app(
         load_settings=lambda: app_settings.load_settings(),
         patch_settings=lambda changes: app_settings.patch_settings(changes),
         starting=_starting_stoppable_work, local_only=bool(host_shell_loopback))
+
+    ruview_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        load_settings=lambda: app_settings.load_settings(),
+        patch_settings=lambda changes: app_settings.patch_settings(changes))
 
     # A process-local HMAC key keeps clients from deriving job owner IDs.
     from src.core import tool_jobs as _tool_jobs
