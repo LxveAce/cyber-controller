@@ -23,10 +23,23 @@ Key, old K0 to new K1::
     5. gate    K1's verifier takes the place of K0's
        vault   K1's slot takes the place of K0's
 
-Every reader accepts both forms: the gate takes a key that matches either verifier, read from
-either file, and the vault is opened by trying a factor's slot and its second slot. :func:`settle`
-runs at every unlock and finishes a change whose new secret was presented, or removes what an
-abandoned one left behind.
+Recovery code, old R0 to new R1. The user is shown R1 between the two halves, and the second half
+runs when they confirm that they have it, or use it::
+
+    1. gate    add a second verifier for R1                           (R0's verifier stays)
+    2. vault   add a second slot for the code, wrapped by R1          <- R1 works, and so does R0
+    3. gate    R1's verifier takes the place of R0's                  <- R0 stops working
+    4. vault   R1's slot takes the place of R0's
+
+Every reader accepts both forms: the gate takes a key or a code that matches either verifier, and
+the vault is opened by trying a factor's slot and its second slot. :func:`settle` runs at every
+unlock and finishes a change whose new secret was presented, or removes what an abandoned one
+left behind. For the recovery code it can tell without any secret: a second slot with no second
+verifier is only ever left by step 3, and a second verifier with no second slot only by step 1.
+The writes that drop a code keep to that too (the slot goes before the verifier).
+
+A change holds the store's lock from its first write to its last, and so does :func:`settle`, so
+an unlock in another process never settles a state that a change is passing through.
 
 Nothing here asks the user anything or prints. The command line and the dialogs call these.
 """
@@ -34,20 +47,49 @@ Nothing here asks the user anything or prints. The command line and the dialogs 
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 from pathlib import Path
 from typing import Optional
 
 from src.security import physical_key as pk
-from src.security import vault
-from src.security.macro_storage_owner import StorageUnavailable
+from src.security import recovery_code, vault
+from src.security.macro_storage_owner import StorageBusy, StorageUnavailable, storage_fence
 
 log = logging.getLogger(__name__)
+
+#: The vault's slots that belong to a factor of the gate, and the gate's fields for that factor.
+_GATE_FIELDS = {"password": ("password",), "key": ("key", "key_next"),
+                "recovery": ("recovery", "recovery_next")}
 
 
 class Refused(Exception):
     """The change was not made, and nothing was changed. The message is for the user."""
+
+
+def _alone(change):
+    """Run *change* with the store's lock held from its first write to its last."""
+    in_use = ("The encrypted vault is in use, or was changed, by another Cyber Controller. "
+              "Nothing was changed. Close the other one and try again.")
+
+    @functools.wraps(change)
+    def fenced(*args, **kwargs):
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(storage_fence())
+            except StorageBusy as busy:
+                raise Refused(in_use) from busy
+            except StorageUnavailable:
+                # This system gives the store no lock at all (macro_storage_owner says when), so
+                # it keeps no vault either: each vault write asks for the lock and is refused.
+                # The gate is still a gate there, and is set up without the lock.
+                log.warning("The store's lock cannot be had here. The gate is changed without it.")
+            try:
+                return change(*args, **kwargs)
+            except StorageUnavailable as unavailable:
+                raise Refused(in_use) from unavailable
+    return fenced
 
 
 def _needs_the_vault_open(authority: Optional["vault.Vault"]) -> None:
@@ -58,15 +100,7 @@ def _needs_the_vault_open(authority: Optional["vault.Vault"]) -> None:
             "opens the vault, then try again.")
 
 
-def _stage(authority: "vault.Vault", name: str, secret: bytes) -> None:
-    try:
-        authority.stage(name, secret)
-    except StorageUnavailable as unavailable:
-        raise Refused(
-            "The encrypted vault is in use, or was changed, by another Cyber Controller. "
-            "Nothing was changed. Close the other one and try again.") from unavailable
-
-
+@_alone
 def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
     """Set or replace the admin password. *authority* is the open vault, or None when there is
     no vault yet.
@@ -81,7 +115,7 @@ def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
             from unusable
     _needs_the_vault_open(authority)
     if authority is not None:
-        _stage(authority, "password", secret)
+        authority.stage("password", secret)
     try:
         pk.set_admin_password(new)
     except BaseException:
@@ -104,6 +138,7 @@ def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
         return False
 
 
+@_alone
 def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
                drives: Optional[list[Path]] = None) -> str:
     """Make a new physical key in *target* this gate's key, in place of any it has. Returns the
@@ -132,7 +167,7 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
     pk.stage_key_file(target, kid, secret)
     try:
         if authority is not None:
-            _stage(authority, "key", secret)
+            authority.stage("key", secret)
         pk.stage_key_verifier(kid, secret)
         pk.commit_key_file(target)
     except BaseException:
@@ -166,6 +201,102 @@ def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"]) -> Non
                     exc_info=True)
 
 
+# ── the recovery code ────────────────────────────────────────────────
+
+def _in_hand(authority: Optional["vault.Vault"]) -> "vault.Vault":
+    if authority is None:
+        raise Refused(
+            "The encrypted vault is not open, and a recovery code has to be able to open it. "
+            "Nothing was changed. Unlock with a password or key that opens the vault, then try "
+            "again.")
+    return authority
+
+
+def _drop_unconfirmed(authority: "vault.Vault") -> None:
+    """Forget a code that waits to be confirmed: its slot, and then its verifier. The verifier
+    stays when the slot could not be removed. A slot with no verifier would read as step 3."""
+    try:
+        authority.discard("recovery")
+    finally:
+        if "recovery" not in vault.staged():
+            pk.discard_recovery()
+
+
+@_alone
+def make_recovery_code(authority: Optional["vault.Vault"]) -> str:
+    """Make a new recovery code and return it, to be shown once. It is kept nowhere: the gate
+    keeps a verifier of it and the vault a slot.
+
+    The code works from now on, whatever the policy. A code the gate already had keeps working
+    beside it until the new one is confirmed (:func:`confirm_recovery_code`) or used at the
+    gate. A code that was made earlier and never confirmed is replaced.
+
+    Raises:
+        Refused: there is no gate, or its vault is not open. Nothing is changed.
+    """
+    if not pk.is_configured():
+        raise Refused("There is no access gate yet, so there is nothing a recovery code would "
+                      "open. Set a password or make a key first. Nothing was changed.")
+    opened = _in_hand(authority)
+    code = recovery_code.new_code()
+    secret = recovery_code.secret(code)
+    try:
+        _drop_unconfirmed(opened)
+        pk.stage_recovery(secret)
+        opened.stage("recovery", secret)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            _drop_unconfirmed(opened)
+        raise
+    return code
+
+
+@_alone
+def confirm_recovery_code(code, authority: Optional["vault.Vault"] = None) -> None:
+    """The user has the new code in hand: it becomes the gate's only recovery code, and a code
+    from before it stops working. Confirming a code that is already the gate's changes nothing.
+
+    Raises:
+        Refused: *code* is not the code that waits to be confirmed.
+    """
+    match = pk.recovery_match(code)
+    if match is None or (match[0] == "recovery" and pk.recovery_pending()):
+        raise Refused("That is not the recovery code that is waiting to be confirmed. Nothing "
+                      "was changed.")
+    pk.promote_recovery()
+    if authority is not None:
+        try:
+            authority.promote("recovery")
+        except Exception:  # noqa: BLE001 (the code is confirmed: settle finishes this)
+            log.warning("The recovery code is confirmed. The vault will be tidied at the next "
+                        "unlock.", exc_info=True)
+
+
+@_alone
+def drop_unconfirmed_recovery_code(authority: Optional["vault.Vault"]) -> bool:
+    """Forget a code that was made and never confirmed. A confirmed code is not touched. False
+    when no code was waiting."""
+    opened = _in_hand(authority)
+    waiting = pk.recovery_pending()
+    _drop_unconfirmed(opened)
+    return waiting
+
+
+@_alone
+def remove_recovery_code(authority: Optional["vault.Vault"] = None) -> bool:
+    """The gate accepts no recovery code any more, confirmed or not. False when it had none."""
+    had = pk.clear_recovery()
+    if authority is not None:
+        try:
+            authority.drop("recovery")
+        except Exception:  # noqa: BLE001 (no code passes the gate now: settle finishes this)
+            log.warning("The recovery code is removed. The vault will be tidied at the next "
+                        "unlock.", exc_info=True)
+    return had
+
+
+# ── at every unlock ──────────────────────────────────────────────────
+
 def settle(password: Optional[str] = None,
            drives: Optional[list[Path]] = None) -> Optional["vault.Vault"]:
     """After the gate has let someone in: finish or undo a change that was cut short, open the
@@ -173,28 +304,57 @@ def settle(password: Optional[str] = None,
 
     Every presented factor that the gate's verifier accepts ends with a slot of its own in the
     vault. A gate with no vault gets one. A password the gate does not accept is ignored: under
-    the ``either`` policy a key lets someone in whatever was typed.
+    the ``either`` policy a key lets someone in whatever was typed. What was typed may be a
+    recovery code instead, and a new code that is used is confirmed by that.
     """
-    presented: dict[str, bytes] = {}
-    if password and pk.verify_admin_password(password):
-        presented["password"] = password.encode("utf-8")
-    key = pk.settle_key(drives)
-    if key is not None:
-        presented["key"] = key
-    if not presented:
-        return None
-    if not vault.exists():
-        name = next(iter(presented))
-        vault.set_factor(name, presented[name])
-    handle = vault.open_vault(presented)
-    if handle is None:
-        return None
-    for name, secret in presented.items():
-        opened = handle.slot_opened_by(name, secret)
-        if opened == name + vault.STAGED:
-            handle.promote(name)
-        elif opened == name:
-            handle.discard(name)
-        else:
-            handle.ensure(name, secret)
-    return handle
+    with storage_fence():
+        presented: dict[str, bytes] = {}
+        if password and pk.verify_admin_password(password):
+            presented["password"] = password.encode("utf-8")
+        key = pk.settle_key(drives)
+        if key is not None:
+            presented["key"] = key
+        code = pk.recovery_match(password) if password else None
+        if code is not None:
+            presented["recovery"] = code[1]
+        if not vault.exists():
+            # A vault is made for a password or a key. A recovery code alone never makes one:
+            # nothing else the owner holds would open it.
+            name = next((name for name in presented if name != "recovery"), None)
+            if name is None:
+                return None
+            vault.set_factor(name, presented[name])
+        handle = vault.open_vault(presented) if presented else None
+        if handle is None:
+            return None
+        if code is not None and code[0] == "recovery_next":
+            pk.promote_recovery()
+        for name, secret in presented.items():
+            opened = handle.slot_opened_by(name, secret)
+            if opened == name + vault.STAGED:
+                handle.promote(name)
+            elif opened is None:
+                handle.ensure(name, secret)
+            elif name != "recovery":
+                handle.discard(name)
+        _follow_the_gate(handle)
+        return handle
+
+
+def _follow_the_gate(handle: "vault.Vault") -> None:
+    """Bring the vault's slots in line with the gate where no secret is needed to tell how.
+
+    A factor the gate does not have keeps no slot: a password or a key that was not presented
+    when the gate was rebuilt, a recovery code that was removed. A slot left there would still
+    open the vault's file for whoever holds that secret. And a change of the recovery code that
+    was cut short is finished or undone, by the rule at the top of this module.
+    """
+    cfg = pk.load_config()
+    for name, fields in _GATE_FIELDS.items():
+        if not any(cfg.get(field) for field in fields):
+            handle.drop(name)
+    waiting, staged = "recovery_next" in cfg, "recovery" in vault.staged()
+    if staged and not waiting:
+        handle.promote("recovery")
+    elif waiting and not staged:
+        pk.discard_recovery()

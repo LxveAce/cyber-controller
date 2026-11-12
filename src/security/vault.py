@@ -467,6 +467,15 @@ class Vault:
         """Drop the staged slot of *name*. False when none is staged."""
         return self._edit_slots(lambda slots, _wrap_with: slots.pop(name + STAGED, None))
 
+    def drop(self, name: str) -> bool:
+        """Remove both slots of *name*, for a factor the gate no longer has. A vault keeps at
+        least one slot: nothing is removed when these are all it has. True when something was."""
+        def remove(slots, _wrap_with):
+            if set(slots) - {name, name + STAGED}:
+                slots.pop(name, None)
+                slots.pop(name + STAGED, None)
+        return self._edit_slots(remove)
+
     def ensure(self, name: str, secret: bytes) -> bool:
         """Give *name* a slot wrapped by *secret*, unless that secret already opens one of its
         slots. True when a slot was written."""

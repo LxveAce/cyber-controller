@@ -38,6 +38,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from src.security import recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
 from src.security.win_acl import restrict_to_current_user, secure_dir
@@ -152,6 +153,9 @@ def _admit_config(raw) -> dict:
             _admit_verifier(cfg[name], key=is_key)
     if "key_next" in cfg:
         _admit_verifier(cfg["key_next"], key=True)
+    for name in ("recovery", "recovery_next"):
+        if name in cfg:
+            _admit_verifier(cfg[name], key=False)
     for name in _COUNTERS:
         if name in cfg and not _is_int(cfg[name], 0, _MAX_COUNTER):
             raise ValueError(f"{name} is not a count")
@@ -847,12 +851,13 @@ def present_key_files(drives: Optional[list[Path]] = None) -> list[tuple[str, by
     return found
 
 
-def rebuild_config(*, password: Optional[str] = None,
-                   key: Optional[tuple[str, bytes]] = None) -> None:
+def rebuild_config(*, password: Optional[str] = None, key: Optional[tuple[str, bytes]] = None,
+                   recovery: Optional[bytes] = None) -> None:
     """Replace the gate file with one made from these factors and nothing else.
 
     The policy is the default, the counters are zero and the duress wipe is off. The file that
-    was there is kept beside it as ``.damaged``.
+    was there is kept beside it as ``.damaged``. *recovery* is the secret of a recovery code
+    that was presented, and it is kept only beside a factor: a code on its own is not a gate.
     """
     if password is None and key is None:
         raise ValueError("a gate needs a factor")
@@ -861,6 +866,8 @@ def rebuild_config(*, password: Optional[str] = None,
         made["password"] = _make_verifier(password_bytes(password))
     if key is not None:
         made["key"] = _key_verifier(*key)
+    if recovery is not None:
+        made["recovery"] = _make_verifier(recovery)
     path = _config_path()
     with contextlib.suppress(OSError):
         os.replace(path, path.with_name(path.name + ".damaged"))
@@ -997,6 +1004,89 @@ def _evaluate_policy(cfg: dict, password: Optional[str], drives: Optional[list[P
     return False, " + ".join(missing) + " required"
 
 
+def key_alone_suffices(drives: Optional[list[Path]] = None) -> bool:
+    """True when a key that is in already satisfies the policy, with nothing typed. Nothing is
+    counted: this is a look, not an attempt."""
+    cfg = load_config()
+    return (not cfg.get("__corrupt__") and bool(cfg.get("key"))
+            and _evaluate_policy(cfg, None, drives)[0])
+
+
+# ── the recovery code ────────────────────────────────────────────────
+# A recovery code is typed where the password is and stands in for every factor, whatever the
+# policy: it is for the day the password is forgotten or the key is lost.
+#
+# A new code does not put the old one out of use at once. It is accepted beside the old one
+# (``recovery_next``) from the moment it is made, and the old one is dropped when the user
+# confirms that the new one is in hand, or uses it. So nobody is left holding a code that
+# stopped working without having been told. src/security/gate_admin.py has the order of the
+# writes, which the vault's slots follow.
+
+#: The reason check_access gives when it was a recovery code that opened the gate.
+RECOVERY = "recovery code"
+_RECOVERY_FIELDS = ("recovery_next", "recovery")
+
+
+def stage_recovery(secret: bytes) -> None:
+    """The gate also accepts this code from now on, beside the one it has. A code that was
+    made earlier and never confirmed is replaced."""
+    ver = _make_verifier(secret)  # slow scrypt, done before the lock
+    _locked_config_update(lambda cfg: cfg.__setitem__("recovery_next", ver))
+
+
+def promote_recovery() -> bool:
+    """The new code becomes the gate's only code. False when none waits to be confirmed."""
+    def swap(cfg):
+        if "recovery_next" not in cfg:
+            return False
+        cfg["recovery"] = cfg.pop("recovery_next")
+    return _locked_config_update(swap) is not False
+
+
+def discard_recovery() -> bool:
+    """Forget the code that waits to be confirmed. False when there is none."""
+    def drop(cfg):
+        if "recovery_next" not in cfg:
+            return False
+        del cfg["recovery_next"]
+    return _locked_config_update(drop) is not False
+
+
+def clear_recovery() -> bool:
+    """The gate accepts no recovery code any more. False when it had none."""
+    def forget(cfg):
+        if not any(name in cfg for name in _RECOVERY_FIELDS):
+            return False
+        for name in _RECOVERY_FIELDS:
+            cfg.pop(name, None)
+    return _locked_config_update(forget) is not False
+
+
+def has_recovery() -> bool:
+    """True when the gate accepts a recovery code, confirmed or not."""
+    cfg = load_config()
+    return any(name in cfg for name in _RECOVERY_FIELDS)
+
+
+def recovery_pending() -> bool:
+    """True when a code was made and has been neither confirmed nor used."""
+    return "recovery_next" in load_config()
+
+
+def recovery_match(typed, cfg: Optional[dict] = None) -> Optional[tuple[str, bytes]]:
+    """``(field, secret)`` when *typed* is a recovery code this gate accepts, else None.
+
+    The field is ``recovery_next`` for a code that waits to be confirmed and ``recovery`` for
+    the confirmed one.
+    """
+    cfg = load_config() if cfg is None else cfg
+    code = recovery_code.secret(typed)
+    if code is None:
+        return None
+    return next(((name, code) for name in _RECOVERY_FIELDS
+                 if name in cfg and _check_verifier(code, cfg[name])), None)
+
+
 def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = None) -> tuple[bool, str]:
     """Evaluate the configured policy with persistent brute-force lockout + opt-in duress wipe.
     Returns ``(granted, reason)``.
@@ -1016,10 +1106,24 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     if rem > 0:
         return False, f"locked: too many failed attempts — try again in {rem}s"
     granted, reason = _evaluate_policy(cfg, password, drives)
+    slip = False
+    if not granted and password is not None and any(name in cfg for name in _RECOVERY_FIELDS):
+        if recovery_match(password, cfg) is not None:
+            granted, reason = True, RECOVERY
+        else:
+            slip = (recovery_code.looks_like_one(password)
+                    and recovery_code.secret(password) is None)
     if granted:
         record_successful_unlock()
         return True, reason
-    st = record_failed_attempt()
+    # What was typed has the form of a recovery code and its check characters do not match: a
+    # slip of the hand. It was tried as the password too, so it counts toward the cooldown like
+    # any failure, and nothing is to be had from typing such texts. It does not count toward the
+    # duress wipe: a code is typed by someone already locked out, 28 characters by hand, and a
+    # slip there must not bring the owner closer to destroying their own data.
+    st = record_failed_attempt(allow_wipe=not slip)
+    if slip:
+        reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):
         return False, "access denied — failed-attempt threshold reached; secure wipe triggered"
     extra = f" (failed: {st['failed_attempts']})"
