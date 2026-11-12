@@ -22,8 +22,8 @@ from flask import session  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
-from src.security import physical_key as pk  # noqa: E402
 from src.security import web_auth  # noqa: E402
+from src.security import web_lockout  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 
 PASS = "test-pass-123"
@@ -85,13 +85,14 @@ def test_change_revokes_other_session_401_and_no_lockout_bump():
     assert victim_gen == gen0                      # both at the same generation before any change
     assert victim.get("/api/health").status_code == 200
 
-    before = pk.lockout_status()["failed_attempts"]
+    before = web_lockout.status()["failed_attempts"]
     assert _change(actor, actor_csrf).status_code == 200
 
     # The victim's cookie (old generation) is now rejected with a clean 401 …
     assert victim.get("/api/health").status_code == 401
-    # … and a cookie-only (no Authorization header) retry must NOT drive the shared lockout counter.
-    assert pk.lockout_status()["failed_attempts"] == before
+    # … and a cookie-only (no Authorization header) retry must NOT drive the sign-in's
+    # lockout counter.
+    assert web_lockout.status()["failed_attempts"] == before
 
 
 def test_acting_operator_keeps_working_session_after_change():

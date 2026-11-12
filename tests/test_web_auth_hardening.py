@@ -1,7 +1,8 @@
 """Web-remote auth hardening (deep review round 2):
 
-- #7 a request with NO credentials must not count toward the shared lockout (else an unauthenticated
-  cross-site GET, or the browser's normal pre-auth 401 handshake, can lock the owner out of the local gate).
+- #7 a request with NO credentials must not count toward the web login's lockout (else an
+  unauthenticated cross-site GET, or the browser's normal pre-auth 401 handshake, can lock the
+  sign-in).
 - #5 the network surface must never trigger the physical duress wipe (allow_wipe=False).
 - #6 a wildcard (0.0.0.0) bind must add the machine's real LAN origin, or LAN Socket.IO handshakes are rejected.
 
@@ -19,6 +20,7 @@ pk = pytest.importorskip("src.security.physical_key")
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.security import web_lockout  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 
 
@@ -39,14 +41,15 @@ def test_no_credentials_does_not_increment_lockout(tmp_path, monkeypatch):
     client = _make_client(monkeypatch)
     for _ in range(4):
         assert client.get("/").status_code == 401  # no Authorization header
-    assert pk.lockout_status()["failed_attempts"] == 0, "a no-credential request must not count"
+    assert web_lockout.status()["failed_attempts"] == 0, "a no-credential request must not count"
 
 
 def test_presented_wrong_credentials_still_counts(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     client = _make_client(monkeypatch)
     assert client.get("/", headers=_basic("admin", "wrong")).status_code == 401
-    assert pk.lockout_status()["failed_attempts"] == 1, "a presented-but-wrong credential must still count"
+    assert web_lockout.status()["failed_attempts"] == 1, "a wrong password was not counted"
+    assert pk.lockout_status()["failed_attempts"] == 0, "and it is no failure at the access gate"
 
 
 def test_allow_wipe_false_never_triggers_duress_wipe(tmp_path, monkeypatch):

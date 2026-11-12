@@ -75,14 +75,12 @@ def _basic(user: str, pw: str) -> dict[str, str]:
 def _client_trusting_localhost(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    # ISOLATE the persistent gate config to a throwaway file — this test drives FAILED logins, and
-    # the web path calls physical_key.record_failed_attempt(), which would otherwise write a real
-    # lockout into ~/.cyber-controller/access_gate.json (the machine's actual access gate) and lock
-    # the owner out + poison every later web-login test. Never let a test touch the real gate.
+    # This test makes failed sign-ins, and the web login counts those in a file beside the
+    # gate's settings. Point both at a throwaway folder, or the count would outlive this test
+    # and lock the sign-in of every web test after it.
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
-    # Take the persistent (global) lockout out of the decision so ONLY the per-IP RateLimiter runs —
-    # otherwise the shared brute-force counter trips first and masks the per-client separation.
-    monkeypatch.setattr(app_mod.physical_key, "lockout_status",
+    # Take that count out of the decision, so that only the limiter per address is at work.
+    monkeypatch.setattr(app_mod.web_lockout, "status",
                         lambda: {"locked": False, "remaining_secs": 0, "failed_attempts": 0})
     dm, fe = DeviceManager(), FlashEngine()
     bus = EventBus()

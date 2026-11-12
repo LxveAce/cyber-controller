@@ -67,7 +67,7 @@ from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
 from src.ui.web import ruview_api
-from src.security import physical_key
+from src.security import web_lockout
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
     RateLimiter,
@@ -442,11 +442,11 @@ def create_app(
             if not login_limiter.allow(ip):
                 _audit("web_auth_ratelimited")
                 return Response("Too many attempts. Try again later.\n", 429)
-            # The per-IP RateLimiter above is in-memory and resets on restart, so on its own
-            # it lets a "relaunch and keep guessing" brute force through. Honor the SAME persistent,
-            # restart-surviving lockout the console/Qt gate uses (physical_key), so all three UIs
-            # share one failure counter + cooldown (and the owner's opt-in duress wipe).
-            lockout = physical_key.lockout_status()
+            # The per-IP limiter above is kept in memory and starts again with the server, so
+            # on its own it lets a program that restarts the server go on guessing. The count
+            # below is kept in a file. It is the web login's own: failed sign-ins here do not
+            # lock the unlock at the machine, and the access gate's failures do not lock this.
+            lockout = web_lockout.status()
             if lockout["locked"]:
                 _audit("web_auth_locked", remaining=lockout["remaining_secs"])
                 return Response(
@@ -459,7 +459,7 @@ def create_app(
             # vice-versa). A None result means the credential did not verify.
             login_generation = creds.verify_generation(auth.username, auth.password) if auth else None
             if auth and login_generation is not None:
-                physical_key.record_successful_unlock()  # reset the shared persistent counter
+                web_lockout.record_success()
                 # M-3: rotate the session + CSRF token at the auth boundary so any token an
                 # attacker could have observed or seeded *pre-auth* is invalidated (session
                 # fixation defense-in-depth — parity with the rest of the auth code).
@@ -470,13 +470,12 @@ def create_app(
                 session["cred_gen"] = login_generation
                 _audit("web_auth_ok", user=auth.username)
                 return f(*args, **kwargs)
-            # Only count a failure when credentials were actually PRESENTED but wrong. A request with no
-            # Authorization header (the browser's normal pre-auth 401 handshake, or a cross-site no-cred
-            # GET) must not drive the shared lockout — otherwise an unauthenticated party can lock the
-            # owner out of the local gate without ever guessing a password. And allow_wipe=False: the
-            # network surface may never trigger the physical duress wipe.
+            # Only a name and password that were presented and wrong are counted. A request with
+            # no Authorization header is the browser's ordinary first step, or a link followed
+            # from another site, and counting those would let anyone lock the login without a
+            # single guess.
             if auth:
-                physical_key.record_failed_attempt(allow_wipe=False)
+                web_lockout.record_failure()
             _audit("web_auth_fail", user=(auth.username if auth else None))
             return Response(
                 "Authentication required.\n",
@@ -840,7 +839,6 @@ def create_app(
         # and does not survive a restart — the one-time token is already consumed, so this is not a
         # reusable bypass. A restart mints a new token AND a new generation, forcing a fresh bootstrap.
         session["cred_gen"] = creds.generation
-        physical_key.record_successful_unlock()
         _audit("desktop_auth_ok")
         return redirect("/reform")
 
