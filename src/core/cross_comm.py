@@ -249,6 +249,8 @@ class RoutingRule:
         command_template: Command string with ``{mac}`` / ``{ssid}`` / ``{channel}`` placeholders.
         enabled: Whether the rule is active.
         cooldown: Minimum seconds between firings for the same target.
+        confirmed: The operator armed this rule knowing its command is dangerous. A rule fires
+            with nobody there to ask, so only such a rule may send a dangerous command.
     """
 
     name: str
@@ -259,6 +261,7 @@ class RoutingRule:
     command_template: str = ""
     enabled: bool = True
     cooldown: float = 30.0
+    confirmed: bool = False
 
 
 # Only these placeholders are ever substituted into a routing command template. Using an
@@ -303,14 +306,19 @@ class AutoRouter:
         self,
         bus: EventBus,
         send_command: Callable[[str, str], None],
+        needs_confirm: Callable[[str, str], bool] | None = None,
     ) -> None:
         """
         Args:
             bus: EventBus to subscribe to ``target.added`` events.
             send_command: Callable(port, command) to execute matched rules.
+            needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
+                confirm it first? With it, a fire is checked the way a typed command is (see
+                :meth:`_refusal`). Without it, every match fires.
         """
         self._bus = bus
         self._send = send_command
+        self._needs_confirm = needs_confirm
         self._rules: list[RoutingRule] = []
         self._cooldowns: dict[tuple[str, str], float] = {}  # (rule.name, target_key) -> last_fire
         self._lock = threading.Lock()
@@ -408,6 +416,13 @@ class AutoRouter:
                 log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
                 continue
             cmd = _safe_render(rule.command_template, mac, ssid, channel)
+            refusal = self._refusal(rule, ssid, cmd)
+            if refusal:
+                log.warning("AutoRouter: rule %r did not fire for %s: %s",
+                            rule.name, target_key, refusal)
+                self._bus.publish("route.refused", {
+                    "rule": rule.name, "port": rule.device_port, "reason": refusal})
+                continue
             # Log the match at INFO with only rule + target key (whose MAC diagnostics.redact scrubs in any
             # bug bundle). The rendered command carries the substituted SSID — an arbitrary string that
             # can't be regex-redacted — so keep it at DEBUG only, out of the INFO ring that reports dump.
@@ -417,6 +432,24 @@ class AutoRouter:
                 self._send(rule.device_port, cmd)
             except Exception:
                 log.exception("AutoRouter send_command failed")
+
+    def _refusal(self, rule: RoutingRule, ssid: str, cmd: str) -> str:
+        """Why this fire must not go out, or ``""``.
+
+        The name a device reports can be anything a stranger chose, so it is checked on its own,
+        as if it had been typed, before it counts as part of a command: no rule confirms it. The
+        finished command is then checked too, and a dangerous one goes out only from a rule the
+        operator armed for that.
+        """
+        ask = self._needs_confirm
+        if ask is None:
+            return ""
+        port = rule.device_port
+        if "{ssid}" in rule.command_template and ask(port, _sanitize_value(ssid)):
+            return "the target's name reads as a dangerous command"
+        if not rule.confirmed and ask(port, cmd):
+            return "the command is dangerous and the rule was not armed for it"
+        return ""
 
     @staticmethod
     def _matches(

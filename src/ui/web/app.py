@@ -2557,40 +2557,6 @@ def create_app(
         _audit("device_disconnect", user=session.get("user"), port=port)
         return jsonify({"status": "disconnected", "port": port})
 
-    def _command_is_offensive(command: str, firmwares: Any = ()) -> bool:
-        """The single offensive-verb floor shared by the auto-router rules gate AND the OPERATE
-        Broadcast fan-out. classify() catches most offensive verbs, but some transmitting verbs
-        (evilportal/startportal/subghz tx/rfid|nfc emulate/…) carry their danger in CommandInfo
-        metadata and classify() returns '' for the bare string — so union with the _ATTACK_PREFIXES
-        floor. ONE definition so the two gates can't drift apart.
-
-        *firmwares* (a firmware name or an iterable of them) makes the gate INFO-AWARE: when a target's
-        firmware is known, the command is resolved to its ``CommandInfo`` and classified WITH it, so a
-        verb whose danger lives ONLY in metadata (e.g. bluestress ``START``/``CHAR``, ghost_esp
-        ``dhcpstarve start``) still gates. Without this, a string-only classify() let ~65 such verbs fan
-        out / auto-fire with no consent. Info-aware per firmware rather
-        than a global name floor because bare names like ``START`` are dangerous ONLY under the firmware
-        that declares them illegal-tx — a global floor would over-flag every benign ``start …``."""
-        from src.core import safety
-        from src.core.macro_recorder import _ATTACK_PREFIXES
-
-        c = (command or "").strip().lower()
-        if bool(safety.classify(command or "")) or any(c.startswith(p) for p in _ATTACK_PREFIXES):
-            return True
-        if isinstance(firmwares, str):
-            firmwares = (firmwares,)
-        for fw in firmwares:
-            if not fw:
-                continue
-            try:
-                from src.core.broadcast import command_info_for
-                info = command_info_for(fw, command or "")
-            except Exception:  # noqa: BLE001 — the floor already ran; info-aware is an additive catch
-                info = None
-            if info is not None and bool(safety.classify(command or "", info)):
-                return True
-        return False
-
     def _firmware_of(port: str) -> str:
         """The detected firmware for *port* (or "") — used to make the consent gates info-aware."""
         dev = device_manager.get_device(port) if port else None
@@ -2720,11 +2686,13 @@ def create_app(
     @app.route("/api/safety-state")
     @requires_auth
     def api_safety_state():
-        """What the SAFE lamp and the unlock panel show: the boards waiting at a Dead Man's Switch
-        prompt, with what each printed."""
+        """What the SAFE lamp and the unlock panel show. ``armed`` is true while an enabled rule
+        can send a dangerous command on its own. ``gates`` lists the boards waiting at a Dead Man's
+        Switch prompt, with what each printed."""
+        armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
-        return jsonify({"gates": gates})
+        return jsonify({"armed": bool(armed_rules), "armed_rules": armed_rules, "gates": gates})
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
@@ -3079,16 +3047,13 @@ def create_app(
         return jsonify({"status": "stopping"})
 
     # ── Cross-Comm auto-routing rules — offensive-automation, doubly gated ──
-    # A rule auto-fires its command on a matching target with NO human in the loop per shot. So an
-    # offensive rule (safety.classify hits its command) is (1) refused unless the add carries
-    # consent:true AND (2) forced to land DISABLED — never auto-fires on add. Enabling one later is
-    # itself a consent-gated act (the arm). Recon rules add + enable freely. safety.py is untouched.
-    def _rule_is_offensive(command: str, port: str = "") -> bool:
-        # Delegates to the shared _command_is_offensive floor (defined near /api/command) so the rules
-        # gate, the Broadcast fan-out, and the macro floor can't drift apart (classify() alone misses
-        # metadata-danger transmitting verbs). Pass the rule's target
-        # port so the gate is info-aware about that device's firmware.
-        return _command_is_offensive(command, _firmware_of(port))
+    # A rule auto-fires its command on a matching target with NO human in the loop per shot. So a
+    # dangerous rule passes the same gate as a typed command twice: once to be added, and it lands
+    # DISABLED, then again to be enabled (the arm). Arming marks the rule confirmed, and only a
+    # confirmed rule may send a dangerous command when it fires (AutoRouter judges the command
+    # again with the target's values filled in). Recon rules add + enable freely.
+    def _rule_danger(rule: Any) -> str:
+        return safety.command_danger(rule.command_template, _firmware_of(rule.device_port))
 
     def _rule_to_dict(r: Any) -> dict:
         tt = r.target_type.value if getattr(r, "target_type", None) is not None else ""
@@ -3096,8 +3061,28 @@ def create_app(
             "name": r.name, "target_type": tt, "ssid_pattern": r.ssid_pattern,
             "min_rssi": r.min_rssi, "device_port": r.device_port,
             "command_template": r.command_template, "enabled": r.enabled,
-            "offensive": _rule_is_offensive(r.command_template, r.device_port),
+            "offensive": bool(_rule_danger(r)),
         }
+
+    def _armed_rules() -> list[str]:
+        """Enabled rules that can send a dangerous command on their own right now."""
+        if auto_router is None:
+            return []
+        armed = []
+        for rule in auto_router.list_rules():
+            danger = _rule_danger(rule)
+            if rule.enabled and danger and (rule.confirmed or not _needs_confirm(danger)):
+                armed.append(rule.name)
+        return armed
+
+    def _on_route_refused(_topic: str, payload: dict) -> None:
+        # A rule that did not fire says so where the operator is watching that board.
+        socketio.emit("serial_output", {
+            "port": payload["port"],
+            "line": f"[rule {payload['rule']!r} did not fire: {payload['reason']}]"})
+
+    callbacks.register(lambda cb: event_bus.subscribe("route.refused", cb),
+                       lambda cb: event_bus.unsubscribe("route.refused", cb), _on_route_refused)
 
     @app.route("/api/rules")
     @requires_auth
@@ -3121,10 +3106,13 @@ def create_app(
         port = str(data.get("device_port", "")).strip()
         if not name or not command or not port:
             return jsonify({"error": "name, command_template and device_port are required"}), 400
-        offensive = _rule_is_offensive(command, port)
-        if offensive and data.get("consent") is not True:
-            return jsonify({"error": "This rule auto-fires an offensive command — confirm "
-                                     "authorized use to add it (it lands disabled until you arm it)."}), 403
+        danger = safety.command_danger(command, _firmware_of(port))
+        offensive = bool(danger)
+        if _needs_confirm(danger) and not _confirmed(data):
+            return jsonify(_confirm_body(
+                danger, command,
+                "This rule fires a dangerous command on its own. Confirm authorized use to add "
+                "it. It stays disabled until you arm it.")), 403
         tt_raw = str(data.get("target_type", "") or "")
         try:
             target_type = TargetType(tt_raw) if tt_raw else None
@@ -3144,6 +3132,7 @@ def create_app(
         auto_router.add_rule(rule)
         _audit("rule_add", user=session.get("user"), name=name, offensive=offensive,
                enabled=rule.enabled)
+        socketio.emit("safety_changed")
         return jsonify({"status": "added", "name": name, "offensive": offensive,
                         "enabled": rule.enabled}), 201
 
@@ -3156,6 +3145,7 @@ def create_app(
         name = str(_json_body().get("name", ""))
         ok = auto_router.remove_rule(name)
         _audit("rule_remove", user=session.get("user"), name=name, removed=ok)
+        socketio.emit("safety_changed")
         return jsonify({"status": "removed" if ok else "not_found", "name": name})
 
     @app.route("/api/rules/toggle", methods=["POST"])
@@ -3170,14 +3160,18 @@ def create_app(
         rule = next((r for r in auto_router.list_rules() if r.name == name), None)
         if rule is None:
             return jsonify({"error": f"Unknown rule: {name}"}), 404
-        # Arming (enabling) an offensive rule is the consent-gated act — when it can auto-fire.
-        arming_offensive = enabled and _rule_is_offensive(rule.command_template, rule.device_port)
-        if arming_offensive and data.get("consent") is not True:
-            return jsonify({"error": "Arming an offensive rule needs authorized-use consent."}), 403
+        # Arming (enabling) a dangerous rule is the gated act: from then on it fires on its own.
+        danger = _rule_danger(rule) if enabled else ""
+        if _needs_confirm(danger) and not _confirmed(data):
+            return jsonify(_confirm_body(
+                danger, rule.command_template,
+                "Arming a rule that fires a dangerous command needs authorized-use consent.")), 403
         auto_router.remove_rule(name)
         rule.enabled = enabled
+        rule.confirmed = bool(danger)
         auto_router.add_rule(rule)
         _audit("rule_toggle", user=session.get("user"), name=name, enabled=enabled)
+        socketio.emit("safety_changed")
         return jsonify({"status": "ok", "name": name, "enabled": enabled})
 
     @app.route("/api/tails")

@@ -154,7 +154,7 @@ class CrossCommHub:
         )
 
         # Routing rules engine — subscribes to target.added and dispatches via our own send sink.
-        self.router = AutoRouter(self.bus, self.send_to_port)
+        self.router = AutoRouter(self.bus, self.send_to_port, needs_confirm=self._needs_confirm)
 
         # Unified Action Broadcast — one verb -> every connected device's native command; results
         # converge via the same ingestor/pool. Imported locally to match the window's original layering.
@@ -385,6 +385,16 @@ class CrossCommHub:
             log.exception("send_to_port %s failed", port)
             return False
         return True
+
+    def _needs_confirm(self, port: str, text: str) -> bool:
+        """Whether a person typing *text* to *port* would have to confirm it first: the same two
+        questions every other send path asks, for the firmware on that port."""
+        from src.config.settings import load_settings
+        from src.core import safety
+
+        dev = self.dm.get_device(port)
+        danger = safety.command_danger(text, dev.firmware if dev is not None else "")
+        return safety.confirmation_required(danger, load_settings())
 
     def _note_command_sent(self, port: str, command: str) -> None:
         # A list-clear or reboot sent by ANY path flushes the port's parser scan ordinals, so a

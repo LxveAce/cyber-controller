@@ -273,16 +273,18 @@
     if (s) s.click();
   });
 
-  // F2 armed-state: the SAFE lamps flip to ARMED whenever a transmit-consent is currently affirmed
-  // (Broadcast or Macro "authorized use"). There is no persistent hidden arm — the lamps track the
-  // live consent checkboxes and revert to SAFE the instant they're cleared, so the operator always
-  // sees whether transmitting actions are armed. safety.py's per-action gate is unaffected; this is
-  // an honest visual mirror, not a new control.
-  function setArmed(on) {
+  // F2 armed-state: the SAFE lamps read ARMED while a transmit-consent is ticked on this page
+  // (Broadcast or Macro "authorized use") or while the server holds a routing rule that can send a
+  // dangerous command on its own. A rule stays armed across reloads and in Simple mode, where its
+  // own tab is hidden, so the lamp has to ask the server (/api/safety-state). The lamp mirrors
+  // state. It is not a control.
+  var safetyState = { armed: false, armed_rules: [], gates: [] };
+  function setArmed(on, why) {
     ["lamp-top", "armlamp-sel", "armlamp-op"].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
       el.classList.toggle("armed", on);
+      el.title = why;
       var t = el.querySelector(".lt");
       if (t) t.textContent = on ? "ARMED" : "SAFE";
     });
@@ -290,17 +292,20 @@
   function refreshArmed() {
     var bc = document.getElementById("bc-consent");
     var mc = document.getElementById("macro-consent");
-    setArmed(!!((bc && bc.checked) || (mc && mc.checked)));
+    var rules = safetyState.armed === true ? safetyState.armed_rules || [] : [];
+    var ticked = !!((bc && bc.checked) || (mc && mc.checked));
+    setArmed(ticked || rules.length > 0, rules.length ?
+      "A routing rule can send a dangerous command on its own: " + rules.join(", ") :
+      ticked ? "Authorized use is ticked for broadcasts or macros." : "");
   }
   ["bc-consent", "macro-consent"].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener("change", refreshArmed);
   });
 
-  // Safety state the server holds. `gates` lists the boards waiting at a Dead Man's Switch prompt.
-  // A line typed at that prompt can count as a wrong password and the firmware wipes the board
-  // after too many, so the server refuses every write to such a port except the unlock below.
-  var safetyState = { gates: [] };
+  // `safetyState.gates` lists the boards waiting at a Dead Man's Switch prompt. A line typed at
+  // that prompt can count as a wrong password and the firmware wipes the board after too many,
+  // so the server refuses every write to such a port except the unlock below.
   var safetyRequest = 0;
   var gatePanel = document.getElementById("gate-panel");
   function gateFor(port) {
@@ -2219,6 +2224,12 @@
     }
   }
   initMacros();
+
+  // A rule armed, disarmed or removed in any tab moves the SAFE lamp here at once.
+  (function () {
+    var s = ensureSocket();
+    if (s) s.on("safety_changed", refreshSafetyState);
+  })();
 
   // OPERATE ▸ Broadcast — one command → many checked devices. Offensive
   // commands are gated by the "authorized use" chip + a server-side re-check; recon fans out freely.

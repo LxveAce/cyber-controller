@@ -137,8 +137,8 @@ def test_error_state_reflects_in_device_connected(monkeypatch):
     """A mid-session serial ERROR (not a full unplug) must flip Device.connected False, so the UI stops
     showing 'connected' and the AutoRouter stops silently dropping routed commands to a dead port."""
     import src.core.device_manager as DM
-    from src.models.device import Device
     from src.core.serial_handler import ConnectionState
+    from src.models.device import Device
 
     class _StatefulFake:
         def __init__(self, port, baud=115200, line_ending="\n"):

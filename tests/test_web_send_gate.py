@@ -25,6 +25,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.models.device import Device
+from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
@@ -714,3 +715,117 @@ def test_playback_stops_when_the_board_drops_to_its_gate_prompt(rig, tmp_path, m
     result = _finished(done)[0]
     assert result["success"] is False and "Dead Man's Switch" in result["message"]
     assert conn.wire == ["reboot\n"]
+
+
+# ── routing rules: armed on the server, shown by the lamp, judged again when they fire ──
+
+def _rules(rig, monkeypatch, port="COM7", firmware="marauder"):
+    conn = rig.open(port, firmware=firmware)
+    hub = CrossCommHub(rig.dm, rig.bus, rig.pool)
+    rig.start(auto_router=hub.router)
+    emitted: list[tuple[str, dict]] = []
+    emit = rig.sio.emit
+
+    def capture(event, data=None, **kwargs):
+        emitted.append((event, data))
+        return emit(event, data, **kwargs)
+
+    monkeypatch.setattr(rig.sio, "emit", capture)
+    return hub, conn, emitted
+
+
+def _state(rig):
+    return rig.client.get("/api/safety-state").get_json()
+
+
+def _add_rule(rig, command, name="r", **extra):
+    return rig.post("/api/rules", {
+        "name": name, "command_template": command, "device_port": "COM7", "cooldown": 0, **extra})
+
+
+def _see_ap(rig, ssid="lab-ap", mac="AA:BB:CC:DD:EE:FF"):
+    rig.pool.add(Target(target_type=TargetType.AP, mac=mac, ssid=ssid, channel=6, rssi=-50))
+
+
+def test_an_enabled_rule_that_fires_a_dangerous_command_reports_armed(rig, monkeypatch):
+    hub, conn, emitted = _rules(rig, monkeypatch)
+    assert _state(rig)["armed"] is False
+
+    refused = _add_rule(rig, "attack -t deauth")
+    assert refused.status_code == 403 and refused.get_json()["danger"] == "lab-only"
+    added = _add_rule(rig, "attack -t deauth", consent=True)
+    assert added.status_code == 201 and added.get_json()["enabled"] is False
+    assert _state(rig)["armed"] is False
+
+    assert rig.post("/api/rules/toggle", {"name": "r", "enabled": True}).status_code == 403
+    assert rig.post(
+        "/api/rules/toggle", {"name": "r", "enabled": True, "consent": True}).status_code == 200
+    state = _state(rig)
+    assert state["armed"] is True and state["armed_rules"] == ["r"]
+    assert ("safety_changed", None) in emitted
+
+    _see_ap(rig)
+    assert conn.wire == ["attack -t deauth\n"]
+
+    assert rig.post("/api/rules/toggle", {"name": "r", "enabled": False}).status_code == 200
+    assert _state(rig)["armed"] is False
+    hub.close()
+
+
+def test_a_safe_rule_does_not_arm_the_lamp(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    assert _add_rule(rig, "channel -s {channel}").get_json()["enabled"] is True
+    assert _state(rig) == {"armed": False, "armed_rules": [], "gates": []}
+    _see_ap(rig)
+    assert conn.wire == ["channel -s 6\n"]
+    hub.close()
+
+
+def test_a_rule_template_keeps_the_danger_of_its_catalog_entry(rig, monkeypatch):
+    hub, _conn, _emitted = _rules(rig, monkeypatch)
+    assert _add_rule(rig, "spoofat -t {channel}").status_code == 403
+    hub.close()
+
+
+def test_a_refused_fire_is_shown_on_the_board_s_terminal(rig, monkeypatch):
+    hub, conn, emitted = _rules(rig, monkeypatch)
+    assert _add_rule(rig, "{ssid}").get_json()["enabled"] is True
+
+    _see_ap(rig, ssid="attack -t deauth")
+    assert conn.wire == []
+    lines = [data["line"] for event, data in emitted if event == "serial_output"]
+    assert lines == ["[rule 'r' did not fire: the target's name reads as a dangerous command]"]
+    hub.close()
+
+
+def test_a_rule_that_became_dangerous_after_it_was_enabled_cannot_fire(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch, firmware="")
+    assert _add_rule(rig, "START").get_json()["enabled"] is True
+    rig.dm.set_firmware("COM7", "bluestress")
+
+    assert _state(rig)["armed"] is False
+    _see_ap(rig)
+    assert conn.wire == []
+    hub.close()
+
+
+def test_rules_follow_the_safety_settings(rig, monkeypatch, settings):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    settings(confirm=False)
+
+    added = _add_rule(rig, "attack -t deauth")
+    assert added.status_code == 201 and added.get_json()["enabled"] is False
+    assert rig.post("/api/rules/toggle", {"name": "r", "enabled": True}).status_code == 200
+    assert _state(rig)["armed"] is True
+    _see_ap(rig)
+    assert conn.wire == ["attack -t deauth\n"]
+    hub.close()
+
+
+def test_a_rule_does_not_fire_into_a_gated_port(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    _add_rule(rig, "scanall")
+    conn.emit(PROMPT_LINE)
+    _see_ap(rig)
+    assert conn.wire == []
+    hub.close()
