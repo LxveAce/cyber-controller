@@ -19,7 +19,7 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
-.app{display:grid;grid-template-columns:196px 1fr;grid-template-rows:44px 1fr;height:100vh;overflow:hidden}
+.app{display:grid;grid-template-columns:196px minmax(0,1fr);grid-template-rows:44px minmax(0,1fr);height:100vh;overflow:hidden}
 
 /* top bar */
 .topbar{grid-column:1 / 3;display:flex;align-items:center;gap:14px;padding:0 14px;background:var(--rail);border-bottom:1px solid var(--bd2)}
@@ -40,6 +40,9 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 
 /* rail */
 .rail{background:var(--rail);border-right:1px solid var(--bd2);padding:8px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.rail-tabs{display:flex;flex-direction:column;flex:1;gap:2px}
+.rail-menu{display:none}
+.rail-backdrop{background:var(--bg);opacity:.7}
 .navitem{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;color:var(--mut);cursor:pointer;border-left:3px solid transparent;user-select:none}
 .navitem .g{width:20px;display:inline-flex;align-items:center;justify-content:center;opacity:.9}
 .navitem .g svg{width:16px;height:16px}
@@ -55,7 +58,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 .main{min-width:0;min-height:0;overflow:auto;padding:14px 16px 40px}
 .view{display:none}
 .view.on{display:block}
-.subtabs{display:flex;gap:4px;border-bottom:1px solid var(--bd2);margin:-2px 0 14px}
+.subtabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--bd2);margin:-2px 0 14px}
 .subtabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:7px 13px;cursor:pointer;font:inherit;font-weight:600;font-size:12.5px}
 .subtabs button.on{color:var(--tx2);border-bottom-color:var(--acc)}
 .sub{display:none}
@@ -78,7 +81,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 
 /* cards / grid */
 .grid{display:grid;gap:12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px 13px}
+.card{min-width:0;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px 13px}
 /* Empty-state / placeholder panel — one component instead of the inline string duped across surfaces.
    Uses the previously-dead --card2 token. Override padding inline where a tighter panel is wanted. */
 .card2{background:var(--card2);text-align:center;color:var(--mut);padding:22px;border:1px dashed var(--bd);border-radius:7px}
@@ -137,7 +140,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 .btn.warn{border-color:#8a6100;color:var(--amber)}
 .btn.sm{padding:4px 9px;font-size:11px}
 .btn.wide{width:100%;text-align:center}
-.field{background:var(--bg);border:1px solid var(--bd);border-radius:6px;color:var(--tx);padding:6px 9px;font:inherit;font-size:12px;width:100%}
+.field{min-width:0;max-width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:6px;color:var(--tx);padding:6px 9px;font:inherit;font-size:12px;width:100%}
 select.field{appearance:none}
 
 /* command grid (Operate console) */
@@ -255,7 +258,8 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 /* Screen-reader-only text: reachable by assistive tech, off-screen for sighted users (the page h1). */
 .visually-hidden{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 /* A link-styled button — keeps the Rescan control a real <button> (keyboard + role) while looking inline. */
-.linkbtn{background:none;border:0;color:var(--acc);cursor:pointer;font:inherit;padding:0}
+.text-link{color:var(--acc-lt)}
+.linkbtn{background:none;border:0;color:var(--acc-lt);cursor:pointer;font:inherit;padding:0}
 .linkbtn:hover{text-decoration:underline}
 
 /* Keep the flash transcript on screen while the catalog scrolls independently. Driven by a JS-toggled
@@ -298,7 +302,7 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
  .fw-workspace{gap:8px;grid-template-rows:minmax(0,1fr) minmax(104px,25%)}
  .fw-workspace .card{padding:8px}
  .fw-workspace h3{margin-bottom:5px}
- .fw-output h3{display:none}
+ .fw-output h3{display:flex}
 }
 
 /* Layout display rules must not expose intentionally hidden controls. */
@@ -363,3 +367,53 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .incident-scroll table { width: 100%; border-collapse: collapse; }
 #incident-allclear-note:not(:empty) { color: #e0a34e; }
 #incident-preview:empty { display: none; }
+
+/* Narrow workspace: the rail overlays content; controls and text retain their full width. */
+.settings-grid{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.table-scroll{max-width:100%;overflow:auto}
+.table-scroll:focus-visible,.rail-menu:focus-visible,.view-title:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+@keyframes rail-enter{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+@media(max-width:719px){
+ .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .topbar{grid-column:1;flex-wrap:wrap;gap:8px;padding:8px}
+ .rail-menu{display:grid;flex:none}
+ .brand{min-width:0;flex:1 1 calc(100% - 44px);white-space:normal;border:0;padding:0}
+ .brand .mark{flex:none}
+ .topbar .crumb{order:1;flex-basis:100%;white-space:normal;overflow:visible}
+ .topbar .spacer{display:none}
+ .topbar .icon-btn{flex:none}
+ .lamp,.icon-btn{min-height:28px;height:auto}
+ .seg{flex-wrap:wrap;max-width:100%}
+ .rail,.rail-backdrop,.main{grid-column:1;grid-row:2}
+ .rail{width:min(18rem,calc(100vw - 36px));min-height:0;z-index:20}
+ .rail-open .rail{animation:rail-enter .16s ease-out}
+ .rail-backdrop{z-index:10}
+ .rail-tabs{min-height:min-content}
+ .navitem{flex-wrap:wrap;min-width:0}
+ .navitem .lbl{overflow-wrap:anywhere;min-width:0}
+ .navitem .g{flex:none}
+ .main{padding:12px 10px 32px}
+ .view-title.visually-hidden{position:static!important;width:auto;height:auto;margin:0 0 10px;overflow:visible;clip:auto;white-space:normal;font-size:16px;color:var(--tx2)}
+ .card{padding:11px}
+ .card > h3,.card.collapsible>summary{flex-wrap:wrap}
+ .card > h3 .r,.card.collapsible>summary .r{white-space:normal;overflow:visible;text-overflow:clip}
+ .row > *,.between > *{min-width:0;max-width:100%}
+ .between,.pill-row,.notebar,.terminput{flex-wrap:wrap}
+ .btn,.chip,.pill-row button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+ .settings-grid,.cmdgrid{grid-template-columns:minmax(0,1fr)}
+ .tiles{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
+ .main.fw-mode{overflow:auto;padding-bottom:32px}
+ .main.fw-mode .view.on{height:auto;display:block}
+ .fw-workspace{display:flex;flex-direction:column}
+ .fw-setup{overflow:visible;display:block}
+ .fw-setup > * + *{margin-top:12px}
+ .fwrow{grid-template-columns:minmax(0,1fr);justify-items:start}
+ .fwrow-name{white-space:normal;overflow:visible}
+ .fw-output #fw-log{flex:auto;height:150px}
+ .maplegend{position:static;margin:8px;max-width:100%}
+ .mapover{position:static;flex-wrap:wrap;margin:8px}
+}
+@media(prefers-reduced-motion:reduce){.rail-open .rail{animation:none}}
+
+.map-mode-controls{margin:-2px 0 10px;gap:6px}
+.switch-spaced{margin-bottom:6px}

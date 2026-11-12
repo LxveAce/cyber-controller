@@ -66,14 +66,13 @@
   var crumbNames = { device: "DEVICE", hunt: "HUNT", operate: "OPERATE", crack: "CRACK", map: "MAP", "offline-data": "OFFLINE DATA", terminal: "TERMINAL", settings: "SETTINGS" };
   var crumb = document.getElementById("crumb");
 
-  // The rail is a real tablist so keyboard/switch users can reach every surface, not just mouse
-  // users (WCAG 2.1.1 keyboard + 4.1.2 name/role/value). Roving tabindex: only the active tab is in
-  // the tab order; arrows move between tabs and activate them.
+  // Keep the navigation landmark around a roving-tabindex tablist.
   var rail = document.getElementById("rail");
   var navitems = Array.prototype.slice.call(rail.querySelectorAll(".navitem"));
-  rail.setAttribute("role", "tablist");
-  rail.setAttribute("aria-orientation", "vertical");
-  rail.setAttribute("aria-label", "Primary");
+  var railTabs = document.getElementById("rail-tabs");
+  railTabs.setAttribute("role", "tablist");
+  railTabs.setAttribute("aria-orientation", "vertical");
+  railTabs.setAttribute("aria-label", "Workspace");
   navitems.forEach(function (n) {
     var on = n.classList.contains("on");
     n.setAttribute("role", "tab");
@@ -121,9 +120,53 @@
     if (focusIt) it.focus();
   }
 
+  var railMenu = document.getElementById("rail-menu");
+  var railBackdrop = document.getElementById("rail-backdrop");
+  var narrowRail = window.matchMedia("(max-width: 719px)");
+  var drawerOpen = false;
+
+  function setDrawer(open, focusTarget) {
+    drawerOpen = narrowRail.matches && open;
+    document.getElementById("app").classList.toggle("rail-open", drawerOpen);
+    rail.hidden = narrowRail.matches && !drawerOpen;
+    railBackdrop.hidden = !drawerOpen;
+    railMenu.setAttribute("aria-expanded", drawerOpen ? "true" : "false");
+    railMenu.setAttribute("aria-label", drawerOpen ? "Close navigation" : "Open navigation");
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function chooseNav(it) {
+    activateNav(it, false);
+    if (narrowRail.matches) {
+      var heading = document.querySelector('.view[data-view="' + it.dataset.view + '"]').querySelector(".view-title");
+      setDrawer(false, heading);
+    }
+  }
+
+  railMenu.addEventListener("click", function () {
+    setDrawer(!drawerOpen, drawerOpen ? railMenu : rail.querySelector(".navitem.on"));
+  });
+  railBackdrop.addEventListener("click", function () { setDrawer(false, railMenu); });
+  document.addEventListener("keydown", function (e) {
+    if (!drawerOpen) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setDrawer(false, railMenu);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      (document.activeElement === railMenu ? rail.querySelector(".navitem.on") : railMenu).focus();
+    }
+  });
+  narrowRail.addEventListener("change", function () {
+    var target = narrowRail.matches && rail.contains(document.activeElement) ? railMenu : null;
+    if (!narrowRail.matches && document.activeElement === railMenu) target = rail.querySelector(".navitem.on");
+    setDrawer(false, target);
+  });
+  setDrawer(false);
+
   rail.addEventListener("click", function (e) {
     var it = e.target.closest(".navitem");
-    if (it) activateNav(it, false);
+    if (it) chooseNav(it);
   });
   rail.addEventListener("keydown", function (e) {
     var cur = document.activeElement && document.activeElement.closest ? document.activeElement.closest(".navitem") : null;
@@ -134,7 +177,7 @@
     else if (e.key === "ArrowUp" || e.key === "ArrowLeft") next = (idx - 1 + navitems.length) % navitems.length;
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = navitems.length - 1;
-    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateNav(navitems[idx], true); return; }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseNav(navitems[idx]); return; }
     else return;
     e.preventDefault();
     activateNav(navitems[next], true);
