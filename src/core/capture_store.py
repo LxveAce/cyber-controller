@@ -15,11 +15,14 @@ ingest branch (slice 2), the Captures table + export (slices 3-4) and the crack 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
+
+log = logging.getLogger(__name__)
 
 
 class CaptureStore:
@@ -153,12 +156,16 @@ class CaptureStore:
         if not isinstance(data, list):
             return
         with self._lock:
-            for d in data:
+            for index, d in enumerate(data):
                 try:
                     rec = CaptureRecord.from_dict(d)
+                    if not isinstance(rec.bssid, str) or not isinstance(rec.capture_type, str):
+                        raise ValueError("invalid capture identity")
+                    key = rec.key
                 except (TypeError, ValueError, KeyError):
+                    log.warning("Skipping invalid capture row %d in %s", index, self._persist_path)
                     continue   # skip a single malformed row, keep the rest
-                self._captures[rec.key] = rec
+                self._captures[key] = rec
 
     def _autosave(self) -> None:
         """Rewrite the whole library to disk atomically (temp file + os.replace). No-op when

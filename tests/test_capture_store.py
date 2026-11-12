@@ -5,8 +5,12 @@ hardware — pure model + store."""
 
 from __future__ import annotations
 
+import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+
+import pytest
 
 from src.core import capture_store
 from src.core.capture_store import CaptureStore
@@ -215,3 +219,19 @@ def test_concurrent_saves_keep_the_newest_library(tmp_path, monkeypatch):
     assert sorted(record.bssid for record in restored.all()) == [
         "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"
     ]
+
+
+@pytest.mark.parametrize("bad_identity", [{"bssid": None}, {"capture_type": None}])
+def test_invalid_saved_identity_keeps_valid_rows(tmp_path, caplog, bad_identity):
+    path = tmp_path / "captures.json"
+    good = CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="pmkid", ssid="lab").to_dict()
+    path.write_text(json.dumps([good, {**good, **bad_identity}]), encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="src.core.capture_store"):
+        restored = CaptureStore(persist_path=str(path))
+
+    assert [record.to_dict() for record in restored.all()] == [good]
+    warnings = [record for record in caplog.records if record.name == "src.core.capture_store"]
+    assert len(warnings) == 1
+    assert "row 1" in warnings[0].getMessage()
+    assert str(path) in warnings[0].getMessage()
