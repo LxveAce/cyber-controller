@@ -11,6 +11,13 @@ from .model import SCAN_ID_RE, Scan, new_scan_id, scan_from_json, scan_to_json
 from .nmap_xml import parse_nmap_xml
 
 
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except RuntimeError as error:
+        raise ValueError("The scan path cannot be resolved.") from error
+
+
 def _atomic_write(path: Path, data: bytes):
     temporary = None
     try:
@@ -32,21 +39,21 @@ def _write_scan(folder: Path, scan: Scan):
 
 class ScanStore:
     def __init__(self, root: Path):
-        self.root = Path(root).resolve()
+        self.root = _resolved(Path(root))
         self._live: set[str] = set()
 
     def _folder(self, scan_id: str) -> Path:
         if not isinstance(scan_id, str) or not SCAN_ID_RE.fullmatch(scan_id):
             raise ValueError("The scan ID is invalid.")
         folder = self.root / scan_id
-        if folder.resolve().parent != self.root or folder.is_symlink():
+        if _resolved(folder).parent != self.root or folder.is_symlink():
             raise ValueError("The scan folder must be a direct child of the scan store.")
         return folder
 
     def _file(self, scan_id: str, filename: str) -> Path:
         folder = self._folder(scan_id)
         path = folder / filename
-        if path.resolve().parent != folder.resolve() or path.is_symlink():
+        if _resolved(path).parent != _resolved(folder) or path.is_symlink():
             raise ValueError("The scan file must be inside its scan folder.")
         return path
 
@@ -63,7 +70,7 @@ class ScanStore:
                 _atomic_write(staging / "nmap.xml", raw_xml)
             staging.rename(folder)
         except BaseException:
-            if staging.resolve().parent == self.root and not staging.is_symlink():
+            if _resolved(staging).parent == self.root and not staging.is_symlink():
                 shutil.rmtree(staging)
             raise
         return folder
