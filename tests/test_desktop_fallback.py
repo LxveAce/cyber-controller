@@ -79,6 +79,57 @@ def test_browser_is_the_last_resort_after_both_shells(shells, monkeypatch):
     assert calls == ["server closed", "qt", "browser mode"]
 
 
+def _no_webview(install):
+    def no_runtime():
+        raise RuntimeError("WebView2Loader.dll not found")
+
+    install(fake_webview(start=no_runtime))
+
+
+def test_a_qt_window_that_fails_to_start_still_leads_to_the_browser(shells, monkeypatch):
+    calls, install = shells
+    _no_webview(install)
+
+    def qt(*a, **k):
+        calls.append("qt")
+        raise RuntimeError("QtWebEngine could not start")
+
+    monkeypatch.setattr(app, "_launch_desktop_qt", qt)
+    assert _launch() == 0
+    assert calls == ["server closed", "qt", "browser mode"]
+
+
+def test_a_qt_runtime_that_did_not_stop_is_not_followed_by_a_browser(shells, monkeypatch):
+    # A second runtime beside one that is still up would duplicate its listener and callbacks.
+    from src.ui.web.server_lifecycle import DesktopCleanupError
+
+    calls, install = shells
+    _no_webview(install)
+
+    def qt(*a, **k):
+        calls.append("qt")
+        raise DesktopCleanupError("web runtime cleanup did not complete")
+
+    monkeypatch.setattr(app, "_launch_desktop_qt", qt)
+    with pytest.raises(DesktopCleanupError):
+        _launch()
+    assert calls == ["server closed", "qt"]
+
+
+def test_a_qt_shell_chosen_by_name_reports_its_own_failure(shells, monkeypatch):
+    calls, _install = shells
+    monkeypatch.setenv("CC_DESKTOP_SHELL", "qtweb")
+
+    def qt(*a, **k):
+        calls.append("qt")
+        raise RuntimeError("QtWebEngine could not start")
+
+    monkeypatch.setattr(app, "_launch_desktop_qt", qt)
+    with pytest.raises(RuntimeError, match="QtWebEngine could not start"):
+        _launch()
+    assert calls == ["qt"], "a shell picked by name has no fallback"
+
+
 def test_working_webview_needs_no_other_shell(shells):
     calls, install = shells
     webview = install(fake_webview())
