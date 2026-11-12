@@ -1,7 +1,7 @@
 # Cyber Controller — Future Roadmap
 
 Where the flagship goes next. Grounded in the current shipped reality (v2.0.0 stable: the
-reform web-SPA GUI plus Qt/Tk/TUI/Web front-ends, 5 flash backends, 14 protocol parsers, 51 profile JSONs,
+web workspace, in a desktop window or a browser, 5 flash backends, 14 protocol parsers, 51 profile JSONs,
 cross-comm AutoRouter, dead-man-switch submodule)
 and the planned support advertised on cybercontroller.org. **Principle that governs every line below:
 reliability over reach — a target is only marketed as *supported* once it is validated on real hardware.**

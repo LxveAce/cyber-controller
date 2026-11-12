@@ -2,8 +2,8 @@
 
 The ESP32 firmwares render their TFT menu locally and only expose a serial CLI, so Cyber Controller
 *reconstructs* each firmware's on-board menu as a tree of :class:`MenuNode` and binds every leaf to the
-firmware's real serial command. The web Device View (`src/ui/web`) renders from this model: an honest
-skin, not a pixel mirror. (The Qt pop-out skins were removed in the debloat; their operator
+firmware's real serial command. The web Device View (`src/ui/web`) renders from this model: an
+honest skin, not a pixel mirror. (The Qt pop-out skins were removed in the debloat; their operator
 capability now lives in the Operate console + the Devices terminal.)
 
 `menu_tree(firmware)` serializes a skin to a JSON-able tree with a per-leaf `danger` label (via the shared
