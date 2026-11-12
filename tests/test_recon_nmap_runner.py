@@ -172,3 +172,40 @@ def test_find_nmap_unavailable_returns_none(tmp_path, monkeypatch, failure):
 
     monkeypatch.setattr(nmap_runner.subprocess, "run", fake_version)
     assert nmap_runner.find_nmap(str(executable), which=lambda name: None, environ={}) is None
+
+
+@pytest.mark.parametrize("source", ["output", "xml"])
+def test_cancel_precedes_backlog_drain_and_keeps_final_results(tmp_path, source):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    host = b'<host><hostscript><script output="' + b'x' * 200 + b'"/></hostscript></host>'
+    host_count = 1000 if source == "xml" else 1
+    (tmp_path / "nmap.xml").write_bytes(OPEN + host * host_count + FINISH)
+    expected_lines = [f"line {index}\n" for index in range(1000)] if source == "output" else []
+    output, hosts = [], []
+
+    class BusyProcess:
+        stdout = io.StringIO("".join(expected_lines))
+        returncode = None
+        drained_at_stop = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.drained_at_stop = len(output) if source == "output" else len(hosts)
+            self.returncode = -15
+
+        def wait(self, timeout):
+            return self.returncode
+
+    process = BusyProcess()
+    scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                    on_output=output.append, on_host=hosts.append,
+                    on_progress=lambda progress: None,
+                    should_cancel=lambda: bool(output if source == "output" else hosts),
+                    popen=lambda *args, **kwargs: process)
+    assert 0 < process.drained_at_stop < 1000
+    assert scan.state == "cancelled"
+    assert output == expected_lines
+    assert len(hosts) == len(scan.hosts) == host_count

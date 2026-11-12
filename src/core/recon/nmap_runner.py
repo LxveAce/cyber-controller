@@ -62,11 +62,23 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         text=True, encoding="utf-8", errors="replace", bufsize=1, shell=False,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
-    lines: queue.SimpleQueue[str] = queue.SimpleQueue()
+    lines: queue.Queue[str] = queue.Queue(maxsize=256)
+    stop_reader = threading.Event()
+    reader_finished = threading.Event()
 
     def read_lines():
-        for line in process.stdout:
-            lines.put(line)
+        try:
+            for line in process.stdout:
+                while not stop_reader.is_set():
+                    try:
+                        lines.put(line, timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+                else:
+                    break
+        finally:
+            reader_finished.set()
 
     reader = threading.Thread(target=read_lines, name="nmap-output", daemon=True)
     reader.start()
@@ -75,10 +87,21 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
     last_percent = None
     last_line = ""
     cancelled = False
+    code = None
+
+    def cancel_if_requested():
+        nonlocal cancelled, code
+        if not cancelled and code is None and should_cancel():
+            code = process.poll()
+            if code is None:
+                cancelled = True
+                _stop(process)
+                code = process.poll()
 
     def drain_output():
         nonlocal last_line
-        while True:
+        count = 0
+        for _ in range(128):
             try:
                 line = lines.get_nowait()
             except queue.Empty:
@@ -86,41 +109,50 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
             if line.strip():
                 last_line = line.strip()
             on_output(line)
+            count += 1
+            if code is None and should_cancel():
+                break
+        return count
 
     def read_xml():
         nonlocal offset, last_percent
         try:
             stream = xml_path.open("rb")
         except FileNotFoundError:
-            return
+            return False
         with stream:
             stream.seek(offset)
-            while chunk := stream.read(65536):
+            chunk = stream.read(65536)
+            if chunk:
                 for host in feed.feed(chunk):
                     on_host(host)
+                    cancel_if_requested()
                 offset = stream.tell()
                 progress = feed.progress
                 if progress is not None and progress.percent != last_percent:
                     last_percent = progress.percent
                     on_progress(progress)
+            return bool(chunk)
 
     try:
         while True:
-            drain_output()
-            read_xml()
-            if should_cancel() and process.poll() is None:
-                cancelled = True
-                _stop(process)
-            code = process.poll()
-            if code is not None:
-                reader.join(timeout=1)
-                drain_output()
-                read_xml()
+            was_running = code is None
+            cancel_if_requested()
+            output_count = drain_output()
+            cancel_if_requested()
+            xml_read = read_xml()
+            cancel_if_requested()
+            if code is None:
+                code = process.poll()
+            if (not was_running and reader_finished.is_set() and lines.empty()
+                    and not xml_read):
                 break
-            time.sleep(0.02)
+            if not output_count and not xml_read:
+                time.sleep(0.02)
     finally:
         if process.poll() is None:
             _stop(process)
+        stop_reader.set()
         reader.join(timeout=1)
         if not reader.is_alive():
             process.stdout.close()
