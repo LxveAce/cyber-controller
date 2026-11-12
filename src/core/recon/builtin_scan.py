@@ -298,7 +298,9 @@ def run_scan(
         id=scan_id,
         engine="builtin",
         label="Built-in TCP scan",
-        command=f"builtin -p {ports_text} {' '.join(targets.specs)}",
+        # -Pn, as in Nmap: every target is treated as up and its ports are tried.
+        command=(f"builtin{'' if options.discovery else ' -Pn'} -p {ports_text} "
+                 f"{' '.join(targets.specs)}"),
         targets=list(targets.specs),
         started_at=datetime.fromtimestamp(started, timezone.utc).isoformat(),
         scanner=f"Cyber Controller {__version__}",
