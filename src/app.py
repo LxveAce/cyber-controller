@@ -730,6 +730,9 @@ def _start(args: argparse.Namespace) -> int:
             except Exception:
                 log.warning("Launcher dialog unavailable; defaulting to --ui web")
                 args.ui = "web"
+            if args.ui == "quit":
+                log.info("The interface chooser was closed; nothing was started.")
+                return 0
 
     # Accept older --ui names (qt/qtweb/webview/tk/tui) but run them as one of the two current modes.
     if args.ui in _UI_LEGACY:
