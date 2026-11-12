@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 import string
 import tempfile
 import threading
@@ -322,21 +323,51 @@ def disarm_duress_wipe() -> None:
     _locked_config_update(_disarm)
 
 
+def _is_link(info: os.stat_result) -> bool:
+    """A symbolic link, a junction or any other reparse point."""
+    return (stat.S_ISLNK(info.st_mode)
+            or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
 def _secure_delete(path: Path) -> bool:
     """Best-effort secure delete: overwrite content then unlink. Returns True ONLY when the file is
     verifiably gone afterwards — an anti-forensic control must never report a wipe it did not perform,
     so a swallowed PermissionError (file held open / read-only) must surface as a False result to the
     caller. (Honest caveat: on SSDs with wear-levelling/TRIM, overwrite is not a forensic guarantee —
-    it destroys the live copy.)"""
+    it destroys the live copy.)
+
+    Only a plain file with one name is touched. A link, a junction, a folder, or a file that has a
+    second hard link is left as it is and reported as not deleted: an overwrite through any of
+    those destroys content that lives somewhere else. The file that was looked at is compared
+    with the file that was opened, so a name swapped in between is not written to either."""
+    path = Path(path)
     try:
-        if path.exists() and path.is_file():
-            n = max(path.stat().st_size, 1)
-            with open(path, "r+b", buffering=0) as fh:
-                for _ in range(2):
-                    fh.seek(0)
-                    fh.write(os.urandom(n))
-                    fh.flush()
-                    os.fsync(fh.fileno())
+        seen = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if _is_link(seen) or not stat.S_ISREG(seen.st_mode) or seen.st_nlink > 1:
+        log.error("secure delete: %s is not a plain file with a single name, left untouched", path)
+        return False
+    try:
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            opened = os.fstat(fd)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or not os.path.samestat(seen, opened)):
+                log.error("secure delete: %s changed while it was being opened, left untouched",
+                          path)
+                return False
+            n = max(opened.st_size, 1)
+            for _ in range(2):
+                os.lseek(fd, 0, os.SEEK_SET)
+                junk = os.urandom(n)
+                while junk:
+                    junk = junk[os.write(fd, junk):]
+                os.fsync(fd)
+        finally:
+            os.close(fd)
         os.remove(path)
     except FileNotFoundError:
         pass
@@ -345,7 +376,38 @@ def _secure_delete(path: Path) -> bool:
             path.unlink()
         except OSError:
             pass
-    return not path.exists()
+    return not os.path.lexists(path)
+
+
+def _files_under(top: Path):
+    """Every file under *top*, without passing through a link or a junction.
+
+    The duress wipe overwrites what this yields. Followed, a link placed inside the container
+    would lead it to files that belong to something else."""
+    try:
+        if _is_link(os.lstat(top)):
+            return
+    except OSError:
+        return
+    pending = [Path(top)]
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                found = list(entries)
+        except OSError:
+            continue
+        for entry in found:
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_link(info):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(Path(entry.path))
+            else:
+                yield Path(entry.path)
 
 
 def trigger_duress_wipe() -> bool:
@@ -396,16 +458,19 @@ def _trigger_duress_wipe_owned() -> bool:
         log.exception("duress wipe: gate-config destruction failed")
     try:
         import shutil
-        secure_dir = _CONFIG_DIR / "secure"   # the secure_store container
-        if secure_dir.exists():
-            for p in secure_dir.rglob("*"):
-                if p.is_file():
-                    attempted = True
-                    if not _secure_delete(p):
-                        all_gone = False
-                        log.error("duress wipe: FAILED to destroy %s — secret may remain on disk", p)
+
+        from src.security import secure_store
+
+        secure_dir = secure_store.container_dir()
+        if os.path.lexists(secure_dir):
+            for p in _files_under(secure_dir):
+                attempted = True
+                if not _secure_delete(p):
+                    all_gone = False
+                    log.error("duress wipe: FAILED to destroy %s — secret may remain on disk", p)
+            # rmtree removes a link or a junction itself and does not go through it.
             shutil.rmtree(secure_dir, ignore_errors=True)
-            if secure_dir.exists():
+            if os.path.lexists(secure_dir):
                 all_gone = False
                 log.error("duress wipe: FAILED to remove secure container %s — secrets may remain", secure_dir)
     except Exception:
