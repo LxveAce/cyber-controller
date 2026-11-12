@@ -138,6 +138,11 @@ def _no_probe_waits(monkeypatch):
     monkeypatch.setattr(handshake.time, "sleep", lambda _seconds: None)
 
 
+def _run(put):
+    """An admission wrapper that lets every write through, for tests about the write itself."""
+    return put()
+
+
 def _device() -> Device:
     return Device(port="COM_RECEIPT", firmware="marauder")
 
@@ -149,7 +154,7 @@ def _device() -> Device:
 def test_uncertain_receipt_is_attempted_once(disposition) -> None:
     conn = _ReceiptConn([disposition])
 
-    result = handshake.probe_device(conn, _device())
+    result = handshake.probe_device(conn, _device(), admitted=_run)
 
     assert result.health == "no-reply"
     assert conn.writes == ["help"]
@@ -165,7 +170,7 @@ def test_uncertain_receipt_waits_once_for_possible_in_flight_reply(
         lines.append("ESP32 Marauder v1.9.1")
 
     monkeypatch.setattr(handshake, "_wait_for_reply", deliver_reply)
-    result = handshake.probe_device(conn, _device())
+    result = handshake.probe_device(conn, _device(), admitted=_run)
 
     assert result.health == "alive"
     assert conn.writes == ["help"]
@@ -175,7 +180,7 @@ def test_uncertain_receipt_waits_once_for_possible_in_flight_reply(
 def test_definitely_not_written_receipt_is_not_replayed() -> None:
     conn = _ReceiptConn([_Disposition.DEFINITELY_NOT_WRITTEN])
 
-    handshake.probe_device(conn, _device())
+    handshake.probe_device(conn, _device(), admitted=_run)
 
     assert conn.writes == ["help"]
     assert conn.callbacks == []
@@ -186,7 +191,7 @@ def test_legacy_write_exception_is_attempted_once_without_log_leak(caplog) -> No
     conn = _FailingLegacyConn(RuntimeError(secret))
     caplog.set_level(logging.DEBUG, logger=handshake.__name__)
 
-    handshake.probe_device(conn, _device())
+    handshake.probe_device(conn, _device(), admitted=_run)
 
     assert conn.writes == ["help"]
     assert conn.callbacks == []
@@ -200,7 +205,7 @@ def test_receipt_writer_exception_is_attempted_once_without_log_leak(caplog) -> 
     conn = _ReceiptConn([RuntimeError(secret)])
     caplog.set_level(logging.DEBUG, logger=handshake.__name__)
 
-    handshake.probe_device(conn, _device())
+    handshake.probe_device(conn, _device(), admitted=_run)
 
     assert conn.writes == ["help"]
     assert conn.callbacks == []
@@ -225,7 +230,7 @@ def test_logging_failure_cannot_skip_uncertain_reply_observation(
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
     try:
-        result = handshake.probe_device(conn, _device())
+        result = handshake.probe_device(conn, _device(), admitted=_run)
     finally:
         logger.removeHandler(handler)
         logger.setLevel(prior_level)
@@ -260,7 +265,7 @@ def test_malformed_receipt_comparison_fails_closed_and_observes_once(
         lambda *_args, **_kwargs: waits.append(True),
     )
 
-    result = handshake.probe_device(conn, _device())
+    result = handshake.probe_device(conn, _device(), admitted=_run)
 
     assert result.health == "no-reply"
     assert conn.writes == ["help"]
@@ -269,14 +274,33 @@ def test_malformed_receipt_comparison_fails_closed_and_observes_once(
     assert conn.callbacks == []
 
 
-def test_host_complete_silence_keeps_bounded_retry_schedule() -> None:
+def test_host_complete_silence_gets_one_line_and_no_retry() -> None:
+    # A board that says nothing may be waiting at a Dead Man's Switch prompt, where each line can
+    # count as a wrong password. So a line that drew no answer is never followed by another.
     complete = _Disposition.HOST_WRITE_COMPLETE
     conn = _ReceiptConn([complete] * 6)
 
-    result = handshake.probe_device(conn, _device())
+    result = handshake.probe_device(conn, _device(), admitted=_run)
 
     assert result.health == "no-reply"
-    assert conn.writes == ["help", "status"] * 3
+    assert not result.alive and not result.identified
+    assert conn.writes == ["help"]
+    assert conn.callbacks == []
+
+
+def test_a_write_the_caller_does_not_admit_is_not_made() -> None:
+    conn = _ReceiptConn([_Disposition.HOST_WRITE_COMPLETE] * 2, reply=("ESP32 Marauder v1.9.1",))
+    asked: list[bool] = []
+
+    def first_only(put):
+        asked.append(True)
+        return put() if len(asked) == 1 else handshake.NOT_WRITTEN
+
+    result = handshake.probe_device(conn, _device(), admitted=first_only)
+
+    assert conn.writes == ["help"]          # status was asked for and refused
+    assert asked == [True, True]
+    assert result.identified
     assert conn.callbacks == []
 
 
@@ -316,7 +340,7 @@ def test_malformed_complete_receipt_stops_at_managed_adapter_boundary(
     monkeypatch: pytest.MonkeyPatch,
     shape: str,
 ) -> None:
-    from src.core.device_manager import DeviceManager
+    from src.core.device_manager import DeviceManager, Origin
 
     receipts = {
         "missing_counts": SimpleNamespace(
@@ -367,14 +391,14 @@ def test_malformed_complete_receipt_stops_at_managed_adapter_boundary(
     monkeypatch.setattr(
         handshake,
         "_probe_meshtastic_stream",
-        lambda _conn: raw_probes.append(True),
+        lambda _conn, **_kwargs: raw_probes.append(True),
     )
     conn = ManagedAdapter([])
     device = Device(port="COM_MALFORMED_RECEIPT", firmware="")
     manager = DeviceManager()
     manager.attach_connection(device, conn)
 
-    result = manager.probe(device.port, timeout=0)
+    result = manager.identify(device.port, origin=Origin.PERSON, timeout=0, settle=0)
 
     assert result.health == "no-reply"
     assert conn.writes == ["help"]
@@ -387,10 +411,11 @@ def test_malformed_complete_receipt_stops_at_managed_adapter_boundary(
 
 def test_later_command_failure_stops_remaining_commands_and_attempts() -> None:
     conn = _ReceiptConn(
-        [_Disposition.HOST_WRITE_COMPLETE, _Disposition.DELIVERY_UNCERTAIN]
+        [_Disposition.HOST_WRITE_COMPLETE, _Disposition.DELIVERY_UNCERTAIN],
+        reply=("ok",),
     )
 
-    handshake.probe_device(conn, _device())
+    handshake.probe_device(conn, _device(), admitted=_run)
 
     assert conn.writes == ["help", "status"]
     assert conn.callbacks == []
@@ -400,7 +425,7 @@ def test_failed_text_probe_does_not_fall_through_to_stream_probe() -> None:
     conn = _ReceiptAndStreamConn([_Disposition.DELIVERY_UNCERTAIN])
     device = Device(port="COM_UNKNOWN", firmware="")
 
-    handshake.probe_device(conn, device)
+    handshake.probe_device(conn, device, admitted=_run)
 
     assert conn.writes == ["help"]
     assert conn.raw_writes == []
@@ -423,7 +448,7 @@ def test_partial_text_callback_registration_is_removed_before_return() -> None:
             raise AssertionError("probe must not write without an observer")
 
     conn = _PartialRegistrationConn()
-    result = handshake.probe_device(conn, _device())
+    result = handshake.probe_device(conn, _device(), admitted=_run)
 
     assert result.health == "unknown"
     assert conn.callbacks == []
@@ -449,7 +474,7 @@ def test_partial_text_registration_control_exception_preserves_identity_after_cl
 
     conn = _PartialRegistrationConn()
     with pytest.raises(interruption_type) as caught:
-        handshake.probe_device(conn, _device())
+        handshake.probe_device(conn, _device(), admitted=_run)
 
     assert caught.value is interruption
     assert conn.callbacks == []
@@ -486,7 +511,7 @@ def test_text_probe_body_control_exception_survives_hostile_cleanup(
 
     conn = _InterruptedTextConn()
     with pytest.raises(interruption_type) as caught:
-        handshake.probe_device(conn, _device())
+        handshake.probe_device(conn, _device(), admitted=_run)
 
     assert caught.value is primary
     assert conn.writes == ["help"]
@@ -513,10 +538,10 @@ def test_text_probe_cleanup_control_exception_outranks_ordinary_body_failure(
     )
 
     with pytest.raises(KeyboardInterrupt) as caught:
-        handshake.probe_device(conn, _device())
+        handshake.probe_device(conn, _device(), admitted=_run)
 
     assert caught.value is cleanup_interruption
-    assert conn.writes == ["help", "status"]
+    assert conn.writes == ["help"]
     assert conn.callbacks == []
 
 
@@ -558,7 +583,7 @@ def test_raw_probe_does_not_inspect_legacy_writer_when_typed_writer_exists(
     )
     conn = _TypedRawConn()
 
-    assert handshake._probe_meshtastic_stream(conn, timeout=0.01)
+    assert handshake._probe_meshtastic_stream(conn, timeout=0.01, admitted=_run)
     assert len(conn.writes) == 1
     assert conn.callbacks == []
     assert conn.raw is False
@@ -606,7 +631,7 @@ def test_raw_probe_body_control_exception_survives_all_cleanup_failures(
 
     conn = _InterruptedRawConn()
     with pytest.raises(interruption_type) as caught:
-        handshake._probe_meshtastic_stream(conn, timeout=0)
+        handshake._probe_meshtastic_stream(conn, timeout=0, admitted=_run)
 
     assert caught.value is primary
     assert len(conn.writes) == 1
@@ -658,7 +683,7 @@ def test_raw_probe_normal_cleanup_propagates_first_control_and_attempts_all_step
 
     conn = _CleanupInterruptedRawConn()
     with pytest.raises(KeyboardInterrupt) as caught:
-        handshake._probe_meshtastic_stream(conn, timeout=0)
+        handshake._probe_meshtastic_stream(conn, timeout=0, admitted=_run)
 
     assert caught.value is restore_interruption
     assert len(conn.writes) == 1
@@ -684,7 +709,7 @@ def test_uncertain_raw_probe_observes_in_flight_reply_without_replay(
         lambda frames, _config_id: bool(frames),
     )
 
-    assert handshake._probe_meshtastic_stream(conn, timeout=0.01)
+    assert handshake._probe_meshtastic_stream(conn, timeout=0.01, admitted=_run)
     assert len(conn.raw_writes) == 1
     assert conn.byte_callbacks == []
     assert conn.raw is False
@@ -710,7 +735,7 @@ def test_raw_probe_logging_failure_cannot_erase_in_flight_reply(
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
     try:
-        assert handshake._probe_meshtastic_stream(conn, timeout=0.01)
+        assert handshake._probe_meshtastic_stream(conn, timeout=0.01, admitted=_run)
     finally:
         logger.removeHandler(handler)
         logger.setLevel(prior_level)
@@ -737,6 +762,7 @@ def test_raw_probe_with_unreadable_mode_is_best_effort_and_never_writes() -> Non
     assert not handshake._probe_meshtastic_stream(
         _UnreadableRawConnection(),
         timeout=0.01,
+        admitted=_run,
     )
 
 
@@ -749,7 +775,7 @@ def test_raw_probe_ignores_malformed_fromradio_frame_without_replay() -> None:
         raise_after_delivery=False,
     )
 
-    assert not handshake._probe_meshtastic_stream(conn, timeout=0)
+    assert not handshake._probe_meshtastic_stream(conn, timeout=0, admitted=_run)
     assert len(conn.raw_writes) == 1
     assert conn.byte_callbacks == []
     assert conn.raw is False
@@ -762,7 +788,7 @@ def test_host_complete_reply_preserves_classification_and_detaches_callback() ->
     )
     device = _device()
 
-    result = handshake.probe_device(conn, device)
+    result = handshake.probe_device(conn, device, admitted=_run)
 
     assert result.health == "alive"
     assert device.health == "alive"

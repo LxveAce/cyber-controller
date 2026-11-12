@@ -12,6 +12,7 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.lifecycle import ScopeClosedError
 from src.models.device import Device
+from tests.ports import identified
 
 
 class InertConnection:
@@ -54,6 +55,7 @@ def environment(firmware="marauder"):
     pool, conn = TargetPool(bus), InertConnection()
     dm.add_device(Device(port=conn.port, firmware=firmware))
     dm._connections[conn.port] = conn
+    identified(dm, conn.port)  # a stream backend starts only on an identified port
     return dm, bus, pool, conn
 
 
@@ -271,6 +273,7 @@ def test_late_old_mesh_detach_preserves_new_connection_registration(monkeypatch)
     try:
         assert started.wait(5)
         dm._connections[new.port] = new
+        identified(dm, new.port)
         dm._fire_conn_opened(new.port, new)
         replacement = new.mesh_backend
     finally:

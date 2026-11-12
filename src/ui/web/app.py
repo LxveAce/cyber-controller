@@ -1781,6 +1781,7 @@ def create_app(
             "safety": {
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
                 "suppress_all_warnings": s["safety"]["suppress_all_warnings"],
+                "identify_on_connect": s["safety"].get("identify_on_connect") is True,
             },
             "security": {"secure_container": s["security"]["secure_container"]},
             "vault": {"dir": s["vault"]["dir"]},
@@ -1892,6 +1893,7 @@ def create_app(
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")
+        _apply_bool("safety", "identify_on_connect")
         _apply_bool("security", "secure_container")
 
         vdir = _sec("vault").get("dir")
@@ -2292,6 +2294,8 @@ def create_app(
         """
         return jsonify(_gps_tracker.snapshot())
 
+    from src.core.device_manager import Origin, PortGated, PortState, SendRefused
+
     @app.route("/api/connect", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -2324,21 +2328,73 @@ def create_app(
                 _gps_connections[id(conn)] = conn
                 conn.remove_line_callback(_gps_line_cb)  # remove only this app's registration
                 conn.on_line(_gps_line_cb)
-        # Run the connect-time handshake probe so the firmware is actually DETECTED on the web path (the Qt
-        # device tab does this; without it a board flashed with, say, Marauder shows "no firmware" in the web
-        # UI because dev.firmware was never populated). Best-effort: a probe write can fail on a quiet board.
-        # The probe gives a Dead Man's Switch prompt time to show and writes nothing to a board at
-        # one. `gate` then carries what the board printed, for the unlock panel.
-        firmware = ""
-        try:
-            device_manager.probe(port)
-            dev = device_manager.get_device(port)
-            firmware = getattr(dev, "firmware", "") if dev else ""
-        except Exception:  # noqa: BLE001 — detection is best-effort; a connect must still succeed without it
-            log.debug("web connect probe failed on %s", port, exc_info=True)
+        # Listen first. A silent board may have printed its Dead Man's Switch prompt
+        # before the port opened, and any line could count as a wrong password.
+        # The device manager refuses automatic identification unless the user opted in.
+        # Otherwise the user can request it through /api/device/identify.
+        state = device_manager.listen(port)
+        if state is PortState.UNKNOWN:
+            try:
+                device_manager.identify(port, origin=Origin.IDENTIFY_ON_CONNECT)
+            except SendRefused:
+                pass  # No write if identification was disabled or the gate appeared.
+            except Exception:  # noqa: BLE001 -- a connect must still succeed without it
+                log.debug("web connect probe failed on %s", port, exc_info=True)
+            state = device_manager.port_state(port)
+        identified = state is PortState.IDENTIFIED
         _audit("device_connect", user=session.get("user"), port=port)
-        return jsonify({"status": "connected", "port": port, "firmware": firmware,
+        return jsonify({"status": "connected", "port": port,
+                        "firmware": _firmware_of(port) if identified else "",
+                        "identified": identified, "state": state.value if state else None,
                         "gate": _gate_body(port)})
+
+    @app.route("/api/device/identify", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_device_identify():
+        """Ask a connected board what it runs. The person's own act: it types ``help`` into the
+        board, and ``status`` once the board has answered. Only this makes a port identified, and
+        only an identified port takes the app's own sends (routing rules).
+
+        A port at its Dead Man's Switch prompt is refused like any other send. If the gate shows
+        in answer to the probe, the reply says so: that line may have counted as an attempt."""
+        if not cmd_limiter.allow(_client_ip()):
+            return jsonify({"error": "rate limited"}), 429
+        port = str(_json_body().get("port", ""))
+        if not port:
+            return jsonify({"error": "port is required"}), 400
+        if not _known_port(port):
+            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
+        if flash_engine.is_port_busy(port):
+            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+        conn = device_manager.get_connection(port)
+        if not conn or not conn.is_connected:
+            return jsonify({"error": f"No active connection on {port}"}), 400
+        try:
+            result = device_manager.identify(port, origin=Origin.PERSON)
+        except PortGated:
+            status, body = _gated(port)
+            return jsonify(body), status
+        except SendRefused as refusal:
+            return jsonify({"error": str(refusal)}), 400
+        except Exception:
+            log.exception("identify failed on %s", port)
+            return jsonify({"error": "internal error identifying the board"}), 500
+        if result is None:
+            return jsonify({"error": f"The connection on {port} changed while the board was "
+                                     "being identified. Nothing was recorded."}), 409
+        _audit("device_identify", user=session.get("user"), port=port,
+               identified=result.identified, gated=result.gated)
+        if result.gated:
+            return jsonify({
+                "error": f"{port} answered from its Dead Man's Switch prompt. The command that "
+                         "was sent may have counted as a failed attempt. Unlock the board "
+                         "before sending anything else.",
+                "gated": True, "gate": _gate_body(port)}), 409
+        state = device_manager.port_state(port)
+        return jsonify({"port": port, "identified": result.identified, "alive": result.alive,
+                        "firmware": result.firmware, "banner": result.banner,
+                        "state": state.value if state else None})
 
     @app.route("/api/remote-access")
     @requires_auth
@@ -2446,8 +2502,6 @@ def create_app(
     # All device writes share these checks. Safety settings govern when a dangerous
     # command requires explicit confirmation. A board waiting at its Dead Man's Switch
     # prompt must never receive a command.
-    from src.core import safety
-    from src.core.device_manager import PortGated, SendRefused
 
     def _confirmed(data: dict) -> bool:
         """A literal true under ``confirm``, or ``consent``, the Operate cards' name for it."""
@@ -2480,7 +2534,8 @@ def create_app(
             return 403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.")
         try:
-            device_manager.send_text(port, command)
+            # Every path through here starts at a person's own request.
+            device_manager.send_text(port, command, origin=Origin.PERSON)
         except PortGated:
             return _gated(port)
         except (SendRefused, ValueError) as refusal:
@@ -2750,7 +2805,12 @@ def create_app(
     @requires_auth
     def api_devices():
         # The registry can miss boards that were plugged in before startup.
-        return jsonify([d.to_dict() for d in _devices_for_display()])
+        rows = []
+        for d in _devices_for_display():
+            state = device_manager.port_state(d.port)
+            # unknown, gated or identified for an open port. None when it is not connected.
+            rows.append({**d.to_dict(), "port_state": state.value if state else None})
+        return jsonify(rows)
 
     @app.route("/api/targets")
     @requires_auth
@@ -2895,7 +2955,8 @@ def create_app(
         try:
             started = macro_recorder.play(
                 macro,
-                send_command=lambda c: device_manager.send_text(port, c),
+                # The person started this macro, so every step of it is theirs.
+                send_command=lambda c: device_manager.send_text(port, c, origin=Origin.PERSON),
                 variables=variables,
                 armed=True,  # the gate above is the confirmation the engine asks for
                 progress_callback=_progress,

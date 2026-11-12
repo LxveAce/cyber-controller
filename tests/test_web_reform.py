@@ -347,10 +347,8 @@ class _ProbeConn:
                     cb(ln)
 
 
-def test_web_connect_detects_firmware(monkeypatch):
-    # THE CYD-detection fix: /api/connect must run the handshake probe so a board already flashed with
-    # (e.g.) Marauder is actually DETECTED on the web path — not left showing "no firmware" because the
-    # web connect only opened the port. Regression guard for "a CYD flashed with marauder isn't picked up".
+def test_web_identify_detects_firmware(monkeypatch):
+    # Connect only listens. Identify asks the board which firmware it runs.
     dm = DeviceManager()
     dm.add_device(Device(port="COM9", name="ESP32", connected=False))
     conn = _ProbeConn(["ESP32 Marauder v1.12.3", "scanall", "sniffpmkid", "evilportal"])
@@ -364,6 +362,9 @@ def test_web_connect_detects_firmware(monkeypatch):
         sess["cred_gen"] = c.application.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
     r = c.post("/api/connect", json={"port": "COM9"}, headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    assert r.get_json()["identified"] is False and conn.writes == []
+    r = c.post("/api/device/identify", json={"port": "COM9"}, headers={"X-CSRF-Token": "tok"})
     assert r.status_code == 200
     assert r.get_json()["firmware"] == "marauder"
     assert dm.get_device("COM9").firmware == "marauder"

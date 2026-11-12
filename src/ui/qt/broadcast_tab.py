@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
 from src.config.settings import load_settings
 from src.core import safety
 from src.core.broadcast import BROADCAST_ACTIONS, BroadcastEngine, BroadcastVerb
+from src.core.device_manager import Origin
 from src.models.action import ActionCategory
 
 log = logging.getLogger(__name__)
@@ -222,7 +223,7 @@ class BroadcastBar(QWidget):
 
         def run() -> None:
             try:
-                results = self._engine.dispatch(plan, confirmed=True)
+                results = self._engine.dispatch(plan, confirmed=True, origin=Origin.PERSON)
                 sent = sum(1 for r in results if r.status == "sent")
                 # dispatch() omits unfinished writes. Count missing replies as timeouts so STOP
                 # ALL cannot report success for a device it may have missed.

@@ -611,9 +611,10 @@ class NetworkTab(QWidget):
         detail = getattr(action, "command_template", "") or ""
         try:
             from src.core.action_resolver import execute_action
+            from src.core.device_manager import Origin
             # Action History expects different field names from execute_action. Publish both
             # outcomes here to avoid incompatible or duplicate events.
-            ok = execute_action(action, port, self._dm)
+            ok = execute_action(action, port, self._dm, origin=Origin.PERSON)
         except Exception as exc:  # noqa: BLE001 — surface the failure instead of swallowing it
             self._publish_action(action_name, port, "failed", str(exc))
             return

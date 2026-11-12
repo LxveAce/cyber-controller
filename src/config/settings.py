@@ -48,6 +48,9 @@ DEFAULTS: dict[str, Any] = {
     "safety": {
         "confirm_dangerous": True,       # show a confirm before a dangerous send
         "suppress_all_warnings": False,  # master off-switch for per-command warnings
+        # Probe a board as soon as it connects. Off: the probe types commands, and on a board
+        # waiting at a Dead Man's Switch prompt those can count as failed password attempts.
+        "identify_on_connect": False,
     },
     # The optional secure store encrypts internal saves with the gate key. Locked gates leave
     # those saves unreadable. Exports such as WiGLE CSVs stay in plain text for sharing.
