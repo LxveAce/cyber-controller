@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a built Cyber Controller in browser mode and check that it serves.
 
-    python scripts/smoke_web.py dist/CyberController/CyberController.exe --expect-version 2.1.0-beta.1
+    python scripts/smoke_web.py dist/CyberController.exe --expect-version 2.1.0-beta.1
 
 The app is started with ``--ui web --no-browser --port 0`` and a home directory of its own, so it
 opens no window and no browser and touches no real settings. The script waits for the app's log to
@@ -101,8 +101,8 @@ def smoke(command: list[str], expect_version: str, *, wait: float = 90.0) -> dic
                 report["probes"].append({"path": "/api/version", "status": status,
                                          "version": version})
                 if version != expect_version:
-                    report["problems"].append(
-                        f"/api/version says {version!r}, and the build should be {expect_version!r}")
+                    report["problems"].append(f"/api/version says {version!r}, and the build "
+                                              f"should be {expect_version!r}")
                 status, _body = _get(base + "/reform")
                 report["probes"].append({"path": "/reform without credentials", "status": status})
                 if status != 401:
