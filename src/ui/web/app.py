@@ -3464,6 +3464,7 @@ def create_app(
 
     def _stop_cancellable_work() -> None:
         _stop_crack()
+        macro_recorder.stop_playback()
 
     def _begin_close() -> None:
         callbacks.fence()

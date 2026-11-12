@@ -1,4 +1,4 @@
-"""Closing the app stops a crack, waits for a flash, and never waits without limit.
+"""Closing the app stops a crack and a macro, waits for a flash, and never waits without limit.
 
 Each test starts the real loopback server with an inert device, puts work in flight through its
 real route, then closes the server the way the desktop shell does.
@@ -22,6 +22,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope
+from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.security import physical_key, web_auth
@@ -53,11 +54,17 @@ class InertConnection:
     port = PORT
     is_connected = True
 
+    def __init__(self):
+        self.sent = []
+
     def on_line(self, callback):
         pass
 
     def remove_line_callback(self, callback):
         pass
+
+    def write(self, command):
+        self.sent.append(command)
 
 
 @pytest.fixture
@@ -65,11 +72,15 @@ def desktop(monkeypatch):
     """Open the real desktop server with one inert device and an authenticated client."""
     servers = []
 
-    def open_desktop():
+    def open_desktop(macro_recorder=None):
         dm, engine, bus, conn = DeviceManager(), FlashEngine(), EventBus(), InertConnection()
         dm.add_device(Device(port=conn.port, firmware="marauder"))
         dm._connections[conn.port] = conn
         monkeypatch.setattr(dm, "close_connection", lambda _port: None)
+        if macro_recorder is not None:
+            create_app = webapp.create_app
+            monkeypatch.setattr(webapp, "create_app", lambda *args, **kwargs: create_app(
+                *args, macro_recorder=macro_recorder, **kwargs))
         server = webapp.create_desktop_server(dm, engine, bus, TargetPool(bus),
                                               desktop_token="synthetic-bootstrap")
         servers.append(server)
@@ -81,7 +92,7 @@ def desktop(monkeypatch):
         with client.session_transaction() as session:
             csrf = session["csrf"]
         return types.SimpleNamespace(
-            server=server, app=app, engine=engine,
+            server=server, app=app, engine=engine, conn=conn,
             post=lambda path, body: client.post(path, json=body, headers={"X-CSRF-Token": csrf}))
 
     yield open_desktop
@@ -276,6 +287,33 @@ def test_close_stops_a_crack_started_by_a_request_already_in_progress(
         proceed.set()
         release.set()
         request.join(5)
+        closing.finished_within(10)
+
+
+def test_close_stops_macro_playback(desktop, monkeypatch, tmp_path):
+    recorder = MacroRecorder(tmp_path / "macros")
+    macro = Macro("slow", steps=[MacroStep("status"), MacroStep("status", delay_ms=600_000)])
+    monkeypatch.setattr(recorder, "list_saved_macros", lambda: [{"name": "slow", "path": "inert"}])
+    monkeypatch.setattr(recorder, "load_macro", lambda _path: macro)
+    stop_playback, stops = recorder.stop_playback, []
+
+    def counted_stop():
+        stops.append(True)
+        stop_playback()
+
+    monkeypatch.setattr(recorder, "stop_playback", counted_stop)
+    live = desktop(macro_recorder=recorder)
+    assert live.post("/api/macros/run", {"name": "slow", "port": PORT}).status_code == 202
+    wait_until(lambda: live.conn.sent == ["status"])
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close is still waiting for the macro"
+        assert closing.error is None
+        assert stops, "close did not call stop_playback"
+        assert not recorder.is_playing
+        assert live.conn.sent == ["status"], "the macro kept sending after close"
+    finally:
+        stop_playback()
         closing.finished_within(10)
 
 

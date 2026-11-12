@@ -38,7 +38,7 @@ def isolated_auth(monkeypatch, tmp_path):
 def make_app(token=None):
     app, _ = webapp.create_app(
         DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
-        desktop_token=token, macro_recorder=object(),
+        desktop_token=token, macro_recorder=types.SimpleNamespace(stop_playback=lambda: None),
     )
     return app
 
