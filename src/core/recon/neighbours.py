@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import PureWindowsPath
 
+_CREATE_NO_WINDOW = 0x08000000
+
 
 def _windows(text: str):
     for line in text.splitlines():
@@ -40,7 +42,14 @@ def read_neighbours(run=subprocess.run, platform=sys.platform) -> dict[str, str]
     else:
         return {}
     try:
-        result = run(command, capture_output=True, text=True, timeout=5, check=False)
+        result = run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            creationflags=_CREATE_NO_WINDOW if platform == "win32" else 0,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return {}
     if result.returncode:
