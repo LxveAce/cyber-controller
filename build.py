@@ -252,11 +252,6 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
         "--hidden-import", "PyQt5.QtWebChannel",
         "--hidden-import", "PyQt5.QtNetwork",
         "--hidden-import", "PyQt5.QtPrintSupport",
-        # Tkinter (lightweight GUI)
-        "--hidden-import", "tkinter",
-        "--hidden-import", "tkinter.ttk",
-        "--hidden-import", "tkinter.messagebox",
-        "--hidden-import", "tkinter.filedialog",
         # Textual (TUI)
         "--hidden-import", "textual",
         "--hidden-import", "textual.app",
@@ -316,7 +311,6 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
     # Collect submodules for all UI variants
     cmd.extend([
         "--collect-submodules", "src.ui.qt",
-        "--collect-submodules", "src.ui.tk",
         "--collect-submodules", "src.ui.tui",
         "--collect-submodules", "src.ui.web",
     ])

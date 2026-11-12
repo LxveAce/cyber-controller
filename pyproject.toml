@@ -59,7 +59,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tk = []
 tui = ["textual>=0.50"]
 web = ["flask>=3.0", "flask-socketio>=5.3"]
 # Linux pywebview needs an explicit renderer. Keep one Qt binding (Qt5) across the launcher,

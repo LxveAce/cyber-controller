@@ -20,7 +20,6 @@ QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
 MANDATORY_QT = ("PyQt5", "PyQt5.sip", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets",
                 "PyQt5.QtSvg", "PyQt5.QtWebChannel", "PyQt5.QtNetwork", "PyQt5.QtPrintSupport")
 HIDDEN = ("serial", "serial.tools.list_ports", *MANDATORY_QT, *QT_WEB,
-          "tkinter", "tkinter.ttk", "tkinter.messagebox", "tkinter.filedialog",
           "textual", "textual.app", "src.ui.launcher")
 
 
