@@ -5,13 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Cyber Controller{% endblock %}</title>
     <meta name="csrf-token" content="{{ csrf_token }}">
-    <!-- PWA: installable LAN wireless remote (MB cluster). Icons are owner-supplied (see static/icons/README.md). -->
+    <!-- PWA: LAN wireless remote (MB cluster). No app icons ship yet (see static/icons/README.md). -->
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="theme-color" content="#a371f7">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Cyber Controller">
-    <link rel="apple-touch-icon" href="/static/icons/ace-192.png">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <!-- Socket.IO client is VENDORED and served same-origin (see static/vendor/README.md): no external
          CDN dependency, works offline, and no supply-chain surface from a compromised content network. -->

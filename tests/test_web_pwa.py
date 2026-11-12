@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -59,8 +60,6 @@ def test_manifest_route_is_public_valid_json():
     assert data["start_url"] == "/" and data["scope"] == "/"
     assert data["display"] == "standalone"
     assert data["theme_color"] == "#a371f7"
-    assert len(data["icons"]) >= 2
-    assert all("maskable" in ic["purpose"] for ic in data["icons"])
 
 
 def test_sw_route_public_root_scope_headers():
@@ -75,8 +74,35 @@ def test_base_template_wires_pwa_head_and_registration():
     body = _authed_client().get("/").get_data(as_text=True)
     assert 'rel="manifest"' in body and 'href="/manifest.webmanifest"' in body
     assert 'name="theme-color"' in body and "#a371f7" in body
-    assert 'rel="apple-touch-icon"' in body
     assert "serviceWorker" in body and "/sw.js" in body
+
+
+def _manifest_sources(node):
+    """Every ``src`` the manifest names, at any depth (icons, screenshots, shortcut icons)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "src":
+                yield value
+            else:
+                yield from _manifest_sources(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _manifest_sources(item)
+
+
+def test_every_file_the_manifest_names_exists_under_static():
+    data = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    for src in _manifest_sources(data):
+        assert src.startswith("/static/"), src
+        assert (_MANIFEST.parent / src[len("/static/"):]).is_file(), f"manifest names a missing file: {src}"
+        assert _client().get(src).status_code == 200
+
+
+def test_pages_link_no_touch_icon_that_does_not_exist():
+    body = _authed_client().get("/").get_data(as_text=True)
+    for href in re.findall(r'<link rel="apple-touch-icon" href="([^"]+)"', body):
+        assert href.startswith("/static/"), href
+        assert (_MANIFEST.parent / href[len("/static/"):]).is_file(), f"missing touch icon: {href}"
 
 
 # ── the security invariant: the SW cannot cache authenticated data ───
@@ -127,8 +153,6 @@ def test_manifest_file_matches_route_and_is_valid():
     data = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     assert data["name"] == "Cyber Controller"
     assert data["background_color"] and data["theme_color"]
-    for ic in data["icons"]:
-        assert ic["src"].startswith("/static/icons/")   # owner-drop location
 
 
 def _node_bin():
