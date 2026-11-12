@@ -47,12 +47,15 @@ class RingLogHandler(logging.Handler):
 
 
 def install_ring_handler(capacity: int = 500, level: int = logging.INFO) -> RingLogHandler:
-    """Attach the process-wide ring handler to the root logger (idempotent)."""
+    """Attach the process-wide ring handler to the root logger. Calling it again is safe, and puts
+    the handler back if something took it off the root logger in the meantime."""
     global _RING
     if _RING is None:
         _RING = RingLogHandler(capacity)
         _RING.setLevel(level)
-        logging.getLogger().addHandler(_RING)
+    root = logging.getLogger()
+    if _RING not in root.handlers:
+        root.addHandler(_RING)
     return _RING
 
 

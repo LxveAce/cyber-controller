@@ -40,6 +40,15 @@ def test_install_ring_handler_idempotent():
     assert h1 in logging.getLogger().handlers
 
 
+def test_install_ring_handler_attaches_again_after_removal():
+    root = logging.getLogger()
+    handler = install_ring_handler()
+    root.removeHandler(handler)
+
+    assert install_ring_handler() is handler
+    assert handler in root.handlers
+
+
 def test_redact_tokens_and_secrets():
     out = redact("token gho_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 and Authorization: Bearer abc.def-123")
     assert "gho_ABCDEF" not in out
