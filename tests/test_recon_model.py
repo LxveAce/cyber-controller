@@ -123,3 +123,9 @@ def test_scan_id_rejects_too_few_random_bytes():
     m = import_module("src.core.recon.model")
     with pytest.raises(ValueError):
         m.new_scan_id(datetime(2026, 11, 11, tzinfo=timezone.utc), b"\xa3")
+
+
+def test_storage_boundary_reports_float_overflow_as_invalid_data():
+    m = import_module("src.core.recon.model")
+    with pytest.raises(ValueError):
+        m.scan_from_json({"format": 1, "elapsed_s": 10**400})

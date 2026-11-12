@@ -182,8 +182,13 @@ def _decode(annotation, value):
     elif origin is dict and isinstance(value, dict):
         key_type, item_type = get_args(annotation)
         return {_decode(key_type, key): _decode(item_type, item) for key, item in value.items()}
-    elif annotation is float and type(value) in {float, int} and math.isfinite(value):
-        return float(value)
+    elif annotation is float and type(value) in {float, int}:
+        try:
+            number = float(value)
+        except OverflowError as error:
+            raise ValueError("The saved scan contains a number outside its range.") from error
+        if math.isfinite(number):
+            return number
     elif annotation in {str, int, type(None)} and type(value) is annotation:
         return value
     elif annotation is object:
