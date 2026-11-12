@@ -121,7 +121,9 @@ class NmapXmlFeed:
         if len(encoded) > remaining:
             self._warn(f"The script text limit of {MAX_SCRIPT_BYTES} bytes was reached.")
             value = encoded[:remaining].decode("utf-8", errors="ignore")
-        self._script_bytes += len(value.encode("utf-8"))
+            self._script_bytes = MAX_SCRIPT_BYTES
+        else:
+            self._script_bytes += len(encoded)
         return value
 
     def start(self, tag: str, attrs: dict):
