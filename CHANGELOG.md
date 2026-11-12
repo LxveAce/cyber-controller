@@ -9,6 +9,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A log file at `logs/cyber-controller.log` in the user data folder, rotating at 1 MiB with three backups. Sign-in tokens and socket session ids are left out of it.
 - The authorized-use notice is shown once on first run and must be accepted before the workspace is used.
 - Ctrl+M switches between Pro and Simple, and the chosen depth is remembered.
+- An unlock panel on the Selected Device card for a board waiting at its Dead Man's Switch prompt. It shows what the board printed and the attempts the firmware reports, and sends the password once. The password is not logged, audited or kept.
+- An Identify button for a connected board. It asks the board what it runs and names the firmware when the answer proves it.
+- Settings, Safety: "Identify boards as soon as they connect", off by default.
+- Running a macro asks for the values its placeholders need.
 
 ### Changed
 - Opening the server address in a browser goes to the workspace. The older pages stay reachable at /devices, /flash, /targets, /nodes and /remote.
@@ -21,9 +25,19 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A failed update check now says why: no connection, GitHub rate limit, GitHub error, timeout or an unreadable answer.
 - "Touch mode" is removed from Settings, because it had no effect in the workspace. The settings API no longer accepts flash verify, auto backup or flash mode, which no flash path used.
 - The Firmware list offers Flash only for firmware this build can flash on this computer. Other firmware is listed with the reason, and illegal-tx and lab-only labels are shown.
+- Connecting to a board no longer sends it anything. The app used to type `help` and `status` into every board as it connected. A board at a Dead Man's Switch prompt can count a typed line as a wrong password, and one that printed its prompt before the port opened gives no sign of it. Connect now listens, and Identify is a separate step.
+- Identify sends one command to a board that stays silent and never repeats a command. The old probe sent up to six. A Meshtastic node is asked with its binary request only when the device is set to Meshtastic, not as a fallback for a board that did not answer.
+- Routing rules send only to a board identified on the current connection. A rule that fires for any other board says why on that board's terminal.
+- A dangerous command is confirmed on the server for every way of sending it: typed, button, broadcast, macro and the terminal socket. The two Safety settings decide whether it asks.
+- A routing rule's command is judged again when it fires, with the target's values filled in. A dangerous one goes out only from a rule that was armed for it, and the SAFE lamp reads ARMED while such a rule is enabled.
+- A broadcast is sent to each board as a single command through the same checks. One board at its Dead Man's Switch prompt stops the whole broadcast.
 
 ### Fixed
 - Captured handshakes, PMKIDs and recovered keys are kept between runs. The capture library is saved as `captures.json` in the captures folder and loaded at start. Before this it lived only in memory and was empty after every restart.
+- Nothing is sent to a board waiting at its Dead Man's Switch prompt except the unlock. Before this every send path could type into it.
+- A macro with a placeholder that has no value is refused. It used to send the placeholder text to the board.
+- A command keeps its danger label after its placeholders are filled in, and a macro is judged for the firmware of the board it runs on.
+- GhostESP client deauth selects the access point by its own index.
 - Browser mode opens the browser already signed in on this computer. A fresh install no longer ends at a password prompt.
 - A second launch shows "Cyber Controller is already running" in a message box.
 - A start-up failure (an error before the window, a denied access gate, a port that cannot be bound) shows a message with the path of the log file.
