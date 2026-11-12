@@ -325,11 +325,17 @@ def test_discovery_outcomes(engine, failure, status, reason):
 def test_cancel_retains_finished_hosts_and_stops_connecting(engine):
     from src.core.recon.targets import parse_targets
 
-    completed, calls = [], []
+    completed, calls, calls_at_cancel = [], [], []
 
     async def connection(host, port):
+        assert not completed
         calls.append((host, port))
         return Reader(), Writer()
+
+    def finished(host):
+        if not completed:
+            calls_at_cancel.extend(calls)
+        completed.append(host)
 
     result = engine.run_scan(
         parse_targets("127.0.0.1 ::1"),
@@ -337,16 +343,16 @@ def test_cancel_retains_finished_hosts_and_stops_connecting(engine):
             ports=(12345,), discovery=False, services=False, names=False, concurrency=1
         ),
         on_output=lambda line: None,
-        on_host=completed.append,
+        on_host=finished,
         on_progress=lambda value: None,
         should_cancel=lambda: bool(completed),
         scan_id="cancel",
         open_connection=connection,
     )
     assert result.state == "cancelled"
-    assert len(result.hosts) == 1
+    assert result.hosts
     assert result.hosts == completed
-    assert calls == [("127.0.0.1", 12345)]
+    assert calls == calls_at_cancel
 
 
 def test_estimate_and_connection_limit(engine):
@@ -620,6 +626,7 @@ def test_cancel_during_forward_dns_keeps_completed_hosts(engine, monkeypatch):
     from src.core.recon.targets import parse_targets
 
     entered, released, cancelled, finished = (threading.Event() for _ in range(4))
+    host_finished = threading.Event()
     lookups, connections, results, errors = [], [], [], []
 
     def resolve(*args, **kwargs):
@@ -641,7 +648,7 @@ def test_cancel_during_forward_dns_keeps_completed_hosts(engine, monkeypatch):
                         ports=(12345,), discovery=False, services=False, names=False, timeout_s=1
                     ),
                     on_output=lambda line: None,
-                    on_host=lambda host: None,
+                    on_host=lambda host: host_finished.set(),
                     on_progress=lambda value: None,
                     should_cancel=cancelled.is_set,
                     scan_id="dns-cancel",
@@ -658,6 +665,7 @@ def test_cancel_during_forward_dns_keeps_completed_hosts(engine, monkeypatch):
     worker.start()
     try:
         assert entered.wait(1)
+        assert host_finished.wait(1)
         cancelled.set()
         assert finished.wait(0.3), "Cancellation waited for the blocked resolver"
         assert not errors
@@ -1033,5 +1041,187 @@ def test_malformed_certificate_gives_one_warning_and_no_names(engine):
     assert result.warnings == ["Could not read certificate names from 127.0.0.1:443."]
     assert result.hosts[0].hostnames == []
     assert result.hosts[0].ports[0].scripts[0].data == {
-        "common_name": "", "dns_names": [], "ip_addresses": []
+        "common_name": "",
+        "dns_names": [],
+        "ip_addresses": [],
     }
+
+
+def test_hosts_share_live_connection_cap_and_return_address_order(engine):
+    active = peak = host_peak = 0
+    by_host = {}
+
+    class LiveWriter(Writer):
+        def __init__(self, host):
+            super().__init__()
+            self.host = host
+
+        async def wait_closed(self):
+            nonlocal active
+            await asyncio.sleep(0.02 if self.host == "127.0.0.10" else 0.001)
+            active -= 1
+            by_host[self.host] -= 1
+            if not by_host[self.host]:
+                del by_host[self.host]
+
+    async def connection(host, port):
+        nonlocal active, peak, host_peak
+        active += 1
+        by_host[host] = by_host.get(host, 0) + 1
+        peak = max(peak, active)
+        host_peak = max(host_peak, len(by_host))
+        return Reader(), LiveWriter(host)
+
+    result, callbacks = scan(
+        engine,
+        text="127.0.0.10 127.0.0.2 127.0.0.1 ::1",
+        ports=(20000, 20001, 20002),
+        connection=connection,
+        services=False,
+        concurrency=5,
+    )
+    addresses = [host.addresses[0].addr for host in result.hosts]
+    assert addresses == ["127.0.0.1", "127.0.0.2", "127.0.0.10", "::1"]
+    assert [host.addresses[0].addr for host in callbacks["hosts"]] != addresses
+    assert all(len(host.ports) == 3 for host in result.hosts)
+    assert peak == 5 and host_peak > 1 and active == 0 and not by_host
+
+
+def test_cancel_across_hosts_keeps_completed_results_and_closes_every_writer(engine):
+    from src.core.recon.targets import parse_targets
+
+    completed, writers, calls, calls_at_cancel = [], [], [], []
+
+    class SlowWriter(Writer):
+        async def wait_closed(self):
+            await asyncio.sleep(0.001)
+
+    async def connection(host, port):
+        assert not completed
+        calls.append((host, port))
+        writer = SlowWriter()
+        writers.append(writer)
+        return Reader(), writer
+
+    def finished(host):
+        if not completed:
+            calls_at_cancel.extend(calls)
+        completed.append(host)
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1-200"),
+        engine.BuiltinOptions(
+            ports=(20000, 20001), discovery=False, services=False, names=False, concurrency=4
+        ),
+        on_output=lambda line: None,
+        on_host=finished,
+        on_progress=lambda value: None,
+        should_cancel=lambda: bool(completed),
+        scan_id="multi-cancel",
+        open_connection=connection,
+    )
+    assert result.state == "cancelled" and completed
+    assert calls == calls_at_cancel and len(calls) < 400
+    assert all(writer.closed for writer in writers)
+    assert {id(host) for host in result.hosts} == {id(host) for host in completed}
+    assert all(len(host.ports) == 2 for host in result.hosts)
+
+
+def test_fatal_close_across_hosts_stops_work_and_keeps_finished_hosts(engine):
+    calls, stuck = [], []
+
+    class NeverClosed(Writer):
+        def __init__(self):
+            super().__init__()
+            self.waiter = asyncio.get_running_loop().create_future()
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            super().close()
+
+        async def wait_closed(self):
+            await self.waiter
+
+    async def connection(host, port):
+        calls.append((host, port))
+        if host == "127.0.0.1":
+            return Reader(), Writer()
+        writer = NeverClosed()
+        stuck.append(writer)
+        return Reader(), writer
+
+    result, callbacks = scan(
+        engine,
+        text="127.0.0.1-200",
+        ports=(20000,),
+        connection=connection,
+        services=False,
+        concurrency=3,
+        timeout_s=0.01,
+    )
+    assert result.state == "failed"
+    assert result.message == "A connection did not close after it was aborted."
+    assert [host.addresses[0].addr for host in result.hosts] == ["127.0.0.1"]
+    assert callbacks["hosts"] == result.hosts
+    assert len(calls) == 4 and len(stuck) == 3
+    assert all(writer.close_calls == 1 and writer.waiter.cancelled() for writer in stuck)
+
+
+def test_host_callback_failure_drains_other_hosts(engine):
+    from src.core.recon.targets import parse_targets
+
+    writers = []
+
+    async def connection(host, port):
+        writer = Writer()
+        writers.append(writer)
+        return Reader(), writer
+
+    def broken_callback(host):
+        raise RuntimeError("fixture callback failed")
+
+    with pytest.raises(RuntimeError, match="fixture callback failed"):
+        engine.run_scan(
+            parse_targets("127.0.0.1-200"),
+            engine.BuiltinOptions(
+                ports=(20000, 20001), discovery=False, services=False, names=False, concurrency=3
+            ),
+            on_output=lambda line: None,
+            on_host=broken_callback,
+            on_progress=lambda value: None,
+            should_cancel=lambda: False,
+            scan_id="callback-error",
+            open_connection=connection,
+        )
+    assert writers and all(writer.closed for writer in writers)
+
+
+@pytest.mark.parametrize("with_common_name", [False, True])
+def test_certificate_names_tolerate_missing_optional_fields(engine, with_common_name):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.x509.oid import NameOID
+
+    key = ed25519.Ed25519PrivateKey.generate()
+    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "lab.example")])
+    now = datetime.now(timezone.utc)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(issuer if with_common_name else x509.Name([]))
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(3)
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+    )
+    if not with_common_name:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("san.example")]), critical=False
+        )
+    certificate = builder.sign(key, None).public_bytes(serialization.Encoding.DER)
+    names = engine._certificate_names(certificate)
+    assert names.common_name == ("lab.example" if with_common_name else "")
+    assert names.dns_names == (() if with_common_name else ("san.example",))
+    assert names.ip_addresses == ()
