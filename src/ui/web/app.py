@@ -2838,6 +2838,8 @@ def create_app(
                 type(value) in (str, int, float) for value in variables.values()):
             return jsonify({"error": "variables must give each placeholder name its text"}), 400
         variables = {str(key): str(value) for key, value in variables.items()}
+        if any(len(value) > _MAX_COMMAND_LEN for value in variables.values()):
+            return jsonify({"error": "a placeholder value is too long"}), 400
         if not name or not port:
             return jsonify({"error": "name and port are required"}), 400
         if not _known_port(port):
@@ -2875,11 +2877,6 @@ def create_app(
             return jsonify(_confirm_body(
                 danger, " ; ".join(step.command for step in resolved.steps),
                 "This macro transmits. Check “authorized use” to run it.")), 403
-        if macro_recorder.is_playing:
-            return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
-                                     "finish."}), 409
-
-        _audit("macro_run", user=session.get("user"), macro=name, port=port, offensive=offensive)
 
         def _progress(idx: int, total: int, msg: str) -> None:
             socketio.emit(
@@ -2911,6 +2908,7 @@ def create_app(
         if not started:
             return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
                                      "finish."}), 409
+        _audit("macro_run", user=session.get("user"), macro=name, port=port, offensive=offensive)
         return jsonify({"status": "started", "macro": name, "offensive": offensive}), 202
 
     @app.route("/api/macros/stop", methods=["POST"])
