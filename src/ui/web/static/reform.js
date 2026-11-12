@@ -1907,16 +1907,26 @@
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
     });
 
-    // Check the shape of the whole response before touching any controls. A partial response must
-    // not replace part of a user's draft or leave HTML defaults looking like loaded settings. The
-    // values themselves are shown as stored: refusing one the page does not list would lock the form
-    // with no way to repair it.
+    // Check the whole response before touching any controls: every field the form shows must be
+    // there with the right type. A partial response must not replace part of a user's draft or
+    // leave HTML defaults looking like loaded settings. A baud is only checked to be a whole
+    // number: refusing a stored one the lists do not offer would lock the form with no way to
+    // repair it.
     function confirmedSettings(response) {
       function record(value) { return value && typeof value === "object" && !Array.isArray(value); }
       var s = response && response.settings;
       if (!record(response) || response.ok !== true || !record(s)) return null;
       var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
+      if (!Number.isInteger(s.serial.default_baud) ||
+          (s.flash.flash_baud !== null && !Number.isInteger(s.flash.flash_baud)) ||
+          ["pro", "simple"].indexOf(s.interface.mode) < 0 ||
+          typeof s.updates.enabled !== "boolean" ||
+          typeof s.safety.confirm_dangerous !== "boolean" ||
+          typeof s.safety.suppress_all_warnings !== "boolean" ||
+          typeof s.security.secure_container !== "boolean" ||
+          typeof s.uploads.wigle_token_set !== "boolean" ||
+          typeof s.vault.dir !== "string" || !s.vault.dir.trim()) return null;
       return s;
     }
 

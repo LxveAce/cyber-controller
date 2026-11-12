@@ -99,6 +99,45 @@ test("editing an input after a save clears the stale 'saved ✓' confirmation", 
   assert.equal(f.status(), "");
 });
 
+// ── a reply is used only when every field the form shows is there and has the right type ──────────
+
+function reply(change) {
+  const settings = JSON.parse(JSON.stringify(VALID.settings));
+  change(settings);
+  return { ok: true, settings };
+}
+
+const UNUSABLE = [
+  ["an empty section", s => { s.serial = {}; }],
+  ["eight empty sections", s => { for (const name of Object.keys(s)) s[name] = {}; }],
+  ["a baud that is text", s => { s.serial.default_baud = "115200"; }],
+  ["a flash baud that is text", s => { s.flash.flash_baud = "auto"; }],
+  ["a depth the page does not have", s => { s.interface.mode = "expert"; }],
+  ["a switch that is not a boolean", s => { s.updates.enabled = "yes"; }],
+  ["a missing safety switch", s => { delete s.safety.suppress_all_warnings; }],
+  ["an empty vault folder", s => { s.vault.dir = " "; }],
+  ["a token flag that is not a boolean", s => { delete s.uploads.wigle_token_set; }],
+];
+for (const [name, change] of UNUSABLE) {
+  test("a settings reply with " + name + " leaves the form locked", async () => {
+    const f = setup(block);
+    f.calls[0].res(reply(change));
+    await flush();
+    assert.equal(f.el("set-retry").hidden, false, "the reload button is offered");
+    f.el("set-save").fire("click"); await flush();
+    assert.equal(f.post(), undefined, "a form that never loaded cannot save");
+  });
+}
+
+test("a stored baud the lists do not offer is still a usable reply", async () => {
+  const f = setup(block);
+  f.calls[0].res(reply(s => { s.serial.default_baud = 250000; s.flash.flash_baud = 74880; }));
+  await flush();
+  assert.equal(f.el("set-serial-baud").value, "250000");
+  f.el("set-save").fire("click"); await flush();
+  assert.ok(f.post(), "the form is ready");
+});
+
 // ── sound behaviors it must preserve ────────────────────────────────────────────────────────────────
 
 test("a switch cannot be toggled during an in-flight save (controls locked), and success still shows", async () => {
