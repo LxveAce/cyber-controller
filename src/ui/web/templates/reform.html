@@ -539,10 +539,11 @@
         <label class="chip warn" id="macro-consent-wrap" style="border-color:#8a6100;color:var(--amber)"><input type="checkbox" id="macro-consent" aria-label="Authorized use consent" style="vertical-align:-1px"> authorized use (arms transmitting macros)</label>
         <button class="btn danger sm" id="macro-stop">Stop playback</button>
       </div>
+      <div id="macro-tools"></div>
+      <div class="footnote macro-status" id="macro-status" role="status"></div>
       <table aria-label="Saved macros"><thead><tr><th>Name</th><th>Firmware</th><th class="r">Steps</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody id="macros-body"><tr><td class="off" colspan="4">Loading macros&#8230;</td></tr></tbody></table>
       <div id="macro-editor-root"></div>
-      <div class="footnote macro-status" id="macro-status" role="status"></div>
       <div class="footnote">Playing a macro sends its steps to the selected device. A macro with placeholders asks for their values first and sends nothing until they are filled in. A macro that transmits on the selected board needs &#8220;authorized use&#8221; checked, unless confirmations are turned off in Settings. Recording keeps the commands you send to the selected device from the Console, the Terminal or Broadcast, exactly as typed. Replace a password with a placeholder such as {{ '{{PASSWORD}}' }} before you save.</div>
     </div></div>
     <div class="sub pro" data-sub="broadcast" id="subpanel-operate-broadcast" role="tabpanel" aria-labelledby="subtab-operate-broadcast"><div class="card"><h3><span class="t">Broadcast</span><span class="r">one command &#8594; many devices</span></h3>

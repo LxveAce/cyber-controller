@@ -2278,6 +2278,7 @@
         device: document.getElementById("macro-device"),
         consent: document.getElementById("macro-consent"),
         stop: document.getElementById("macro-stop"),
+        tools: document.getElementById("macro-tools"),
         status: document.getElementById("macro-status"),
       },
       socket: ensureSocket(),

@@ -245,7 +245,8 @@
   // ── the page ──────────────────────────────────────────────────────
 
   /* deps: fetch, csrf() (the token), parts (the card's own elements: body, count, device,
-     consent, stop, status), socket ({on}) or null, onGated(), notify(title, body). */
+     consent, stop, tools, status), socket ({on}) or null, onGated(), notify(title, body).
+     The buttons and notes go into parts.tools, above the list. The form goes into root. */
   function mount(doc, root, deps) {
     const parts = deps.parts;
     const state = { loaded: false, loading: true, failed: "", macros: [], skipped: [],
@@ -295,9 +296,17 @@
     function reason(reply) {
       return reply.status === 0 ? NO_ANSWER : parseRefusal(reply.data).message || UNREADABLE;
     }
+    /* What just happened, in the card's status line. An open form repeats it beside its own
+       buttons, for the eye only: the status line is the one that is announced. */
+    let said = { message: "", isError: false };
+    function showSaid(line) {
+      line.textContent = said.message;
+      line.className = "footnote macro-status" + (said.isError ? " macro-status-error" : "");
+    }
     function say(message, isError) {
-      parts.status.textContent = message || "";
-      parts.status.className = "footnote macro-status" + (isError ? " macro-status-error" : "");
+      said = { message: message || "", isError: !!isError };
+      showSaid(parts.status);
+      if (form) showSaid(formStatus);
     }
     function setBusy(on) { busy = on; refreshForm(); }
 
@@ -317,8 +326,9 @@
       skippedSummary, skippedList);
     const formHost = el("div", { class: "macro-form", hidden: true, role: "group",
       "aria-labelledby": "macro-form-title" });
-    root.append(el("div", { class: "row macro-toolbar" }, newButton, recordButton, reloadButton),
-      recordingBar, storeLine, skippedBox, formHost);
+    parts.tools.append(el("div", { class: "row macro-toolbar" }, newButton, recordButton, reloadButton),
+      recordingBar, storeLine, skippedBox);
+    root.append(formHost);
 
     // ── the list ──
     function deviceFirmware() {
@@ -557,6 +567,8 @@
     function edit(next) {
       serial.form++;
       form = next;
+      said = { message: "", isError: false };
+      showSaid(parts.status);
       renderList();
       renderForm();
       controls.name.inputs[0].focus();
@@ -687,7 +699,8 @@
 
     // Built by renderForm and read by the functions around it.
     let title, dirtyMark, firmwareSelect, stepList, stepCount, variablesLine, formNote,
-      saveButton, saveAsButton, revertButton, deleteButton, addButton, picker, pickButton;
+      saveButton, saveAsButton, revertButton, deleteButton, addButton, picker, pickButton,
+      formStatus;
 
     function field(key, label, control, hint) {
       const error = el("div", { class: "macro-error", id: "macro-" + key + "-error" });
@@ -836,6 +849,7 @@
       });
       variablesLine = el("div", { class: "footnote", id: "macro-variables" });
       formNote = el("div", { class: "footnote macro-store" });
+      formStatus = el("div", { "aria-hidden": "true" });
       saveButton = button("Save", "acc", () => save(false));
       saveAsButton = button("Save as new", "", () => save(true));
       revertButton = button("Revert", "", revert);
@@ -864,7 +878,9 @@
           "two seconds, or the macro stops at that step." }),
         formNote,
         el("div", { class: "row macro-buttons" }, saveButton, saveAsButton, revertButton,
-          deleteButton, button("Close", "", () => leave(closeForm))));
+          deleteButton, button("Close", "", () => leave(closeForm))),
+        formStatus);
+      showSaid(formStatus);
       firmwareOptions();
       renderSteps();
       loadCommands();

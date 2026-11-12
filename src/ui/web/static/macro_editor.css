@@ -15,10 +15,11 @@
 #subpanel-operate-macros .macro-row-actions .btn{margin-left:6px;white-space:nowrap}
 
 #subpanel-operate-macros .btn:disabled{opacity:.45;cursor:default}
-#subpanel-operate-macros .macro-toolbar{margin:10px 0 0}
-#subpanel-operate-macros .macro-status{min-height:1.45em}
+#subpanel-operate-macros .macro-toolbar{margin:0 0 8px}
+#subpanel-operate-macros .macro-status{min-height:1.45em;margin:0 0 6px}
+#subpanel-operate-macros .macro-form .macro-status{margin:8px 0 0}
 #subpanel-operate-macros .macro-status-error{color:var(--red)}
-#subpanel-operate-macros .macro-recording{margin:10px 0 0;flex-wrap:wrap}
+#subpanel-operate-macros .macro-recording{margin:0 0 8px;flex-wrap:wrap}
 #subpanel-operate-macros .macro-recording-text{flex:1 1 220px;min-width:0}
 #subpanel-operate-macros .macro-skipped summary{cursor:pointer}
 #subpanel-operate-macros .macro-skipped-list{margin:4px 0 0;padding-left:18px}
