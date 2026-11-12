@@ -12,6 +12,7 @@ from src.core.target_ingest import TargetIngestor
 from src.models.device import Device, Protocol
 from src.protocols import get_protocol
 from src.protocols.base import ParsedEvent
+from tests.marauder_lines import start_scanall
 
 
 def identify(dm, port, **kwargs):
@@ -102,7 +103,7 @@ def test_real_probe_publishes_detection_and_reconciles_parser(wired, monkeypatch
 
 def test_same_protocol_notifications_preserve_parser_ordinals_and_history(wired):
     dm, hub, conn, _ = wired
-    parser = hub.ingestor.parser_for(conn.port)
+    parser = start_scanall(hub.ingestor.parser_for(conn.port))
     conn.feed("AP: First BSSID: 02:00:00:00:00:01 Ch: 1 RSSI: -60")
     conn.feed("-60 Device: Watch")
     prior = hub.ingestor.ble_observations()[0]

@@ -32,7 +32,9 @@ def test_crafted_ble_name_injects_no_phantom_index():
 
 
 def test_legacy_single_line_ap_still_parses():
-    p = MarauderProtocol()
+    from tests.marauder_lines import scanning
+
+    p = scanning()
     ev = p.parse_line("AP: HomeNet BSSID: de:ad:be:ef:00:11 Ch: 11 RSSI: -60")
     assert ev is not None and ev.event_type == "ap_found"
     assert ev.data["bssid"] == "de:ad:be:ef:00:11"
