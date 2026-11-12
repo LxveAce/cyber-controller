@@ -253,7 +253,9 @@
       devices: [], commands: {} };
     let form = null;
     let busy = false;
-    let serial = 0;             // an answer that was overtaken by a later request is dropped
+    // An answer that was overtaken is dropped: a list by a later list request, an opened
+    // macro by anything that put another form in its place meanwhile.
+    const serial = { list: 0, form: 0 };
     let controls = {};          // field key -> { inputs: [...], error }
     let stepControls = [];      // per step: { command, up, down }
     let deviceSignature = null;
@@ -388,11 +390,11 @@
     }
 
     function load() {
-      const asked = ++serial;
+      const asked = ++serial.list;
       state.loading = true;
       if (!state.loaded) renderList();
       return call("GET", "/api/macros").then(reply => {
-        if (asked !== serial) return;
+        if (asked !== serial.list) return;
         state.loading = false;
         const got = reply.ok ? attempt(() => parseList(reply.data)) : null;
         if (!got) {
@@ -520,6 +522,7 @@
         const recording = attempt(() => parseRecording(reply.data && reply.data.recording));
         if (!recording) { say(reason(reply), true); return; }
         state.recording = recording;
+        serial.form++;
         form = null;
         renderAll();
         say(reply.ok ? "Recording. Send commands to " + recording.port + " from the Console or " +
@@ -552,15 +555,16 @@
 
     // ── the editor ──
     function edit(next) {
+      serial.form++;
       form = next;
       renderList();
       renderForm();
       controls.name.inputs[0].focus();
     }
     function openEntry(entry) {
-      const asked = ++serial;
+      const asked = ++serial.form;
       call("GET", path(entry)).then(reply => {
-        if (asked !== serial) return;
+        if (asked !== serial.form) return;
         const opened = reply.ok ? attempt(() =>
           openForm(parseEntry(reply.data.entry), parseMacro(reply.data.macro))) : null;
         if (!opened) {
@@ -574,6 +578,7 @@
       });
     }
     function closeForm() {
+      serial.form++;
       form = null;
       renderList();
       renderForm();

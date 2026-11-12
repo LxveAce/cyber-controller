@@ -663,6 +663,22 @@ test("leaving a form with unsaved changes asks first, in the page", async () => 
   assert.equal(r.card.isDirty(), false);
 });
 
+test("a macro that finishes opening late does not replace the form opened after it", async () => {
+  const r = rig();
+  r.server.routes["GET " + at("plain:ap_scan")] = () => [200, { entry: entry(), macro: body(), created_at: "" }];
+  await r.load();
+  button(r.row("AP scan"), "Edit").click();              // its answer has not arrived yet
+  button(r.root, "New macro").click();
+  await r.settle();
+  assert.equal(byId(r.root, "macro-form-title").textContent, "New macro");
+  assert.deepEqual(r.commands(), [""]);
+
+  button(r.row("AP scan"), "Edit").click();
+  button(r.root, "Close").click();
+  await r.settle();
+  assert.equal(r.form().shown, false, "nor does it reopen a form that was closed");
+});
+
 test("a form with nothing unsaved is left without a question", async () => {
   const r = await editing();
   await r.press("Close");
@@ -774,6 +790,10 @@ test("a recording that is already running is shown, whoever started it", async (
   assert.equal(bar.shown, true);
   assert.equal(bar.children[0].textContent, "Recording what you send to COM7: 4 steps so far.");
   assert.equal(button(r.root, "Record").disabled, true);
+
+  r.handlers.macro_recording(undefined);                 // it was stopped in another tab
+  assert.equal(bar.shown, false);
+  assert.equal(button(r.root, "Record").disabled, false);
 
   const fresh = rig();
   fresh.server.routes["POST /api/macros/record/start"] = () => [409, { error: "recording",

@@ -2743,9 +2743,13 @@ def create_app(
         except Exception:
             log.exception("serial command failed on %s", port)
             return 500, {"error": "internal error sending command"}
-        # A recording takes what a person sent to its port, once it is on the wire.
-        if macro_recorder.record_command(command, port=port):
-            socketio.emit("macro_recording", macro_recorder.recording_status())
+        # A recording takes what a person sent to its port, once it is on the wire. A fault
+        # here must not report the command unsent and invite a second send of it.
+        try:
+            if macro_recorder.record_command(command, port=port):
+                socketio.emit("macro_recording", macro_recorder.recording_status())
+        except Exception:
+            log.exception("recording a command sent to %s failed", port)
         return 200, {"status": "sent", "port": port, "command": command}
 
     @app.route("/api/command", methods=["POST"])
@@ -3077,7 +3081,9 @@ def create_app(
             return jsonify({"error": "recording", "recording": macro_recorder.recording_status(),
                             "message": "A recording is already running. Stop it first."}), 409
         _audit("macro_record_start", user=session.get("user"), port=port)
-        return jsonify({"recording": macro_recorder.recording_status()})
+        status = macro_recorder.recording_status()
+        socketio.emit("macro_recording", status)  # every open tab shows it, not only this one
+        return jsonify({"recording": status})
 
     @app.route("/api/macros/record/stop", methods=["POST"])
     @requires_auth
@@ -3088,6 +3094,7 @@ def create_app(
             recorded = macro_recorder.stop_recording(name="")
         except RuntimeError:
             return jsonify({"error": "not_recording", "message": "No recording is running."}), 409
+        socketio.emit("macro_recording", None)
         return jsonify({
             "macro": {"name": "", "description": "", "device_protocol": recorded.device_protocol,
                       "steps": [{"command": step.command, "delay_ms": step.delay_ms,

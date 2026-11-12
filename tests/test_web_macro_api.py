@@ -323,7 +323,8 @@ def test_commands_sent_while_recording_become_the_steps_in_order(web, monkeypatc
     assert all(set(step) == {"command", "delay_ms", "expected_response"}
                for step in body["macro"]["steps"])
     assert conn.wire == ["scanall\n", "stopscan\n", "list -a\n"]
-    assert [event["steps"] for event in recorded] == [1, 2, 3]
+    # Every open tab hears the start, each step and the stop.
+    assert [event and event["steps"] for event in recorded] == [0, 1, 2, 3, None]
     # What came back is a macro the create route accepts once it has a name.
     assert web.post("/api/macros", {"macro": dict(body["macro"], name="Recorded")}
                     ).status_code == 201
@@ -348,6 +349,18 @@ def test_a_command_that_was_refused_is_not_recorded(web, monkeypatch):
     steps = web.post("/api/macros/record/stop", {}).get_json()["macro"]["steps"]
     assert [step["command"] for step in steps] == ["attack -t deauth"]
     assert web.conns["COM7"].wire == ["attack -t deauth\n"]
+
+
+def test_a_fault_in_recording_does_not_report_a_sent_command_as_unsent(
+        web, recorder, monkeypatch):
+    def broken(command, port=None):
+        raise RuntimeError("the recording broke")
+    monkeypatch.setattr(recorder, "record_command", broken)
+
+    response = send(web, "scanall")
+
+    assert response.status_code == 200 and response.get_json()["status"] == "sent"
+    assert web.conns["COM7"].wire == ["scanall\n"]
 
 
 def test_only_the_recorded_port_is_recorded_whatever_way_the_command_was_sent(
