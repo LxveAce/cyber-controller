@@ -635,6 +635,33 @@ def _relaunch_handoff(argv: list[str] | None) -> int | None:
     return None
 
 
+def _run_bundled_esptool(arguments: list[str]) -> int:
+    """Match the esptool CLI on ordinary failures such as an unresponsive board or
+    invalid image. Catch the exception from esptool.main, print "A fatal error occurred:
+    ..." and exit 2. An uncaught traceback in a packaged build opens a dialog that
+    blocks the flash until dismissed.
+    """
+    import esptool
+    as_the_command_does = getattr(esptool, "_main", None)
+    kept = sys.argv
+    sys.argv = [sys.argv[0], *arguments]
+    try:
+        if as_the_command_does is None:
+            return esptool.main(arguments) or 0
+        as_the_command_does()
+        return 0
+    except SystemExit as stop:
+        if stop.code is None or isinstance(stop.code, int):
+            return stop.code or 0
+        print(stop.code, flush=True)
+        return 1
+    except BaseException as error:  # noqa: BLE001 (nothing may leave here as a traceback)
+        print(f"\nA fatal error occurred: {type(error).__name__}: {error}", flush=True)
+        return 2
+    finally:
+        sys.argv = kept
+
+
 def main(argv: list[str] | None = None) -> int:
     # Restore arguments and scrub the token before any code can read sys.argv or spawn a child.
     _handoff = _relaunch_handoff(argv)
@@ -667,8 +694,7 @@ def main(argv: list[str] | None = None) -> int:
                                                   errors="replace", closefd=False))
                 except OSError:
                     setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
-        import esptool
-        return esptool.main(_argv[1:])
+        return _run_bundled_esptool(_argv[1:])
 
     args = _parse_args(argv)
     log_handler = _setup_logging(args.log_level, args.log_file or str(_default_log_file()))
