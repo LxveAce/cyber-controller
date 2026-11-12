@@ -76,6 +76,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A crack result in hashcat's older output layout is read. Before, it was dropped and the network read back as not found.
 - A password that hashcat wrote hex-encoded is shown decoded, with its spaces and separators kept.
 - A recovered key that is not valid text is kept. It is stored and shown as bytes in hex, apart from the password, in the capture library, the API and the Password column.
+- A gate command run in a terminal while the app is open can no longer lose a change to the vault or make a second container key. Every writer of the vault and the secure container takes one lock shared between processes.
+- A gate configuration file that is not valid UTF-8 is reported as corrupt and the gate stays closed. Before, reading it raised an error in the unlock, the status commands and the web interface.
+- The duress wipe and macro deletion overwrite only the app's own plain files. A link, a junction, or a file with a second hard link is left untouched, and the wipe does not report success for content it could not destroy.
+- The Windows permission helper starts `icacls` from the system folder instead of by bare name.
+- A data folder that holds only `vault.enc` is recognised as an existing installation.
 
 ## [2.0.1] — 2026-09-04
 
