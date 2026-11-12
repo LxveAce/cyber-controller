@@ -22,6 +22,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Windows installer accepts `/NOICONS` and then makes no Start-menu shortcuts.
 - `CyberController.exe` carries its version. The file's Properties page shows it.
 - `--recover-gate` rebuilds an access-gate configuration that cannot be read, from the admin password or an inserted key that opens the encrypted vault. Before, the only way on was `--clear-gate`, after which the app would not start and its advice was to delete the vault.
+- The access gate is set up, changed and removed in Settings, Access Gate: a password, a USB key on a removable drive, what a start asks for, a recovery code, and removing the gate. Before, the gate could be set up only from a terminal, and the packaged Windows build has none. A change is taken only at this computer, and a gate that is set asks for its password, its key or its recovery code again first. After a first password or key the app holds the encrypted vault at once, with no restart.
 - A recovery code for the access gate, for a forgotten password or a lost key. `--new-recovery-code` makes one and shows it once. Typed where the password is asked for, it opens the app whatever the policy, and `--recover-gate` takes it too. A new code works beside the one before it until it is confirmed or used. `--remove-recovery-code` removes it. Before, a forgotten password or a lost key meant deleting the vault and everything in it.
 
 ### Changed

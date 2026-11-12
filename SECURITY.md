@@ -53,6 +53,12 @@ is appreciated.
   change policy, clear the gate) requires **passing the existing gate first**; it can't be reset or
   disabled pre-authentication. Protected data is kept in a gate-keyed vault that stays ciphertext on disk
   until the supplied factor(s) open it for the session.
+- **Changing the gate from inside the app:** the routes under `/api/gate/` are refused unless the
+  app is open to this computer alone, the request comes from this computer and no proxy is in between.
+  A device on the network reads the gate's state and nothing more, and cannot reach its failure count.
+  A gate that is set is asked again before a change: the password, the key in its drive or the recovery
+  code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the
+  session is already open.
 - **Brute-force hardening:** failed unlocks increment a counter persisted in the ACL'd gate state
   (survives restart) with an exponential-backoff lockout window; password comparison is constant-time.
   The web sign-in keeps a count of its own in a file beside it, with the same back-off, so failed web
