@@ -1,8 +1,7 @@
 // The access gate card: the gate's state in words, and never "no gate" for a state it cannot read.
+// The card on the page, with its forms, is tests/gate_card_dom.test.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const card = require('../src/ui/web/static/gate_card.js');
 
@@ -34,9 +33,12 @@ test('a removed gate that kept its vault says what protects the data now, and re
 });
 
 test('a recovery code is said, and so is one that waits and a session it unlocked', () => {
-  assert.match(card.summary(set({ has_recovery: true })), /A recovery code is set\.$/);
-  assert.match(card.summary(set({ has_recovery: true, recovery_unconfirmed: true })),
-    /A recovery code is set, and a new one waits to be confirmed\./);
+  assert.match(card.summary(set({ has_recovery: true, recovery_confirmed: true })), /A recovery code is set\.$/);
+  assert.match(card.summary(set({ has_recovery: true, recovery_confirmed: true, recovery_unconfirmed: true })),
+    /A recovery code is set, and a new one waits to be confirmed\. Both work until then\./);
+  // A first code that waits is not "a new one": there is none before it.
+  assert.match(card.summary(set({ has_recovery: true, recovery_confirmed: false, recovery_unconfirmed: true })),
+    /A recovery code was made and waits to be confirmed\. It works already\.$/);
   assert.match(card.summary(set({ has_recovery: true, unlocked_with_recovery: true })),
     /This session was unlocked with the recovery code\. Set a new password or make a new key now\./);
   assert.doesNotMatch(card.summary(set({ has_recovery: false, recovery_unconfirmed: true })), /recovery/);
@@ -78,13 +80,4 @@ test('a state this page cannot read is said to be unreadable, never "no gate" an
     set({ has_password: false }), {}]) {
     assert.equal(card.summary(bad), card.UNREADABLE, JSON.stringify(bad));
   }
-});
-
-test('the page shows the summary and loads the module before the script that uses it', () => {
-  const page = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
-  const script = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
-  assert.ok(page.indexOf("filename='gate_card.js'") > 0);
-  assert.ok(page.indexOf("filename='gate_card.js'") < page.indexOf("filename='reform.js'"));
-  assert.match(script, /CCGateCard\.summary\(/);
-  assert.doesNotMatch(script, /"configured=" \+/);
 });
