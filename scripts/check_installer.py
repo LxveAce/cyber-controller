@@ -9,7 +9,9 @@ In order, and each step is in the report:
 1. A silent install for the current user into ``--dir``. The app, its ``_internal`` folder and
    the uninstaller are there, and the entry in Installed apps carries the expected version.
 2. With ``--source``: every resource the app looks up is in the installed folder.
-3. The installed app is started without a window and asked for its pages (``smoke_web.py``).
+3. The installed app is started where nothing shows and asked for its pages
+   (``smoke_web.py``), then started as a person starts it, to see its window open
+   (``smoke_window.py``).
 4. A file is planted in ``_internal`` and the installer is run again over the install. The planted
    file is gone, and the app still serves.
 5. While the installed app runs, the installer and the uninstaller both refuse and change nothing.
@@ -38,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_built_resources  # noqa: E402
 import smoke_web  # noqa: E402
+import smoke_window  # noqa: E402
 
 APP_ID = "{8F3C2A14-7B6E-4D59-9C2A-CC0DEADBEEF1}"
 EXE = "CyberController.exe"
@@ -185,6 +188,13 @@ class Check:
         return self.step(name, found["problems"], probes=found["probes"],
                          seconds_to_serve=found.get("seconds_to_serve"))
 
+    def opens_its_window(self) -> bool:
+        found = smoke_window.smoke([str(self.directory / EXE)], visible=self.visible)
+        name = ("the installed app opens its window" if not found["cannot_tell"] else
+                f"the installed app's window was not checked: {found['cannot_tell']}")
+        return self.step(name, found["problems"], windows=found["windows"],
+                         seconds=found.get("seconds"))
+
     def upgrade(self) -> bool:
         inner = self.directory / "_internal"
         for name in PLANTED:
@@ -266,6 +276,7 @@ class Check:
             passed = (installed
                       and (self.source is None or self.resources())
                       and self.serves("the installed app serves")
+                      and self.opens_its_window()
                       and self.upgrade()
                       and self.serves("the app serves after the upgrade")
                       and self.refuses_while_running())

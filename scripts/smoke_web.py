@@ -112,7 +112,7 @@ class _WindowsProcess:
                         ("TotalTerminatedProcesses", wintypes.DWORD)]
 
         self._accounting = Accounting
-        self._ctypes = ctypes
+        self._ctypes, self._wintypes = ctypes, wintypes
         self._k = k = ctypes.WinDLL("kernel32", use_last_error=True)
         self._u = u = ctypes.WinDLL("user32", use_last_error=True)
         handle, dword = wintypes.HANDLE, wintypes.DWORD
@@ -208,6 +208,34 @@ class _WindowsProcess:
             time.sleep(0.2)
         return None if self._alive() else self.returncode
 
+    def windows(self) -> list[dict]:
+        """The windows a person would see on the process's desktop: title, class and size."""
+        ctypes, wintypes, user32 = self._ctypes, self._wintypes, self._u
+        each_window = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumDesktopWindows.argtypes = (wintypes.HANDLE, each_window, wintypes.LPARAM)
+        user32.GetThreadDesktop.restype = wintypes.HANDLE
+        user32.GetThreadDesktop.argtypes = (wintypes.DWORD,)
+        user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+        user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+        seen: list[dict] = []
+
+        def look(window, _unused) -> bool:
+            title, kind = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(window, title, 256)
+            user32.GetClassNameW(window, kind, 256)
+            if user32.IsWindowVisible(window) and title.value:
+                box = wintypes.RECT()
+                user32.GetWindowRect(window, ctypes.byref(box))
+                seen.append({"title": title.value, "class": kind.value,
+                             "size": [box.right - box.left, box.bottom - box.top]})
+            return True
+
+        desktop = self._desktop or user32.GetThreadDesktop(self._k.GetCurrentThreadId())
+        user32.EnumDesktopWindows(desktop, each_window(look), 0)
+        return seen
+
     def stop(self) -> int | None:
         if self._job:
             self._k.TerminateJobObject(self._job, 1)
@@ -248,6 +276,9 @@ class _PosixProcess:
 
     wait_all = wait
 
+    def windows(self) -> list[dict]:
+        return []
+
     def stop(self) -> int | None:
         import signal
         for sent in (signal.SIGTERM, signal.SIGKILL):
@@ -269,6 +300,7 @@ def start(command: list[str], env: dict[str, str], cwd: str, *, visible: bool = 
     The process has ``poll()``, ``wait(seconds)``, ``wait_all(seconds)``, which also waits for
     everything it started, ``stop()``, which ends it and everything it started, and ``close()``.
     Each of the first four gives the exit code, or None while something still runs.
+    ``windows()`` lists the titled windows showing on its desktop (Windows only).
     """
     kind = _WindowsProcess if sys.platform == "win32" else _PosixProcess
     return kind([str(part) for part in command], env, str(cwd), visible)
@@ -281,8 +313,9 @@ def own_home(home: str) -> dict[str, str]:
     """
     temp = Path(home) / "Temp"
     temp.mkdir(parents=True, exist_ok=True)
+    data = Path(home) / "AppData"
     env = dict(os.environ, USERPROFILE=home, HOME=home, TEMP=str(temp), TMP=str(temp),
-               LOCALAPPDATA=str(Path(home) / "Local"), APPDATA=str(Path(home) / "Roaming"))
+               LOCALAPPDATA=str(data / "Local"), APPDATA=str(data / "Roaming"))
     for name in [key for key in env if key.upper().startswith("CC_")]:
         del env[name]
     return env
