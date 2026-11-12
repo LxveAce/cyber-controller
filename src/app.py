@@ -127,6 +127,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Remove the access gate (admin password + physical key), then exit.",
     )
     parser.add_argument(
+        "--recover-gate",
+        action="store_true",
+        help="Rebuild an access-gate configuration that cannot be read, from the admin password "
+             "or an inserted key that opens the encrypted vault, then exit.",
+    )
+    parser.add_argument(
         "--flash-tails",
         action="store_true",
         help="Flash the Tails OS (amnesiac live OS) image to a removable USB, then exit. Destructive.",
@@ -772,6 +778,14 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     # A "gate mutation" is any subcommand that changes the gate. Split out the non-clear mutations so the
     # corrupt-config block below derives from the SAME set (never a hand-copied duplicate that could drift):
     # add a new mutation flag here and it flows into both the "any mutation?" gate and the corrupt block.
+    if args.recover_gate:
+        # It runs with no unlock, because it is for a gate file that cannot be read. What it
+        # asks for instead is a factor that opens the vault, and it refuses any other state.
+        if (args.create_physical_key or args.set_admin_password or args.gate_policy
+                or args.clear_gate):
+            print("--recover-gate runs on its own.", file=sys.stderr)
+            return 1
+        return _ag.recover_cli()
     _non_clear_gate_mutation = (
         args.create_physical_key or args.set_admin_password or args.gate_policy
     )
@@ -790,8 +804,10 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
             # (e.g. `--set-admin-password --clear-gate`) must ALSO be blocked — otherwise --clear-gate would
             # wave a real mutation through pre-auth on a config we can't authenticate against.
             if _non_clear_gate_mutation:
-                print("Locked: the access-gate configuration is unreadable/corrupt. Only --clear-gate "
-                      "(on its own) may proceed — it resets the gate so you can reprovision.", file=sys.stderr)
+                print("Locked: the access-gate configuration is unreadable/corrupt. Run "
+                      "--recover-gate to rebuild it from a password or key that opens the "
+                      "encrypted vault. Only --clear-gate (on its own) may proceed otherwise — "
+                      "it resets the gate so you can reprovision.", file=sys.stderr)
                 return 1  # nonzero: the mutation was BLOCKED — a script checking $? must not read it as done
             # else: only --clear-gate was requested — fall through to the recovery path (no enforce()).
         elif _pk.is_configured():

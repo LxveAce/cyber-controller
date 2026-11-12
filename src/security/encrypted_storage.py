@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import os
+import re
 import stat
 import struct
 import tempfile
@@ -166,6 +167,17 @@ def read_bounded_file(path: Path, limit: int, *, initial: os.stat_result | None 
     if file_stamp(path.lstat()) != file_stamp(before):
         raise StorageUnavailable("bounded storage file changed")
     return blob
+
+
+_LOWER_HEX = re.compile(r"[0-9a-f]*")
+
+
+def fixed_hex(value, nbytes: int) -> bytes | None:
+    """*value* as bytes when it is exactly *nbytes* written in lowercase hex, which is how every
+    writer here writes a salt, a hash, a nonce and a key. None for anything else."""
+    if type(value) is not str or len(value) != 2 * nbytes or not _LOWER_HEX.fullmatch(value):
+        return None
+    return bytes.fromhex(value)
 
 
 def parse_bounded_json(blob: bytes) -> Any:

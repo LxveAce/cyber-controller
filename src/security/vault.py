@@ -20,6 +20,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -27,7 +28,12 @@ from typing import Optional
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from src.security.encrypted_storage import editor_directory, parse_bounded_json, read_bounded_file
+from src.security.encrypted_storage import (
+    editor_directory,
+    fixed_hex,
+    parse_bounded_json,
+    read_bounded_file,
+)
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 from src.security.win_acl import restrict_to_current_user, secure_dir
 
@@ -41,6 +47,14 @@ _MAXMEM = 128 * 1024 * 1024
 
 #: What a factor's second slot is called while its secret is being changed. See Vault.stage.
 STAGED = "-next"
+
+# What a header may hold. A slot's name is a factor's, and a version that knows more factors
+# than this one may have written one this version never asks for, so a name is admitted by its
+# form and not from a list. Everything else is exactly what every released writer produced.
+_SLOT_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+_SALT_BYTES, _NONCE_BYTES, _TAG_BYTES, _DEK_BYTES = 16, 12, 16, 32
+_MAX_HEADER_BYTES = 64 * 1024
+_MAX_VAULT_BYTES = 16 * 1024 * 1024
 
 
 class NeedExistingFactor(Exception):
@@ -133,19 +147,56 @@ def staged() -> list[str]:
     return [name[:-len(STAGED)] for name in _load_hdr().get("slots", {}) if name.endswith(STAGED)]
 
 
-def _load_hdr() -> dict:
+def _is_wrapped(slot, plain_bytes: int) -> bool:
+    """True for ``{"nonce", "ct"}`` holding a nonce and *plain_bytes* of data with its tag."""
+    return (type(slot) is dict and set(slot) == {"nonce", "ct"}
+            and fixed_hex(slot["nonce"], _NONCE_BYTES) is not None
+            and fixed_hex(slot["ct"], plain_bytes + _TAG_BYTES) is not None)
+
+
+def _admit_header(raw) -> dict:
+    """*raw* if it is a header as this app writes one. A top-level field this version does not
+    know is kept: a newer version may have written it.
+
+    Raises:
+        ValueError: it is not.
+    """
+    if type(raw) is not dict or type(raw.get("version")) is not int or raw["version"] != 1:
+        raise ValueError("not a vault header of a version this app reads")
+    if fixed_hex(raw.get("salt"), _SALT_BYTES) is None:
+        raise ValueError("the header's salt is not what this app writes")
+    slots = raw.get("slots")
+    if type(slots) is not dict or not slots:
+        raise ValueError("the header has no slots")
+    for name, slot in slots.items():
+        if not _SLOT_NAME.fullmatch(name) or not _is_wrapped(slot, _DEK_BYTES):
+            raise ValueError("the header has a slot that is not what this app writes")
+    if not _is_wrapped(raw.get("check"), len(_CHECK_TOKEN)):
+        raise ValueError("the header's check is not what this app writes")
+    return raw
+
+
+def _read_hdr() -> tuple[str, dict]:
+    """The header as ``(state, header)``. The state is ``absent``, ``ok`` or ``corrupt``, and a
+    header that is not ``ok`` comes back empty: it opens nothing and nothing is written over it."""
     p = _hdr_path()
-    if not p.exists():
-        return {}
-    # is_provisioned() is just "file exists", so a truncated/empty/garbage header (e.g. a crash during
-    # _save_hdr's O_TRUNC-then-write window, or a 0-byte file) must NOT raise a raw JSONDecodeError out
-    # of factors()/set_factor into user-facing management commands (--gate-status runs without auth).
-    # Fail closed to an empty header: the encrypted data stays sealed and the caller sees a clean state.
     try:
-        hdr = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}
-    return hdr if isinstance(hdr, dict) else {}
+        if not p.exists():
+            return "absent", {}
+        if p.stat().st_size > _MAX_HEADER_BYTES:
+            raise ValueError("the header is too large to be one")
+        return "ok", _admit_header(parse_bounded_json(p.read_bytes()))
+    except (OSError, ValueError):
+        return "corrupt", {}
+
+
+def _load_hdr() -> dict:
+    return _read_hdr()[1]
+
+
+def header_state() -> str:
+    """``absent``, ``ok`` or ``corrupt``."""
+    return _read_hdr()[0]
 
 
 def _save_hdr(hdr: dict) -> None:
@@ -209,6 +260,10 @@ def set_factor(name: str, secret: bytes, unlock_with: Optional[dict] = None) -> 
     of currently-available factor secrets) or with *name* itself if it was already a slot. Raises
     :class:`NeedExistingFactor` if the vault exists and cannot be unlocked.
     """
+    if type(name) is not str or not _SLOT_NAME.fullmatch(name) or name.endswith(STAGED):
+        raise ValueError(f"{name!r} is not a factor's name")
+    if type(secret) is not bytes or not secret:
+        raise ValueError("a factor's secret is bytes, and not empty")
     with storage_fence():
         _set_factor_locked(name, secret, unlock_with)
 
@@ -274,7 +329,6 @@ class Vault:
         self._dek = dek
         self._opened_dir: Path | None = None
         self._header_check: dict | None = None
-        self._legacy_header: dict | None = None
         self._data_seen = False
 
     def _require_current(self, *, bounded: bool = False) -> None:
@@ -292,11 +346,8 @@ class Vault:
                 raise StorageUnavailable("gate vault generation unavailable")
         else:
             header = _load_hdr()
-        if self._header_check is not None:
-            if (header.get("check") != self._header_check
-                    or not _check_ok(self._dek, self._header_check)):
-                raise StorageUnavailable("gate vault generation changed")
-        elif header != self._legacy_header:
+        if (self._header_check is None or header.get("check") != self._header_check
+                or not _check_ok(self._dek, self._header_check)):
             raise StorageUnavailable("gate vault generation changed")
         if self._data_seen and not _data_path().exists():
             raise StorageUnavailable("gate vault data no longer present")
@@ -324,9 +375,12 @@ class Vault:
         p = _data_path()
         if not p.exists():
             return {}
-        blob = p.read_bytes()
         try:
-            data = json.loads(self._decrypt_data(blob).decode("utf-8"))
+            if p.stat().st_size > _MAX_VAULT_BYTES:
+                raise ValueError("larger than any vault")
+            data = json.loads(self._decrypt_data(p.read_bytes()).decode("utf-8"))
+            if type(data) is not dict:
+                raise ValueError("not a vault's contents")
         except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
             raise ValueError("vault data corrupt or tampered") from exc
         self._data_seen = True
@@ -351,6 +405,8 @@ class Vault:
             return data.get(key, default)
 
     def save(self, data: dict) -> None:
+        if type(data) is not dict:
+            raise ValueError("a vault holds one object")
         with storage_fence():
             self._require_current()
             p = _data_path()
@@ -387,8 +443,6 @@ class Vault:
             if json.dumps(hdr["slots"], sort_keys=True) == before:
                 return False
             _save_hdr(hdr)
-            if self._header_check is None:
-                self._legacy_header = hdr
             return True
 
     def slot_opened_by(self, name: str, secret: bytes) -> Optional[str]:
@@ -444,7 +498,6 @@ def open_vault(available: dict) -> Optional[Vault]:
             return None
         handle = Vault(dek)
         handle._opened_dir = Path(os.path.abspath(_dir()))
-        handle._header_check = hdr.get("check") or None
-        handle._legacy_header = hdr if handle._header_check is None else None
+        handle._header_check = hdr["check"]
         handle._data_seen = _data_path().exists()
         return handle

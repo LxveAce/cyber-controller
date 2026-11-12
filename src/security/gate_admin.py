@@ -74,10 +74,12 @@ def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
     Raises:
         Refused: a vault exists and is not open, or the password is empty.
     """
-    if not new:
-        raise Refused("The password is empty. Nothing was changed.")
+    try:
+        secret = pk.password_bytes(new)
+    except ValueError as unusable:
+        raise Refused(f"That cannot be the password: {unusable}. Nothing was changed.") \
+            from unusable
     _needs_the_vault_open(authority)
-    secret = new.encode("utf-8")
     if authority is not None:
         _stage(authority, "password", secret)
     try:
