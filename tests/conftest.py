@@ -152,12 +152,12 @@ def reap_qt_workers() -> None:
     app.removePostedEvents(None)
 
 
-# Qt objects have to be destroyed on the thread that owns them. CPython's cyclic collector runs
-# on whichever thread happens to allocate next, so a widget that a test dropped can be torn down
-# in the middle of a later test, on a helper thread that ``subprocess`` or the code under test
-# just started. That kills the interpreter with a native exception and no Python traceback, long
-# after the test that built the widget passed. With PyQt5 installed the suite therefore collects
-# only at one known point: here, on the main thread, after each test's workers are joined.
+# Qt objects must die on their owning thread. CPython can run cyclic GC on any thread that
+# allocates, so a helper in a later test could destroy a widget and crash the interpreter
+# without a traceback. Collect on the main thread after the workers join. Freeze survivors so
+# each pass only visits new objects. Scanning everything triples the suite time. Objects that
+# become garbage after freezing cost some memory but stay safe from collection on another
+# thread.
 _QT_INSTALLED = importlib.util.find_spec("PyQt5") is not None
 if _QT_INSTALLED:
     gc.disable()
@@ -171,6 +171,7 @@ def _join_leaked_qt_workers():
     reap_qt_workers()
     if _QT_INSTALLED:
         gc.collect()
+        gc.freeze()
 
 
 def pytest_sessionfinish(session, exitstatus):
