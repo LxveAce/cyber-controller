@@ -86,3 +86,11 @@ def test_backup_moves_aside_not_delete(cfg):
     assert bk is not None and bk.exists()
     assert (bk / "settings.json").exists()
     assert not cfg.exists()
+
+
+def test_a_folder_holding_only_the_vault_data_counts_as_existing_state(cfg):
+    """A vault can be the only data in the profile."""
+    cfg.mkdir(parents=True)
+    (cfg / "vault.enc").write_bytes(b"ciphertext")
+    assert install.has_existing_state() is True
+    assert "vault.dat" not in install._STATE_MARKERS
