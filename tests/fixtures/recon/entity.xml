@@ -1,0 +1,1 @@
+<!DOCTYPE nmaprun [<!ENTITY surprise "must not expand">]><nmaprun><host><hostnames><hostname name="&surprise;"/></hostnames></host></nmaprun>
