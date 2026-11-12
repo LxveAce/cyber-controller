@@ -135,3 +135,60 @@ def test_qt_shell_keeps_the_default_action(desktop_shells):
 
     assert install(lambda *a, **k: 1, qt) == 0
     assert seen["during qt"] is signal.SIG_DFL
+
+
+# ── a window toolkit that took Ctrl+C gives it back ──────────────────
+
+def _taking_ctrl_c(seen, then):
+    """A window shell that installs its own SIGINT handler, as pywebview's Windows backend does
+    before it creates the window, and then does *then*."""
+    def abandoned(*_):
+        seen["a closed window got the interrupt"] = True
+
+    def shell(*a, **k):
+        signal.signal(signal.SIGINT, abandoned)
+        return then()
+    return shell
+
+
+def _fail():
+    raise OSError("no storage for the web view")
+
+
+@pytest.mark.parametrize("then", [_fail, lambda: 1, lambda: 0],
+                         ids=["raises", "returns a failure", "runs and closes"])
+def test_ctrl_c_is_handed_back_when_the_system_webview_gives_up(desktop_shells, then):
+    seen, install = desktop_shells
+    before = signal.getsignal(signal.SIGINT)
+
+    def qt(*a, **k):
+        seen["during qt"] = signal.getsignal(signal.SIGINT)
+        return 0
+
+    try:
+        assert install(_taking_ctrl_c(seen, then), qt) == 0
+        if "during qt" in seen:
+            assert seen["during qt"] is before, "the next shell starts with the app's own Ctrl+C"
+        assert signal.getsignal(signal.SIGINT) is before
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+def test_the_browser_fallback_answers_a_stop_after_a_window_took_ctrl_c(
+        desktop_shells, monkeypatch):
+    # The failed window's handler only set a flag for a timer that no longer runs. Left in place
+    # it swallowed SIGTERM in browser mode, which passes SIGTERM on as an interrupt.
+    seen, install = desktop_shells
+    before = signal.getsignal(signal.SIGINT)
+
+    def browser(*a, **k):
+        with app._termination_as_interrupt():
+            seen["stopped"] = _interrupt_with(signal.SIGTERM)
+        return 0
+
+    monkeypatch.setattr(app, "_launch_web", browser)
+    try:
+        assert install(_taking_ctrl_c(seen, _fail), lambda *a, **k: 1) == 0
+        assert seen == {"stopped": True}
+    finally:
+        signal.signal(signal.SIGINT, before)

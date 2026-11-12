@@ -287,6 +287,23 @@ def _termination_as_interrupt():
             signal.signal(signum, handler)
 
 
+@contextlib.contextmanager
+def _ctrl_c_handed_back():
+    """Put back the Ctrl+C handler the body found, however the body ends.
+
+    A window toolkit takes SIGINT for its own loop when it starts: pywebview's Windows backend
+    installs a handler that only sets a flag for a timer of its window. If the window then fails
+    to open, that handler stays. The next interface would get its interrupts, and its SIGTERM,
+    which is passed on as an interrupt, delivered to a window that no longer exists.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        yield
+    finally:
+        if previous is not None:  # None: set from outside Python, and cannot be put back from here
+            signal.signal(signal.SIGINT, previous)
+
+
 def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
                 host="127.0.0.1", port=5000, audit=None) -> int:
     log.info("Launching Flask web remote UI")
@@ -341,7 +358,7 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
         try:
             from src.ui.web.desktop import launch_desktop
             # A pywebview window answers SIGINT by closing, so the signals can be passed on.
-            with _termination_as_interrupt():
+            with _ctrl_c_handed_back(), _termination_as_interrupt():
                 rc = launch_desktop(dm, fe, bus, pool, audit=audit)
             if rc == 0:
                 return rc
@@ -360,7 +377,8 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
                   "Run --ui web to try the browser interface.")
         return 1
 
-    rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+    with _ctrl_c_handed_back():
+        rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
     if rc == 0:
         return rc
     # No native window shell could open at all (no system webview, and QtWebEngine isn't bundled). Never
