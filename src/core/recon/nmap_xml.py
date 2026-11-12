@@ -9,6 +9,7 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import DefusedXMLParser
 
 from .model import (
+    MAX_SCRIPT_DEPTH,
     Address,
     ExtraPorts,
     Hop,
@@ -80,6 +81,7 @@ class NmapXmlFeed:
         self._closed = False
         self._ports = 0
         self._script_bytes: int | None = None
+        self._script_depth = 0
         self._parser = DefusedXMLParser(target=self, forbid_entities=True, forbid_external=True)
 
     @property
@@ -157,8 +159,16 @@ class NmapXmlFeed:
             if tag == "script":
                 self._script_bytes = 0
                 attrs = {**attrs, "output": self._text(attrs.get("output", ""))}
-            elif self._script_bytes is not None and "key" in attrs:
-                attrs = {**attrs, "key": self._text(attrs["key"])}
+            elif tag in {"table", "elem"}:
+                if self._script_depth >= MAX_SCRIPT_DEPTH:
+                    self._warn(
+                        f"Script output nested deeper than {MAX_SCRIPT_DEPTH} levels was cut.",
+                    )
+                    self._stack.append(None)
+                    return
+                self._script_depth += 1
+                if "key" in attrs:
+                    attrs = {**attrs, "key": self._text(attrs["key"])}
             element = Element(tag, attrs)
             parent.append(element)
         self._stack.append(element)
@@ -186,6 +196,8 @@ class NmapXmlFeed:
             self._stats(element)
         elif tag == "script":
             self._script_bytes = None
+        elif tag in {"table", "elem"}:
+            self._script_depth -= 1
         elif tag == "nmaprun":
             self._root_done = True
         if self._stack and self._stack[-1] is not None and self._stack[-1].tag == "nmaprun":

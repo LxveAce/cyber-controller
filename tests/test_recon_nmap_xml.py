@@ -163,3 +163,59 @@ def test_unicode_element_truncation_independent_of_chunk_size(monkeypatch):
     for byte in data:
         feed.feed(bytes([byte]))
     assert feed.close() == nmap_xml.parse_nmap_xml(data)
+
+
+def nested_scan(levels):
+    structure = (b'<table key="deep">' + b'<table>' * (levels - 2)
+                 + b'<elem>leaf</elem>' + b'</table>' * (levels - 1))
+    script = (b'<script output="plain"><elem key="shallow">keep</elem>'
+              + structure + b'</script>')
+    return (b'<nmaprun><host><address addr="192.0.2.1" addrtype="ipv4"/></host>'
+            b'<host><hostscript>' + script * 2 + b'</hostscript></host>'
+            b'<host><address addr="192.0.2.3" addrtype="ipv4"/></host>'
+            b'<runstats><finished/></runstats></nmaprun>')
+
+
+@pytest.mark.parametrize("levels", [33, 1100])
+def test_deep_script_cut_keeps_hosts_siblings_and_output(levels):
+    from src.core.recon.model import scan_from_json, scan_to_json
+    from src.core.recon.nmap_xml import parse_nmap_xml
+
+    scan = parse_nmap_xml(nested_scan(levels))
+    assert len(scan.hosts) == 3 and scan.state == "done"
+    for script in scan.hosts[1].scripts:
+        assert script.output == "plain" and script.data["shallow"] == "keep"
+        assert "leaf" not in repr(script.data)
+    assert scan.warnings == ["Script output nested deeper than 32 levels was cut."]
+    assert scan_from_json(scan_to_json(scan)) == scan
+
+
+def test_depth_32_round_trips_through_store_with_raw_xml(tmp_path):
+    from datetime import datetime, timezone
+
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path)
+    data = nested_scan(32)
+    scan = store.import_xml(data, "nested.xml", datetime(2026, 11, 11, tzinfo=timezone.utc))
+    assert not scan.warnings
+    assert "leaf" in repr(scan.hosts[1].scripts[0].data)
+    assert store.load(scan.id) == scan
+    assert store.raw_xml_path(scan.id).read_bytes() == data
+
+
+@pytest.mark.parametrize("leaf", [b'<elem key="leaf">value</elem>', b'<table key="leaf"/>'])
+def test_depth_32_mixed_siblings_round_trip_through_store(tmp_path, leaf):
+    from datetime import datetime, timezone
+
+    from src.core.recon.scan_store import ScanStore
+
+    nested = leaf + b'<elem>sibling</elem>'
+    for _ in range(31):
+        nested = b'<table key="key">' + nested + b'</table><elem>sibling</elem>'
+    data = (b'<nmaprun><prescript><script>' + nested
+            + b'</script></prescript><runstats><finished/></runstats></nmaprun>')
+    store = ScanStore(tmp_path)
+    scan = store.import_xml(data, "mixed.xml", datetime(2026, 11, 11, tzinfo=timezone.utc))
+    assert not scan.warnings
+    assert store.load(scan.id) == scan

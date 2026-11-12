@@ -18,6 +18,13 @@ def _resolved(path: Path) -> Path:
         raise ValueError("The scan path cannot be resolved.") from error
 
 
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("The saved scan JSON is nested too deeply.") from error
+
+
 def _atomic_write(path: Path, data: bytes):
     temporary = None
     try:
@@ -88,7 +95,7 @@ class ScanStore:
         self._live = set(ids)
 
     def _metadata(self, scan_id: str) -> dict:
-        data = json.loads(self._file(scan_id, "scan.json").read_text(encoding="utf-8"))
+        data = _read_json(self._file(scan_id, "scan.json"))
         scan = scan_from_json(data)
         if scan.id != scan_id:
             raise ValueError("The saved scan ID does not match its folder.")
@@ -112,9 +119,7 @@ class ScanStore:
 
     def load(self, scan_id: str) -> Scan:
         metadata = self._metadata(scan_id)
-        metadata["hosts"] = json.loads(
-            self._file(scan_id, "hosts.json").read_text(encoding="utf-8"),
-        )
+        metadata["hosts"] = _read_json(self._file(scan_id, "hosts.json"))
         return scan_from_json(metadata)
 
     def read_output(self, scan_id: str, offset: int = 0) -> tuple[str, int]:

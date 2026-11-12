@@ -9,6 +9,8 @@ from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 
 SCAN_ID_RE = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+MAX_SCRIPT_DEPTH = 32
+MAX_SCRIPT_CONTAINERS = 65
 
 
 @dataclass
@@ -164,6 +166,20 @@ def _field_types(cls: type) -> dict:
     return get_type_hints(cls)
 
 
+def _validate_script_data(value):
+    # This bounds stored containers, not the original XML nesting lost in conversion.
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, (dict, list)):
+            if depth > MAX_SCRIPT_CONTAINERS:
+                raise ValueError(
+                    f"Saved script data is nested deeper than {MAX_SCRIPT_CONTAINERS} containers.",
+                )
+            children = item.values() if isinstance(item, dict) else item
+            pending.extend((child, depth + 1) for child in children)
+
+
 def _decode(annotation, value):
     origin = get_origin(annotation)
     if origin is UnionType:
@@ -173,6 +189,8 @@ def _decode(annotation, value):
             except ValueError:
                 pass
     elif is_dataclass(annotation) and isinstance(value, dict):
+        if annotation is Script:
+            _validate_script_data(value.get("data"))
         return annotation(**{
             item.name: _decode(_field_types(annotation)[item.name], value[item.name])
             for item in fields(annotation) if item.name in value

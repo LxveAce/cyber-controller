@@ -166,3 +166,15 @@ def test_path_resolution_loop_does_not_hide_good_history(tmp_path, monkeypatch, 
     assert [scan.id for scan in store.list()] == [ID]
     with pytest.raises(ValueError, match="resolved"):
         store.load(bad_id)
+
+
+@pytest.mark.parametrize("depth", [66, 5000])
+def test_json_parser_depth_failure_becomes_invalid_saved_data(tmp_path, depth):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path)
+    store.create(Scan(id=ID))
+    nested = '[' * depth + '"leaf"' + ']' * depth
+    (tmp_path / ID / "hosts.json").write_text('[{"scripts":[{"data":' + nested + '}]}]')
+    with pytest.raises(ValueError, match="nested"):
+        store.load(ID)
