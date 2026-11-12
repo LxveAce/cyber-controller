@@ -48,6 +48,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Marauder: `list -s` is labelled as saved network names, which is what it prints. `list -c` is the station list.
 - Captured handshakes, PMKIDs and recovered keys are kept between runs. The capture library is saved as `captures.json` in the captures folder and loaded at start. Before this it lived only in memory and was empty after every restart.
 - Nothing is sent to a board waiting at its Dead Man's Switch prompt except the unlock. Before this every send path could type into it.
+- The Dead Man's Switch unlock is sent as `unlock <password>`. The app used to send the bare password, and the gate firmware reads a bare password that begins with `sm_` or `wipe` as a command that asks to erase the board. Entered twice, such a password erased it.
+- A board that asks for its password to confirm an erase is sent nothing, the unlock included. The password would erase it. The unlock panel says so and tells you to restart the board, which brings its unlock prompt back.
 - A macro with a placeholder that has no value is refused. It used to send the placeholder text to the board.
 - A command keeps its danger label after its placeholders are filled in, and a macro is judged for the firmware of the board it runs on.
 - GhostESP client deauth selects the access point by its own index.
