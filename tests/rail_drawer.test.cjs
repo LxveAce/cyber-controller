@@ -39,7 +39,7 @@ function setup(narrow = true) {
     const item = element("railtab-" + view, i ? ["navitem"] : ["navitem", "on"]);
     item.dataset.view = view;
     ids[item.id] = item;
-    ids["heading-" + view] = element("heading-" + view);
+    ids["heading-" + view] = element("heading-" + view, ["view-title"]);
     return item;
   });
   const views = navitems.map((item, i) => {
@@ -154,4 +154,41 @@ test("desktop navigation stays visible without a drawer", () => {
   assert.equal(f.document.activeElement, f.navitems[2]);
   assert.equal(f.views[2].classList.contains("on"), true);
   assert.equal(f.ids["rail-backdrop"].hidden, true);
+});
+
+for (const narrow of [true, false]) {
+  test("first-run acceptance focuses visible " + (narrow ? "menu" : "desktop rail"), async () => {
+    const ids = {}, document = {activeElement:null, addEventListener(){}, removeEventListener(){}};
+    for (const id of ["first-run","first-run-text","first-run-accept","first-run-status","app","rail","rail-menu","active-tab"]) {
+      ids[id] = {hidden:false, focus(){document.activeElement=this;}, removeAttribute(){},
+        addEventListener(_event,fn){this.click=fn;}};
+    }
+    ids.rail.hidden=narrow;
+    document.getElementById=id=>ids[id];
+    document.querySelector=()=>ids["active-tab"];
+    const begin=source.indexOf("(function firstRunNotice()");
+    const end=source.indexOf("})();   // firstRunNotice",begin)+4;
+    vm.runInNewContext(source.slice(begin,end),{document,postJSON:()=>Promise.resolve({})});
+    ids["first-run-accept"].click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(ids["first-run"].hidden,true);
+    assert.equal(document.activeElement,narrow?ids["rail-menu"]:ids["active-tab"]);
+  });
+}
+
+
+test("widening after a phone choice moves heading focus to its visible tab", () => {
+  const f = setup();
+  f.clickMenu();
+  f.ids.rail.fire("click", {target:f.navitems[1]});
+  assert.equal(f.document.activeElement,f.ids["heading-hunt"]);
+  f.resize(false);
+  assert.equal(f.document.activeElement,f.navitems[1]);
+});
+
+test("breakpoint changes preserve ordinary content focus", () => {
+  const f = setup();
+  f.ids.main.focus();
+  f.resize(false);
+  assert.equal(f.document.activeElement,f.ids.main);
 });

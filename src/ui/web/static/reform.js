@@ -48,8 +48,9 @@
       overlay.hidden = true;
       if (app) app.removeAttribute("aria-hidden");
       document.removeEventListener("keydown", keepFocusInside, true);
-      var tab = document.querySelector("#rail .navitem.on");
-      if (tab) tab.focus();
+      var target = document.getElementById("rail").hidden
+        ? document.getElementById("rail-menu") : document.querySelector("#rail .navitem.on");
+      if (target) target.focus();
     }
     accept.addEventListener("click", function () {
       accept.disabled = true;
@@ -159,7 +160,10 @@
   });
   narrowRail.addEventListener("change", function () {
     var target = narrowRail.matches && rail.contains(document.activeElement) ? railMenu : null;
-    if (!narrowRail.matches && document.activeElement === railMenu) target = rail.querySelector(".navitem.on");
+    var focused = document.activeElement;
+    if (!narrowRail.matches && (focused === railMenu || (focused && focused.classList.contains("view-title")))) {
+      target = rail.querySelector(".navitem.on");
+    }
     setDrawer(false, target);
   });
   setDrawer(false);
