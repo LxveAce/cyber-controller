@@ -206,6 +206,9 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 
 /* terminal */
 .term{background:#010409;border:1px solid var(--bd);border-radius:6px;font-family:var(--mono);font-size:11.5px;padding:9px 11px;height:150px;overflow:auto;line-height:1.5}
+.bus-output{height:120px}
+.os-output{height:90px}
+.operate-output{height:min(300px,45vh)}
 .term .p{color:var(--dim)} .term .rx{color:var(--tx)} .term .tx{color:var(--blue)}
 .term .ok{color:var(--green)} .term .er{color:var(--red)} .term .wa{color:var(--amber)}
 .term .p,.term .rx,.term .tx,.term .ok,.term .er,.term .wa{white-space:pre-wrap;overflow-wrap:anywhere}

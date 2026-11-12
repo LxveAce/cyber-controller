@@ -222,7 +222,7 @@
               </div>
             </div>
             <div class="sub pro" data-sub="hist" id="subpanel-xcomm-hist" role="tabpanel" aria-labelledby="subtab-xcomm-hist"><div class="dim" style="font-size:11px">No action history yet.</div></div>
-            <div class="sub pro" data-sub="stream" id="subpanel-xcomm-stream" role="tabpanel" aria-labelledby="subtab-xcomm-stream"><div class="term" id="xc-stream" style="height:120px" tabindex="0" aria-label="Cross-Comm bus events"><div class="p">Bus events appear here in real time&#8230;</div></div></div>
+            <div class="sub pro" data-sub="stream" id="subpanel-xcomm-stream" role="tabpanel" aria-labelledby="subtab-xcomm-stream"><div class="term bus-output" id="xc-stream" role="region" tabindex="0" aria-label="Cross-Comm bus events"><div class="p">Bus events appear here in real time&#8230;</div></div></div>
           </div>
 
           <details class="card collapsible" id="dash-term-card">
@@ -238,7 +238,7 @@
     <!-- Firmware — board/port-first flashing (LIVE, wired to /api/flash) -->
     <div class="sub" data-sub="fw" id="subpanel-device-fw" role="tabpanel" aria-labelledby="subtab-device-fw">
       <div class="fw-workspace">
-        <div class="fw-setup" tabindex="0" aria-label="Firmware setup">
+        <div class="fw-setup" role="region" tabindex="0" aria-label="Firmware setup">
         <div class="fw-guidance">
       <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick the target port + a firmware, then Flash. The port must be free (disconnect any serial monitor first).</div>
       <details class="fw-help notebar"><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions"> many boards (the CYD, and anything with a CP210x/CH340 USB chip) don&#8217;t auto-enter the bootloader. If Flash can&#8217;t connect, <b>hold BOOT</b> (a.k.a. IO0/FLASH), tap EN/RST once, and keep holding BOOT until it connects &#8212; then release. Use a data USB cable, not charge-only.</div></details>
@@ -301,12 +301,12 @@
         </div><!-- /.fw-setup -->
         <section class="card fw-output" aria-label="Flash output">
           <h3><span class="t">Flash output</span></h3>
-          <div class="fw-output-status" tabindex="0" aria-label="Flash status and recovery help">
+          <div class="fw-output-status" role="region" tabindex="0" aria-label="Flash status and recovery help">
           <div class="row" style="align-items:center;gap:8px;justify-content:space-between"><span class="mono" id="fw-status" style="font-size:12px">idle</span><span class="mono muted" id="fw-pct" style="font-size:12px"></span></div>
           <div style="margin-top:6px"><div class="progress" style="height:6px;background:#0d1117;border:1px solid var(--bd);border-radius:4px;overflow:hidden"><div id="fw-bar" style="height:100%;width:0;background:var(--acc);transition:width .2s"></div></div></div>
           <div class="notebar warnbar" id="fw-bootcallout" style="display:none;margin:8px 0 0">&#9888;&#xFE0E; <b>Can&#8217;t connect to the board.</b> It isn&#8217;t in download mode. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once, keep holding BOOT until it connects &#8212; then release &amp; Flash again. Use a data USB cable, not charge-only.</div>
           </div>
-          <div class="term" id="fw-log" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
+          <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
         </section>
       </div>
     </div>
@@ -329,7 +329,7 @@
         </div>
       </div>
       <div class="card" style="margin-top:12px"><h3><span class="t">Log</span></h3>
-        <div class="term" id="os-log" style="height:90px" tabindex="0" aria-label="OS flash log"><div class="p">Pick an OS + a removable USB. The catalog + drive list are live.</div></div>
+        <div class="term os-output" id="os-log" role="region" tabindex="0" aria-label="OS flash log"><div class="p">Pick an OS + a removable USB. The catalog + drive list are live.</div></div>
       </div>
     </div>
 
@@ -524,7 +524,7 @@
         </div>
         <div class="card">
           <h3><span class="t">Activity</span><span class="r">shared terminal</span></h3>
-          <div class="term" id="op-term" style="height:min(300px,45vh)" tabindex="0" aria-label="Operate console output"><div class="p">Sent commands and device output appear here.</div></div>
+          <div class="term operate-output" id="op-term" role="region" tabindex="0" aria-label="Operate console output"><div class="p">Sent commands and device output appear here.</div></div>
           <div class="terminput" style="margin-top:8px"><span class="pr">&gt;</span><input class="field mono" id="op-input" aria-label="Raw command" placeholder="type a raw command (danger verbs still confirm)&#8230;"><button class="btn" id="op-send">Send</button></div>
         </div>
       </div>
@@ -606,7 +606,7 @@
         </div>
         <div class="card">
           <h3><span class="t">Log</span><span class="r">tool output</span></h3>
-          <div class="term" id="crack-log" style="height:150px" tabindex="0" aria-label="Crack output"><div class="p">Run a crack to see live output here.</div></div>
+          <div class="term" id="crack-log" role="region" tabindex="0" aria-label="Crack output"><div class="p">Run a crack to see live output here.</div></div>
         </div>
       </div>
     </div>
