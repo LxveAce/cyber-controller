@@ -18,6 +18,7 @@ import logging
 import sys
 from typing import Optional, Tuple
 
+from src.core.display import can_show_windows
 from src.security import physical_key as pk
 from src.security import vault
 
@@ -25,7 +26,6 @@ log = logging.getLogger(__name__)
 
 _MAX_TRIES = 5
 _CURRENT_VAULT: Optional["vault.Vault"] = None
-_GUI_UI_MODES = frozenset({"desktop", "qt", "qtweb", "webview", "gui", "tk"})
 
 
 def get_current_vault() -> Optional["vault.Vault"]:
@@ -36,14 +36,13 @@ def get_current_vault() -> Optional["vault.Vault"]:
 # ── enforcement (startup) ────────────────────────────────────────────
 
 def _uses_gui_unlock(ui: str | None) -> bool:
-    """Whether *ui* can present the Qt access-gate dialog.
+    """Whether the Qt dialog is the unlock prompt.
 
-    ``src.app`` normalizes every native-window alias to ``desktop`` before
-    calling :func:`enforce`.  Keeping the legacy aliases here also protects
-    direct callers and older integrations that have not normalized yet.
-    ``None`` retains the historic launcher/setup-dialog behavior.
+    Anyone who can see a window gets the dialog, whichever interface was chosen: a windowed
+    build has no console to prompt on. The console prompt is for a host with no display, and
+    for the gate commands typed into a terminal, which pass ``console``.
     """
-    return ui is None or ui in _GUI_UI_MODES
+    return ui != "console" and can_show_windows()
 
 
 def enforce(ui: str | None) -> bool:
