@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
-const start = source.indexOf('  var safetyState = { gates: [] };');
+const start = source.indexOf('  var safetyRequest = 0;');
 const end = source.indexOf('  // Native file bridge', start);
 assert(start >= 0 && end > start);
 
@@ -26,6 +26,7 @@ function page({ gates = [], unlock = [] } = {}) {
     Number, Array,
     document: { getElementById: element },
     selectedPort: 'COM7',
+    safetyState: { armed: false, armed_rules: [], gates: [] },
     refreshArmed: () => {},
     setDevMsg: text => messages.push(text),
     getJSON: url => { stateReplies.push(url); return Promise.resolve({ gates: serverGates.current }); },

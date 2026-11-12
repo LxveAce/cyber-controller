@@ -133,8 +133,8 @@ def test_open_connection_hotplug_during_connect_raises_and_cleans_up(monkeypatch
 def test_error_state_reflects_in_device_connected(monkeypatch):
     """A serial error can break the link even if the device stays plugged in."""
     import src.core.device_manager as DM
-    from src.models.device import Device
     from src.core.serial_handler import ConnectionState
+    from src.models.device import Device
 
     class _StatefulFake:
         def __init__(self, port, baud=115200, line_ending="\n"):

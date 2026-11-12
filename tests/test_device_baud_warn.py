@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 
 
-
 class _FakeConn:
     def __init__(self, port, baud=115200, line_ending="\n"):
         self.port = port

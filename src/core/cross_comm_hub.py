@@ -124,7 +124,7 @@ class CrossCommHub:
             self._note_command_sent,
         )
 
-        self.router = AutoRouter(self.bus, self.send_to_port)
+        self.router = AutoRouter(self.bus, self.send_to_port, needs_confirm=self._needs_confirm)
 
         from src.core.broadcast import BroadcastEngine
         self.broadcast = BroadcastEngine(self.dm, self.bus)
@@ -350,6 +350,16 @@ class CrossCommHub:
             log.exception("send_to_port %s failed", port)
             return False
         return True
+
+    def _needs_confirm(self, port: str, text: str) -> bool:
+        """Whether a person typing *text* to *port* would have to confirm it first: the same two
+        questions every other send path asks, for the firmware on that port."""
+        from src.config.settings import load_settings
+        from src.core import safety
+
+        dev = self.dm.get_device(port)
+        danger = safety.command_danger(text, dev.firmware if dev is not None else "")
+        return safety.confirmation_required(danger, load_settings())
 
     def _note_command_sent(self, port: str, command: str) -> None:
         # Clearing a board's list or rebooting invalidates its scan indices. Clearing the UI
