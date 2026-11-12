@@ -1,0 +1,594 @@
+import asyncio
+import errno
+import ipaddress
+import socket
+import ssl
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    from src.core.recon import builtin_scan
+
+    monkeypatch.setattr(builtin_scan, "read_neighbours", lambda: {})
+    return builtin_scan
+
+
+class Reader:
+    def __init__(self, greeting=b""):
+        self.greeting = greeting
+
+    async def read(self, size):
+        greeting, self.greeting = self.greeting, b""
+        return greeting[:size]
+
+
+class Writer:
+    def __init__(self):
+        self.data = b""
+        self.closed = False
+
+    def write(self, data):
+        self.data += data
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    async def wait_closed(self):
+        pass
+
+
+def scan(engine, *, text="127.0.0.1", ports=(12345,), connection=None, **options):
+    from src.core.recon.targets import parse_targets
+
+    callbacks = {"output": [], "hosts": [], "progress": []}
+    kwargs = {} if connection is None else {"open_connection": connection}
+    result = engine.run_scan(
+        parse_targets(text),
+        engine.BuiltinOptions(ports=ports, discovery=False, names=False, **options),
+        on_output=callbacks["output"].append,
+        on_host=callbacks["hosts"].append,
+        on_progress=callbacks["progress"].append,
+        should_cancel=lambda: False,
+        scan_id="20261111-120000-abcd",
+        **kwargs,
+    )
+    return result, callbacks
+
+
+@contextmanager
+def listener(handler, context=None):
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    stopped = threading.Event()
+    errors = []
+    clients = []
+
+    def serve_client(client):
+        try:
+            with client:
+                client.settimeout(3)
+                if context is not None:
+                    with context.wrap_socket(client, server_side=True) as secure:
+                        handler(secure)
+                else:
+                    handler(client)
+        except OSError as error:
+            if not stopped.is_set():
+                errors.append(error)
+
+    def serve():
+        while not stopped.is_set():
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
+            clients.append(worker)
+            worker.start()
+
+    worker = threading.Thread(target=serve, daemon=True)
+    worker.start()
+    try:
+        yield server.getsockname()[1]
+    finally:
+        stopped.set()
+        server.close()
+        for client in clients:
+            client.join(3)
+        assert not errors
+
+
+async def no_greeting_connection(host, port):
+    assert host in ("127.0.0.1", "::1")
+    reader, writer = await asyncio.open_connection(host, port)
+
+    class NoGreeting:
+        first = True
+
+        async def read(self, size):
+            if self.first:
+                self.first = False
+                return b""
+            return await reader.read(size)
+
+    return NoGreeting(), writer
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("22,80,8000-8002", (22, 80, 8000, 8001, 8002)), ("80,22,80", (22, 80))],
+)
+def test_port_lists(engine, text, expected):
+    assert engine.parse_ports(text) == expected
+
+
+def test_all_and_common_ports(engine):
+    assert engine.parse_ports("-") == tuple(range(1, 65536))
+    assert engine.parse_ports("common") == engine.COMMON_PORTS
+    assert 140 <= len(engine.COMMON_PORTS) <= 170
+    assert len(set(engine.COMMON_PORTS)) == len(engine.COMMON_PORTS)
+
+
+@pytest.mark.parametrize("text", ["", "0", "65536", "80-22", "junk", "22,,80"])
+def test_bad_ports(engine, text):
+    with pytest.raises(ValueError, match=r"\.$"):
+        engine.parse_ports(text)
+
+
+def test_ssh_listener(engine):
+    def greet(client):
+        client.sendall(b"SSH-2.0-OpenSSH_9.6p1\r\n")
+
+    with listener(greet) as port:
+        result, callbacks = scan(engine, ports=(port,))
+    service = result.hosts[0].ports[0].service
+    assert result.hosts[0].ports[0].state == "open"
+    assert (service.name, service.product, service.version, service.method) == (
+        "ssh",
+        "OpenSSH",
+        "9.6p1",
+        "probed",
+    )
+    assert result.engine == "builtin" and result.state == "done"
+    assert result.scanner.startswith("Cyber Controller ")
+    assert result.hosts_up == result.hosts_total == 1
+    assert callbacks["hosts"] == result.hosts
+    assert callbacks["progress"][-1] == 100
+    assert callbacks["output"]
+
+
+def test_http_listener(engine):
+    requests = []
+
+    def http(client):
+        requests.append(client.recv(2048))
+        client.sendall(b"HTTP/1.0 200 OK\r\nServer: nginx/1.26.2\r\n\r\n")
+
+    with listener(http) as port:
+        result, _ = scan(engine, ports=(port,), connection=no_greeting_connection)
+    service = result.hosts[0].ports[0].service
+    assert (service.name, service.product, service.version) == ("http", "nginx", "1.26.2")
+    assert requests == [b"HEAD / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"]
+
+
+def test_self_signed_tls_names(engine, tmp_path, monkeypatch):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "lab.example")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName("lab.example"),
+                    x509.DNSName("other.example"),
+                    x509.DNSName("*.example"),
+                    x509.IPAddress(ipaddress.ip_address("::1")),
+                ]
+            ),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    certfile, keyfile = tmp_path / "cert.pem", tmp_path / "key.pem"
+    certfile.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    keyfile.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certfile, keyfile)
+
+    def http(client):
+        client.recv(2048)
+        client.sendall(b"HTTP/1.0 200 OK\r\nServer: Caddy\r\n\r\n")
+
+    with listener(http, context) as port:
+        monkeypatch.setattr(engine, "TLS_PORTS", (port,))
+        result, _ = scan(engine, ports=(port,), connection=no_greeting_connection)
+    host = result.hosts[0]
+    assert {name.name for name in host.hostnames} == {"lab.example", "other.example", "::1"}
+    assert all(name.type == "" for name in host.hostnames)
+    script = host.ports[0].scripts[0]
+    assert script.id == "ssl-cert"
+    assert script.data == {
+        "common_name": "lab.example",
+        "dns_names": ["lab.example", "other.example", "*.example"],
+        "ip_addresses": ["::1"],
+    }
+    assert host.ports[0].service.tunnel == "ssl"
+
+
+def test_unbound_loopback_port_is_closed(engine):
+    reserved = socket.socket()
+    reserved.bind(("127.0.0.1", 0))
+    errors = []
+
+    async def connection(host, port):
+        try:
+            return await asyncio.open_connection(host, port)
+        except OSError as exc:
+            errors.append((repr(exc), exc.errno, getattr(exc, "winerror", None)))
+            raise
+
+    try:
+        result, _ = scan(
+            engine,
+            ports=(reserved.getsockname()[1],),
+            services=False,
+            timeout_s=5,
+            connection=connection,
+        )
+    finally:
+        reserved.close()
+    assert result.hosts[0].ports[0].state == "closed", errors
+
+
+@pytest.mark.parametrize("failure", [TimeoutError(), OSError(errno.ENETUNREACH, "unreachable")])
+def test_timeout_and_unreachable_are_filtered(engine, failure):
+    async def connection(host, port):
+        assert host == "127.0.0.1"
+        raise failure
+
+    result, _ = scan(engine, connection=connection, services=False)
+    assert result.hosts[0].ports[0].state == "filtered"
+
+
+def test_closed_port_summary(engine):
+    async def connection(host, port):
+        raise ConnectionRefusedError()
+
+    result, _ = scan(
+        engine, ports=tuple(range(20000, 20011)), connection=connection, services=False
+    )
+    host = result.hosts[0]
+    assert host.ports == []
+    assert [(group.state, group.count) for group in host.extraports] == [("closed", 11)]
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "reason"),
+    [
+        (ConnectionRefusedError(), "up", "conn-refused"),
+        (TimeoutError(), "down", "no-response"),
+    ],
+)
+def test_discovery_outcomes(engine, failure, status, reason):
+    from src.core.recon.targets import parse_targets
+
+    async def connection(host, port):
+        raise failure
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1"),
+        engine.BuiltinOptions(ports=(20000,), services=False, names=False),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: False,
+        scan_id="discovery",
+        open_connection=connection,
+    )
+    assert (result.hosts[0].status, result.hosts[0].reason) == (status, reason)
+    if status == "down":
+        assert not result.hosts[0].ports
+
+
+def test_cancel_retains_finished_hosts_and_stops_connecting(engine):
+    from src.core.recon.targets import parse_targets
+
+    completed, calls = [], []
+
+    async def connection(host, port):
+        calls.append((host, port))
+        return Reader(), Writer()
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1 ::1"),
+        engine.BuiltinOptions(
+            ports=(12345,), discovery=False, services=False, names=False, concurrency=1
+        ),
+        on_output=lambda line: None,
+        on_host=completed.append,
+        on_progress=lambda value: None,
+        should_cancel=lambda: bool(completed),
+        scan_id="cancel",
+        open_connection=connection,
+    )
+    assert result.state == "cancelled"
+    assert len(result.hosts) == 1
+    assert result.hosts == completed
+    assert calls == [("127.0.0.1", 12345)]
+
+
+def test_estimate_and_connection_limit(engine):
+    from src.core.recon.targets import parse_targets
+
+    active = maximum = calls = 0
+
+    async def connection(host, port):
+        nonlocal active, maximum, calls
+        assert host in ("127.0.0.1", "::1")
+        calls += 1
+        active += 1
+        maximum = max(maximum, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return Reader(), Writer()
+
+    targets = parse_targets("127.0.0.1 ::1")
+    options = engine.BuiltinOptions(
+        ports=(20, 21, 22, 23), discovery=False, services=False, names=False, concurrency=2
+    )
+    engine.run_scan(
+        targets,
+        options,
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: False,
+        scan_id="estimate",
+        open_connection=connection,
+    )
+    assert engine.estimate(targets, options) == calls == 8
+    assert maximum == 2
+    assert engine.estimate(parse_targets("lab.example"), options) == 4
+
+
+def test_names_neighbours_and_table_service(engine, monkeypatch):
+    reads = []
+    monkeypatch.setattr(socket, "gethostbyaddr", lambda ip: ("loopback.example", [], [ip]))
+    monkeypatch.setattr(socket, "getservbyport", lambda port, protocol: "fixture-service")
+    monkeypatch.setattr(
+        engine, "read_neighbours", lambda: reads.append(True) or {"127.0.0.1": "00:11:22:33:44:55"}
+    )
+    monkeypatch.setattr(engine, "lookup_vendor", lambda mac: "Fixture Vendor")
+
+    async def connection(host, port):
+        return Reader(b"unknown service\r\n"), Writer()
+
+    from src.core.recon.targets import parse_targets
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1"),
+        engine.BuiltinOptions(ports=(12345,), discovery=False),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: False,
+        scan_id="names",
+        open_connection=connection,
+    )
+    host = result.hosts[0]
+    assert [(name.name, name.type) for name in host.hostnames] == [("loopback.example", "PTR")]
+    assert [(addr.addr, addr.vendor) for addr in host.addresses if addr.type == "mac"] == [
+        ("00:11:22:33:44:55", "Fixture Vendor")
+    ]
+    assert (host.ports[0].service.name, host.ports[0].service.method) == (
+        "fixture-service",
+        "table",
+    )
+    assert reads == [True]
+
+
+def test_tls_certificate_survives_a_non_http_service(engine, monkeypatch):
+    from src.core.recon.signatures import TlsInfo
+
+    monkeypatch.setattr(engine, "_certificate_names", lambda der: TlsInfo("tls.example"))
+
+    class TlsWriter(Writer):
+        async def start_tls(self, context, **kwargs):
+            assert context.verify_mode == ssl.CERT_NONE
+
+        def get_extra_info(self, name):
+            return self
+
+        def getpeercert(self, binary):
+            return b"fixture certificate"
+
+        async def drain(self):
+            raise ConnectionResetError()
+
+    async def connection(host, port):
+        return Reader(), TlsWriter()
+
+    result, _ = scan(engine, ports=(443,), connection=connection)
+    port = result.hosts[0].ports[0]
+    assert port.service.name == "ssl"
+    assert port.scripts[0].data["common_name"] == "tls.example"
+
+
+def test_plain_http_on_a_tls_port_falls_back_after_handshake_error(engine):
+    calls = []
+
+    class NotTls(Writer):
+        async def start_tls(self, context, **kwargs):
+            raise ssl.SSLError("not TLS")
+
+    class HttpReader(Reader):
+        async def read(self, size):
+            return b"HTTP/1.0 200 OK\r\nServer: fixture/1.0\r\n\r\n"
+
+    async def connection(host, port):
+        calls.append((host, port))
+        if len(calls) == 1:
+            return Reader(), NotTls()
+        return HttpReader(), Writer()
+
+    result, _ = scan(engine, ports=(443,), connection=connection)
+    port = result.hosts[0].ports[0]
+    assert (port.service.name, port.service.product) == ("http", "fixture")
+    assert len(calls) == 2
+
+
+def test_hostname_port_check_bound_and_unscanned_log(engine, monkeypatch):
+    from src.core.recon.targets import parse_targets
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+        ],
+    )
+    calls = []
+
+    async def connection(host, port):
+        calls.append((host, port))
+        return Reader(), Writer()
+
+    result, callbacks = scan(
+        engine, text="lab.example", ports=(12345,), connection=connection, services=False
+    )
+    assert calls == [("127.0.0.1", 12345)]
+    assert engine.estimate(
+        parse_targets("lab.example"), engine.BuiltinOptions(ports=(12345,), discovery=False)
+    ) == len(calls)
+    assert [(name.name, name.type) for name in result.hosts[0].hostnames] == [
+        ("lab.example", "user")
+    ]
+    assert any("::1 (not scanned)" in line for line in callbacks["output"])
+
+
+@pytest.mark.parametrize("text", ["missing.example", "missing.example 127.0.0.1"])
+def test_resolution_failure_warns_and_continues(engine, monkeypatch, text):
+    def resolve(*args, **kwargs):
+        raise socket.gaierror("fixture")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+    async def connection(host, port):
+        assert host == "127.0.0.1"
+        return Reader(), Writer()
+
+    result, callbacks = scan(engine, text=text, connection=connection, services=False)
+    assert result.warnings == ["Could not resolve target 'missing.example'."]
+    assert result.warnings[0] in callbacks["output"]
+    if text == "missing.example":
+        assert result.state == "failed"
+        assert result.message == "No targets could be resolved."
+    else:
+        assert result.state == "done"
+        assert len(result.hosts) == 1
+
+
+def test_http_headers_can_arrive_in_separate_reads(engine):
+    chunks = iter([b"", b"HTTP/1.0 200 OK\r\nSer", b"ver: fixture/2.0\r\n\r\n"])
+
+    class Fragmented:
+        async def read(self, size):
+            return next(chunks, b"")
+
+    async def connection(host, port):
+        return Fragmented(), Writer()
+
+    result, _ = scan(engine, connection=connection)
+    service = result.hosts[0].ports[0].service
+    assert (service.name, service.product, service.version) == ("http", "fixture", "2.0")
+
+
+def test_discovery_port_checks_stay_within_estimate(engine):
+    from src.core.recon.targets import parse_targets
+
+    calls = []
+    writers = []
+
+    async def connection(host, port):
+        calls.append((host, port))
+        writer = Writer()
+        writers.append(writer)
+        return Reader(), writer
+
+    targets = parse_targets("127.0.0.1")
+    options = engine.BuiltinOptions(ports=(12345,), services=False, names=False)
+    result = engine.run_scan(
+        targets,
+        options,
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: False,
+        scan_id="discovery-limit",
+        open_connection=connection,
+    )
+    assert result.hosts[0].reason == "syn-ack"
+    assert len(calls) <= engine.estimate(targets, options)
+    assert all(writer.closed for writer in writers)
+
+
+def test_filtered_summary_counts_every_port(engine):
+    async def connection(host, port):
+        raise TimeoutError()
+
+    result, _ = scan(
+        engine, ports=tuple(range(20000, 20011)), connection=connection, services=False
+    )
+    host = result.hosts[0]
+    assert host.ports == []
+    assert [(group.state, group.count) for group in host.extraports] == [("filtered", 11)]
+
+
+def test_reverse_dns_timeout_does_not_wait_for_system_resolver(engine, monkeypatch):
+    released = threading.Event()
+    entered = threading.Event()
+
+    def resolve(address):
+        entered.set()
+        released.wait(3)
+        return "late.example", [], [address]
+
+    async def deadline(future, timeout):
+        future.cancel()
+        raise TimeoutError()
+
+    monkeypatch.setattr(socket, "gethostbyaddr", resolve)
+    monkeypatch.setattr(asyncio, "wait_for", deadline)
+    try:
+        assert asyncio.run(engine._reverse_name("127.0.0.1", 1.0)) == ""
+        assert entered.is_set()
+    finally:
+        released.set()

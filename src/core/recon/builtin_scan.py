@@ -1,0 +1,591 @@
+from __future__ import annotations
+
+import asyncio
+import errno
+import ipaddress
+import math
+import re
+import socket
+import ssl
+import threading
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+
+from src.core.oui import lookup_vendor
+from src.version import __version__
+
+from .model import Address, ExtraPorts, Host, Hostname, Port, Scan, Script, Service
+from .neighbours import read_neighbours
+from .signatures import TlsInfo, identify
+from .targets import TargetError, TargetSet, expand
+
+COMMON_PORTS = (
+    7,
+    9,
+    13,
+    19,
+    20,
+    21,
+    22,
+    23,
+    25,
+    37,
+    43,
+    49,
+    53,
+    70,
+    79,
+    80,
+    88,
+    102,
+    110,
+    111,
+    113,
+    119,
+    135,
+    139,
+    143,
+    161,
+    179,
+    194,
+    389,
+    427,
+    443,
+    445,
+    465,
+    502,
+    512,
+    513,
+    514,
+    515,
+    548,
+    554,
+    563,
+    587,
+    593,
+    631,
+    636,
+    646,
+    873,
+    902,
+    989,
+    990,
+    993,
+    995,
+    1025,
+    1080,
+    1099,
+    1194,
+    1352,
+    1433,
+    1434,
+    1521,
+    1723,
+    1883,
+    1900,
+    1935,
+    2000,
+    2049,
+    2082,
+    2083,
+    2086,
+    2087,
+    2181,
+    2222,
+    2375,
+    2376,
+    2379,
+    2380,
+    2483,
+    2484,
+    3000,
+    3128,
+    3260,
+    3268,
+    3269,
+    3306,
+    3389,
+    3478,
+    3690,
+    4369,
+    4443,
+    4505,
+    4506,
+    4848,
+    5000,
+    5001,
+    5060,
+    5061,
+    5222,
+    5223,
+    5269,
+    5357,
+    5432,
+    5555,
+    5601,
+    5671,
+    5672,
+    5800,
+    5900,
+    5901,
+    5984,
+    5985,
+    5986,
+    6000,
+    6001,
+    6379,
+    6443,
+    6514,
+    6667,
+    6697,
+    7001,
+    7002,
+    7199,
+    7474,
+    7687,
+    8000,
+    8008,
+    8009,
+    8010,
+    8080,
+    8081,
+    8082,
+    8088,
+    8090,
+    8123,
+    8161,
+    8200,
+    8333,
+    8443,
+    8500,
+    8530,
+    8531,
+    8883,
+    8888,
+    9000,
+    9001,
+    9042,
+    9090,
+    9092,
+    9100,
+    9200,
+    9300,
+    9418,
+    9999,
+    10000,
+    11211,
+    15672,
+    25565,
+    27017,
+    27018,
+    28017,
+    50000,
+)
+DISCOVERY_PORTS = (80, 443, 22)
+TLS_PORTS = (
+    443,
+    465,
+    563,
+    636,
+    853,
+    989,
+    990,
+    993,
+    995,
+    2376,
+    3269,
+    5061,
+    5671,
+    5986,
+    6443,
+    6514,
+    6697,
+    8443,
+    8531,
+    8883,
+)
+
+
+@dataclass(frozen=True)
+class BuiltinOptions:
+    ports: tuple[int, ...] = COMMON_PORTS
+    discovery: bool = True
+    services: bool = True
+    names: bool = True
+    timeout_s: float = 1.0
+    concurrency: int = 200
+
+    def __post_init__(self):
+        if not self.ports or any(not 1 <= port <= 65535 for port in self.ports):
+            raise ValueError("Choose at least one TCP port between 1 and 65535.")
+        if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
+            raise ValueError("The connection timeout must be a positive number.")
+        if self.concurrency < 1:
+            raise ValueError("The connection limit must be at least one.")
+
+
+def parse_ports(text: str) -> tuple[int, ...]:
+    text = text.strip()
+    if text == "common":
+        return COMMON_PORTS
+    if text == "-":
+        return tuple(range(1, 65536))
+    ports = set()
+    for item in text.split(","):
+        item = item.strip()
+        if not re.fullmatch(r"\d+(?:-\d+)?", item):
+            raise ValueError(f"Port entry '{item}' must be a number or a range.")
+        ends = [int(value) for value in item.split("-")]
+        low, high = ends[0], ends[-1]
+        if not 1 <= low <= high <= 65535:
+            raise ValueError(f"Port entry '{item}' must be an ascending range within 1 to 65535.")
+        ports.update(range(low, high + 1))
+    return tuple(sorted(ports))
+
+
+def estimate(targets: TargetSet, options: BuiltinOptions) -> int:
+    return targets.count * (len(options.ports) + (len(DISCOVERY_PORTS) if options.discovery else 0))
+
+
+def _der_fields(data: bytes) -> list[tuple[int, bytes]]:
+    fields = []
+    offset = 0
+    while offset < len(data):
+        if offset + 2 > len(data):
+            raise ValueError("Truncated certificate field.")
+        tag, length = data[offset : offset + 2]
+        offset += 2
+        if length & 128:
+            size = length & 127
+            if not 1 <= size <= 4 or offset + size > len(data):
+                raise ValueError("Invalid certificate field length.")
+            length = int.from_bytes(data[offset : offset + size], "big")
+            offset += size
+        if offset + length > len(data):
+            raise ValueError("Truncated certificate value.")
+        fields.append((tag, data[offset : offset + length]))
+        offset += length
+    return fields
+
+
+def _certificate_names(der: bytes) -> TlsInfo:
+    # Only subject CN and SAN are read; certificate trust is deliberately not evaluated here.
+    certificate = _der_fields(der)
+    tbs = _der_fields(_der_fields(certificate[0][1])[0][1])
+    subject_index = 5 if tbs[0][0] == 0xA0 else 4
+    common_name = ""
+    for _, rdn in _der_fields(tbs[subject_index][1]):
+        for _, attribute in _der_fields(rdn):
+            pair = _der_fields(attribute)
+            if pair[0] == (6, b"\x55\x04\x03"):
+                tag, value = pair[1]
+                encoding = {30: "utf-16-be", 28: "utf-32-be", 20: "latin-1"}.get(tag, "utf-8")
+                common_name = value.decode(encoding, errors="replace")
+    dns_names, ip_addresses = [], []
+    for tag, extensions in tbs[subject_index + 2 :]:
+        if tag != 0xA3:
+            continue
+        for _, extension in _der_fields(_der_fields(extensions)[0][1]):
+            fields = _der_fields(extension)
+            if fields[0] != (6, b"\x55\x1d\x11"):
+                continue
+            for name_tag, name in _der_fields(_der_fields(fields[-1][1])[0][1]):
+                if name_tag == 0x82:
+                    dns_names.append(name.decode("ascii", errors="replace"))
+                elif name_tag == 0x87:
+                    ip_addresses.append(str(ipaddress.ip_address(name)))
+    return TlsInfo(common_name, tuple(dns_names), tuple(ip_addresses))
+
+
+async def _reverse_name(address: str, timeout: float) -> str:
+    loop = asyncio.get_running_loop()
+    result = loop.create_future()
+
+    def deliver(name):
+        if not result.done():
+            result.set_result(name)
+
+    def lookup():
+        try:
+            name = socket.gethostbyaddr(address)[0]
+        except OSError:
+            name = ""
+        try:
+            loop.call_soon_threadsafe(deliver, name)
+        except RuntimeError:
+            pass
+
+    # A slow system resolver must not delay asyncio.run's executor shutdown after cancellation.
+    threading.Thread(target=lookup, daemon=True).start()
+    try:
+        return await asyncio.wait_for(result, timeout)
+    except TimeoutError:
+        return ""
+
+
+async def _close(writer, timeout):
+    writer.close()
+    try:
+        await asyncio.wait_for(writer.wait_closed(), timeout)
+    except (OSError, TimeoutError):
+        pass
+
+
+async def _read(reader, timeout):
+    try:
+        return await asyncio.wait_for(reader.read(2048), timeout)
+    except (OSError, TimeoutError):
+        return b""
+
+
+async def _service(address, port, reader, writer, timeout, warnings):
+    greeting = await _read(reader, min(timeout, 0.2))
+    tls, response = None, None
+    if not greeting:
+        if port in TLS_PORTS:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            await asyncio.wait_for(
+                writer.start_tls(context, server_hostname=address, ssl_handshake_timeout=timeout),
+                timeout,
+            )
+            tls = TlsInfo()
+            try:
+                tls = _certificate_names(writer.get_extra_info("ssl_object").getpeercert(True))
+            except (ValueError, IndexError):
+                warnings.append(f"Could not read certificate names from {address}:{port}.")
+        response = await _http(address, reader, writer, timeout)
+    return identify(port, greeting, response, tls), tls
+
+
+async def _http(address, reader, writer, timeout):
+    host_header = f"[{address}]" if ":" in address else address
+    try:
+        writer.write(f"HEAD / HTTP/1.0\r\nHost: {host_header}\r\n\r\n".encode("ascii"))
+        await asyncio.wait_for(writer.drain(), timeout)
+        response = bytearray()
+        async with asyncio.timeout(timeout):
+            while len(response) < 2048 and b"\r\n\r\n" not in response:
+                chunk = await reader.read(2048 - len(response))
+                if not chunk:
+                    break
+                response.extend(chunk)
+        return bytes(response)
+    except (OSError, TimeoutError):
+        return b""
+
+
+def _table_service(port):
+    try:
+        name = socket.getservbyport(port, "tcp")
+    except OSError:
+        name = ""
+    return Service(name=name, method="table")
+
+
+def run_scan(
+    targets,
+    options,
+    *,
+    on_output,
+    on_host,
+    on_progress,
+    should_cancel,
+    scan_id: str,
+    now=time.time,
+    open_connection=asyncio.open_connection,
+) -> Scan:
+    started = now()
+    ports_text = ",".join(map(str, options.ports))
+    result = Scan(
+        id=scan_id,
+        engine="builtin",
+        label="Built-in TCP scan",
+        command=f"builtin -p {ports_text} {' '.join(targets.specs)}",
+        targets=list(targets.specs),
+        started_at=datetime.fromtimestamp(started, timezone.utc).isoformat(),
+        scanner=f"Cyber Controller {__version__}",
+    )
+    resolution_failed = False
+
+    def extra_addresses(name, selected, others):
+        unused = ", ".join(f"{address} (not scanned)" for address in others)
+        on_output(f"{name} resolves to {selected}; {unused}.")
+
+    def resolved_targets():
+        nonlocal resolution_failed
+        for spec in targets.specs:
+            if should_cancel():
+                return
+            name = spec if re.search(r"[a-zA-Z]", spec) and ":" not in spec else ""
+            try:
+                for address in expand(
+                    TargetSet((spec,), 1, targets.public),
+                    resolve=socket.getaddrinfo,
+                    on_extra=extra_addresses,
+                ):
+                    yield address, name
+            except TargetError as exc:
+                resolution_failed = True
+                result.warnings.append(str(exc))
+                on_output(str(exc))
+
+    async def scan_all():
+        semaphore = asyncio.Semaphore(options.concurrency)
+
+        async def probe(address, port, services):
+            async with semaphore:
+                if should_cancel():
+                    return None
+                found = Port(protocol="tcp", port=port)
+                try:
+                    reader, writer = await asyncio.wait_for(
+                        open_connection(address, port), options.timeout_s
+                    )
+                except OSError as exc:
+                    refused = isinstance(exc, ConnectionRefusedError) or exc.errno in (
+                        errno.ECONNREFUSED,
+                        10061,
+                    )
+                    found.state = "closed" if refused else "filtered"
+                    found.reason = "conn-refused" if refused else "no-response"
+                    return found
+                found.state, found.reason = "open", "syn-ack"
+                found.service = _table_service(port)
+                try:
+                    if services and not should_cancel():
+                        try:
+                            service, tls = await _service(
+                                address, port, reader, writer, options.timeout_s, result.warnings
+                            )
+                        except (ssl.SSLError, TimeoutError):
+                            await _close(writer, options.timeout_s)
+                            if should_cancel():
+                                return found
+                            reader, writer = await asyncio.wait_for(
+                                open_connection(address, port), options.timeout_s
+                            )
+                            response = await _http(address, reader, writer, options.timeout_s)
+                            service, tls = identify(port, b"", response, None), None
+                        found.service = service or found.service
+                        if tls is not None:
+                            data = asdict(tls)
+                            data["dns_names"] = list(tls.dns_names)
+                            data["ip_addresses"] = list(tls.ip_addresses)
+                            names = [tls.common_name, *tls.dns_names, *tls.ip_addresses]
+                            found.scripts.append(
+                                Script(
+                                    id="ssl-cert",
+                                    output="\n".join(name for name in names if name),
+                                    data=data,
+                                )
+                            )
+                except (OSError, TimeoutError):
+                    result.warnings.append(f"Service probing did not finish on {address}:{port}.")
+                finally:
+                    await _close(writer, options.timeout_s)
+                return found
+
+        async def scan_ports(address, ports, services):
+            pending = iter(ports)
+            found = []
+
+            async def worker():
+                while not should_cancel():
+                    port = next(pending, None)
+                    if port is None:
+                        return
+                    item = await probe(address, port, services)
+                    if item is not None:
+                        found.append(item)
+
+            await asyncio.gather(*(worker() for _ in range(min(len(ports), options.concurrency))))
+            return sorted(found, key=lambda item: item.port)
+
+        for address, name in resolved_targets():
+            if should_cancel():
+                break
+            host = Host(
+                status="up",
+                reason="user-set",
+                started_at=int(now()),
+                addresses=[
+                    Address(addr=address, type=f"ipv{ipaddress.ip_address(address).version}")
+                ],
+                hostnames=[Hostname(name=name, type="user")] if name else [],
+            )
+            if options.discovery:
+                discovered = await scan_ports(address, DISCOVERY_PORTS, False)
+                if len(discovered) != len(DISCOVERY_PORTS):
+                    break
+                answered = next((port for port in discovered if port.state == "open"), None)
+                answered = answered or next((p for p in discovered if p.state == "closed"), None)
+                host.status = "up" if answered else "down"
+                host.reason = answered.reason if answered else "no-response"
+            if host.status == "up":
+                ports = await scan_ports(address, options.ports, options.services)
+                if len(ports) != len(options.ports):
+                    break
+                for state in ("closed", "filtered"):
+                    group = [port for port in ports if port.state == state]
+                    if len(group) > 10:
+                        host.extraports.append(
+                            ExtraPorts(
+                                state=state,
+                                count=len(group),
+                                reasons=[
+                                    {"reason": reason, "count": count}
+                                    for reason, count in Counter(
+                                        port.reason for port in group
+                                    ).items()
+                                ],
+                            )
+                        )
+                        ports = [port for port in ports if port.state != state]
+                host.ports = ports
+                for port in ports:
+                    for script in port.scripts:
+                        data = script.data
+                        names = [data["common_name"], *data["dns_names"], *data["ip_addresses"]]
+                        for name in names:
+                            if (
+                                name
+                                and "*" not in name
+                                and name not in {n.name for n in host.hostnames}
+                            ):
+                                host.hostnames.append(Hostname(name=name))
+                if options.names and not should_cancel():
+                    name = await _reverse_name(address, options.timeout_s)
+                    if name:
+                        host.hostnames.append(Hostname(name=name, type="PTR"))
+            host.ended_at = int(now())
+            result.hosts.append(host)
+            on_output(f"{address} is {host.status} ({host.reason}).")
+            on_host(host)
+            if targets.count:
+                on_progress(min(99, len(result.hosts) * 100 // targets.count))
+
+    on_output(result.command)
+    on_progress(0)
+    asyncio.run(scan_all())
+    result.state = "cancelled" if should_cancel() else "done"
+    if result.state == "done" and not result.hosts and resolution_failed:
+        result.state, result.message = "failed", "No targets could be resolved."
+    neighbours = read_neighbours()
+    for host in result.hosts:
+        mac = neighbours.get(host.addresses[0].addr)
+        if mac:
+            host.addresses.append(Address(addr=mac, type="mac", vendor=lookup_vendor(mac)))
+    finished = now()
+    result.finished_at = datetime.fromtimestamp(finished, timezone.utc).isoformat()
+    result.elapsed_s = max(0.0, finished - started)
+    result.hosts_up = sum(host.status == "up" for host in result.hosts)
+    result.hosts_down = sum(host.status == "down" for host in result.hosts)
+    result.hosts_total = len(result.hosts)
+    if result.state == "done":
+        on_progress(100)
+    on_output(f"Scan {result.state}: {result.hosts_up} up, {result.hosts_down} down.")
+    return result
