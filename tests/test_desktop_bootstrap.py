@@ -11,7 +11,7 @@ import pytest
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import physical_key, web_auth
+from src.security import web_auth
 from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.ui.web import app as webapp
 
@@ -29,7 +29,6 @@ def isolated_auth(monkeypatch, tmp_path):
     monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
     monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
     monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
-    monkeypatch.setattr(physical_key, "record_successful_unlock", lambda: None)
 
 
 def make_app(token=None):

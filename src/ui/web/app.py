@@ -63,7 +63,7 @@ from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
 from src.ui.web import ruview_api
-from src.security import physical_key
+from src.security import web_lockout
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
     RateLimiter,
@@ -400,11 +400,9 @@ def create_app(
             if not login_limiter.allow(ip):
                 _audit("web_auth_ratelimited")
                 return Response("Too many attempts. Try again later.\n", 429)
-            # The per-IP RateLimiter above is in-memory and resets on restart, so on its own
-            # it lets a "relaunch and keep guessing" brute force through. Honor the SAME persistent,
-            # restart-surviving lockout the console/Qt gate uses (physical_key), so all three UIs
-            # share one failure counter + cooldown (and the owner's opt-in duress wipe).
-            lockout = physical_key.lockout_status()
+            # Restarting resets the per-IP limiter. The web login has a separate persistent
+            # lockout so failed guesses here can't lock the local access gate or vice versa.
+            lockout = web_lockout.status()
             if lockout["locked"]:
                 _audit("web_auth_locked", remaining=lockout["remaining_secs"])
                 return Response(
@@ -416,7 +414,7 @@ def create_app(
             # stamp a session for the new password after verifying the old one.
             login_generation = creds.verify_generation(auth.username, auth.password) if auth else None
             if auth and login_generation is not None:
-                physical_key.record_successful_unlock()  # reset the shared persistent counter
+                web_lockout.record_success()
                 # Discard any session or CSRF token an attacker could have set before sign-in.
                 session.clear()
                 session["authenticated"] = True
@@ -425,13 +423,10 @@ def create_app(
                 session["cred_gen"] = login_generation
                 _audit("web_auth_ok", user=auth.username)
                 return f(*args, **kwargs)
-            # Only count a failure when credentials were actually PRESENTED but wrong. A request with no
-            # Authorization header (the browser's normal pre-auth 401 handshake, or a cross-site no-cred
-            # GET) must not drive the shared lockout — otherwise an unauthenticated party can lock the
-            # owner out of the local gate without ever guessing a password. And allow_wipe=False: the
-            # network surface may never trigger the physical duress wipe.
+            # Browsers often send a first request without credentials. Counting it would
+            # let anyone lock the login just by linking to the page.
             if auth:
-                physical_key.record_failed_attempt(allow_wipe=False)
+                web_lockout.record_failure()
             _audit("web_auth_fail", user=(auth.username if auth else None))
             return Response(
                 "Authentication required.\n",
@@ -770,7 +765,6 @@ def create_app(
         # The token is spent. Bind this session to the current generation so a restart
         # or password change revokes it too.
         session["cred_gen"] = creds.generation
-        physical_key.record_successful_unlock()
         _audit("desktop_auth_ok")
         return redirect("/reform")
 
