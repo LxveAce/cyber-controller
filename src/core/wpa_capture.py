@@ -5,9 +5,9 @@ Python: pull **PMKIDs** and **4-way-handshake MICs** — plus the **ESSID** from
 (the PBKDF2 salt) — out of a capture so the native cracker has something to crack. No external tool.
 
 Scope: classic pcap (either byte order) + pcapng; link types RADIOTAP (127), bare 802.11 (105), and
-PPI (192)/AVS(163) headers are length-skipped best-effort. Only what's needed for WPA/WPA2-PSK recovery
-is decoded — this is a cracker feed, not a general 802.11 dissector, and it fails soft (a frame it can't
-parse is skipped, never fatal).
+PPI (192)/AVS(163)/Prism(119) headers are length-skipped best-effort. Only what's needed for
+WPA/WPA2-PSK recovery is decoded. This is a cracker feed, not a general 802.11 dissector, and it
+fails soft (a frame it can't parse is skipped, never fatal).
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ _LT_DOT11 = 105
 _LT_RADIOTAP = 127
 _LT_PPI = 192
 _LT_AVS = 163
+_LT_PRISM = 119
 _EAPOL_ETHERTYPE = 0x888E
 
 
@@ -91,7 +92,7 @@ def _iter_pcapng(data: bytes) -> Iterator[tuple[int, bytes]]:
 
 
 def _to_dot11(linktype: int, frame: bytes) -> bytes:
-    """Strip any radiotap/PPI header, returning the bare 802.11 frame (or b'' if not applicable)."""
+    """Strip a supported capture header, returning the 802.11 frame or b'' if invalid."""
     if linktype == _LT_DOT11:
         return frame
     if linktype == _LT_RADIOTAP:
@@ -113,6 +114,15 @@ def _to_dot11(linktype: int, frame: bytes) -> bytes:
             return b""
         avs_len = struct.unpack(">I", frame[4:8])[0]
         return frame[avs_len:] if 8 <= avs_len <= len(frame) else b""
+    if linktype == _LT_PRISM:
+        if len(frame) < 24:
+            return b""
+        msgcode, prism_len = struct.unpack("<II", frame[:8])
+        if msgcode not in (0x41, 0x44):
+            msgcode, prism_len = struct.unpack(">II", frame[:8])
+        if msgcode not in (0x41, 0x44):
+            return b""
+        return frame[prism_len:] if 24 <= prism_len <= len(frame) else b""
     return b""
 
 

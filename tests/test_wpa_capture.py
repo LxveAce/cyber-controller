@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import struct
 
+import pytest
+
 from src.core import native_crack as nc
 from src.core import wpa_capture as wc
 
@@ -111,6 +113,48 @@ def test_parse_avs_linktype_capture(tmp_path):
     hs = handshakes[0]
     assert hs.kind == "pmkid" and hs.essid == _ESSID
     assert hs.ap_mac == _AP and hs.pmkid == _PMKID
+
+
+def _prism(frame, byteorder="<", msgcode=0x44, header_len=144):
+    header = struct.pack(byteorder + "II16s", msgcode, header_len, b"wlan0")
+    return header + b"\x00" * (header_len - len(header)) + frame
+
+
+@pytest.mark.parametrize("byteorder", ["<", ">"])
+@pytest.mark.parametrize("msgcode", [0x41, 0x44])
+def test_parse_prism_linktype_capture(tmp_path, byteorder, msgcode):
+    frames = [_beacon(_AP, _ESSID), _eapol_m1(_AP, _STA, b"\x11" * 32, _PMKID)]
+    cap = tmp_path / "prism.pcap"
+    cap.write_bytes(_pcap([_prism(f, byteorder, msgcode) for f in frames], linktype=119))
+
+    handshakes = wc.parse_capture(str(cap))
+    assert len(handshakes) == 1
+    hs = handshakes[0]
+    assert hs.kind == "pmkid" and hs.essid == _ESSID
+    assert hs.ap_mac == _AP and hs.sta_mac == _STA and hs.pmkid == _PMKID
+
+
+@pytest.mark.parametrize("header_len", [24, 156])
+def test_prism_uses_declared_header_length(header_len):
+    frame = _beacon(_AP, _ESSID)
+    assert wc._to_dot11(119, _prism(frame, header_len=header_len)) == frame
+
+
+@pytest.mark.parametrize("header", [
+    b"",
+    b"\x44\x00\x00",
+    struct.pack("<II16s", 0x44, 144, b"wlan0"),
+    struct.pack("<II16s", 0x44, 8, b"wlan0"),
+    struct.pack(">II16s", 0x41, 9999, b"wlan0"),
+    struct.pack("<II16s", 0x99, 24, b"wlan0"),
+])
+def test_damaged_prism_record_is_skipped(tmp_path, header):
+    cap = tmp_path / "damaged-prism.pcap"
+    frames = [header, _prism(_beacon(_AP, _ESSID)),
+              _prism(_eapol_m1(_AP, _STA, b"\x11" * 32, _PMKID))]
+    cap.write_bytes(_pcap(frames, linktype=119))
+    assert wc._to_dot11(119, header) == b""
+    assert len(wc.parse_capture(str(cap))) == 1
 
 
 # ── 4-way-handshake (EAPOL-MIC) path ─────────────────────────────────────────────────────────────
