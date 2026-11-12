@@ -127,6 +127,20 @@ def _no_native_message_boxes(monkeypatch):
     monkeypatch.setattr(app, "_message_box", lambda text: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_vault_left_open():
+    """Keep an unlocked vault from outliving the test that unlocked it.
+
+    A test that passes the access gate leaves the session's vault open in a module global. The
+    next test, in whatever file, would then run as an unlocked app, over a vault whose folder
+    is already gone.
+    """
+    yield
+    from src.security import access_gate
+
+    access_gate.revoke_current_vault()
+
+
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 

@@ -514,3 +514,9 @@ def test_a_vault_left_with_no_gate_gets_one_back(golden_home, monkeypatch, how, 
     assert access_gate.enforce("console") is True
     assert access_gate.get_current_vault().get("node_keys") == {
         "node-1": "00112233445566778899aabbccddeeff"}
+
+
+def test_no_vault_is_open_when_a_test_starts():
+    # The test above passes the gate. What it unlocked is closed again before the next test
+    # starts, here or in any other file (tests/conftest.py).
+    assert access_gate.get_current_vault() is None
