@@ -83,6 +83,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Web UI port (default: 5000).",
     )
     parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="With --ui web: serve and open no browser. Sign in with the web user and password. "
+             "Use --port 0 to let the system pick a free port; the log names the address.",
+    )
+    parser.add_argument(
         "--deadman-setup",
         action="store_true",
         help="Run the Dead Man's Switch password & duress setup (host-side provisioning) and exit. "
@@ -305,7 +311,7 @@ def _ctrl_c_handed_back():
 
 
 def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
-                host="127.0.0.1", port=5000, audit=None) -> int:
+                host="127.0.0.1", port=5000, audit=None, open_browser=True) -> int:
     log.info("Launching Flask web remote UI")
     try:
         from src.security.desktop_bootstrap import LOOPBACK_HOSTS, DesktopBootstrap
@@ -315,7 +321,9 @@ def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
         # see nothing. Open the default browser once the server we start reports that it is serving.
         ready = LaunchReady()
         bootstrap = None
-        if not has_display():
+        if not open_browser:
+            log.info("Started with --no-browser, so no browser is opened.")
+        elif not has_display():
             log.info("No display in this session, so no browser is opened.")
         else:
             sign_in = ""
@@ -891,7 +899,8 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     try:
         if args.ui == "web":
             code = launcher(dm, fe, bus, pool, vault, health, macro,
-                            host=args.host, port=args.port, audit=audit)
+                            host=args.host, port=args.port, audit=audit,
+                            open_browser=not args.no_browser)
         else:
             code = launcher(dm, fe, bus, pool, vault, health, macro, audit=audit)
     except KeyboardInterrupt:

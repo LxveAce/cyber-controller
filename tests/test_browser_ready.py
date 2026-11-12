@@ -252,6 +252,27 @@ def test_launch_web_runs_the_server_and_logs_the_real_url_when_the_helper_cannot
     assert opened == []
 
 
+def test_launch_web_with_no_browser_serves_and_opens_nothing(
+        helpers, web_app, monkeypatch, caplog):
+    opened = []
+    import webbrowser
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        code = app._launch_web(*ARGS, host="127.0.0.1", port=0, audit=AUDIT, open_browser=False)
+    assert code == 7
+    assert opened == [] and helpers.instances == [], "no helper thread was even made"
+    assert web_app["kwargs"]["port"] == 0
+    assert web_app["kwargs"]["desktop_token"] is None, "no one-time sign-in link is made for nobody"
+    assert isinstance(web_app["kwargs"]["ready"], app.LaunchReady)
+    assert "--no-browser" in caplog.text
+
+
+def test_the_no_browser_option_is_off_unless_given():
+    assert app._parse_args(["--ui", "web"]).no_browser is False
+    assert app._parse_args(["--ui", "web", "--no-browser"]).no_browser is True
+    assert app._parse_args(["--ui", "web", "--no-browser", "--port", "0"]).port == 0
+
+
 def test_launch_web_import_failure_still_returns_1(helpers, monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "src.ui.web.app", None)
     with caplog.at_level(logging.ERROR, logger=LOGGER):
