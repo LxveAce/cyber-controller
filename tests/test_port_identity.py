@@ -613,3 +613,191 @@ def test_a_node_link_s_proof_ends_when_its_gateway_shows_a_gate(plug):
     gateway.answers["hunter2"] = ["booting"]
     assert manager.unlock_gate(link.port, "hunter2", timeout=1, settle=0.05) == UNLOCKED
     assert manager.port_state(link.port) is PortState.UNKNOWN   # the old frame proves nothing now
+
+
+# ── an unlock, a send and a macro stay with the connection they were admitted on ──
+
+def test_a_second_unlock_queued_behind_the_first_types_nothing_into_the_booted_board(plug):
+    manager, board = plug(on_open=[PROMPT_LINE], answers={"hunter2": ["ESP32 Marauder v1.9.1"]})
+    board.hold = threading.Event()
+    outcomes = {}
+
+    def unlock(name):
+        try:
+            outcomes[name] = manager.unlock_gate(board.port, "hunter2", timeout=1, settle=0.05)
+        except SendRefused as refusal:
+            outcomes[name] = str(refusal)
+
+    first = threading.Thread(target=unlock, args=("first",))
+    first.start()
+    assert board.writing.wait(5)
+    second = threading.Thread(target=unlock, args=("second",))
+    second.start()            # passed the manager's check while the port was still gated
+    time.sleep(0.1)
+    board.hold.set()
+    first.join(5)
+    second.join(5)
+
+    assert outcomes["first"] == UNLOCKED
+    assert "not waiting at a Dead Man's Switch prompt" in outcomes["second"]
+    assert board.wire == ["hunter2"]
+
+
+def test_an_unlock_is_not_written_to_a_connection_that_was_replaced(plug, monkeypatch):
+    manager, board = plug(on_open=[PROMPT_LINE])
+    wire = manager._wires[board.port]
+    outcome = []
+
+    def unlock():
+        try:
+            outcome.append(manager.unlock_gate(board.port, "hunter2", timeout=0.2, settle=0))
+        except SendRefused as refusal:
+            outcome.append(refusal)
+
+    replacement = Board(on_open=[PROMPT_LINE])
+    with wire.lock:                       # the port is busy, so the unlock waits to write
+        waiting = threading.Thread(target=unlock)
+        waiting.start()
+        time.sleep(0.1)
+        manager.close_connection(board.port)
+        monkeypatch.setattr(dm_module, "SerialConnection", lambda *args, **kwargs: replacement)
+        manager.open_connection(replacement.port)
+    waiting.join(5)
+
+    assert isinstance(outcome[0], SendRefused)
+    assert board.wire == [] and replacement.wire == []
+
+
+def test_a_send_admitted_just_before_its_connection_was_replaced_is_not_made(plug, monkeypatch):
+    manager, board = plug()
+    wire = manager._wires[board.port]
+    outcome = []
+
+    def send():
+        try:
+            manager.send_text(board.port, "scanall", origin=PERSON)
+            outcome.append("sent")
+        except SendRefused as refusal:
+            outcome.append(refusal)
+
+    replacement = Board()
+    with wire.lock:                       # the send has found its connection and waits to write
+        waiting = threading.Thread(target=send)
+        waiting.start()
+        time.sleep(0.1)
+        manager.close_connection(board.port)
+        monkeypatch.setattr(dm_module, "SerialConnection", lambda *args, **kwargs: replacement)
+        manager.open_connection(replacement.port)
+    waiting.join(5)
+
+    assert isinstance(outcome[0], SendRefused)
+    assert board.wire == [] and replacement.wire == []
+
+
+def test_closing_a_port_waits_for_a_write_in_flight_and_then_lets_none_through(plug):
+    manager, board = plug()
+    board.hold = threading.Event()
+    sender = threading.Thread(
+        target=lambda: manager.send_text(board.port, "scanall", origin=PERSON))
+    sender.start()
+    assert board.writing.wait(5)
+    closed = threading.Event()
+    closer = threading.Thread(
+        target=lambda: (manager.close_connection(board.port), closed.set()))
+    closer.start()
+
+    assert not closed.wait(0.2)            # the close waits for the write to finish
+    board.hold.set()
+    assert closed.wait(5)
+    sender.join(5)
+    assert board.wire == ["scanall"] and not board.is_connected
+
+
+def test_a_bound_send_stops_when_its_port_gets_a_new_connection(plug, monkeypatch):
+    manager, board = plug()
+    bound = manager.bind(board.port)
+    manager.send_text(board.port, "help", origin=PERSON, bound=bound)
+
+    manager.close_connection(board.port)
+    replacement = Board()
+    monkeypatch.setattr(dm_module, "SerialConnection", lambda *args, **kwargs: replacement)
+    manager.open_connection(replacement.port)
+
+    with pytest.raises(SendRefused) as refusal:
+        manager.send_text(replacement.port, "status", origin=PERSON, bound=bound)
+    assert "is not the connection this was started on" in str(refusal.value)
+    assert board.wire == ["help"] and replacement.wire == []
+    manager.send_text(replacement.port, "status", origin=PERSON)   # a new decision still works
+    assert replacement.wire == ["status"]
+
+
+def test_a_bound_send_stops_when_the_link_dropped_and_came_back(plug):
+    manager, board = plug()
+    bound = manager.bind(board.port)
+
+    board.relink()
+    with pytest.raises(SendRefused):
+        manager.send_text(board.port, "status", origin=PERSON, bound=bound)
+    assert board.wire == []
+
+
+def test_a_macro_does_not_follow_its_port_to_a_new_connection(plug, monkeypatch):
+    manager, board = plug()
+    bound = manager.bind(board.port)
+    replacement = Board()
+    ended = []
+
+    def step(command):
+        manager.send_text(board.port, command, origin=PERSON, bound=bound)
+        if command == "scanall":           # the board is swapped between the two steps
+            manager.close_connection(board.port)
+            monkeypatch.setattr(dm_module, "SerialConnection", lambda *a, **k: replacement)
+            manager.open_connection(replacement.port)
+
+    MacroRecorder().play(_macro(), step, async_=False,
+                         complete_callback=lambda ok, message: ended.append((ok, message)))
+    assert board.wire == ["scanall"] and replacement.wire == []
+    assert ended[0][0] is False and "step 2" in ended[0][1]
+
+
+def test_binding_a_port_with_no_connection_gives_nothing():
+    manager = DeviceManager()
+    manager.add_device(Device(port="COM7"))
+    assert manager.bind("COM7") is None
+
+
+# ── proof is an answer to a probe that was written ────────────────────
+
+def test_text_the_board_printed_by_itself_does_not_identify_it_when_no_probe_was_written(plug):
+    # The setting was on when the probe was admitted and off by the time it went to write.
+    reads = iter([True, False])
+    board_ref = {}
+
+    def setting():
+        allowed = next(reads)
+        if not allowed:
+            board_ref["board"].emit("ESP32 Marauder v1.9.1")   # the board speaks unasked
+        return allowed
+
+    manager = DeviceManager(identify_on_connect=setting)
+    manager, board = plug(manager=manager)
+    board_ref["board"] = board
+
+    result = identify(manager, board, origin=ON_CONNECT)
+    assert board.wire == []
+    assert result.sent == 0 and not result.identified and result.firmware == ""
+    assert manager.port_state(board.port) is PortState.UNKNOWN
+    with pytest.raises(NotIdentified):
+        manager.send_text(board.port, "scanall", origin=AUTOMATIC)
+
+
+def test_a_probe_result_counts_what_it_wrote(plug):
+    manager, board = plug(answers=MARAUDER)
+    assert identify(manager, board).sent == 2
+
+    manager, board = plug()
+    assert identify(manager, board).sent == 1
+
+    manager, board = plug(answers={"help": [WRONG_LINE]})
+    result = identify(manager, board)
+    assert result.gated and result.sent == 1

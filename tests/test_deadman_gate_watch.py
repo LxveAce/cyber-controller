@@ -177,3 +177,67 @@ def test_waiting_for_the_prompt_returns_as_soon_as_it_shows():
     assert watch.wait_for_prompt(0.02) is False
     threading.Timer(0.05, watch.feed, args=(PROMPT_LINE,)).start()
     assert watch.wait_for_prompt(2) is True
+
+
+# ── an unlock that is still unanswered ────────────────────────────────
+
+def test_a_late_echo_of_the_password_does_not_lift_the_gate():
+    # The call gave up waiting. The board (or the cable) then repeats what was typed. That is not
+    # a boot: the gate is where it was, and nothing may be sent to it.
+    watch = _gated()
+
+    assert watch.unlock("hunter2", lambda line: None, timeout=0) is None
+    assert watch.gated is True
+    for echo in ("hunter2", "> hunter2", "unlock hunter2"):
+        watch.feed(echo)
+        assert watch.gated is True, echo
+
+
+def test_a_late_boot_still_lifts_the_gate_and_the_password_is_dropped():
+    watch = _gated()
+    assert watch.unlock("hunter2", lambda line: None, timeout=0) is None
+
+    watch.feed("ESP32 Marauder v1.9.1")
+    assert watch.gated is False
+    assert "hunter2" not in repr(vars(watch))
+
+
+def test_a_late_refusal_drops_the_password_too():
+    watch = _gated()
+    assert watch.unlock("hunter2", lambda line: None, timeout=0) is None
+
+    watch.feed(WRONG_LINE)
+    assert watch.gated is True and "hunter2" not in repr(vars(watch))
+
+
+def test_an_unlock_queued_behind_one_that_worked_writes_nothing():
+    from src.core.deadman_auth import GateNotShowing
+
+    watch, sent = _gated(), []
+    first_writing, let_first_finish = threading.Event(), threading.Event()
+
+    def send(line):
+        sent.append(line)
+        first_writing.set()
+        let_first_finish.wait(5)
+        watch.feed("ESP32 Marauder v1.9.1")
+
+    outcomes = {}
+
+    def unlock(name):
+        try:
+            outcomes[name] = watch.unlock("hunter2", send, timeout=1)
+        except GateNotShowing:
+            outcomes[name] = "not showing"
+
+    first = threading.Thread(target=unlock, args=("first",))
+    first.start()
+    assert first_writing.wait(5)
+    second = threading.Thread(target=unlock, args=("second",))
+    second.start()            # waits its turn behind the first
+    let_first_finish.set()
+    first.join(5)
+    second.join(5)
+
+    assert outcomes == {"first": UNLOCKED, "second": "not showing"}
+    assert sent == ["hunter2"], "the password was typed into a board that had already booted"

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import logging
 import threading
@@ -14,7 +13,7 @@ from typing import Any, Callable
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
-from src.core.deadman_auth import GateWatch
+from src.core.deadman_auth import GateNotShowing, GateWatch
 from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
@@ -100,6 +99,8 @@ class _Wire:
     #: The watch's gating count when a probe identified the board. A gate that shows afterwards
     #: voids it, so an unlocked board is unknown again until it is probed again.
     proven_at: int | None = None
+    #: Counts the times the serial link dropped or returned on this connection object.
+    epoch: int = 0
 
     @property
     def state(self) -> PortState:
@@ -110,8 +111,13 @@ class _Wire:
         return PortState.UNKNOWN
 
 
-# Stands in for a wire lock where a connection has no serial port of its own behind it.
-_NO_WIRE = contextlib.nullcontext()
+@dataclass(frozen=True)
+class ConnectionBinding:
+    """The connection a run of several sends was started on (see :meth:`DeviceManager.bind`)."""
+
+    conn: Any
+    wire: Any
+    epoch: int
 
 
 def _guess_board_type(info: ListPortInfo) -> BoardType:
@@ -166,6 +172,8 @@ class DeviceManager:
         # A link injected through attach_connection is not a serial port and has no entry of its
         # own: a node link writes onto its gateway's port and answers to that port's entry.
         self._wires: dict[str, _Wire] = {}
+        # The write lock for a connection with no serial port of its own behind it.
+        self._unwired_lock = threading.RLock()
 
         # Callbacks
         self._callback_lock = threading.Lock()
@@ -258,9 +266,10 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
             device = self._devices.pop(port, None)
             conn = self._connections.pop(port, None)
-            self._wires.pop(port, None)
+            wire = self._wires.pop(port, None)
             self._conn_owners.pop(port, None)  # a physical removal drops all owners
         if conn:
+            self._retire(wire)
             conn.disconnect()
         if device:
             log.info("Device removed: %s", device.display_name)
@@ -373,6 +382,9 @@ class DeviceManager:
                     self._devices[port].connected = True
                     return existing
                 stale = existing  # a dead/errored conn for this port, if any
+                stale_wire = self._wires.pop(port, None) if stale is not None else None
+                if stale is not None:
+                    self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
 
             # Build + connect OUTSIDE the state lock (connect() can block / join a thread, and fires a
@@ -380,6 +392,7 @@ class DeviceManager:
             # lock (still held) guarantees only one connection is created for this port. Release any
             # stale handle first so the exclusive COM port is free, and seed the terminator at open time.
             if stale is not None:
+                self._retire(stale_wire)
                 try:
                     stale.disconnect()
                 except Exception:
@@ -414,6 +427,7 @@ class DeviceManager:
                         wire = self._wires.get(_port)
                         if wire is not None and wire.conn is _conn:
                             wire.proven_at = None
+                            wire.epoch += 1
                         d.connected = _conn.is_connected
 
             conn.on_state_change(_reconcile)
@@ -456,11 +470,12 @@ class DeviceManager:
                 if owners:
                     return  # other owners still using it -> keep it alive
             conn = self._connections.pop(port, None)
-            self._wires.pop(port, None)
+            wire = self._wires.pop(port, None)
             self._probe_tokens.pop(port, None)
             self._conn_owners.pop(port, None)
             dev = self._devices.get(port)
         if conn:
+            self._retire(wire)
             conn.disconnect()
         if dev:
             dev.connected = False
@@ -518,14 +533,42 @@ class DeviceManager:
             on_state(_reconcile)
         with self._lock:
             self._probe_tokens.pop(port, None)
+            replaced = self._connections.get(port) is not conn
+            old_wire = self._wires.get(port)
+            if old_wire is not None and old_wire.conn is not conn:
+                del self._wires[port]  # the serial connection this link takes the place of
+            else:
+                old_wire = None
             self._devices[port] = device
             self._connections[port] = conn
             device.connected = bool(getattr(conn, "is_connected", False))
             if owner:
                 self._conn_owners.setdefault(port, set()).add(owner)
+        if replaced:
+            self._retire(old_wire)
         self._fire_connected(device)
         self._fire_conn_opened(port, conn)
         return conn
+
+    def _retire(self, wire: _Wire | None) -> None:
+        """Wait out a write in flight on a connection that was just taken out of the registry.
+        Every write re-checks the registry under the same lock, so none follows this. Call
+        without the registry lock: a write in flight may be waiting for it."""
+        with (wire.lock if wire is not None else self._unwired_lock):
+            if wire is not None:
+                wire.watch.forget()
+
+    def bind(self, port: str) -> ConnectionBinding | None:
+        """Tie a run of several sends, such as a macro, to the connection it starts on. A send
+        given the binding (``send_text(..., bound=...)``) is refused once the port has another
+        connection or its serial link dropped: what a person started on one board does not carry
+        on into whatever is connected in its place. ``None`` when *port* has no live connection."""
+        with self._lock:
+            conn = self._connections.get(port)
+            wire = self._wire_for(port)
+        if conn is None or not getattr(conn, "is_connected", False):
+            return None
+        return ConnectionBinding(conn, wire, wire.epoch if wire is not None else 0)
 
     def _wire_for(self, port: str) -> _Wire | None:
         """The entry for the serial port a write to *port* lands on: its own, or for a node link
@@ -597,9 +640,18 @@ class DeviceManager:
             # Under the wire lock like every other write, and released before the wait for the
             # board's answer: the reader thread needs it to report a refusal.
             with wire.lock:
+                with self._lock:
+                    live = self._wire_for(port) is wire
+                if not live:
+                    raise SendRefused(f"The connection on {port} was closed. Nothing was sent.")
                 wire.conn.write(text)
 
-        return wire.watch.unlock(password, answer, timeout, settle)
+        try:
+            return wire.watch.unlock(password, answer, timeout, settle)
+        except GateNotShowing:
+            # It waited its turn behind an unlock that worked. The board has booted.
+            raise SendRefused(
+                f"{port} is not waiting at a Dead Man's Switch prompt.") from None
 
     def _admit(self, port: str, state: PortState, origin: Origin) -> None:
         """Raise unless a write from *origin* may go to a port in *state*."""
@@ -614,17 +666,21 @@ class DeviceManager:
                 f"{port} was not identified on connect: that is turned off in Settings, Safety.")
         raise NotIdentified(port)
 
-    def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any]) -> Any:
+    def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any],
+                  bound: ConnectionBinding | None = None) -> Any:
         """Run *put*, the write, if *origin* may write to *port* now. The check and the write
-        happen under the wire lock, and the gate watch passes through the same lock when a prompt
-        is read, so a prompt the app has read is never overtaken by a later write.
+        happen under the port's write lock. The gate watch passes through the same lock when a
+        prompt is read, so a prompt the app has read is never overtaken by a later write. Closing
+        or replacing the connection passes through it too, and the connection is looked up again
+        under it, so a write that waited for the port is not made to a connection that was
+        closed meanwhile, or to one that took its place.
 
         That orders the lines the app has read against its writes. It cannot know what is still
         unread in the serial driver: a prompt in transit can still be crossed by a write.
 
         Raises:
-            SendRefused: Not admitted, or *conn* is no longer the live connection. Nothing was
-                written.
+            SendRefused: Not admitted, *conn* is no longer the live connection, or it is not the
+                connection *bound* was made on. Nothing was written.
         """
         if not isinstance(origin, Origin):
             raise TypeError("origin must be a device_manager.Origin: who decided to send this")
@@ -633,11 +689,21 @@ class DeviceManager:
             wire = self._wire_for(port)
         if current is None or current is not conn or not conn.is_connected:
             raise SendRefused(f"No active connection on {port}")
-        with (wire.lock if wire is not None else _NO_WIRE):
+        with (wire.lock if wire is not None else self._unwired_lock):
+            with self._lock:
+                live = self._connections.get(port) is conn and self._wire_for(port) is wire
+            if not live or not conn.is_connected:
+                raise SendRefused(f"The connection on {port} was closed. Nothing was sent.")
+            if bound is not None and not (
+                    bound.conn is conn and bound.wire is wire
+                    and (wire is None or wire.epoch == bound.epoch)):
+                raise SendRefused(
+                    f"{port} is not the connection this was started on. Nothing was sent.")
             self._admit(port, self._state(conn, wire), origin)
             return put()
 
-    def send_text(self, port: str, command: str, *, origin: Origin) -> None:
+    def send_text(self, port: str, command: str, *, origin: Origin,
+                  bound: ConnectionBinding | None = None) -> None:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -646,10 +712,14 @@ class DeviceManager:
         at send time, and listeners registered with :meth:`on_command_sent` are told once the
         write returned. A write that fails changes no state.
 
+        A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
+        then refused once the port has another connection.
+
         Raises:
             PortGated: The board is waiting at its Dead Man's Switch prompt.
             NotIdentified: An automatic send to a board that has not been identified.
-            SendRefused: No live connection, or the device has no text command channel.
+            SendRefused: No live connection, not the connection of *bound*, or the device has no
+                text command channel.
             ValueError: *command* carries a control character (see ``SerialConnection.write``).
         """
         conn = self.get_connection(port)
@@ -657,7 +727,8 @@ class DeviceManager:
             raise SendRefused(f"No active connection on {port}")
         dev = self.get_device(port)
         if not self._admitted(
-                port, conn, origin, lambda: driver_for(dev).deliver_text(conn, dev, command)):
+                port, conn, origin, lambda: driver_for(dev).deliver_text(conn, dev, command),
+                bound):
             raise SendRefused(f"The device on {port} has no text command channel.")
         for cb in self._callback_snapshot(self._on_command_sent):
             try:

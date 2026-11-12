@@ -57,6 +57,10 @@ _REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
 _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
 
+class GateNotShowing(Exception):
+    """An unlock found the gate already lifted. Nothing was written."""
+
+
 def gate_line(line: str) -> Optional[str]:
     """Classify a serial line: :data:`PROMPT`, :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when
     the line is not the gate asking for or answering a password.
@@ -143,9 +147,15 @@ class GateWatch:
             answer = UNLOCKED
         else:
             return
-        self._unlock_sent = False
+        # The board has answered the unlock that was sent, so its password is no longer needed.
+        self._unlock_sent, self._in_flight = False, None
         self._answer = answer
         self._changed.notify_all()
+
+    def forget(self) -> None:
+        """Drop the password of an unlock the board never answered. For a closed connection."""
+        with self._changed:
+            self._unlock_sent, self._in_flight = False, None
 
     def _moved_on(self, line: str) -> bool:
         """Ordinary output after an unlock: the firmware booted. Not the gate's own chatter and
@@ -163,15 +173,24 @@ class GateWatch:
                settle: float = 0.0) -> Optional[str]:
         """Answer the prompt with *password* in exactly one write and report what the device said:
         :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when it said nothing within *timeout*.
-        A late answer still moves the gate. The password is kept only for the length of this call,
-        to tell its echo from a boot.
+
+        A late answer still moves the gate. Until the board answers, the password is kept to tell
+        its echo from a boot: a board, or a cable, that repeats what was typed has not booted.
+        It is dropped when the board answers and when the connection closes (:meth:`forget`).
 
         A board that restarts after a wrong password prints boot text too, then the prompt again.
-        So an unlock is reported only if the prompt stays away for *settle* seconds."""
+        So an unlock is reported only if the prompt stays away for *settle* seconds.
+
+        Raises:
+            GateNotShowing: The gate lifted before this unlock got its turn, so nothing was
+                written. Unlocks take turns, and one that waited behind an unlock that worked
+                would otherwise type the password into the firmware that just booted."""
         auth = DeadManAuth()
         auth.set_auth_handler(lambda: password)
         with self._one_unlock:
             with self._changed:
+                if not self.gated:
+                    raise GateNotShowing
                 self._answer, self._in_flight, self._unlock_sent = None, password, True
             sent = False
             try:
@@ -184,10 +203,8 @@ class GateWatch:
                         return REFUSED
                     return self._answer
             finally:
-                with self._changed:
-                    self._in_flight = None
-                    if not sent:
-                        self._unlock_sent = False
+                if not sent:
+                    self.forget()
 
 
 class DeadManAuth:
