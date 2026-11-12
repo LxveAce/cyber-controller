@@ -96,9 +96,9 @@ validation). Commands the safety classifier flags **`lab-only`** / **`illegal-tx
 confirmed before sending** — never blocked (the "proceed" path is always offered). Argument-taking commands are
 shown but not fired from a tap (they need a value — use the terminal for those).
 
-> The reconstructed menu and the quick-command catalog back the **Qt, web, and Tkinter** frontends from one
-> UI-agnostic core (`src/core/device_menus.py`, `src/core/quick_commands.py`) — the phone gets the exact same
-> command set as the desktop, with no duplicated definitions to drift out of sync.
+> The reconstructed menu and the quick-command catalog come from one UI-agnostic core
+> (`src/core/device_menus.py`, `src/core/quick_commands.py`), so the phone gets the exact same command set
+> as the desktop, with no duplicated definitions to drift out of sync.
 
 ## 6. What's deliberately deferred
 

@@ -1,14 +1,7 @@
-"""Device-View menu model (UI-agnostic, pure Python — no Qt).
-
-The ESP32 firmwares render their TFT menu locally and only expose a serial CLI, so Cyber Controller
-*reconstructs* each firmware's on-board menu as a tree of :class:`MenuNode` and binds every leaf to the
-firmware's real serial command. The web Device View (`src/ui/web`) renders from this model: an honest
-skin, not a pixel mirror. (The Qt pop-out skins were removed in the debloat; their operator
-capability now lives in the Operate console + the Devices terminal.)
-
-`menu_tree(firmware)` serializes a skin to a JSON-able tree with a per-leaf `danger` label (via the shared
-:mod:`src.core.safety` classifier) so any front-end can label/confirm dangerous commands without re-deriving
-the classification.
+"""Reconstruct ESP32 menus for the web Device View. The board draws its own TFT menu and
+exposes only a serial CLI, so this tree binds each leaf to a real command. ``menu_tree``
+includes the shared safety classifier's danger label for confirmation. The Operate
+console and Devices terminal handle commands without Qt.
 """
 from __future__ import annotations
 
