@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import codecs
+import io
 import os
-import queue
 import re
 import shlex
 import shutil
 import subprocess
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,26 +62,22 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         text=True, encoding="utf-8", errors="replace", bufsize=1, shell=False,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
-    lines: queue.Queue[str] = queue.Queue(maxsize=256)
-    stop_reader = threading.Event()
-    reader_finished = threading.Event()
-
-    def read_lines():
+    try:
+        output_fd = process.stdout.fileno()
+        os.set_blocking(output_fd, False)
+    except (OSError, ValueError):
         try:
-            for line in process.stdout:
-                while not stop_reader.is_set():
-                    try:
-                        lines.put(line, timeout=0.05)
-                        break
-                    except queue.Full:
-                        continue
-                else:
-                    break
+            if process.poll() is None:
+                _stop(process)
         finally:
-            reader_finished.set()
-
-    reader = threading.Thread(target=read_lines, name="nmap-output", daemon=True)
-    reader.start()
+            process.stdout.close()
+        return Scan(id=Path(scan_dir).name, engine="nmap", command=shlex.join(argv),
+                    state="failed", message="Could not enable nonblocking Nmap output reads.")
+    decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
+    pending_output = ""
+    output_eof = False
+    output_warning = ""
+    exit_deadline = None
     feed = NmapXmlFeed()
     offset = 0
     last_percent = None
@@ -99,20 +95,32 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
                 code = process.poll()
 
     def drain_output():
-        nonlocal last_line
+        nonlocal last_line, pending_output, output_eof
+        activity = False
+        if not output_eof and "\n" not in pending_output:
+            try:
+                chunk = os.read(output_fd, 65536)
+            except BlockingIOError:
+                pass
+            else:
+                output_eof = not chunk
+                pending_output += decoder.decode(chunk, final=output_eof)
+                activity = bool(chunk)
         count = 0
         for _ in range(128):
-            try:
-                line = lines.get_nowait()
-            except queue.Empty:
+            end = pending_output.find("\n") + 1
+            if not end:
+                end = len(pending_output) if output_eof else 0
+            if not end:
                 break
+            line, pending_output = pending_output[:end], pending_output[end:]
             if line.strip():
                 last_line = line.strip()
             on_output(line)
             count += 1
             if code is None and should_cancel():
                 break
-        return count
+        return activity or bool(count)
 
     def read_xml():
         nonlocal offset, last_percent
@@ -144,22 +152,30 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
             cancel_if_requested()
             if code is None:
                 code = process.poll()
-            if (not was_running and reader_finished.is_set() and lines.empty()
-                    and not xml_read):
+            if code is not None and not output_eof:
+                if exit_deadline is None:
+                    exit_deadline = clock() + 1.0
+                elif clock() >= exit_deadline:
+                    output_warning = ("Nmap's output pipe was not closed within one second after "
+                                      "exit; later text may be missing.")
+                    pending_output += decoder.decode(b"", final=True)
+                    output_eof = True
+            if not was_running and output_eof and not pending_output and not xml_read:
                 break
             if not output_count and not xml_read:
                 time.sleep(0.02)
     finally:
-        if process.poll() is None:
-            _stop(process)
-        stop_reader.set()
-        reader.join(timeout=1)
-        if not reader.is_alive():
+        try:
+            if process.poll() is None:
+                _stop(process)
+        finally:
             process.stdout.close()
     try:
         scan = feed.close()
     except NmapXmlError:
         scan = Scan(state="failed", message="Nmap did not produce readable XML output.")
+    if output_warning:
+        scan.warnings.append(output_warning)
     if cancelled:
         scan.state = "cancelled"
     elif code != 0:
