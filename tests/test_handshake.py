@@ -272,3 +272,31 @@ def test_device_manager_identify_none_without_live_connection():
     dm = DeviceManager()
     dm.add_device(Device(port="C_X", firmware="marauder"))
     assert dm.identify("C_X", origin=Origin.PERSON, settle=0) is None  # no connection injected
+
+
+# ── proof is an answer to a probe that was written ─────────────────────
+
+class _Chatty(_FakeConn):
+    """A board that prints a firmware banner the moment someone listens, asked or not."""
+
+    def on_line(self, cb) -> None:
+        super().on_line(cb)
+        cb("ESP32 Marauder v1.9.1")
+
+
+def test_no_line_written_means_nothing_is_proven():
+    from src.core.handshake import NOT_WRITTEN
+
+    dev = Device(port="C_N")
+    conn = _Chatty()
+    res = probe_device(conn, dev, admitted=lambda put: NOT_WRITTEN)
+    assert conn.writes == [] and res.sent == 0
+    assert not res.identified and res.firmware == "" and dev.firmware == "" and dev.fw_banner == ""
+
+
+def test_lines_from_before_the_first_probe_line_are_not_its_answer():
+    dev = Device(port="C_B")
+    conn = _Chatty(["unknown command"])      # speaks unasked, then answers help with nothing useful
+    res = probe_device(conn, dev, admitted=_run)
+    assert conn.writes == ["help", "status"] and res.sent == 2
+    assert res.alive and not res.identified and dev.firmware == ""

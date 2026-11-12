@@ -60,7 +60,9 @@ class HandshakeResult:
     ``identified``: a line only this firmware prints came back, in answer to this probe.
     ``gated``: the board showed its Dead Man's Switch gate. That overrides the other two.
 
-    ``health`` is the same vocabulary as ``Device.health``, plus ``"gated"``."""
+    ``sent`` counts the probe lines or frames that were written, or may have been. A result with
+    none written proves nothing, whatever the board printed meanwhile. ``health`` is the same
+    vocabulary as ``Device.health``, plus ``"gated"``."""
 
     health: str
     banner: str = ""
@@ -70,10 +72,11 @@ class HandshakeResult:
     identified: bool = False
     gated: bool = False
     firmware: str = ""
+    sent: int = 0
 
     def at_gate(self) -> "HandshakeResult":
         """The result for a probe the gate answered: nothing it printed is a banner or proof."""
-        return HandshakeResult(health="gated", lines=self.lines, gated=True)
+        return HandshakeResult(health="gated", lines=self.lines, gated=True, sent=self.sent)
 
 
 def _protocol_for(device):
@@ -257,6 +260,7 @@ def _probe_meshtastic_stream(conn, *, admitted, timeout: float = 1.2) -> bool:
         payload = StreamFramer.frame(mp.encode_want_config(config_id))
 
         def put() -> None:
+            del frames[:]  # what the node sent before it was asked is not its answer
             if receipt_writer is not None:
                 if not callable(receipt_writer):
                     raise TypeError("receipt writer is not callable")
@@ -274,6 +278,8 @@ def _probe_meshtastic_stream(conn, *, admitted, timeout: float = 1.2) -> bool:
                 logging.DEBUG,
                 "Meshtastic probe write failed; observing without replay",
             )
+        if not written:
+            del frames[:]  # nothing was asked, so nothing that arrived is an answer
         deadline = time.monotonic() + (timeout if written else 0.0)
         while time.monotonic() < deadline and not _is_meshtastic_reply(frames, config_id):
             time.sleep(0.05)
@@ -412,17 +418,26 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     puts at most one line into a board that stays silent. A stream device gets one framed request.
     A control-map node is marked ``"no-cli"`` with no write. Best-effort: never raises on I/O
     trouble."""
+    wrote: list[bool] = []
+
+    def counted(put):
+        """The caller's gate, with a count of the writes it let through."""
+        outcome = admitted(put)
+        if outcome is not NOT_WRITTEN:
+            wrote.append(True)
+        return outcome
+
     driver = getattr(device, "driver_type", "text-cli")
     if driver == "stream":
-        if _probe_meshtastic_stream(conn, admitted=admitted):
+        if _probe_meshtastic_stream(conn, admitted=counted) and wrote:
             device.health = "no-cli"
             device.fw_banner = "meshtastic/firmware (StreamAPI)"
             return HandshakeResult(
                 health="no-cli", banner=device.fw_banner, alive=True, identified=True,
-                firmware=getattr(device, "firmware", "") or "")
+                firmware=getattr(device, "firmware", "") or "", sent=len(wrote))
         device.health = "no-reply"
         device.fw_banner = ""
-        return HandshakeResult(health="no-reply")
+        return HandshakeResult(health="no-reply", sent=len(wrote))
     if not probe_commands_for(device):
         device.health = "no-cli"
         return HandshakeResult(health="no-cli")
@@ -449,14 +464,17 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         raise
 
     sent: list[str] = []
+    asked_at = 0  # how many lines had arrived when the first probe line was written
     try:
         for cmd in probe_commands_for(device):
-            if sent and not lines:
+            if sent and len(lines) <= asked_at:
                 break  # the line before drew no answer: nothing more goes into the silence
             seen = len(lines)
             outcome = admitted(lambda cmd=cmd: _probe_write_completed(conn, cmd))
             if outcome is NOT_WRITTEN:
                 break  # the caller's rules stopped it, for one a gate that just showed
+            if not sent:
+                asked_at = seen
             sent.append(cmd)
             # Even an uncertain result may have placed bytes on the wire. Observe the already-
             # registered reply channel once, but never replay the command or go on to the next.
@@ -485,8 +503,12 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         except Exception:  # noqa: BLE001 -- ordinary best-effort cleanup behavior is unchanged
             pass
 
+    # Only what followed the first probe line is its answer. What the board printed before it
+    # was asked, or while no line could be written at all, shows that something is there and
+    # nothing more.
     alive = any(ln and ln.strip() for ln in lines)
-    firmware, banner = firmware_proof(lines, device, sent)
+    answers = lines[asked_at:] if sent else []
+    firmware, banner = firmware_proof(answers, device, sent)
     if firmware and firmware != (getattr(device, "firmware", "") or ""):
         device.firmware = firmware
         try:
@@ -501,10 +523,10 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         device.fw_banner = "meshtastic/firmware (StreamAPI)"
         return HandshakeResult(
             health="no-cli", banner=device.fw_banner, lines=tuple(lines), alive=True,
-            identified=True, firmware=firmware)
+            identified=True, firmware=firmware, sent=len(sent))
 
     health = "alive" if alive else "no-reply"
-    vocab = learn_vocabulary(lines, device)
+    vocab = learn_vocabulary(answers, device)
     device.health = health
     device.fw_banner = banner
     _safe_probe_log(
@@ -518,7 +540,7 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     )
     return HandshakeResult(
         health=health, banner=banner, live_commands=vocab, lines=tuple(lines), alive=alive,
-        identified=bool(firmware), firmware=firmware)
+        identified=bool(firmware), firmware=firmware, sent=len(sent))
 
 
 def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float) -> None:

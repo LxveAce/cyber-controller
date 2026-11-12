@@ -172,3 +172,18 @@ def test_probe_device_text_cli_device_is_not_meshtastic():
     res = probe_device(conn, dev, admitted=_run, timeout=0.15, settle=0.05)
     assert dev.firmware == "marauder"
     assert res.health == "alive"
+
+
+def test_frames_the_node_sent_unasked_do_not_identify_it_when_no_frame_was_written():
+    from src.core.handshake import NOT_WRITTEN
+
+    class Streaming(_StreamConn):
+        def on_bytes(self, cb):
+            super().on_bytes(cb)
+            cb(_from_radio_my_info())          # the node was already talking
+
+    conn = Streaming()
+    assert _probe_meshtastic_stream(conn, timeout=0.3, admitted=lambda put: NOT_WRITTEN) is False
+    dev = Device(port="COM-TEST", firmware="meshtastic")
+    res = probe_device(Streaming(), dev, admitted=lambda put: NOT_WRITTEN)
+    assert not res.identified and res.sent == 0
