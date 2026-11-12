@@ -55,8 +55,8 @@ def test_api_devices_and_health_count_startup_present_port(monkeypatch):
     assert health["device_count"] == 1
     assert health["connected_count"] == 0
 
-    dash = client.get("/")
-    assert dash.status_code == 200
+    workspace = client.get("/reform")
+    assert workspace.status_code == 200
 
 
 def test_flash_releases_managed_connection_before_esptool(monkeypatch):
