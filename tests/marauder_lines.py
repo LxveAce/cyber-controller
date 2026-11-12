@@ -20,6 +20,13 @@ def start_scanall(parser):
     return parser
 
 
+def host_sends(ingest, port: str, command: str) -> None:
+    """What the device manager does around one write of *command* to *port*: the port's parser
+    is told before the write, and the list state follows once it returned."""
+    ingest.note_command_writing(port, command)
+    ingest.note_command_sent(port, command)
+
+
 def scanning() -> MarauderProtocol:
     """A new parser that has seen the board start a scanall."""
     return start_scanall(MarauderProtocol())

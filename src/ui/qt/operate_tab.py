@@ -530,9 +530,17 @@ class OperateTab(QWidget):
             if reply != QMessageBox.Yes:
                 self._append_log(f"[cancelled: {cmd}]")
                 return
+        take_back = None
+        if self._ingestor is not None:
+            try:        # before the write: the board's echo can be read before it returns
+                take_back = self._ingestor.note_command_writing(self._active_port, cmd)
+            except Exception:
+                pass
         try:
             conn.write(cmd)
         except Exception as exc:
+            if take_back is not None:
+                take_back()
             self._append_log(f"[send error: {exc}]")
             return
         # Scan-ordinal parity + macro capture (both guarded — bookkeeping must never fail a send).

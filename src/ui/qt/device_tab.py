@@ -1542,7 +1542,20 @@ class DeviceTab(QWidget):
                     self._active_conn.line_ending = line_ending_for(_fw)
             except Exception:
                 pass
-            self._active_conn.write(cmd)
+            # The port's parser is told before the write: the board's echo can be read before
+            # the write returns. A write that fails takes the note back.
+            take_back = None
+            if self._ingestor is not None:
+                try:
+                    take_back = self._ingestor.note_command_writing(self._active_port, cmd)
+                except Exception:  # noqa: BLE001 — scan-state bookkeeping must never fail a send
+                    pass
+            try:
+                self._active_conn.write(cmd)
+            except Exception:
+                if take_back is not None:
+                    take_back()
+                raise
             # Terminal Send is a SECOND door into the device — it writes the connection
             # directly, not via the routed CrossCommHub sink. A hand-typed `clearlist -a`/
             # `reboot` here must ALSO flush the port's parser scan ordinals, or a later

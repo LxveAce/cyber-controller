@@ -378,6 +378,21 @@ class TargetIngestor:
         the ordinals live on the per-connection parser, invisible to the pool."""
         return self._parsers.get(port)
 
+    def note_command_writing(self, port: str, command: str) -> Callable[[], None] | None:
+        """Tell the ingestor that *command* is about to be written to *port*.
+
+        A parser that follows the board's own echo of each command (Marauder) has to know what
+        the host really sent, and it has to know before the board can answer: the echo can be
+        read before the write returns. Returns a function that takes the note back, for a
+        write that did not happen, or ``None`` when the port's parser keeps no notes."""
+        parser = self._parsers.get(port)
+        note = getattr(parser, "note_command", None)
+        forget = getattr(parser, "forget_command", None)
+        if not callable(note) or not callable(forget):
+            return None
+        note(command)
+        return lambda: forget(command)
+
     def note_command_sent(self, port: str, command: str) -> None:
         """Tell the ingestor a *command* was just written to *port* by ANY send path, so the port's
         parser can flush its scan ordinals when the command clears the device's list (`clearlist -a`
@@ -391,11 +406,6 @@ class TargetIngestor:
         parser = self._parsers.get(port)
         if parser is None:
             return
-        # A parser that follows the board's own echo of each command (Marauder) has to know
-        # what the host really sent: only that may change what it believes about the list.
-        note = getattr(parser, "note_command", None)
-        if callable(note):
-            note(command)
         norm = " ".join(command.strip().lower().split())
         is_reboot = norm == "reboot" or norm.startswith("reboot ")
         if is_reboot or norm == "sniffbt" or norm.startswith("sniffbt ") or norm == "clearlist -b":

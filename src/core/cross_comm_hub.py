@@ -152,6 +152,10 @@ class CrossCommHub:
             self.dm.on_command_sent, self.dm.remove_command_sent_callback,
             self._note_command_sent,
         )
+        self._callbacks.register(
+            self.dm.on_command_writing, self.dm.remove_command_writing_callback,
+            self.ingestor.note_command_writing,
+        )
 
         # Routing rules engine — subscribes to target.added and dispatches via our own send sink.
         self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)

@@ -200,6 +200,7 @@ class DeviceManager:
         self._on_changed: list[DeviceCallback] = []
         # Fired with (port, command) after send_text wrote a command.
         self._on_command_sent: list = []
+        self._on_command_writing: list = []
 
         self._hotplug: HotPlugMonitor | None = None
 
@@ -248,6 +249,17 @@ class DeviceManager:
 
     def remove_command_sent_callback(self, cb) -> None:
         self._remove_callback(self._on_command_sent, cb)
+
+    def on_command_writing(self, cb) -> None:
+        """Register ``cb(port, command)`` called just before :meth:`send_text` writes a command,
+        so before the board can answer it. A listener may return a function. It is called if
+        the command was not written after all. The cross-comm hub uses this to tell a port's
+        parser what the host sends."""
+        with self._callback_lock:
+            self._on_command_writing.append(cb)
+
+    def remove_command_writing_callback(self, cb) -> None:
+        self._remove_callback(self._on_command_writing, cb)
 
     def _remove_callback(self, callbacks: list, cb) -> None:
         """Remove one exact registration without disturbing another consumer."""
@@ -747,8 +759,9 @@ class DeviceManager:
 
         A person's own send goes to any port that is not gated. The app's own sends go only to a
         port it has identified on this connection. The firmware's own line terminator is stamped
-        at send time, and listeners registered with :meth:`on_command_sent` are told once the
-        write returned. A write that fails changes no state.
+        at send time. Listeners registered with :meth:`on_command_writing` are told just before
+        the write, and those registered with :meth:`on_command_sent` once it returned. A write
+        that fails changes no state: what the first kind did is taken back.
 
         A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
         then refused once the port has another connection.
@@ -764,9 +777,25 @@ class DeviceManager:
         if conn is None:
             raise SendRefused(f"No active connection on {port}")
         dev = self.get_device(port)
-        if not self._admitted(
-                port, conn, origin, lambda: driver_for(dev).deliver_text(conn, dev, command),
-                bound):
+
+        def write() -> bool:
+            take_back = []
+            for cb in self._callback_snapshot(self._on_command_writing):
+                try:
+                    take_back.append(cb(port, command))
+                except Exception:
+                    log.exception("on_command_writing callback error")
+            written = False
+            try:
+                written = bool(driver_for(dev).deliver_text(conn, dev, command))
+            finally:
+                if not written:
+                    for undo in take_back:
+                        if callable(undo):
+                            undo()
+            return written
+
+        if not self._admitted(port, conn, origin, write, bound):
             raise SendRefused(f"The device on {port} has no text command channel.")
         for cb in self._callback_snapshot(self._on_command_sent):
             try:

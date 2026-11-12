@@ -8,7 +8,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
 from src.models.target import TargetType
 from src.protocols import get_protocol
-from tests.marauder_lines import SCANALL_START
+from tests.marauder_lines import SCANALL_START, host_sends
 
 PORT = "COM_A"
 AP_A = "-40 Ch: 1 02:00:00:aa:bb:0a ESSID: A 11 04"
@@ -57,7 +57,7 @@ def wire():
 
 def scanall(ingest, conn):
     """The host sends scanall and the board starts its list."""
-    ingest.note_command_sent(PORT, "scanall")
+    host_sends(ingest, PORT, "scanall")
     conn.feed("#scanall", SCANALL_START)
 
 
@@ -129,7 +129,7 @@ def test_a_scanall_the_board_ignored_leaves_the_numbers():
     scanall(ingest, conn)
     conn.feed(AP_A)
 
-    ingest.note_command_sent(PORT, "scanall")
+    host_sends(ingest, PORT, "scanall")
     conn.feed("#scanall", AP_B)          # a scan was running: the echo, and no start line
 
     assert numbers(pool) == {"02:00:00:aa:bb:0a": 0, "02:00:00:aa:bb:0b": 1}
@@ -140,7 +140,7 @@ def test_a_recon_mission_takes_the_numbers_off_and_gives_none():
     scanall(ingest, conn)
     conn.feed(AP_A)
 
-    ingest.note_command_sent(PORT, "recon wifi")
+    host_sends(ingest, PORT, "recon wifi")
     conn.feed("#recon wifi", "active", AP_A, AP_B)
 
     assert numbers(pool) == {"02:00:00:aa:bb:0a": None, "02:00:00:aa:bb:0b": None}
@@ -151,7 +151,7 @@ def test_clearing_the_list_takes_the_numbers_off():
     scanall(ingest, conn)
     conn.feed(AP_A, STATION)
 
-    ingest.note_command_sent(PORT, "clearlist -a")
+    host_sends(ingest, PORT, "clearlist -a")
     conn.feed("#clearlist -a", AP_B)
 
     assert set(numbers(pool).values()) == {None}
@@ -175,7 +175,7 @@ def test_another_port_keeps_its_numbers():
     ingest, conn, pool, _captures = wire()
     other = Conn("COM_B")
     ingest.attach(other, get_protocol("marauder"))
-    ingest.note_command_sent("COM_B", "scanall")
+    host_sends(ingest, "COM_B", "scanall")
     other.feed("#scanall", SCANALL_START, AP_B)
     scanall(ingest, conn)
     conn.feed(AP_A)

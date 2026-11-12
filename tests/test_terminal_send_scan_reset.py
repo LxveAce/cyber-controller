@@ -38,6 +38,8 @@ class _FakeConn:
         self.port = port
         self.sent = []
         self.line_ending = "\r\n"
+        self.answers = ()       # what the board prints before write() returns
+        self.fails = False
         self._cbs = []
 
     def on_line(self, cb):
@@ -48,7 +50,10 @@ class _FakeConn:
             self._cbs.remove(cb)
 
     def write(self, cmd):
+        if self.fails:
+            raise OSError("the port went away")
         self.sent.append(cmd)
+        self.feed(*self.answers)
 
     def feed(self, *lines):
         for ln in lines:
@@ -120,3 +125,26 @@ def test_terminal_ordinary_command_does_not_reset(qapp, monkeypatch):
     _type(tab, "scanap")
     assert conn.sent == ["scanall", "scanap"]
     assert proto._ap_indices == {"aa:bb:cc:11:22:33": 0}  # untouched — only a clear/reboot resets
+
+
+def test_a_scan_typed_in_the_terminal_is_numbered_when_the_echo_beats_the_write(qapp, monkeypatch):
+    # A board on a fast link answers before write() returns. The parser has to know by then.
+    tab, conn, proto = _tab_with_active_conn(qapp, monkeypatch)
+    conn.answers = ("#scanall", SCANALL_START)
+
+    _type(tab, "scanall")
+    conn.answers = ()
+    conn.feed(*_ap("HomeNet", "aa:bb:cc:11:22:33"))
+
+    assert proto._ap_indices == {"aa:bb:cc:11:22:33": 0}
+
+
+def test_a_terminal_write_that_fails_leaves_no_note(qapp, monkeypatch):
+    tab, conn, proto = _tab_with_active_conn(qapp, monkeypatch)
+    conn.fails = True
+
+    _type(tab, "scanall")
+
+    assert conn.sent == [] and proto._sent == []
+    conn.feed("#scanall", SCANALL_START, *_ap("HomeNet", "aa:bb:cc:11:22:33"))
+    assert proto._ap_indices == {}

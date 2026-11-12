@@ -138,15 +138,26 @@ class MarauderProtocol(BaseProtocol):
         self._station_list: tuple[int, str] | None = None
 
     def note_command(self, command: str) -> None:
-        """The host wrote *command* to the board.
+        """The host is about to write *command* to the board.
 
         The board echoes each command it takes. Only a line that follows the echo of a
         command the host really sent may change what this parser believes about the board's
-        list. A name from the air can put any text on a line. It cannot make the host send."""
+        list. A name from the air can put any text on a line. It cannot make the host send.
+
+        This is called before the write. The echo can be read before the write returns."""
         norm = " ".join(command.strip().lower().split())
         if norm:
             with self._sent_lock:
                 self._sent = (self._sent + [(norm, self._lines)])[-_SENT_KEPT:]
+
+    def forget_command(self, command: str) -> None:
+        """Take back the newest note of *command*: it was not written after all."""
+        norm = " ".join(command.strip().lower().split())
+        with self._sent_lock:
+            for at in range(len(self._sent) - 1, -1, -1):
+                if self._sent[at][0] == norm:
+                    del self._sent[at]
+                    return
 
     def reset_scan_index(self) -> None:
         """Forget every number. Called when the board's list was cleared or it rebooted. No
