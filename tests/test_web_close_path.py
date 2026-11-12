@@ -347,19 +347,27 @@ def test_close_stops_a_crack_started_by_a_request_already_in_progress(
 def test_browser_mode_stops_a_crack_when_serving_ends(monkeypatch, tmp_path):
     cracking, stopped, release = hold_native_crack(monkeypatch)
 
-    def serve(app, *_serving):
-        # Stands in for the serving loop: a crack starts, then the loop ends as it does on Ctrl+C.
-        client = app.test_client()
-        with client.session_transaction() as session:
-            session.update(authenticated=True, csrf="token",
-                           cred_gen=app.extensions["cc_web_credentials"].generation)
-        live = types.SimpleNamespace(app=app, post=lambda path, body: client.post(
-            path, json=body, headers={"X-CSRF-Token": "token"}))
-        start_crack(live, tmp_path, "native")
-        assert cracking.wait(5)
-        return 0
+    class Listener:
+        """Stands in for the bound listener. Its serving loop starts a crack and then ends, as
+        the real loop does on Ctrl+C. The launch gives it the app before it serves."""
 
-    monkeypatch.setattr(webapp, "_serve_web_runtime", serve)
+        server_port = 5000
+        app = None
+
+        def serve_forever(self):
+            client = self.app.test_client()
+            with client.session_transaction() as session:
+                session.update(authenticated=True, csrf="token",
+                               cred_gen=self.app.extensions["cc_web_credentials"].generation)
+            live = types.SimpleNamespace(app=self.app, post=lambda path, body: client.post(
+                path, json=body, headers={"X-CSRF-Token": "token"}))
+            start_crack(live, tmp_path, "native")
+            assert cracking.wait(5)
+
+        def server_close(self):
+            pass
+
+    monkeypatch.setattr(werkzeug.serving, "make_server", lambda *args, **kwargs: Listener())
     dm, engine, bus, exit_codes = DeviceManager(), FlashEngine(), EventBus(), []
     launched = threading.Thread(daemon=True, target=lambda: exit_codes.append(
         webapp.launch_web(dm, engine, bus, TargetPool(bus))))
