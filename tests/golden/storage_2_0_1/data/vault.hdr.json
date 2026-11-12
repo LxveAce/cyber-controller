@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "salt": "1d041642d9a0064416ffe6243bf099d1",
+  "slots": {
+    "password": {
+      "nonce": "ab39cd4c35a35fa20fde3d14",
+      "ct": "7fd0a8fe15679bd9eceb724eb866b3a63ca3f545f92331d89b4061f97bceb68325452e2e220efe847f95a2a5b19f5f78"
+    },
+    "key": {
+      "nonce": "3a96152699b589cd2849fc91",
+      "ct": "1e7f0330a2717dd86331e1d4db2aec4cc8e25f8958e0de40504d3765744cb7d16b796f2e5ffa4d82014f6420c7fec157"
+    }
+  },
+  "check": {
+    "nonce": "7d9432627e2f7068f0ccff27",
+    "ct": "a25b164feea73551b64882769912f28df36783be3620790eb9811e3f7eb942801e1c9f2e765cd23039"
+  }
+}
