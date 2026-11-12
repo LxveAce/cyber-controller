@@ -52,6 +52,30 @@ def configured_vault_dir() -> Path:
     return _DEFAULT_VAULT_DIR
 
 
+def vault_dir_problem(raw: str) -> str | None:
+    """Why *raw* cannot be the firmware vault folder, or None when it can be created and written.
+
+    The app builds the vault at start, before any window exists, so a folder that cannot be made
+    there stops the app from opening. This is the check to run before such a path is stored. It
+    creates the folder, which is what the next start would do.
+    """
+    text = raw.strip()
+    if not text:
+        return "Enter a folder for the firmware vault."
+    try:
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            return "The firmware vault folder must be a full path, starting from a drive or from /."
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path):
+            pass
+    except (OSError, ValueError, RuntimeError) as exc:
+        # ValueError: a NUL in the text. RuntimeError: "~name" for a user with no home folder.
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+        return f"The firmware vault folder {text} cannot be used: {reason}."
+    return None
+
+
 def _safe_version_key(version: str) -> str:
     """Sanitize a version/tag string into the filesystem- and index-safe key.
 

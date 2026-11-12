@@ -1878,8 +1878,14 @@ def create_app(
             return jsonify({"ok": True, "reset": True,
                             "settings": _settings_public(committed)})
 
+        from src.core.firmware_vault import vault_dir_problem
+
+        # A stored value the page does not list (a baud set by hand or by an older build) is sent
+        # back unchanged with every save, so the value already stored is always acceptable.
+        stored = app_settings.load_settings()
         changes: dict[str, dict] = {}
         errors: list[str] = []
+        vault_problem = None
 
         def _put(section: str, key: str, value) -> None:
             changes.setdefault(section, {})[key] = value
@@ -1927,12 +1933,12 @@ def create_app(
             except (TypeError, ValueError):
                 errors.append("flash.flash_baud")
                 return
-            if iv not in _SETTINGS_BAUDS:
+            if iv not in _SETTINGS_BAUDS and iv != stored["flash"]["flash_baud"]:
                 errors.append("flash.flash_baud")
                 return
             _put("flash", "flash_baud", iv)
 
-        _apply_int("serial", "default_baud", _SETTINGS_BAUDS)
+        _apply_int("serial", "default_baud", (*_SETTINGS_BAUDS, stored["serial"]["default_baud"]))
         _apply_flash_baud()
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
@@ -1940,11 +1946,17 @@ def create_app(
         _apply_bool("security", "secure_container")
 
         vdir = _sec("vault").get("dir")
-        if vdir is not None:
-            if isinstance(vdir, str) and vdir.strip():
+        if isinstance(vdir, str):
+            # An unusable folder stops the next start, so a new one is checked before it is stored.
+            if vdir.strip() != stored["vault"]["dir"]:
+                vault_problem = vault_dir_problem(vdir)
+            if vault_problem is None:
                 _put("vault", "dir", vdir.strip())
             else:
                 errors.append("vault.dir")
+        elif vdir is not None:
+            vault_problem = "The firmware vault folder must be text."
+            errors.append("vault.dir")
 
         tok = _sec("uploads").get("wigle_token")
         if isinstance(tok, str):
@@ -1956,7 +1968,10 @@ def create_app(
                 _put("uploads", "wigle_token", stripped)
 
         if errors:
-            return jsonify({"ok": False, "errors": errors}), 400
+            body = {"ok": False, "errors": errors}
+            if vault_problem is not None:
+                body["error"] = vault_problem
+            return jsonify(body), 400
 
         try:
             committed = app_settings.patch_settings(changes)

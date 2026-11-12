@@ -1,0 +1,175 @@
+/* General Settings with stored values the page does not list. Drives the real reform.js settings block
+ * and the real select/chip helpers in a vm context with a stub DOM. No browser, app or network.
+ */
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+
+const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+
+function between(startText, endText) {
+  const start = source.indexOf(startText), end = source.indexOf(endText, start);
+  assert(start >= 0 && end > start, "markers not found: " + startText);
+  return source.slice(start, end);
+}
+const helpers = between("function chipOn(el)", "function initSettings()");
+const blockStart = source.indexOf("// Every chip is a keyboard-operable switch");
+const resetAnchor = source.indexOf('setStatus("reset failed"', blockStart);
+const blockEnd = source.indexOf("\n    });", resetAnchor) + "\n    });".length;
+assert(blockStart >= 0 && resetAnchor > blockStart && blockEnd > resetAnchor, "settings block markers not found");
+const block = source.slice(blockStart, blockEnd);
+
+function makeOption(value, text) {
+  const attrs = {};
+  return {
+    value: value, text: text, textContent: text,
+    getAttribute(k) { return (k in attrs) ? attrs[k] : null; },
+    setAttribute(k, v) { attrs[k] = String(v); },
+  };
+}
+
+function makeEl() {
+  const classes = new Set(), attrs = {}, handlers = {};
+  return {
+    value: "", textContent: "", hidden: false, disabled: false, style: {},
+    classList: {
+      contains(c) { return classes.has(c); },
+      toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+    },
+    addEventListener(t, fn) { (handlers[t] = handlers[t] || []).push(fn); },
+    getAttribute(k) { return (k in attrs) ? attrs[k] : null; },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    matches() { return true; },
+    fire(t) { (handlers[t] || []).forEach(function (fn) { fn({ key: "", preventDefault() {} }); }); },
+  };
+}
+
+function makeSelect(options) {
+  const el = makeEl();
+  el.options = options.map(function (o) { return makeOption(o.value || "", o.text); });
+  el.selectedIndex = 0;
+  el.add = function (option) { el.options.push(option); };
+  el.remove = function (index) { el.options.splice(index, 1); };
+  Object.defineProperty(el, "value", {
+    get() { const o = el.options[el.selectedIndex]; return o ? (o.value || o.text) : ""; },
+  });
+  return el;
+}
+
+function setup() {
+  const calls = [];
+  const els = {
+    "set-serial-baud": makeSelect(["9600", "115200", "230400", "460800", "921600"].map(function (t) { return { text: t }; })),
+    "set-flash-baud": makeSelect([{ value: "auto", text: "Auto (firmware default)" }].concat(
+      ["921600", "460800", "230400", "115200"].map(function (t) { return { text: t }; }))),
+  };
+  const document = {
+    getElementById(id) { return els[id] || (els[id] = makeEl()); },
+    createElement() { return makeOption("", ""); },
+  };
+  const ctx = vm.createContext({
+    document,
+    getJSON(url) { return new Promise(function (res, rej) { calls.push({ url, type: "get", res, rej }); }); },
+    postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
+  });
+  vm.runInContext(helpers, ctx);
+  vm.runInContext(block, ctx);
+  return {
+    calls, ctx,
+    el(id) { return document.getElementById(id); },
+    status() { return els["set-status"].textContent; },
+    posts() { return calls.filter(function (c) { return c.type === "post"; }); },
+  };
+}
+
+function settings(serialBaud, flashBaud) {
+  return {
+    ok: true,
+    settings: {
+      serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud },
+      updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
+      security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
+    },
+  };
+}
+const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+const selected = el => el.options[el.selectedIndex];
+
+async function loaded(response) {
+  const f = setup();
+  f.calls[0].res(response);
+  await flush();
+  return f;
+}
+
+test("a stored baud the page does not list loads an enabled form and shows as a custom value", async () => {
+  const f = await loaded(settings(250000, 74880));
+  assert.equal(f.status(), "");
+  for (const id of ["set-serial-baud", "set-flash-baud", "set-vault-dir", "set-save", "set-reset"]) {
+    assert.equal(f.el(id).disabled, false, id + " must stay usable");
+  }
+  const serial = f.el("set-serial-baud"), flash = f.el("set-flash-baud");
+  assert.equal(serial.options.length, 6);
+  assert.equal(selected(serial).value, "250000");
+  assert.equal(selected(serial).textContent, "250000 (custom)");
+  assert.equal(selected(flash).value, "74880");
+  assert.equal(f.el("set-vault-dir").value, "/data/vault");
+});
+
+test("saving with the custom value untouched sends it back unchanged", async () => {
+  const f = await loaded(settings(250000, 74880));
+  f.el("set-save").fire("click");
+  await flush();
+  const body = f.posts()[0].body;
+  assert.equal(body.serial.default_baud, 250000);
+  assert.equal(body.flash.flash_baud, 74880);
+});
+
+test("the custom value can be changed, and it leaves the list once the change is saved", async () => {
+  const f = await loaded(settings(250000, null));
+  const serial = f.el("set-serial-baud");
+  serial.selectedIndex = 1;                                  // 115200
+  f.el("set-save").fire("click");
+  await flush();
+  assert.equal(f.posts()[0].body.serial.default_baud, 115200);
+  f.posts()[0].res(settings(115200, null));
+  await flush();
+  assert.equal(f.status(), "saved ✓");
+  assert.deepEqual(serial.options.map(function (o) { return o.value || o.text; }),
+    ["9600", "115200", "230400", "460800", "921600"]);
+  assert.equal(selected(serial).text, "115200");
+});
+
+test("listed values and Auto select their own option without adding one", async () => {
+  const f = await loaded(settings(921600, null));
+  assert.equal(f.el("set-serial-baud").options.length, 5);
+  assert.equal(selected(f.el("set-serial-baud")).text, "921600");
+  assert.equal(f.el("set-flash-baud").options.length, 5);
+  assert.equal(selected(f.el("set-flash-baud")).value, "auto");
+  f.el("set-save").fire("click");
+  await flush();
+  assert.equal(f.posts()[0].body.flash.flash_baud, null);
+});
+
+test("a rejected save shows the reason the server gave", async () => {
+  const f = await loaded(settings(115200, null));
+  f.el("set-save").fire("click");
+  await flush();
+  f.posts()[0].rej("The firmware vault folder Q:/fw cannot be used: no such drive.");
+  await flush();
+  assert.equal(f.status(), "The firmware vault folder Q:/fw cannot be used: no such drive.");
+  assert.equal(f.el("set-save").disabled, false);
+  f.el("set-save").fire("click");
+  await flush();
+  f.posts()[1].rej(500);
+  await flush();
+  assert.match(f.status(), /^Save failed\./);
+});
+
+test("a response that is not a settings document still keeps the form closed", async () => {
+  for (const response of [null, { ok: false }, { ok: true, settings: { serial: {} } }, { ok: true, settings: [] }]) {
+    const f = await loaded(response);
+    assert.match(f.status(), /^could not load settings/);
+    assert.equal(f.el("set-save").disabled, true);
+    assert.equal(f.el("set-retry").hidden, false);
+  }
+});

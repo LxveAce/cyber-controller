@@ -1650,12 +1650,23 @@
     var t = el.textContent.replace(/^[☐☑☒]︎?\s*/, "");
     el.textContent = (on ? "☑︎ " : "☐︎ ") + t;
   }
+  // A stored value the list does not offer (set by hand or by an older build) gets its own option,
+  // so the form shows what is stored and the user can change it. Only the current one is kept.
   function setSelect(el, val) {
     if (!el) return;
-    var v = String(val);
-    for (var i = 0; i < el.options.length; i++) {
+    var v = String(val), i;
+    for (i = el.options.length - 1; i >= 0; i--) {
+      if (el.options[i].getAttribute("data-custom")) el.remove(i);
+    }
+    for (i = 0; i < el.options.length; i++) {
       if ((el.options[i].value || el.options[i].text) === v) { el.selectedIndex = i; return; }
     }
+    var custom = document.createElement("option");
+    custom.value = v;
+    custom.textContent = v + " (custom)";
+    custom.setAttribute("data-custom", "1");
+    el.add(custom);
+    el.selectedIndex = el.options.length - 1;
   }
 
   function initSettings() {
@@ -1803,23 +1814,16 @@
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
     });
 
-    // Validate the entire form response before touching any controls. A partial response must not
-    // replace part of a user's draft or leave HTML defaults looking like loaded settings.
+    // Check the shape of the whole response before touching any controls. A partial response must
+    // not replace part of a user's draft or leave HTML defaults looking like loaded settings. The
+    // values themselves are shown as stored: refusing one the page does not list would lock the form
+    // with no way to repair it.
     function confirmedSettings(response) {
       function record(value) { return value && typeof value === "object" && !Array.isArray(value); }
       var s = response && response.settings;
       if (!record(response) || response.ok !== true || !record(s)) return null;
       var sections = ["serial", "flash", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
-      var bauds = [9600, 115200, 230400, 460800, 921600];
-      if (bauds.indexOf(s.serial.default_baud) < 0 ||
-          (s.flash.flash_baud !== null && bauds.indexOf(s.flash.flash_baud) < 0) ||
-          typeof s.updates.enabled !== "boolean" ||
-          typeof s.safety.confirm_dangerous !== "boolean" ||
-          typeof s.safety.suppress_all_warnings !== "boolean" ||
-          typeof s.security.secure_container !== "boolean" ||
-          typeof s.uploads.wigle_token_set !== "boolean" ||
-          typeof s.vault.dir !== "string" || !s.vault.dir.trim()) return null;
       return s;
     }
 
@@ -1906,7 +1910,11 @@
         hydrate(confirmed);
         setStatus("saved ✓");
         savedShown = true;
-      }).catch(function () { setStatus("save failed — your edits are still here; check the values and retry", true); })
+      }).catch(function (err) {
+        // The server explains a rejected folder. Any other failure has no detail to show.
+        setStatus(typeof err === "string" ? err :
+          "Save failed. Your edits are still here. Check the values and try again.", true);
+      })
         .then(function () { settingsWriting = false; updateSettingControls(); });
     });
 

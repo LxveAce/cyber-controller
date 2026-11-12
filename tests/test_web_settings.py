@@ -171,6 +171,78 @@ def test_settings_reset_restores_defaults(_isolate):
     assert r.get_json()["settings"]["serial"]["default_baud"] == 115200
 
 
+# ── stored values the page does not list ─────────────────────────────
+
+def test_a_stored_baud_outside_the_page_list_is_served_and_can_be_saved_back(_isolate):
+    app_settings.save_settings({"serial": {"default_baud": 250000}, "flash": {"flash_baud": 74880}})
+    c = _client()
+    body = c.get("/api/settings").get_json()
+    assert body["ok"] is True
+    assert body["settings"]["serial"]["default_baud"] == 250000
+    assert body["settings"]["flash"]["flash_baud"] == 74880
+    # The page posts the whole form, so saving another field sends the custom values back unchanged.
+    r = c.post("/api/settings", json={
+        "serial": {"default_baud": 250000}, "flash": {"flash_baud": 74880},
+        "security": {"secure_container": True},
+    }, headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    on_disk = json.loads(_isolate.read_text(encoding="utf-8"))
+    assert on_disk["serial"]["default_baud"] == 250000
+    assert on_disk["flash"]["flash_baud"] == 74880
+    assert on_disk["security"]["secure_container"] is True
+
+
+def test_a_custom_baud_can_be_replaced_but_not_introduced(_isolate):
+    app_settings.save_settings({"serial": {"default_baud": 250000}})
+    c = _client()
+    assert c.post("/api/settings", json={"serial": {"default_baud": 115200}},
+                  headers={"X-CSRF-Token": "tok"}).status_code == 200
+    r = c.post("/api/settings", json={"serial": {"default_baud": 250000}},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 400 and "serial.default_baud" in r.get_json()["errors"]
+    r = c.post("/api/settings", json={"flash": {"flash_baud": 74880}},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 400 and "flash.flash_baud" in r.get_json()["errors"]
+
+
+# ── the firmware vault folder is checked before it is stored ─────────
+
+def test_an_unusable_vault_dir_is_rejected_with_a_message_and_nothing_is_stored(_isolate, tmp_path):
+    blocker = tmp_path / "notes.txt"
+    blocker.write_text("not a folder", encoding="utf-8")
+    for bad in (str(blocker / "vault"), "relative/vault", "   "):
+        r = _client().post("/api/settings", json={
+            "serial": {"default_baud": 9600}, "vault": {"dir": bad},
+        }, headers={"X-CSRF-Token": "tok"})
+        assert r.status_code == 400, bad
+        body = r.get_json()
+        assert body["ok"] is False and "vault.dir" in body["errors"]
+        assert "vault" in body["error"].lower()
+        assert not _isolate.exists(), "a rejected save must store nothing"
+
+
+def test_a_vault_dir_that_can_be_created_is_stored(_isolate, tmp_path):
+    target = tmp_path / "fw" / "vault"
+    r = _client().post("/api/settings", json={"vault": {"dir": f"  {target}  "}},
+                       headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    assert r.get_json()["settings"]["vault"]["dir"] == str(target)
+    assert json.loads(_isolate.read_text(encoding="utf-8"))["vault"]["dir"] == str(target)
+    assert target.is_dir()
+
+
+def test_an_unchanged_vault_dir_never_blocks_other_settings(_isolate, tmp_path):
+    blocker = tmp_path / "notes.txt"
+    blocker.write_text("not a folder", encoding="utf-8")
+    stored = str(blocker / "vault")
+    app_settings.save_settings({"vault": {"dir": stored}})
+    r = _client().post("/api/settings", json={
+        "serial": {"default_baud": 9600}, "vault": {"dir": stored},
+    }, headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    assert json.loads(_isolate.read_text(encoding="utf-8"))["serial"]["default_baud"] == 9600
+
+
 # ── the WiGLE secret never leaks, and is only changed on a real new value ──
 
 def test_wigle_token_sets_flag_but_value_never_returned(_isolate):
