@@ -70,3 +70,12 @@ def test_empty_server_header_does_not_consume_the_next_header():
 
     service = identify(80, b"", b"HTTP/1.0 200 OK\r\nServer: \r\nX-Test: value\r\n\r\n", None)
     assert (service.name, service.product, service.version) == ("http", "", "")
+
+
+@pytest.mark.parametrize("header", [b"", b"Server: actual/1.0\r\n"])
+def test_server_product_comes_only_from_headers(header):
+    from src.core.recon.signatures import identify
+
+    response = b"HTTP/1.0 200 OK\r\n" + header + b"\r\nServer: body-only/9.9\r\n"
+    service = identify(80, b"", response, None)
+    assert (service.product, service.version) == (("actual", "1.0") if header else ("", ""))
