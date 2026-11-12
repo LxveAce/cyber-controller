@@ -3310,6 +3310,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     from src.config import settings as app_settings
     from src.core.ble_history_policy import decide_ble_history_policy
     from src.core.cross_comm_hub import CrossCommHub
+    from src.core.install import captures_dir
     from src.core.update_checker import UpdateChecker
     from src.ui.web.ble_history_runtime import BleHistoryRuntime
     from src.ui.web.server_lifecycle import close_preserving_primary
@@ -3322,7 +3323,9 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     # disabled; memory is opt-in and never touches disk. The hub is deferred so the started memory
     # sink can be injected BEFORE any subscription is admitted that could submit into it.
     history = BleHistoryRuntime(decide_ble_history_policy(app_settings.load_settings()))
-    hub = CrossCommHub(device_manager, event_bus, target_pool, defer=True)
+    # The capture library is user data. Load it on startup and save every change.
+    hub = CrossCommHub(device_manager, event_bus, target_pool,
+                       captures_persist_path=str(captures_dir() / "captures.json"), defer=True)
     owner = WebRuntimeCleanup(callbacks, hub, history=history)
     try:
         history.start()
