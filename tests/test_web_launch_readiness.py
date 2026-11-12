@@ -135,6 +135,17 @@ def test_bind_failure_never_signals_and_builds_nothing(env):
     assert build.ports == [], "no app is built for a listener that does not exist"
 
 
+def test_werkzeug_bind_exit_becomes_an_error_that_names_the_address(env):
+    """Werkzeug reports a failed bind on stderr and exits the process. The launcher needs an
+    error it can log and show, so the exit is turned into one."""
+    build = Build()
+    _make(env, SystemExit(1), [])
+    with pytest.raises(OSError) as raised:
+        webapp._serve_web_runtime(build, "127.0.0.1", 5000, True, ready=Ready())
+    assert "127.0.0.1" in str(raised.value) and "5000" in str(raised.value)
+    assert build.ports == []
+
+
 def test_build_failure_closes_the_listener_and_propagates(env):
     server, build = FakeServer(), Build(error=RuntimeError("app build failed"))
     _make(env, server, [])

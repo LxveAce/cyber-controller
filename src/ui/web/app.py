@@ -3692,9 +3692,16 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
     try:
         try:
             ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
-            # No request is taken before serve_forever, by which time the real app is in place.
-            owner.server = make_server(host, port, lambda environ, start_response: (),
-                                       threaded=True, ssl_context=ssl_context)
+            try:
+                # No request is taken before serve_forever, by which time the real app is in place.
+                owner.server = make_server(host, port, lambda environ, start_response: (),
+                                           threaded=True, ssl_context=ssl_context)
+            except SystemExit:
+                # Werkzeug prints a failed bind to stderr and exits the process. Raise it, so the
+                # launcher can log it and tell the user.
+                raise OSError(
+                    f"The web server could not listen on {host} port {port}. Another program may "
+                    "be using that port. Close it or start with a different --port.") from None
             server = owner.server
             app = build(server.server_port)
             runtime = app.config["cc_runtime_cleanup"]
