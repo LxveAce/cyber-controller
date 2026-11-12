@@ -12,11 +12,13 @@ def fake_webview(*, start=None, renderer="edgechromium", screen=(1920, 1080)):
     """Return a module double. ``start`` replaces the blocking GUI loop and may raise.
 
     The double records ``initialized`` (the backend names asked for), ``windows`` (title, url,
-    keyword arguments) and ``starts`` (positional and keyword arguments).
+    keyword arguments), ``downloads_allowed_at_create`` (the download setting as each window was
+    created) and ``starts`` (positional and keyword arguments).
     """
     module = types.ModuleType("webview")
     module.settings = {"ALLOW_DOWNLOADS": False}
     module.initialized, module.windows, module.starts = [], [], []
+    module.downloads_allowed_at_create = []
     gui = types.SimpleNamespace(
         renderer=renderer,
         get_screens=lambda: [types.SimpleNamespace(width=screen[0], height=screen[1])])
@@ -27,6 +29,7 @@ def fake_webview(*, start=None, renderer="edgechromium", screen=(1920, 1080)):
 
     def create_window(title, url, **kwargs):
         module.windows.append((title, url, kwargs))
+        module.downloads_allowed_at_create.append(module.settings["ALLOW_DOWNLOADS"])
 
     def run(*args, **kwargs):
         module.starts.append((args, kwargs))

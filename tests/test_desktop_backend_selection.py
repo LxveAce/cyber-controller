@@ -1,5 +1,5 @@
 """Frozen Linux builds name pywebview's bundled Qt backend explicitly; every other case leaves the
-choice to pywebview.
+choice to pywebview. The window is sized from the screen and may save downloads.
 
 Process metadata (sys.frozen, sys.platform, the environment) and webview are doubles. No backend is
 imported, no window opens, no server starts, nothing is written to the environment.
@@ -70,7 +70,7 @@ def test_frozen_linux_starts_with_the_bundled_backend(monkeypatch, caplog):
         webview, code = run_window(monkeypatch, platform="linux", frozen=True)
     assert code == 0
     assert webview.starts == [((), {"gui": "qt"})]
-    assert webview.initialized == ["qt"], "the renderer check uses the bundled backend too"
+    assert webview.initialized == ["qt"], "the screen is read through the bundled backend too"
     assert webview.windows[0][1] == f"http://127.0.0.1:{PORT}/desktop-auth?token=first"
     assert "using the bundled qt webview backend" in caplog.text
     assert "PYWEBVIEW_GUI" in caplog.text, "the override is named for the user"
@@ -109,6 +109,29 @@ def test_backend_failure_on_frozen_linux_reaches_the_caller(monkeypatch):
     with pytest.raises(RuntimeError, match="backend failed"):
         run_window(monkeypatch, platform="linux", frozen=True, start=fail)
     assert opened == [], "the shell opens no browser of its own"
+
+
+# The window itself.
+
+@pytest.mark.parametrize("screen, size, minimum", [
+    ((1920, 1080), (1280, 820), (900, 600)),
+    ((1366, 768), (1280, 728), (900, 600)),
+    ((1024, 600), (1004, 560), (900, 520)),
+    ((800, 480), (780, 440), (760, 400)),
+    ((480, 320), (480, 320), (480, 320)),
+])
+def test_window_is_sized_from_the_screen(monkeypatch, screen, size, minimum):
+    webview, _code = run_window(monkeypatch, platform="win32", frozen=True, screen=screen)
+    ((_title, _url, window),) = webview.windows
+    assert (window["width"], window["height"]) == size
+    assert window["min_size"] == minimum
+    assert minimum[0] <= screen[0] and minimum[1] <= screen[1], "the minimum fits the screen"
+    assert minimum[0] <= size[0] and minimum[1] <= size[1], "the window opens at or above it"
+
+
+def test_window_may_save_downloads(monkeypatch):
+    webview, _code = run_window(monkeypatch, platform="win32", frozen=True)
+    assert webview.downloads_allowed_at_create == [True]
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])

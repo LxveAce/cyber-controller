@@ -112,7 +112,7 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
         log.info("Frozen Linux build: using the bundled %s webview backend "
                  "(set PYWEBVIEW_GUI to choose another)", backend)
     # The same initialisation webview.start() performs. Doing it first tells us which renderer
-    # pywebview picked, before any window exists.
+    # pywebview picked and how large the screen is, before any window exists.
     gui = webview.initialize(backend)
     if gui.renderer == "mshtml":
         # Without the WebView2 runtime pywebview does not fail: it opens the Internet Explorer
@@ -120,6 +120,13 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
         log.warning("The WebView2 runtime is not installed, so the system webview cannot show "
                     "the workspace.")
         return 1
+
+    from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size
+    screen = gui.get_screens()[0]
+    min_width, min_height = adaptive_minimum_size(screen.width, screen.height)
+    width, height = adaptive_launch_size(screen.width, screen.height, want_h=820)
+    # pywebview cancels every download unless told otherwise, so exports saved nothing.
+    webview.settings["ALLOW_DOWNLOADS"] = True
 
     # /desktop-auth consumes the one-time token, sets the session cookie, and 302s to /reform (clean
     # URL). No credentials ever ride in the address, so fetch()/WebSocket work in the window.
@@ -129,9 +136,9 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
     webview.create_window(
         "Cyber Controller",
         url,
-        width=1280,
-        height=820,
-        min_size=(900, 600),
+        width=max(width, min_width),
+        height=max(height, min_height),
+        min_size=(min_width, min_height),
     )
     if backend:
         webview.start(gui=backend)  # blocks until the window is closed
