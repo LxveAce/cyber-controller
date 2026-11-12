@@ -2,7 +2,8 @@
 
 It takes the arguments the smoke script adds, writes the line the real app writes when it serves,
 and answers the same paths behind the same kind of sign-in. ``SMOKE_FAKE`` picks one way to be
-wrong: ``version``, ``missing``, ``open``, ``error``, ``silent`` or ``dies``.
+wrong: ``version``, ``missing``, ``open``, ``error``, ``traceback``, ``silent``, ``dies`` or
+``box``. ``child`` is not wrong: it starts a second process first, the way a one-file build does.
 """
 from __future__ import annotations
 
@@ -10,11 +11,31 @@ import argparse
 import base64
 import json
 import os
+import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 PAGES = ("/reform", "/static/reform.js", "/static/reform.css", "/static/vendor/socket.io.min.js")
+
+
+def desktop() -> str:
+    """The name of the Windows desktop this process draws on. Empty elsewhere."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user32.GetThreadDesktop.restype = wintypes.HANDLE
+    user32.GetThreadDesktop.argtypes = (wintypes.DWORD,)
+    user32.GetUserObjectInformationW.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD))
+    name, needed = ctypes.create_unicode_buffer(256), wintypes.DWORD()
+    user32.GetUserObjectInformationW(user32.GetThreadDesktop(kernel32.GetCurrentThreadId()), 2,
+                                     name, ctypes.sizeof(name), ctypes.byref(needed))
+    return name.value
 
 
 def main() -> int:
@@ -27,13 +48,25 @@ def main() -> int:
     wrong = os.environ.get("SMOKE_FAKE", "")
     wanted = "Basic " + base64.b64encode(
         f"{os.environ['CC_WEB_USER']}:{os.environ['CC_WEB_PASS']}".encode()).decode()
+    home = Path(os.getcwd())
     assert args.ui == "web" and args.no_browser and args.port == 0, sys.argv
-    assert os.environ["USERPROFILE"] == os.getcwd(), "the home is not the smoke's own folder"
+    assert os.environ["USERPROFILE"] == str(home), "the home is not the smoke's own folder"
+    assert Path(os.environ["TEMP"]).parent == home, "the temp folder is not in that home"
+    assert sorted(name for name in os.environ if name.upper().startswith("CC_")) == [
+        "CC_WEB_PASS", "CC_WEB_USER"], "a setting of the session running the smoke got through"
 
     if wrong == "dies":
         return 3
     if wrong == "silent":
         time.sleep(60)
+        return 0
+    if wrong == "box":
+        # A build that cannot start says so in a box and waits for a click. Never on a screen
+        # someone is looking at: this only happens on the desktop the smoke made.
+        if not desktop().startswith("cc-smoke-"):
+            return 7
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, "It could not start.", "Stand-in", 0)
         return 0
 
     class Handler(BaseHTTPRequestHandler):
@@ -61,6 +94,17 @@ def main() -> int:
         log.write("2026-11-12 12:00:00,000 INFO cyber-controller Launching Flask web remote UI\n")
         if wrong == "error":
             log.write("2026-11-12 12:00:00,100 ERROR src.core.something a thing went wrong\n")
+        if wrong == "traceback":
+            log.write("2026-11-12 12:00:00,100 WARNING stand-in something could not be loaded\n"
+                      "Traceback (most recent call last):\n"
+                      '  File "somewhere.py", line 1, in <module>\n'
+                      "KeyError: 'A_SETTING'\n")
+        if wrong == "child":
+            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                     creationflags=no_window)
+            log.write(f"2026-11-12 12:00:00,150 INFO stand-in child pid={child.pid}\n")
+        log.write(f"2026-11-12 12:00:00,160 INFO stand-in desktop={desktop()}\n")
         log.write(f"2026-11-12 12:00:00,200 INFO src.ui.web.app Starting web UI on "
                   f"http://127.0.0.1:{server.server_port} (bind 127.0.0.1, origins=[])\n")
     server.serve_forever()

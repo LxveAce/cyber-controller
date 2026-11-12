@@ -1,20 +1,27 @@
-"""scripts/smoke_web.py against a stand-in for the built app: it passes a build that serves, and
-it fails each build that does not, for the right reason."""
+"""scripts/smoke_web.py against a stand-in for the built app: it passes a build that serves, it
+fails each build that does not, for the right reason, and nothing the app shows or starts
+outlives the smoke or reaches a screen."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import secrets
 import sys
+import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = [sys.executable, str(ROOT / "tests" / "smoke_fake_app.py")]
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows desktops and mutexes")
 
 
 def _load():
     spec = importlib.util.spec_from_file_location("smoke_web", ROOT / "scripts" / "smoke_web.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -23,9 +30,22 @@ def _load():
 smoke_web = _load()
 
 
+@pytest.fixture(autouse=True)
+def a_mutex_of_its_own(monkeypatch):
+    """These tests neither depend on a Cyber Controller running here nor look like one."""
+    name = "cc-smoke-test-" + secrets.token_hex(6)
+    monkeypatch.setattr(smoke_web, "MUTEX", name)
+    return name
+
+
 def run(monkeypatch, wrong="", **options):
     monkeypatch.setenv("SMOKE_FAKE", wrong)
     return smoke_web.smoke(FAKE, "2.1.0-beta.1", **options)
+
+
+def logged(report, key):
+    found = [re.search(rf"{key}=(\S*)", line) for line in report["log_tail"]]
+    return next(match.group(1) for match in found if match)
 
 
 def test_a_build_that_serves_passes_with_all_six_probes(monkeypatch):
@@ -39,13 +59,15 @@ def test_a_build_that_serves_passes_with_all_six_probes(monkeypatch):
     assert report["probes"][4]["version"] == "2.1.0-beta.1"
     assert report["address"].startswith("http://127.0.0.1:")
     assert report["exit_code"] is not None, "the app was stopped"
+    assert report["seconds_to_serve"] is not None
 
 
 @pytest.mark.parametrize("wrong, said", [
     ("version", "/api/version says '0.0.0'"),
     ("missing", "/static/reform.css answered 404"),
     ("open", "without credentials answered 200, not 401"),
-    ("error", "the app's log has 1 error line(s)"),
+    ("error", "the app's log has 1 error(s)"),
+    ("traceback", "the app's log has 1 error(s)"),
     ("dies", "the app ended with exit code 3 before it served"),
 ])
 def test_a_build_that_is_wrong_fails_for_that_reason(monkeypatch, wrong, said):
@@ -53,6 +75,18 @@ def test_a_build_that_is_wrong_fails_for_that_reason(monkeypatch, wrong, said):
 
     assert report["ok"] is False
     assert any(said in problem for problem in report["problems"]), report["problems"]
+
+
+def test_a_traceback_in_the_log_is_reported_whole_with_the_line_that_carries_it(monkeypatch):
+    # A warning that carries a traceback is one entry of the log, and its first line says what
+    # went wrong. The lines after it start with no date.
+    report = run(monkeypatch, "traceback")
+
+    assert report["log_errors"] == [
+        "2026-11-12 12:00:00,100 WARNING stand-in something could not be loaded\n"
+        "Traceback (most recent call last):\n"
+        '  File "somewhere.py", line 1, in <module>\n'
+        "KeyError: 'A_SETTING'"]
 
 
 def test_a_build_that_never_serves_fails_when_the_wait_is_over(monkeypatch):
@@ -79,9 +113,79 @@ def test_the_command_line_writes_the_report_and_returns_the_verdict(monkeypatch,
 
 
 def test_the_app_is_given_a_home_of_its_own_and_none_of_this_sessions_settings(monkeypatch):
-    # The stand-in asserts that its home is the folder it was started in. A CC_ variable of the
-    # session running the smoke must not reach the app either.
+    # The stand-in refuses to serve unless its home and its temp folder are the folder it was
+    # started in and the only CC_ variables it sees are the two the smoke sets.
     monkeypatch.setenv("CC_GATE_CONFIG", "C:/somewhere/real/gate.json")
-    report = run(monkeypatch)
+    monkeypatch.setenv("cc_live_port", "COM18")
+
+    assert run(monkeypatch)["ok"] is True
+
+
+def test_a_program_that_is_not_there_is_a_problem_and_not_a_crash(tmp_path):
+    report = smoke_web.smoke([str(tmp_path / "absent.exe")], "2.1.0-beta.1")
+
+    assert report["ok"] is False and len(report["problems"]) == 1
+    assert report["problems"][0].startswith("the app could not be started: ")
+
+
+def test_a_process_the_app_started_is_stopped_with_it(monkeypatch):
+    report = run(monkeypatch, "child")
+    child = int(logged(report, "pid"))
 
     assert report["ok"] is True
+    deadline = time.monotonic() + 10
+    while psutil.pid_exists(child) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not psutil.pid_exists(child), "a process the app started is still running"
+
+
+@windows_only
+def test_the_app_runs_on_a_desktop_of_its_own(monkeypatch):
+    report = run(monkeypatch)
+
+    assert logged(report, "desktop").startswith("cc-smoke-")
+    assert report["screen"] == "a desktop of its own"
+
+
+@windows_only
+def test_the_ordinary_desktop_is_used_only_when_asked_for(monkeypatch):
+    report = run(monkeypatch, visible=True)
+
+    assert report["ok"] is True and report["screen"] == "the ordinary desktop"
+    assert not logged(report, "desktop").startswith("cc-smoke-")
+
+
+@windows_only
+def test_a_box_waiting_for_a_click_does_not_hold_the_smoke_up(monkeypatch):
+    # The stand-in opens a message box, which blocks it, and only on the smoke's own desktop.
+    started = time.monotonic()
+    report = run(monkeypatch, "box", wait=3.0)
+
+    assert time.monotonic() - started < 30
+    assert report["ok"] is False and report["address"] is None
+    assert any("did not name an address within 3 seconds" in p for p in report["problems"])
+    assert report["exit_code"] == 1, "it was still waiting for the click when it was stopped"
+
+
+@windows_only
+def test_nothing_is_started_while_a_cyber_controller_is_running(monkeypatch, a_mutex_of_its_own):
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    held = kernel32.CreateMutexW(None, False, a_mutex_of_its_own)
+    try:
+        assert smoke_web.app_is_running() is True
+        report = run(monkeypatch, "dies")
+    finally:
+        kernel32.CloseHandle(held)
+
+    assert report["ok"] is False and report["problems"] == [smoke_web.RUNNING]
+    assert "exit_code" not in report, "the app was started"
+    assert smoke_web.app_is_running() is False
+
+
+def test_the_mutex_is_the_one_the_app_takes():
+    app = (ROOT / "src" / "app.py").read_text(encoding="utf-8")
+
+    assert f'CreateMutexW(None, False, "{_load().MUTEX}")' in app

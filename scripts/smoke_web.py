@@ -4,10 +4,16 @@
     python scripts/smoke_web.py dist/CyberController.exe --expect-version 2.1.0-beta.1
 
 The app is started with ``--ui web --no-browser --port 0`` and a home directory of its own, so it
-opens no window and no browser and touches no real settings. The script waits for the app's log to
-name the address, then asks for the workspace page, two static files and the socket script with the
+opens no browser and touches no real settings. The script waits for the app's log to name the
+address, then asks for the workspace page, two static files and the socket script with the
 credentials it set, compares ``/api/version`` with the version it was told to expect, and checks
 that a request without credentials is refused. Then it stops the app and reads its log for errors.
+
+On Windows the app runs on a desktop of its own. A one-file build shows a splash while it unpacks,
+and a build that cannot start shows a message box and waits for a click. Neither reaches a screen
+from there, and the smoke is not held up by a dialog nobody can see. ``--visible-desktop`` starts
+it on the ordinary desktop instead. The app and every process it starts are in one job: stopping
+the app stops them all, and they are stopped if this script dies first.
 
 Exit 0 only when every probe passed and the log is clean. ``--out`` writes the report as JSON. Only
 the standard library is used, so a release job can run this before anything else is installed.
@@ -21,6 +27,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -31,6 +38,254 @@ SERVING = re.compile(r"Starting web UI on (http://127\.0\.0\.1:\d+)")
 #: Lines of the log that mean something went wrong while the app ran.
 BAD_LOG = re.compile(r"\b(ERROR|CRITICAL)\b|Traceback \(most recent call last\)")
 PAGES = ("/reform", "/static/reform.js", "/static/reform.css", "/static/vendor/socket.io.min.js")
+#: The mutex one running Cyber Controller holds (src/app.py). The installer asks for it too.
+MUTEX = "CyberController_SingleInstance"
+RUNNING = ("Cyber Controller is already running on this computer. The app under test would only "
+           "say so and stop, so it was not started. Close it and run this again.")
+
+
+def app_is_running() -> bool:
+    """True when a Cyber Controller holds the single-instance mutex in this Windows session."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.restype = wintypes.HANDLE
+    kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenMutexW(0x00100000, False, MUTEX)  # SYNCHRONIZE
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
+    return True
+
+
+class _WindowsProcess:
+    """A process in a job of its own and, unless *visible*, on a desktop of its own."""
+
+    def __init__(self, command: list[str], env: dict[str, str], cwd: str, visible: bool) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class StartupInfo(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR),
+                        ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
+                        ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                        ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
+                        ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
+                        ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                        ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                        ("lpReserved2", ctypes.c_void_p), ("hStdInput", wintypes.HANDLE),
+                        ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+
+        class ProcessInformation(ctypes.Structure):
+            _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                        ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+        class BasicLimits(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                        ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD),
+                        ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t),
+                        ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t),
+                        ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class ExtendedLimits(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BasicLimits),
+                        ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        class Accounting(ctypes.Structure):
+            _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                        ("ThisPeriodTotalUserTime", ctypes.c_int64),
+                        ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                        ("TotalPageFaultCount", wintypes.DWORD),
+                        ("TotalProcesses", wintypes.DWORD),
+                        ("ActiveProcesses", wintypes.DWORD),
+                        ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+        self._accounting = Accounting
+        self._ctypes = ctypes
+        self._k = k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._u = u = ctypes.WinDLL("user32", use_last_error=True)
+        handle, dword = wintypes.HANDLE, wintypes.DWORD
+        k.CreateJobObjectW.restype = handle
+        k.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        k.SetInformationJobObject.argtypes = (handle, ctypes.c_int, ctypes.c_void_p, dword)
+        k.QueryInformationJobObject.argtypes = (handle, ctypes.c_int, ctypes.c_void_p, dword,
+                                                ctypes.c_void_p)
+        k.AssignProcessToJobObject.argtypes = (handle, handle)
+        k.TerminateJobObject.argtypes = (handle, wintypes.UINT)
+        k.TerminateProcess.argtypes = (handle, wintypes.UINT)
+        k.ResumeThread.argtypes = (handle,)
+        k.WaitForSingleObject.argtypes = (handle, dword)
+        k.GetExitCodeProcess.argtypes = (handle, ctypes.POINTER(dword))
+        k.CloseHandle.argtypes = (handle,)
+        k.CreateProcessW.argtypes = (
+            wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
+            dword, ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p)
+        u.CreateDesktopW.restype = handle
+        u.CreateDesktopW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, dword,
+                                     dword, ctypes.c_void_p)
+        u.CloseDesktop.argtypes = (handle,)
+
+        self.returncode: int | None = None
+        self.desktop = ""
+        self._desktop = self._job = self._process = None
+        try:
+            startup = StartupInfo()
+            startup.cb = ctypes.sizeof(startup)
+            if not visible:
+                self.desktop = f"cc-smoke-{os.getpid()}-{secrets.token_hex(4)}"
+                self._desktop = u.CreateDesktopW(self.desktop, None, None, 0, 0x10000000, None)
+                if not self._desktop:
+                    raise OSError(
+                        f"no desktop could be made for the app (Windows error "
+                        f"{ctypes.get_last_error()}). --visible-desktop starts it on the "
+                        "ordinary one, where anything it shows is seen.")
+                startup.lpDesktop = self.desktop
+            self._job = k.CreateJobObjectW(None, None)
+            limits = ExtendedLimits()
+            limits.BasicLimitInformation.LimitFlags = 0x2000  # kill on job close
+            if not self._job or not k.SetInformationJobObject(
+                    self._job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+                raise OSError(f"no job could be made (Windows error {ctypes.get_last_error()})")
+            block = "".join(f"{name}={value}\0" for name, value in
+                            sorted(env.items(), key=lambda item: item[0].upper())) + "\0"
+            made = ProcessInformation()
+            # Suspended, so that the app is in the job before it can start a process of its own.
+            if not k.CreateProcessW(
+                    None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None,
+                    None, False, 0x4 | 0x400 | 0x08000000,  # suspended, unicode env, no console
+                    ctypes.create_unicode_buffer(block), cwd, ctypes.byref(startup),
+                    ctypes.byref(made)):
+                raise OSError(f"Windows error {ctypes.get_last_error()} starting {command[0]}")
+            self._process = made.hProcess
+            self.pid = made.dwProcessId
+            joined = k.AssignProcessToJobObject(self._job, made.hProcess)
+            error = ctypes.get_last_error()
+            if joined:
+                k.ResumeThread(made.hThread)
+            k.CloseHandle(made.hThread)
+            if not joined:
+                k.TerminateProcess(made.hProcess, 1)
+                raise OSError(f"the app could not be put in a job (Windows error {error})")
+        except BaseException:
+            self.close()
+            raise
+
+    def poll(self) -> int | None:
+        return self.wait(0)
+
+    def wait(self, seconds: float) -> int | None:
+        if self.returncode is None and self._process:
+            if self._k.WaitForSingleObject(self._process, int(seconds * 1000)) == 0:
+                code = self._ctypes.c_ulong()
+                self._k.GetExitCodeProcess(self._process, self._ctypes.byref(code))
+                self.returncode = code.value
+        return self.returncode
+
+    def _alive(self) -> int:
+        """How many processes of the job are running."""
+        counted = self._accounting()
+        if not self._job or not self._k.QueryInformationJobObject(
+                self._job, 1, self._ctypes.byref(counted), self._ctypes.sizeof(counted), None):
+            return 0
+        return counted.ActiveProcesses
+
+    def wait_all(self, seconds: float) -> int | None:
+        deadline = time.monotonic() + seconds
+        if self.wait(seconds) is None:
+            return None
+        while self._alive() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return None if self._alive() else self.returncode
+
+    def stop(self) -> int | None:
+        if self._job:
+            self._k.TerminateJobObject(self._job, 1)
+        return self.wait(15)
+
+    def close(self) -> None:
+        if self._job:
+            self._k.TerminateJobObject(self._job, 1)
+        for handle in (self._process, self._job):
+            if handle:
+                self._k.CloseHandle(handle)
+        if self._desktop:
+            self._u.CloseDesktop(self._desktop)
+        self._process = self._job = self._desktop = None
+
+
+class _PosixProcess:
+    """A process in a session of its own, so that it and what it starts can be stopped together."""
+
+    desktop = ""
+
+    def __init__(self, command: list[str], env: dict[str, str], cwd: str, visible: bool) -> None:
+        self._popen = subprocess.Popen(
+            command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        self.pid = self._popen.pid
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.wait(0)
+
+    def wait(self, seconds: float) -> int | None:
+        try:
+            self.returncode = self._popen.wait(seconds)
+        except subprocess.TimeoutExpired:
+            pass
+        return self.returncode
+
+    wait_all = wait
+
+    def stop(self) -> int | None:
+        import signal
+        for sent in (signal.SIGTERM, signal.SIGKILL):
+            if self.wait(0) is None:
+                try:
+                    os.killpg(self.pid, sent)
+                except OSError:
+                    pass
+                self.wait(15)
+        return self.returncode
+
+    def close(self) -> None:
+        self.stop()
+
+
+def start(command: list[str], env: dict[str, str], cwd: str, *, visible: bool = False):
+    """Start *command* where nothing it shows reaches a screen. Raises OSError when it cannot.
+
+    The process has ``poll()``, ``wait(seconds)``, ``wait_all(seconds)``, which also waits for
+    everything it started, ``stop()``, which ends it and everything it started, and ``close()``.
+    Each of the first four gives the exit code, or None while something still runs.
+    """
+    kind = _WindowsProcess if sys.platform == "win32" else _PosixProcess
+    return kind([str(part) for part in command], env, str(cwd), visible)
+
+
+def own_home(home: str) -> dict[str, str]:
+    """This session's environment with *home* as the home, the data folders and the temp folder.
+
+    The temp folder matters for a one-file build: it unpacks itself there on every start.
+    """
+    temp = Path(home) / "Temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, USERPROFILE=home, HOME=home, TEMP=str(temp), TMP=str(temp),
+               LOCALAPPDATA=str(Path(home) / "Local"), APPDATA=str(Path(home) / "Roaming"))
+    for name in [key for key in env if key.upper().startswith("CC_")]:
+        del env[name]
+    return env
 
 
 def _get(url: str, user: str | None = None, password: str = "", timeout: float = 10.0):
@@ -49,7 +304,20 @@ def _get(url: str, user: str | None = None, password: str = "", timeout: float =
         return None, str(error).encode()
 
 
-def _wait_for_address(log_file: Path, process: subprocess.Popen, seconds: float) -> str | None:
+def log_entries(text: str) -> list[str]:
+    """The log as whole entries: a line that starts with a date, and the lines that follow it
+    without one, which is how a traceback is written."""
+    entries: list[str] = []
+    for line in text.splitlines():
+        if entries and not re.match(r"\d{4}-\d\d-\d\d ", line):
+            entries[-1] += "\n" + line
+        else:
+            entries.append(line)
+    return entries
+
+
+def wait_for_address(log_file: Path, process, seconds: float) -> str | None:
+    """The address the app's log says it serves on, or None if it ended or the time ran out."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if log_file.is_file():
@@ -62,67 +330,70 @@ def _wait_for_address(log_file: Path, process: subprocess.Popen, seconds: float)
     return None
 
 
-def smoke(command: list[str], expect_version: str, *, wait: float = 90.0) -> dict:
+def _probe(base: str, user: str, password: str, expect_version: str, report: dict) -> None:
+    for path in PAGES:
+        status, body = _get(base + path, user, password)
+        report["probes"].append({"path": path, "status": status, "bytes": len(body)})
+        if status != 200 or not body:
+            report["problems"].append(f"{path} answered {status}, not 200 with a body")
+    status, body = _get(base + "/api/version", user, password)
+    try:
+        answer = json.loads(body.decode("utf-8")) if status == 200 else {}
+        version = answer.get("version")
+    except (ValueError, AttributeError):
+        version = None
+    report["probes"].append({"path": "/api/version", "status": status, "version": version})
+    if version != expect_version:
+        report["problems"].append(f"/api/version says {version!r}, and the build "
+                                  f"should be {expect_version!r}")
+    status = _get(base + "/reform")[0]
+    report["probes"].append({"path": "/reform without credentials", "status": status})
+    if status != 401:
+        report["problems"].append(f"/reform without credentials answered {status}, not 401")
+
+
+def smoke(command: list[str], expect_version: str, *, wait: float = 90.0,
+          visible: bool = False) -> dict:
     """Run *command* as the app and return the report. ``report["ok"]`` is the verdict."""
     report: dict = {"command": command, "expect_version": expect_version, "ok": False,
                     "probes": [], "problems": []}
-    with tempfile.TemporaryDirectory(prefix="cc-smoke-") as home:
+    if app_is_running():
+        report["problems"].append(RUNNING)
+        return report
+    with tempfile.TemporaryDirectory(prefix="cc-smoke-", ignore_cleanup_errors=True) as home:
         log_file = Path(home) / "smoke.log"
         user, password = "smoke", secrets.token_urlsafe(18)
-        env = dict(os.environ, USERPROFILE=home, HOME=home, CC_WEB_USER=user, CC_WEB_PASS=password,
-                   LOCALAPPDATA=str(Path(home) / "Local"), APPDATA=str(Path(home) / "Roaming"))
-        for name in [key for key in env if key.startswith("CC_")
-                     and key not in ("CC_WEB_USER", "CC_WEB_PASS")]:
-            del env[name]
+        env = dict(own_home(home), CC_WEB_USER=user, CC_WEB_PASS=password)
         full = [*command, "--ui", "web", "--no-browser", "--port", "0",
                 "--log-file", str(log_file)]
-        process = subprocess.Popen(full, env=env, cwd=home, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            base = _wait_for_address(log_file, process, wait)
+            process = start(full, env, home, visible=visible)
+        except OSError as error:
+            report["problems"].append(f"the app could not be started: {error}")
+            return report
+        report["screen"] = ("the ordinary desktop" if visible or not process.desktop
+                            else "a desktop of its own")
+        started = time.monotonic()
+        try:
+            base = wait_for_address(log_file, process, wait)
             report["address"] = base
+            report["seconds_to_serve"] = round(time.monotonic() - started, 1) if base else None
             if base is None:
                 ended = process.poll()
                 report["problems"].append(
                     f"the app ended with exit code {ended} before it served" if ended is not None
                     else f"the app's log did not name an address within {wait:g} seconds")
             else:
-                for path in PAGES:
-                    status, body = _get(base + path, user, password)
-                    report["probes"].append({"path": path, "status": status, "bytes": len(body)})
-                    if status != 200 or not body:
-                        report["problems"].append(f"{path} answered {status}, not 200 with a body")
-                status, body = _get(base + "/api/version", user, password)
-                try:
-                    answer = json.loads(body.decode("utf-8")) if status == 200 else {}
-                    version = answer.get("version")
-                except (ValueError, AttributeError):
-                    version = None
-                report["probes"].append({"path": "/api/version", "status": status,
-                                         "version": version})
-                if version != expect_version:
-                    report["problems"].append(f"/api/version says {version!r}, and the build "
-                                              f"should be {expect_version!r}")
-                status, _body = _get(base + "/reform")
-                report["probes"].append({"path": "/reform without credentials", "status": status})
-                if status != 401:
-                    report["problems"].append(
-                        f"/reform without credentials answered {status}, not 401")
+                _probe(base, user, password, expect_version, report)
         finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(15)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(15)
-            report["exit_code"] = process.returncode
+            report["exit_code"] = process.stop()
+            process.close()
         text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.is_file() else ""
-        bad = [line for line in text.splitlines() if BAD_LOG.search(line)]
+        bad = [entry for entry in log_entries(text) if BAD_LOG.search(entry)]
         report["log_lines"] = len(text.splitlines())
         report["log_errors"] = bad[:20]
         if bad:
-            report["problems"].append(f"the app's log has {len(bad)} error line(s)")
+            report["problems"].append(f"the app's log has {len(bad)} error(s)")
         if not text:
             report["problems"].append("the app wrote no log")
         report["log_tail"] = text.splitlines()[-15:]
@@ -138,9 +409,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expect-version", required=True, help="what /api/version must say")
     parser.add_argument("--wait", type=float, default=90.0,
                         help="seconds to wait for the app to name its address (default 90)")
+    parser.add_argument("--visible-desktop", action="store_true",
+                        help="Windows: start the app on the ordinary desktop")
     parser.add_argument("--out", help="write the report here as JSON")
     args = parser.parse_args(argv)
-    report = smoke([args.executable, *args.app_arg], args.expect_version, wait=args.wait)
+    report = smoke([args.executable, *args.app_arg], args.expect_version, wait=args.wait,
+                   visible=args.visible_desktop)
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
     for probe in report["probes"]:
@@ -148,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
               + (f"  version {probe['version']}" if "version" in probe else ""))
     for problem in report["problems"]:
         print("SMOKE FAIL: " + problem)
+    for entry in report.get("log_errors", []):
+        print("    " + entry.replace("\n", "\n    "))
     print("smoke OK: the built app serves" if report["ok"] else "smoke FAILED")
     return 0 if report["ok"] else 1
 
