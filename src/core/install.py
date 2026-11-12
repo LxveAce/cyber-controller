@@ -35,7 +35,7 @@ _CONFIG_DIR = Path.home() / ".cyber-controller"
 
 # Files that mark a *real* existing install (not just an empty/auto-created dir).
 _STATE_MARKERS = (
-    "settings.json", "access_gate.json", "vault.hdr.json", "vault.dat",
+    "settings.json", "access_gate.json", "vault.hdr.json", "vault.enc",
     "audit-trail.jsonl", "web_secret.key",
 )
 
