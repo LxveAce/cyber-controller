@@ -52,6 +52,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `--gate-status` and Settings show the same access-gate state, in words, and say when the gate's settings or the encrypted vault cannot be read. Settings used to show a damaged gate as not set up.
 - When the key that is in already satisfies the access gate, the app starts without asking. A gate with only a key used to wait for Enter, and one that takes a password or a key showed the unlock prompt anyway.
 - The encrypted vault keeps no keyslot for a password or a key the gate no longer has. After `--recover-gate`, a key that was lost used to go on opening the vault's file.
+- `--clear-gate` removes the access gate and keeps the encrypted vault. The app then starts without asking and opens the vault itself. Until a password is set or a key is made again, the vault's data is protected by nothing but the file permissions, and the command says so. It used to leave a vault with no gate in front of it: the app would not start, and the advice was to delete the vault. On a gate whose settings cannot be read, `--clear-gate` first asks for what opens the vault.
+- A start that the access gate refuses says why: settings that cannot be read, a vault with no gate, or a lockout and how long it lasts. Each message names the way out. It used to say only "Access denied".
 
 ### Fixed
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.

@@ -63,6 +63,15 @@ is appreciated.
   A wrong code is a failed unlock. A code with a typing slip, caught by its check characters, counts
   toward the lockout and not toward the duress wipe. A new code works beside the one before it until it
   is confirmed or used, and then the earlier one stops working.
+- **Removing the gate keeps the vault.** `--clear-gate` takes the password, the key, the recovery code
+  and the duress threshold away, and the app starts without asking. The vault is not deleted. It gets a
+  keyslot whose secret is written into the gate's settings file, and the app opens it with that. From
+  then on the vault's data is protected by the file permissions of the account and nothing else:
+  whoever can read the data folder, or a copy of it, can open the vault. Setting a password or making a
+  key takes the secret out of the settings file again. That does not undo the exposure. Treat what the
+  vault held while the gate was off as readable by anyone who could read the disk in that time. A vault
+  with no settings file beside it, or with one whose secret does not open it, still refuses to start,
+  so writing a settings file is no way round a gate.
 - **Opt-in duress self-wipe:** after a configurable number of consecutive failed unlocks, the app can
   securely wipe its own footprint (vault, keys, config, secure container). Off by default, set knowingly
   from the setup UI. Scope: best-effort secure-overwrite-then-delete of *the app's own data*.
