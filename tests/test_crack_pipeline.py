@@ -205,11 +205,17 @@ def test_original_hash_essid_is_not_hex_decoded_twice():
     f"{'12' * 16}:020000000001:bad:LabNet:password",
     f"{'12' * 16}:020000000001:020000000002:LabNet",
     "WPA*not-a-hash:password",
-    f"{_HASHLINE}:$HEX[ff]",
 ])
 def test_hashcat_invalid_result_does_not_hide_later_success(line):
     expected = {"ssid": "TestNet", "bssid": "aabbccddeeff", "password": "made-up-pass"}
     assert parse_hashcat_show(f"{line}\n{_HASHLINE}:made-up-pass") == [expected]
+
+
+def test_a_cracked_password_that_is_not_text_is_kept_as_hashcat_wrote_it():
+    # The network was cracked. Dropping the line would report it as not found.
+    found = parse_hashcat_show(f"{_HASHLINE}:$HEX[c3287061737377]")
+    assert found == [{"ssid": "TestNet", "bssid": "aabbccddeeff",
+                      "password": "$HEX[c3287061737377]"}]
 
 
 def test_parse_aircrack_output() -> None:

@@ -357,7 +357,7 @@ def parse_hashcat_show(text: str) -> list[dict]:
             try:
                 password = bytes.fromhex(password[5:-1]).decode("utf-8")
             except UnicodeDecodeError:
-                continue
+                pass  # not text: show it the way hashcat wrote it rather than lose the result
         creds.append({"ssid": ssid, "bssid": bssid, "password": password})
     return creds
 
