@@ -17,6 +17,7 @@ from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.target_ingest import TargetIngestor  # noqa: E402
 from src.protocols.marauder import MarauderProtocol  # noqa: E402
 from src.ui.qt.device_tab import DeviceTab  # noqa: E402
+from tests.marauder_lines import SCANALL_START  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -71,27 +72,42 @@ def _tab_with_active_conn(qapp, monkeypatch, port="COM_T"):
     return tab, conn, proto
 
 
+def _type(tab, command):
+    tab._cmd_input.setText(command)
+    tab._on_send()
+
+
+def _scanall_from_the_terminal(tab, conn):
+    """The parser needs to see the host start the scan before assigning indices."""
+    _type(tab, "scanall")
+    conn.feed("#scanall", SCANALL_START)
+
+
 def test_terminal_clearlist_resets_parser_scan_index(qapp, monkeypatch):
     tab, conn, proto = _tab_with_active_conn(qapp, monkeypatch)
 
+    _scanall_from_the_terminal(tab, conn)
     conn.feed(*_ap("HomeNet", "aa:bb:cc:11:22:33"))
     conn.feed(*_ap("CoffeeShop", "dd:ee:ff:44:55:66"))
     assert proto._ap_indices == {"aa:bb:cc:11:22:33": 0, "dd:ee:ff:44:55:66": 1}
 
-    tab._cmd_input.setText("clearlist -a")
-    tab._on_send()
-    assert conn.sent == ["clearlist -a"]           # the command really went to the device...
-    assert proto._ap_indices == {}                 # ...AND the parser scan state was reset
+    _type(tab, "clearlist -a")
+    assert conn.sent == ["scanall", "clearlist -a"]
+    assert proto._ap_indices == {}
 
+    # The board's list is empty until it scans again, so a row seen meanwhile has no number.
+    conn.feed(*_ap("NewNet", "99:88:77:66:55:44"))
+    assert proto._ap_indices == {}
+    _scanall_from_the_terminal(tab, conn)
     conn.feed(*_ap("NewNet", "99:88:77:66:55:44"))
     assert proto._ap_indices == {"99:88:77:66:55:44": 0}
 
 
 def test_terminal_ordinary_command_does_not_reset(qapp, monkeypatch):
     tab, conn, proto = _tab_with_active_conn(qapp, monkeypatch)
+    _scanall_from_the_terminal(tab, conn)
     conn.feed(*_ap("HomeNet", "aa:bb:cc:11:22:33"))
 
-    tab._cmd_input.setText("scanap")
-    tab._on_send()
-    assert conn.sent == ["scanap"]
+    _type(tab, "scanap")
+    assert conn.sent == ["scanall", "scanap"]
     assert proto._ap_indices == {"aa:bb:cc:11:22:33": 0}
