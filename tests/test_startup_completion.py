@@ -27,6 +27,8 @@ def startup(monkeypatch):
     monkeypatch.setattr(app, "_acquire_instance_lock", lambda: True)
     monkeypatch.setattr(app, "_bootstrap", bootstrap)
     monkeypatch.setattr(access_gate, "enforce", lambda ui: events.append(("gate", ui)) or True)
+    # The bootloader of a one-file build sets this while its splash is up.
+    monkeypatch.setenv("_PYI_SPLASH_IPC", "5000")
     monkeypatch.setitem(sys.modules, "pyi_splash", SimpleNamespace(
         close=lambda: events.append("splash")))
     for mode in ("desktop", "web"):
@@ -62,6 +64,21 @@ def test_closing_the_chooser_exits_zero_and_starts_nothing(startup, monkeypatch)
         select_ui=lambda: events.append("chooser") or "quit"))
     assert app.main([]) == 0
     assert events == ["splash", "chooser"], "no gate, no bootstrap and no launcher after a close"
+
+
+def test_a_build_without_a_splash_never_loads_the_splash_module(startup, monkeypatch):
+    # The folder build has the module and no splash. Importing it there logs a warning with a
+    # traceback on every start, so it is left alone unless the bootloader says a splash is up.
+    events, _manager = startup
+    monkeypatch.delenv("_PYI_SPLASH_IPC")
+
+    class Loud:
+        def __getattr__(self, name):
+            raise AssertionError("the splash module was used in a build without a splash")
+
+    monkeypatch.setitem(sys.modules, "pyi_splash", Loud())
+    assert app.main(["--ui", "web"]) == 0
+    assert events[0] == ("gate", "web") and "splash" not in events
 
 
 @pytest.mark.parametrize("fault", ["absent", "broken"])
