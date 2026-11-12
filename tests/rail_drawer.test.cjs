@@ -31,6 +31,7 @@ function setup(narrow = true) {
       focus() { document.activeElement = this; },
       closest(selector) { return selector === ".navitem" && values.has("navitem") ? this : null; },
       querySelector() { return null; },
+      contains(target) { return target === this; },
     };
   }
   const ids = {};
@@ -191,4 +192,22 @@ test("breakpoint changes preserve ordinary content focus", () => {
   f.ids.main.focus();
   f.resize(false);
   assert.equal(f.document.activeElement,f.ids.main);
+});
+
+test("a click in topbar space dismisses the drawer", () => {
+  const f = setup();
+  f.clickMenu();
+  f.document.fire("click", {target:f.ids.crumb});
+  assert.equal(f.ids.rail.hidden,true);
+  assert.equal(f.document.activeElement,f.ids["rail-menu"]);
+});
+
+test("inside-rail and menu descendant clicks are not outside dismissal", () => {
+  const f = setup(), icon = {};
+  f.ids["rail-menu"].contains=target=>target===f.ids["rail-menu"]||target===icon;
+  f.clickMenu();
+  f.document.fire("click", {target:f.ids.rail});
+  assert.equal(f.ids.rail.hidden,false);
+  f.document.fire("click", {target:icon});
+  assert.equal(f.ids.rail.hidden,false);
 });

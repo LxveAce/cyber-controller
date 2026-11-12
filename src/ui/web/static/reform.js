@@ -148,6 +148,10 @@
     setDrawer(!drawerOpen, drawerOpen ? railMenu : rail.querySelector(".navitem.on"));
   });
   railBackdrop.addEventListener("click", function () { setDrawer(false, railMenu); });
+  document.addEventListener("click", function (e) {
+    var target = /** @type {Node} */ (e.target);
+    if (drawerOpen && !rail.contains(target) && !railMenu.contains(target)) setDrawer(false, railMenu);
+  });
   document.addEventListener("keydown", function (e) {
     if (!drawerOpen) return;
     if (e.key === "Escape") {
