@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
 MANDATORY_QT = ("PyQt5", "PyQt5.sip", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets",
                 "PyQt5.QtSvg", "PyQt5.QtWebChannel", "PyQt5.QtNetwork", "PyQt5.QtPrintSupport")
+HIDDEN = ("serial", "serial.tools.list_ports", *MANDATORY_QT, *QT_WEB,
+          "tkinter", "tkinter.ttk", "tkinter.messagebox", "tkinter.filedialog",
+          "textual", "textual.app", "src.ui.launcher")
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +62,18 @@ def test_windows_with_qtwebengine_requests_the_names(build_script, monkeypatch, 
     for name in QT_WEB:
         assert name in hidden
     assert "will not be bundled" not in capsys.readouterr().out
+
+
+def test_no_other_hidden_imports_are_requested(build_script, monkeypatch):
+    cmd = assemble(build_script, monkeypatch, "Windows")
+    assert sorted(values_after(cmd, "--hidden-import")) == sorted(HIDDEN)
+
+
+def test_collected_interface_packages_are_the_ones_in_the_tree(build_script, monkeypatch):
+    cmd = assemble(build_script, monkeypatch, "Windows")
+    in_tree = sorted(f"src.ui.{init.parent.name}"
+                     for init in (ROOT / "src" / "ui").glob("*/__init__.py"))
+    assert sorted(values_after(cmd, "--collect-submodules")) == in_tree
 
 
 def test_linux_with_qtwebengine_requests_the_names_and_collects_qtpy(build_script, monkeypatch):

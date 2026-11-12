@@ -6,7 +6,7 @@ silent-Windows-startup-crash class (the QSS theme was declared by the code but
 never bundled), and the mirror problem where ``build.py`` *declares* a data
 source that no longer exists on disk (the stale ``src/config/missions`` entry).
 
-Two independent checks, both purely static (no PyInstaller / no build needed):
+Three independent checks, all purely static (no PyInstaller / no build needed):
 
 (a) Every literal-argument ``resource_path("a", "b", ...)`` call under ``src/``
     resolves to a path that EXISTS in the repo. Dynamic/variable-argument forms
@@ -19,7 +19,12 @@ Two independent checks, both purely static (no PyInstaller / no build needed):
     ``.is_dir()``/``.is_file()`` check, so a bad path fails silently at build
     time — here it fails loudly instead.
 
-Both checks resolve every path against the repo root, exactly the way
+(c) Every single file the release checkers name (the frozen-manifest
+    generator's ``DECLARED_FILES`` and the wheel verifier's
+    ``REQUIRED_SUFFIXES``) EXISTS in the repo. Check (b) lets a guarded source
+    go missing, so a deleted file could stay listed in a checker unnoticed.
+
+The first two checks resolve every path against the repo root, exactly the way
 ``src.core.resources.resource_path`` does in a dev checkout (``_MEIPASS`` mirrors
 the same repo-relative layout in a frozen build), so a green test here means the
 same relative paths will resolve inside the bundle.
@@ -28,6 +33,8 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+
+from scripts import gen_frozen_resource_manifest, verify_distribution_resources
 
 # Repo root = the directory that CONTAINS the ``src`` package (one level up from tests/).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -238,4 +245,16 @@ def test_build_data_sources_exist():
     assert not missing, "build.py bundles (unconditionally) data sources that do not exist on disk:\n" + "\n".join(
         f"  {path}  (declared via {label})"
         for path, label in sorted(missing.items(), key=lambda kv: str(kv[0]))
+    )
+
+
+# ── (c) single files the release checkers name ───────────────────────
+
+def test_release_checker_files_exist():
+    named = [*gen_frozen_resource_manifest.DECLARED_FILES,
+             *(suffix.removeprefix("share/cyber-controller/")
+               for suffix in verify_distribution_resources.REQUIRED_SUFFIXES)]
+    missing = sorted({rel for rel in named if not (_REPO_ROOT / rel).is_file()})
+    assert not missing, "release checkers name files that do not exist in the repo:\n" + "\n".join(
+        f"  {rel}" for rel in missing
     )
