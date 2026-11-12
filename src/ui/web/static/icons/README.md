@@ -1,21 +1,16 @@
-# PWA app icons — owner-drop
+# PWA app icons
 
-The installable mobile remote (PWA) references two icons that are intentionally **not** committed, because
-they are the **LxveAce brand mark** (owner-supplied art — this tooling must not fabricate the brand identity):
+The web app manifest lists no icons. An installable web app needs square PNG icons at 192x192 and
+512x512, and the project has none at those sizes. The largest square icon in the repository is the
+256x256 frame inside `assets/icon.ico`.
 
-| file            | size    | notes                                                        |
-| --------------- | ------- | ------------------------------------------------------------ |
-| `ace-192.png`   | 192×192 | maskable-safe: keep the ace inside the centered ~80% safe zone |
-| `ace-512.png`   | 512×512 | maskable-safe                                                |
+Without icons the manifest is still valid and the site works as a normal page. Android Chrome does
+not offer "Install app", and iOS "Add to Home Screen" uses its own default picture.
 
-Drop the real **purple ace-of-spades** PNGs here at those exact names and sizes. Until then:
+To make the app installable:
 
-- the `manifest.webmanifest` is still valid; **iOS Safari** *Add to Home Screen* works and just shows a
-  default icon;
-- **Android Chrome will NOT offer "Install app"** until at least one PNG icon (≥144px) is fetchable — its
-  installability check requires a real icon, so `beforeinstallprompt` won't fire while these 404. The site
-  still works as a normal responsive page; dropping the PNGs enables the Android install prompt;
-- the service worker precache is **best-effort per asset** (`Promise.allSettled` + `cache.add`), so a
-  missing icon does **not** break the worker or the offline shell.
+1. Add `icon-192.png` and `icon-512.png` to this folder.
+2. List them under `icons` in `../manifest.webmanifest`.
+3. Link the 192 pixel one as the `apple-touch-icon` in `../../templates/base.html`.
 
-No SVG/logo is generated here on purpose — see the project's asset rule: use the real file, don't recreate it.
+`tests/test_web_pwa.py` fails if the manifest or that link names a file that is not here.
