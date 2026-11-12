@@ -801,3 +801,14 @@ def test_a_probe_result_counts_what_it_wrote(plug):
     manager, board = plug(answers={"help": [WRONG_LINE]})
     result = identify(manager, board)
     assert result.gated and result.sent == 1
+
+
+def test_a_probe_of_the_gateway_says_nothing_about_the_node_behind_it(plug):
+    manager, gateway = plug(answers=MARAUDER)
+    link = _node(manager, gateway)
+    identify(manager, gateway)
+    assert manager.port_state(gateway.port) is PortState.IDENTIFIED
+
+    assert manager.port_state(link.port) is PortState.UNKNOWN
+    with pytest.raises(NotIdentified):
+        manager.send_text(link.port, "scanap", origin=AUTOMATIC)

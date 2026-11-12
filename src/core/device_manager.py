@@ -585,12 +585,11 @@ class DeviceManager:
         if wire is not None and wire.conn is conn:
             return wire.state
         # A link that rides another port, or one this manager did not open. Its gateway's gate
-        # still stops it. Its own proof is a frame it authenticated since that gate last lifted:
-        # only the far end holding the link's key can produce one, and a gate prints none.
+        # still stops it. Its proof is its own: a frame it authenticated since that gate last
+        # lifted. Only the far end holding the link's key can produce one, and a gate prints
+        # none. What a probe proved about the gateway says nothing about the node behind it.
         if wire is not None and wire.watch.gated:
             return PortState.GATED
-        if wire is not None and wire.state is PortState.IDENTIFIED:
-            return PortState.IDENTIFIED
         proven = getattr(conn, "authenticated_at", None)
         if isinstance(proven, float) and (wire is None or proven > wire.watch.lifted_at):
             return PortState.IDENTIFIED
