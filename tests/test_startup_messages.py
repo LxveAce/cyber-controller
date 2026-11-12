@@ -56,6 +56,18 @@ def test_second_launch_shows_a_message_box_and_exits_1(startup, boxes, monkeypat
     assert "bootstrap" not in startup and "launch" not in startup
 
 
+def test_instance_lock_is_taken_after_the_gate_has_passed(startup, boxes):
+    assert app.main(["--ui", "web"]) == 0
+    assert startup == ["gate", "lock", "bootstrap", "launch", "shutdown"]
+    assert boxes == []
+
+
+def test_denied_gate_never_takes_the_instance_lock(startup, boxes, monkeypatch):
+    monkeypatch.setattr(access_gate, "enforce", lambda ui: startup.append("gate") and False)
+    assert app.main(["--ui", "web"]) == 1
+    assert startup == ["gate"]
+
+
 def test_gate_refusal_is_shown_with_the_log_path(startup, boxes, monkeypatch):
     monkeypatch.setattr(access_gate, "enforce", lambda ui: False)
     assert app.main(["--ui", "desktop"]) == 1
