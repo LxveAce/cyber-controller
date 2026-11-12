@@ -2979,19 +2979,23 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_macros_run():
-        # Play a saved macro on a CONNECTED device. Safety: the engine (macro_recorder.play)
-        # HARD-refuses an offensive macro unless armed=True; we set armed only after a server-side
-        # consent re-check (body consent:true, else 403 — parity with the crack RUN). Every step is
-        # written through the guarded serial connection (SerialConnection.write classifies danger +
-        # rejects control chars). safety.py is untouched. Recon macros play without consent.
-        from src.core.macro_recorder import is_offensive_macro
+        # Play a saved macro on a CONNECTED device, through the same gate and send as a single
+        # command. Nothing is sent until every {{PLACEHOLDER}} has a value (400 names the missing
+        # ones). The steps are classified with their values filled in, for the firmware of the port
+        # they will run on, and a dangerous macro needs consent:true unless the Safety settings
+        # turn asking off. "started" is answered only when playback started.
+        from src.core.macro_recorder import macro_danger, missing_variables, resolve_macro
 
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
         name = str(data.get("name", ""))
         port = str(data.get("port", ""))
-        consent = data.get("consent") is True
+        variables = data.get("variables", {})
+        if not isinstance(variables, dict) or not all(
+                type(value) in (str, int, float) for value in variables.values()):
+            return jsonify({"error": "variables must give each placeholder name its text"}), 400
+        variables = {str(key): str(value) for key, value in variables.items()}
         if not name or not port:
             return jsonify({"error": "name and port are required"}), 400
         if not _known_port(port):
@@ -3013,12 +3017,25 @@ def create_app(
         except Exception:
             log.exception("macro load failed")
             return jsonify({"error": "Could not load that macro"}), 400
-        offensive = is_offensive_macro(macro)
-        if offensive and not consent:
-            # The consent chip is the arm; without it an offensive (transmitting) macro is refused.
-            return jsonify(
-                {"error": "This macro transmits — confirm authorized use to run it."}
-            ), 403
+        if device_manager.gate(port) is not None:
+            status, body = _gated(port)
+            return jsonify(body), status
+        missing = missing_variables(macro, variables)
+        if missing:
+            return jsonify({
+                "error": f"This macro needs a value for {', '.join(missing)} before it can run.",
+                "missing": missing,
+            }), 400
+        resolved = resolve_macro(macro, variables)
+        danger = macro_danger(resolved, _firmware_of(port))
+        offensive = bool(danger)
+        if _needs_confirm(danger) and not _confirmed(data):
+            return jsonify(_confirm_body(
+                danger, " ; ".join(step.command for step in resolved.steps),
+                "This macro transmits. Check “authorized use” to run it.")), 403
+        if macro_recorder.is_playing:
+            return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
+                                     "finish."}), 409
 
         _audit("macro_run", user=session.get("user"), macro=name, port=port, offensive=offensive)
 
@@ -3028,15 +3045,20 @@ def create_app(
             )
 
         release_work = work.reserve()
+        request_thread = threading.get_ident()
 
         def _complete(ok: bool, msg: str) -> None:
-            socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
+            # Playback reports from its own thread. A call on this one means play() declined, and
+            # the HTTP answer already says so: no "done" event for a run that never started.
+            if threading.get_ident() != request_thread:
+                socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
 
         try:
-            macro_recorder.play(
+            started = macro_recorder.play(
                 macro,
-                send_command=lambda c: conn.write(c),
-                armed=(offensive and consent),
+                send_command=lambda c: device_manager.send_text(port, c),
+                variables=variables,
+                armed=True,  # the gate above is the confirmation the engine asks for
                 progress_callback=_progress,
                 complete_callback=_complete,
                 on_exit=release_work,
@@ -3044,6 +3066,9 @@ def create_app(
         except Exception:
             log.exception("macro playback failed to start on %s", port)
             return jsonify({"error": "internal error starting playback"}), 500
+        if not started:
+            return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
+                                     "finish."}), 409
         return jsonify({"status": "started", "macro": name, "offensive": offensive}), 202
 
     @app.route("/api/macros/stop", methods=["POST"])

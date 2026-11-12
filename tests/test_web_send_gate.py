@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import functools
 import logging
+import time
 
 import pytest
 
@@ -22,6 +23,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.models.device import Device
 from src.ui.web import app as webapp
 
@@ -135,7 +137,7 @@ class Rig:
         return conn
 
     def start(self, **kwargs):
-        self.app, _sio = webapp.create_app(
+        self.app, self.sio = webapp.create_app(
             self.dm, FlashEngine(), self.bus, self.pool, audit=self.audit, **kwargs)
         self._apps.append(self.app)
         self.client = self.app.test_client()
@@ -569,3 +571,146 @@ def test_broadcast_skips_a_board_without_a_text_channel(rig):
     assert results["COM7"]["status"] == "sent"
     assert "no text command channel" in results["COM8"]["error"]
     assert marauder.wire == ["scanall\n"] and mesh.wire == []
+
+
+# ── macros: values first, danger by the port's firmware, a truthful start ──
+
+DEAUTH_TEMPLATE = "[TEMPLATE — REVIEW] Marauder — targeted deauth (arm required)"
+
+
+def _macros(rig, tmp_path, monkeypatch, *macros):
+    recorder = MacroRecorder(macros_dir=tmp_path / "macros")
+    recorder.seed_default_macros()
+    for macro in macros:
+        recorder.save_macro(macro)
+    rig.start(macro_recorder=recorder)
+    done: list[dict] = []
+    emit = rig.sio.emit
+
+    def capture(event, data=None, **kwargs):
+        if event == "macro_done":
+            done.append(data)
+        return emit(event, data, **kwargs)
+
+    monkeypatch.setattr(rig.sio, "emit", capture)
+    return recorder, done
+
+
+def _finished(done, count=1):
+    deadline = time.monotonic() + 5
+    while len(done) < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(done) >= count, "playback did not finish"
+    return done
+
+
+def _steps(*commands, name="Recorded", protocol=""):
+    return Macro(name=name, device_protocol=protocol,
+                 steps=[MacroStep(command=c) for c in commands])
+
+
+def test_the_seeded_deauth_template_without_its_index_sends_nothing(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="marauder")
+    recorder, done = _macros(rig, tmp_path, monkeypatch)
+
+    response = rig.post(
+        "/api/macros/run", {"name": DEAUTH_TEMPLATE, "port": "COM7", "consent": True})
+    assert response.status_code == 400
+    body = response.get_json()
+    assert body["missing"] == ["TARGET_INDEX"] and "TARGET_INDEX" in body["error"]
+    assert conn.wire == [] and done == []
+    assert recorder.is_playing is False
+
+
+def test_a_macro_runs_with_its_values_filled_in(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="marauder")
+    _recorder, done = _macros(
+        rig, tmp_path, monkeypatch, _steps("select -a {{TARGET_INDEX}}", "attack -t deauth"))
+
+    response = rig.post("/api/macros/run", {
+        "name": "Recorded", "port": "COM7", "consent": True, "variables": {"TARGET_INDEX": 3}})
+    assert response.status_code == 202 and response.get_json()["status"] == "started"
+    assert _finished(done)[0]["success"] is True
+    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+
+
+@pytest.mark.parametrize("variables", [["TARGET_INDEX"], "3", {"TARGET_INDEX": {"x": 1}},
+                                       {"TARGET_INDEX": True}])
+def test_macro_values_must_be_plain_text(rig, tmp_path, monkeypatch, variables):
+    conn = rig.open("COM7", firmware="marauder")
+    _macros(rig, tmp_path, monkeypatch, _steps("select -a {{TARGET_INDEX}}"))
+    response = rig.post(
+        "/api/macros/run", {"name": "Recorded", "port": "COM7", "variables": variables})
+    assert response.status_code == 400
+    assert conn.wire == []
+
+
+def test_a_macro_is_not_played_into_a_gated_port(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="")
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("scanall"))
+    conn.emit(PROMPT_LINE)
+
+    response = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
+    assert response.status_code == 409 and response.get_json()["gated"] is True
+    assert conn.wire == [] and done == []
+
+
+def test_macro_danger_is_read_for_the_port_it_runs_on(rig, tmp_path, monkeypatch):
+    stress = rig.open("COM7", firmware="bluestress")
+    marauder = rig.open("COM8", firmware="marauder")
+    _recorder, done = _macros(
+        rig, tmp_path, monkeypatch,
+        _steps("START"), _steps("STOP", "START", name="For BlueStress", protocol="bluestress"))
+
+    refused = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
+    assert refused.status_code == 403
+    assert refused.get_json()["danger"] == "illegal-tx" and stress.wire == []
+
+    # The same words on a Marauder are not its attack verbs, whatever the macro was recorded for.
+    assert rig.post(
+        "/api/macros/run", {"name": "For BlueStress", "port": "COM8"}).status_code == 202
+    assert _finished(done)[0]["success"] is True
+    assert marauder.wire == ["STOP\n", "START\n"]
+
+
+def test_a_dangerous_macro_runs_without_consent_when_confirmations_are_off(
+        rig, tmp_path, monkeypatch, settings):
+    conn = rig.open("COM7", firmware="marauder")
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("attack -t deauth"))
+    settings(confirm=False)
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    _finished(done)
+    assert conn.wire == ["attack -t deauth\n"]
+
+
+def test_a_run_that_is_declined_is_not_reported_as_started(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="marauder")
+    recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("scanall"))
+    recorder._playing = True
+
+    response = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
+    assert response.status_code == 409
+    assert "still playing" in response.get_json()["error"]
+    assert conn.wire == [] and done == []
+
+
+def test_macro_steps_use_the_firmware_terminator(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="")
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("device_info"))
+    rig.dm.set_firmware("COM7", "flipper")
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    _finished(done)
+    assert conn.wire == ["device_info\r"]
+
+
+def test_playback_stops_when_the_board_drops_to_its_gate_prompt(rig, tmp_path, monkeypatch):
+    conn = rig.open("COM7", firmware="marauder")
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("reboot", "scanall"))
+    conn._reply = [PROMPT_LINE]
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    result = _finished(done)[0]
+    assert result["success"] is False and "Dead Man's Switch" in result["message"]
+    assert conn.wire == ["reboot\n"]

@@ -2143,15 +2143,34 @@
 
     function setStatus(t, err) { if (status) { status.textContent = t || ""; status.style.color = err ? "var(--red)" : "var(--dim)"; } }
 
-    function run(name, offensive) {
-      if (!sel || !sel.value) { setStatus("select a connected device first", true); return; }
-      if (offensive && !(consent && consent.checked)) {
-        setStatus("this macro transmits — check “authorized use” to run it", true); return;
+    // The server decides whether a macro may run: it names the placeholder values it still needs,
+    // asks for "authorized use" when the steps are dangerous on the chosen board, and answers
+    // "started" only when playback started. Nothing is sent until every value is filled in.
+    function askForValues(names, values) {
+      var filled = Object.assign({}, values);
+      for (var i = 0; i < names.length; i++) {
+        var typed = window.prompt("This macro needs a value for " + names[i] + ".\n\nNothing is sent until every value is filled in.");
+        if (typed === null || !typed.trim()) return null;
+        filled[names[i]] = typed.trim();
       }
+      return filled;
+    }
+    function run(name, values) {
+      if (!sel || !sel.value) { setStatus("select a connected device first", true); return; }
       setStatus("running “" + name + "”…");
-      postJSON("/api/macros/run", { name: name, port: sel.value, consent: !!(consent && consent.checked) })
-        .then(function () { setStatus("started “" + name + "”"); })
-        .catch(function (err) { setStatus("run failed: " + err, true); });
+      postForAnswer("/api/macros/run", { name: name, port: sel.value, variables: values || {}, consent: !!(consent && consent.checked) })
+        .then(function (res) {
+          if (res.ok) { setStatus("started “" + name + "”"); return; }
+          if (Array.isArray(res.data.missing)) {
+            var filled = askForValues(res.data.missing, values);
+            if (filled) run(name, filled);
+            else setStatus("not run: “" + name + "” needs a value for " + res.data.missing.join(", "), true);
+            return;
+          }
+          setStatus(res.data.error || "run failed (" + res.status + ")", true);
+          if (res.data.gated) refreshSafetyState();
+        })
+        .catch(function () { setStatus("run failed: the request did not complete", true); });
     }
 
     getJSON("/api/macros").then(function (ms) {
@@ -2167,7 +2186,7 @@
         var play = document.createElement("button");
         play.className = "btn sm green";
         play.textContent = "▶ Play";
-        play.addEventListener("click", function () { run(m.name, m.offensive); });
+        play.addEventListener("click", function () { run(m.name); });
         td.appendChild(play);
         tr.appendChild(td);
         body.appendChild(tr);
