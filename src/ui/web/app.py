@@ -1970,11 +1970,11 @@ def create_app(
 
         _apply_int("serial", "default_baud", (*_SETTINGS_BAUDS, stored["serial"]["default_baud"]))
         _apply_flash_baud()
-        if _sec("interface").get("mode") is not None:
-            if _sec("interface")["mode"] in ("pro", "simple"):
-                _put("interface", "mode", _sec("interface")["mode"])
-            else:
-                errors.append("interface.mode")
+        mode = _sec("interface").get("mode")
+        if mode in ("pro", "simple"):
+            _put("interface", "mode", mode)
+        elif mode is not None:
+            errors.append("interface.mode")
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")
