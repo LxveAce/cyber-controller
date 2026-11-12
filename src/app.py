@@ -662,6 +662,35 @@ def _relaunch_handoff(argv: list[str] | None) -> int | None:
     return None
 
 
+def _run_bundled_esptool(arguments: list[str]) -> int:
+    """Run the esptool this build carries the way the ``esptool`` command runs it.
+
+    ``esptool.main`` raises on an ordinary failure: a board that does not answer, a file that is
+    not an image. The ``esptool`` command catches that, prints "A fatal error occurred: ..." and
+    exits 2. Called bare, the error left this process as a traceback, and a packaged build shows
+    a traceback in a dialog and waits for a click: a failed flash never came back.
+    """
+    import esptool
+    as_the_command_does = getattr(esptool, "_main", None)
+    kept = sys.argv
+    sys.argv = [sys.argv[0], *arguments]
+    try:
+        if as_the_command_does is None:
+            return esptool.main(arguments) or 0
+        as_the_command_does()
+        return 0
+    except SystemExit as stop:
+        if stop.code is None or isinstance(stop.code, int):
+            return stop.code or 0
+        print(stop.code, flush=True)
+        return 1
+    except BaseException as error:  # noqa: BLE001 (nothing may leave here as a traceback)
+        print(f"\nA fatal error occurred: {type(error).__name__}: {error}", flush=True)
+        return 2
+    finally:
+        sys.argv = kept
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows self-update relaunch handoff: scrub the token and restore the saved arguments, or
     # refuse finitely, before anything else can spawn a child or read sys.argv.
@@ -701,8 +730,7 @@ def main(argv: list[str] | None = None) -> int:
                                                   errors="replace", closefd=False))
                 except OSError:
                     setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
-        import esptool
-        return esptool.main(_argv[1:])
+        return _run_bundled_esptool(_argv[1:])
 
     args = _parse_args(argv)
     log_handler = _setup_logging(args.log_level, args.log_file or str(_default_log_file()))
