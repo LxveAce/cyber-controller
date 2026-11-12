@@ -15,6 +15,7 @@ import pytest
 import src.app as app
 from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
+from src.security.macro_storage_owner import require_storage_owner
 from tests.support.gate_home import (
     NOTE,
     Died,
@@ -184,6 +185,26 @@ def test_a_code_that_was_never_confirmed_can_be_dropped(home):
     assert gate_admin.drop_unconfirmed_recovery_code(opened) is False
     with pytest.raises(gate_admin.Refused, match="not open"):
         gate_admin.drop_unconfirmed_recovery_code(None)
+
+
+def test_a_code_whose_slot_could_not_be_dropped_stays_at_the_gate(home, monkeypatch):
+    # Its verifier gone and its slot still there would read, at the next unlock, as a
+    # confirmation that was cut short, and the code from before would be put out of use.
+    opened = home.with_password("p0")
+    old = confirmed_code(opened)
+    new = gate_admin.make_recovery_code(opened)
+
+    def in_use(_vault, _name):
+        raise gate_admin.StorageUnavailable("gate vault generation changed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault.Vault, "discard", in_use)
+        with pytest.raises(gate_admin.Refused, match="Nothing was changed"):
+            gate_admin.drop_unconfirmed_recovery_code(opened)
+
+    assert works(old) and works(new)
+    assert home.unlock("p0")[0]
+    assert works(old) and works(new)
 
 
 def test_a_removed_code_opens_nothing(home):
@@ -608,6 +629,27 @@ def test_an_unlock_elsewhere_waits_for_a_change_to_finish(home, monkeypatch):
     assert home.unlock("p1")[1].get("note") == NOTE
 
 
+def test_the_settling_at_unlock_holds_the_lock_from_its_first_look_at_the_gate(
+        home, monkeypatch):
+    # What it reads from the gate and what it then writes to the vault are one step. With the
+    # lock taken only for each write, a whole change by another process fits in between, and
+    # the slot it wrote is then written over with the secret that was read before it.
+    home.with_password("p0")
+    looks = []
+    verify = pk.verify_admin_password
+
+    def look(password):
+        require_storage_owner()
+        looks.append("held")
+        return verify(password)
+
+    monkeypatch.setattr(pk, "verify_admin_password", look)
+
+    assert gate_admin.settle("p0", home.drives) is not None
+
+    assert looks == ["held"]
+
+
 def test_a_change_is_refused_while_the_store_is_held_elsewhere(home, monkeypatch):
     opened = home.with_password("p0")
     before = home.everything()
@@ -699,6 +741,23 @@ def test_the_status_says_when_a_code_waits_and_when_one_does_not_open_the_vault(
     assert "it does not open the encrypted vault" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("scene, write", [("a second code is made", 2),
+                                          ("a second code is confirmed", 2)])
+def test_the_state_says_when_a_change_of_the_code_was_cut_short(
+        home, monkeypatch, capsys, scene, write):
+    before, change, _kept = SCENES[scene]
+    opened, held = set_the_scene(home, before)
+    with pytest.raises(Died), dies_at_write(write, monkeypatch):
+        change(opened, held)
+
+    assert access_gate.gate_state()["change_pending"] is True
+    access_gate.status_cli()
+    assert "cut short" in capsys.readouterr().out
+
+    assert home.unlock("p0")[0]
+    assert access_gate.gate_state()["change_pending"] is False
+
+
 def test_a_cleared_gate_keeps_no_recovery_code(home):
     opened = home.with_password("p0")
     confirmed_code(opened)
@@ -786,6 +845,20 @@ def test_a_mistyped_code_rebuilds_nothing_and_is_named(home, monkeypatch, capsys
 
     assert home.everything() == before
     assert "a character mistyped" in capsys.readouterr().err
+
+
+def test_a_code_that_is_not_this_vaults_rebuilds_nothing(home, monkeypatch, capsys):
+    opened = home.with_password("p0")
+    confirmed_code(opened)
+    home.gate_file.write_text("{", encoding="utf-8")
+    before = home.everything()
+    feed(monkeypatch, recovery_code.new_code())
+
+    assert access_gate.recover_cli() == 2
+
+    assert home.everything() == before
+    said = capsys.readouterr().err
+    assert "Nothing was changed" in said and "mistyped" not in said
 
 
 def test_a_gate_rebuilt_from_the_password_has_no_code_and_says_so(home, monkeypatch, capsys):
