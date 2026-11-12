@@ -829,8 +829,9 @@ def test_close_deadline_aborts_before_reusing_connection_capacity(engine, mode):
     assert result.state == ("cancelled" if mode == "cancel" else "done")
 
 
-def test_tls_fallback_failure_can_close_the_same_writer_twice(engine):
+def test_tls_fallback_failure_releases_original_writer_once(engine):
     calls = 0
+    close_calls = 0
 
     class PendingClose(Writer):
         def __init__(self):
@@ -844,9 +845,18 @@ def test_tls_fallback_failure_can_close_the_same_writer_twice(engine):
         async def wait_closed(self):
             await self.close_waiter
 
+        def close(self):
+            nonlocal close_calls
+            close_calls += 1
+            super().close()
+
         def abort(self):
-            if not self.close_waiter.done():
-                self.close_waiter.set_result(None)
+            def finish():
+                if not self.close_waiter.done():
+                    self.close_waiter.set_result(None)
+
+            loop = asyncio.get_running_loop()
+            loop.call_soon(lambda: loop.call_soon(finish))
 
     async def connection(host, port):
         nonlocal calls
@@ -855,6 +865,73 @@ def test_tls_fallback_failure_can_close_the_same_writer_twice(engine):
             raise ConnectionRefusedError()
         return Reader(), PendingClose()
 
-    result, _ = scan(engine, ports=(443,), connection=connection, timeout_s=0.01)
+    result, _ = scan(engine, ports=(443,), connection=connection, timeout_s=0.1)
     assert result.state == "done" and result.hosts[0].ports[0].state == "open"
     assert calls == 2
+    assert close_calls == 1
+
+
+def test_delayed_abort_keeps_shared_close_waiter_usable(engine):
+    async def check():
+        loop = asyncio.get_running_loop()
+        shared = loop.create_future()
+
+        class DelayedAbort(Writer):
+            async def wait_closed(self):
+                await shared
+
+            def abort(self):
+                def finish():
+                    if not shared.done():
+                        shared.set_result(None)
+
+                loop.call_soon(lambda: loop.call_soon(finish))
+
+        writer = DelayedAbort()
+        await engine._close(writer, 0.1)
+        assert shared.done() and not shared.cancelled()
+        await engine._close(writer, 0.1)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("services", (False, True))
+@pytest.mark.parametrize("concurrency", (1, 3))
+def test_abort_deadline_fails_scan_before_opening_more_connections(engine, services, concurrency):
+    calls = []
+    writers = []
+
+    class NeverClosed(Writer):
+        def __init__(self):
+            super().__init__()
+            self.close_calls = 0
+            self.waiter = asyncio.get_running_loop().create_future()
+
+        def close(self):
+            self.close_calls += 1
+
+        async def wait_closed(self):
+            await self.waiter
+
+        async def start_tls(self, *args, **kwargs):
+            raise ssl.SSLError("handshake failed")
+
+    async def connection(host, port):
+        calls.append((host, port))
+        writer = NeverClosed()
+        writers.append(writer)
+        return Reader(), writer
+
+    result, _ = scan(
+        engine,
+        ports=(443, 20001, 20002, 20003),
+        connection=connection,
+        services=services,
+        concurrency=concurrency,
+        timeout_s=0.01,
+    )
+    assert result.state == "failed"
+    assert result.message == "A connection did not close after it was aborted."
+    assert calls == [("127.0.0.1", port) for port in (443, 20001, 20002)[:concurrency]]
+    assert len(writers) == concurrency
+    assert all(writer.close_calls == 1 and writer.waiter.cancelled() for writer in writers)
