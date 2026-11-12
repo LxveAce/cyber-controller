@@ -114,6 +114,19 @@ def _no_live_release_fetch(monkeypatch):
     monkeypatch.setattr(flash_core, "_OPENER", _Refuse())
 
 
+@pytest.fixture(autouse=True)
+def _no_native_message_boxes(monkeypatch):
+    """Keep EVERY test away from the real start-up message box.
+
+    A launch that is refused shows a message box and waits for a click. In a test run nobody is
+    there to click, so one test reaching the real box would hang the whole run with a window
+    open. Tests that care what was shown replace ``_message_box`` with their own recorder.
+    """
+    from src import app
+
+    monkeypatch.setattr(app, "_message_box", lambda text: None)
+
+
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 

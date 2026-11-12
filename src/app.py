@@ -21,6 +21,8 @@ import threading
 import time
 from pathlib import Path
 
+from src.core.display import can_show_windows
+
 log = logging.getLogger("cyber-controller")
 
 _UI_CHOICES = ("desktop", "web")
@@ -401,6 +403,38 @@ def _acquire_instance_lock():
     return True
 
 
+_MB_ICONWARNING = 0x30
+_MB_SETFOREGROUND = 0x10000
+
+
+def _message_box(text: str) -> None:
+    """Show *text* in a message box and wait until it is dismissed."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "Cyber Controller",
+                                         _MB_ICONWARNING | _MB_SETFOREGROUND)
+        return
+    from PyQt5.QtWidgets import QApplication, QMessageBox
+    qt_app = QApplication.instance() or QApplication(sys.argv)
+    QMessageBox.warning(qt_app.activeWindow(), "Cyber Controller", text)
+
+
+def _tell_user(text: str, log_file: str | None = None) -> None:
+    """Say why the launch is not going ahead, where the person will see it.
+
+    The text always goes to stderr. A packaged build has no console, so when a window can be
+    shown it is also put in a message box, with the log file to look at.
+    """
+    if log_file:
+        text = f"{text}\n\nLog file: {log_file}"
+    print(text, file=sys.stderr)
+    if can_show_windows():
+        try:
+            _message_box(text)
+        except Exception:  # noqa: BLE001 (stderr and the log already carry the message)
+            log.debug("The message box could not be shown", exc_info=True)
+
+
 def _run_mission_cli(path: str) -> int:
     """Dry-run a mission JSON from the app entry point: load it, plan it, and print the ordered
     schedule (what each step would send, any SAFE/ARMED refusals, the timeline). No device I/O —
@@ -578,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     log_handler = _setup_logging(args.log_level, args.log_file or str(_default_log_file()))
     try:
-        return _start(args)
+        return _start(args, log_handler.baseFilename if log_handler else None)
     finally:
         # The run is over. Release the file so nothing holds it open once main() has returned.
         if log_handler is not None:
@@ -586,8 +620,9 @@ def main(argv: list[str] | None = None) -> int:
             log_handler.close()
 
 
-def _start(args: argparse.Namespace) -> int:
-    """Everything after argument parsing and logging: the one-shot commands, then the interface."""
+def _start(args: argparse.Namespace, log_file: str | None) -> int:
+    """Everything after argument parsing and logging: the one-shot commands, then the interface.
+    ``log_file`` is the file this run logs to, named in the message when a launch fails."""
     # Smart install: reconcile the persistent config (~/.cyber-controller) against this version —
     # migrate-on-upgrade (silent), record the version, and flag a downgrade so the GUI can prompt to
     # keep or back-up-and-start-fresh. Safe + silent for headless/CLI flows.
@@ -703,7 +738,8 @@ def _start(args: argparse.Namespace) -> int:
     # run `--deadman-setup` right after clicking Flash — so acquiring the lock before them made them a
     # silent no-op that returned 0 (success). A genuine second GUI launch is refused with a nonzero code.
     if not _acquire_instance_lock():
-        print("Cyber Controller is already running.", file=sys.stderr)
+        log.warning("Cyber Controller is already running; this launch is exiting.")
+        _tell_user("Cyber Controller is already running.")
         return 1
 
     # Explicit --ui modes skip the chooser, so dismiss the extraction overlay here before
@@ -746,15 +782,20 @@ def _start(args: argparse.Namespace) -> int:
 
     log.info("Cyber Controller starting — ui=%s", args.ui)
 
-    # Access gate (physical key / admin password). Fail-closed: a denied/cancelled gate exits
-    # before any device bootstrap. A no-op when no gate is configured.
-    from src.security.access_gate import enforce as _enforce_gate
-    if not _enforce_gate(args.ui):
-        log.warning("Access denied — exiting.")
-        print("Access denied.", file=sys.stderr)
-        return 1  # nonzero: the gate DENIED startup — never report success on a fail-closed exit
+    try:
+        # Access gate (physical key / admin password). Fail-closed: a denied/cancelled gate exits
+        # before any device bootstrap. A no-op when no gate is configured.
+        from src.security.access_gate import enforce as _enforce_gate
+        if not _enforce_gate(args.ui):
+            log.warning("Access denied — exiting.")
+            _tell_user("Access denied. Cyber Controller did not start.", log_file)
+            return 1  # nonzero: a fail-closed exit must never report success
 
-    dm, fe, bus, pool, vault, health, macro, audit = _bootstrap()
+        dm, fe, bus, pool, vault, health, macro, audit = _bootstrap()
+    except Exception as exc:
+        log.exception("Cyber Controller could not start")
+        _tell_user(f"Cyber Controller could not start: {str(exc) or type(exc).__name__}", log_file)
+        return 1
 
     launcher = _LAUNCHERS.get(args.ui)
     if launcher is None:
@@ -771,8 +812,10 @@ def _start(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         log.info("Interrupted — shutting down")
         code = 0
-    except Exception:
+    except Exception as exc:
         log.exception("Fatal error in UI")
+        _tell_user("Cyber Controller stopped because of an error: "
+                   f"{str(exc) or type(exc).__name__}", log_file)
         code = 1
     finally:
         try:
