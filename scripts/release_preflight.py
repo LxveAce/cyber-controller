@@ -13,7 +13,9 @@ so drafts must be found by listing) and verifies, for the given tag:
   * that release is still a DRAFT — a published release is REJECTED, so a rerun after publishing
     can never touch the shipped assets;
   * with --require-assets: all five platform binaries are attached (the release's expected shape);
-  * with --require-checksums: SHA256SUMS.txt is attached too (the full six-asset shape).
+  * with --require-checksums: SHA256SUMS.txt is attached too (the full six-asset shape);
+  * with --source-version <path to src/version.py>: the tag is "v" plus the version that file
+    declares. A tag that names another version would put that name on these binaries.
 
 `--list-expected` prints the five expected binary names for the tag (one per line) and exits —
 the workflow downloads exactly these names, never a glob, so a stray asset can't join the
@@ -98,6 +100,27 @@ def check(tag: str, releases_json: str, require_assets: bool = False,
     return 0
 
 
+def check_source(tag: str, version_file: str, out=sys.stderr) -> int:
+    """0 when *tag* is "v" plus the ``__version__`` that *version_file* declares, else 1. The
+    file is read as text: this script runs before anything is installed."""
+    try:
+        with open(version_file, encoding="utf-8") as source:
+            found = re.search(r"""^__version__\s*=\s*["']([^"']+)["']""", source.read(), re.M)
+    except OSError as error:
+        print(f"PREFLIGHT FAIL: cannot read {version_file}: {error}", file=out)
+        return 1
+    if found is None:
+        print(f"PREFLIGHT FAIL: {version_file} declares no __version__.", file=out)
+        return 1
+    version = found.group(1)
+    if tag != "v" + version:
+        print(f"PREFLIGHT FAIL: tag {tag!r} is not the version of this source. The source is "
+              f"{version}, so its tag is v{version}.", file=out)
+        return 1
+    print(f"preflight OK: {tag} is the version of this source", file=out)
+    return 0
+
+
 def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("tag")
@@ -107,6 +130,8 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
                    help="also require SHA256SUMS.txt attached")
     p.add_argument("--list-expected", action="store_true",
                    help="print the five expected binary names and exit (no stdin needed)")
+    p.add_argument("--source-version", metavar="FILE",
+                   help="also require the tag to be 'v' plus the __version__ in FILE")
     a = p.parse_args(argv)
 
     if a.list_expected:
@@ -116,6 +141,8 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
         print("\n".join(expected_binaries(a.tag)))
         return 0
 
+    if a.source_version and check_source(a.tag, a.source_version) != 0:
+        return 1
     text = stdin_text if stdin_text is not None else sys.stdin.read()
     return check(a.tag, text, require_assets=a.require_assets,
                  require_checksums=a.require_checksums)

@@ -4,8 +4,12 @@ from ever mutating a published release. Every case feeds a canned release-list J
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -140,3 +144,50 @@ def test_list_expected_prints_five_names(capsys):
 
 def test_list_expected_rejects_bad_tag():
     assert PF.main(["--list-expected", "junk"]) == 1
+
+
+# ── the tag has to be the version of the source it builds ─────────────
+
+def _source(tmp_path, version):
+    path = tmp_path / "version.py"
+    path.write_text(f'"""The version."""\n\n__version__ = "{version}"\n', encoding="utf-8")
+    return str(path)
+
+
+def test_a_tag_that_is_the_source_version_passes(tmp_path):
+    mod = _load()
+    assert mod.check_source("v2.1.0-beta.1", _source(tmp_path, "2.1.0-beta.1")) == 0
+
+
+@pytest.mark.parametrize("tag, version", [
+    ("v2.0.1", "2.1.0-beta.1"), ("v2.1.0", "2.1.0-beta.1"), ("v2.1.0-beta.1", "2.1.0"),
+    ("v2.1.0-beta.2", "2.1.0-beta.1"), ("2.1.0-beta.1", "2.1.0-beta.1"),
+])
+def test_a_tag_that_is_not_the_source_version_fails(tmp_path, tag, version):
+    mod = _load()
+    out = io.StringIO()
+    assert mod.check_source(tag, _source(tmp_path, version), out=out) == 1
+    assert tag in out.getvalue() and version in out.getvalue()
+
+
+def test_a_source_with_no_version_fails(tmp_path):
+    mod = _load()
+    path = tmp_path / "version.py"
+    path.write_text("nothing here\n", encoding="utf-8")
+    assert mod.check_source("v2.1.0", str(path), out=io.StringIO()) == 1
+    assert mod.check_source("v2.1.0", str(tmp_path / "absent.py"), out=io.StringIO()) == 1
+
+
+def test_the_command_line_checks_the_source_before_it_reads_the_releases(tmp_path, monkeypatch):
+    mod = _load()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("this is not read"))
+    code = mod.main(["v2.0.1", "--source-version", _source(tmp_path, "2.1.0-beta.1")])
+    assert code == 1
+
+
+def test_the_real_source_and_its_own_tag_agree():
+    mod = _load()
+    from src.version import release_tag
+    root = Path(__file__).resolve().parent.parent
+    assert mod.check_source(release_tag(), str(root / "src" / "version.py")) == 0
+

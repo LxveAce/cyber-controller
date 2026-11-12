@@ -11,8 +11,11 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import src
 from src.version import __version__ as VERSION
+from src.version import package_version, release_tag
 
 
 def _pyproject_version() -> str:
@@ -26,5 +29,32 @@ def test_package_version_reexports_ssot():
 
 
 def test_pyproject_matches_ssot():
+    # Python packaging writes a prerelease its own way: 2.1.0-beta.1 is 2.1.0b1 there.
     pv = _pyproject_version()
-    assert pv == VERSION, f"pyproject.toml version ({pv}) != src/version.py ({VERSION}); bump both together"
+    assert pv == package_version(), (
+        f"pyproject.toml version ({pv}) != src/version.py ({VERSION} is {package_version()} as a "
+        "package version); bump both together")
+
+
+@pytest.mark.parametrize("version, packaged", [
+    ("2.1.0", "2.1.0"), ("2.1.0-beta.1", "2.1.0b1"), ("2.1.0-alpha.3", "2.1.0a3"),
+    ("3.0.0-rc.2", "3.0.0rc2"), ("10.20.30-beta.12", "10.20.30b12"),
+])
+def test_the_package_form_of_a_version(version, packaged):
+    assert package_version(version) == packaged
+
+
+@pytest.mark.parametrize("version", ["2.1", "2.1.0b1", "2.1.0-beta", "2.1.0-beta.1.2", "v2.1.0",
+                                     "2.1.0-preview.1", "2.1.0 ", "", "2.1.0-beta.01x"])
+def test_a_version_in_another_form_is_refused(version):
+    with pytest.raises(ValueError):
+        package_version(version)
+
+
+def test_the_running_version_is_in_a_form_that_has_a_package_form():
+    assert package_version(VERSION)
+
+
+def test_a_release_tag_is_v_and_the_version():
+    assert release_tag("2.1.0-beta.1") == "v2.1.0-beta.1"
+    assert release_tag() == "v" + VERSION
