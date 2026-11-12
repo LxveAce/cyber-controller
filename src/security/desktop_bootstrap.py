@@ -3,6 +3,7 @@ app opens) and its server."""
 
 from __future__ import annotations
 
+import os
 import secrets
 import threading
 from enum import Enum
@@ -23,11 +24,27 @@ class DesktopBootstrap:
     The desktop shell owns this object and may rotate it when changing renderers.
     HTTP handlers can only consume the current token; there is no issuance route.
     A string seed preserves existing desktop callers that supply their own token.
+
+    ``credential`` is the (user, password) web login a desktop shell made for its own server,
+    or None when the server resolves its login itself.
     """
 
-    def __init__(self, token: str | None = None) -> None:
+    def __init__(self, token: str | None = None, *,
+                 credential: tuple[str, str] | None = None) -> None:
         self._lock = threading.Lock()
         self._token = token.encode("utf-8") if token else None
+        self.credential = credential
+
+    @classmethod
+    def for_shell(cls) -> DesktopBootstrap:
+        """A holder for a desktop shell, with a fresh web login for the shell's own server.
+
+        Nobody types this login: the shell's window signs in with the token. It exists so the
+        loopback port still asks anything else on this computer for a password. It travels in
+        this object and not in the environment, where every child process could read it.
+        """
+        user = os.environ.get("CC_WEB_USER", "cc-desktop")
+        return cls(credential=(user, secrets.token_urlsafe(24)))
 
     def rotate(self) -> str:
         """Issue a fresh token and invalidate any preceding unused token."""

@@ -232,7 +232,8 @@ def create_app(
     ``/desktop-auth?token=`` route consumes it once to establish a session WITHOUT credentials in the
     URL — a browser refuses relative fetch() from a ``user:pass@host`` document, so the desktop window
     must reach a clean URL. It is inert (404) for the LAN ``--ui web`` server, which never sets it, so
-    this is not a network auth bypass."""
+    this is not a network auth bypass. A holder made by a desktop shell also carries the web login
+    for this server, so the shell does not have to put it in the environment."""
 
     app = Flask(
         __name__,
@@ -282,7 +283,12 @@ def create_app(
     socketio = SocketIO(app, async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
 
-    creds, _generated = resolve_web_credentials(log)
+    # Keep the same in-process holder the desktop shell owns, so fallback can rotate an already
+    # consumed token. Legacy string callers receive an equivalent single-use holder of their own.
+    _desktop_bootstrap = (desktop_token if isinstance(desktop_token, DesktopBootstrap)
+                          else DesktopBootstrap(desktop_token))
+
+    creds, _generated = resolve_web_credentials(log, _desktop_bootstrap.credential)
     login_limiter = RateLimiter(max_events=8, window_seconds=60.0)
     cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0)
 
@@ -758,11 +764,6 @@ def create_app(
         if isinstance(heap, int):
             parts.append(f"heap {heap // 1024} KB")
         return "  ·  ".join(parts)
-
-    # Keep the same in-process holder the desktop shell owns, so fallback can rotate an already
-    # consumed token. Legacy string callers receive an equivalent single-use holder of their own.
-    _desktop_bootstrap = (desktop_token if isinstance(desktop_token, DesktopBootstrap)
-                          else DesktopBootstrap(desktop_token))
 
     @app.route("/desktop-auth")
     def desktop_auth():

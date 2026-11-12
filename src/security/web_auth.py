@@ -331,9 +331,12 @@ def has_stored_password() -> bool:
     return _WEB_AUTH_FILE.exists()
 
 
-def resolve_web_credentials(log: logging.Logger) -> tuple[WebCredentials, bool]:
+def resolve_web_credentials(
+    log: logging.Logger, shell_credential: tuple[str, str] | None = None,
+) -> tuple[WebCredentials, bool]:
     """Resolve web credentials. Priority: a password the user SAVED in the app > the ``CC_WEB_PASS``
-    env var > a strong one-time password generated on the spot. Returns (credentials, was_generated).
+    env var > the login a desktop shell made for its own server (``shell_credential``) > a strong
+    one-time password generated on the spot. Returns (credentials, was_generated).
 
     There is intentionally NO usable default password (the old admin/cyber pair made every default
     deployment trivially accessible). The saved-in-app password wins so that changing it from the UI
@@ -356,6 +359,15 @@ def resolve_web_credentials(log: logging.Logger) -> tuple[WebCredentials, bool]:
         result = WebCredentials(user, pw)
         result.source = "env"
         return result, False
+
+    if shell_credential is not None:
+        # A one-time password like the one below, made by the shell. Its window signs in with a
+        # token, so nothing is printed. The Remote Access card can still show it.
+        user, pw = shell_credential
+        result = WebCredentials(user, pw)
+        result.source = "generated"
+        result.generated_password = pw
+        return result, True
 
     # Nothing saved, no env var: mint a one-time password so the remote is never open, and tell the
     # user (console + the in-app Remote Access card) how to set their own.
