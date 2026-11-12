@@ -244,6 +244,14 @@ def create_app(
     from src.ui.web import server_lifecycle
 
     work = server_lifecycle.WorkTracker()
+    # A crack, a macro and a tool install can be stopped, and closing stops them. Each of them
+    # starts under this lock, and close begins under it. So work that started first is stopped
+    # by the close, and a request that was admitted earlier cannot start any afterwards.
+    _start_lock = threading.Lock()
+    _closing = threading.Event()
+
+    def _closing_answer():
+        return jsonify({"error": "Cyber Controller is closing, so this was not started."}), 503
 
     @app.before_request
     def _enter_runtime_request():
@@ -1339,8 +1347,11 @@ def create_app(
                 finally:
                     release_work()
 
-            job_id = _tool_job_registry.start(pack.tool, dest, owner, worker,
-                                              on_finish=finish_job, ownership=ownership)
+            with _start_lock:
+                if _closing.is_set():
+                    return _closing_answer()
+                job_id = _tool_job_registry.start(pack.tool, dest, owner, worker,
+                                                  on_finish=finish_job, ownership=ownership)
         except _tool_jobs.JobConflict:
             return jsonify({"error": "an install for this tool is already running"}), 409
         except _tool_jobs.JobLaunchError:
@@ -1402,8 +1413,11 @@ def create_app(
                 finally:
                     release_work()
 
-            job_id = _tool_job_registry.start(spec.tool, dest, owner, worker,
-                                              on_finish=finish_job, ownership=ownership)
+            with _start_lock:
+                if _closing.is_set():
+                    return _closing_answer()
+                job_id = _tool_job_registry.start(spec.tool, dest, owner, worker,
+                                                  on_finish=finish_job, ownership=ownership)
         except _tool_jobs.JobConflict:
             return jsonify({"error": "an install for this tool is already running"}), 409
         except _tool_jobs.JobLaunchError:
@@ -1727,13 +1741,15 @@ def create_app(
             crack_pipeline.write_hc22000(hashline, tmp_hc)
             capture_path = tmp_hc
 
-        with _crack_lock:
-            if _crack_run["busy"]:
+        with _start_lock, _crack_lock:
+            if _closing.is_set() or _crack_run["busy"]:
                 if tmp_hc:
                     try:
                         os.remove(tmp_hc)
                     except OSError:
                         pass
+                if _closing.is_set():
+                    return _closing_answer()
                 return jsonify({"error": "a crack is already running"}), 409
             _crack_run["busy"] = True
             _crack_run["stop"] = False
@@ -3088,7 +3104,6 @@ def create_app(
                 "macro_progress", {"macro": name, "step": idx, "total": total, "message": msg}
             )
 
-        release_work = work.reserve()
         request_thread = threading.get_ident()
 
         def _complete(ok: bool, msg: str) -> None:
@@ -3097,23 +3112,27 @@ def create_app(
             if threading.get_ident() != request_thread:
                 socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
 
-        try:
-            started = macro_recorder.play(
-                macro,
-                # The person started this macro on this connection, so every step of it is
-                # theirs and goes to this connection. If the board is swapped for another on
-                # the same port before a later step, that step is refused and the run ends.
-                send_command=lambda c: device_manager.send_text(
-                    port, c, origin=Origin.PERSON, bound=bound),
-                variables=variables,
-                armed=True,  # the gate above is the confirmation the engine asks for
-                progress_callback=_progress,
-                complete_callback=_complete,
-                on_exit=release_work,
-            )
-        except Exception:
-            log.exception("macro playback failed to start on %s", port)
-            return jsonify({"error": "internal error starting playback"}), 500
+        with _start_lock:
+            if _closing.is_set():
+                return _closing_answer()
+            release_work = work.reserve()
+            try:
+                started = macro_recorder.play(
+                    macro,
+                    # The person started this macro on this connection, so every step of it is
+                    # theirs and goes to this connection. If the board is swapped for another on
+                    # the same port before a later step, that step is refused and the run ends.
+                    send_command=lambda c: device_manager.send_text(
+                        port, c, origin=Origin.PERSON, bound=bound),
+                    variables=variables,
+                    armed=True,  # the gate above is the confirmation the engine asks for
+                    progress_callback=_progress,
+                    complete_callback=_complete,
+                    on_exit=release_work,
+                )
+            except Exception:
+                log.exception("macro playback failed to start on %s", port)
+                return jsonify({"error": "internal error starting playback"}), 500
         if not started:
             return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
                                      "finish."}), 409
@@ -3647,13 +3666,23 @@ def create_app(
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
 
     def _stop_cancellable_work() -> None:
-        _stop_crack()
-        macro_recorder.stop_playback()
-        _tool_job_registry.cancel_all()
+        """Tell the crack, the macro and the tool installs to stop. Each is told whatever
+        happened to the others, and what failed is raised together afterwards."""
+        failed = []
+        for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all):
+            try:
+                stop()
+            except Exception as error:  # noqa: BLE001 -- the other stops still have to be sent
+                failed.append(error)
+        if failed:
+            raise ExceptionGroup("not all running work could be told to stop", failed)
 
     def _begin_close() -> None:
         callbacks.fence()
         _desktop_bootstrap.invalidate()
+        # A request admitted before the fence may still be on its way to starting work.
+        with _start_lock:
+            _closing.set()
         _stop_cancellable_work()
 
     def _finish_close() -> None:
@@ -3671,10 +3700,13 @@ def create_app(
         socketio.server.shutdown()
 
         # Admitted requests/Socket.IO handlers have finished, so no new background job can appear.
-        # One of them may have started work after the stop in _begin_close, so stop again.
-        _stop_cancellable_work()
-        # A flash is left to complete instead of tearing down its connection.
-        work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
+        # Stop again all the same: it costs nothing when the first stop reached everything.
+        try:
+            _stop_cancellable_work()
+        finally:
+            # The wait is bounded, so it runs even when a stop could not be sent, and names what
+            # is still running. A flash is left to complete instead of tearing down its connection.
+            work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
         if host_shell_enabled:
             with _host_shells_lock:
                 sessions = tuple(_host_shells)

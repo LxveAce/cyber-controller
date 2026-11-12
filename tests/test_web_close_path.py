@@ -129,7 +129,7 @@ def wait_until(condition, seconds=5.0):
         time.sleep(0.01)
 
 
-def start_crack(live, tmp_path, engine):
+def start_crack(live, tmp_path, engine, expect=202):
     capture, wordlist = tmp_path / "capture.pcap", tmp_path / "words.txt"
     capture.write_bytes(b"inert capture")
     wordlist.write_text("password1\n", encoding="utf-8")
@@ -137,7 +137,9 @@ def start_crack(live, tmp_path, engine):
     live.app.config["cc_hub"].captures.add(record)
     response = live.post("/api/crack/run", {"consent": True, "capture_key": record.key,
                                             "wordlist": str(wordlist), "engine": engine})
-    assert response.status_code == 202
+    if expect is not None:
+        assert response.status_code == expect
+    return response
 
 
 def hold_native_crack(monkeypatch):
@@ -312,9 +314,9 @@ def test_work_is_told_to_stop_as_soon_as_the_app_begins_closing(desktop, monkeyp
         release.set()
 
 
-def test_close_stops_a_crack_started_by_a_request_already_in_progress(
+def test_a_request_already_in_progress_cannot_start_a_crack_once_close_has_begun(
         desktop, monkeypatch, tmp_path):
-    cracking, stopped, release = hold_native_crack(monkeypatch)
+    cracking, _stopped, release = hold_native_crack(monkeypatch)
     in_route, proceed = threading.Event(), threading.Event()
     validate_wordlist = crack_pipeline.validate_wordlist
 
@@ -325,18 +327,21 @@ def test_close_stops_a_crack_started_by_a_request_already_in_progress(
 
     monkeypatch.setattr(crack_pipeline, "validate_wordlist", held_validate)
     live = desktop()
-    request = threading.Thread(target=start_crack, args=(live, tmp_path, "native"), daemon=True)
+    answers = []
+    request = threading.Thread(
+        target=lambda: answers.append(start_crack(live, tmp_path, "native", expect=None)),
+        daemon=True)
     request.start()
     assert in_route.wait(5)
     closing = Closing(live.server)
     try:
         # Close has fenced new requests and sent its first stop. Only then does the request,
-        # admitted earlier, start the crack.
+        # admitted earlier, reach the point where it would start the crack.
         wait_until(lambda: live.app.config["cc_hub"]._callbacks.closed)
         proceed.set()
-        assert cracking.wait(5)
-        assert closing.finished_within(PROMPT), "close is still waiting for the crack"
-        assert closing.error is None and stopped.is_set()
+        assert closing.finished_within(PROMPT), "close is still waiting"
+        assert closing.error is None
+        assert answers[0].status_code == 503 and not cracking.is_set()
     finally:
         proceed.set()
         release.set()
@@ -500,3 +505,229 @@ def test_no_wait_in_the_close_path_is_unbounded(desktop, monkeypatch):
     unbounded = [wait for wait in waits
                  if not isinstance(wait[2], (int, float)) or not math.isfinite(wait[2])]
     assert not unbounded, unbounded
+
+
+# ── once close has begun, nothing stoppable starts ────────────────────
+
+class Held:
+    """Another request the close has to wait for: it was admitted before the close began."""
+
+    def __init__(self, live):
+        self._scope = live.app.config["cc_hub"]._callbacks
+        self._in, self._out = threading.Event(), threading.Event()
+        self._thread = threading.Thread(target=self._hold, daemon=True)
+        self._thread.start()
+        assert self._in.wait(5)
+
+    def _hold(self):
+        with self._scope.activity():
+            self._in.set()
+            self._out.wait(30)
+
+    def release(self):
+        self._out.set()
+        self._thread.join(5)
+
+
+def parked(monkeypatch, owner, name):
+    """Make *owner.name* wait inside a request until the test lets it go. Returns the event set
+    when a request has reached it, and the event that lets it go on."""
+    reached, go_on = threading.Event(), threading.Event()
+    original = getattr(owner, name)
+
+    def wait_here(*args, **kwargs):
+        reached.set()
+        go_on.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, wait_here)
+    return reached, go_on
+
+
+def close_begun(live):
+    return live.app.config["cc_hub"]._callbacks.closed
+
+
+def test_a_crack_admitted_before_close_does_not_run_while_close_waits_for_another_request(
+        desktop, monkeypatch, tmp_path):
+    cracking, stopped, release = hold_native_crack(monkeypatch)
+    in_route, proceed = parked(monkeypatch, crack_pipeline, "validate_wordlist")
+    live = desktop()
+    other = Held(live)
+    answers = []
+
+    request = threading.Thread(
+        target=lambda: answers.append(start_crack(live, tmp_path, "native", expect=None)),
+        daemon=True)
+    request.start()
+    assert in_route.wait(5)
+    closing = Closing(live.server)
+    try:
+        wait_until(lambda: close_begun(live))
+        proceed.set()                      # the request goes on after the first stop was sent
+        request.join(5)
+        assert answers and answers[0].status_code == 503
+        assert "closing" in answers[0].get_json()["error"]
+        time.sleep(0.2)
+        assert not cracking.is_set(), "a crack started after the app began closing"
+        assert not closing.finished_within(0.2), "close must still wait for the other request"
+    finally:
+        proceed.set()
+        release.set()
+        other.release()
+        request.join(5)
+        assert closing.finished_within(10) and closing.error is None
+
+
+def test_a_macro_admitted_before_close_sends_nothing_after_it(desktop, monkeypatch, tmp_path):
+    recorder = MacroRecorder(tmp_path / "macros")
+    macro = Macro("late", steps=[MacroStep("status"), MacroStep("status")])
+    monkeypatch.setattr(recorder, "list_saved_macros", lambda: [{"name": "late", "path": "inert"}])
+    monkeypatch.setattr(recorder, "load_macro", lambda _path: macro)
+    in_route, proceed = parked(monkeypatch, recorder, "load_macro")
+    live = desktop(macro_recorder=recorder)
+    other = Held(live)
+    answers = []
+    request = threading.Thread(target=lambda: answers.append(
+        live.post("/api/macros/run", {"name": "late", "port": PORT})), daemon=True)
+    request.start()
+    assert in_route.wait(5)
+    closing = Closing(live.server)
+    try:
+        wait_until(lambda: close_begun(live))
+        proceed.set()
+        request.join(5)
+        assert answers and answers[0].status_code == 503
+        time.sleep(0.2)
+        assert live.conn.sent == [] and not recorder.is_playing
+    finally:
+        proceed.set()
+        recorder.stop_playback()
+        other.release()
+        request.join(5)
+        assert closing.finished_within(10) and closing.error is None
+
+
+def test_a_tool_install_admitted_before_close_is_not_started_after_it(
+        desktop, monkeypatch, tmp_path):
+    spec = tool_installer.ToolInstallSpec(
+        tool="aircrack-ng", os_key="windows", version="1.7", url="http://tools.invalid/a.zip",
+        archive="zip", member_prefix="pfx/", exe_name="aircrack-ng.exe", license="GPL",
+        sha256="0" * 64)
+    downloading, release = threading.Event(), threading.Event()
+
+    def install_tool(_spec, should_cancel=None, **_kwargs):
+        downloading.set()
+        while not should_cancel() and not release.is_set():
+            time.sleep(0.01)
+        raise tool_bundle.ToolCancelled("cancelled before install completed")
+
+    monkeypatch.setattr(tool_installer, "installable_tools", lambda: ["aircrack-ng"])
+    monkeypatch.setattr(tool_installer, "spec_for", lambda _tool: spec)
+    monkeypatch.setattr(tool_installer, "default_tools_dir", lambda: str(tmp_path / "tools"))
+    monkeypatch.setattr(tool_installer, "install_tool", install_tool)
+    in_route, proceed = parked(monkeypatch, tool_installer, "spec_for")
+    live = desktop()
+    other = Held(live)
+    answers = []
+    request = threading.Thread(target=lambda: answers.append(
+        live.post("/api/crack/install-tool/async", {"tool": "aircrack-ng"})), daemon=True)
+    request.start()
+    assert in_route.wait(5)
+    closing = Closing(live.server)
+    try:
+        wait_until(lambda: close_begun(live))
+        proceed.set()
+        request.join(5)
+        assert answers and answers[0].status_code == 503
+        time.sleep(0.2)
+        assert not downloading.is_set(), "an install started after the app began closing"
+    finally:
+        proceed.set()
+        release.set()
+        other.release()
+        request.join(5)
+        assert closing.finished_within(10) and closing.error is None
+
+
+# ── one stop that fails does not skip the others ──────────────────────
+
+def causes(error):
+    """Every exception *error* was raised from or groups, itself included."""
+    seen, queue = [], [error]
+    while queue:
+        current = queue.pop()
+        if current is None or any(current is other for other in seen):
+            continue
+        seen.append(current)
+        queue += [current.__cause__, current.__context__, *getattr(current, "exceptions", ())]
+        queue += list(getattr(current, "secondary_errors", ()))
+    return seen
+
+
+class StuckToolProcess:
+    def terminate(self):
+        raise PermissionError("the tool could not be terminated")
+
+
+def test_a_crack_tool_that_cannot_be_terminated_does_not_stop_the_other_stops(
+        desktop, monkeypatch, tmp_path):
+    recorder = MacroRecorder(tmp_path / "macros")
+    running, release = threading.Event(), threading.Event()
+
+    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+        on_proc(StuckToolProcess())
+        running.set()
+        release.wait(10)
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    live = desktop(macro_recorder=recorder)
+    told = []
+    monkeypatch.setattr(recorder, "stop_playback", lambda: told.append("macro"))
+    from src.core import tool_jobs
+
+    registry_cancel = tool_jobs.JobRegistry.cancel_all
+    monkeypatch.setattr(tool_jobs.JobRegistry, "cancel_all",
+                        lambda self: (told.append("installs"), registry_cancel(self))[1])
+    start_crack(live, tmp_path, "aircrack")
+    assert running.wait(5)
+    try:
+        with pytest.raises(ExceptionGroup) as failure:
+            live.app.extensions["cc_begin_close"]()
+        assert told == ["macro", "installs"], "the macro and the installs were never told to stop"
+        assert [type(error) for error in failure.value.exceptions] == [PermissionError]
+    finally:
+        release.set()
+
+
+def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeypatch, tmp_path):
+    running, release = threading.Event(), threading.Event()
+
+    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+        on_proc(StuckToolProcess())
+        running.set()
+        release.wait(10)
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 0.3)
+    waits = []
+    tracker_close = WorkTracker.close
+    monkeypatch.setattr(WorkTracker, "close", lambda self, *args: (
+        waits.append(args), tracker_close(self, *args))[1])
+    live = desktop()
+    start_crack(live, tmp_path, "aircrack")
+    assert running.wait(5)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT)
+        assert waits, "the wait for running work was skipped"
+        assert closing.error is not None, "a stop that failed must be reported"
+        assert "could be told to stop" in str(closing.error)
+        assert any(isinstance(error, PermissionError) for error in causes(closing.error))
+    finally:
+        release.set()
+        closing.finished_within(10)
