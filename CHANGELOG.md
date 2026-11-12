@@ -5,8 +5,49 @@ All notable changes to Cyber Controller are documented here. This project adhere
 
 ## [Unreleased]
 
+### Added
+- A log file at `logs/cyber-controller.log` in the user data folder, rotating at 1 MiB with three backups. Sign-in tokens and socket session ids are left out of it.
+- The authorized-use notice is shown once on first run and must be accepted before the workspace is used.
+- Ctrl+M switches between Pro and Simple, and the chosen depth is remembered.
+
+### Changed
+- Opening the server address in a browser goes to the workspace. The older pages stay reachable at /devices, /flash, /targets, /nodes and /remote.
+- Closing the interface chooser quits. It used to start the desktop interface.
+- The "Web based" choice says it opens in the browser on this computer and names what another device needs.
+- Settings, Remote Access shows the desktop session's one-time password.
+- Closing the app during a flash still waits for the flash to finish. The log now says which port it is waiting for, and after 15 minutes the app gives up with an error that names what was still running.
+- The Tkinter and terminal (Textual) interfaces are removed from the source and from packaged builds. Neither could be started any more. `--ui tk` and `--ui tui` still open the browser interface with a notice.
+- The `tk` and `tui` install extras are removed, and `full` no longer installs Textual.
+- A failed update check now says why: no connection, GitHub rate limit, GitHub error, timeout or an unreadable answer.
+- "Touch mode" is removed from Settings, because it had no effect in the workspace. The settings API no longer accepts flash verify, auto backup or flash mode, which no flash path used.
+- The Firmware list offers Flash only for firmware this build can flash on this computer. Other firmware is listed with the reason, and illegal-tx and lab-only labels are shown.
+
 ### Fixed
 - Captured handshakes, PMKIDs and recovered keys are kept between runs. The capture library is saved as `captures.json` in the captures folder and loaded at start. Before this it lived only in memory and was empty after every restart.
+- Browser mode opens the browser already signed in on this computer. A fresh install no longer ends at a password prompt.
+- A second launch shows "Cyber Controller is already running" in a message box.
+- A start-up failure (an error before the window, a denied access gate, a port that cannot be bound) shows a message with the path of the log file.
+- With an access gate, browser mode shows the unlock dialog. A launch waiting at the prompt no longer blocks later launches.
+- When the system webview cannot open, the app tries the Qt window and then the browser. A missing WebView2 runtime counts as a failure.
+- The desktop window's web password is no longer placed in the environment of child processes.
+- Downloads work in the desktop window, and the window fits small screens.
+- SIGTERM, and Ctrl+Break on Windows, shut the app down cleanly in browser mode and in the system-webview window.
+- `--port 0` works. Live updates connect on the port the system chose.
+- A web server that cannot bind its port says so, with the address and the port.
+- A saved firmware folder that no longer exists does not stop the app from starting.
+- The older pages keep their live connection.
+- Closing the app while a crack, a macro or a tool install is running no longer leaves an invisible process behind. That work is stopped and the app exits.
+- Stopping a crack now also stops a tool that starts just after the stop, such as hashcat after the capture converter.
+- Two captures saved at the same moment can no longer leave the older library on disk, and one damaged row in the saved library no longer stops the app from starting.
+- A flash whose image needs more flash memory than the board has is now reported as failed, with the reason, instead of as a success with a warning.
+- A beta or release-candidate build is now offered its final release instead of being told it is up to date.
+- "Auto-check for updates" now controls the update checker. With it on, the app checks once at start and once a day.
+- Settings no longer locks when a stored baud rate is not one of the listed values. The value is shown as a custom option.
+- A firmware vault folder that cannot be created is rejected on save, with the reason, instead of stopping the next start.
+- Opening the workspace no longer contacts 192.168.1.1 or starts PowerShell. The Orbic status, crack-tool detection and removable-drive scan run when their card or tab is opened.
+- The web app manifest no longer names icon files that do not exist.
+- `docs/RECOMMENDED-SPECS.md` describes the two interface modes that exist, the desktop window and the web interface.
+- The diagnostics log buffer keeps collecting after logging is reconfigured. Before, it could go silently empty.
 
 ## [2.0.1] — 2026-09-04
 
