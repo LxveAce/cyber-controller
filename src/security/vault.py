@@ -39,6 +39,9 @@ _CHECK_TOKEN = b"cyber-controller-vault-v1"
 _N, _R, _P, _DKLEN = 2 ** 15, 8, 1, 32
 _MAXMEM = 128 * 1024 * 1024
 
+#: What a factor's second slot is called while its secret is being changed. See Vault.stage.
+STAGED = "-next"
+
 
 class NeedExistingFactor(Exception):
     """Raised when adding a keyslot but no currently-available factor can unwrap the DEK."""
@@ -116,7 +119,18 @@ def is_provisioned() -> bool:
 
 
 def factors() -> list[str]:
-    return list(_load_hdr().get("slots", {})) if is_provisioned() else []
+    """The factors that have a slot in use. A slot that is only staged is not one yet."""
+    if not is_provisioned():
+        return []
+    return [name for name in _load_hdr().get("slots", {}) if not name.endswith(STAGED)]
+
+
+def staged() -> list[str]:
+    """The factors with a change in progress: each has a second slot waiting to take the place
+    of the first."""
+    if not is_provisioned():
+        return []
+    return [name[:-len(STAGED)] for name in _load_hdr().get("slots", {}) if name.endswith(STAGED)]
 
 
 def _load_hdr() -> dict:
@@ -153,19 +167,28 @@ def _dek_from(hdr: dict, available: dict) -> Optional[bytes]:
     salt_hex = hdr.get("salt")
     if not salt_hex:
         return None
-    salt = bytes.fromhex(salt_hex)
-    slots = hdr.get("slots", {})
-    chk = hdr.get("check")
     for name, secret in available.items():
-        slot = slots.get(name)
-        if not slot or secret is None:
+        found = _slot_opened_by(hdr, name, secret)
+        if found is not None:
+            return found[1]
+    return None
+
+
+def _slot_opened_by(hdr: dict, name: str, secret: Optional[bytes]) -> Optional[tuple[str, bytes]]:
+    """Which slot of *name* the secret opens, the one in use or the staged one, with the key it
+    yields. None when it opens neither."""
+    salt_hex = hdr.get("salt")
+    if not salt_hex or secret is None:
+        return None
+    slots, chk, kek = hdr.get("slots", {}), hdr.get("check"), None
+    for slot_name in (name, name + STAGED):
+        slot = slots.get(slot_name)
+        if not slot:
             continue
-        dek = _unwrap(slot, _scrypt(secret, salt))
-        if dek is None:
-            continue
-        if chk and not _check_ok(dek, chk):
-            continue
-        return dek
+        kek = kek or _scrypt(secret, bytes.fromhex(salt_hex))
+        dek = _unwrap(slot, kek)
+        if dek is not None and (not chk or _check_ok(dek, chk)):
+            return slot_name, dek
     return None
 
 
@@ -341,6 +364,61 @@ class Vault:
             except OSError:
                 pass
             restrict_to_current_user(p)
+
+    # ── changing a factor's secret ────────────────────────────────────
+    # The gate's verifier, a key file on a stick and this vault's slot all have to agree on a
+    # factor's secret, and they cannot be written together. So a change is made in two steps.
+    # The new secret gets a second slot (stage). When the rest of the change is done, that slot
+    # takes the place of the first (promote). In between both secrets open the vault, and a
+    # crash at any moment leaves one of them that still does.
+
+    def _edit_slots(self, edit) -> bool:
+        """Apply *edit(slots, wrap)* to the header on disk. True when it changed something."""
+        with storage_fence():
+            self._require_current()
+            hdr = _load_hdr()
+            salt_hex = hdr.get("salt")
+            if not salt_hex:
+                raise StorageUnavailable("gate vault header unavailable")
+            salt = bytes.fromhex(salt_hex)
+            before = json.dumps(hdr.get("slots", {}), sort_keys=True)
+            edit(hdr.setdefault("slots", {}),
+                 lambda secret: _wrap(self._dek, _scrypt(secret, salt)))
+            if json.dumps(hdr["slots"], sort_keys=True) == before:
+                return False
+            _save_hdr(hdr)
+            if self._header_check is None:
+                self._legacy_header = hdr
+            return True
+
+    def slot_opened_by(self, name: str, secret: bytes) -> Optional[str]:
+        """The slot of *name* that *secret* opens: ``name``, the staged ``name-next``, or None."""
+        with storage_fence():
+            found = _slot_opened_by(_load_hdr(), name, secret)
+        return found[0] if found is not None and found[1] == self._dek else None
+
+    def stage(self, name: str, secret: bytes) -> None:
+        """Give *name* a second slot wrapped by *secret*. The slot in use stays as it is."""
+        self._edit_slots(lambda slots, wrap: slots.__setitem__(name + STAGED, wrap(secret)))
+
+    def promote(self, name: str) -> bool:
+        """The staged slot of *name* takes the place of the one in use. False when none is
+        staged."""
+        def swap(slots, _wrap_with):
+            if name + STAGED in slots:
+                slots[name] = slots.pop(name + STAGED)
+        return self._edit_slots(swap)
+
+    def discard(self, name: str) -> bool:
+        """Drop the staged slot of *name*. False when none is staged."""
+        return self._edit_slots(lambda slots, _wrap_with: slots.pop(name + STAGED, None))
+
+    def ensure(self, name: str, secret: bytes) -> bool:
+        """Give *name* a slot wrapped by *secret*, unless that secret already opens one of its
+        slots. True when a slot was written."""
+        if self.slot_opened_by(name, secret) is not None:
+            return False
+        return self._edit_slots(lambda slots, wrap: slots.__setitem__(name, wrap(secret)))
 
     def get(self, key: str, default=None):
         return self.load().get(key, default)
