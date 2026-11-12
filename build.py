@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import importlib
+import json
 import platform
 import subprocess
 import sys
@@ -22,6 +23,13 @@ _ENTRY = _ROOT / "src" / "app.py"
 _ICON = _ROOT / "assets" / "icon.ico"
 _LOGO = _ROOT / "assets" / "cc-logo.png"
 _NAME = "CyberController"
+# The name a tool pack's manifest gives the system it was made for.
+_PACK_PLATFORM = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
+# What a Windows build is not worth making without. Each is skipped with a note when absent, which
+# suits a quick local build and is wrong for a release: without pywebview and pythonnet there is no
+# desktop window, without the web packages no interface at all.
+_WINDOWS_RUNTIME = ("webview", "pythonnet", "flask", "flask_socketio", "engineio", "socketio",
+                    "jinja2", "werkzeug", "pyzipper", "esp_idf_nvs_partition_gen")
 
 
 def _require_linux_runtime() -> None:
@@ -37,6 +45,33 @@ def _require_linux_runtime() -> None:
             importlib.import_module(name)
         except Exception as exc:
             raise RuntimeError(f"Linux runtime dependency {name} could not load: {exc}") from exc
+
+
+def _require_windows_runtime(available=None) -> None:
+    """Fail before freezing when a Windows build would come out without part of the app."""
+    available = available or _module_available
+    missing = [name for name in _WINDOWS_RUNTIME if not available(name)]
+    if missing:
+        raise RuntimeError(
+            "This environment cannot build the whole Windows app. Not installed: "
+            + ", ".join(missing) + '. Install with: pip install ".[desktop]"')
+
+
+def _tool_pack_files(tools_dir: Path, system: str) -> list[Path]:
+    """The tool packs made for *system*, each after its manifest.
+
+    A pack holds programs for one system and is dead weight in a build for another.
+    """
+    files: list[Path] = []
+    for manifest in sorted(tools_dir.glob("*.manifest.json")):
+        described = json.loads(manifest.read_text(encoding="utf-8"))
+        if described.get("platform") != _PACK_PLATFORM.get(system):
+            continue
+        files.append(manifest)
+        pack = tools_dir / f"{described.get('name', '')}.pack"
+        if pack.is_file():
+            files.append(pack)
+    return files
 
 
 def _detect_platform() -> str:
@@ -149,10 +184,10 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
     # Bundled crack-tool packs (AES-encrypted aircrack-ng/... + manifests). tool_bundle.list_packs()
     # reads resource_path("src","config","tools") in the frozen build; encrypted so Defender can't
     # delete them at rest (they extract only into a user-excluded folder on opt-in). PyInstaller never
-    # touches a plain .pack/.json data dir.
-    tools_dir = _ROOT / "src" / "config" / "tools"
-    if tools_dir.is_dir():
-        cmd.extend(["--add-data", f"{tools_dir}{sep}src/config/tools"])
+    # touches a plain .pack/.json data dir. Only the packs made for the system being built are
+    # added.
+    for pack_file in _tool_pack_files(_ROOT / "src" / "config" / "tools", platform.system()):
+        cmd.extend(["--add-data", f"{pack_file}{sep}src/config/tools"])
 
     # Software-OS flashing catalog (Kali / Tails / Arch / ...): bundle so the Software tab + --flash-os
     # work fully offline (resource_path resolves src/config/os_catalog.json in the frozen build).
@@ -299,11 +334,11 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
         print("note: pywebview not installed — the Normal GUI (system webview) will NOT be bundled; "
               "the packaged app would fall back to the browser UI. Install .[desktop] before building.")
 
-    # Collect submodules for all UI variants
-    cmd.extend([
-        "--collect-submodules", "src.ui.qt",
-        "--collect-submodules", "src.ui.web",
-    ])
+    # Every module of the web interface, whether or not an import statement names it. The Qt tab
+    # window (most of src.ui.qt) is still in the tree and nothing starts it, so it is not collected.
+    # The few Qt modules the app does use (the chooser, the access-gate dialog, the icon) are found
+    # through their imports. tests/test_build_hidden_imports.py keeps that true.
+    cmd.extend(["--collect-submodules", "src.ui.web"])
 
     cmd.append(str(_ENTRY))
     return cmd
@@ -314,6 +349,8 @@ def _build() -> int:
     plat = _detect_platform()
     if platform.system() == "Linux":
         _require_linux_runtime()
+    if platform.system() == "Windows":
+        _require_windows_runtime()
     print(f"Platform : {plat}")
     print(f"Mode     : {'--onedir (folder; instant startup, for the installer)' if onedir else '--onefile'}")
     print(f"Entry    : {_ENTRY}")

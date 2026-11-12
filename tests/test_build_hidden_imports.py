@@ -6,7 +6,9 @@ optional input is decided through the injected ``available`` callable.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
+import json
 import platform
 import subprocess
 import sys
@@ -67,11 +69,69 @@ def test_no_other_hidden_imports_are_requested(build_script, monkeypatch):
     assert sorted(values_after(cmd, "--hidden-import")) == sorted(HIDDEN)
 
 
-def test_collected_interface_packages_are_the_ones_in_the_tree(build_script, monkeypatch):
-    cmd = assemble(build_script, monkeypatch, "Windows")
-    in_tree = sorted(f"src.ui.{init.parent.name}"
-                     for init in (ROOT / "src" / "ui").glob("*/__init__.py"))
-    assert sorted(values_after(cmd, "--collect-submodules")) == in_tree
+def test_only_the_web_interface_is_collected_whole(build_script, monkeypatch):
+    for system in ("Windows", "Linux", "Darwin"):
+        cmd = assemble(build_script, monkeypatch, system)
+        assert values_after(cmd, "--collect-submodules") == ["src.ui.web"]
+
+
+def _calls_an_importer(path):
+    """True when the module imports something whose name it works out while it runs."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(
+                node.func, "id", "")
+            if called in ("import_module", "__import__"):
+                return True
+    return False
+
+
+def test_nothing_the_app_starts_is_imported_by_a_computed_name():
+    # PyInstaller puts a module in the build when an import statement names it. The Qt tab window
+    # is left out because no import statement the app can reach names it. An import by a computed
+    # name is invisible to PyInstaller and to that argument, so each one is listed here with what
+    # makes it safe. A new one needs a --hidden-import or a --collect-submodules in build.py.
+    known = {
+        # Every protocol module it can name is also imported by a statement at the top of the file.
+        "src/protocols/__init__.py",
+    }
+    found = {path.relative_to(ROOT).as_posix()
+             for path in (ROOT / "src").rglob("*.py")
+             if "src/ui/qt/" not in path.as_posix() and _calls_an_importer(path)}
+    assert found == known
+
+
+def test_a_tool_pack_is_added_only_for_the_system_it_was_made_for(build_script, monkeypatch):
+    tools = ROOT / "src" / "config" / "tools"
+    made_for = {json.loads(path.read_text(encoding="utf-8"))["platform"]
+                for path in tools.glob("*.manifest.json")}
+    assert made_for == {"windows"}, "a pack for another system: extend this test"
+
+    def packs(system):
+        cmd = assemble(build_script, monkeypatch, system)
+        return sorted(Path(item.rsplit(";" if system == "Windows" else ":", 1)[0]).name
+                      for item in values_after(cmd, "--add-data")
+                      if item.endswith("src/config/tools"))
+
+    assert packs("Windows") == ["aircrack-ng-1.7-win.manifest.json", "aircrack-ng-1.7-win.pack"]
+    assert packs("Linux") == [] and packs("Darwin") == []
+
+
+def test_tool_pack_files_follow_the_manifest(build_script, tmp_path):
+    for name, system in (("one-win", "windows"), ("two-linux", "linux"), ("three-win", "windows")):
+        (tmp_path / f"{name}.manifest.json").write_text(
+            json.dumps({"name": name, "platform": system}), encoding="utf-8")
+        (tmp_path / f"{name}.pack").write_bytes(b"pack")
+    (tmp_path / "three-win.pack").unlink()
+    (tmp_path / "stray.pack").write_bytes(b"no manifest")
+
+    def names(system):
+        return [path.name for path in build_script._tool_pack_files(tmp_path, system)]
+
+    assert names("Windows") == ["one-win.manifest.json", "one-win.pack", "three-win.manifest.json"]
+    assert names("Linux") == ["two-linux.manifest.json", "two-linux.pack"]
+    assert names("Darwin") == [] and names("FreeBSD") == []
+    assert build_script._tool_pack_files(tmp_path / "absent", "Windows") == []
 
 
 def test_linux_with_qtwebengine_requests_the_names_and_collects_qtpy(build_script, monkeypatch):
@@ -169,11 +229,35 @@ def test_build_runs_the_strict_linux_check_before_assembling(build_script, monke
         build_script._build()
 
 
+def test_a_windows_build_stops_when_part_of_the_app_could_not_be_bundled(build_script,
+                                                                         monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(sys, "argv", ["build.py"])
+    monkeypatch.setattr(build_script, "_module_available",
+                        lambda name: name not in ("webview", "pythonnet"))
+    monkeypatch.setattr(build_script, "_assemble_command",
+                        lambda *a, **k: pytest.fail("assembled before the check"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("build started"))
+
+    with pytest.raises(RuntimeError, match="Not installed: webview, pythonnet"):
+        build_script._build()
+
+
+def test_the_windows_check_names_only_what_the_build_would_skip(build_script):
+    # Every name in the list is one _assemble_command skips with a note, or pywebview's Windows
+    # backend. A name it does not know would be a second list to keep in step.
+    source = (ROOT / "build.py").read_text(encoding="utf-8")
+    for name in build_script._WINDOWS_RUNTIME:
+        assert name == "pythonnet" or f'"{name}"' in source.split("def _assemble_command")[1], name
+    build_script._require_windows_runtime(available=lambda name: True)
+
+
 def test_build_hands_the_assembled_command_to_pyinstaller(build_script, monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])
     monkeypatch.setattr(build_script, "_require_linux_runtime",
                         lambda: pytest.fail("Linux check ran on Windows"))
+    monkeypatch.setattr(build_script, "_require_windows_runtime", lambda: None)
     seen = {}
 
     def assemble_command(onedir, **kwargs):

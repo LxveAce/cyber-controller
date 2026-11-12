@@ -3,6 +3,7 @@ that holds them all, and fails a build with one missing."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -40,6 +41,10 @@ def switch():
 
 def icon(name):
     return resource_path("art", "icons", f"{name}.svg")
+
+
+def packs():
+    return resource_path("src", "config", "tools")
 '''
 
 
@@ -56,6 +61,12 @@ def tree(tmp_path):
         "src/web/pages/__pycache__/x.pyc": "skipped",
         "art/icons/one.svg": "<svg/>",
         "art/icons/two.svg": "<svg></svg>",
+        "src/config/tools/a-win.manifest.json": json.dumps({"name": "a-win",
+                                                            "platform": "windows"}),
+        "src/config/tools/a-win.pack": "windows programs",
+        "src/config/tools/b-linux.manifest.json": json.dumps({"name": "b-linux",
+                                                              "platform": "linux"}),
+        "src/config/tools/b-linux.pack": "linux programs",
         "deadmans-switch/host/provision.py": "print(1)\n",
         "deadmans-switch/firmware/partitions/four.csv": "x\n",
         "deadmans-switch/firmware/bootgate/Gate.cpp": "not shipped",
@@ -66,12 +77,18 @@ def tree(tmp_path):
         path.write_text(text, encoding="utf-8", newline="\n")
     inner = built / "_internal"
     for name in files:
-        if name.startswith("src/reader") or "__pycache__" in name or "bootgate" in name:
+        if (name.startswith("src/reader") or "__pycache__" in name or "bootgate" in name
+                or "b-linux" in name):
             continue
         target = inner / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, target)
     return source, built
+
+
+@pytest.fixture(autouse=True)
+def built_for_windows(monkeypatch):
+    monkeypatch.setattr(checker, "THIS_SYSTEM", "windows")
 
 
 def test_the_calls_are_read_out_of_the_source(tree):
@@ -82,7 +99,7 @@ def test_the_calls_are_read_out_of_the_source(tree):
     assert unreadable == []
     assert sorted(asked) == [("art", "icons"), ("deadmans-switch",),
                              ("src", "config", "catalog.json"), ("src", "config", "table.tsv"),
-                             ("src", "web", "pages")]
+                             ("src", "config", "tools"), ("src", "web", "pages")]
     assert asked[("art", "icons")] == ["src/reader.py:19"]
     assert asked[("src", "config", "catalog.json")] == ["src/reader.py:11"]
 
@@ -91,14 +108,14 @@ def test_a_build_with_everything_passes(tree):
     report = checker.check(*tree)
 
     assert report["ok"] is True and report["missing"] == [] and report["different"] == []
-    assert report["resources"] == 5 and report["files_checked"] == 8, report
+    assert report["resources"] == 6 and report["files_checked"] == 10, report
     assert report["bundle_root"].endswith("_internal")
 
 
 @pytest.mark.parametrize("gone", [
     "src/config/table.tsv", "src/config/catalog.json", "src/web/pages/sub/deep.html",
     "deadmans-switch/host/provision.py", "deadmans-switch/firmware/partitions/four.csv",
-    "art/icons/two.svg"])
+    "art/icons/two.svg", "src/config/tools/a-win.pack", "src/config/tools/a-win.manifest.json"])
 def test_a_build_with_one_file_missing_fails_and_names_it(tree, gone, capsys):
     source, built = tree
     (built / "_internal" / gone).unlink()
@@ -164,6 +181,24 @@ def test_strict_fails_a_resource_the_source_does_not_have(tree, capsys):
     said = capsys.readouterr().out
     assert "RESOURCE CHECK FAIL: deadmans-switch/host is not in this source tree" in said
     assert "NOT all present" in said
+
+
+def test_a_tool_pack_belongs_only_in_a_build_for_its_own_system(tree, capsys):
+    source, built = tree
+
+    report = checker.check(source, built, system="linux")
+
+    assert report["ok"] is False
+    assert sorted(item["file"] for item in report["missing"]) == [
+        "src/config/tools/b-linux.manifest.json", "src/config/tools/b-linux.pack"]
+    assert report["unwanted"] == [
+        {"file": "src/config/tools/a-win.manifest.json", "made_for": "windows"},
+        {"file": "src/config/tools/a-win.pack", "made_for": "windows"}]
+    assert checker.check(source, built, system="macos")["missing"] == []
+
+    assert checker.main(["--source", str(source), "--bundle", str(built), "--system", "macos"]) == 1
+    assert ("src/config/tools/a-win.pack is in the build and is for windows, not macos"
+            in capsys.readouterr().out)
 
 
 def test_a_folder_built_without_an_inner_folder_is_checked_at_its_top(tree):

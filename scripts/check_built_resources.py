@@ -18,6 +18,9 @@ A resource the source tree itself does not have is only noted, because a checkou
 Dead Man's Switch submodule is a legitimate build. ``--strict`` makes that a failure too, which is
 what a release build wants.
 
+A tool pack holds programs for one system. ``build.py`` adds a pack only to a build for that
+system, so here a pack for another system must be absent, and finding one fails the check.
+
 It checks a folder build. A one-file build has to be started to be checked (``smoke_web.py``).
 Exit 0 only when nothing is missing. ``--out`` writes the report as JSON.
 """
@@ -26,6 +29,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import sys
 from pathlib import Path
 
 #: A call that names a folder of which only part is shipped: what is shipped of it.
@@ -35,6 +39,9 @@ PARTIAL: dict[tuple[str, ...], list[tuple[str, ...]]] = {
 }
 SKIPPED_NAMES = {"__pycache__"}
 SKIPPED_SUFFIXES = {".pyc"}
+#: Where the tool packs are, and the name their manifests give the system this check runs on.
+TOOL_PACKS = ("src", "config", "tools")
+THIS_SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
 def _literal_parts(call: ast.Call, constants: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
@@ -114,6 +121,18 @@ def _files(folder: Path):
             yield path
 
 
+def _pack_system(path: Path) -> str | None:
+    """The system a tool pack, or its manifest, was made for. None for any other file."""
+    for ending in (".manifest.json", ".pack"):
+        if path.name.endswith(ending):
+            manifest = path.with_name(path.name[:-len(ending)] + ".manifest.json")
+            try:
+                return json.loads(manifest.read_text(encoding="utf-8")).get("platform")
+            except (OSError, ValueError):
+                return None
+    return None
+
+
 def _same_bytes(one: Path, other: Path) -> bool:
     if one.stat().st_size != other.stat().st_size:
         return False
@@ -126,18 +145,21 @@ def _same_bytes(one: Path, other: Path) -> bool:
                 return True
 
 
-def check(source: Path, bundle: Path, *, strict: bool = False) -> dict:
+def check(source: Path, bundle: Path, *, strict: bool = False, system: str | None = None) -> dict:
     """Compare what the source asks for with what *bundle* holds. ``report["ok"]`` is the verdict.
 
     *strict* also fails a resource the source tree itself does not have, which is how a release
-    build made without its submodule is caught.
+    build made without its submodule is caught. *system* is the system the build is for, as a tool
+    pack's manifest names it: this one by default.
     """
     inner = bundle / "_internal"
     root = inner if inner.is_dir() else bundle
+    system = system or THIS_SYSTEM
     asked, unreadable = wanted(source)
     report: dict = {"source": str(source), "bundle_root": str(root), "strict": strict,
-                    "resources": len(asked), "files_checked": 0, "missing": [], "different": [],
-                    "absent_in_source": [], "unreadable_calls": unreadable}
+                    "system": system, "resources": len(asked), "files_checked": 0,
+                    "missing": [], "different": [], "unwanted": [], "absent_in_source": [],
+                    "unreadable_calls": unreadable}
     for parts, places in sorted(asked.items()):
         for shipped in PARTIAL.get(parts, [parts]):
             original = source.joinpath(*shipped)
@@ -149,15 +171,19 @@ def check(source: Path, bundle: Path, *, strict: bool = False) -> dict:
                      [(item, root.joinpath(*shipped) / item.relative_to(original))
                       for item in _files(original)])
             for have, built in pairs:
-                report["files_checked"] += 1
                 shown = built.relative_to(root).as_posix()
+                if shipped == TOOL_PACKS and _pack_system(have) not in (None, system):
+                    if built.is_file():
+                        report["unwanted"].append({"file": shown, "made_for": _pack_system(have)})
+                    continue
+                report["files_checked"] += 1
                 if not built.is_file():
                     report["missing"].append({"file": shown, "asked_at": places})
                 elif not _same_bytes(have, built):
                     report["different"].append({"file": shown, "source": have.stat().st_size,
                                                 "built": built.stat().st_size})
-    report["ok"] = not (report["missing"] or report["different"] or unreadable
-                        or (strict and report["absent_in_source"]))
+    report["ok"] = not (report["missing"] or report["different"] or report["unwanted"]
+                        or unreadable or (strict and report["absent_in_source"]))
     return report
 
 
@@ -169,12 +195,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strict", action="store_true",
                         help="also fail when the source tree itself lacks a resource the app "
                              "asks for (a release build: the submodule must be checked out)")
+    parser.add_argument("--system", choices=("windows", "linux", "macos"),
+                        help="the system the build is for (default: this one)")
     parser.add_argument("--out", type=Path, help="write the report here as JSON")
     args = parser.parse_args(argv)
     if not args.bundle.is_dir():
         print(f"RESOURCE CHECK FAIL: {args.bundle} is not a folder")
         return 1
-    report = check(args.source.resolve(), args.bundle.resolve(), strict=args.strict)
+    report = check(args.source.resolve(), args.bundle.resolve(), strict=args.strict,
+                   system=args.system)
     if args.out:
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     for item in report["missing"]:
@@ -183,6 +212,9 @@ def main(argv: list[str] | None = None) -> int:
     for item in report["different"]:
         print(f"RESOURCE CHECK FAIL: {item['file']} is not the source's file "
               f"({item['built']} bytes in the build, {item['source']} in the source)")
+    for item in report["unwanted"]:
+        print(f"RESOURCE CHECK FAIL: {item['file']} is in the build and is for "
+              f"{item['made_for']}, not {report['system']}")
     for where in report["unreadable_calls"]:
         print(f"RESOURCE CHECK FAIL: the resource_path call at {where} cannot be read from the "
               "source. Give it string arguments, or a computed last part after them.")
