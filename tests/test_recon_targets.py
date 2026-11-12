@@ -82,6 +82,23 @@ def test_large_block_expands_lazily():
     assert list(islice(expand(targets), 5)) == [f"10.0.0.{i}" for i in range(1, 6)]
 
 
+@pytest.mark.parametrize("text", ["127.0.0.1, ::1", "127.0.0.1 , ::1", "127.0.0.1,\n::1"])
+def test_top_level_commas_allow_surrounding_whitespace(text):
+    from src.core.recon.targets import expand, parse_targets
+
+    targets = parse_targets(text)
+    assert targets.count == 2
+    assert list(expand(targets)) == ["127.0.0.1", "::1"]
+
+
+@pytest.mark.parametrize("text", ["127.0.0.1,,::1", "127.0.0.1, ,::1", ",::1", "::1,"])
+def test_empty_comma_items_remain_invalid(text):
+    from src.core.recon.targets import TargetError, parse_targets
+
+    with pytest.raises(TargetError):
+        parse_targets(text)
+
+
 def test_hostname_resolves_only_when_consumed_and_deduplicates():
     from src.core.recon.targets import expand, parse_targets
 
