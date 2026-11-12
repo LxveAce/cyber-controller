@@ -471,21 +471,28 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         raise
 
     sent: list[str] = []
-    asked_at = 0  # how many lines had arrived when the first probe line was written
+    # How many lines had arrived at the moment each probe line was written. It is taken inside
+    # the write the caller admitted, not before: a write can wait for its turn on the port, and
+    # what the board prints during that wait is not an answer to it.
+    written_at: list[int] = []
+
+    def write(cmd: str):
+        def put():
+            written_at.append(len(lines))
+            return _probe_write_completed(conn, cmd)
+        return admitted(put)
+
     try:
         for cmd in probe_commands_for(device):
-            if sent and len(lines) <= asked_at:
+            if sent and len(lines) <= written_at[0]:
                 break  # the line before drew no answer: nothing more goes into the silence
-            seen = len(lines)
-            outcome = admitted(lambda cmd=cmd: _probe_write_completed(conn, cmd))
+            outcome = write(cmd)
             if outcome is NOT_WRITTEN:
                 break  # the caller's rules stopped it, for one a gate that just showed
-            if not sent:
-                asked_at = seen
             sent.append(cmd)
             # Even an uncertain result may have placed bytes on the wire. Observe the already-
             # registered reply channel once, but never replay the command or go on to the next.
-            _wait_for_reply(lines, seen=seen, timeout=timeout, settle=settle)
+            _wait_for_reply(lines, seen=written_at[-1], timeout=timeout, settle=settle)
             if outcome is not True:
                 break
     except Exception:
@@ -514,7 +521,7 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     # was asked, or while no line could be written at all, shows that something is there and
     # nothing more.
     alive = any(ln and ln.strip() for ln in lines)
-    answers = lines[asked_at:] if sent else []
+    answers = lines[written_at[0]:] if sent else []
     firmware, banner = firmware_proof(answers, device, sent)
     if firmware and firmware != (getattr(device, "firmware", "") or ""):
         device.firmware = firmware

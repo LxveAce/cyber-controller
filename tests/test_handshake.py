@@ -300,3 +300,17 @@ def test_lines_from_before_the_first_probe_line_are_not_its_answer():
     res = probe_device(conn, dev, admitted=_run)
     assert conn.writes == ["help", "status"] and res.sent == 2
     assert res.alive and not res.identified and dev.firmware == ""
+
+
+def test_a_line_that_arrives_while_the_write_waits_its_turn_is_not_its_answer():
+    dev = Device(port="C_W")
+    conn = _FakeConn()                     # answers no command
+
+    def after_a_wait(put):
+        for cb in list(conn._cbs):
+            cb("ESP32 Marauder v1.9.1")    # the board spoke while the write was waiting
+        return put()
+
+    res = probe_device(conn, dev, admitted=after_a_wait, timeout=0.05)
+    assert conn.writes == ["help"] and res.sent == 1
+    assert res.alive and not res.identified and dev.firmware == ""
