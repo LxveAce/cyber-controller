@@ -124,9 +124,10 @@ def test_signal_reaches_the_system_webview_window_as_an_interrupt(desktop_shells
     assert signal.getsignal(signum) is before
 
 
-def test_qt_shell_keeps_the_default_action(desktop_shells):
-    """Qt's event loop gives a Python handler no chance to run, so a handler there would only
-    make the process ignore the signal. The Qt shell is left as it was."""
+def test_the_launcher_leaves_the_signals_to_the_qt_shell(desktop_shells):
+    """The Qt shell installs its own handlers, with a timer that lets them run inside Qt's
+    event loop (tests/test_desktop_qt_signals.py). The launcher passing SIGTERM on as an
+    interrupt around it would only replace those."""
     seen, install = desktop_shells
 
     def qt(*a, **k):
