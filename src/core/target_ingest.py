@@ -24,6 +24,7 @@ from src.core.ble_fact_projection import (
     project_report,
 )
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
+from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
 
@@ -85,7 +86,9 @@ class TargetIngestor:
         | None`` (e.g. ``src.protocols.marauder.MarauderProtocol``). Returns the callback (for detach)."""
         with self._callbacks.activity():
             with self._attachment_lock:
-                return self._attach(conn, protocol)
+                callback = self._attach(conn, protocol)
+            self._forget_numbers(getattr(conn, "port", "?"))
+            return callback
 
     def reconcile(self, conn: Any, protocol: Any, *, is_current: Callable[[], bool]) -> Any:
         """Keep a current parser's state, replacing it only when its connection/type changes."""
@@ -100,7 +103,9 @@ class TargetIngestor:
                         and type(self._parsers.get(port)) is type(protocol)
                         and (previous_check is None or previous_check())):
                     return self._attached[port]
-                return self._attach(conn, protocol, is_current=is_current)
+                callback = self._attach(conn, protocol, is_current=is_current)
+            self._forget_numbers(port)
+            return callback
 
     def _remove_pending(self, entry: tuple[Any, Callable]) -> None:
         conn, callback = entry
@@ -386,6 +391,11 @@ class TargetIngestor:
         parser = self._parsers.get(port)
         if parser is None:
             return
+        # A parser that follows the board's own echo of each command (Marauder) has to know
+        # what the host really sent: only that may change what it believes about the list.
+        note = getattr(parser, "note_command", None)
+        if callable(note):
+            note(command)
         norm = " ".join(command.strip().lower().split())
         is_reboot = norm == "reboot" or norm.startswith("reboot ")
         if is_reboot or norm == "sniffbt" or norm.startswith("sniffbt ") or norm == "clearlist -b":
@@ -412,6 +422,13 @@ class TargetIngestor:
                 fn()
             self._invalidate_pool_index(port, TargetType.CLIENT)  # station-list stale-index fix
 
+    def _forget_numbers(self, port: str) -> None:
+        """Drop the list positions this port's access points and clients carry. Called when a
+        new parser takes the port, which knows none, and when the board's list starts again:
+        a number from before points into a list that may no longer be there."""
+        self._invalidate_pool_index(port, TargetType.AP)
+        self._invalidate_pool_index(port, TargetType.CLIENT)
+
     def _invalidate_pool_index(self, port: str, target_type: Any) -> None:
         """Clear the stale per-device scan index on this port's pool targets after its list was
         cleared (see note_command_sent). Guarded so a pool without invalidate_index (a stub) is a
@@ -429,6 +446,8 @@ class TargetIngestor:
         ``on_line`` callback so a single try/except there enforces the "a bad event never breaks
         ingestion" invariant across the whole downstream path, not just ``parse_line``. Same
         branches, same order as the inline routing it replaced."""
+        if getattr(ev, "event_type", "") == "ap_list_restarted":
+            self._forget_numbers(port)
         target = self._event_to_target(ev, port)
         if target is not None:
             if (not target.vendor and target.target_type in _MAC_TARGET_TYPES
@@ -600,6 +619,9 @@ class TargetIngestor:
                 # action. Firmwares that don't emit an index leave it unset (the action is dropped, not
                 # fired on a guessed index).
                 t.extra["index"] = idx
+            ap = client_assoc_bssid(d)
+            if ap is not None:
+                t.extra["ap_mac"] = ap      # the access point the station was seen with
             return t
 
         if et == "ble_found":
