@@ -260,9 +260,32 @@ def test_failed_new_operation_never_carries_previous_release(environment, failur
     answer = complete(env, next_view)
     assert env.checker.snapshot().latest_tag == "v2.0.2"
     if failure == "offline":
-        assert answer["result"] == {"ok": False, "status": "OFFLINE", "current": "2.0.1"}
+        assert answer["result"] == {"ok": False, "status": "OFFLINE", "current": "2.0.1",
+                                    "reason": "offline"}
     else:
         assert answer["result"] is None and answer["error"] == "classification_error"
+
+
+@pytest.mark.parametrize("code", [uc.ERR_OFFLINE, uc.ERR_TIMEOUT, uc.ERR_RATE_LIMITED, uc.ERR_HTTP,
+                                  uc.ERR_PAYLOAD, uc.ERR_TOO_LARGE])
+def test_a_failed_check_reports_why(environment, code):
+    env = environment
+    env.fetch.error = uc._FetchError(code)
+    view = post(env.app, {"schema_version": 2}).get_json()
+    env.checker.start()
+    assert complete(env, view)["result"] == {"ok": False, "status": "OFFLINE", "current": "2.0.1",
+                                             "reason": code}
+
+
+def test_a_rate_limit_and_a_timeout_are_reported_differently(environment):
+    env = environment
+    reasons = []
+    for code in (uc.ERR_RATE_LIMITED, uc.ERR_TIMEOUT):
+        env.fetch.error = uc._FetchError(code)
+        view = post(env.app, {"schema_version": 2}).get_json()
+        env.checker.start()
+        reasons.append(complete(env, view)["result"]["reason"])
+    assert reasons == ["rate_limited", "timeout"]
 
 
 def test_legacy_timeout_does_not_cancel_owner_or_release_other_clients(environment):
@@ -340,7 +363,7 @@ def test_legacy_offline_preserves_previous_tag_and_best_effort_save_failure(envi
     env.checker.start()
     response = post(env.app, {})
     assert response.status_code == 200 and response.get_json() == {
-        "ok": False, "status": "OFFLINE", "current": "2.0.1"}
+        "ok": False, "status": "OFFLINE", "current": "2.0.1", "reason": "offline"}
     assert settings.load_settings()["updates"]["last_seen_latest"] == "v2.0.1"
     assert settings.load_settings()["updates"]["last_check_iso"]
     monkeypatch.setattr(settings, "patch_settings", lambda *a, **k: (_ for _ in ()).throw(OSError("inert")))

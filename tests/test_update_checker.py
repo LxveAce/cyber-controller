@@ -709,6 +709,41 @@ def test_body_read_budget_is_applied_per_read(monkeypatch):
     assert resp._sock.applied[-1] <= 2.0        # the last read's socket timeout was the remaining budget
 
 
+class _HttpErrorOpener:
+    def __init__(self, status, headers):
+        self._status, self._headers = status, headers
+
+    def open(self, req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, self._status, "refused", self._headers, None)
+
+
+@pytest.mark.parametrize("status, headers, expected", [
+    (403, {"X-RateLimit-Remaining": "0"}, uc.ERR_RATE_LIMITED),   # primary limit, 60 an hour per address
+    (403, {"Retry-After": "60"}, uc.ERR_RATE_LIMITED),            # secondary limit
+    (429, {}, uc.ERR_RATE_LIMITED),
+    (403, {"X-RateLimit-Remaining": "41"}, uc.ERR_HTTP),          # forbidden for another reason
+    (404, {}, uc.ERR_HTTP),
+    (500, {}, uc.ERR_HTTP),
+])
+def test_http_refusals_separate_a_rate_limit_from_other_errors(monkeypatch, status, headers, expected):
+    monkeypatch.setattr(uc.flash_core, "_OPENER", _HttpErrorOpener(status, headers))
+    with pytest.raises(uc._FetchError) as ei:
+        uc.fetch_releases_bounded(10.0)
+    assert ei.value.error_code == expected
+
+
+def test_a_rate_limited_check_keeps_its_code_in_the_operation_result():
+    c = uc.UpdateChecker("2.0.1", fetch=_FakeFetch(error=uc._FetchError(uc.ERR_RATE_LIMITED)))
+    try:
+        admitted = c.request_operation()
+        c.start()
+        view = c.wait_operation(admitted.view.runtime_id, admitted.view.operation_id, 5)
+        assert view.result.state == uc.OFFLINE
+        assert view.result.error_code == uc.ERR_RATE_LIMITED
+    finally:
+        c.stop()
+
+
 def test_urlerror_wrapping_timeout_maps_to_timeout_code(monkeypatch):
     class _TimingOutOpener:
         def open(self, req, timeout=None):

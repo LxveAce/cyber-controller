@@ -54,6 +54,7 @@ ERR_TIMEOUT = "timeout"       # the total transfer deadline elapsed
 ERR_TOO_LARGE = "too_large"   # the response body exceeded the byte/item ceiling
 ERR_PAYLOAD = "payload"       # not valid JSON, or not a releases list
 ERR_HTTP = "http_error"       # a non-success HTTP status
+ERR_RATE_LIMITED = "rate_limited"   # GitHub refused the request under its rate limit
 ERR_WORKER_EXIT = "worker_exit"   # the scheduler thread exited unexpectedly (e.g. an injected control signal)
 
 # ── Bounds ──────────────────────────────────────────────────────────────────────────────────────────
@@ -344,7 +345,10 @@ def fetch_releases_bounded(deadline_seconds: float = DEFAULT_FETCH_DEADLINE_SECO
     except _FetchError:
         raise
     except urllib.error.HTTPError as exc:  # a real HTTP status is distinct from offline
-        raise _FetchError(ERR_HTTP) from exc
+        # GitHub answers 429, or 403 with a spent quota or a Retry-After, when it is rate limiting.
+        limited = exc.code == 429 or (exc.code == 403 and (
+            exc.headers.get("X-RateLimit-Remaining") == "0" or exc.headers.get("Retry-After")))
+        raise _FetchError(ERR_RATE_LIMITED if limited else ERR_HTTP) from exc
     except urllib.error.URLError as exc:   # urllib wraps a connect timeout as URLError(TimeoutError(...))
         raise _FetchError(ERR_TIMEOUT if _is_timeout(exc) else ERR_OFFLINE) from exc
     except (TimeoutError, socket.timeout) as exc:  # a direct connect/transport timeout
@@ -814,7 +818,8 @@ class UpdateChecker:
             self._bump_if_changed_locked(before)
             successful = state in (UP_TO_DATE, AVAILABLE)
             finite_error = error_code if error_code in {
-                ERR_OFFLINE, ERR_TIMEOUT, ERR_TOO_LARGE, ERR_PAYLOAD, ERR_HTTP} else ERR_PAYLOAD
+                ERR_OFFLINE, ERR_TIMEOUT, ERR_TOO_LARGE, ERR_PAYLOAD, ERR_HTTP,
+                ERR_RATE_LIMITED} else ERR_PAYLOAD
             result = OperationResult(
                 state, tag if successful else None, url if successful else None,
                 behind if successful else None, self._checked_at, None if successful else finite_error)

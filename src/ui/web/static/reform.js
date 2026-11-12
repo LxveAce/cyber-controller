@@ -1958,15 +1958,12 @@
         onState: function (state) {
           checkBtn.disabled = state.busy;
           checkBtn.setAttribute("aria-busy", String(state.busy));
-          var prefix = state.current ? "v" + state.current.replace(/^[vV]/, "") + " · " : "";
-          var message = { checking: "checking…", error: "check failed", cancelled: "check interrupted — retry",
-            version_unavailable: "version unavailable", offline: prefix + "offline (couldn’t reach GitHub)",
-            up_to_date: prefix + "up to date", version: "Current " + prefix.slice(0, -3) };
-          updStatus.textContent = state.kind === "newer" ? prefix + "update available: " : message[state.kind] || "version unavailable";
-          if (state.kind === "newer") {
+          var line = window.CCUpdatesCard.describe(state);
+          updStatus.textContent = line.text;
+          if (line.link) {
             var link = document.createElement("a");
-            link.href = state.latestURL;
-            link.textContent = state.latestTag;
+            link.href = line.link.url;
+            link.textContent = line.link.text;
             link.target = "_blank";
             link.rel = "noopener";
             updStatus.appendChild(link);

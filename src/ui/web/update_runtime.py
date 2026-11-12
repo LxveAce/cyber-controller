@@ -29,7 +29,8 @@ class UpdateAvailability:
         result = view.result
         current = self.checker.snapshot().current
         if result.state == OFFLINE:
-            return {"ok": False, "status": "OFFLINE", "current": current}
+            return {"ok": False, "status": "OFFLINE", "current": current,
+                    "reason": result.error_code}
         if result.state not in (UP_TO_DATE, AVAILABLE):
             return None
         return {"ok": True, "status": "NEWER" if result.state == AVAILABLE else "UP_TO_DATE",
