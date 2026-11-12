@@ -35,6 +35,7 @@ function setup(src) {
     chipOn(el) { return !!(el && el._on); },
     setChip(el, on) { if (el) el._on = !!on; },
     setSelect(el, val) { if (el) el.value = String(val); },
+    setDepth() {},
   });
   vm.runInContext(src, ctx);
   return {
@@ -48,7 +49,7 @@ function setup(src) {
 const VALID = {
   ok: true,
   settings: {
-    serial: { default_baud: 115200 }, flash: { flash_baud: null },
+    serial: { default_baud: 115200 }, flash: { flash_baud: null }, interface: { mode: "pro" },
     updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },
