@@ -16,6 +16,7 @@ the caller's POSIX ``chmod`` path stays the fallback.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +104,24 @@ def _current_user_sid() -> str | None:
         return None
 
 
+def _icacls_program() -> str:
+    """Full path of icacls in the Windows system folder.
+
+    Started by bare name, the program is whatever the search path finds first, and on some
+    setups that begins with the folder the app was started from.
+    """
+    try:
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(260)
+        length = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
+        if 0 < length < len(buffer):
+            return os.path.join(buffer.value, "icacls.exe")
+    except Exception:  # noqa: BLE001 -- fall back to the documented location
+        pass
+    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")
+
+
 def _run_icacls(path: Path, grant_spec: str) -> bool:
     sid = _current_user_sid()
     if not sid:
@@ -112,7 +131,7 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
                     "(may be readable by other local accounts)", path)
         return False
     cmd = [
-        "icacls", str(path),
+        _icacls_program(), str(path),
         "/inheritance:r",
         "/grant:r", f"*{sid}:{grant_spec}",
         "/grant:r", f"{_SYSTEM_SID}:{grant_spec}",
