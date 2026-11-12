@@ -58,6 +58,7 @@ from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, Macr
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
+from src.ui.web import gate_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
@@ -495,6 +496,10 @@ def create_app(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
         load_settings=lambda: app_settings.load_settings(),
         patch_settings=lambda changes: app_settings.patch_settings(changes))
+
+    gate_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     # A process-local HMAC key keeps clients from deriving job owner IDs.
     from src.core import tool_jobs as _tool_jobs

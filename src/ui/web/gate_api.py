@@ -1,0 +1,203 @@
+"""The access gate from inside the app: a password, a key, the policy, a recovery code, and
+removing the gate.
+
+Every route here changes what protects the app. So every one is refused unless it is asked at
+this computer: the app open to this computer alone, the request from this computer, and no proxy
+in between. A signed-in device on the network reads the gate's state (``/api/gate-status``) and
+nothing more.
+
+A gate that is set is asked again before it is changed: the current admin password, the key in
+its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
+does not count toward the duress wipe, because the session is already open.
+
+No secret is logged, audited or put into an address. The audit trail records that a change was
+made and by which route.
+"""
+from __future__ import annotations
+
+from ipaddress import ip_address
+from typing import Any, Callable
+
+from flask import jsonify, request, session
+
+from src.security import access_gate, gate_admin
+from src.security import physical_key as pk
+
+_FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
+
+
+class _Refused(Exception):
+    def __init__(self, status: int, error: str, message: str) -> None:
+        super().__init__(message)
+        self.status, self.body = status, {"error": error, "message": message}
+
+
+def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
+             local_only: bool, behind_proxy: bool) -> None:
+    """Add the ``/api/gate`` routes to *app*.
+
+    *local_only* says the app is open to this computer alone. *behind_proxy* says a proxy is
+    trusted to speak for other addresses. Behind one, every request arrives from this computer,
+    so none can be told to have been made at it.
+    """
+
+    def refusals(view):
+        def wrapped(*args, **kwargs):
+            try:
+                return view(*args, **kwargs)
+            except _Refused as refused:
+                return jsonify(refused.body), refused.status
+        wrapped.__name__ = view.__name__
+        return wrapped
+
+    def here() -> None:
+        """Refuse unless the request was made at this computer. It comes before everything
+        else in a route: a device on the network must not reach the gate's failure count."""
+        try:
+            at_this_computer = ip_address(request.remote_addr or "").is_loopback
+        except ValueError:
+            at_this_computer = False
+        forwarded = any(name in request.headers for name in _FORWARDED)
+        if not (local_only and at_this_computer and not behind_proxy and not forwarded):
+            raise _Refused(403, "not_here", "The access gate is changed only at this computer: "
+                           "in the app's own window, or in a browser on it while the app is "
+                           "open to this computer alone.")
+
+    def sent(*fields: str) -> dict:
+        data = request.get_json(force=True, silent=True)
+        if not isinstance(data, dict) or set(data) - {*fields, "_csrf"}:
+            raise _Refused(400, "invalid", "Send only: " + ", ".join(fields) + ".")
+        for name in fields:
+            if name in data and data[name] is not None and type(data[name]) is not str:
+                raise _Refused(400, "invalid", f"{name} is text.")
+        return data
+
+    def proved(data: dict) -> str | None:
+        """The answer to the gate's question, once the gate has taken it."""
+        if pk.config_is_corrupt():
+            raise _Refused(409, "corrupt", "The access gate's settings cannot be read. Close "
+                           "the app and start it with --recover-gate.")
+        current = data.get("current") or None
+        granted, why = access_gate.prove(current)
+        if not granted:
+            raise _Refused(403, "not_proved", why)
+        return current
+
+    def vault_for(current: str | None):
+        return access_gate.open_vault_for_change((lambda: current) if current else None)
+
+    def done(action: str, **also: Any):
+        audit(action, user=session.get("user"))
+        return jsonify({"ok": True, "state": access_gate.gate_state(), **also})
+
+    def change(make: Callable[[], Any]) -> Any:
+        try:
+            return make()
+        except gate_admin.Refused as refused:
+            raise _Refused(409, "refused", str(refused)) from None
+
+    @app.route("/api/gate/drives")
+    @requires_auth
+    @refusals
+    def gate_drives():
+        here()
+        return jsonify({"drives": [str(drive) for drive in pk.list_removable_drives()]})
+
+    @app.route("/api/gate/password", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_password():
+        here()
+        data = sent("new", "current")
+        new = data.get("new")
+        if not new:
+            raise _Refused(400, "invalid", "Type the new admin password.")
+        current = proved(data)
+        change(lambda: gate_admin.change_password(new, vault_for(current)))
+        access_gate.adopt_vault(new)
+        return done("gate_password_set")
+
+    @app.route("/api/gate/key", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_key():
+        here()
+        data = sent("drive", "current")
+        drive = data.get("drive")
+        if drive not in [str(found) for found in pk.list_removable_drives()]:
+            raise _Refused(400, "invalid", "Pick one of the removable drives that are in now.")
+        current = proved(data)
+        try:
+            key_id = change(lambda: gate_admin.enroll_key(drive, vault_for(current)))
+        except OSError as failed:
+            raise _Refused(500, "not_written", f"The key could not be written to {drive} "
+                           f"({failed}). Nothing was changed.") from None
+        access_gate.adopt_vault()
+        return done("gate_key_made", key_id=key_id)
+
+    @app.route("/api/gate/policy", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_policy():
+        here()
+        data = sent("policy", "current")
+        proved(data)
+        try:
+            pk.set_policy(data.get("policy"))
+        except ValueError as unusable:
+            raise _Refused(400, "invalid", str(unusable)) from None
+        return done("gate_policy_set")
+
+    @app.route("/api/gate/recovery-code", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_recovery_code():
+        here()
+        current = proved(sent("current"))
+        code = change(lambda: gate_admin.make_recovery_code(vault_for(current)))
+        return done("gate_recovery_code_made", code=code)
+
+    @app.route("/api/gate/recovery-code/confirm", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_recovery_code_confirm():
+        # The code itself is what is asked for here: only the page that was shown it has it.
+        here()
+        code = sent("code").get("code")
+        change(lambda: gate_admin.confirm_recovery_code(code, access_gate.get_current_vault()))
+        return done("gate_recovery_code_confirmed")
+
+    @app.route("/api/gate/recovery-code/drop", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_recovery_code_drop():
+        here()
+        current = proved(sent("current"))
+        change(lambda: gate_admin.drop_unconfirmed_recovery_code(vault_for(current)))
+        return done("gate_recovery_code_dropped")
+
+    @app.route("/api/gate/recovery-code/remove", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_recovery_code_remove():
+        here()
+        current = proved(sent("current"))
+        change(lambda: gate_admin.remove_recovery_code(vault_for(current)))
+        return done("gate_recovery_code_removed")
+
+    @app.route("/api/gate/remove", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_remove():
+        here()
+        current = proved(sent("current"))
+        kept = change(lambda: gate_admin.remove_gate(vault_for(current)))
+        return done("gate_removed", vault_kept=kept)

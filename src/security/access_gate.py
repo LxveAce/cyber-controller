@@ -73,6 +73,41 @@ def revoke_current_vault() -> None:
         _UNLOCKED_WITH_RECOVERY = False
 
 
+def prove(current: Optional[str] = None) -> Tuple[bool, str]:
+    """Ask the gate again, from inside the running app, before a change of the gate.
+
+    ``(True, "")`` when the gate is satisfied by *current* (the admin password or the recovery
+    code) or by the key that is in, and when there is no gate to satisfy. Otherwise false and
+    the reason. Nothing is counted when nothing was presented. A wrong answer is a failed
+    attempt for the cooldown and not for the duress wipe.
+    """
+    if not pk.is_configured():
+        return True, ""
+    if not current and not pk.key_alone_suffices():
+        cfg = pk.load_config()
+        ways = ["the current admin password"] if cfg.get("password") else []
+        if pk.has_recovery():
+            ways.append("the recovery code")
+        return False, ("Type " + " or ".join(ways) if ways else "Put the key in its drive") + (
+            ", or put the key in its drive." if ways and cfg.get("key") else ".")
+    granted, why = pk.check_access(password=current or None, allow_wipe=False)
+    return granted, "" if granted else why
+
+
+def adopt_vault(password: Optional[str] = None) -> bool:
+    """Open the vault for the running session after the gate was changed from inside the app.
+
+    A first password or key makes the vault, and a session that started with no gate holds no
+    open vault. Encrypted macros and node keys then work without a restart. True when the
+    session holds the open vault.
+    """
+    global _CURRENT_VAULT
+    with vault_session():
+        if _CURRENT_VAULT is None or not _CURRENT_VAULT.is_current():
+            _CURRENT_VAULT = gate_admin.settle(password)
+        return _CURRENT_VAULT is not None
+
+
 # ── enforcement (startup) ────────────────────────────────────────────
 
 def _uses_gui_unlock(ui: str | None) -> bool:
@@ -234,6 +269,7 @@ def gate_state() -> dict:
         "has_key": cfg.get("key") is not None,
         "key_id": key.get("key_id"),
         "has_recovery": "recovery" in cfg or code_waits,
+        "recovery_confirmed": "recovery" in cfg,
         "recovery_unconfirmed": code_waits,
         "unlocked_with_recovery": _UNLOCKED_WITH_RECOVERY,
         "vault_kept_open": state == "unconfigured" and "open" in cfg,
@@ -250,7 +286,10 @@ def gate_state() -> dict:
 def _recovery_words(state: dict) -> str:
     if not state["has_recovery"]:
         return "not set"
-    return "set, and a new one waits to be confirmed" if state["recovery_unconfirmed"] else "set"
+    if not state["recovery_unconfirmed"]:
+        return "set"
+    return ("set, and a new one waits to be confirmed" if state["recovery_confirmed"]
+            else "made, and waits to be confirmed")
 
 
 def state_line() -> str:
