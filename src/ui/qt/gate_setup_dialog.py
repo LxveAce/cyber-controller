@@ -209,7 +209,9 @@ class GateSetupDialog(QDialog):
         # never desync. Committing the verifier first (as this did before) left a changed password
         # that passes the gate but can no longer unwrap the DEK — a permanent, silent vault lockout.
         unlock = {}
-        if pk.has_physical_key():
+        # The present key only helps when the vault has a key slot. A key that is in the gate
+        # but not in the vault opens nothing, and offering it would skip the password prompt.
+        if pk.has_physical_key() and vault.is_provisioned() and "key" in vault.factors():
             ks = pk.present_key_secret()
             if ks:
                 unlock["key"] = ks
@@ -278,14 +280,26 @@ class GateSetupDialog(QDialog):
         self._refresh()
 
     def _clear(self) -> None:
+        # The app refuses to start when a vault exists and no gate is configured, so with a
+        # vault on disk a cleared gate does not mean a start without a prompt. Say which it is.
         if QMessageBox.question(
                 self, "Clear access gate",
-                "Remove the admin password and physical key so the app starts without prompting?\n\n"
-                "(The encrypted vault file is left in place — its data stays encrypted.)",
+                "Remove the admin password, the physical key and the duress threshold?\n\n"
+                + ("The encrypted vault is left in place, and the app stays locked on the next "
+                   "launch while it exists. To finish, remove the vault files by hand."
+                   if vault.exists() else "The app will then start without asking."),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         pk.clear_admin_password()
         pk.remove_physical_key()
         pk.disarm_duress_wipe()  # clearing the gate must also disarm the opt-in wipe (parity with the CLI)
-        QMessageBox.information(self, "Access gate", "Access gate cleared. Applies on next launch.")
+        if vault.exists():
+            QMessageBox.information(
+                self, "Access gate",
+                "Password, key and duress threshold removed. The encrypted vault is still there, "
+                "so the app stays locked on the next launch until these files are removed:\n\n"
+                f"    {vault._data_path()}\n    {vault._hdr_path()}")
+        else:
+            QMessageBox.information(
+                self, "Access gate", "Access gate cleared. The app will start without asking.")
         self._refresh()
