@@ -351,21 +351,37 @@ async def _reverse_name(address: str, timeout: float, should_cancel=lambda: Fals
         return ""
 
 
-async def _close(writer, timeout):
+class _CloseTimeout(RuntimeError):
+    pass
+
+
+async def _close(writer, timeout, pending=None):
     writer.close()
     closed = asyncio.create_task(writer.wait_closed())
+    if pending is not None:
+        pending.add(closed)
+
+    def finished(task):
+        if pending is not None:
+            pending.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    closed.add_done_callback(finished)
     try:
         await asyncio.wait_for(asyncio.shield(closed), timeout)
     except (OSError, TimeoutError):
         writer.transport.abort()
-        await asyncio.sleep(0)
+        try:
+            await asyncio.wait_for(asyncio.shield(closed), timeout)
+        except TimeoutError:
+            if not closed.done():
+                raise _CloseTimeout("A connection did not close after it was aborted.") from None
+        except OSError:
+            pass
     except asyncio.CancelledError:
         writer.transport.abort()
         raise
-    finally:
-        if not closed.done():
-            closed.cancel()
-        await asyncio.gather(closed, return_exceptions=True)
 
 
 async def _read(reader, timeout):
@@ -445,6 +461,14 @@ def run_scan(
         scanner=f"Cyber Controller {__version__}",
     )
     resolution_failed = False
+    closing = set()
+
+    async def close_connection(writer):
+        try:
+            await _close(writer, options.timeout_s, closing)
+        except _CloseTimeout as error:
+            result.state, result.message = "failed", str(error)
+            raise
 
     def extra_addresses(name, selected, others):
         unused = ", ".join(f"{address} (not scanned)" for address in others)
@@ -494,7 +518,7 @@ def run_scan(
 
         async def probe(address, port, services):
             async with semaphore:
-                if should_cancel():
+                if should_cancel() or result.state == "failed":
                     return None
                 found = Port(protocol="tcp", port=port)
                 try:
@@ -518,8 +542,9 @@ def run_scan(
                                 address, port, reader, writer, options.timeout_s, result.warnings
                             )
                         except (ssl.SSLError, TimeoutError):
-                            await _close(writer, options.timeout_s)
-                            if should_cancel():
+                            original, writer = writer, None
+                            await close_connection(original)
+                            if should_cancel() or result.state == "failed":
                                 return found
                             reader, writer = await asyncio.wait_for(
                                 open_connection(address, port), options.timeout_s
@@ -542,7 +567,8 @@ def run_scan(
                 except (OSError, TimeoutError):
                     result.warnings.append(f"Service probing did not finish on {address}:{port}.")
                 finally:
-                    await _close(writer, options.timeout_s)
+                    if writer is not None:
+                        await close_connection(writer)
                 return found
 
         async def scan_ports(address, ports, services):
@@ -550,7 +576,7 @@ def run_scan(
             found = []
 
             async def worker():
-                while not should_cancel():
+                while not should_cancel() and result.state != "failed":
                     port = next(pending, None)
                     if port is None:
                         return
@@ -558,7 +584,16 @@ def run_scan(
                     if item is not None:
                         found.append(item)
 
-            await asyncio.gather(*(worker() for _ in range(min(len(ports), options.concurrency))))
+            workers = [
+                asyncio.create_task(worker()) for _ in range(min(len(ports), options.concurrency))
+            ]
+            try:
+                await asyncio.gather(*workers)
+            finally:
+                for task in workers:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
             return sorted(found, key=lambda item: item.port)
 
         async for address, name in resolved_targets():
@@ -624,10 +659,24 @@ def run_scan(
             if targets.count:
                 on_progress(min(99, len(result.hosts) * 100 // targets.count))
 
+    async def scan_and_close():
+        try:
+            await scan_all()
+        finally:
+            # No worker can reuse a writer after scan_all has drained its workers.
+            pending = tuple(closing)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
     on_output(result.command)
     on_progress(0)
-    asyncio.run(scan_all())
-    result.state = "cancelled" if should_cancel() else "done"
+    try:
+        asyncio.run(scan_and_close())
+    except _CloseTimeout:
+        pass
+    if result.state != "failed":
+        result.state = "cancelled" if should_cancel() else "done"
     if result.state == "done" and not result.hosts and resolution_failed:
         result.state, result.message = "failed", "No targets could be resolved."
     neighbours = read_neighbours()
