@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from typing import Optional, Tuple
 
 from src.core.display import can_show_windows
+from src.security import gate_admin
 from src.security import physical_key as pk
 from src.security import vault
 from src.security.macro_storage_owner import storage_fence
@@ -108,25 +109,17 @@ def enforce(ui: str | None) -> bool:
         return False
 
     # Open the gate-keyed vault with the factor(s) actually provided. Until this point the data is
-    # ciphertext on disk and the key material does not exist in memory.
-    if vault.is_provisioned():
-        avail = {}
-        if pw:
-            avail["password"] = pw.encode("utf-8")
-        try:
-            secret = pk.present_key_secret() if pk.has_physical_key() else None
-        except Exception:  # pragma: no cover
-            secret = None
-        if secret is not None:
-            avail["key"] = secret
-        try:
-            with vault_session():
-                _CURRENT_VAULT = vault.open_vault(avail)
-        except Exception:  # pragma: no cover
-            revoke_current_vault()
-        if _CURRENT_VAULT is None:
-            log.warning("Gate satisfied but the encrypted vault could not be opened with the "
-                        "supplied factor(s); protected data stays locked this session.")
+    # ciphertext on disk and the key material does not exist in memory. A factor change that was
+    # cut short is finished or undone here first (src/security/gate_admin.py).
+    try:
+        with vault_session():
+            _CURRENT_VAULT = gate_admin.settle(pw)
+    except Exception:  # noqa: BLE001 (the gate is passed: a vault fault must not undo that)
+        log.warning("The encrypted vault could not be opened", exc_info=True)
+        revoke_current_vault()
+    if _CURRENT_VAULT is None and vault.exists():
+        log.warning("Gate satisfied but the encrypted vault could not be opened with the "
+                    "supplied factor(s); protected data stays locked this session.")
     return True
 
 
@@ -173,49 +166,46 @@ def status_cli() -> int:
     return 0
 
 
+def open_vault_for_change(ask_password=None) -> Optional["vault.Vault"]:
+    """The open vault, which a change of the gate's factors needs in hand.
+
+    It is the vault this session unlocked. Failing that it is opened with the key that is
+    present, and failing that with a password from *ask_password*, a callable that returns what
+    the user typed or None. None when there is no vault or it cannot be opened: the caller must
+    then leave an existing vault alone, and :mod:`gate_admin` refuses for it.
+    """
+    current = get_current_vault()
+    if current is not None and current.is_current():
+        return current
+    if not vault.is_provisioned():
+        return None
+    key = pk.present_key_secret()
+    handle = vault.open_vault({"key": key}) if key is not None else None
+    if handle is None and ask_password is not None and "password" in vault.factors():
+        typed = ask_password()
+        if typed:
+            handle = vault.open_vault({"password": typed.encode("utf-8")})
+    return handle
+
+
+def _ask_current_password() -> Optional[str]:
+    return getpass.getpass("  Current admin password (to open the encrypted vault): ") or None
+
+
 def set_password_cli() -> int:
     print("=== Set Cyber Controller admin password ===")
-    # Gather the factor(s) that already unlock an EXISTING vault so we can RE-KEY it under the new
-    # password. Re-keying the 'password' slot needs a currently-valid factor to unwrap the DEK: the
-    # physical key (if present) OR the OLD password. Without this, CHANGING a password-only vault's
-    # password desyncs the gate verifier from the vault keyslot and permanently locks the vault (the
-    # new password passes the gate but can no longer unwrap the DEK).
-    unlock = {}
-    # Only try to unwrap with the physical key if it is actually a vault keyslot. The gate verifier and
-    # the vault can drift out of sync (e.g. --create-physical-key stored the gate key but the vault
-    # set_factor('key',…) was rejected for a missing admin password), leaving has_physical_key() True
-    # while the vault has no 'key' slot. Unlocking with a non-existent slot can't unwrap the DEK and,
-    # by populating `unlock`, would skip the current-password fallback below — permanently blocking the
-    # change while the USB is inserted. Mirror the 'password' branch's `in vault.factors()` guard.
-    if pk.has_physical_key() and vault.is_provisioned() and "key" in vault.factors():
-        ks = pk.present_key_secret()
-        if ks:
-            unlock["key"] = ks
-    if not unlock and vault.is_provisioned() and "password" in vault.factors():
-        existing = getpass.getpass("  Current admin password (to re-key the vault): ") or None
-        if existing:
-            unlock["password"] = existing.encode("utf-8")
+    # Everything is asked for before anything is written.
+    authority = open_vault_for_change(_ask_current_password)
     pw = getpass.getpass("  New admin password: ")
     pw2 = getpass.getpass("  Confirm: ")
     if not pw or pw != pw2:
         print("Passwords empty or do not match — aborted.", file=sys.stderr)
         return 2
-    # Re-key the vault BEFORE committing the new gate verifier so the two stay in sync: if the vault
-    # can't be unlocked to re-key it, abort WITHOUT changing the gate password (both keep their old,
-    # matching state) rather than leaving the gate on the new password and the vault on the old one.
     try:
-        vault.set_factor("password", pw.encode("utf-8"), unlock_with=unlock or None)
-    except vault.NeedExistingFactor:
-        options = []
-        if vault.is_provisioned() and "password" in vault.factors():
-            options.append("the current admin password")
-        if pk.has_physical_key():
-            options.append("insert the physical key")
-        need = " or ".join(options) if options else "an existing unlock factor"
-        print(f"Admin password NOT changed: the encrypted vault could not be unlocked to re-key it. "
-              f"Provide {need} and re-run --set-admin-password.", file=sys.stderr)
+        gate_admin.change_password(pw, authority)
+    except gate_admin.Refused as refused:
+        print(f"Admin password NOT changed. {refused}", file=sys.stderr)
         return 2
-    pk.set_admin_password(pw)
     print("Admin password set; encrypted vault keyslot provisioned (salted scrypt; no plaintext).")
     _print_policy_hint()
     return 0
@@ -273,27 +263,20 @@ def create_key_cli(key_drive: str | None = None) -> int:
         else:
             print("No drive chosen — aborted.", file=sys.stderr)
             return 2
+    # The vault is opened before anything is written: a new key has to be given a slot in it,
+    # and a key that replaces the only factor would otherwise leave nothing that opens it.
+    authority = open_vault_for_change(_ask_current_password)
     try:
-        kid = pk.create_physical_key(target)
-    except (OSError, NotADirectoryError) as exc:
-        print(f"Failed to write the key to {target}: {exc}", file=sys.stderr)
+        kid = gate_admin.enroll_key(target, authority)
+    except gate_admin.Refused as refused:
+        print(f"Physical key NOT created. {refused}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"Physical key NOT created: {target} could not be written ({exc}). "
+              "Nothing was changed.", file=sys.stderr)
         return 1
     print(f"\nPhysical key {kid} written to {target} (as {pk.KEY_FILENAME}).")
-    # Provision the vault keyslot for the key (creating the vault on first factor).
-    from pathlib import Path
-    secret = pk._read_key_secret(Path(target) / pk.KEY_FILENAME)
-    unlock = {}
-    if pk.has_admin_password():
-        existing = getpass.getpass("  Existing admin password (to add this key to the vault): ") or None
-        if existing:
-            unlock["password"] = existing.encode("utf-8")
-    try:
-        if secret is not None:
-            vault.set_factor("key", secret, unlock_with=unlock or None)
-            print("Encrypted vault keyslot provisioned for the physical key.")
-    except vault.NeedExistingFactor:
-        print("The vault keyslot for this key was NOT added (existing admin password required). "
-              "Re-run --create-physical-key and enter the admin password to add it.", file=sys.stderr)
+    print("It opens the encrypted vault." if vault.is_provisioned() else "")
     print("Keep this USB safe. Anyone with this file (or a copy) holds the key — this deters casual")
     print("access; it is not proof against an adversary who can copy the USB.")
     _print_policy_hint()

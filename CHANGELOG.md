@@ -107,6 +107,12 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Installed Windows app: every start wrote a warning and a traceback about a splash screen into the log. Only the single-file download has a splash.
 - Windows installer: an upgrade removes the old version's program files first. A file that a new version no longer has used to stay in the program folder.
 - Windows installer: installing or uninstalling while Cyber Controller is running stops and asks for it to be closed.
+- Access gate: making a new physical key for a gate that has only a key no longer destroys the encrypted vault. The new key used to be written over the old one before the vault had been re-keyed, and the node keys, the container key and every encrypted macro were lost. A key is now replaced in steps that leave the old key or the new one working at every moment, a crash or a pulled stick included.
+- Access gate: changing the admin password is safe against a crash in the same way. A crash at the wrong moment used to leave a gate that took the old password and a vault that took the new one.
+- Access gate: a key cannot be made in a folder the app never looks in. It used to be accepted, could then never be presented, and the default policy asked for it at the next start.
+- Access gate: a key file that belongs to another installation is never written over.
+- Access gate: a key the gate accepts and the vault does not know, which older versions could leave behind, gets its place in the vault at the next unlock.
+- `--create-physical-key` and `--set-admin-password` say when a change was refused, say that nothing was changed, and exit with a code that is not zero.
 
 ## [2.0.1] — 2026-09-04
 
