@@ -57,9 +57,11 @@ def test_station_fields_are_parsed_correctly() -> None:
     assert first["ap_ssid"] == "HomeNet"
     assert first["ap_mac"] == "B4:BF:E9:11:19:AD"   # Marauder-compatible key for downstream ingest
     assert first["ap_vendor"] == "Espressif"
-    assert first["index"] == 0                      # the device's own [idx]
+    assert first["station_index"] == 0              # the device's own [idx] in the STATION list
     assert clients[1].data["client_mac"] == "AA:BB:CC:DD:EE:F1"
-    assert clients[1].data["index"] == 1
+    assert clients[1].data["station_index"] == 1
+    # `index` is what `select -a` takes: the AP's position. This scan never listed the AP.
+    assert "index" not in first
 
 
 def test_intermediate_lines_return_none_emit_on_closing_ap_vendor() -> None:
@@ -106,4 +108,4 @@ def test_station_resolves_end_to_end_to_a_client_target() -> None:
     t = TargetIngestor._event_to_target(ev, "COM4")
     assert t is not None
     assert t.mac == "AA:BB:CC:DD:EE:F0"
-    assert t.extra.get("index") == 0
+    assert "index" not in t.extra  # no AP position known, so no `select -a` action is offered

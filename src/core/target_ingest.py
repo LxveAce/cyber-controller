@@ -403,6 +403,9 @@ class TargetIngestor:
             # Deauth-AP {index} action is dropped until the AP is re-seen (which re-assigns a fresh
             # ordinal). Not-re-seen rows would otherwise mis-bind `select ap {index}` to a wrong AP.
             self._invalidate_pool_index(port, TargetType.AP)
+            # A client is acted on through its AP (`select -a {index}` on Marauder and GhostESP),
+            # so the index a client carries points into the AP list that was just cleared.
+            self._invalidate_pool_index(port, TargetType.CLIENT)
         if is_reboot or norm.startswith("clearlist -s"):
             fn = getattr(parser, "reset_station_index", None)
             if callable(fn):

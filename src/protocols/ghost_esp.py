@@ -127,6 +127,9 @@ _RE_TRK_MAC = re.compile(r"^MAC:\s*([\da-fA-F:]{17})", re.IGNORECASE)
 _RE_TRK_NAME = re.compile(r"^Name:\s*([^,\n]*)", re.IGNORECASE)
 _RE_TRK_RSSI = re.compile(r"^RSSI:\s*(-?\d+)\s*dBm", re.IGNORECASE)
 
+# AP positions kept for station lookups. A long scan near rotating BSSIDs must not grow it forever.
+_MAX_AP_POSITIONS = 2048
+
 
 class GhostESPProtocol(BaseProtocol):
     """Parser and command formatter for GhostESP firmware."""
@@ -139,6 +142,9 @@ class GhostESPProtocol(BaseProtocol):
         # (gated on `select -a {index}`) is dropped by the resolver and never offered.
         self._ap_index = 0
         self._ap_indices: dict[str, int] = {}
+        # Where each reported AP sits in the device's AP list (its own [idx], or the ordinal above),
+        # by upper-cased BSSID. A station is acted on through its AP, so its record needs this.
+        self._ap_positions: dict[str, int] = {}
         # In-progress multi-line AP record (GhostESP-Revival streams SSID/BSSID/RSSI/Channel + optional
         # Security/Band/PMF/Vendor as separate lines); filled across calls, DEFERRED-emitted on the next
         # `[n] SSID` / the next non-AP line / flush(). Complete = has bssid + channel.
@@ -162,6 +168,13 @@ class GhostESPProtocol(BaseProtocol):
         command sink; a UI-only Clear that never reaches the device must NOT call this."""
         self._ap_index = 0
         self._ap_indices.clear()
+        self._ap_positions.clear()
+
+    def _note_ap_position(self, bssid: str, index: int) -> None:
+        self._ap_positions.pop(bssid.upper(), None)
+        self._ap_positions[bssid.upper()] = index
+        if len(self._ap_positions) > _MAX_AP_POSITIONS:
+            del self._ap_positions[next(iter(self._ap_positions))]
 
     def _assign_ap_index(self, bssid: str) -> int:
         existing = self._ap_indices.get(bssid)
@@ -226,6 +239,7 @@ class GhostESPProtocol(BaseProtocol):
         for key in ("encryption", "pmf", "band", "vendor"):
             if key in rec:
                 data[key] = rec[key]
+        self._note_ap_position(data["bssid"], data["index"])
         return ParsedEvent(event_type="ap_found", data=data, raw=rec.get("_raw", ""))
 
     def flush(self) -> "ParsedEvent | None":
@@ -250,6 +264,8 @@ class GhostESPProtocol(BaseProtocol):
         m = _RE_AP.search(line)
         if m:
             bssid = m.group(2)
+            index = self._assign_ap_index(bssid)
+            self._note_ap_position(bssid, index)
             return ParsedEvent(
                 event_type="ap_found",
                 data={
@@ -257,7 +273,7 @@ class GhostESPProtocol(BaseProtocol):
                     "bssid": bssid,
                     "channel": int(m.group(3)),
                     "rssi": int(m.group(4)),
-                    "index": self._assign_ap_index(bssid),
+                    "index": index,
                 },
                 raw=line,
             )
@@ -293,7 +309,8 @@ class GhostESPProtocol(BaseProtocol):
             rec: dict = {"client_mac": m.group(1)}
             mi = _RE_STA_INDEX.match(line)
             if mi:
-                rec["index"] = int(mi.group(1))
+                # The station list has its own numbering. It is not a `select -a` position.
+                rec["station_index"] = int(mi.group(1))
             self._sta_record = rec
             return None
         if self._sta_record is not None:
@@ -313,6 +330,12 @@ class GhostESPProtocol(BaseProtocol):
             if m:
                 rec, self._sta_record = self._sta_record, None
                 rec["ap_vendor"] = m.group(1).strip().rstrip(",").strip()
+                # "Deauth Client" runs `select -a {index}`, so the index a client carries is its
+                # AP's position in the AP list. An AP this scan has not listed leaves it unset and
+                # the action is not offered, instead of selecting whatever AP sits at a guess.
+                ap_position = self._ap_positions.get(rec.get("ap_mac", "").upper())
+                if ap_position is not None:
+                    rec["index"] = ap_position
                 return ParsedEvent(event_type="client_found", data=rec, raw=line)
 
         # Handshake captured (WPA/EAPOL) — three-line record; emit on the AP line, swallow the Pair line
