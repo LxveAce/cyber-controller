@@ -152,3 +152,14 @@ def test_unicode_script_limit_is_bytes(monkeypatch):
     )
     assert scan.pre_scripts[0].output == "éé"
     assert any("script text limit" in warning for warning in scan.warnings)
+
+
+def test_unicode_element_truncation_independent_of_chunk_size(monkeypatch):
+    from src.core.recon import nmap_xml
+
+    monkeypatch.setattr(nmap_xml, "MAX_SCRIPT_BYTES", 3)
+    data = '<nmaprun><prescript><script><elem>ééx</elem></script></prescript></nmaprun>'.encode()
+    feed = nmap_xml.NmapXmlFeed()
+    for byte in data:
+        feed.feed(bytes([byte]))
+    assert feed.close() == nmap_xml.parse_nmap_xml(data)
