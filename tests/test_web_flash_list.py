@@ -156,7 +156,8 @@ def page(monkeypatch, tmp_path):
 
 
 def _rows(page):
-    return re.findall(r'<div class="fwrow"[^>]*data-name="[^"]*"[^>]*>.*?</div>', page, flags=re.S)
+    return re.findall(r'<div class="fwrow(?: [^"]*)?"[^>]*data-name="[^"]*"[^>]*>.*?</div>', page,
+                      flags=re.S)
 
 
 def test_page_offers_flash_only_on_flashable_rows(page, profiles):
