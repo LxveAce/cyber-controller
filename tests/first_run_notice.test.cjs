@@ -32,6 +32,7 @@ function setup(due) {
   const els = {
     "first-run": makeEl("overlay"), "first-run-text": makeEl("text"), "first-run-accept": makeEl("accept"),
     "first-run-status": makeEl("status"), app: makeEl("app"),
+    rail: makeEl("rail"), "rail-menu": makeEl("menu"),
   };
   els["first-run"].hidden = !due;
   if (due) els.app.setAttribute("aria-hidden", "true");   // as the template renders it
