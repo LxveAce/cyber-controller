@@ -1,27 +1,66 @@
-"""Regression coverage for access-gate prompt selection.
+"""Which unlock prompt the access gate shows.
 
-The active native UI name is ``desktop``.  A stale legacy-only check made that
-mode fall through to the console prompt even though the Qt unlock dialog is the
-appropriate access-gate surface.
+A person who can see a window gets the dialog in both interface modes. The console prompt is for
+a host with no display, and for the gate commands that are typed into a terminal. The dialog and
+the console prompt are doubles here: nothing is shown and nothing is read.
 """
+
+import sys
+import types
+
+import pytest
 
 from src import app
 from src.security import access_gate
 from src.security.access_gate import _uses_gui_unlock
 
 
-def test_current_desktop_mode_uses_gui_unlock():
-    assert _uses_gui_unlock("desktop") is True
+@pytest.fixture
+def display(monkeypatch):
+    def report(present):
+        monkeypatch.setattr(access_gate, "can_show_windows", lambda: present)
+    return report
 
 
-def test_browser_mode_keeps_console_unlock():
-    assert _uses_gui_unlock("web") is False
+@pytest.fixture
+def prompts(monkeypatch):
+    """A configured gate whose two prompts only record that they were asked."""
+    asked = []
+    monkeypatch.setattr(access_gate.pk, "config_is_corrupt", lambda: False)
+    monkeypatch.setattr(access_gate.pk, "is_configured", lambda: True)
+    monkeypatch.setattr(access_gate.pk, "get_policy", lambda: "password")
+    monkeypatch.setattr(access_gate.vault, "is_provisioned", lambda: False)
+    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog", types.SimpleNamespace(
+        unlock_gui=lambda: asked.append("dialog") or (True, None)))
+    monkeypatch.setattr(access_gate, "_unlock_console",
+                        lambda: asked.append("console") or (True, None))
+    return asked
 
 
-def test_launcher_and_legacy_native_aliases_remain_compatible():
-    assert _uses_gui_unlock(None) is True
-    for ui in ("qt", "qtweb", "webview", "gui", "tk"):
-        assert _uses_gui_unlock(ui) is True
+@pytest.mark.parametrize("ui", ["web", "desktop"])
+def test_enforce_shows_the_dialog_when_a_display_is_reported(display, prompts, ui):
+    display(True)
+    assert access_gate.enforce(ui) is True
+    assert prompts == ["dialog"]
+
+
+@pytest.mark.parametrize("ui", ["web", "desktop"])
+def test_enforce_prompts_on_the_console_without_a_display(display, prompts, ui):
+    display(False)
+    assert access_gate.enforce(ui) is True
+    assert prompts == ["console"]
+
+
+def test_gate_commands_prompt_on_the_console_even_with_a_display(display, prompts):
+    display(True)
+    assert access_gate.enforce("console") is True
+    assert prompts == ["console"]
+
+
+@pytest.mark.parametrize("ui", [None, "desktop", "web", "qt", "qtweb", "webview", "gui", "tk"])
+def test_every_interface_name_uses_the_dialog_on_a_display(display, ui):
+    display(True)
+    assert _uses_gui_unlock(ui) is True
 
 
 def test_desktop_launch_receives_the_bootstrap_audit_trail(monkeypatch):
