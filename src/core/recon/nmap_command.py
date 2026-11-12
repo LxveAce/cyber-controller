@@ -46,21 +46,41 @@ _INTRUSIVE_OPTIONS = {
 }
 
 
+def _long_name(token: str) -> str:
+    name = token.partition("=")[0]
+    return "-" + name if name.startswith("-") and not name.startswith("--") else name
+
+
+def _short_options(token: str):
+    if not token.startswith("-") or token.startswith("--"):
+        return
+    for index, option in enumerate(token[1:], 1):
+        if option in "bDegiMmopSTdOPsv":
+            yield option, token[index + 1:]
+            return
+        yield option, ""
+
+
 def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapCommand:
     level = "routine"
     reasons = []
     notes = []
     scripts = []
     for index, token in enumerate(args):
+        if token == "--":
+            break
         name, separator, value = token.partition("=")
-        if name == "--script":
+        long_name = _long_name(token)
+        if long_name == "--script":
             scripts.append(value if separator else args[index + 1] if index + 1 < len(args) else "")
         if token == "-sC":
             scripts.append("default")
-        short_trigger = token.startswith(("-S", "-D", "-sI", "-g")) or token in {"-f", "-ff"}
-        long_matches = [option for option in _INTRUSIVE_OPTIONS if option.startswith(name)]
-        long_trigger = name in _INTRUSIVE_OPTIONS or (
-            name.startswith("--") and len(name) > 3 and len(long_matches) == 1
+        short_trigger = any(option in {"S", "D", "g", "f"}
+                            or (option == "s" and "I" in value)
+                            for option, value in _short_options(token))
+        long_matches = [option for option in _INTRUSIVE_OPTIONS if option.startswith(long_name)]
+        long_trigger = long_name in _INTRUSIVE_OPTIONS or (
+            long_name.startswith("--") and len(long_name) > 3 and len(long_matches) == 1
         )
         if short_trigger or long_trigger:
             level = "intrusive"
@@ -96,11 +116,13 @@ def parse_command(text: str) -> NmapCommand:
     if args and args[0].lower() in {"nmap", "nmap.exe"}:
         args.pop(0)
     for token in args:
-        if token.startswith("-oX"):
+        if token == "--":
+            break
+        name = _long_name(token)
+        if token.startswith("-oX") or name == "--oX":
             raise NmapCommandError(f"Option {token} is reserved for CC's XML output; use Export.")
-        if token.startswith("-oA"):
+        if token.startswith("-oA") or name == "--oA":
             raise NmapCommandError(f"Option {token} would replace CC's scan output; use Export.")
-        name = token.partition("=")[0]
         if len(name) >= 5 and "--resume".startswith(name):
             raise NmapCommandError(
                 f"Option {token} resumes another scan; start a new scan instead.")
@@ -109,7 +131,9 @@ def parse_command(text: str) -> NmapCommand:
 
 def build_argv(command: NmapCommand, binary: str, xml_path: str) -> list[str]:
     args = list(command.args)
-    if not any(len(arg.partition("=")[0]) >= 5
-               and "--stats-every".startswith(arg.partition("=")[0]) for arg in args):
-        args.extend(("--stats-every", "2s"))
-    return [binary, *args, "-oX", xml_path]
+    option_args = args[:args.index("--")] if "--" in args else args
+    owned = ["-oX", xml_path]
+    if not any(len(_long_name(arg)) >= 5
+               and "--stats-every".startswith(_long_name(arg)) for arg in option_args):
+        owned.extend(("--stats-every", "2s"))
+    return [binary, *owned, *args]
