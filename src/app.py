@@ -208,11 +208,25 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
 
 # ── Core bootstrapping ──────────────────────────────────────────────
 
+def _firmware_vault():
+    """The firmware cache on the folder saved in settings, or on the default folder when that one
+    cannot be created. A drive that is no longer there must not keep the app from starting."""
+    from src.core.firmware_vault import FirmwareVault, configured_vault_dir
+
+    stored = configured_vault_dir()
+    try:
+        return FirmwareVault(stored)
+    except (OSError, ValueError) as exc:
+        vault = FirmwareVault()
+        log.warning("The firmware folder %s cannot be used (%s). Using %s for this run; choose "
+                    "another folder in Settings.", stored, exc, vault.vault_dir)
+        return vault
+
+
 def _bootstrap():
     """Create shared core objects used by every UI."""
     from src.core.cross_comm import EventBus, TargetPool
     from src.core.device_manager import DeviceManager
-    from src.core.firmware_vault import FirmwareVault, configured_vault_dir
     from src.core.flash_engine import FlashEngine
     from src.core.health_monitor import HealthMonitor
     from src.core.macro_recorder import MacroRecorder
@@ -222,7 +236,7 @@ def _bootstrap():
     fe = FlashEngine()
     bus = EventBus()
     pool = TargetPool(bus)
-    vault = FirmwareVault(configured_vault_dir())
+    vault = _firmware_vault()
     health = HealthMonitor()
     macro = MacroRecorder()
     # Ship with starter macros: seed the bundled cc_*.json builtins on first run so the list is not
