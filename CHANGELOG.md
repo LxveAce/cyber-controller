@@ -18,6 +18,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A macro editor under Operate, Macros. Write a macro step by step, pick commands from the firmware's own list, reorder steps, and save, rename, duplicate or delete it. No device has to be connected. The page asks before unsaved changes are dropped, and a macro changed somewhere else is not overwritten.
 - Macros can be recorded. Press Record, send commands to a connected device from the Console, the Terminal or Broadcast, and the commands become the steps of a new macro with the pauses between them.
 - A step can check the board's reply. "Expect in reply" is a pattern the answer must contain within two seconds, or the macro stops at that step.
+- `--no-browser` for browser mode. The server starts and no browser is opened.
+- The Windows installer accepts `/NOICONS` and then makes no Start-menu shortcuts.
 
 ### Changed
 - The macro list shows every saved macro, plain and encrypted, and names the files in the macros folder it left out and why. Two macros with the same name can both be played.
@@ -40,6 +42,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A dangerous command is confirmed on the server for every way of sending it: typed, button, broadcast, macro and the terminal socket. The two Safety settings decide whether it asks.
 - A routing rule's command is judged again when it fires, with the target's values filled in. A dangerous one goes out only from a rule that was armed for it, and the SAFE lamp reads ARMED while such a rule is enabled.
 - A broadcast is sent to each board as a single command through the same checks. One board at its Dead Man's Switch prompt stops the whole broadcast.
+- The version is 2.1.0-beta.1. A release cannot be built from a tag that names another version than the source does.
+- A Windows build is made from a fixed list of packages, `requirements-build-windows.txt`, so two builds of one version hold the same libraries. The installer is compiled with one fixed version of Inno Setup.
+- A Windows release is started before it is uploaded. Both downloads are asked for their pages, the app is checked for every data file it looks up, its window and its interface chooser are opened, and the installer is installed, upgraded and uninstalled.
+- The old tab window's code is no longer packed into builds. Nothing could start it. The aircrack-ng pack is packed into Windows builds only, where it runs.
 
 ### Fixed
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
@@ -96,6 +102,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The duress wipe and macro deletion overwrite only the app's own plain files. A link, a junction, or a file with a second hard link is left untouched, and the wipe does not report success for content it could not destroy.
 - The Windows permission helper starts `icacls` from the system folder instead of by bare name.
 - A data folder that holds only `vault.enc` is recognised as an existing installation.
+- Packaged Windows app: a flash that failed in esptool, such as a board that did not answer, ended in a dialog titled "Unhandled exception in script" and the flash never came back. It now ends with esptool's own error line in the flash log.
+- Installed Windows app: every start wrote a warning and a traceback about a splash screen into the log. Only the single-file download has a splash.
+- Windows installer: an upgrade removes the old version's program files first. A file that a new version no longer has used to stay in the program folder.
+- Windows installer: installing or uninstalling while Cyber Controller is running stops and asks for it to be closed.
 
 ## [2.0.1] — 2026-09-04
 
