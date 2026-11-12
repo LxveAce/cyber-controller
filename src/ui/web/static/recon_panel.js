@@ -1,0 +1,1067 @@
+/* The Recon view: scans run by the user's own Nmap or by the built-in scanner.
+ *
+ * Everything the server sends is checked before it is used, and everything a scan found goes
+ * into the page as text: host names, banners and script output come from the network.
+ * The pure part (validation, the state reducer, sorting, filtering, wording) runs under Node
+ * for the tests. mount() does the DOM and the timers and nothing else.
+ */
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) { module.exports = factory(); return; }
+  root.CCReconPanel = factory();
+  const doc = root.document;
+  if (!doc) return;
+  function init() {
+    const mountPoint = doc.getElementById("recon-root");
+    if (!mountPoint) return;
+    root.CCRecon = root.CCReconPanel.mount(doc, mountPoint, {
+      fetch: (path, options) => root.fetch(path, options),
+      csrf: root.CSRF_TOKEN || "",
+      setTimeout: (run, ms) => root.setTimeout(run, ms),
+      clearTimeout: id => root.clearTimeout(id),
+      visible: () => !doc.hidden && !!doc.querySelector('.view.on[data-view="recon"]'),
+    });
+    doc.addEventListener("visibilitychange", () => root.CCRecon.syncVisibility());
+    root.CCRecon.syncVisibility();
+  }
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init);
+  else init();
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  // ── what the server sends, checked before use ───────────────────────────────
+  const SCAN_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
+  const STATES = ["running", "done", "cancelled", "failed", "interrupted"];
+  const ENGINES = ["nmap", "builtin", "import", "radio"];
+  const LEVELS = ["routine", "intrusive", "disruptive"];
+  const UNREADABLE = "The app sent an answer this page could not read.";
+
+  const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  function need(ok) { if (!ok) throw new Error(UNREADABLE); }
+  function text(value) { need(typeof value === "string"); return value; }
+  function texts(value) { need(Array.isArray(value)); return value.map(text); }
+  function number(value) { need(typeof value === "number" && Number.isFinite(value)); return value; }
+  function maybe(value, parse) { return value === null || value === undefined ? null : parse(value); }
+  function list(value, parse) { need(Array.isArray(value)); return value.map(parse); }
+
+  function parseEngines(value) {
+    need(isRecord(value) && isRecord(value.nmap) && isRecord(value.builtin));
+    need(typeof value.nmap.available === "boolean");
+    return { nmap: { available: value.nmap.available, path: text(value.nmap.path),
+      version: text(value.nmap.version) } };
+  }
+
+  function parseProfiles(value) {
+    need(isRecord(value));
+    return list(value.profiles, profile => {
+      need(isRecord(profile));
+      return { id: text(profile.id), label: text(profile.label), args: texts(profile.args),
+        description: text(profile.description) };
+    });
+  }
+
+  function parseCheck(value) {
+    need(isRecord(value) && LEVELS.includes(value.level));
+    return { level: value.level, reasons: texts(value.reasons), notes: texts(value.notes),
+      argv: maybe(value.argv, texts), estimate: maybe(value.estimate, number) };
+  }
+
+  function parseSummary(value) {
+    need(isRecord(value) && typeof value.id === "string" && SCAN_ID.test(value.id));
+    need(STATES.includes(value.state) && ENGINES.includes(value.engine));
+    return {
+      id: value.id, state: value.state, engine: value.engine, label: text(value.label),
+      command: text(value.command), targets: texts(value.targets), scanner: text(value.scanner),
+      message: text(value.message), startedAt: maybe(value.started_at, text),
+      finishedAt: maybe(value.finished_at, text), elapsed: maybe(value.elapsed_s, number),
+      hostsUp: maybe(value.hosts_up, number), hostsDown: maybe(value.hosts_down, number),
+      hostsTotal: maybe(value.hosts_total, number), warnings: texts(value.warnings),
+    };
+  }
+
+  function parseScript(value) {
+    need(isRecord(value));
+    return { id: text(value.id), output: text(value.output) };
+  }
+
+  function parsePort(value) {
+    need(isRecord(value));
+    const service = maybe(value.service, raw => {
+      need(isRecord(raw));
+      return { name: text(raw.name), product: text(raw.product), version: text(raw.version),
+        extra: text(raw.extrainfo) };
+    });
+    return { protocol: text(value.protocol), port: maybe(value.port, number),
+      state: text(value.state), reason: text(value.reason), service,
+      scripts: list(value.scripts, parseScript) };
+  }
+
+  function parseHost(value) {
+    need(isRecord(value));
+    const host = {
+      status: text(value.status), reason: text(value.reason),
+      addresses: list(value.addresses, raw => {
+        need(isRecord(raw));
+        return { addr: text(raw.addr), type: text(raw.type), vendor: text(raw.vendor) };
+      }),
+      hostnames: list(value.hostnames, raw => { need(isRecord(raw)); return text(raw.name); }),
+      ports: list(value.ports, parsePort),
+      os: list(value.os_matches, raw => {
+        need(isRecord(raw));
+        return { name: text(raw.name), accuracy: maybe(raw.accuracy, number) };
+      }),
+      uptime: maybe(value.uptime_s, number), distance: maybe(value.distance, number),
+      scripts: list(value.scripts, parseScript),
+      hops: maybe(value.trace, raw => {
+        need(isRecord(raw));
+        return list(raw.hops, hop => {
+          need(isRecord(hop));
+          return { ttl: maybe(hop.ttl, number), addr: text(hop.addr), host: text(hop.host),
+            rtt: maybe(hop.rtt_ms, number) };
+        });
+      }),
+    };
+    host.key = hostKey(host);
+    return host;
+  }
+
+  function parseProgress(value) {
+    return maybe(value, raw => {
+      need(isRecord(raw));
+      return { task: text(raw.task), percent: maybe(raw.percent, number),
+        remaining: maybe(raw.remaining_s, number) };
+    });
+  }
+
+  function parseScan(value) {
+    need(isRecord(value) && isRecord(value.scan));
+    const scan = parseSummary(value.scan);
+    scan.hosts = list(value.scan.hosts, parseHost);
+    return { scan, progress: parseProgress(value.progress) };
+  }
+
+  function parseStarted(value) { need(isRecord(value)); return parseSummary(value.scan); }
+
+  function parseList(value) { need(isRecord(value)); return list(value.scans, parseSummary); }
+
+  function parseOutput(value) {
+    need(isRecord(value) && typeof value.done === "boolean");
+    need(Number.isSafeInteger(value.next) && value.next >= 0);
+    return { text: text(value.text), next: value.next, done: value.done };
+  }
+
+  function parseCompare(value) {
+    need(isRecord(value));
+    return {
+      added: list(value.hosts_added, parseHost), removed: list(value.hosts_removed, parseHost),
+      unchanged: number(value.unchanged_hosts),
+      changed: list(value.hosts_changed, raw => {
+        need(isRecord(raw));
+        return {
+          key: text(raw.key), host: parseHost(raw.new),
+          opened: list(raw.ports_added, parsePort), closed: list(raw.ports_removed, parsePort),
+          changed: list(raw.ports_changed, pair => {
+            need(isRecord(pair));
+            return { old: parsePort(pair.old), now: parsePort(pair.new) };
+          }),
+          statusChanged: raw.status_changed === true, namesChanged: raw.hostnames_changed === true,
+          osChanged: raw.os_changed === true,
+        };
+      }),
+    };
+  }
+
+  /* A refusal the server explains: {error, message, ...}. Anything else reads as unreadable. */
+  function parseRefusal(value) {
+    if (!isRecord(value) || typeof value.error !== "string") return { error: "", message: UNREADABLE };
+    const reasons = Array.isArray(value.reasons) ? value.reasons.filter(r => typeof r === "string") : [];
+    const notes = Array.isArray(value.notes) ? value.notes.filter(r => typeof r === "string") : [];
+    return { error: value.error, field: typeof value.field === "string" ? value.field : "",
+      message: typeof value.message === "string" ? value.message : "",
+      level: LEVELS.includes(value.level) ? value.level : "", reasons, notes };
+  }
+
+  // ── hosts: identity, order, filter ──────────────────────────────────────────
+  function address(host) {
+    const found = host.addresses.find(a => a.type === "ipv4" || a.type === "ipv6");
+    return found ? found.addr : "";
+  }
+  function hardware(host) {
+    const mac = host.addresses.find(a => a.type === "mac");
+    return mac ? (mac.vendor ? mac.addr + " " + mac.vendor : mac.addr) : "";
+  }
+  function hostKey(host) {
+    const mac = host.addresses.find(a => a.type === "mac");
+    return address(host) || (mac ? mac.addr : "") || host.hostnames[0] || "";
+  }
+  function bestOs(host) {
+    let best = null;
+    for (const guess of host.os) if (!best || (guess.accuracy || 0) > (best.accuracy || 0)) best = guess;
+    return best ? best.name : "";
+  }
+  function openPorts(host) { return host.ports.filter(port => port.state === "open").length; }
+
+  /* A sortable form of an address: [family, numbers...]. IPv4 before IPv6, no address last. */
+  function addressOrder(addr) {
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+    if (v4) return [4, ...v4.slice(1).map(Number)];
+    if (addr.includes(":")) {
+      const [head, tail] = addr.split("%")[0].split("::");
+      const left = head ? head.split(":") : [];
+      const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+      const groups = tail === undefined ? left
+        : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+      const numbers = groups.map(group => parseInt(group, 16));
+      if (numbers.length === 8 && numbers.every(n => n >= 0 && n <= 0xffff)) return [6, ...numbers];
+    }
+    return [9];
+  }
+  function compareOrder(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (a[i] === undefined) return -1;
+      if (b[i] === undefined) return 1;
+      if (a[i] !== b[i]) return a[i] - b[i];
+    }
+    return 0;
+  }
+
+  const COLUMNS = {
+    address: host => address(host),
+    name: host => (host.hostnames[0] || "").toLowerCase(),
+    hardware: host => hardware(host).toLowerCase(),
+    os: host => bestOs(host).toLowerCase(),
+    open: host => openPorts(host),
+  };
+
+  function sortHosts(hosts, column, descending) {
+    const read = COLUMNS[column] || COLUMNS.address;
+    const byAddress = (a, b) => compareOrder(addressOrder(address(a)), addressOrder(address(b)));
+    const sorted = hosts.slice().sort((a, b) => {
+      if (column === "address" || !COLUMNS[column]) return byAddress(a, b);
+      const x = read(a), y = read(b);
+      // Empty cells go last whichever way the column is sorted.
+      if ((x === "") !== (y === "")) return (x === "" ? 1 : -1) * (descending ? -1 : 1);
+      return (x < y ? -1 : x > y ? 1 : 0) || byAddress(a, b) * (descending ? -1 : 1);
+    });
+    return descending ? sorted.reverse() : sorted;
+  }
+
+  function filterHosts(hosts, query) {
+    const wanted = query.trim().toLowerCase();
+    if (!wanted) return hosts;
+    const port = /^\d{1,5}$/.test(wanted) ? Number(wanted) : null;
+    return hosts.filter(host =>
+      host.addresses.some(a => a.addr.toLowerCase().startsWith(wanted) ||
+        a.vendor.toLowerCase().includes(wanted)) ||
+      host.hostnames.some(name => name.toLowerCase().includes(wanted)) ||
+      host.ports.some(p => p.port === port ||
+        (p.service && (p.service.name.toLowerCase().includes(wanted) ||
+          p.service.product.toLowerCase().includes(wanted)))));
+  }
+
+  /* One row per protocol, port and service across the scan, with the hosts that have it open. */
+  function services(hosts) {
+    const rows = new Map();
+    for (const host of hosts) {
+      for (const port of host.ports) {
+        if (port.state !== "open") continue;
+        const s = port.service || { name: "", product: "", version: "" };
+        const id = [port.protocol, port.port, s.name, s.product, s.version].join("\u0000");
+        if (!rows.has(id)) {
+          rows.set(id, { protocol: port.protocol, port: port.port, name: s.name, product: s.product,
+            version: s.version, hosts: [] });
+        }
+        rows.get(id).hosts.push(host.key);
+      }
+    }
+    return [...rows.values()].sort((a, b) => (a.port || 0) - (b.port || 0) ||
+      a.protocol.localeCompare(b.protocol) || a.name.localeCompare(b.name));
+  }
+
+  // ── wording ─────────────────────────────────────────────────────────────────
+  function duration(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 60) return s + " s";
+    if (s < 3600) return Math.floor(s / 60) + " min " + (s % 60) + " s";
+    return Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+  }
+
+  function hostCount(scan) {
+    const up = scan.hostsUp !== null ? scan.hostsUp
+      : scan.hosts ? scan.hosts.filter(h => h.status === "up").length : null;
+    if (up === null) return "";
+    return up + (up === 1 ? " host up" : " hosts up");
+  }
+
+  function describeState(scan) {
+    const count = hostCount(scan);
+    if (scan.state === "running") return "Running" + (count ? ". " + count + " so far." : ".");
+    if (scan.state === "done") return "Done" + (count ? ". " + count + "." : ".");
+    if (scan.state === "cancelled") {
+      return "Cancelled. What it found before that is kept" + (count ? ": " + count + "." : ".");
+    }
+    if (scan.state === "failed") return "Failed. " + (scan.message || "The scanner gave no reason.");
+    return "Interrupted. The app closed while this scan was running.";
+  }
+
+  function describeProgress(progress) {
+    if (!progress) return "";
+    const parts = [];
+    if (progress.percent !== null) parts.push(Math.round(progress.percent) + "%");
+    if (progress.task) parts.push(progress.task);
+    if (progress.remaining !== null) parts.push("about " + duration(progress.remaining) + " left");
+    return parts.join(" · ");
+  }
+
+  /* When the scan started, in local time. An imported file can be years old, so anything
+     that is not from today carries its date. */
+  function startedTime(scan, now) {
+    const when = scan.startedAt ? new Date(scan.startedAt) : null;
+    if (!when || Number.isNaN(when.getTime())) return "";
+    const two = n => String(n).padStart(2, "0");
+    const day = date => date.getFullYear() + "-" + two(date.getMonth() + 1) + "-" + two(date.getDate());
+    const time = two(when.getHours()) + ":" + two(when.getMinutes());
+    return day(when) === day(now || new Date()) ? time : day(when) + " " + time;
+  }
+
+  /* Why the host table is empty. */
+  function noHosts(scan, down, filtering) {
+    if (filtering) return "No host matches the filter.";
+    if (scan.state === "running") return "No hosts yet.";
+    const rest = !down ? "" : " " + down + (down === 1 ? " host" : " hosts") +
+      " did not answer: tick “Show hosts that are down” to list " + (down === 1 ? "it." : "them.");
+    // The built-in scanner records -Pn when it was told to skip its check for live hosts.
+    if (scan.engine === "builtin" && !(scan.command + " ").includes(" -Pn ")) {
+      return "No host answered the check for live hosts." + rest + " A host behind a firewall, " +
+        "or this computer itself, may not answer that check. Turn off “Find live hosts first” " +
+        "and scan again to try its ports anyway.";
+    }
+    return "This scan found no host that is up." + rest;
+  }
+
+  function describeCheck(check) {
+    const lines = [];
+    if (check.level === "intrusive") lines.push("Intrusive: this scan asks before it runs.");
+    if (check.level === "disruptive") {
+      lines.push("Disruptive: this scan can take a service down. It asks before it runs.");
+    }
+    lines.push(...check.reasons, ...check.notes);
+    if (check.estimate !== null) lines.push("Up to " + check.estimate.toLocaleString("en-US") + " port checks.");
+    return lines;
+  }
+
+  // ── state ───────────────────────────────────────────────────────────────────
+  function initial() {
+    return { scans: [], selected: null, scan: null, progress: null, output: "", offset: 0,
+      outputDone: false, hostKey: null, diff: null, compareWith: null };
+  }
+
+  function cleared(state, selected) {
+    return { ...state, selected, scan: null, progress: null, output: "", offset: 0,
+      outputDone: false, hostKey: null, diff: null, compareWith: null };
+  }
+
+  function reduce(state, action) {
+    switch (action.type) {
+      case "list": {
+        const kept = action.scans.some(scan => scan.id === state.selected);
+        return kept ? { ...state, scans: action.scans } : { ...cleared(state, null), scans: action.scans };
+      }
+      case "started":
+        return { ...cleared(state, action.scan.id),
+          scans: [action.scan, ...state.scans.filter(scan => scan.id !== action.scan.id)] };
+      case "select":
+        return action.id === state.selected ? state : cleared(state, action.id);
+      case "scan": {
+        if (action.scan.id !== state.selected) return state;      // an answer for another scan
+        const summary = { ...action.scan };
+        delete summary.hosts;
+        const hostKey = action.scan.hosts.some(host => host.key === state.hostKey) ? state.hostKey : null;
+        return { ...state, scan: action.scan, progress: action.progress, hostKey,
+          scans: state.scans.map(scan => scan.id === summary.id ? summary : scan) };
+      }
+      case "output":
+        // An answer is used once: only when it continues from where the text now ends.
+        if (action.id !== state.selected || action.offset !== state.offset) return state;
+        return { ...state, output: state.output + action.text, offset: action.next,
+          outputDone: action.done };
+      case "host":
+        return { ...state, hostKey: action.key };
+      case "deleted": {
+        const scans = state.scans.filter(scan => scan.id !== action.id);
+        return action.id === state.selected ? { ...cleared(state, null), scans } : { ...state, scans };
+      }
+      case "compare":
+        return { ...state, compareWith: action.id, diff: action.diff };
+      default:
+        return state;
+    }
+  }
+
+  // ── the view ────────────────────────────────────────────────────────────────
+  const NO_ANSWER = "The app did not answer. Check that Cyber Controller is still running.";
+  const NMAP_MISSING = "Nmap is not installed. The built-in scanner does TCP connect scans and " +
+    "service detection. Install Nmap from nmap.org for everything else.";
+  const TABS = [["hosts", "Hosts"], ["services", "Services"], ["host", "Host"], ["output", "Output"],
+    ["compare", "Compare"]];
+  const HOST_COLUMNS = [["address", "Address"], ["name", "Name"], ["hardware", "Hardware"],
+    ["os", "OS"], ["open", "Open ports"]];
+  const SCAN_POLL_MS = 2000, OUTPUT_POLL_MS = 1000, CHECK_PAUSE_MS = 500;
+
+  /* deps: fetch, csrf, setTimeout, clearTimeout, visible() (is the Recon view showing). */
+  function mount(doc, root, deps) {
+    let state = initial();
+    const ui = { engines: null, engine: "builtin", tab: "hosts", filter: "", sort: "address",
+      descending: false, showDown: false, loaded: false, check: null };
+    const timers = { scan: null, output: null, check: null };
+    const busy = { scan: false, output: false };
+    let checkAsked = 0;
+    let serial = 0;
+
+    function el(tag, props, ...children) {
+      const node = doc.createElement(tag);
+      for (const key of Object.keys(props || {})) {
+        const value = props[key];
+        if (key === "class") node.className = value;
+        else if (key === "text") node.textContent = value;
+        else if (key.slice(0, 2) === "on") node.addEventListener(key.slice(2), value);
+        else if (key === "hidden" || key === "disabled" || key === "checked" || key === "value" ||
+          key === "type" || key === "id" || key === "href") node[key] = value;
+        else node.setAttribute(key, value);
+      }
+      node.append(...children.filter(Boolean));
+      return node;
+    }
+    const line = (cls, value) => el("div", { class: cls, text: value });
+    const cell = (value, cls) => el("td", cls ? { class: cls, text: value } : { text: value });
+
+    function call(method, path, body, raw) {
+      const headers = { "X-CSRF-Token": deps.csrf || "" };
+      const options = { method, headers, credentials: "same-origin" };
+      if (raw) { headers["Content-Type"] = "application/xml"; options.body = raw; }
+      else if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
+      return deps.fetch(path, options).then(
+        response => response.status === 204 ? { ok: true, status: 204, data: null }
+          : response.json().then(data => data, () => null)
+            .then(data => ({ ok: response.ok, status: response.status, data })),
+        () => ({ ok: false, status: 0, data: null }));
+    }
+    function failure(reply) {
+      if (reply.status === 0) return NO_ANSWER;
+      return parseRefusal(reply.data).message || UNREADABLE;
+    }
+    /* Read a good reply with *parse*. A bad one, or one that does not parse, becomes a sentence. */
+    function read(reply, parse) {
+      if (!reply.ok) return { error: failure(reply), refusal: parseRefusal(reply.data) };
+      try { return { value: parse(reply.data) }; } catch (_) {
+        return { error: UNREADABLE, refusal: parseRefusal(null) };
+      }
+    }
+
+    // The parts that never change. What is inside them does.
+    const live = el("div", { class: "visually-hidden", role: "status", "aria-live": "polite" });
+    const targets = el("input", { class: "field mono", id: "recon-targets", type: "text",
+      autocomplete: "off", spellcheck: "false", placeholder: "192.168.1.0/24",
+      "aria-describedby": "recon-error recon-authorized" });
+    const engine = el("select", { class: "field", id: "recon-engine" });
+    const profile = el("select", { class: "field", id: "recon-profile" });
+    const command = el("input", { class: "field mono", id: "recon-command", type: "text",
+      autocomplete: "off", spellcheck: "false", "aria-describedby": "recon-check recon-adds" });
+    const ports = el("input", { class: "field mono", id: "recon-ports", type: "text",
+      autocomplete: "off", spellcheck: "false", value: "common",
+      "aria-describedby": "recon-check recon-ports-help" });
+    const discovery = el("input", { id: "recon-discovery", type: "checkbox", checked: true });
+    const identify = el("input", { id: "recon-identify", type: "checkbox", checked: true });
+    const scanButton = el("button", { class: "btn acc", id: "recon-scan", type: "button",
+      text: "Scan", onclick: () => start(false) });
+    const error = el("div", { class: "recon-error", id: "recon-error", role: "alert" });
+    const checkLines = el("div", { class: "footnote", id: "recon-check" });
+    const nmapPath = el("input", { class: "field mono", id: "recon-nmap-path", type: "text",
+      autocomplete: "off", spellcheck: "false", "aria-describedby": "recon-nmap-status" });
+    const nmapStatus = el("div", { class: "footnote", id: "recon-nmap-status", role: "status" });
+    const nmapMissing = el("div", { class: "notebar", hidden: true },
+      line("", NMAP_MISSING),
+      el("details", {},
+        el("summary", { text: "Nmap is installed but was not found" }),
+        el("div", { class: "recon-row" },
+          el("label", { class: "dim", for: "recon-nmap-path", text: "Nmap location" }), nmapPath,
+          el("button", { class: "btn sm", type: "button", text: "Check", onclick: setNmapPath })),
+        nmapStatus));
+    const nmapFields = el("div", { class: "recon-fields" },
+      field("Profile", profile),
+      field("Command", command, el("div", { class: "footnote", id: "recon-adds",
+        text: "Cyber Controller adds -oX and --stats-every." })));
+    const builtinFields = el("div", { class: "recon-fields" },
+      field("Ports", ports, el("div", { class: "footnote", id: "recon-ports-help",
+        text: "common, or a list such as 22,80,8000-8100" })),
+      el("label", { class: "recon-check" }, discovery, el("span", { text: "Find live hosts first" })),
+      el("label", { class: "recon-check" }, identify, el("span", { text: "Identify services" })));
+    const scanList = el("div", { class: "recon-scan-list" });
+    // Out of the tab order: the Import button beside it is the one control for this.
+    const fileInput = el("input", { type: "file", id: "recon-import-file", class: "visually-hidden",
+      accept: ".xml,text/xml,application/xml", "aria-label": "Nmap XML file to import",
+      tabindex: "-1", onchange: importFile });
+    const importStatus = el("div", { class: "footnote", role: "status" });
+    const header = el("div", { class: "recon-result-head" });
+    const tabList = el("div", { class: "recon-tabs", role: "tablist", "aria-label": "Scan results" });
+    const filter = el("input", { class: "field", id: "recon-filter", type: "search",
+      placeholder: "address, name, vendor, service or port", "aria-label": "Filter hosts",
+      oninput: () => { ui.filter = filter.value; renderPanel(); } });
+    const showDown = el("input", { id: "recon-show-down", type: "checkbox",
+      onchange: () => { ui.showDown = showDown.checked; renderPanel(); } });
+    const counts = el("span", { class: "dim" });
+    const hostsBar = el("div", { class: "recon-row" }, filter,
+      el("label", { class: "recon-check" }, showDown, el("span", { text: "Show hosts that are down" })),
+      counts);
+    const body = el("div", { class: "recon-panel", role: "tabpanel", id: "recon-panel" });
+    const output = el("pre", { class: "term recon-output", tabindex: "0", role: "region",
+      "aria-label": "Scanner output" });
+    const tabButtons = TABS.map(([id, label]) => el("button", {
+      type: "button", role: "tab", id: "recon-tab-" + id, "aria-controls": "recon-panel", text: label,
+      onclick: () => { ui.tab = id; renderResult(); },
+      onkeydown: event => moveTab(event, id) }));
+    tabList.append(...tabButtons);
+
+    function field(label, control, ...more) {
+      return el("div", { class: "recon-field" },
+        el("label", { class: "dim", for: control.id, text: label }), control, ...more);
+    }
+
+    root.replaceChildren(
+      live,
+      el("div", { class: "card recon-form" },
+        el("div", { class: "recon-fields" }, field("Targets", targets), field("Engine", engine)),
+        nmapFields, builtinFields, error, checkLines,
+        // The Scan button comes after the options, so the keyboard reaches them first.
+        el("div", { class: "recon-row recon-actions" }, scanButton,
+          el("span", { class: "footnote", id: "recon-authorized",
+            text: "Scan only networks you own or are authorized to test." })),
+        nmapMissing),
+      el("div", { class: "recon-layout" },
+        el("div", { class: "card recon-scans" },
+          el("h3", {}, el("span", { class: "t", text: "Scans" })),
+          el("button", { class: "btn sm", type: "button", text: "Import Nmap XML…",
+            onclick: () => fileInput.click() }),
+          fileInput, importStatus, scanList),
+        el("div", { class: "card recon-result" }, header, tabList, hostsBar, body)));
+
+    engine.addEventListener("change", () => { ui.engine = engine.value; renderForm(); askCheck(); });
+    profile.addEventListener("change", () => { command.value = profile.value; askCheck(); });
+    for (const input of [targets, command, ports]) input.addEventListener("input", askCheck);
+    for (const input of [discovery, identify]) input.addEventListener("change", askCheck);
+    targets.addEventListener("keydown", event => { if (event.key === "Enter") start(false); });
+
+    function dispatch(action) { state = reduce(state, action); }
+    function announce(sentence) { live.textContent = sentence; }
+    function fieldError(sentence, input) {
+      error.textContent = sentence;
+      for (const control of [targets, command, ports]) {
+        if (control === input) control.setAttribute("aria-invalid", "true");
+        else control.removeAttribute("aria-invalid");
+      }
+    }
+
+    // ── the form ──
+    function renderForm() {
+      const nmap = ui.engines && ui.engines.nmap.available;
+      nmapFields.hidden = ui.engine !== "nmap";
+      builtinFields.hidden = ui.engine !== "builtin";
+      nmapMissing.hidden = !ui.engines || nmap;
+    }
+
+    function request() {
+      const base = { engine: ui.engine, targets: targets.value.trim() };
+      if (ui.engine === "nmap") return { ...base, command: command.value.trim() };
+      return { ...base, options: { ports: ports.value.trim() || "common",
+        discovery: discovery.checked, services: identify.checked } };
+    }
+
+    /* After a pause in typing, ask what the scan would do and show the answer under the field. */
+    function askCheck() {
+      deps.clearTimeout(timers.check);
+      fieldError("", null);
+      if (!targets.value.trim()) { checkLines.replaceChildren(); return; }
+      timers.check = deps.setTimeout(() => {
+        const asked = ++checkAsked;
+        call("POST", "/api/recon/check", request()).then(reply => {
+          if (asked !== checkAsked) return;           // an older question answered late
+          const got = read(reply, parseCheck);
+          if (got.error) {
+            const refusal = got.refusal;
+            fieldError(got.error, { targets, command, options: ports }[refusal.field] || null);
+            checkLines.replaceChildren();
+            return;
+          }
+          checkLines.replaceChildren(...describeCheck(got.value).map(text => line("", text)));
+        });
+      }, CHECK_PAUSE_MS);
+    }
+
+    function start(confirmed) {
+      if (!targets.value.trim()) { fieldError("Enter the targets.", targets); targets.focus(); return; }
+      scanButton.disabled = true;
+      const body = confirmed ? { ...request(), confirm: true } : request();
+      call("POST", "/api/recon/scans", body).then(reply => {
+        scanButton.disabled = false;
+        const got = read(reply, parseStarted);
+        if (got.error) {
+          const refusal = got.refusal;
+          if (refusal.error === "confirm_required") { askToRun(refusal); return; }
+          fieldError(got.error, { targets, command, options: ports }[refusal.field] || null);
+          return;
+        }
+        fieldError("", null);
+        dispatch({ type: "started", scan: got.value });
+        ui.tab = "output";
+        announce("Scan started.");
+        render();
+        poll();
+      });
+    }
+
+    // ── the dialog: a labelled scan asks first, and so does deleting ──
+    function dialog(title, lines, action, onYes) {
+      const before = doc.activeElement;
+      const close = () => { box.remove(); if (before && before.focus) before.focus(); };
+      const yes = el("button", { class: "btn acc", type: "button", text: action,
+        onclick: () => { close(); onYes(); } });
+      const no = el("button", { class: "btn", type: "button", text: "Cancel", onclick: close });
+      const box = el("div", { class: "recon-dialog-back" },
+        el("div", { class: "card recon-dialog", role: "alertdialog", "aria-modal": "true",
+          "aria-labelledby": "recon-dialog-title", "aria-describedby": "recon-dialog-text",
+          onkeydown: event => {
+            if (event.key === "Escape") { event.preventDefault(); close(); }
+            if (event.key === "Tab") {                 // two stops, kept inside the dialog
+              event.preventDefault();
+              (doc.activeElement === no ? yes : no).focus();
+            }
+          } },
+          el("h3", { id: "recon-dialog-title", text: title }),
+          el("div", { id: "recon-dialog-text" }, ...lines.map(text => line("", text))),
+          el("div", { class: "recon-row recon-dialog-buttons" }, no, yes)));
+      root.append(box);
+      no.focus();
+    }
+
+    function askToRun(refusal) {
+      const title = refusal.level === "disruptive" ? "This scan can take a service down"
+        : "This scan is intrusive";
+      dialog(title, [...refusal.reasons, ...refusal.notes,
+        "Run it only against systems you are authorized to test."], "Run scan", () => start(true));
+    }
+
+    // ── Nmap location ──
+    function setNmapPath() {
+      nmapStatus.textContent = "Checking…";
+      call("POST", "/api/recon/engines/nmap", { path: nmapPath.value.trim() }).then(reply => {
+        const got = read(reply, parseEngines);
+        if (got.error) { nmapStatus.textContent = got.error; return; }
+        nmapStatus.textContent = got.value.nmap.available
+          ? "Found Nmap " + got.value.nmap.version + "." : "Nmap was not found there.";
+        applyEngines(got.value);
+      });
+    }
+
+    function applyEngines(engines) {
+      const first = ui.engines === null;
+      ui.engines = engines;
+      const options = [];
+      if (engines.nmap.available) {
+        options.push(el("option", { value: "nmap", text: "Nmap " + engines.nmap.version }));
+      }
+      options.push(el("option", { value: "builtin", text: "Built-in scanner" }));
+      engine.replaceChildren(...options);
+      if (first || (ui.engine === "nmap" && !engines.nmap.available)) {
+        ui.engine = engines.nmap.available ? "nmap" : "builtin";
+      }
+      engine.value = ui.engine;
+      renderForm();
+    }
+
+    // ── scans on the left ──
+    function renderScans() {
+      if (!ui.loaded) { scanList.replaceChildren(line("dim", "Loading…")); return; }
+      if (!state.scans.length) {
+        scanList.replaceChildren(line("dim", "No scans yet. Enter targets above and press Scan."));
+        return;
+      }
+      scanList.replaceChildren(...state.scans.map(scan => el("button", {
+        class: "recon-scan" + (scan.id === state.selected ? " on" : ""), type: "button",
+        "aria-pressed": scan.id === state.selected ? "true" : "false",
+        onclick: () => select(scan.id) },
+      el("span", { class: "recon-scan-title", text: [startedTime(scan), scan.label].filter(Boolean).join(" ") }),
+      el("span", { class: "dim mono", text: scan.targets.join(" ") }),
+      el("span", { class: "dim", text: describeState(scan) }))));
+    }
+
+    function select(id) {
+      dispatch({ type: "select", id });
+      ui.tab = "hosts";
+      render();
+      poll();
+    }
+
+    function refreshList() {
+      return call("GET", "/api/recon/scans").then(reply => {
+        const got = read(reply, parseList);
+        ui.loaded = true;
+        if (got.error) { scanList.replaceChildren(line("recon-error", got.error)); return; }
+        dispatch({ type: "list", scans: got.value });
+        render();
+      });
+    }
+
+    function importFile() {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      importStatus.textContent = "Importing " + file.name + "…";
+      call("POST", "/api/recon/import?name=" + encodeURIComponent(file.name), undefined, file)
+        .then(reply => {
+          fileInput.value = "";
+          const got = read(reply, parseStarted);
+          if (got.error) { importStatus.textContent = got.error; return; }
+          importStatus.textContent = "";
+          dispatch({ type: "started", scan: got.value });
+          ui.tab = "hosts";
+          announce("Imported " + got.value.label + ".");
+          render();
+          poll();
+        });
+    }
+
+    // ── the selected scan on the right ──
+    function current() { return state.scans.find(scan => scan.id === state.selected) || null; }
+
+    function renderResult() {
+      const scan = state.scan || current();
+      tabList.hidden = hostsBar.hidden = body.hidden = !scan;
+      if (!scan) {
+        header.replaceChildren(line("dim", state.scans.length
+          ? "Select a scan on the left to see what it found." : "Nothing scanned yet."));
+        return;
+      }
+      const running = scan.state === "running";
+      const base = "/api/recon/scans/" + scan.id;
+      const percent = state.progress && state.progress.percent !== null
+        ? Math.max(0, Math.min(100, state.progress.percent)) : null;
+      const bar = el("div", { class: "recon-progress", role: "progressbar", "aria-label": "Scan progress",
+        "aria-valuemin": "0", "aria-valuemax": "100", hidden: !running },
+      el("div", { class: "recon-progress-fill" }));
+      if (percent !== null) {
+        bar.setAttribute("aria-valuenow", String(Math.round(percent)));
+        bar.children[0].setAttribute("style", "width:" + percent + "%");
+      }
+      const parts = [
+        el("div", { class: "recon-row" },
+          el("h3", {}, el("span", { class: "t", text: scan.label || "Scan" })),
+          el("span", { class: "dim mono", text: scan.command })),
+        line("recon-state", describeState(scan))];
+      if (running) {
+        parts.push(el("div", { class: "recon-row" }, bar,
+          el("span", { class: "dim", text: describeProgress(state.progress) }),
+          el("button", { class: "btn danger sm", type: "button", text: "Cancel scan",
+            onclick: cancelScan })));
+      }
+      parts.push(...scan.warnings.map(text => line("footnote", text)),
+        el("div", { class: "recon-row" },
+          el("span", { class: "dim", text: "Export" }),
+          ...["xml", "json", "csv"].map(kind => el("a", { class: "btn sm", download: "",
+            href: base + "/export?format=" + kind, text: kind.toUpperCase() })),
+          el("button", { class: "btn danger sm", type: "button", text: "Delete scan",
+            disabled: running, onclick: () => askToDelete(scan) })));
+      header.replaceChildren(...parts);
+      tabButtons.forEach((button, index) => {
+        const on = TABS[index][0] === ui.tab;
+        button.className = on ? "on" : "";
+        button.setAttribute("aria-selected", on ? "true" : "false");
+        button.setAttribute("tabindex", on ? "0" : "-1");
+      });
+      body.setAttribute("aria-labelledby", "recon-tab-" + ui.tab);
+      hostsBar.hidden = ui.tab !== "hosts";
+      renderPanel();
+    }
+
+    function moveTab(event, id) {
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      event.preventDefault();
+      const at = TABS.findIndex(tab => tab[0] === id);
+      const next = (at + step + TABS.length) % TABS.length;
+      ui.tab = TABS[next][0];
+      renderResult();
+      tabButtons[next].focus();
+    }
+
+    function table(label, heads, rows) {
+      return el("div", { class: "recon-table-scroll", tabindex: "0", role: "region", "aria-label": label },
+        el("table", {}, el("thead", {}, el("tr", {}, ...heads)), el("tbody", {}, ...rows)));
+    }
+    const head = text => el("th", { scope: "col", text });
+
+    function renderPanel() {
+      if (!state.scan) { body.replaceChildren(line("dim", "Loading…")); return; }
+      const panels = { hosts: hostsPanel, services: servicesPanel, host: hostPanel,
+        output: outputPanel, compare: comparePanel };
+      body.replaceChildren(...panels[ui.tab]());
+    }
+
+    function hostsPanel() {
+      const all = state.scan.hosts;
+      const up = all.filter(host => host.status === "up");
+      counts.textContent = up.length + " up, " + (all.length - up.length) + " down";
+      const shown = sortHosts(filterHosts(ui.showDown ? all : up, ui.filter), ui.sort, ui.descending);
+      if (!shown.length) {
+        const filtering = !!ui.filter.trim() && (ui.showDown ? all : up).length > 0;
+        return [line("dim", noHosts(state.scan, all.length - up.length, filtering))];
+      }
+      const heads = HOST_COLUMNS.map(([id, label]) => {
+        const on = ui.sort === id;
+        const direction = on ? (ui.descending ? "descending" : "ascending") : "none";
+        return el("th", { scope: "col", "aria-sort": direction },
+          el("button", { class: "recon-sort", type: "button",
+            "aria-label": label + (on ? ", sorted " + direction : ", not sorted"),
+            text: label + (on ? (ui.descending ? " ▾" : " ▴") : ""),
+            onclick: () => {
+              ui.descending = on ? !ui.descending : false;
+              ui.sort = id;
+              renderPanel();
+            } }));
+      });
+      // One row is in the tab order: the selected one, else the first. The arrow keys move
+      // between rows, so a long table is one stop for the Tab key and not hundreds.
+      const stop = shown.some(host => host.key === state.hostKey) ? state.hostKey : shown[0].key;
+      const rows = shown.map((host, index) => {
+        const open = () => { dispatch({ type: "host", key: host.key }); ui.tab = "host"; renderResult(); };
+        return el("tr", { tabindex: host.key === stop ? "0" : "-1",
+          "aria-selected": host.key === state.hostKey ? "true" : "false",
+          class: host.key === state.hostKey ? "on" : "",
+          onclick: open,
+          onkeydown: event => {
+            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+            if (step && rows[index + step]) { event.preventDefault(); rows[index + step].focus(); }
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+          } },
+        cell(address(host) || host.key, "mono"), cell(host.hostnames[0] || ""),
+        cell(hardware(host)), cell(bestOs(host)),
+        cell(host.status === "up" ? String(openPorts(host)) : "down", "r"));
+      });
+      return [table("Hosts", heads, rows)];
+    }
+
+    function servicesPanel() {
+      const rows = services(state.scan.hosts);
+      if (!rows.length) return [line("dim", "No open ports were found.")];
+      return [table("Services", ["Port", "Service", "Product", "Version", "Hosts"].map(head),
+        rows.map(row => el("tr", {},
+          cell((row.port === null ? "" : row.port) + "/" + row.protocol, "mono"), cell(row.name),
+          cell(row.product), cell(row.version),
+          el("td", {}, el("details", {},
+            el("summary", { text: row.hosts.length + (row.hosts.length === 1 ? " host" : " hosts") }),
+            ...row.hosts.map(key => line("mono", key)))))))];
+    }
+
+    function scriptBlocks(scripts) {
+      return scripts.map(script => el("div", { class: "recon-script" },
+        line("dim mono", script.id), el("pre", { class: "term recon-pre", text: script.output })));
+    }
+
+    function hostPanel() {
+      const host = state.scan.hosts.find(item => item.key === state.hostKey);
+      if (!host) return [line("dim", "Select a host in the Hosts tab to see it in full.")];
+      const facts = [];
+      const fact = (label, value) => { if (value) facts.push(el("div", { class: "recon-kv" },
+        el("span", { class: "dim", text: label }), el("span", { text: value }))); };
+      fact("State", host.status + (host.reason ? " (" + host.reason + ")" : ""));
+      for (const a of host.addresses) fact(a.type === "mac" ? "Hardware" : "Address",
+        a.addr + (a.vendor ? " " + a.vendor : ""));
+      fact("Names", host.hostnames.join(", "));
+      for (const guess of host.os) fact("OS guess",
+        guess.name + (guess.accuracy !== null ? " (" + guess.accuracy + "%)" : ""));
+      if (host.uptime !== null) fact("Up for", duration(host.uptime));
+      if (host.distance !== null) fact("Distance", host.distance + (host.distance === 1 ? " hop" : " hops"));
+      const parts = [el("div", { class: "recon-facts" }, ...facts)];
+      if (host.ports.length) {
+        const rows = [];
+        for (const port of host.ports) {
+          const s = port.service;
+          rows.push(el("tr", {}, cell((port.port === null ? "" : port.port) + "/" + port.protocol, "mono"),
+            cell(port.state), cell(s ? s.name : ""), cell(s ? s.product : ""),
+            cell(s ? s.version : ""), cell(s ? s.extra : "")));
+          if (port.scripts.length) {
+            rows.push(el("tr", {}, el("td", { colspan: "6" }, ...scriptBlocks(port.scripts))));
+          }
+        }
+        parts.push(table("Ports of " + host.key,
+          ["Port", "State", "Service", "Product", "Version", "Extra"].map(head), rows));
+      }
+      parts.push(...scriptBlocks(host.scripts));
+      if (host.hops && host.hops.length) {
+        parts.push(table("Route to " + host.key, ["Hop", "Address", "Name", "Time"].map(head),
+          host.hops.map(hop => el("tr", {}, cell(hop.ttl === null ? "" : String(hop.ttl), "r"),
+            cell(hop.addr, "mono"), cell(hop.host),
+            cell(hop.rtt === null ? "" : hop.rtt + " ms", "r")))));
+      }
+      return parts;
+    }
+
+    function outputPanel() {
+      // Follow the end while the scan runs, unless the reader has scrolled up.
+      const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 4;
+      if (output.textContent !== state.output) output.textContent = state.output;
+      if (atEnd) output.scrollTop = output.scrollHeight;
+      return [state.output || state.outputDone ? output : line("dim", "No output yet.")];
+    }
+
+    function comparePanel() {
+      const others = state.scans.filter(scan => scan.id !== state.selected && scan.state !== "running");
+      if (!others.length) return [line("dim", "There is no other finished scan to compare with.")];
+      const pick = el("select", { class: "field", id: "recon-compare-with" },
+        ...others.map(scan => el("option", { value: scan.id,
+          text: [startedTime(scan), scan.label, scan.targets.join(" ")].filter(Boolean).join(" ") })));
+      if (state.compareWith) pick.value = state.compareWith;
+      const go = el("button", { class: "btn sm", type: "button", text: "Compare",
+        onclick: () => compare(pick.value) });
+      const parts = [el("div", { class: "recon-row" },
+        el("label", { class: "dim", for: "recon-compare-with", text: "Older scan" }), pick, go)];
+      const diff = state.diff;
+      if (!diff) return parts;
+      const portText = port => (port.port === null ? "" : port.port) + "/" + port.protocol +
+        (port.service && port.service.name ? " " + port.service.name : "");
+      const group = (title, lines) => { if (lines.length) parts.push(el("div", { class: "recon-diff" },
+        line("recon-state", title), ...lines.map(text => line("mono", text)))); };
+      group("Hosts added", diff.added.map(host => host.key));
+      group("Hosts gone", diff.removed.map(host => host.key));
+      for (const change of diff.changed) {
+        group(change.key, [
+          ...change.opened.map(port => "opened " + portText(port)),
+          ...change.closed.map(port => "closed " + portText(port)),
+          ...change.changed.map(pair => "changed " + portText(pair.old) + " to " + portText(pair.now) +
+            " (" + pair.now.state + ")"),
+          ...(change.statusChanged ? ["the host's state changed"] : []),
+          ...(change.namesChanged ? ["its names changed"] : []),
+          ...(change.osChanged ? ["its OS guess changed"] : [])]);
+      }
+      parts.push(line("dim", diff.unchanged + (diff.unchanged === 1 ? " host is" : " hosts are") +
+        " the same in both."));
+      return parts;
+    }
+
+    function compare(older) {
+      call("GET", "/api/recon/compare?a=" + older + "&b=" + state.selected).then(reply => {
+        const got = read(reply, parseCompare);
+        if (got.error) { body.replaceChildren(line("recon-error", got.error)); return; }
+        dispatch({ type: "compare", id: older, diff: got.value });
+        renderPanel();
+      });
+    }
+
+    function cancelScan() {
+      call("POST", "/api/recon/scans/" + state.selected + "/cancel", {}).then(reply => {
+        if (!reply.ok) announce(failure(reply));
+      });
+    }
+
+    function askToDelete(scan) {
+      dialog("Delete this scan?", [scan.label + " " + scan.targets.join(" "),
+        "Its hosts, output and files are removed from this computer."], "Delete scan", () => {
+        call("DELETE", "/api/recon/scans/" + scan.id).then(reply => {
+          if (!reply.ok) { announce(failure(reply)); return; }
+          dispatch({ type: "deleted", id: scan.id });
+          announce("Scan deleted.");
+          render();
+        });
+      });
+    }
+
+    function render() { renderForm(); renderScans(); renderResult(); }
+
+    // ── polling: one request in flight per poller, none while the view is hidden ──
+    function stopPolling() {
+      deps.clearTimeout(timers.scan);
+      deps.clearTimeout(timers.output);
+      timers.scan = timers.output = null;
+      serial++;                                   // answers still on their way are dropped
+    }
+
+    function poll() {
+      stopPolling();
+      pollScan(serial);
+      pollOutput(serial);
+    }
+
+    function pollScan(mine) {
+      const id = state.selected;
+      if (!id || !deps.visible() || busy.scan) return;
+      busy.scan = true;
+      call("GET", "/api/recon/scans/" + id).then(reply => {
+        busy.scan = false;
+        if (mine !== serial) return;
+        const got = read(reply, parseScan);
+        if (got.error) { header.replaceChildren(line("recon-error", got.error)); return; }
+        const was = state.scan ? state.scan.state : (current() || {}).state;
+        dispatch({ type: "scan", scan: got.value.scan, progress: got.value.progress });
+        const now = got.value.scan.state;
+        if (was === "running" && now !== "running") {
+          announce(now === "done" ? "Scan finished: " + (hostCount(got.value.scan) || "no hosts") + "."
+            : describeState(got.value.scan));
+        }
+        render();
+        if (now === "running") timers.scan = deps.setTimeout(() => pollScan(mine), SCAN_POLL_MS);
+      });
+    }
+
+    function pollOutput(mine) {
+      const id = state.selected;
+      if (!id || !deps.visible() || busy.output || state.outputDone) return;
+      busy.output = true;
+      const offset = state.offset;
+      call("GET", "/api/recon/scans/" + id + "/output?offset=" + offset).then(reply => {
+        busy.output = false;
+        if (mine !== serial) return;
+        const got = read(reply, parseOutput);
+        if (got.error) return;                    // the scan poller shows what is wrong
+        dispatch({ type: "output", id, offset, text: got.value.text, next: got.value.next,
+          done: got.value.done });
+        if (ui.tab === "output") renderPanel();
+        if (!got.value.done) timers.output = deps.setTimeout(() => pollOutput(mine), OUTPUT_POLL_MS);
+      });
+    }
+
+    /* Called when the workspace shows or hides this view. */
+    function syncVisibility() {
+      if (!deps.visible()) {
+        stopPolling();
+        deps.clearTimeout(timers.check);          // nobody is looking at the answer
+        return;
+      }
+      if (!ui.engines) {
+        call("GET", "/api/recon/engines").then(reply => {
+          const got = read(reply, parseEngines);
+          if (got.error) { fieldError(got.error, null); return; }
+          applyEngines(got.value);
+        });
+        call("GET", "/api/recon/profiles").then(reply => {
+          const got = read(reply, parseProfiles);
+          if (got.error) return;
+          profile.replaceChildren(...got.value.map(item => el("option", {
+            value: item.args.join(" "), text: item.label, title: item.description })));
+          if (!command.value && got.value.length) command.value = got.value[0].args.join(" ");
+        });
+      }
+      refreshList().then(poll);
+    }
+
+    render();
+    return { syncVisibility, stop: stopPolling, state: () => state };
+  }
+
+  return {
+    parseEngines, parseProfiles, parseCheck, parseSummary, parseScan, parseStarted, parseList,
+    parseOutput, parseCompare, parseRefusal, address, hardware, bestOs, openPorts, addressOrder,
+    sortHosts, filterHosts, services, duration, describeState, describeProgress, describeCheck,
+    startedTime, noHosts, hostCount, initial, reduce, mount, UNREADABLE, NO_ANSWER, NMAP_MISSING,
+  };
+});

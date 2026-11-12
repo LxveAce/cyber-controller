@@ -30,6 +30,8 @@ REQUIRED_SUFFIXES = (
     "src/ui/web/static/map_raster.js",
     "src/ui/web/static/map_raster_loader.js",
     "src/ui/web/static/mesh_status.js",
+    "src/ui/web/static/recon.css",
+    "src/ui/web/static/recon_panel.js",
     "src/ui/web/static/reform.css",
     "src/ui/web/static/reform.js",
     "src/ui/web/static/updates_card.js",

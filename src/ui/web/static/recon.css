@@ -1,0 +1,69 @@
+/* The Recon view. Every selector is under #view-recon, and every colour is one of the
+   workspace's own custom properties. Component looks (card, btn, field, term) come from
+   reform.css: only the layout of this view is here. */
+
+#view-recon .recon-form{margin-bottom:12px}
+#view-recon .recon-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin-bottom:10px}
+#view-recon .recon-field{display:flex;flex-direction:column;gap:4px;flex:1 1 220px;min-width:0}
+#view-recon .recon-field label{font-size:11px}
+#view-recon .recon-field .footnote{margin-top:0}
+#view-recon .recon-actions{margin:10px 0 0}
+#view-recon .recon-actions .btn{padding:7px 22px}
+#view-recon .recon-actions .footnote{margin:0}
+#view-recon .recon-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:8px}
+#view-recon .recon-row > .field{flex:1 1 200px;width:auto}
+#view-recon .recon-row h3{margin:0}
+#view-recon .recon-check{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+#view-recon .recon-error{color:var(--red);font-size:12px;min-height:1.45em}
+#view-recon .notebar{display:block;margin:12px 0 0}
+#view-recon .notebar details{margin-top:6px}
+#view-recon .notebar .recon-row{margin:8px 0 0}
+
+#view-recon .recon-layout{display:grid;grid-template-columns:minmax(200px,260px) minmax(0,1fr);gap:12px;align-items:start}
+#view-recon .recon-scans{display:flex;flex-direction:column;gap:8px;min-width:0}
+#view-recon .recon-scans > .btn{align-self:flex-start}
+#view-recon .recon-scan-list{display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto}
+#view-recon .recon-scan{display:flex;flex-direction:column;gap:2px;text-align:left;width:100%;min-width:0;background:var(--bg);border:1px solid var(--bd);border-left:3px solid transparent;border-radius:6px;padding:7px 9px;color:var(--tx);font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere}
+#view-recon .recon-scan.on{border-left-color:var(--acc);background:var(--card2)}
+#view-recon .recon-scan-title{color:var(--tx2);font-weight:600}
+#view-recon .recon-result{min-width:0}
+#view-recon .recon-state{color:var(--tx2);margin-bottom:8px}
+
+#view-recon .recon-tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--bd2);margin:4px 0 12px}
+#view-recon .recon-tabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:7px 13px;cursor:pointer;font:inherit;font-weight:600;font-size:12.5px}
+#view-recon .recon-tabs button.on{color:var(--tx2);border-bottom-color:var(--acc)}
+
+#view-recon .recon-table-scroll{max-width:100%;overflow:auto;margin-bottom:12px}
+#view-recon .recon-table-scroll table{min-width:520px}
+#view-recon .recon-table-scroll th,#view-recon .recon-table-scroll td{white-space:nowrap;overflow-wrap:normal}
+#view-recon .recon-table-scroll td[colspan]{white-space:normal}
+#view-recon tbody tr[tabindex]{cursor:pointer}
+#view-recon tbody tr.on td{background:var(--card2);box-shadow:inset 0 -1px 0 var(--acc-dim)}
+#view-recon .recon-sort{background:none;border:0;color:inherit;font:inherit;font-weight:600;letter-spacing:inherit;padding:0;cursor:pointer}
+#view-recon .recon-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;margin-bottom:12px}
+#view-recon .recon-kv{display:flex;gap:8px;min-width:0;overflow-wrap:anywhere}
+#view-recon .recon-kv .dim{flex:0 0 5.5rem}
+#view-recon .recon-output{height:min(420px,55vh);margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#view-recon .recon-pre{height:auto;max-height:240px;margin:4px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+#view-recon .recon-diff{margin-bottom:10px}
+#view-recon details > summary{cursor:pointer}
+
+#view-recon .recon-progress{flex:1 1 160px;height:6px;background:var(--bg);border:1px solid var(--bd);border-radius:4px;overflow:hidden}
+#view-recon .recon-progress-fill{height:100%;width:0;background:var(--acc);transition:width .3s}
+
+#view-recon .recon-dialog-back{position:fixed;top:0;right:0;bottom:0;left:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}
+#view-recon .recon-dialog-back::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;background:var(--rail);opacity:.8}
+#view-recon .recon-dialog{position:relative;width:min(480px,100%);max-height:100%;overflow:auto}
+#view-recon .recon-dialog h3{color:var(--tx2);text-transform:none;letter-spacing:0;font-size:14px}
+#view-recon .recon-dialog-buttons{justify-content:flex-end;margin:14px 0 0}
+
+/* Listed one by one: the desktop window's engine (Chromium 87) has no :is(). */
+#view-recon .recon-scan:focus-visible,#view-recon .recon-tabs button:focus-visible,#view-recon .recon-sort:focus-visible,#view-recon tbody tr[tabindex]:focus-visible,#view-recon .recon-table-scroll:focus-visible,#view-recon .recon-panel:focus-visible,#view-recon .recon-output:focus-visible,#view-recon summary:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+
+@media(max-width:719px){
+ #view-recon .recon-layout{grid-template-columns:minmax(0,1fr)}
+ #view-recon .recon-scan-list{max-height:30vh}
+ #view-recon .recon-field{flex-basis:100%}
+ #view-recon .recon-actions .btn{width:100%}
+}
+@media(prefers-reduced-motion:reduce){#view-recon .recon-progress-fill{transition:none}}
