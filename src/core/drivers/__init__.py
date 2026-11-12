@@ -2,24 +2,9 @@
 ``Device.driver_type``. The default text CLI applies the firmware line ending and uses
 ``SerialConnection.write``, which rejects embedded control characters.
 
-`Device.driver_type` (S1) is a *label*; this package turns it into *dispatch*. A `Driver` is a stateless
-strategy that knows HOW to deliver an intent to a node given its live connection, so the send path stops
-assuming every firmware speaks a line-based text CLI:
-
-- **TextCliDriver** (`text-cli`, the declared/default firmware protocol): today's behavior — stamp the
-  firmware's line terminator, then
-  `SerialConnection.write` (which rejects embedded control chars). Every line-shell firmware uses this.
-- **StreamDriver** (`stream`, e.g. Meshtastic): a binary/framed link, NOT a text CLI. Writing plain text to it
-  is discarded by the firmware and can desync the protobuf framing, so a routed text command is an honest
-  no-op here (logged). The real framed-byte path (`deliver_raw`) lands in S3-b.
-- **ControlMapDriver** (`controlmap`, e.g. BlueJammer): no serial command channel at all — control is the
-  device's web UI / a hardware-validated ControlMap (see `bluejammer_control.py`). A routed serial text
-  command can't drive it, so it too is an honest no-op.
-- **UnsupportedDriver**: a fail-closed sink for an unregistered driver kind. It never inherits
-  text-CLI behavior, so a typo or future binary transport cannot receive plaintext by accident.
-
-`DeviceManager.send_text` dispatches through `driver_for(dev)`. Selection reuses the `Device.driver_type`
-accessor so there's a single source of truth for "what kind of node is this."
+Stream devices discard text, which can also desynchronize protobuf framing. Control-map
+devices have no serial command channel. Both drivers log and skip text writes. An
+unregistered driver kind must never inherit plaintext writes by accident.
 """
 
 from __future__ import annotations
