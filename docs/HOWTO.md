@@ -78,6 +78,11 @@ no "boot sequence" path around the gate — the app refuses to proceed unless th
 Manage it from the command line: `--gate-status`, `--set-admin-password`, `--create-physical-key
 --key-drive <dev>`, `--gate-policy {both|either|password|key}`, `--clear-gate`.
 
+Make a recovery code with `--new-recovery-code` and write it down. Typed where the password is asked
+for, it opens the app when the password is forgotten or the key is lost. `--remove-recovery-code` takes
+it away again. If the gate's settings file is damaged, `--recover-gate` rebuilds it from the password,
+the key or the recovery code.
+
 ## Command-line quick reference
 - `--list-os` / `--flash-os <id>` — list/flash OSes to USB (`--os-image`, `--os-sig`, `--target`, `--offline`, `--yes`).
 - `--flash-tails` — flash Tails specifically (`--tails-image`, `--tails-sha256`, `--tails-sig`).

@@ -22,6 +22,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Windows installer accepts `/NOICONS` and then makes no Start-menu shortcuts.
 - `CyberController.exe` carries its version. The file's Properties page shows it.
 - `--recover-gate` rebuilds an access-gate configuration that cannot be read, from the admin password or an inserted key that opens the encrypted vault. Before, the only way on was `--clear-gate`, after which the app would not start and its advice was to delete the vault.
+- A recovery code for the access gate, for a forgotten password or a lost key. `--new-recovery-code` makes one and shows it once. Typed where the password is asked for, it opens the app whatever the policy, and `--recover-gate` takes it too. A new code works beside the one before it until it is confirmed or used. `--remove-recovery-code` removes it. Before, a forgotten password or a lost key meant deleting the vault and everything in it.
 
 ### Changed
 - The macro list shows every saved macro, plain and encrypted, and names the files in the macros folder it left out and why. Two macros with the same name can both be played.
@@ -49,6 +50,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Windows release is started before it is uploaded. Both downloads are asked for their pages, the app is checked for every data file it looks up, its window and its interface chooser are opened, and the installer is installed, upgraded and uninstalled.
 - The old tab window's code is no longer packed into builds. Nothing could start it. The aircrack-ng pack is packed into Windows builds only, where it runs.
 - `--gate-status` and Settings show the same access-gate state, in words, and say when the gate's settings or the encrypted vault cannot be read. Settings used to show a damaged gate as not set up.
+- When the key that is in already satisfies the access gate, the app starts without asking. A gate with only a key used to wait for Enter, and one that takes a password or a key showed the unlock prompt anyway.
+- The encrypted vault keeps no keyslot for a password or a key the gate no longer has. After `--recover-gate`, a key that was lost used to go on opening the vault's file.
 
 ### Fixed
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.

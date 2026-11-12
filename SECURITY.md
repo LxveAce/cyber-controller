@@ -55,6 +55,14 @@ is appreciated.
   until the supplied factor(s) open it for the session.
 - **Brute-force hardening:** failed unlocks increment a counter persisted in the ACL'd gate state
   (survives restart) with an exponential-backoff lockout window; password comparison is constant-time.
+- **Recovery code (optional):** a code made on request and shown once, for a forgotten password or a
+  lost key. Typed at the unlock prompt it passes the gate whatever the policy, and it opens the vault.
+  It is 130 random bits. The app keeps a salted scrypt verifier of it and a vault keyslot wrapped by it,
+  so it cannot be read back from the disk. It is a third way into the vault: whoever has the code and
+  the disk has the data, with no password and no key, so it belongs on paper away from the computer.
+  A wrong code is a failed unlock. A code with a typing slip, caught by its check characters, counts
+  toward the lockout and not toward the duress wipe. A new code works beside the one before it until it
+  is confirmed or used, and then the earlier one stops working.
 - **Opt-in duress self-wipe:** after a configurable number of consecutive failed unlocks, the app can
   securely wipe its own footprint (vault, keys, config, secure container). Off by default, set knowingly
   from the setup UI. Scope: best-effort secure-overwrite-then-delete of *the app's own data*.
