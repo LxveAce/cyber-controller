@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -132,3 +133,62 @@ def test_the_windows_lock_is_named_after_the_account_and_the_home_folder(tmp_pat
     if os.name == "nt":
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path(str(other).upper())))
         assert owner._mutex_name("S-1-5-21-1") == elsewhere, "one folder, spelled in capitals"
+
+
+def test_a_wait_for_the_lock_ends_as_busy(monkeypatch):
+    """A holder that never lets go must not hang everyone else for good."""
+    monkeypatch.setattr(owner, "WAIT_SECONDS", 0.3)
+    holding, release = threading.Event(), threading.Event()
+
+    def hold():
+        with storage_fence():
+            holding.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert holding.wait(10)
+        started = time.monotonic()
+        with pytest.raises(StorageBusy):
+            with storage_fence():
+                pass
+        waited = time.monotonic() - started
+        assert 0.2 <= waited < 5, waited
+    finally:
+        release.set()
+        holder.join(10)
+    with storage_fence(wait=False):
+        pass
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an abandoned mutex is a Windows state")
+def test_a_lock_whose_holder_died_is_taken():
+    """Windows hands over a mutex whose owning thread ended, and says so. That is the lock,
+    not a failure: the next operation must go ahead."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    # This handle keeps the mutex in existence after the thread that owns it has ended.
+    keep = kernel.CreateMutexW(None, False, owner._mutex_name(owner._current_user_sid()))
+    assert keep
+    try:
+        took = []
+        dying = threading.Thread(target=lambda: took.append(kernel.WaitForSingleObject(keep, 0)))
+        dying.start()
+        dying.join(10)
+        assert took == [0], "the helper thread did not get the mutex"
+
+        with storage_fence(wait=False):
+            require_storage_owner()
+        assert _in_thread(_try_without_waiting) == "held", "and it is released as usual afterwards"
+    finally:
+        kernel.CloseHandle(keep)
