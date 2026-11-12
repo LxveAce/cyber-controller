@@ -15,6 +15,7 @@ from src.models.device import Device
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.marauder import MarauderProtocol
+from tests.marauder_lines import start_scanall
 from tests.ports import identified
 
 
@@ -50,7 +51,7 @@ def _hub_with_marauder(_monkeypatch, port="COM_X"):
     it, so a routed command reaches the scan-reset without real serial."""
     hub = CrossCommHub(DeviceManager())
     conn = _FakeConn(port)
-    proto = MarauderProtocol()
+    proto = start_scanall(MarauderProtocol())
     hub.ingestor.attach(conn, proto)
     hub.dm.add_device(Device(port=port, firmware="marauder"))
     hub.dm._connections[port] = conn
@@ -69,6 +70,8 @@ def test_clearlist_a_via_send_to_port_restarts_index_at_zero(monkeypatch):
     hub.send_to_port(port, "clearlist -a")
     assert proto._ap_indices == {}
 
+    # A cleared list has no numbers until the board is seen to start a scan again.
+    start_scanall(proto)
     # The next scan's first AP must be ordinal 0 again — a Deauth-AP {index} binds to the right row.
     conn.feed(*_ap("NewNet", "99:88:77:66:55:44"))
     assert proto._ap_indices == {"99:88:77:66:55:44": 0}

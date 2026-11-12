@@ -1,0 +1,129 @@
+{
+  "about": "Lines built from the print statements of ESP32 Marauder v1.20.0 (511bb3694d0c4dc064888e762bde44fcc9b7f48a). Addresses and names are made up. 'source' is the file and lines that print the format. 'after' is the scan the board was started on before the line, as the host saw it. Each line is read by a parser that saw only that start.",
+  "lines": [
+    {"id": "W1", "what": "scanall access point with its two capability bytes",
+     "source": "WiFiScan.cpp:7580-7678", "after": "scanall",
+     "line": "-52 Ch: 6 02:00:00:aa:bb:01 ESSID: HomeNet 11 04 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:01", "ssid": "HomeNet", "rssi": -52, "channel": 6, "index": 0}},
+
+    {"id": "W1", "what": "capability bytes are hex, so A to F are not part of the name",
+     "source": "WiFiScan.cpp:7655-7660", "after": "scanall",
+     "line": "-61 Ch: 11 02:00:00:aa:bb:02 ESSID: Cafe Guest 1A FF ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:02", "ssid": "Cafe Guest", "rssi": -61, "channel": 11, "index": 0}},
+
+    {"id": "W1", "what": "a name that ends in two numbers keeps them",
+     "source": "WiFiScan.cpp:7599-7660", "after": "scanall",
+     "line": "-70 Ch: 1 02:00:00:aa:bb:03 ESSID: Room 12 34 31 04 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:03", "ssid": "Room 12 34", "rssi": -70, "channel": 1, "index": 0}},
+
+    {"id": "W1", "what": "a hidden name is printed as the address, and is no name",
+     "source": "WiFiScan.cpp:7626-7628", "after": "scanall",
+     "line": "-80 Ch: 3 02:00:00:aa:bb:04 ESSID:  02:00:00:aa:bb:04 11 04 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:04", "ssid": "", "rssi": -80, "channel": 3, "index": 0}},
+
+    {"id": "W1", "what": "without the two bytes the firmware did not keep it, so it has no number",
+     "source": "WiFiScan.cpp:7631-7676", "after": "scanall",
+     "line": "-75 Ch: 9 02:00:00:aa:bb:05 ESSID: NoRoom ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:05", "ssid": "NoRoom", "rssi": -75, "channel": 9},
+     "absent": ["index"]},
+
+    {"id": "W1", "what": "a name made to look like a station row is still a name",
+     "source": "WiFiScan.cpp:7599-7608", "after": "scanall",
+     "line": "-55 Ch: 6 02:00:00:aa:bb:06 ESSID: ap: x -> sta: y 11 04 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:06", "ssid": "ap: x -> sta: y", "index": 0}},
+
+    {"id": "W1", "what": "a prompt printed without a line end can come first",
+     "source": "CommandLine.cpp:87", "after": "scanall",
+     "line": "> -52 Ch: 6 02:00:00:aa:bb:01 ESSID: HomeNet 11 04 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:01", "ssid": "HomeNet", "index": 0}},
+
+    {"id": "W3", "what": "sniffbeacon row: no capability bytes, nothing stripped, no number",
+     "source": "WiFiScan.cpp:9040-9083", "after": "sniffbeacon",
+     "line": "-58 Ch: 6 02:00:00:aa:bb:07 ESSID: Lab 10 20 ",
+     "event": "ap_found",
+     "data": {"bssid": "02:00:00:aa:bb:07", "ssid": "Lab 10 20", "rssi": -58, "channel": 6},
+     "absent": ["index"]},
+
+    {"id": "W2", "what": "station seen as the receiver",
+     "source": "WiFiScan.cpp:7791-7800", "after": "scanall",
+     "line": "3: ap: 02:00:00:aa:bb:01 -> sta: 02:00:00:cc:dd:01",
+     "event": "client_found",
+     "data": {"client_mac": "02:00:00:cc:dd:01", "ap_mac": "02:00:00:aa:bb:01"},
+     "absent": ["rssi", "channel"]},
+
+    {"id": "W2", "what": "station seen as the sender",
+     "source": "WiFiScan.cpp:7803-7807", "after": "scanall",
+     "line": "4: sta: 02:00:00:cc:dd:02 -> ap: 02:00:00:aa:bb:01",
+     "event": "client_found",
+     "data": {"client_mac": "02:00:00:cc:dd:02", "ap_mac": "02:00:00:aa:bb:01"},
+     "absent": ["rssi", "channel"]},
+
+    {"id": "W2", "what": "a multicast address is not a station",
+     "source": "WiFiScan.cpp:7763-7772", "after": "scanall",
+     "line": "5: ap: 02:00:00:aa:bb:01 -> sta: 01:00:5e:00:00:fb",
+     "event": "info"},
+
+    {"id": "W2", "what": "nor is an IPv6 multicast address",
+     "source": "WiFiScan.cpp:7763-7772", "after": "scanall",
+     "line": "6: ap: 02:00:00:aa:bb:01 -> sta: 33:33:00:00:00:01",
+     "event": "info"},
+
+    {"id": "W2", "what": "nor is the broadcast address, in either position",
+     "source": "WiFiScan.cpp:7763-7772", "after": "scanall",
+     "line": "7: sta: ff:ff:ff:ff:ff:ff -> ap: 02:00:00:aa:bb:01",
+     "event": "info"},
+
+    {"id": "W4", "what": "probe request: a station asking for a network, not an access point",
+     "source": "WiFiScan.cpp:9093-9103", "after": "sniffprobe",
+     "line": "-66 Ch: 6 Client: 02:00:00:cc:dd:03 Requesting: HomeNet",
+     "event": "probe_request",
+     "data": {"mac": "02:00:00:cc:dd:03", "ssid": "HomeNet", "rssi": -66, "channel": 6}},
+
+    {"id": "W4", "what": "probe request for any network",
+     "source": "WiFiScan.cpp:9093-9103", "after": "sniffprobe",
+     "line": "-66 Ch: 6 Client: 02:00:00:cc:dd:03 Requesting: ",
+     "event": "probe_request",
+     "data": {"mac": "02:00:00:cc:dd:03", "ssid": "", "rssi": -66, "channel": 6}},
+
+    {"id": "W4", "what": "a requested name made to look like the old client form",
+     "source": "WiFiScan.cpp:9093-9103", "after": "sniffprobe",
+     "line": "-66 Ch: 1 Client: 02:00:00:cc:dd:04 Requesting: Client: 02:00:00:00:00:99 AP: 02:00:00:aa:bb:09",
+     "event": "probe_request",
+     "data": {"mac": "02:00:00:cc:dd:04", "ssid": "Client: 02:00:00:00:00:99 AP: 02"}},
+
+    {"id": "W5", "what": "a deauth frame that was seen: two addresses, neither known to be an access point",
+     "source": "WiFiScan.cpp:9410-9415", "after": "sniffdeauth",
+     "line": "-71 Ch: 11 02:00:00:aa:bb:01 -> 02:00:00:cc:dd:01 ",
+     "event": "deauth_detected",
+     "data": {"source": "02:00:00:aa:bb:01", "destination": "02:00:00:cc:dd:01", "rssi": -71, "channel": 11},
+     "absent": ["bssid", "mac"]},
+
+    {"id": "W11", "what": "one EAPOL frame seen is not a captured handshake",
+     "source": "WiFiScan.cpp:10638-10643", "after": "sniffpmkid",
+     "line": "Received EAPOL: 02:00:00:aa:bb:01",
+     "event": "eapol_frame",
+     "data": {"mac": "02:00:00:aa:bb:01"}},
+
+    {"id": "L3", "what": "list -s prints saved network names, which are not stations",
+     "source": "CommandLine.cpp:1727-1736", "after": "",
+     "line": "[0] HomeNet",
+     "event": "info"},
+
+    {"id": "L1", "what": "list -a has no address, so it is not an access point sighting",
+     "source": "CommandLine.cpp:1683-1693", "after": "",
+     "line": "[0][CH:6] HomeNet -52",
+     "event": "info"},
+
+    {"id": "C2", "what": "the stop line is plain output",
+     "source": "CommandLine.cpp:392", "after": "scanall",
+     "line": "Stopping WiFi tran/recv",
+     "event": "info"}
+  ]
+}

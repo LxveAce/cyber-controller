@@ -25,12 +25,12 @@ Guards (pass on both HEAD and the fix):
 """
 from __future__ import annotations
 
-from src.protocols.marauder import MarauderProtocol
+from tests.marauder_lines import scanning
 
 
 def test_client_resolves_ap_index_across_bssid_case():
     """A client line whose AP MAC differs only in case from the scanned AP resolves its index."""
-    p = MarauderProtocol()
+    p = scanning()
     ap = p.parse_line("SSID: MyNet BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -50")
     assert ap is not None and ap.event_type == "ap_found"
     assert ap.data["index"] == 0
@@ -41,7 +41,7 @@ def test_client_resolves_ap_index_across_bssid_case():
 
 def test_same_ap_deduped_across_case_paths():
     """The SAME AP re-seen through a second parse path in the other case must keep its index."""
-    p = MarauderProtocol()
+    p = scanning()
     first = p.parse_line("SSID: MyNet BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -50")
     assert first is not None and first.data["index"] == 0
     # Re-observe the same AP via the multi-line accumulator with a lowercase BSSID.
@@ -54,7 +54,7 @@ def test_same_ap_deduped_across_case_paths():
 
 def test_client_same_case_still_resolves():
     """Guard: a client line whose AP MAC matches the scanned case still resolves (unchanged)."""
-    p = MarauderProtocol()
+    p = scanning()
     p.parse_line("SSID: MyNet BSSID: aa:bb:cc:dd:ee:ff Ch: 6 RSSI: -50")
     ev = p.parse_line("Client: 11:22:33:44:55:66 AP: aa:bb:cc:dd:ee:ff")
     assert ev is not None and ev.data.get("index") == 0
@@ -62,7 +62,7 @@ def test_client_same_case_still_resolves():
 
 def test_unknown_ap_client_has_no_index():
     """Guard: a client for an AP never scanned must NOT get a guessed index."""
-    p = MarauderProtocol()
+    p = scanning()
     ev = p.parse_line("Client: 11:22:33:44:55:66 AP: de:ad:be:ef:00:11")
     assert ev is not None and ev.event_type == "client_found"
     assert "index" not in ev.data, "an unseen AP must not be assigned a guessed index"

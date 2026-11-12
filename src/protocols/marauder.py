@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import re
+import threading
 from typing import Any
 
-# Reuse the ONE tolerant AP-line extractor. The real Marauder v1.12.3 `scanall` prints each AP as a single
-# line with a BARE leading RSSI + mid-line BSSID + trailing metadata columns; that format was fixed in the
-# wardrive parser (commit 81a6896) but never here, so this parser emitted `info` (not `ap_found`) for live
-# scans and the shared TargetPool stayed empty (empty Targets / Macro-fill / Cross-Comm / network graph).
-# Sharing the extractor keeps the pool feed and the wardrive CSV on ONE parser so they can't drift again.
-# (wardrive imports only stdlib — no import cycle.)
-from src.core.wardrive import _RSSI_LEAD_RE, _extract_ap_fields
+# A scan row is read by the extractor the wardrive log uses, so the shared target list and
+# the wardrive CSV cannot come to disagree about what an access point row is. (wardrive
+# imports only the standard library, so there is no import cycle.)
+from src.core.wardrive import scan_row
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
@@ -74,6 +72,35 @@ _RE_STATUS = re.compile(r"^>\s*(.+)", re.MULTILINE)
 _RE_ERROR = re.compile(r"(?:Error|FAIL|Failed):\s*(.*)", re.IGNORECASE)
 _RE_PCAP = re.compile(r"PCAP\s+(?:saved|written)\s+to\s+(.+)", re.IGNORECASE)
 
+# ── What ESP32 Marauder v1.20.0 (511bb36) prints, each matched over a whole line ──
+# The source lines are in esp32_marauder/. A row is taken for what its own format says it is:
+# a name inside a row never makes the row something else.
+_MAC = r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"
+_SIGNAL_CHANNEL = r"(-?\d{1,3}) Ch: (\d{1,3})"
+_RE_STATION_ROW = re.compile(                                             # WiFiScan.cpp:7791-7807
+    rf"(?:\d{{1,6}}: )?(?:ap: ({_MAC}) -> sta: ({_MAC})|sta: ({_MAC}) -> ap: ({_MAC}))")
+_RE_PROBE_ROW = re.compile(                                               # WiFiScan.cpp:9093-9103
+    rf"{_SIGNAL_CHANNEL} Client: ({_MAC}) Requesting: ?(.*)")
+_RE_DEAUTH_ROW = re.compile(rf"{_SIGNAL_CHANNEL} ({_MAC}) -> ({_MAC})")   # WiFiScan.cpp:9410-9415
+_RE_EAPOL_ROW = re.compile(rf"Received EAPOL: ({_MAC})")                  # WiFiScan.cpp:10638-10643
+_RE_ECHO = re.compile(r"#(.+)")                                           # CommandLine.cpp:270
+_SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"      # CommandLine.cpp:985-986
+_BEACON_START = "StartingBeacon sniff. Stop with stopscan"                # CommandLine.cpp:252-255
+_RE_STATION_HEADING = re.compile(r"\[(\d{1,5})\] (.*) (-?\d{1,3}):")      # CommandLine.cpp:1743
+_RE_STATION_ENTRY = re.compile(rf"\[(\d{{1,5}})\] ({_MAC})( \(selected\))?")   # :1748-1754
+# Rows that carry a name from the air and nothing this parser gives a type: list rows,
+# Pwnagotchi and detector rows, a loaded access point (CommandLine.cpp:1683-1765,
+# WiFiScan.cpp:8050, 8416, 8702, 4183). They stay plain output whatever the name says.
+_RE_LABEL_ROW = re.compile(r"(?:\[\d{1,9}\]|Name: |Pwnd #: |MAC: |Got: )")
+_MAX_NAME = 32       # a network name is at most 32 octets
+_SENT_KEPT = 8       # commands remembered while their echo is awaited
+_ECHO_WITHIN_LINES = 64   # the echo comes at once, behind at most the rows already on the way
+
+
+def _is_station(mac: str) -> bool:
+    """False for a group address. The firmware prints multicast receivers as stations."""
+    return not int(mac[:2], 16) & 1
+
 
 class MarauderProtocol(BaseProtocol):
     """Parser and command formatter for ESP32 Marauder firmware.
@@ -84,41 +111,81 @@ class MarauderProtocol(BaseProtocol):
 
     def __init__(self) -> None:
         super().__init__()
-        # Accumulator for the multi-line AP record (see parse_line). Holds the
-        # fields of the AP currently being read across separate serial lines, or
-        # None when no record is in progress.
+        # Accumulator for the multi-line AP record (see _parse). Holds the fields of the AP
+        # currently being read across separate serial lines, or None when no record is in
+        # progress.
         self._ap_record: dict[str, Any] | None = None
-        # Running AP ordinal so an ap_found carries the index that Marauder's own
-        # `list -a` / `select -a <idx>` uses. The scanall stream does NOT print an
-        # index (unlike BW16), so we assign one by discovery order, deduped by BSSID
-        # (a re-seen AP keeps its first index — matching a stable list position).
-        # reset_scan_index() lets the command layer clear this on `clearlist -a`.
+        # The number an access point has in the firmware's own list, which `select -a <n>`
+        # takes. The firmware prints no number on a scan row, so it is counted here, and only
+        # while the count can be right: from the line that shows the list was started again
+        # (see _restart) until a command changes the list in a way no line shows.
         self._ap_index = 0
         self._ap_indices: dict[str, int] = {}
+        self._ap_names: dict[int, str] = {}
+        self._numbering = False
+        # Commands the host sent and has not yet seen echoed, each with the count of lines
+        # read when it was sent, and the command whose echo was the last line but one.
+        # The sender's thread adds to the list and the reader's thread takes from it.
+        self._lines = 0
+        self._sent: list[tuple[str, int]] = []
+        self._sent_lock = threading.Lock()
+        self._echo = ""
+        # True after a sniffbeacon start: its rows have no capability bytes and are not in
+        # the list. Otherwise a row is read as scanall prints it.
+        self._beacon_rows = False
+        # A `list -c` listing is being read, and the heading it is under: (number, name).
+        self._listing = False
+        self._station_list: tuple[int, str] | None = None
+
+    def note_command(self, command: str) -> None:
+        """The host wrote *command* to the board.
+
+        The board echoes each command it takes. Only a line that follows the echo of a
+        command the host really sent may change what this parser believes about the board's
+        list. A name from the air can put any text on a line. It cannot make the host send."""
+        norm = " ".join(command.strip().lower().split())
+        if norm:
+            with self._sent_lock:
+                self._sent = (self._sent + [(norm, self._lines)])[-_SENT_KEPT:]
 
     def reset_scan_index(self) -> None:
-        """Reset the AP ordinal (call when the device's AP list is cleared, e.g. `clearlist -a`).
-
-        Whether `scanall` clears or appends to the firmware's list is bench-gated, so the boundary is signalled
-        by the command layer rather than guessed from output — guessing wrong would bind `select -a {index}` to
-        the wrong AP."""
+        """Forget every number. Called when the board's list was cleared or it rebooted. No
+        number is given again until the board is seen to start its list (see _restart)."""
         self._ap_index = 0
         self._ap_indices.clear()
+        self._ap_names.clear()
+        self._numbering = False
 
-    def _assign_index(self, bssid: str) -> int:
-        """Index for *bssid*: its existing ordinal if seen this session, else the next one. Deduping by BSSID
-        keeps a re-observed AP on its original index (its stable position in `list -a`)."""
+    def _restart(self, cause: str, raw: str, *, numbering: bool) -> ParsedEvent:
+        """The board's access point list starts again from nothing."""
+        self.reset_scan_index()
+        self._numbering = numbering
+        return ParsedEvent(event_type="ap_list_restarted", data={"cause": cause}, raw=raw)
+
+    def _assign_index(self, bssid: str, *, listed: bool = True, name: str = "") -> int | None:
+        """The number of *bssid* in the board's list, or None when it cannot be known.
+        *listed* is False for a row that shows an access point without adding it to the list."""
         # Key lower-cased: Marauder prints a BSSID in different case across paths (AP-scan lines vs
         # the client line's AP MAC), so an un-normalized key would miss a known AP and drop the
         # client's `select -a` deauth. Matches the codebase `.lower()` MAC convention.
         key = bssid.lower()
         existing = self._ap_indices.get(key)
-        if existing is not None:
+        if existing is not None or not (self._numbering and listed):
             return existing
         idx = self._ap_index
         self._ap_indices[key] = idx
+        self._ap_names[idx] = name
         self._ap_index += 1
         return idx
+
+    def _ap_event(self, raw: str, bssid: str, ssid: str, *, listed: bool = True,
+                  **fields: Any) -> ParsedEvent:
+        """An access point sighting, with its number only when that is known."""
+        data: dict[str, Any] = {"ssid": ssid, "bssid": bssid, **fields}
+        index = self._assign_index(bssid, listed=listed, name=ssid)
+        if index is not None:
+            data["index"] = index
+        return ParsedEvent(event_type="ap_found", data=data, raw=raw)
 
     @property
     def protocol_name(self) -> str:
@@ -131,17 +198,135 @@ class MarauderProtocol(BaseProtocol):
     def parse_line(self, line: str) -> ParsedEvent | None:
         """Parse a single Marauder serial output line.
 
-        AP discovery is STATEFUL: v1.12.3 prints each AP across separate
-        ESSID / BSSID / RSSI lines (with an optional Ch line). We accumulate
-        those into ``self._ap_record`` and emit a single ``ap_found`` event once
-        the record is complete (ESSID seen + BSSID + RSSI). A BSSID is required,
-        so the live-scan one-liner ' Ch: 6  RSSI: -50  ESSID: MyNet' (no BSSID)
-        never becomes an ``ap_found`` — it falls through to an ``info`` line.
-        """
+        The firmware prints its prompt with no line end (CommandLine.cpp:87), so the next
+        record can arrive behind a ``> ``. That record is read as itself. A prompt with only
+        plain text behind it is a status line, as before."""
         line = line.strip()
         if not line:
             return None
+        self._lines += 1
+        rest = line[1:].lstrip() if line.startswith(">") else ""
+        if not rest:
+            return self._parse(line)
+        event = self._parse(rest)
+        if event is None or event.event_type == "info":
+            return ParsedEvent(event_type="status", data={"message": rest}, raw=line)
+        event.raw = line
+        return event
 
+    def _echoed(self, command: str) -> bool:
+        """Take the echo of *command*, if the host sent it a moment ago."""
+        norm = " ".join(command.strip().lower().split())
+        with self._sent_lock:
+            for at, (sent, when) in enumerate(self._sent):
+                if sent == norm and self._lines - when <= _ECHO_WITHIN_LINES:
+                    self._sent = self._sent[at + 1:]    # it, and the older ones never echoed
+                    return True
+        return False
+
+    def _state_line(self, line: str) -> ParsedEvent | None:
+        """Lines that say what the board is doing with its list. Each needs the echo of a
+        command the host sent in front of it."""
+        plain = ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        echo = _RE_ECHO.fullmatch(line)
+        if echo:
+            command = " ".join(echo.group(1).strip().lower().split())
+            self._echo = command if self._echoed(command) else ""
+            self._listing = self._echo == "list -c"
+            self._station_list = None
+            words = self._echo.split()
+            # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
+            if words[:1] == ["clearlist"] and "-a" in words[1:]:
+                return self._restart("clearlist", line, numbering=False)
+            if words[:1] == ["reboot"]:
+                return self._restart("reboot", line, numbering=False)
+            return plain        # an echo is never anything else, whatever text follows the #
+        confirmed, self._echo = self._echo, ""
+        if line == _SCANALL_START and confirmed == "scanall":
+            # RunAPScan deletes the list and starts a new one (WiFiScan.cpp:4410). The
+            # firmware prints this line only when it does start: while another scan runs it
+            # echoes the command and does nothing (CommandLine.cpp:759).
+            self._beacon_rows = False
+            return self._restart("scanall", line, numbering=True)
+        if line == "active" and confirmed.split()[:1] == ["recon"]:
+            # A Recon mission starts the list again and then drops stale entries, moving the
+            # ones after them, with no line to follow (ReconMission.cpp:125, 238-266). So no
+            # number can be trusted until the next scanall.
+            self._beacon_rows = False
+            return self._restart("recon", line, numbering=False)
+        if line == _BEACON_START and confirmed == "sniffbeacon":
+            self._beacon_rows = True
+        return None
+
+    def _station_list_line(self, line: str) -> ParsedEvent | None:
+        """`list -c`: a heading per access point, then its stations (CommandLine.cpp:1739-1759).
+        A heading has a number and a name and no address, so it names an access point only
+        when both agree with one this parser numbered itself."""
+        if not self._listing:
+            return None
+        heading = _RE_STATION_HEADING.fullmatch(line)
+        if heading:
+            self._station_list = (int(heading.group(1)), heading.group(2))
+            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        entry = _RE_STATION_ENTRY.fullmatch(line) if self._station_list else None
+        if entry is None or not _is_station(entry.group(2)):
+            self._listing = False       # the listing is over
+            self._station_list = None
+            return None
+        number, name = self._station_list
+        data: dict[str, Any] = {"client_mac": entry.group(2), "station_index": int(entry.group(1))}
+        if entry.group(3):
+            data["selected"] = True
+        if number in self._ap_names and self._ap_names[number] == name.strip()[:_MAX_NAME]:
+            data["ap_mac"] = next(mac for mac, at in self._ap_indices.items() if at == number)
+            data["index"] = number
+        return ParsedEvent(event_type="client_found", data=data, raw=line)
+
+    def _firmware_row(self, line: str) -> ParsedEvent | None:
+        """A row in one of the firmware's own formats, or None."""
+        m = _RE_STATION_ROW.fullmatch(line)
+        if m:
+            ap_mac, station = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+            if not _is_station(station) or not _is_station(ap_mac):
+                return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+            data: dict[str, Any] = {"client_mac": station, "ap_mac": ap_mac}
+            index = self._ap_indices.get(ap_mac.lower())
+            if index is not None:
+                data["index"] = index
+            return ParsedEvent(event_type="client_found", data=data, raw=line)
+        m = _RE_PROBE_ROW.fullmatch(line)
+        if m:
+            return ParsedEvent(event_type="probe_request", raw=line, data={
+                "mac": m.group(3), "ssid": m.group(4)[:_MAX_NAME], "rssi": int(m.group(1)),
+                "channel": int(m.group(2))})
+        m = _RE_DEAUTH_ROW.fullmatch(line)
+        if m:
+            # Two addresses of one frame. The firmware does not say which is the access point.
+            return ParsedEvent(event_type="deauth_detected", raw=line, data={
+                "source": m.group(3), "destination": m.group(4), "rssi": int(m.group(1)),
+                "channel": int(m.group(2))})
+        m = _RE_EAPOL_ROW.fullmatch(line)
+        if m:
+            # One frame was seen. That is not a handshake, and the address is the sender's.
+            return ParsedEvent(event_type="eapol_frame", data={"mac": m.group(1)}, raw=line)
+        # An access point row is read by the extractor the wardrive log shares, so the two
+        # cannot come to disagree about what one is.
+        row = scan_row(line, capability_bytes=not self._beacon_rows)
+        if row is not None:
+            return self._ap_event(line, str(row["bssid"]), str(row["ssid"]),
+                                  listed=bool(row["kept"]), rssi=row["rssi"],
+                                  channel=row["channel"])
+        if _RE_LABEL_ROW.match(line):
+            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return None
+
+    def _parse(self, line: str) -> ParsedEvent | None:
+        """One line with no prompt in front of it.
+
+        The firmware's own formats come first, each over the whole line. The forms older
+        builds printed follow. AP discovery in the older multi-line form is STATEFUL: each AP
+        came as separate ESSID / BSSID / RSSI lines (with an optional Ch line), gathered in
+        ``self._ap_record`` and emitted once complete."""
         # Recognize the outer record before searching its untrusted label for AP,
         # client or capture text. These observations carry no actionable address.
         live = _RE_BLE_LIVE_LABEL.match(line)
@@ -184,23 +369,18 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
+        for read in (self._state_line, self._station_list_line, self._firmware_row):
+            event = read(line)
+            if event is not None:
+                return event
+
         # AP discovered — legacy single-line form (kept for back-compat / other tools).
         # Explicit BLE envelopes are already handled above. Preserve the existing client exclusion;
         # BLE-shaped text occurring inside an AP's own name must not suppress that AP.
         m = _RE_AP.search(line)
         if m and not _RE_CLIENT.search(line):
-            bssid = m.group(2)
-            return ParsedEvent(
-                event_type="ap_found",
-                data={
-                    "ssid": m.group(1).strip(),
-                    "bssid": bssid,
-                    "channel": int(m.group(3)),
-                    "rssi": int(m.group(4)),
-                    "index": self._assign_index(bssid),
-                },
-                raw=line,
-            )
+            return self._ap_event(line, m.group(2), m.group(1).strip(),
+                                  channel=int(m.group(3)), rssi=int(m.group(4)))
 
         # AP discovered — multi-line form (the v1.12.3 default). Accumulate
         # ESSID -> BSSID -> RSSI (+ optional Ch) into one record, emitting
@@ -231,27 +411,6 @@ class MarauderProtocol(BaseProtocol):
             return done if done is not None else ParsedEvent(
                 event_type="info", data={"message": line}, raw=line
             )
-
-        # AP discovered — real v1.12.3 `scanall` SINGLE-LINE form: "<rssi> Ch: <n> <bssid> ESSID: <name> <m> <m>"
-        # (bare leading RSSI, mid-line BSSID, NO field labels, trailing metadata columns). The legacy _RE_AP and
-        # the anchored multi-line branches above cannot match it, so this used to fall through to `info` and never
-        # reach the TargetPool. Guarded to require a BSSID plus either an SSID or the unambiguous bare-leading-RSSI
-        # signature, so Client/BLE/status lines (which also carry a MAC) never misfire as APs. Isolated multi-line
-        # ESSID:/BSSID: lines are handled by the branches above and never reach here.
-        if (not _RE_CLIENT.search(line)
-                and (_RSSI_LEAD_RE.search(line) or "ESSID" in line.upper())):
-            fields = _extract_ap_fields(line)
-            bssid = fields.get("bssid")
-            if bssid and ("ssid" in fields or "rssi" in fields):
-                data: dict[str, Any] = {
-                    "ssid": str(fields.get("ssid", "")),
-                    "bssid": str(bssid),
-                    "rssi": int(fields.get("rssi", 0)),  # type: ignore[arg-type]
-                    "index": self._assign_index(str(bssid)),
-                }
-                if "channel" in fields:
-                    data["channel"] = int(fields["channel"])  # type: ignore[arg-type]
-                return ParsedEvent(event_type="ap_found", data=data, raw=line)
 
         # Client discovered
         m = _RE_CLIENT.search(line)
@@ -348,16 +507,11 @@ class MarauderProtocol(BaseProtocol):
         """
         rec = self._ap_record
         if rec is not None and "ssid" in rec and "bssid" in rec and "rssi" in rec:
-            data = {
-                "ssid": rec["ssid"],
-                "bssid": rec["bssid"],
-                "rssi": rec["rssi"],
-                "index": self._assign_index(rec["bssid"]),
-            }
+            fields = {"rssi": rec["rssi"]}
             if "channel" in rec:
-                data["channel"] = rec["channel"]
+                fields["channel"] = rec["channel"]
             self._ap_record = None
-            return ParsedEvent(event_type="ap_found", data=data, raw=raw)
+            return self._ap_event(raw, rec["bssid"], rec["ssid"], **fields)
         return None
 
     # ── Commands ─────────────────────────────────────────────────────
@@ -371,8 +525,8 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("packetcount", "Scanning", "Passive per-channel packet-rate monitor"),
             CommandInfo("stopscan", "Scanning", "Stop current scan"),
             CommandInfo("list -a", "Scanning", "List discovered APs"),
-            CommandInfo("list -s", "Scanning", "List discovered stations"),
-            CommandInfo("list -c", "Scanning", "List discovered clients"),
+            CommandInfo("list -s", "Scanning", "List saved network names"),
+            CommandInfo("list -c", "Scanning", "List stations by access point"),
             # v1.14.0 added `list -b` (Bluetooth). Source-verified.
             CommandInfo("list -b", "Scanning", "List discovered Bluetooth devices"),
             CommandInfo("clearlist -a", "Scanning", "Clear AP list"),

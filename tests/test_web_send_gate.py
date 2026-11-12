@@ -28,6 +28,7 @@ from src.core.node_link import NodeLink
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
+from tests.marauder_lines import start_scanall
 from tests.ports import identified
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
@@ -352,7 +353,7 @@ def test_a_web_send_resets_the_scan_state_the_hub_keeps(rig):
     hub = CrossCommHub(rig.dm, rig.bus, rig.pool)
     conn = rig.open()
     rig.start()
-    parser = hub.ingestor.parser_for("COM7")
+    parser = start_scanall(hub.ingestor.parser_for("COM7"))
     for line in ("ESSID: HomeNet", "BSSID: aa:bb:cc:11:22:33", "RSSI: -50"):
         conn.emit(line)
     assert parser._ap_indices == {"aa:bb:cc:11:22:33": 0}

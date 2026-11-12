@@ -8,6 +8,7 @@ the network graph all showed nothing. These tests lock in the single-line parse 
 extractor) and guard against Client/BLE/status lines misfiring as APs.
 """
 from src.protocols.marauder import MarauderProtocol
+from tests.marauder_lines import scanning
 
 
 def _p():
@@ -54,7 +55,7 @@ def test_multiline_ap_form_still_works():
 
 
 def test_scanall_aps_get_stable_incrementing_indices():
-    p = _p()
+    p = scanning()
     a = p.parse_line("-40 Ch: 1 aa:aa:aa:aa:aa:aa ESSID: A 11 01")
     b = p.parse_line("-50 Ch: 6 bb:bb:bb:bb:bb:bb ESSID: B 11 06")
     a2 = p.parse_line("-42 Ch: 1 aa:aa:aa:aa:aa:aa ESSID: A 11 01")  # re-seen keeps its index

@@ -14,6 +14,7 @@ from src.core.device_manager import DeviceManager, PortGated, SendRefused
 from src.core.node_link import NodeLink
 from src.models.device import Device
 from src.protocols.marauder import MarauderProtocol
+from tests.marauder_lines import start_scanall
 from tests.ports import PERSON
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
@@ -159,6 +160,7 @@ def test_any_sender_resets_the_scan_state_the_hub_keeps(open_port):
     manager, conn = open_port(firmware="marauder", manager=manager)
     parser = hub.ingestor.parser_for(conn.port)
     assert isinstance(parser, MarauderProtocol)
+    start_scanall(parser)
     for line in ("ESSID: HomeNet", "BSSID: aa:bb:cc:11:22:33", "RSSI: -50"):
         conn.emit(line)
     assert parser._ap_indices == {"aa:bb:cc:11:22:33": 0}

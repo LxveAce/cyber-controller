@@ -51,5 +51,7 @@ def test_legacy_explicit_address_keeps_existing_target_contract():
 
 
 def test_real_wifi_scan_still_uses_wifi_path():
-    event = MarauderProtocol().parse_line("AP: Lab BSSID: 02:00:00:00:00:02 Ch: 6 RSSI: -45")
+    from tests.marauder_lines import scanning
+
+    event = scanning().parse_line("AP: Lab BSSID: 02:00:00:00:00:02 Ch: 6 RSSI: -45")
     assert event.event_type == "ap_found" and event.data["index"] == 0
