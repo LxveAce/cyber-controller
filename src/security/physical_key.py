@@ -1110,13 +1110,19 @@ def recovery_match(typed, cfg: Optional[dict] = None) -> Optional[tuple[str, byt
                  if name in cfg and _check_verifier(code, cfg[name])), None)
 
 
-def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = None) -> tuple[bool, str]:
+def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = None, *,
+                 allow_wipe: bool = True) -> tuple[bool, str]:
     """Evaluate the configured policy with persistent brute-force lockout + opt-in duress wipe.
     Returns ``(granted, reason)``.
 
-    An unconfigured gate grants access (no-op). Every call is a real unlock attempt (console / Qt /
-    web all route here), so the persistent failure counter + cooldown + wipe live here — covering all
-    paths and surviving restarts.
+    An unconfigured gate grants access (no-op). Every call is a real unlock attempt (the console
+    and the dialogs all come here), so the persistent failure counter + cooldown + wipe live
+    here, covering all paths and surviving restarts.
+
+    *allow_wipe* is false when the gate is asked again from inside a session that is already
+    open, before a change of the gate. A wrong answer there counts toward the cooldown. It does
+    not count toward the duress wipe: the vault is open, so a wipe would keep nothing from
+    whoever is typing and would cost the owner everything.
     """
     _restart_a_lockout_from_the_future()
     cfg = load_config()
@@ -1144,7 +1150,7 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     # any failure, and nothing is to be had from typing such texts. It does not count toward the
     # duress wipe: a code is typed by someone already locked out, 28 characters by hand, and a
     # slip there must not bring the owner closer to destroying their own data.
-    st = record_failed_attempt(allow_wipe=not slip)
+    st = record_failed_attempt(allow_wipe=allow_wipe and not slip)
     if slip:
         reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):

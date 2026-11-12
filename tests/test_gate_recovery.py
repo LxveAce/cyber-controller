@@ -728,7 +728,14 @@ def test_the_state_says_whether_there_is_a_code_and_never_the_code(home):
 
 def test_the_status_says_when_a_code_waits_and_when_one_does_not_open_the_vault(home, capsys):
     opened = home.with_password("p0")
-    confirmed_code(opened)
+    first = gate_admin.make_recovery_code(opened)
+    access_gate.status_cli()
+    assert "recovery   : made, and waits to be confirmed" in capsys.readouterr().out
+    state = access_gate.gate_state()
+    assert state["recovery_unconfirmed"] and not state["recovery_confirmed"]
+
+    gate_admin.confirm_recovery_code(first, opened)
+    assert access_gate.gate_state()["recovery_confirmed"] is True
     gate_admin.make_recovery_code(opened)
 
     access_gate.status_cli()

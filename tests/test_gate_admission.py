@@ -429,7 +429,8 @@ def test_the_state_of_a_gate_that_is_not_there(home):
 
     assert state == {
         "state": "unconfigured", "policy": "both", "has_password": False, "has_key": False,
-        "key_id": None, "has_recovery": False, "recovery_unconfirmed": False,
+        "key_id": None, "has_recovery": False, "recovery_confirmed": False,
+        "recovery_unconfirmed": False,
         "unlocked_with_recovery": False, "vault_kept_open": False, "change_pending": False,
         "vault": "absent", "vault_factors": [], "locked": False, "remaining_secs": 0,
         "duress_threshold": 0}
