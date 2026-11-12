@@ -123,9 +123,9 @@ class WebRuntimeCleanup:
                     # route) is left to it. It is a daemon thread, the checker is stopped, and
                     # it drops whatever the fetch returns. Anywhere else it is stuck, and that
                     # is still a cleanup failure.
-                    if not done and not getattr(self.checker, "waiting_on_network", False):
+                    if not done and not self.checker.waiting_on_network:
                         done = self.checker.stop(CHECKER_JOIN_SECONDS)
-                        if not done and not getattr(self.checker, "waiting_on_network", False):
+                        if not done and not self.checker.waiting_on_network:
                             raise RuntimeError("update worker cleanup is incomplete")
                     self._checker_done = True
                 except BaseException as exc:
