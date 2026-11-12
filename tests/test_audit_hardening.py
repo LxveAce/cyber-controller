@@ -123,6 +123,30 @@ def test_icacls_grants_by_sid_not_env_name(tmp_path, monkeypatch):
     assert "attacker:" not in joined         # the spoofed name is never a principal
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls is a Windows program")
+def test_icacls_is_started_from_the_system_folder(tmp_path, monkeypatch):
+    """A program called icacls earlier on the search path, or in the folder the app was started
+    from, must not be what is handed the path of a secret file."""
+    f = tmp_path / "secret.key"
+    f.write_bytes(b"x" * 32)
+    captured = {}
+
+    class _Proc:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(win_acl.subprocess, "run",
+                        lambda cmd, **kw: (captured.__setitem__("cmd", cmd), _Proc())[1])
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    assert win_acl.restrict_to_current_user(f) is True
+    program = Path(captured["cmd"][0])
+    assert program.is_absolute() and program.is_file()
+    assert program.name.lower() == "icacls.exe"
+    assert program.parent.name.lower() in ("system32", "syswow64")
+
+
 # ── L-2: durable, integrity-chained audit trail ──────────────────────
 
 def test_audit_trail_persists_and_reloads_verified():
