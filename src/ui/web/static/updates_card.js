@@ -96,7 +96,13 @@
       try {
         if (ok) {
           if (op.manual) { next = parseReply(data, cached); found = next.current; }
-          else if (record(data) && version(data.version)) found = data.version;
+          else if (record(data) && version(data.version)) {
+            found = data.version;
+            // The app may have checked for updates already, at start. Open on that result.
+            if (record(data.update)) {
+              try { next = parseReply(data.update, found); } catch (_) { next = null; }
+            }
+          }
           else ok = false;
         }
       } catch (_) { ok = false; }
@@ -110,7 +116,10 @@
       if (currentGeneration(op)) {
         if (ok && found && (op.manual || cached === null)) cached = found;
         if (op.manual) publish(ok ? { ...next, busy: false } : { kind: "error", current: cached, busy: false });
-        else if (!manualStarted) publish({ kind: ok ? "version" : "version_unavailable", current: cached, busy: false });
+        else if (!manualStarted) {
+          publish(ok && next ? { ...next, busy: false } :
+            { kind: ok ? "version" : "version_unavailable", current: cached, busy: false });
+        }
       }
       op.resolve(ok && currentGeneration(op));
     }

@@ -7,6 +7,12 @@ from src.core.update_checker import AVAILABLE, ERROR, OFFLINE, UP_TO_DATE, Updat
 from src.ui.web.server_lifecycle import raise_cleanup_failure
 
 
+#: How long a close waits for the update worker before deciding where it is stuck.
+CHECKER_BRIEF_SECONDS = 0.25
+#: How long a close waits for an update worker that is not inside the fetch.
+CHECKER_JOIN_SECONDS = 5.0
+
+
 def valid_identity(value: object) -> bool:
     return (type(value) is str and len(value) == 32
             and all(char in "0123456789abcdef" for char in value))
@@ -112,8 +118,15 @@ class WebRuntimeCleanup:
             # Join the update worker before the app stage, which can wait minutes for a flash.
             if self.checker is not None and not self._checker_done:
                 try:
-                    if not self.checker.stop(5):
-                        raise RuntimeError("update worker cleanup is incomplete")
+                    done = self.checker.stop(CHECKER_BRIEF_SECONDS)
+                    # A worker that is only waiting for GitHub (a captive portal, a blocked
+                    # route) is left to it. It is a daemon thread, the checker is stopped, and
+                    # it drops whatever the fetch returns. Anywhere else it is stuck, and that
+                    # is still a cleanup failure.
+                    if not done and not getattr(self.checker, "waiting_on_network", False):
+                        done = self.checker.stop(CHECKER_JOIN_SECONDS)
+                        if not done and not getattr(self.checker, "waiting_on_network", False):
+                            raise RuntimeError("update worker cleanup is incomplete")
                     self._checker_done = True
                 except BaseException as exc:
                     errors.append(exc)

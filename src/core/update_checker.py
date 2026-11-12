@@ -187,7 +187,9 @@ class RequestOutcome:
 
     ``accepted`` is True when the request will produce (or already shares) an in-flight check. ``reason`` is
     one of: ``started`` (a fresh check was scheduled), ``coalesced`` (joined the in-flight check),
-    ``cooldown`` (denied; retry after ``retry_after_seconds``), ``closed`` (the runtime is shutting down)."""
+    ``recent`` (inside the cooldown: the answer is the finished check this runtime already has, and
+    nothing is fetched), ``cooldown`` (denied, with no finished check to give; retry after
+    ``retry_after_seconds``), ``closed`` (the runtime is shutting down)."""
 
     accepted: bool
     reason: str
@@ -508,6 +510,11 @@ class UpdateChecker:
         # re-check immediately, WITHOUT trusting a monotonic value across restart. A malformed/future stamp
         # yields no suppression (never disables checks indefinitely).
         self._last_check_mono: Optional[float] = self._seed_last_check_mono(self._checked_at)
+        # When GitHub last answered a check, usable or not. The cooldown between manual checks
+        # counts from here: it protects GitHub's rate limit, and a check that never reached
+        # GitHub used none of it.
+        self._answered_mono: Optional[float] = self._last_check_mono
+        self._fetching = False
 
     # -- persisted-timestamp hygiene ----------------------------------
 
@@ -596,6 +603,19 @@ class UpdateChecker:
             if view is not None and view.operation_id == operation_id:
                 return view
         return None
+
+    def latest_completed(self) -> Optional[OperationView]:
+        """The last check that finished in this runtime, or ``None``. A pure read."""
+        with self._lock:
+            view = self._terminal_operation
+            return view if view is not None and view.phase == "completed" else None
+
+    @property
+    def waiting_on_network(self) -> bool:
+        """True while the worker is inside the fetch. A stopped checker drops whatever that
+        fetch returns, so a close need not wait for it."""
+        with self._lock:
+            return self._fetching
 
     def operation_view(self, runtime_id: str, operation_id: str) -> Optional[OperationView]:
         """Pure lookup. Unknown, malformed, foreign or evicted identity never selects another result."""
@@ -729,15 +749,22 @@ class UpdateChecker:
         return self.request_operation().outcome
 
     def request_operation(self) -> OperationRequest:
-        """Atomically admit/coalesce a manual check and return its identity, never a prior terminal."""
+        """Atomically admit/coalesce a manual check and return its identity. Inside the cooldown the
+        outcome is ``recent`` and the view is the finished check this runtime already has: it is
+        labelled, never passed off as a new check."""
         with self._lock:
             if self._closed:
                 return OperationRequest(RequestOutcome(False, "closed"), None)
             if self._active_operation is not None:
                 return OperationRequest(RequestOutcome(True, "coalesced"), self._active_operation)
-            if self._last_check_mono is not None:
-                elapsed = self._monotonic() - self._last_check_mono
+            if self._answered_mono is not None:
+                elapsed = self._monotonic() - self._answered_mono
                 if elapsed < self._cooldown:
+                    recent = self._terminal_operation
+                    if recent is not None and recent.phase == "completed":
+                        # GitHub answered less than a cooldown ago and that answer is here.
+                        # Give it. Asking again would tell the person nothing new.
+                        return OperationRequest(RequestOutcome(True, "recent"), recent)
                     return OperationRequest(RequestOutcome(
                         False, "cooldown", int(math.ceil(self._cooldown - elapsed))), None)
             operation = self._new_operation_locked()
@@ -807,6 +834,8 @@ class UpdateChecker:
                     or self._active_operation.operation_id != operation_id):
                 return                  # retired runtime: drop the result, do not reschedule or publish
             self._last_check_mono = self._monotonic()
+            if error_code not in (ERR_OFFLINE, ERR_TIMEOUT):
+                self._answered_mono = self._last_check_mono
             before = self._visible_locked()
             self._state = state
             self._latest_tag = tag
@@ -829,12 +858,17 @@ class UpdateChecker:
         self._wake.clear()
 
     def _fetch_and_classify(self) -> tuple:
+        with self._lock:
+            self._fetching = True
         try:
             releases = self._fetch()
         except _FetchError as exc:
             return OFFLINE, self._latest_tag, self._latest_url, exc.error_code, None
         except Exception:  # noqa: BLE001 — an unexpected fetch failure is a clean OFFLINE, not a crash
             return OFFLINE, self._latest_tag, self._latest_url, ERR_OFFLINE, None
+        finally:
+            with self._lock:
+                self._fetching = False
         try:
             # The injected fetch has the same finite list contract as the default bounded transport.
             if len(releases) > MAX_RELEASE_ITEMS:

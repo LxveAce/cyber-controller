@@ -39,7 +39,11 @@
           if (!record(value) || value.schema_version !== 2 || !identity(value.runtime_id) ||
               !identity(value.operation_id)) throw new Error("Invalid update operation");
           if (admission) {
-            if (value.accepted !== true || !["started", "coalesced"].includes(value.reason)) {
+            if (value.accepted !== true || !["started", "coalesced", "recent"].includes(value.reason)) {
+              throw new Error("Update check was not accepted");
+            }
+            // "recent": inside the cooldown the server answers with the check it already has.
+            if (value.reason === "recent" && value.phase !== "completed") {
               throw new Error("Update check was not accepted");
             }
             runtime = value.runtime_id;

@@ -148,3 +148,33 @@ test('throwing render observer cannot strand a current request',async()=>{
   f.checks[0].resolve(current);assert.equal(await p,true);assert.equal(f.timers.size,0);
   const next=f.control.check();await flush();f.checks[1].resolve(newer);assert.equal(await next,true);
 });
+
+test('the card opens on the result of a check the app already made',async()=>{
+  const f=fixture(),p=f.control.start();await flush();
+  f.versions[0].resolve({version:'2.0.1',update:newer});assert.equal(await p,true);
+  const state=f.states.at(-1);assert.equal(state.kind,'newer');assert.equal(state.busy,false);
+  assert.equal(card.describe(state).text,'v2.0.1 · update available: ');
+  assert.equal(card.describe(state).link.text,'v9.9.9');assert.equal(f.checks.length,0);
+});
+test('an earlier check that found nothing newer opens as up to date',async()=>{
+  const f=fixture(),p=f.control.start();await flush();
+  f.versions[0].resolve({version:'2.0.1',update:current});await p;
+  assert.equal(card.describe(f.states.at(-1)).text,'v2.0.1 · up to date');
+});
+test('an earlier check that failed opens with why it failed',async()=>{
+  const f=fixture(),p=f.control.start();await flush();
+  f.versions[0].resolve({version:'2.0.1',update:{ok:false,status:'OFFLINE',current:'2.0.1',reason:'rate_limited'}});await p;
+  assert.match(card.describe(f.states.at(-1)).text,/GitHub is limiting requests/);
+});
+for(const update of [null,undefined,{ok:true,status:'NEWER'},'newer',{ok:true,status:'UP_TO_DATE',current:'9.9.9<script>',behind:0,latest_tag:''}])
+test('with no usable earlier check the card opens on the version: '+JSON.stringify(update),async()=>{
+  const f=fixture(),p=f.control.start();await flush();
+  f.versions[0].resolve(update===undefined?{version:'2.0.1'}:{version:'2.0.1',update});assert.equal(await p,true);
+  assert.equal(f.states.at(-1).kind,'version');assert.equal(card.describe(f.states.at(-1)).text,'Current v2.0.1');
+});
+test('an earlier result never replaces a check the person started',async()=>{
+  const f=fixture(),version=f.control.start(),p=f.control.check();await flush();
+  f.checks[0].resolve(current);assert.equal(await p,true);const before=f.states.at(-1);
+  f.versions[0].resolve({version:'2.0.1',update:newer});await version;
+  assert.equal(f.states.at(-1),before);
+});

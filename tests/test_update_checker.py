@@ -217,7 +217,7 @@ def test_manual_callers_coalesce_into_one_in_flight_check():
         c.stop()
 
 
-def test_cooldown_denies_immediate_repeat_then_allows_after_clock_moves():
+def test_a_repeat_inside_the_cooldown_gets_the_finished_check_and_a_new_one_after_it():
     clock = _Clock()
     fetch = _FakeFetch(result=[_release("v2.0.1")])
     c = uc.UpdateChecker("2.0.1", enabled=False, manual_cooldown_seconds=60, fetch=fetch, monotonic=clock)
@@ -226,9 +226,9 @@ def test_cooldown_denies_immediate_repeat_then_allows_after_clock_moves():
         c.request_check()
         _wait_state(c, uc.UP_TO_DATE)
         assert fetch.calls == 1
-        denied = c.request_check()
-        assert denied.accepted is False and denied.reason == "cooldown"
-        assert 0 < denied.retry_after_seconds <= 60
+        again = c.request_check()
+        assert again.accepted is True and again.reason == "recent"
+        assert fetch.calls == 1             # GitHub is not asked again inside the cooldown
         clock.advance(61)                   # move the monotonic clock past the cooldown
         assert c.request_check().reason == "started"
         assert _wait(lambda: fetch.calls == 2)

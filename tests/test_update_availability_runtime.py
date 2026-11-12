@@ -24,6 +24,7 @@ from src.ui.web.server_lifecycle import (
     DesktopCleanupError, OwnedWebServer, cleanup_owner_from, close_preserving_primary,
 )
 from src.ui.web.update_runtime import UpdateAvailability, WebRuntimeCleanup
+from src.version import __version__
 
 
 STAMP = datetime(2026, 9, 6, 19, tzinfo=timezone.utc)
@@ -317,16 +318,131 @@ def test_close_wakes_legacy_lease_before_app_drain_and_rejects_new_work(environm
         settle(thread, result)
 
 
-def test_cooldown_uses_admission_retry_without_an_old_result(environment):
+def test_a_check_inside_the_cooldown_gets_the_answer_the_app_already_has(environment):
+    # The app checks by itself at start. "Check now" in the minute after that used to be told
+    # to come back later, and the card read "check failed" while the answer was sitting here.
     env = environment
     env.checker._cooldown = 60
+    env.fetch.rows = [release("v9.9.9")]
     env.checker.start()
     first = post(env.app, {"schema_version": 2}).get_json()
     complete(env, first)
+
+    response = post(env.app, {"schema_version": 2})
+    body = response.get_json()
+    assert response.status_code == 202
+    assert body["accepted"] is True and body["reason"] == "recent"
+    assert body["phase"] == "completed" and body["operation_id"] == first["operation_id"]
+    assert body["result"]["status"] == "NEWER" and body["result"]["latest_tag"] == "v9.9.9"
+    assert env.fetch.calls == 1, "GitHub was asked again inside the cooldown"
+
+    legacy = post(env.app, {})
+    assert legacy.status_code == 200 and legacy.get_json()["status"] == "NEWER"
+    assert env.fetch.calls == 1
+
+
+def test_the_cooldown_is_still_a_retry_answer_when_this_run_has_no_result(environment):
+    # A check from an earlier run counts toward the cooldown and left no result in this one.
+    env = environment
+    env.checker._cooldown = 60
+    env.checker._answered_mono = env.checker._monotonic()
+    env.checker.start()
+
     response = post(env.app, {"schema_version": 2})
     assert response.status_code == 429 and response.get_json()["error"] == "cooldown"
     assert int(response.headers["Retry-After"]) == response.get_json()["retry_after_seconds"]
-    assert "operation_id" not in response.get_json() and env.fetch.calls == 1
+    assert "operation_id" not in response.get_json() and env.fetch.calls == 0
+
+
+def test_a_check_that_never_reached_github_can_be_tried_again_at_once(environment):
+    # "Could not reach GitHub. Check the internet connection and try again" has to mean it.
+    env = environment
+    env.checker._cooldown = 60
+    env.fetch.error = uc._FetchError(uc.ERR_OFFLINE)
+    env.checker.start()
+    first = post(env.app, {"schema_version": 2}).get_json()
+    assert complete(env, first)["result"]["status"] == "OFFLINE"
+
+    env.fetch.error = None
+    second = post(env.app, {"schema_version": 2})
+    assert second.status_code == 202 and second.get_json()["reason"] == "started"
+    assert second.get_json()["operation_id"] != first["operation_id"]
+    assert complete(env, second.get_json())["result"]["status"] == "UP_TO_DATE"
+    assert env.fetch.calls == 2
+
+
+def test_a_rate_limit_answer_is_kept_for_the_cooldown(environment):
+    env = environment
+    env.checker._cooldown = 60
+    env.fetch.error = uc._FetchError(uc.ERR_RATE_LIMITED)
+    env.checker.start()
+    first = post(env.app, {"schema_version": 2}).get_json()
+    complete(env, first)
+
+    again = post(env.app, {"schema_version": 2}).get_json()
+    assert again["reason"] == "recent" and again["result"]["reason"] == "rate_limited"
+    assert env.fetch.calls == 1
+
+
+def test_the_version_route_carries_the_last_finished_check(environment):
+    env = environment
+    client = authenticated(env.app)
+    assert client.get("/api/version").get_json() == {"version": __version__, "update": None}
+
+    env.fetch.rows = [release("v9.9.9")]
+    env.checker.start()
+    complete(env, post(env.app, {"schema_version": 2}).get_json())
+    update = client.get("/api/version").get_json()["update"]
+    assert update["status"] == "NEWER" and update["latest_tag"] == "v9.9.9"
+    assert env.fetch.calls == 1, "reading the version asked GitHub"
+
+
+def test_closing_during_a_check_stuck_on_the_network_returns_at_once(environment):
+    env = environment
+    env.checker.start()
+    view = post(env.app, {"schema_version": 2}).get_json()
+    assert env.fetch.entered.wait(1)
+    before = env.checker.snapshot()
+
+    started = time.monotonic()
+    env.owner.close()                      # the fetch is still waiting for GitHub
+    assert time.monotonic() - started < 1.0
+    assert env.owner.closed
+
+    env.fetch.release.set()                # the answer arrives after the app has closed
+    env.checker._thread.join(3)
+    assert not env.checker._thread.is_alive()
+    after = env.checker.snapshot()
+    assert (after.state, after.latest_tag, after.checked_at) == (
+        before.state, before.latest_tag, before.checked_at)
+    assert env.checker.operation_view(view["runtime_id"], view["operation_id"]).phase == "retired"
+
+
+def test_a_worker_stuck_anywhere_but_the_network_still_fails_the_close(isolated, monkeypatch):
+    from src.ui.web import update_runtime
+
+    monkeypatch.setattr(update_runtime, "CHECKER_JOIN_SECONDS", 0.2)
+    stuck, let_go = threading.Event(), threading.Event()
+
+    def cycle(_operation_id):
+        stuck.set()
+        let_go.wait(10)
+
+    checker = uc.UpdateChecker("2.0.1", enabled=True, fetch=lambda: [], wall_clock=lambda: STAMP)
+    monkeypatch.setattr(checker, "_do_check_cycle", cycle)
+    owner = WebRuntimeCleanup(CallbackScope(), Hub())
+    owner.checker = checker
+    checker.start()
+    assert stuck.wait(2)
+    try:
+        with pytest.raises(DesktopCleanupError):
+            owner.close()
+        assert not owner.closed
+    finally:
+        let_go.set()
+        checker._thread.join(3)
+    owner.close()
+    assert owner.closed
 
 
 @pytest.mark.parametrize("reset", [False, True])
@@ -688,7 +804,10 @@ def test_qt_finalizer_with_inert_import_surface_preserves_actual_start_control(i
 
 
 @pytest.mark.parametrize("control", [False, True])
-def test_factory_started_worker_error_retains_cleanup_until_released(isolated, monkeypatch, control):
+def test_a_start_error_closes_the_runtime_though_the_worker_still_waits_on_the_network(
+        isolated, monkeypatch, control):
+    # The worker entered its fetch before the start error was reported. A worker that is only
+    # waiting for GitHub does not hold up cleanup: the checker is stopped and drops the answer.
     from src.core import cross_comm_hub
     primary = KeyboardInterrupt("reported start failure") if control else RuntimeError("reported start failure")
     fetch, checkers = Fetch(), []
@@ -715,21 +834,20 @@ def test_factory_started_worker_error_retains_cleanup_until_released(isolated, m
     monkeypatch.setattr(cross_comm_hub, "CrossCommHub", Hub)
     monkeypatch.setattr(uc, "UpdateChecker", construct)
     try:
-        with pytest.raises(KeyboardInterrupt if control else DesktopCleanupError) as caught:
+        with pytest.raises(KeyboardInterrupt if control else RuntimeError) as caught:
             webapp._build_web_runtime(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
                 host="127.0.0.1", port=12345, audit=None, desktop_token=None)
-        if control:
-            assert caught.value is primary
-        else:
-            assert caught.value.__cause__ is primary
-        owner = cleanup_owner_from(caught.value)
-        assert owner.checker is checkers[0] and checkers[0]._thread.is_alive()
-        assert not owner.closed and owner._app_done and owner._hub_done
-        assert checkers[0].request_operation().outcome.reason == "closed"
-        assert checkers[0]._terminal_operation.phase == "retired"
+        assert caught.value is primary
+        assert cleanup_owner_from(caught.value) is None, "nothing was left to clean up"
+        checker = checkers[0]
+        assert checker._thread.is_alive() and checker.waiting_on_network
+        assert checker.request_operation().outcome.reason == "closed"
+        assert checker._terminal_operation.phase == "retired"
+        before = checker.snapshot()
         fetch.release.set()
-        owner.close()
-        assert owner.closed and not checkers[0]._thread.is_alive()
+        assert checker.stop(3) and not checker._thread.is_alive()
+        after = checker.snapshot()
+        assert (after.state, after.latest_tag) == (before.state, before.latest_tag)
     finally:
         fetch.release.set()
         for checker in checkers:
