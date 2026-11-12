@@ -129,6 +129,15 @@
                 </div>
                 <div class="footnote" id="gate-status" role="status" style="min-height:14px"></div>
               </form>
+              <div class="sel-section wrap-value" id="identify-panel" role="group" aria-labelledby="identify-title" hidden>
+                <div class="kv" id="identify-title"><b>Connected. Not identified yet.</b></div>
+                <div class="footnote">Nothing has been sent to this board, and routing rules will not send to it until it is identified.</div>
+                <div class="row" style="margin-top:8px">
+                  <button type="button" class="btn sm" id="identify-run" aria-describedby="identify-warning">Identify</button>
+                </div>
+                <div class="footnote" id="identify-warning">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div>
+                <div class="footnote" id="identify-status" role="status" style="min-height:14px"></div>
+              </div>
               <div class="row sel-section">
                 <span class="muted">Operator consent</span>
                 <span class="armlamp" id="armlamp-sel" role="status"><span class="d"></span> <span class="lt">SAFE</span></span>
@@ -753,7 +762,7 @@
       <div class="card"><h3><span class="t">Flash Defaults</span></h3><label class="dim" style="font-size:11px">Flash baud</label><select class="field" id="set-flash-baud" aria-label="Flash baud"><option value="auto">Auto (firmware default)</option><option>921600</option><option>460800</option><option>230400</option><option>115200</option></select></div>
       <div class="card"><h3><span class="t">Updates</span></h3><label class="chip on" id="set-updates-enabled" data-key="enabled" style="margin-bottom:6px">&#9745;&#xFE0E; Auto-check for updates</label><div class="kv mono muted" id="set-update-status">checking version&#8230;</div><button class="btn sm" id="set-check-now" style="margin-top:6px">Check now</button></div>
       <div class="card pro"><h3><span class="t">Wardrive Uploads</span></h3><label class="dim" style="font-size:11px">WiGLE token <span class="muted" id="set-wigle-state">&#183; not set</span></label><input class="field" id="set-wigle-token" type="password" aria-label="WiGLE token" placeholder="paste WiGLE 'Encoded for use' token"></div>
-      <div class="card pro"><h3><span class="t">Safety &amp; Disclaimers</span></h3><label class="chip on" id="set-confirm-dangerous" data-key="confirm_dangerous" style="margin-bottom:6px">&#9745;&#xFE0E; Confirm dangerous commands</label><br><label class="chip" id="set-suppress-warnings" data-key="suppress_all_warnings">&#9744;&#xFE0E; Suppress all safety warnings</label></div>
+      <div class="card pro"><h3><span class="t">Safety &amp; Disclaimers</span></h3><label class="chip on" id="set-confirm-dangerous" data-key="confirm_dangerous" style="margin-bottom:6px">&#9745;&#xFE0E; Confirm dangerous commands</label><br><label class="chip" id="set-suppress-warnings" data-key="suppress_all_warnings">&#9744;&#xFE0E; Suppress all safety warnings</label><br><label class="chip" id="set-identify-on-connect" data-key="identify_on_connect" aria-describedby="set-identify-note" style="margin-top:6px">&#9744;&#xFE0E; Identify boards as soon as they connect</label><div class="footnote" id="set-identify-note">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div></div>
       <div class="card pro"><h3><span class="t">Access Gate</span><span class="r">password / USB key</span></h3>
         <div class="kv mono muted" id="set-gate">reading gate status&#8230;</div>
         <div class="footnote" style="margin:6px 0 0">Configured from the desktop app / console &#8212; this shows its live state (never a secret).</div>

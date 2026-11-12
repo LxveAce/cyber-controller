@@ -50,7 +50,7 @@ const VALID = {
   ok: true,
   settings: {
     serial: { default_baud: 115200 }, flash: { flash_baud: null }, interface: { mode: "pro" },
-    updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
+    updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false, identify_on_connect: false },
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },
 };
@@ -115,6 +115,7 @@ const UNUSABLE = [
   ["a depth the page does not have", s => { s.interface.mode = "expert"; }],
   ["a switch that is not a boolean", s => { s.updates.enabled = "yes"; }],
   ["a missing safety switch", s => { delete s.safety.suppress_all_warnings; }],
+  ["an identify switch that is not a boolean", s => { s.safety.identify_on_connect = "no"; }],
   ["an empty vault folder", s => { s.vault.dir = " "; }],
   ["a token flag that is not a boolean", s => { delete s.uploads.wigle_token_set; }],
 ];

@@ -75,7 +75,7 @@ test('unlock sends the password once, clears the field, and reports success outs
   assert.equal(p.element('gate-password').value, '');
   await settle();
   assert.deepEqual(plain(p.posts), [{ url: '/api/device/gate-unlock', body: { port: 'COM7', password: 'hunter2' } }]);
-  assert.deepEqual(p.messages, ['unlocked COM7. Press Connect to identify its firmware.']);
+  assert.deepEqual(p.messages, ['unlocked COM7. Press Identify to find out what it runs.']);
   assert.equal(p.element('gate-panel').hidden, true);
   assert.equal(p.element('gate-status').textContent, '');
 });

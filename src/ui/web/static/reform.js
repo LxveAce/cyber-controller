@@ -341,11 +341,68 @@
     postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
       var answer = res.data || {};
       if (!res.ok) status.textContent = answer.error || "The unlock could not be sent.";
-      else if (answer.unlocked) setDevMsg("unlocked " + port + ". Press Connect to identify its firmware.");
+      else if (answer.unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
       else if (answer.status === "refused") status.textContent = "The board refused that password.";
       else status.textContent = "The board did not answer. It may still be waiting at its prompt.";
       return refreshSafetyState();
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
+  });
+
+  // An open port is unknown until a probe proves what is on it. The app sends nothing to an
+  // unknown board on its own (routing rules wait), and it does not probe on connect unless the
+  // person turned that on in Settings: the probe types into the board, and a board that printed
+  // its Dead Man's Switch prompt before the port opened looks exactly like an idle one.
+  function connectionText(dev) {
+    if (!dev.connected) return "Disconnected at last read";
+    var text = dev.port_state === "gated" ? "Connected. Waiting at its Dead Man's Switch prompt." :
+      dev.port_state === "unknown" ? "Connected. Not identified yet." : "Connected at last read";
+    var probe = dev.health === "alive" ? "responded" : dev.health === "no-reply" ? "no reply" :
+      dev.health === "no-cli" ? "no CLI" : "";
+    return probe ? text + " · Last probe: " + probe : text;
+  }
+  function connectMessage(port, reply) {
+    if (reply && reply.gate) {
+      return "connected " + port + ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.";
+    }
+    if (reply && reply.identified) return "connected " + port + ". Identified as " + reply.firmware + ".";
+    return "connected " + port + ". Not identified yet, and nothing was sent to it.";
+  }
+  var identifyPanel = document.getElementById("identify-panel");
+  var identifyButton = document.getElementById("identify-run");
+  var identifyShown = "";
+  function renderIdentifyPanel(dev) {
+    if (!identifyPanel) return;
+    var show = !!(dev && dev.connected && dev.port_state === "unknown" && !gateFor(dev.port));
+    identifyPanel.hidden = !show;
+    var port = show ? dev.port : "";
+    if (port !== identifyShown) document.getElementById("identify-status").textContent = "";
+    identifyShown = port;
+  }
+  if (identifyButton) identifyButton.addEventListener("click", function () {
+    var port = selectedPort;
+    var status = document.getElementById("identify-status");
+    if (!port || identifyButton.disabled) return;
+    identifyButton.disabled = true;
+    status.textContent = "Asking " + port + " what it runs…";
+    postForAnswer("/api/device/identify", { port: port }).then(function (res) {
+      var answer = res.data || {};
+      if (res.status === 409 && answer.gated) {
+        // The board is at its prompt. The unlock panel takes over, with what the server said.
+        status.textContent = "";
+        setDevMsg(answer.error || port + " is waiting at its Dead Man's Switch prompt.", true);
+        return refreshSafetyState().then(refreshDevices);
+      }
+      if (!res.ok) { status.textContent = answer.error || "The board could not be asked."; return; }
+      if (answer.identified) setDevMsg("identified " + port + " as " + answer.firmware);
+      else {
+        status.textContent = answer.alive ?
+          "The board answered, but not with anything that says what it runs. It is still not identified." :
+          "The board did not answer. One command was sent and nothing more.";
+      }
+      return refreshDevices();
+    }).catch(function () {
+      status.textContent = "The request failed. Nothing is known about what the board received.";
+    }).then(function () { identifyButton.disabled = false; });
   });
 
   // Native file bridge (desktop shell only, #14): when the QtWebEngine QWebChannel bridge is present,
@@ -568,12 +625,7 @@
     var connection = document.getElementById("sel-connection");
     connection.textContent = "";
     connection.classList.toggle("on", !!(show && selDev.connected && status === "ready"));
-    if (show) {
-      connection.textContent = selDev.connected ? "Connected at last read" : "Disconnected at last read";
-      var probe = selDev.health === "alive" ? "responded" : selDev.health === "no-reply" ? "no reply" :
-        selDev.health === "no-cli" ? "no CLI" : "";
-      if (selDev.connected && probe) connection.textContent += " · Last probe: " + probe;
-    }
+    if (show) connection.textContent = connectionText(selDev);
     document.getElementById("sel-cap-label").textContent = show && !selDev.connected ?
       "Previously reported capabilities" : "Reported capabilities";
     var caps = document.getElementById("sel-capabilities");
@@ -594,6 +646,7 @@
     document.getElementById("sel-detail").textContent = show ? reportedDetails(selDev) || "No details reported" : "";
     refreshArmed();
     renderGatePanel();
+    renderIdentifyPanel(show ? selDev : null);
     refreshSafetyState();   // rides the device poll, so a board that reboots into its prompt shows up
   }
   var devTable = document.getElementById("dash-devices");
@@ -616,12 +669,9 @@
     setDevMsg("connecting " + port + "…");
     postJSON("/api/connect", { port: port })
       .then(function (r) {
-        var fw = r && r.firmware;
-        // A board at its Dead Man's Switch prompt is connected but was sent nothing, so it has
-        // no firmware to report yet. The unlock panel on the Selected Device card takes over.
-        setDevMsg(r && r.gate
-          ? "connected " + port + ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it."
-          : "connected " + port + (fw ? " — detected " + fw : " — no firmware detected"));
+        // Connect listens and sends nothing. A board at its Dead Man's Switch prompt gets the
+        // unlock panel on the Selected Device card, any other board the Identify button.
+        setDevMsg(connectMessage(port, r));
         refreshDevices();
       })
       .catch(function (err) { setDevMsg("connect failed: " + err, true); });
@@ -1903,8 +1953,8 @@
 
     // Every chip is a keyboard-operable switch (WCAG 2.1.1/4.1.2); click OR Enter/Space toggles it,
     // and Save reads its state.
-    ["set-updates-enabled", "set-confirm-dangerous",
-     "set-suppress-warnings", "set-secure-container"].forEach(function (id) {
+    ["set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
+     "set-identify-on-connect", "set-secure-container"].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
       el.setAttribute("role", "switch");
@@ -1925,7 +1975,7 @@
     var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
     var settingIds = ["set-serial-baud", "set-flash-baud", "set-wigle-token",
       "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
-      "set-secure-container", "set-save", "set-reset"];
+      "set-identify-on-connect", "set-secure-container", "set-save", "set-reset"];
     function updateSettingControls() {
       var locked = !settingsReady || settingsWriting || settingsLoading;
       settingIds.forEach(function (id) {
@@ -1969,6 +2019,7 @@
           typeof s.updates.enabled !== "boolean" ||
           typeof s.safety.confirm_dangerous !== "boolean" ||
           typeof s.safety.suppress_all_warnings !== "boolean" ||
+          typeof s.safety.identify_on_connect !== "boolean" ||
           typeof s.security.secure_container !== "boolean" ||
           typeof s.uploads.wigle_token_set !== "boolean" ||
           typeof s.vault.dir !== "string" || !s.vault.dir.trim()) return null;
@@ -1985,6 +2036,7 @@
       setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
       setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
+      setChip(document.getElementById("set-identify-on-connect"), s.safety.identify_on_connect);
       setChip(document.getElementById("set-secure-container"), s.security.secure_container);
       var vd = document.getElementById("set-vault-dir");
       if (vd) vd.value = s.vault.dir;
@@ -2032,6 +2084,7 @@
         safety: {
           confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),
           suppress_all_warnings: chipOn(document.getElementById("set-suppress-warnings")),
+          identify_on_connect: chipOn(document.getElementById("set-identify-on-connect")),
         },
         security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
         vault: { dir: valOf("set-vault-dir") },

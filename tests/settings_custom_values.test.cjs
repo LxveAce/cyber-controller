@@ -87,7 +87,7 @@ function settings(serialBaud, flashBaud) {
     ok: true,
     settings: {
       serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud }, interface: { mode: "simple" },
-      updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
+      updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false, identify_on_connect: false },
       security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
     },
   };
@@ -174,4 +174,21 @@ test("a response that is not a settings document still keeps the form closed", a
     assert.equal(f.el("set-save").disabled, true);
     assert.equal(f.el("set-retry").hidden, false);
   }
+});
+
+test("the identify switch loads off, and a save sends what the person set", async () => {
+  const f = await loaded(settings(115200, null));
+  const chip = f.el("set-identify-on-connect");
+  assert.equal(chip.getAttribute("aria-checked"), "false");
+  f.el("set-save").fire("click");
+  await flush();
+  assert.equal(f.posts()[0].body.safety.identify_on_connect, false);
+
+  f.posts()[0].res(settings(115200, null));
+  await flush();
+  chip.fire("click");
+  assert.equal(chip.getAttribute("aria-checked"), "true");
+  f.el("set-save").fire("click");
+  await flush();
+  assert.equal(f.posts()[1].body.safety.identify_on_connect, true);
 });
