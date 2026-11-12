@@ -89,6 +89,46 @@ def test_cancel_before_commit_is_cancelled():
     assert snap["error"] == ""
 
 
+def test_cancel_all_stops_the_jobs_of_every_owner_before_their_commit():
+    reg = tj.JobRegistry()
+    started = [threading.Event(), threading.Event()]
+
+    def waiting(entered):
+        def worker(emit, should_cancel, begin_commit):
+            entered.set()
+            while not should_cancel():
+                time.sleep(0.005)
+            begin_commit()
+
+        return worker
+
+    first = reg.start("aircrack-ng", "/tools/a", "sess:1", waiting(started[0]))
+    second = reg.start("hashcat", "/tools/b", "sess:2", waiting(started[1]))
+    assert all(entered.wait(2.0) for entered in started)
+    reg.cancel_all()
+    assert _wait_terminal(reg, first, "sess:1")["state"] == tj.CANCELLED
+    assert _wait_terminal(reg, second, "sess:2")["state"] == tj.CANCELLED
+
+
+def test_cancel_all_does_not_disturb_a_job_that_is_committing():
+    reg = tj.JobRegistry()
+    committed, release, cancel_seen = threading.Event(), threading.Event(), []
+
+    def worker(emit, should_cancel, begin_commit):
+        begin_commit()
+        committed.set()
+        release.wait(2.0)
+        cancel_seen.append(should_cancel())
+        return {"path": "/x"}
+
+    jid = reg.start("aircrack-ng", "/tools/x", "sess:1", worker)
+    assert committed.wait(2.0)
+    reg.cancel_all()
+    release.set()
+    assert _wait_terminal(reg, jid, "sess:1")["state"] == tj.SUCCEEDED
+    assert cancel_seen == [False]
+
+
 def test_cancel_flag_does_not_mask_unrelated_failure():
     reg = tj.JobRegistry()
     started = threading.Event()
@@ -826,7 +866,7 @@ def test_result_normalizer_control_cannot_strand_finished_worker(monkeypatch):
     assert snap["state"] == tj.SUCCEEDED
     assert finalized == [1]
     assert reg._jobs[jid].result_json == tj._RESULT_DROPPED_INTERRUPTED
-    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
     assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
 
 
@@ -848,7 +888,7 @@ def test_error_formatter_control_cannot_strand_worker():
     snap = _wait_terminal(reg, jid, "s")
     assert snap["state"] == tj.FAILED
     assert finalized == [1]
-    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    jid2 = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
     assert _wait_terminal(reg, jid2, "s")["state"] == tj.SUCCEEDED
 
 
@@ -929,7 +969,7 @@ def test_pre_entry_start_control_preserved_over_finalizer_control(monkeypatch, e
         reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True}, on_finish=_bad_finalizer)
     monkeypatch.undo()
     assert isinstance(ei.value.__cause__, _FinalizerExit)
-    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
     assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
 
 
@@ -949,7 +989,7 @@ def test_start_error_formatter_control_preserved_over_finalizer_control(monkeypa
         reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True}, on_finish=_bad_finalizer)
     monkeypatch.undo()
     assert isinstance(ei.value.__cause__, _FinalizerExit)
-    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})   # destination reusable
+    jid = reg.start("t", "/tools/x", "s", lambda e, s, b: {"ok": True})
     assert _wait_terminal(reg, jid, "s")["state"] == tj.SUCCEEDED
 
 
