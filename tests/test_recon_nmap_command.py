@@ -96,8 +96,8 @@ def test_argv_has_no_shell_and_owns_xml_output():
     m = command_module()
     command = m.parse_command('-sV "192.0.2.8;echo"')
     assert m.build_argv(command, "C:/Nmap/nmap.exe", "C:/scans/one/nmap.xml") == [
-        "C:/Nmap/nmap.exe", "-sV", "192.0.2.8;echo", "--stats-every", "2s",
-        "-oX", "C:/scans/one/nmap.xml",
+        "C:/Nmap/nmap.exe", "-oX", "C:/scans/one/nmap.xml", "--stats-every", "2s",
+        "-sV", "192.0.2.8;echo",
     ]
 
 
@@ -106,8 +106,8 @@ def test_existing_stats_interval_is_not_overridden(option):
     m = command_module()
     command = m.parse_command(option)
     argv = m.build_argv(command, "nmap", "scan.xml")
-    assert argv[1:-2] == list(command.args)
-    assert argv[-2:] == ["-oX", "scan.xml"]
+    assert argv[3:] == list(command.args)
+    assert argv[1:3] == ["-oX", "scan.xml"]
 
 
 def test_profiles_have_distinct_ids_and_documented_scan_modes():
@@ -117,3 +117,71 @@ def test_profiles_have_distinct_ids_and_documented_scan_modes():
     options = {arg for profile in m.PROFILES for arg in profile.args}
     assert {"-sn", "-F", "-sV", "-A", "-p-", "-sU", "-sC", "--traceroute"} <= options
     assert all(profile.label and profile.description for profile in m.PROFILES)
+
+
+@pytest.mark.parametrize("text", ["-resume saved.nmap", "-resum saved.nmap"])
+def test_single_hyphen_resume_refused(text):
+    from src.core.recon.nmap_command import NmapCommandError, parse_command
+
+    with pytest.raises(NmapCommandError, match="resume"):
+        parse_command(text)
+
+
+@pytest.mark.parametrize("text,level", [
+    ("-script dos 192.0.2.1", "disruptive"),
+    ("-script=intrusive 192.0.2.1", "intrusive"),
+    ("-spoof-mac 0 192.0.2.1", "intrusive"),
+    ("-data-string test 192.0.2.1", "intrusive"),
+    ("-fff 192.0.2.1", "intrusive"),
+])
+def test_long_only_and_grouped_fragment_labels(text, level):
+    from src.core.recon.nmap_command import parse_command
+
+    assert parse_command(text).level == level
+
+
+def test_single_hyphen_stats_interval_preserved():
+    from src.core.recon.nmap_command import build_argv, parse_command
+
+    assert build_argv(parse_command("-stats-every 4s"), "nmap", "scan.xml") == [
+        "nmap", "-oX", "scan.xml", "-stats-every", "4s",
+    ]
+
+
+def test_end_of_options_preserves_targets_and_owned_options():
+    from src.core.recon.nmap_command import build_argv, parse_command
+
+    command = parse_command("-- -oXliteral -resume -script dos --stats-every")
+    assert command.level == "routine"
+    assert build_argv(command, "nmap", "scan.xml") == [
+        "nmap", "-oX", "scan.xml", "--stats-every", "2s",
+        "--", "-oXliteral", "-resume", "-script", "dos", "--stats-every",
+    ]
+
+
+@pytest.mark.parametrize("option", ["-nfff", "-rf", "-fsS", "-nS192.0.2.1", "-nsI"])
+def test_grouped_short_options_keep_labels(option):
+    from src.core.recon.nmap_command import parse_command
+
+    assert parse_command(option).level == "intrusive"
+
+
+@pytest.mark.parametrize("option", ["-vfff", "-pS", "-dfff", "-sS", "-PE", "-iLfile"])
+def test_option_arguments_are_not_grouped_flags(option):
+    from src.core.recon.nmap_command import parse_command
+
+    assert parse_command(option).level == "routine"
+
+
+@pytest.mark.parametrize("text", ["--oX file.xml", "--oX=file.xml", "--oA base", "--oA=base"])
+def test_double_hyphen_output_options_refused(text):
+    from src.core.recon.nmap_command import NmapCommandError, parse_command
+
+    with pytest.raises(NmapCommandError, match="output"):
+        parse_command(text)
+
+
+def test_legacy_normal_output_cluster_is_not_xml_option():
+    from src.core.recon.nmap_command import parse_command
+
+    assert parse_command("-FoXfile 192.0.2.1").args == ("-FoXfile", "192.0.2.1")
