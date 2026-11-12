@@ -70,6 +70,7 @@ _MAX_WIPE_THRESHOLD = 100
 _MAX_PASSWORD_CHARS = 1024
 _KEY_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _COUNTERS = ("failed_attempts", "wipe_failures", "wipe_on_failures")
+_OPEN_BYTES = 32
 
 
 # ── config location (overridable for tests) ──────────────────────────
@@ -156,6 +157,11 @@ def _admit_config(raw) -> dict:
     for name in ("recovery", "recovery_next"):
         if name in cfg:
             _admit_verifier(cfg[name], key=False)
+    if "open" in cfg:
+        if _hex(cfg["open"], _OPEN_BYTES) is None:
+            raise ValueError("the secret that keeps the vault open is not what this app writes")
+        if cfg["password"] is not None or cfg["key"] is not None:
+            raise ValueError("a gate that asks for a factor holds no way round it")
     for name in _COUNTERS:
         if name in cfg and not _is_int(cfg[name], 0, _MAX_COUNTER):
             raise ValueError(f"{name} is not a count")
@@ -216,6 +222,10 @@ def config_state() -> str:
 def save_config(cfg: dict) -> None:
     # Never persist the transient corrupt sentinel into a fresh, valid file.
     cfg = {k: v for k, v in cfg.items() if k != "__corrupt__"}
+    if cfg.get("password") or cfg.get("key"):
+        # A gate that asks for something keeps no way round itself. Every writer of a factor
+        # comes through here, so the secret that kept the vault open goes in that same write.
+        cfg.pop("open", None)
     _admit_config(cfg)  # before any file is made: what is written must be readable again
     path = _config_path()
     secure_dir(path.parent)
@@ -435,24 +445,6 @@ def set_wipe_on_failures(threshold: int) -> None:
     _locked_config_update(_set)
 
 
-def disarm_duress_wipe() -> None:
-    """Fully disarm the opt-in duress wipe and clear the failure/lockout counters. Called on a GATE CLEAR
-    (--clear-gate): removing the unlock factors must ALSO remove the destructive threshold. Otherwise the
-    threshold persists in the config, and because a cleared gate is no longer 'configured' the subsequent
-    reprovision (--set-admin-password) runs UNAUTHENTICATED as first-time setup and silently inherits the
-    old wipe_on_failures — so a few failed unlocks on the new gate would irreversibly wipe secrets the owner
-    never re-opted into on it."""
-    def _disarm(cfg):
-        if not any(cfg.get(k) for k in ("wipe_on_failures", "wipe_failures",
-                                        "failed_attempts", "last_failure_ts")):
-            return False  # nothing armed / counted — skip the write
-        cfg["wipe_on_failures"] = 0
-        cfg["wipe_failures"] = 0
-        cfg["failed_attempts"] = 0
-        cfg["last_failure_ts"] = 0
-    _locked_config_update(_disarm)
-
-
 def _is_link(info: os.stat_result) -> bool:
     """A symbolic link, a junction or any other reparse point."""
     return (stat.S_ISLNK(info.st_mode)
@@ -615,6 +607,49 @@ def is_configured() -> bool:
     return bool(cfg.get("password") or cfg.get("key"))
 
 
+def open_secret() -> Optional[bytes]:
+    """What the app opens the vault with by itself, for a gate that was removed while its vault
+    was kept. None for a gate that asks for a factor, and for one with no vault to keep."""
+    cfg = load_config()
+    return _hex(cfg["open"], _OPEN_BYTES) if "open" in cfg else None
+
+
+def open_secret_in_a_damaged_file() -> Optional[bytes]:
+    """The secret that kept the vault open, read out of a gate file that is no longer one this
+    app admits, when it is still there to be read. For recovery: the vault says whether it is
+    the right one."""
+    path = _config_path()
+    try:
+        if path.stat().st_size > _MAX_CONFIG_BYTES:
+            return None
+        damaged = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return _hex(damaged.get("open"), _OPEN_BYTES) if type(damaged) is dict else None
+
+
+def remove_factors(opening: Optional[bytes] = None) -> None:
+    """The gate asks for nothing from now on, in one write: no password, no key, no recovery
+    code, no duress threshold, no count of failures, and the default policy.
+
+    The threshold goes with the factors. A gate set up again later is set up without being
+    asked for anything, and it must not inherit a wipe its owner never armed on it.
+
+    *opening* is the secret of a vault slot. It is kept in the gate file, and the app opens the
+    vault with it by itself. What a version later than this one wrote into the file stays.
+    """
+    own = {"version", "policy", "password", "key", "key_next", "recovery", "recovery_next",
+           "open", "last_failure_ts", "__corrupt__", *_COUNTERS}
+
+    def remove(cfg):
+        later = {name: value for name, value in cfg.items() if name not in own}
+        cfg.clear()
+        cfg.update(_defaults(), **later)
+        if opening is not None:
+            cfg["open"] = opening.hex()
+    _locked_config_update(remove)
+
+
 def config_is_corrupt() -> bool:
     """True if a gate config file exists but couldn't be parsed. Callers must fail CLOSED: a
     configured gate that becomes unreadable must never silently degrade to the no-gate no-op."""
@@ -670,10 +705,6 @@ def set_admin_password(password: str) -> None:
     # increment with a stale snapshot (SEC lost-update).
     ver = _make_verifier(password_bytes(password))
     _locked_config_update(lambda cfg: cfg.__setitem__("password", ver))
-
-
-def clear_admin_password() -> None:
-    _locked_config_update(lambda cfg: cfg.__setitem__("password", None))
 
 
 def has_admin_password() -> bool:
@@ -808,14 +839,6 @@ def create_physical_key(usb_dir: str | Path, key_id: Optional[str] = None) -> st
     _locked_config_update(lambda cfg: cfg.__setitem__("key", ver))
     log.info("Physical key %s created on %s", kid, usb)
     return kid
-
-
-def remove_physical_key() -> None:
-    """Forget the configured key and any staged one (does not wipe the USB file)."""
-    def forget(cfg):
-        cfg["key"] = None
-        cfg.pop("key_next", None)
-    _locked_config_update(forget)
 
 
 def has_physical_key() -> bool:
