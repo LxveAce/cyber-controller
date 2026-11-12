@@ -182,11 +182,7 @@ class BroadcastEngine:
         if not fw:
             plan.skipped.append((port, "(unknown)", "firmware unknown"))
             return plan
-        try:
-            info = self._command_info_for(get_protocol(fw), command)
-        except Exception:  # noqa: BLE001 — unknown firmware/registry: classify the bare string
-            info = None
-        danger = safety.classify(command, info)
+        danger = safety.classify(command, get_protocol(fw).command_info(command))
         plan.concrete.append(ConcreteCommand(port, fw, tuple(pre_commands), command, danger))
         return plan
 
@@ -208,8 +204,7 @@ class BroadcastEngine:
             plan.skipped.append((port, fw, "unsupported by this firmware"))
             return
         pre, cmd = caps[verb]
-        info = self._command_info_for(get_protocol(fw), cmd)
-        danger = safety.classify(cmd, info)
+        danger = safety.classify(cmd, get_protocol(fw).command_info(cmd))
         plan.concrete.append(ConcreteCommand(port, fw, tuple(pre), cmd, danger))
 
     def available_verbs(self) -> dict[BroadcastVerb, int]:
@@ -297,22 +292,6 @@ class BroadcastEngine:
         return done
 
     # ── helpers ──────────────────────────────────────────────────────
-    @staticmethod
-    def _command_info_for(proto: Any, cmd: str):
-        """Match *cmd* to one of the protocol's CommandInfo entries (exact, then prefix) so the
-        authoritative ``CommandInfo.danger`` is used. Mirrors device_tab._command_info."""
-        try:
-            cmds = proto.get_commands()
-        except Exception:
-            return None
-        for ci in cmds:
-            if ci.name == cmd:
-                return ci
-        for ci in cmds:
-            if cmd.startswith(ci.name):
-                return ci
-        return None
-
     def _publish(self, topic: str, payload: dict) -> None:
         pub = getattr(self._bus, "publish", None)
         if callable(pub):
@@ -331,8 +310,4 @@ def command_info_for(firmware: str, cmd: str):
     ghost_esp ``dhcpstarve start``). ``get_protocol`` falls back to Generic (empty commands → ``None``)
     for an unknown/blank firmware, so the caller's firmware-agnostic floor still applies."""
     from src.protocols import get_protocol
-    try:
-        proto = get_protocol(firmware or "")
-    except Exception:  # noqa: BLE001 — resolution is best-effort; the string floor still gates
-        return None
-    return BroadcastEngine._command_info_for(proto, cmd)
+    return get_protocol(firmware).command_info(cmd)

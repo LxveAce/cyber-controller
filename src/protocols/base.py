@@ -2,9 +2,56 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
+
+# A catalog name marks the text a person types with ``<required>`` and ``[optional]``.
+_PLACEHOLDER = re.compile(r"<[^<>]+>|\[[^\[\]]+\]")
+_OPTIONAL_TAIL = re.compile(r"(\s*\[[^\[\]]+\])+$")
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+@dataclass(frozen=True)
+class _Template:
+    """A catalog name with placeholders, split into the literal text around them."""
+
+    literals: tuple[str, ...]
+    open_ended: bool
+
+    @classmethod
+    def parse(cls, name: str) -> _Template:
+        required = _OPTIONAL_TAIL.sub("", name)
+        return cls(tuple(_PLACEHOLDER.split(_normalized(required))), open_ended=required != name)
+
+    @property
+    def specificity(self) -> int:
+        return sum(len(literal) for literal in self.literals)
+
+    def stands_for(self, typed: str) -> bool:
+        """Whether *typed* (already normalized) is this command with its placeholders filled in.
+        Plain forward scanning, so a long hostile command costs linear time."""
+        head, *rest = self.literals
+        if not rest:
+            return typed == head or typed.startswith(head + " ")
+        if typed == head.rstrip():
+            return True  # the verb with its arguments left off is still that verb
+        if not typed.startswith(head):
+            return False
+        position = len(head)
+        for literal in rest[:-1]:
+            found = typed.find(literal, position + 1)
+            if found < 0:
+                return False
+            position = found + len(literal)
+        tail = rest[-1]
+        if self.open_ended and tail:
+            return typed.find(tail, position + 1) >= 0
+        return len(typed) - len(tail) > position and typed.endswith(tail)
 
 
 @dataclass
@@ -138,6 +185,38 @@ class BaseProtocol(ABC):
             cached = self.get_commands()
             BaseProtocol._commands_cache[cls] = cached
         return cached
+
+    _templates_cache: dict[type, list[tuple[_Template, CommandInfo]]] = {}
+
+    def command_info(self, command: str) -> CommandInfo | None:
+        """The catalog entry *command* is an instance of, or None.
+
+        An exact name wins. Next come names with placeholders (``spoofat -t <idx>``), most
+        specific first, read with each placeholder standing for whatever was typed in its place,
+        so ``spoofat -t 0`` keeps the danger its entry declares. Last is an entry the command
+        merely starts with.
+        """
+        commands = self.cached_commands()
+        for entry in commands:
+            if entry.name == command:
+                return entry
+        cls = type(self)
+        templates = BaseProtocol._templates_cache.get(cls)
+        if templates is None:
+            templates = [
+                (_Template.parse(entry.name), entry)
+                for entry in commands if _PLACEHOLDER.search(entry.name)
+            ]
+            templates.sort(key=lambda pair: -pair[0].specificity)
+            BaseProtocol._templates_cache[cls] = templates
+        typed = _normalized(command)
+        for template, entry in templates:
+            if template.stands_for(typed):
+                return entry
+        for entry in commands:
+            if command.startswith(entry.name):
+                return entry
+        return None
 
     @abstractmethod
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:
