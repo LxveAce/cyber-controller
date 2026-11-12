@@ -21,7 +21,7 @@ class BootstrapResult(Enum):
 class DesktopBootstrap:
     """Keep at most one pending token, with atomic rotation and consumption.
 
-    The desktop shell owns this object and may rotate it when changing renderers.
+    The shell that starts the server owns this object and issues the token with ``rotate``.
     HTTP handlers can only consume the current token; there is no issuance route.
     A string seed preserves existing desktop callers that supply their own token.
 

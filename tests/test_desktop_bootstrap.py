@@ -1,12 +1,10 @@
-"""Desktop renderer fallback keeps an atomic, local-only, single-use bootstrap."""
+"""The desktop sign-in token is atomic, local-only and single-use."""
 
 from __future__ import annotations
 
-import sys
 import threading
 import types
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -16,7 +14,6 @@ from src.core.flash_engine import FlashEngine
 from src.security import physical_key, web_auth
 from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.ui.web import app as webapp
-from src.ui.web import desktop
 
 
 @pytest.fixture(autouse=True)
@@ -186,61 +183,3 @@ def test_launch_web_passes_shared_holder_to_factory_unchanged(monkeypatch):
     assert webapp.launch_web(object(), object(), object(), object(), desktop_token=holder) == 0
     assert received["desktop_token"] is holder
     assert received["host_shell_loopback"] is True
-
-
-@pytest.mark.parametrize("native_consumes", [False, True])
-def test_native_failure_rotates_token_for_fresh_browser_session(monkeypatch, native_consumes):
-    """Real Flask auth routes span a simulated native failure and a different browser cookie jar."""
-    state = {}
-
-    def serve(*_a, desktop_token=None, **_kw):
-        state["holder"] = desktop_token
-        state["app"] = make_app(desktop_token)
-        def close():
-            state["app"].extensions["cc_begin_close"]()
-            state["app"].extensions["cc_finish_close"]()
-        return types.SimpleNamespace(port=12345, start=lambda: None, wait_ready=lambda: True, close=close)
-
-    monkeypatch.setattr(webapp, "create_desktop_server", serve)
-
-    def request_path(url):
-        parts = urlsplit(url)
-        assert parts.hostname == "127.0.0.1" and parts.username is None and parts.password is None
-        return parts.path + "?" + parts.query
-
-    def create_window(_title, url, **_kwargs):
-        state["native_url"] = url
-
-    def native_start():
-        if native_consumes:
-            client = state["app"].test_client()
-            assert client.get(request_path(state["native_url"])).status_code == 302
-            assert client.get("/api/targets").status_code == 200
-        raise RuntimeError("simulated native renderer failure")
-
-    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(create_window=create_window, start=native_start))
-
-    def browser_open(url):
-        state["browser_url"] = url
-        assert url != state["native_url"]
-        client = state["app"].test_client()
-        # Rotation rejects even an old token that never reached the server.
-        assert client.get(request_path(state["native_url"])).status_code == 403
-        assert client.get(request_path(url)).status_code == 302
-        assert client.get("/api/targets").status_code == 200
-        fresh = state["app"].test_client()
-        assert fresh.get(request_path(url)).status_code == 404
-        assert fresh.get(request_path(state["native_url"])).status_code == 404
-        assert fresh.get("/api/targets").status_code == 401
-        return True
-
-    import webbrowser
-    monkeypatch.setattr(webbrowser, "open", browser_open)
-
-    def stop_waiting(_seconds):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(desktop, "time", types.SimpleNamespace(sleep=stop_waiting))
-    assert desktop.launch_desktop(object(), object(), object(), object()) == 0
-    assert isinstance(state["holder"], DesktopBootstrap)
-    assert state["browser_url"] != state["native_url"]
