@@ -40,6 +40,12 @@ PROFILES = (
 )
 
 _INTRUSIVE_CATEGORIES = {"intrusive", "brute", "exploit", "vuln", "fuzzer"}
+# A script named directly is labelled from the parts of its name, the pieces between hyphens:
+# http-vuln-cve2017-5638 has the part "vuln", http-vulnerability does not.
+_INTRUSIVE_NAME_PARTS = {"brute", "exploit", "vuln", "fuzz", "fuzzer"}
+_DISRUPTIVE_NAME_PARTS = {"dos", "flood"}
+SCRIPT_NAMES_NOTE = ("Scripts named directly are labelled from their names. "
+                     "Cyber Controller does not read Nmap's script database.")
 _INTRUSIVE_OPTIONS = {
     "--spoof-mac", "--mtu", "--data", "--data-string", "--data-length", "--proxies",
     "--source-port", "--badsum",
@@ -66,12 +72,14 @@ def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapComm
     reasons = []
     notes = []
     scripts = []
+    script_option = False
     for index, token in enumerate(args):
         if token == "--":
             break
         name, separator, value = token.partition("=")
         long_name = _long_name(token)
         if long_name == "--script":
+            script_option = True
             scripts.append(value if separator else args[index + 1] if index + 1 < len(args) else "")
         if token == "-sC":
             scripts.append("default")
@@ -90,6 +98,17 @@ def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapComm
         if "dos" in words:
             level = "disruptive"
             reasons.append("The --script expression includes dos, which can take a service down.")
+        for word in sorted(words):
+            parts = set(word.split("-"))
+            if len(parts) < 2:
+                continue        # a single word is a category, handled above and below
+            if parts & _DISRUPTIVE_NAME_PARTS:
+                level = "disruptive"
+                reasons.append(f"The script {word} is named as one that can take a service down.")
+            elif parts & _INTRUSIVE_NAME_PARTS:
+                if level == "routine":
+                    level = "intrusive"
+                reasons.append(f"The script {word} is named as an intrusive one.")
         for category in sorted(words & _INTRUSIVE_CATEGORIES):
             if level == "routine":
                 level = "intrusive"
@@ -101,6 +120,8 @@ def classify(args: tuple[str, ...], *, public_targets: bool = False) -> NmapComm
         if "external" in words:
             notes.append("The external script category sends information about your targets "
                          "to third-party services.")
+    if script_option:
+        notes.append(SCRIPT_NAMES_NOTE)
     if public_targets:
         notes.append("These addresses are on the public internet. "
                      "Scan only what you are authorized to test.")

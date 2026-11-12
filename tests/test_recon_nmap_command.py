@@ -185,3 +185,48 @@ def test_legacy_normal_output_cluster_is_not_xml_option():
     from src.core.recon.nmap_command import parse_command
 
     assert parse_command("-FoXfile 192.0.2.1").args == ("-FoXfile", "192.0.2.1")
+
+
+# ── scripts named directly ───────────────────────────────────────────
+
+from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE, parse_command  # noqa: E402
+
+
+@pytest.mark.parametrize("script, level", [
+    ("http-vuln-cve2017-5638", "intrusive"),
+    ("ftp-brute", "intrusive"),
+    ("smb-vuln-ms17-010", "intrusive"),
+    ("http-form-fuzzer", "intrusive"),
+    ("dns-fuzz", "intrusive"),
+    ("http-shellshock-exploit", "intrusive"),
+    ("http-slowloris-dos", "disruptive"),
+    ("ipv6-ra-flood", "disruptive"),
+    ("smb-vuln-*", "intrusive"),
+])
+def test_a_script_named_directly_is_labelled_from_the_parts_of_its_name(script, level):
+    command = parse_command(f"--script {script}")
+    assert command.level == level
+    assert any(script.rstrip("*") in reason for reason in command.reasons), command.reasons
+
+
+@pytest.mark.parametrize("script", [
+    "http-title", "http-vulnerability", "ssl-cert", "broadcast-ping", "dosbox-info",
+    "http-floodgate", "brutus-banner",
+])
+def test_a_name_is_matched_by_whole_parts_only(script):
+    command = parse_command(f"--script {script}")
+    assert command.level == "routine" and command.reasons == ()
+
+
+def test_the_strongest_label_of_several_scripts_wins():
+    command = parse_command("--script http-title,ftp-brute,http-slowloris-dos")
+    assert command.level == "disruptive"
+    assert len(command.reasons) == 2
+
+
+def test_using_script_adds_the_note_about_how_scripts_are_labelled():
+    assert SCRIPT_NAMES_NOTE in parse_command("--script http-title").notes
+    assert SCRIPT_NAMES_NOTE in parse_command("--script=vuln").notes
+    assert SCRIPT_NAMES_NOTE not in parse_command("-sC").notes
+    assert SCRIPT_NAMES_NOTE not in parse_command("-sV -p 80").notes
+    assert SCRIPT_NAMES_NOTE not in parse_command("-sV -- --script").notes
