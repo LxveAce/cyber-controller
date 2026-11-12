@@ -6,6 +6,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
+- A RuView view. Enter the address of a RuView Wi-Fi sensing server that you run, on this computer or your network, and the workspace shows whether it answers, what it reads from, how fresh the data is, the latest reading, the nodes, vital signs and the recordings, and starts and stops a recording. Nothing is shown as live that the server did not call live, a value the server did not report is shown as unknown, and values the page could not renew are marked stale.
 - A log file at `logs/cyber-controller.log` in the user data folder, rotating at 1 MiB with three backups. Sign-in tokens and socket session ids are left out of it.
 - The authorized-use notice is shown once on first run and must be accepted before the workspace is used.
 - Ctrl+M switches between Pro and Simple, and the chosen depth is remembered.
