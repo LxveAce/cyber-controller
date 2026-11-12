@@ -1,7 +1,8 @@
 """Closing the app stops what can be stopped, waits for a flash, and never waits without limit.
 
-Each test starts the real loopback server with an inert device, puts work in flight through its
-real route, then closes the server the way the desktop shell does.
+Each test puts work in flight through its real route with an inert device, then closes the app
+the way a shell does: through the real loopback server for the desktop window, through
+``launch_web`` for browser mode.
 """
 
 from __future__ import annotations
@@ -288,6 +289,35 @@ def test_close_stops_a_crack_started_by_a_request_already_in_progress(
         release.set()
         request.join(5)
         closing.finished_within(10)
+
+
+def test_browser_mode_stops_a_crack_when_serving_ends(monkeypatch, tmp_path):
+    cracking, stopped, release = hold_native_crack(monkeypatch)
+
+    def serve(app, *_serving):
+        # Stands in for the serving loop: a crack starts, then the loop ends as it does on Ctrl+C.
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session.update(authenticated=True, csrf="token",
+                           cred_gen=app.extensions["cc_web_credentials"].generation)
+        live = types.SimpleNamespace(app=app, post=lambda path, body: client.post(
+            path, json=body, headers={"X-CSRF-Token": "token"}))
+        start_crack(live, tmp_path, "native")
+        assert cracking.wait(5)
+        return 0
+
+    monkeypatch.setattr(webapp, "_serve_web_runtime", serve)
+    dm, engine, bus, exit_codes = DeviceManager(), FlashEngine(), EventBus(), []
+    launched = threading.Thread(daemon=True, target=lambda: exit_codes.append(
+        webapp.launch_web(dm, engine, bus, TargetPool(bus))))
+    launched.start()
+    try:
+        launched.join(PROMPT)
+        assert not launched.is_alive(), "browser mode is still waiting for the crack"
+        assert exit_codes == [0] and stopped.is_set()
+    finally:
+        release.set()
+        launched.join(10)
 
 
 def test_close_stops_macro_playback(desktop, monkeypatch, tmp_path):
