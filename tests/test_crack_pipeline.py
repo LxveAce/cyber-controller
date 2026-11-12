@@ -211,11 +211,56 @@ def test_hashcat_invalid_result_does_not_hide_later_success(line):
     assert parse_hashcat_show(f"{line}\n{_HASHLINE}:made-up-pass") == [expected]
 
 
-def test_a_cracked_password_that_is_not_text_is_kept_as_hashcat_wrote_it():
+def test_a_cracked_key_that_is_not_text_is_kept_as_bytes_in_their_own_field():
     # The network was cracked. Dropping the line would report it as not found.
     found = parse_hashcat_show(f"{_HASHLINE}:$HEX[c3287061737377]")
     assert found == [{"ssid": "TestNet", "bssid": "aabbccddeeff",
-                      "password": "$HEX[c3287061737377]"}]
+                      "password": "", "password_hex": "c3287061737377"}]
+
+
+def test_bytes_and_a_password_that_reads_like_their_encoding_stay_apart():
+    # Hashcat writes eight raw bytes as $HEX[c328...], and the text "$HEX[c328...]" as that text
+    # hex-encoded once more. Put into one text field, both would read "$HEX[c328706173737730]".
+    marker = "$HEX[c328706173737730]"
+    as_bytes = parse_hashcat_show(f"{_HASHLINE}:{marker}")[0]
+    as_text = parse_hashcat_show(f"{_HASHLINE}:$HEX[{marker.encode().hex()}]")[0]
+
+    assert as_bytes != as_text
+    assert (as_bytes["password"], as_bytes["password_hex"]) == ("", "c328706173737730")
+    assert as_text["password"] == marker and "password_hex" not in as_text
+
+
+def test_the_two_keys_are_still_apart_after_they_are_stored_and_read_back():
+    import json
+
+    from src.core.capture_store import CaptureStore
+    from src.core.cross_comm import EventBus
+    from src.models.capture import CaptureRecord
+
+    marker = "$HEX[c328706173737730]"
+    lines = {"bytes": f"{_HASHLINE}:{marker}",
+             "text": f"{_HASHLINE}:$HEX[{marker.encode().hex()}]"}
+    read_back = {}
+    for name, line in lines.items():
+        found = parse_hashcat_show(line)[0]
+        store = CaptureStore(EventBus())
+        record = CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", ssid="TestNet")
+        assert store.add(record)
+        assert store.mark_cracked(record.key, found["password"],
+                                  password_hex=found.get("password_hex", ""))
+        saved = json.loads(json.dumps(store.get(record.key).to_dict()))
+        read_back[name] = CaptureRecord.from_dict(saved)
+
+    as_bytes, as_text = read_back["bytes"], read_back["text"]
+    assert (as_bytes.password, as_bytes.password_hex) == ("", "c328706173737730")
+    assert (as_text.password, as_text.password_hex) == (marker, "")
+
+
+def test_a_log_line_names_bytes_as_bytes():
+    from src.core.crack_pipeline import recovered_key_text
+
+    assert recovered_key_text("hunter2") == "hunter2"
+    assert recovered_key_text("", "c328") == "not text, bytes in hex: c328"
 
 
 def test_parse_aircrack_output() -> None:

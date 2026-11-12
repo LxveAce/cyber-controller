@@ -58,7 +58,8 @@ def test_captures_display_fields_only_and_secrets_hidden():
     caps = body["captures"]
     assert len(caps) == 2
     # display fields + the run-wiring fields (key to select a row, crackable flag); still no raw secrets
-    allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password", "key", "crackable"}
+    allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password",
+               "password_hex", "key", "crackable"}
     for cap in caps:
         assert set(cap) == allowed        # ONLY these fields, no raw pcap/hashline/serial leak
     # crackable/raw material never crosses the wire
@@ -68,7 +69,29 @@ def test_captures_display_fields_only_and_secrets_hidden():
     by_type = {cap["type"]: cap for cap in caps}
     assert set(by_type) == {"handshake", "PMKID"}     # eapol -> handshake, pmkid -> PMKID
     assert by_type["PMKID"]["password"] == "hunter2!spring"   # cracked -> shown
+    assert by_type["PMKID"]["password_hex"] == ""             # it is text, so no bytes field
     assert by_type["handshake"]["password"] == ""             # uncracked -> blank
+
+
+def test_a_recovered_key_that_is_not_text_is_served_as_bytes_not_as_a_password():
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="11:22:33:44:55:66", ssid="BytesNet", capture_type="pmkid",
+                            crack_status="cracked", password_hex="c328706173737730"))
+    store.add(CaptureRecord(bssid="11:22:33:44:55:67", ssid="TextNet", capture_type="pmkid",
+                            crack_status="cracked", password="$HEX[c328706173737730]"))
+    caps = {cap["ssid"]: cap for cap in _client(store).get("/api/captures").get_json()["captures"]}
+    assert (caps["BytesNet"]["password"], caps["BytesNet"]["password_hex"]) == (
+        "", "c328706173737730")
+    assert (caps["TextNet"]["password"], caps["TextNet"]["password_hex"]) == (
+        "$HEX[c328706173737730]", "")
+
+
+def test_the_bytes_of_a_key_are_withheld_until_the_capture_is_cracked():
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="99:99:99:99:99:98", ssid="Pending", capture_type="eapol",
+                            crack_status="running", password_hex="c0ffee"))
+    caps = _client(store).get("/api/captures").get_json()["captures"]
+    assert caps[0]["password_hex"] == "" and "c0ffee" not in json.dumps(caps)
 
 
 def test_captures_password_withheld_until_cracked():

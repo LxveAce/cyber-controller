@@ -2932,6 +2932,12 @@
     var body = document.getElementById("crack-captures-body");
     if (!body) return;
     function pwCell(c) {
+      if (c.crack_status === "cracked" && c.password_hex) {
+        // The recovered key is not text. Its bytes are shown as hex and named as such, so they
+        // are not read as a password that happens to look like hex.
+        return '<td class="con mono" title="This key is not text. These are its bytes in hex.">' +
+          '<span class="dim">bytes (hex) </span>' + esc(c.password_hex) + "</td>";
+      }
       if (c.crack_status === "cracked" && c.password) return '<td class="con mono">' + esc(c.password) + "</td>";
       if (c.crack_status === "running") return '<td style="color:var(--amber)">cracking&#8230;</td>';
       return '<td class="dim">&#8212;</td>';
@@ -3011,7 +3017,8 @@
       socket.on("crack_log", function (m) { if (m) logLine(m.line || ""); });
       socket.on("crack_done", function (m) {
         if (m && m.cracked) {
-          logLine("RECOVERED → " + (m.ssid || "") + " : " + (m.password || ""), "ok");
+          logLine("RECOVERED → " + (m.ssid || "") + " : " +
+            (m.password_hex ? "not text, bytes in hex: " + m.password_hex : (m.password || "")), "ok");
           // notify the network name only — never the recovered password in an OS-level notice.
           notifyDesktop("Key recovered", (m.ssid || m.key || "handshake") + " cracked");
         } else if (m) {

@@ -86,11 +86,16 @@ class CrackResult:
     ssid: str = ""
     bssid: str = ""
     password: str = ""
+    #: The recovered key as hex, only when its bytes are not text. ``password`` is then empty: a
+    #: key written into the text field in some encoding could not be told apart from a password
+    #: that really reads that way.
+    password_hex: str = ""
     #: How many crackable hashes the converter extracted (0 == nothing to crack).
     hashes_extracted: int = 0
     #: Human-readable outcome ("key not in wordlist", "no handshake in capture", tool error).
     detail: str = ""
-    #: Extra creds if a multi-network capture cracked more than one (dicts of ssid/bssid/password).
+    #: Extra creds if a multi-network capture cracked more than one (dicts of ssid/bssid/password,
+    #: with password_hex in place of a password that is not text).
     extra: list[dict] = field(default_factory=list)
 
 
@@ -334,7 +339,12 @@ _HASHCAT_HEX_RE = re.compile(r"\$HEX\[(?:[0-9a-fA-F]{2})*\]")
 
 
 def parse_hashcat_show(text: str) -> list[dict]:
-    """Read original-hash and legacy mode-22000 results into SSID/BSSID/password records."""
+    """Read original-hash and legacy mode-22000 results into SSID/BSSID/password records.
+
+    A recovered key whose bytes are not text has an empty ``password`` and a ``password_hex``
+    with those bytes. Hashcat writes such a key as ``$HEX[...]``, and writes a password that
+    really is the text ``$HEX[...]`` the same way, hex-encoded once more. Decoded into one text
+    field the two would read the same."""
     creds: list[dict] = []
     for ln in text.splitlines():
         if ln.startswith("WPA*"):
@@ -353,13 +363,22 @@ def parse_hashcat_show(text: str) -> list[dict]:
             # Hashcat hex-encodes colons in ESSIDs, so later separators belong to the password.
             if _HASHCAT_HEX_RE.fullmatch(ssid):
                 ssid = bytes.fromhex(ssid[5:-1]).decode("utf-8", "replace")
+        found = {"ssid": ssid, "bssid": bssid, "password": password}
         if _HASHCAT_HEX_RE.fullmatch(password):
+            raw = bytes.fromhex(password[5:-1])
             try:
-                password = bytes.fromhex(password[5:-1]).decode("utf-8")
+                found["password"] = raw.decode("utf-8")
             except UnicodeDecodeError:
-                pass  # not text: show it the way hashcat wrote it rather than lose the result
-        creds.append({"ssid": ssid, "bssid": bssid, "password": password})
+                # The network was cracked, so the result is kept. It is not text, so it is not
+                # put where text goes.
+                found["password"], found["password_hex"] = "", raw.hex()
+        creds.append(found)
     return creds
+
+
+def recovered_key_text(password: str, password_hex: str = "") -> str:
+    """How a recovered key reads in a log line: the password, or its bytes named as bytes."""
+    return f"not text, bytes in hex: {password_hex}" if password_hex else password
 
 
 #: aircrack-ng success banner: ``KEY FOUND! [ mypassword ]`` (exactly one space padding inside the
@@ -676,8 +695,11 @@ def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
     if creds:
         first = creds[0]
         res = CrackResult(cracked=True, ssid=first["ssid"], bssid=first["bssid"],
-                          password=first["password"], detail="key recovered", extra=creds[1:])
-        on_line(f"[crack] KEY RECOVERED for {res.ssid or res.bssid}: {res.password}")
+                          password=first["password"],
+                          password_hex=first.get("password_hex", ""),
+                          detail="key recovered", extra=creds[1:])
+        shown = recovered_key_text(res.password, res.password_hex)
+        on_line(f"[crack] KEY RECOVERED for {res.ssid or res.bssid}: {shown}")
         return res
     # No key recovered. hashcat exit codes: 0 = cracked, 1 = exhausted (both legitimate). ANY other exit
     # is a TOOL FAILURE that tested nothing (no OpenCL/CUDA device, a malformed .hc22000, etc.). Reporting

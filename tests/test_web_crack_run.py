@@ -137,3 +137,42 @@ def test_run_cracks_real_pmkid_end_to_end(tmp_path):
     assert store.get(key).crack_status == "cracked"
     assert store.get(key).password == pw
     sio.disconnect()
+
+
+def test_a_key_that_is_not_text_reaches_the_store_and_the_page_as_bytes(tmp_path, monkeypatch):
+    from src.core import crack_pipeline
+
+    store = _store_with_pmkid("password1")
+    app, socketio = _app(store)
+    c, token = _http(app)
+    key = store.all()[0].key
+    wl = tmp_path / "w.txt"
+    wl.write_text("x\n", encoding="utf-8")
+    found = crack_pipeline.CrackResult(
+        cracked=True, ssid="LabNet", password="", password_hex="c328706173737730",
+        detail="key recovered")
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *args, **kwargs: found)
+
+    sio = socketio.test_client(app, flask_test_client=c, auth={"csrf": token})
+    r = c.post("/api/crack/run", json={"consent": True, "capture_key": key, "wordlist": str(wl)},
+               headers={"X-CSRF-Token": token})
+    assert r.status_code == 202
+
+    done, lines = None, []
+    deadline = time.time() + 15
+    while time.time() < deadline and done is None:
+        for ev in sio.get_received():
+            if ev["name"] == "crack_done":
+                done = ev["args"][0]
+            elif ev["name"] == "crack_log":
+                lines.append(ev["args"][0]["line"])
+        if done is None:
+            time.sleep(0.2)
+    assert done is not None, "no crack_done event"
+    assert (done["cracked"], done["password"], done["password_hex"]) == (
+        True, "", "c328706173737730")
+    record = store.get(key)
+    assert (record.crack_status, record.password, record.password_hex) == (
+        "cracked", "", "c328706173737730")
+    assert any(line.endswith("not text, bytes in hex: c328706173737730") for line in lines)
+    sio.disconnect()

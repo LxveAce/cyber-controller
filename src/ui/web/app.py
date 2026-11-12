@@ -1604,6 +1604,8 @@ def create_app(
                 "captured": _hhmm(c.captured_at),
                 "crack_status": c.crack_status,
                 "password": c.password if c.crack_status == "cracked" else "",
+                # A recovered key that is not text: its bytes in hex, and "password" is empty.
+                "password_hex": c.password_hex if c.crack_status == "cracked" else "",
                 "crackable": crackable,
             })
         return jsonify({"captures": out})
@@ -1787,10 +1789,13 @@ def create_app(
                         capture_path, wordlist, _emit, bssid=rec.bssid,
                         should_stop=lambda: _crack_run["stop"])
                 if res.cracked:
-                    capture_store.mark_cracked(key, res.password, res.detail, wordlist)
-                    _emit(f"RECOVERED -> {res.ssid or rec.ssid}: {res.password}")
+                    capture_store.mark_cracked(key, res.password, res.detail, wordlist,
+                                               password_hex=res.password_hex)
+                    shown = crack_pipeline.recovered_key_text(res.password, res.password_hex)
+                    _emit(f"RECOVERED -> {res.ssid or rec.ssid}: {shown}")
                     socketio.emit("crack_done", {"cracked": True, "key": key,
                                                  "ssid": res.ssid or rec.ssid, "password": res.password,
+                                                 "password_hex": res.password_hex,
                                                  "detail": res.detail})
                 else:
                     _emit(f"[done] {res.detail or 'key not in wordlist'}")

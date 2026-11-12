@@ -123,11 +123,14 @@ class CaptureStore:
         self._autosave()
         return n
 
-    def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "") -> bool:
+    def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
+                     password_hex: str = "") -> bool:
         """Flip a capture to ``cracked`` with its recovered PSK and publish ``capture.cracked``.
 
-        Returns True if the key was present. The crack slice calls this from its ``_on_done``
-        so a solved capture updates its row in place (rather than appending a duplicate).
+        *password_hex* carries a recovered key that is not text, as its bytes in hex, and
+        *password* is then empty. Returns True if the key was present. The crack slice calls
+        this from its ``_on_done`` so a solved capture updates its row in place (rather than
+        appending a duplicate).
         """
         with self._lock:
             rec = self._captures.get(key)
@@ -135,6 +138,7 @@ class CaptureStore:
                 return False
             rec.crack_status = "cracked"
             rec.password = password
+            rec.password_hex = password_hex
             rec.crack_detail = detail
             if wordlist:
                 rec.wordlist = wordlist
