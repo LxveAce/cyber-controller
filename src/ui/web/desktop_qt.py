@@ -27,10 +27,13 @@ PyQtWebEngine is an optional dependency; if it is missing we say so and point at
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import signal
 import sys
-from typing import Any
+import threading
+from typing import Any, Callable
 from urllib.parse import quote
 
 from src.core.cross_comm import EventBus, TargetPool
@@ -50,6 +53,50 @@ _LEAN_CHROMIUM_FLAGS = (
 )
 
 
+#: How often the Qt loop hands the interpreter a turn so a pending signal handler can run.
+_SIGNAL_PUMP_MS = 200
+
+
+@contextlib.contextmanager
+def quit_on_termination(quit_app: Callable[[], None], start_pump: Callable[[], Callable[[], None]]):
+    """Close the window on Ctrl+C, SIGTERM or Ctrl+Break so the server can drain. By default
+    SIGTERM and Ctrl+Break end the process immediately.
+
+    Qt runs outside the interpreter, so pending Python handlers could wait until the window
+    closes. *start_pump* calls into Python a few times a second and returns the timer's stop
+    function. Restore the previous handlers on exit. Only the main thread can set handlers, so
+    other threads run without handlers or a timer.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {}
+    stop_pump = None
+    try:
+        for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+            signum = getattr(signal, name, None)
+            if signum is not None:
+                previous[signum] = signal.signal(signum, lambda *_: quit_app())
+        stop_pump = start_pump()
+        yield
+    finally:
+        try:
+            if stop_pump is not None:
+                stop_pump()
+        finally:
+            for signum, handler in previous.items():
+                if handler is not None:  # Python cannot restore a handler installed outside it.
+                    signal.signal(signum, handler)
+
+
+def start_signal_pump(timer_class) -> Callable[[], None]:
+    """Start the timer :func:`quit_on_termination` needs, from Qt's ``QTimer`` class."""
+    timer = timer_class()
+    timer.timeout.connect(lambda: None)  # Give Python a chance to run signal handlers.
+    timer.start(_SIGNAL_PUMP_MS)
+    return timer.stop
+
+
 def launch_desktop_qt(
     device_manager: DeviceManager,
     flash_engine: FlashEngine,
@@ -62,7 +109,16 @@ def launch_desktop_qt(
     # QtWebEngine reads these flags at startup. Keep any flags the user supplied.
     os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", _LEAN_CHROMIUM_FLAGS)
     try:
-        from PyQt5.QtCore import QFile, QIODevice, QObject, QSettings, Qt, QUrl, pyqtSlot
+        from PyQt5.QtCore import (
+            QFile,
+            QIODevice,
+            QObject,
+            QSettings,
+            Qt,
+            QTimer,
+            QUrl,
+            pyqtSlot,
+        )
         from PyQt5.QtGui import QDesktopServices, QKeySequence
         from PyQt5.QtWebChannel import QWebChannel
         from PyQt5.QtWebEngineWidgets import (
@@ -291,7 +347,10 @@ def launch_desktop_qt(
 
         window.show()
         log.info("Opening Cyber Controller PyQt/QtWebEngine window (loopback :%d)", port)
-        return app.exec_()
+        # A service stop or Ctrl+Break closes the window, and the finally below then closes the
+        # server, the way closing the window by hand does.
+        with quit_on_termination(app.quit, lambda: start_signal_pump(QTimer)):
+            return app.exec_()
 
     finally:
         from src.ui.web.server_lifecycle import close_preserving_primary
