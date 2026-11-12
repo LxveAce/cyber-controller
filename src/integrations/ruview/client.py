@@ -1,0 +1,347 @@
+"""Read from a RuView sensing server, and start and stop its recorder.
+
+RuView is a Wi-Fi sensing server the user runs on this computer or on their own network. This
+module is the only place that speaks to it. Every reply is cut down here to the fields this app
+uses, as plain values: a field that is missing or has another type becomes ``None``, and so does
+a whole number too large for a browser to hold exactly. A wrong number is worse than no number.
+
+The shapes are those of the server at ``ruvnet/RuView`` commit ``ce8d296`` (crate version 0.3.5).
+"""
+from __future__ import annotations
+
+import http.client
+import ipaddress
+import json
+import re
+import socket
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+TIMEOUT_SECONDS = 2.0
+MAX_REPLY_BYTES = 1024 * 1024
+MAX_SAFE_INTEGER = 2 ** 53 - 1          # the largest whole number a browser holds exactly
+NEVER_SEEN_MS = 999_999                 # what /api/v1/nodes reports for a node with no frame
+RECORDING_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+#: Names the server's own routes use. A recording with one of them could not be addressed.
+RESERVED_RECORDING_IDS = frozenset({"list", "start", "stop"})
+
+_NOT_LOCAL = "RuView servers are expected on this computer or your local network."
+
+
+class RuViewError(Exception):
+    """The server could not be read. ``kind`` is one of ``unreachable``, ``timeout``,
+    ``unauthorized``, ``host_refused`` or ``bad_reply``. The message is a sentence for the user."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class Server:
+    """Where a RuView server answers, and the token it wants if it wants one."""
+
+    url: str
+    token: str = ""
+
+
+# ── the address ───────────────────────────────────────────────────────
+
+def _local(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    mapped = getattr(ip, "ipv4_mapped", None)
+    ip = mapped or ip
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
+def _resolves_locally(host: str) -> bool:
+    """True when *host* is, or names only, addresses on this computer or a private network."""
+    try:
+        return _local(host)
+    except ValueError:
+        pass
+    try:
+        found = {str(info[4][0])
+                 for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError:
+        return False
+    return bool(found) and all(_local(address) for address in found)
+
+
+def check_url(raw: str) -> str:
+    """The normalised base address of a RuView server, or ``ValueError`` with a sentence the
+    user can read.
+
+    Only this computer and private networks are accepted. A signed-in page must not be able to
+    point the app at any host on the internet."""
+    text = str(raw or "").strip()
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise ValueError("That is not an address. Use the form http://127.0.0.1:8080.") from None
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("The address has to start with http:// or https://.")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Leave the user name and password out of the address. "
+                         "A token goes in the token field.")
+    host = parts.hostname
+    if not host:
+        raise ValueError("The address needs a host, as in http://127.0.0.1:8080.")
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError("Give only the server's address, with nothing after the port.")
+    if not _resolves_locally(host):
+        raise ValueError(_NOT_LOCAL)
+    shown = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme}://{shown}" + (f":{port}" if port is not None else "")
+
+
+# ── one request ───────────────────────────────────────────────────────
+
+def _request(server: Server, method: str, path: str, body: dict | None = None) -> Any:
+    """One request, and its JSON. The address is checked again each time: a name can come to
+    point somewhere else after it was saved."""
+    try:
+        parts = urlsplit(check_url(server.url))
+    except ValueError as refused:
+        raise RuViewError("unreachable", str(refused)) from None
+    connection_type = (http.client.HTTPSConnection if parts.scheme == "https"
+                       else http.client.HTTPConnection)
+    conn = connection_type(parts.hostname or "", parts.port, timeout=TIMEOUT_SECONDS)
+    headers = {"Accept": "application/json"}
+    if server.token:
+        headers["Authorization"] = f"Bearer {server.token}"
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    unreachable = RuViewError(
+        "unreachable", "No RuView server answers at that address. Check that it is running and "
+        "that the address and port are right.")
+    try:
+        try:
+            conn.connect()
+        except OSError:
+            # Refused, no route, or no answer to the connection at all: nothing is there.
+            raise unreachable from None
+        try:
+            conn.request(method, path, body=payload, headers=headers)
+            reply = conn.getresponse()
+            status = reply.status
+            data = reply.read(MAX_REPLY_BYTES + 1)
+        except (socket.timeout, TimeoutError):
+            raise RuViewError("timeout", "The RuView server took the connection and did not "
+                              "answer in time.") from None
+        except (OSError, http.client.HTTPException):
+            raise unreachable from None
+    finally:
+        conn.close()
+    if status == 401:
+        raise RuViewError("unauthorized", "The RuView server refused the token. Enter the token "
+                          "it was started with (RUVIEW_API_TOKEN).")
+    if status == 421:
+        raise RuViewError(
+            "host_refused", "The RuView server only answers requests addressed to localhost. "
+            "Start it with --allowed-host and the name or address used here, or set "
+            "SENSING_ALLOWED_HOSTS.")
+    if status != 200:
+        raise RuViewError("bad_reply", f"The server answered with HTTP {status}, which a RuView "
+                          "server does not do for this request.")
+    if len(data) > MAX_REPLY_BYTES:
+        raise RuViewError("bad_reply", "The server's reply was larger than a RuView reply is.")
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise RuViewError("bad_reply", "The server's reply was not what a RuView server "
+                          "sends.") from None
+
+
+def _object(server: Server, method: str, path: str, body: dict | None = None) -> dict:
+    reply = _request(server, method, path, body)
+    if not isinstance(reply, dict):
+        raise RuViewError("bad_reply", "The server's reply was not what a RuView server sends.")
+    return reply
+
+
+# ── values, as this app keeps them ────────────────────────────────────
+
+def _text(value: Any, limit: int = 200) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _whole(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value <= MAX_SAFE_INTEGER else None
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def _part(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(value: Any) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+# ── reads ─────────────────────────────────────────────────────────────
+
+def read_status(server: Server) -> dict:
+    """``/health/ready``: what the server is reading and whether frames arrive. It answers
+    without a token even when the server wants one."""
+    reply = _object(server, "GET", "/health/ready")
+    return {
+        "source": _text(reply.get("source")),
+        "source_state": _text(reply.get("source_state")),
+        "waiting_for_frames": _flag(reply.get("waiting_for_frames")),
+        "last_frame_age_ms": _whole(reply.get("last_frame_age_ms")),
+    }
+
+
+def read_info(server: Server) -> dict:
+    """``/api/v1/info``: the server's version. The version is the crate's, not a release tag."""
+    reply = _object(server, "GET", "/api/v1/info")
+    return {"version": _text(reply.get("version"), 40), "source": _text(reply.get("source"))}
+
+
+def read_latest(server: Server) -> dict:
+    """``/api/v1/sensing/latest``. ``state`` is ``no_data`` before the first update, ``stale``
+    when the newest is older than ten seconds, else ``fresh`` with the reading."""
+    reply = _object(server, "GET", "/api/v1/sensing/latest")
+    status = reply.get("status")
+    if status == "no data yet":
+        return {"state": "no_data"}
+    if status == "stale":
+        return {"state": "stale", "age_ms": _number(reply.get("age_ms")),
+                "source": _text(reply.get("source"))}
+    features, classification = _part(reply.get("features")), _part(reply.get("classification"))
+    nodes = reply.get("nodes")
+    return {
+        "state": "fresh",
+        "source": _text(reply.get("source")),
+        "tick": _whole(reply.get("tick")),
+        "timestamp": _number(reply.get("timestamp")),
+        "age_ms": _number(reply.get("age_ms")),
+        "node_count": len(nodes) if isinstance(nodes, list) else None,
+        "motion_level": _text(classification.get("motion_level")),
+        "presence": _flag(classification.get("presence")),
+        "confidence": _number(classification.get("confidence")),
+        "mean_rssi": _number(features.get("mean_rssi")),
+        "variance": _number(features.get("variance")),
+        "motion_band_power": _number(features.get("motion_band_power")),
+        "breathing_band_power": _number(features.get("breathing_band_power")),
+        "dominant_freq_hz": _number(features.get("dominant_freq_hz")),
+        "posture": _text(reply.get("posture")),
+        "signal_quality_score": _number(reply.get("signal_quality_score")),
+        "quality_verdict": _text(reply.get("quality_verdict")),
+    }
+
+
+def read_nodes(server: Server) -> list[dict]:
+    """``/api/v1/nodes``, sorted by node id. The server's order is that of a hash map."""
+    reply = _object(server, "GET", "/api/v1/nodes")
+    rows = []
+    for node in _rows(reply.get("nodes")):
+        last_seen = _whole(node.get("last_seen_ms"))
+        seen = last_seen is not None and last_seen < NEVER_SEEN_MS
+        rows.append({
+            "node_id": _whole(node.get("node_id")),
+            "status": _text(node.get("status")),
+            "last_seen_ms": last_seen if seen else None,
+            "csi_status": _text(node.get("csi_status")),
+            "csi_last_seen_ms": _whole(node.get("csi_last_seen_ms")),
+            # The server reports -90 for a node it has no signal reading for.
+            "rssi_dbm": _number(node.get("rssi_dbm")) if seen else None,
+            "motion_level": _text(node.get("motion_level")),
+            "person_count": _whole(node.get("person_count")),
+            "person_count_valid": _flag(node.get("person_count_valid")),
+            "position_configured": _flag(node.get("position_configured")),
+        })
+    return sorted(rows, key=lambda row: (row["node_id"] is None, row["node_id"] or 0))
+
+
+def read_vitals(server: Server) -> dict:
+    """``/api/v1/vital-signs``. The values are ``None`` unless the server publishes them, which
+    needs a fresh calibration and one occupant. ``withheld`` is true when the server left the
+    whole block out, as it does in its privacy mode."""
+    reply = _object(server, "GET", "/api/v1/vital-signs")
+    block = reply.get("vital_signs")
+    vitals = _part(block)
+    return {
+        "withheld": not isinstance(block, dict),
+        "breathing_rate_bpm": _number(vitals.get("breathing_rate_bpm")),
+        "heart_rate_bpm": _number(vitals.get("heart_rate_bpm")),
+        "breathing_confidence": _number(vitals.get("breathing_confidence")),
+        "heartbeat_confidence": _number(vitals.get("heartbeat_confidence")),
+        "signal_quality": _number(vitals.get("signal_quality")),
+        "authority": _text(reply.get("authority")),
+        "abstention_reason": _text(reply.get("abstention_reason"), 400),
+        "source": _text(reply.get("source")),
+    }
+
+
+def list_recordings(server: Server) -> list[dict]:
+    """``/api/v1/recording/list``, newest first. The server counts frames by reading every
+    file, so this is not for polling. Its ``path`` and ``status`` are left out: the path is the
+    server's own business, and the status says "completed" for a file still being written."""
+    reply = _object(server, "GET", "/api/v1/recording/list")
+    rows = []
+    for item in _rows(reply.get("recordings")):
+        if isinstance(item.get("id"), str):
+            rows.append({
+                "id": item["id"][:200],
+                "size_bytes": _whole(item.get("size_bytes")),
+                "frames": _whole(item.get("frames")),
+                "modified_epoch": _whole(item.get("modified_epoch")),
+            })
+    return sorted(rows, key=lambda row: (-(row["modified_epoch"] or 0), row["id"]))
+
+
+# ── the recorder ──────────────────────────────────────────────────────
+
+def check_recording_id(raw: str) -> str:
+    """A recording id the app will send, or ``ValueError`` with a sentence for the user. The
+    server takes any text and makes a file name of it."""
+    text = str(raw or "").strip()
+    if not RECORDING_ID.fullmatch(text):
+        raise ValueError("A recording name starts with a letter or a digit and has up to 64 "
+                         "letters, digits, dots, underscores or hyphens.")
+    if text.lower() in RESERVED_RECORDING_IDS:
+        raise ValueError(f"The server uses \"{text}\" itself. Choose another name.")
+    return text
+
+
+def _command(reply: dict) -> dict:
+    """A recorder reply. The server reports a failure as an ordinary reply with ``success``
+    false and a text, and that failure can carry the id of a recording someone else started."""
+    return {
+        "success": _flag(reply.get("success")),
+        "recording_id": _text(reply.get("recording_id")),
+        "error": _text(reply.get("error"), 400),
+        "watermark": _text(reply.get("watermark"), 40),
+        "duration_secs": _whole(reply.get("duration_secs")),
+    }
+
+
+def start_recording(server: Server, recording_id: str) -> dict:
+    """Ask the server to record under *recording_id*. The reply is returned as it is, a
+    failure included. The server overwrites a recording of the same name without a word, so
+    the caller looks at :func:`list_recordings` first."""
+    return _command(_object(server, "POST", "/api/v1/recording/start",
+                            {"id": check_recording_id(recording_id)}))
+
+
+def stop_recording(server: Server) -> dict:
+    """Stop whichever recording is active on the server. It cannot be told which one."""
+    return _command(_object(server, "POST", "/api/v1/recording/stop", {}))
