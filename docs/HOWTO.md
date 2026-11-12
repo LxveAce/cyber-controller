@@ -75,8 +75,9 @@ beacon metadata + your GPS position — it does **not** deauth or capture traffi
 If you set an admin password and/or a physical USB key, Cyber Controller is gated at launch: it stays
 locked (and its vault data stays encrypted at rest) until the password and/or key is provided. There is
 no "boot sequence" path around the gate — the app refuses to proceed unless the factor(s) are present.
-Manage it from the command line: `--gate-status`, `--set-admin-password`, `--create-physical-key
---key-drive <dev>`, `--gate-policy {both|either|password|key}`, `--clear-gate`.
+Manage it in Settings, Access Gate, at this computer. The same from the command line:
+`--gate-status`, `--set-admin-password`, `--create-physical-key --key-drive <dev>`,
+`--gate-policy {both|either|password|key}`, `--clear-gate`.
 
 Make a recovery code with `--new-recovery-code` and write it down. Typed where the password is asked
 for, it opens the app when the password is forgotten or the key is lost. `--remove-recovery-code` takes
