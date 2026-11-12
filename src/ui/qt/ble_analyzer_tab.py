@@ -17,6 +17,7 @@ from typing import List, Optional
 
 from src.core.ble_analyzer import BleAnalyzerModel, BleDevice
 from src.core.broadcast import BroadcastVerb
+from src.core.device_manager import Origin
 
 
 class BleScanController:
@@ -56,7 +57,8 @@ class BleScanController:
 
     def _safe_dispatch(self, plan) -> None:
         try:
-            self._engine.dispatch(plan, confirmed=True)   # BLE_SCAN/STOP_ALL are safe; guarded path
+            # BLE_SCAN/STOP_ALL are safe; guarded path
+            self._engine.dispatch(plan, confirmed=True, origin=Origin.PERSON)
         except Exception:  # noqa: BLE001 — a send error must never crash a background thread
             pass
 

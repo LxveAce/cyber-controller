@@ -8,6 +8,7 @@ import pytest
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
+from tests.ports import identified
 from src.protocols import meshtastic_proto as mp
 from src.protocols.meshtastic_stream import MeshtasticBackend
 from src.protocols.stream_framer import StreamFramer
@@ -205,6 +206,7 @@ def managed(tmp_path):
     hub = CrossCommHub(dm, captures_persist_path=str(tmp_path / 'captures.json'))
     def attach(conn=None, device=None):
         conn = conn or InertConnection()
+        identified(dm, conn.port, conn)  # a stream backend starts only on an identified port
         dm.attach_connection(device or Device(conn.port, firmware='meshtastic'), conn, owner='inert')
         return conn
     try:

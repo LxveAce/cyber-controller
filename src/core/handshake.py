@@ -1,18 +1,26 @@
-"""Connect-time device handshake / health probe (comms rework, S3-c).
+"""Device handshake: ask an open board what it runs.
 
-`Device.connected` says the serial link is *open*; it does NOT say the firmware on the other end is alive or
-even speaks a text CLI. This module closes that gap: given an open connection, it sends a probe command
-(`help` — which both proves liveness AND lists the live command vocabulary), watches the reply for a short
-window, and sets `device.health` + `device.fw_banner` from what came back. It also learns which of the
-firmware's known commands the device actually advertises, so command drift (e.g. Marauder `scanall` vs the
-older `scanap`) is read from the device, not guessed.
+`Device.connected` says the serial link is *open*. It does not say the firmware on the other end
+is alive or even speaks a text CLI. This module closes that gap: given an open connection, it sends
+a probe command (`help`, which both proves liveness and lists the live command vocabulary), watches
+the reply for a short window, and sets `device.health` and `device.fw_banner` from what came back.
+It also learns which of the firmware's known commands the device actually advertises, so command
+drift (Marauder `scanall` against the older `scanap`) is read from the device, not guessed.
+
+A probe types into the board. At a Dead Man's Switch prompt a typed line can count as a wrong
+password, so this module never decides to write: every write is handed to the caller's
+``admitted`` wrapper, which runs it only if its rules allow it at that moment (see
+``DeviceManager.identify``).
 
 Design:
-- The pure pieces — :func:`classify_reply` (lines -> health + banner) and :func:`learn_vocabulary` (lines ->
-  which known commands appear) — are unit-testable against canned help dumps with no hardware.
-- :func:`probe_device` is the thin orchestration (register a temp line callback, send, wait, classify).
-- Non-text-CLI nodes (stream/control-map) are marked ``"no-cli"`` WITHOUT any write — honest, not a failure.
-- Best-effort: a probe must never crash a connect, so I/O errors are swallowed and leave health unchanged.
+- The pure pieces, :func:`firmware_proof` (lines -> the firmware a reply proves) and
+  :func:`learn_vocabulary` (lines -> which known commands appear), are unit-testable against
+  canned help dumps with no hardware.
+- :func:`probe_device` is the thin orchestration (register a temp line callback, send, wait,
+  judge).
+- A control-map node is marked ``"no-cli"`` without any write. That is honest, not a failure.
+- Best-effort: a probe must never crash its caller, so I/O errors are swallowed and leave health
+  unchanged.
 
 Live-hardware confirmation of the probe against every firmware is the S5 bench gate; the logic + parsing land
 here now, test-gated.
@@ -40,14 +48,32 @@ def _safe_probe_log(level: int, message: str, *args: object) -> None:
         pass
 
 
+#: What an ``admitted`` wrapper returns when it did not run the write it was given.
+NOT_WRITTEN = object()
+
+
 @dataclass
 class HandshakeResult:
-    """Outcome of a probe. ``health`` is the same vocabulary as ``Device.health``."""
+    """Outcome of a probe. Three facts are kept apart, because only one of them is proof:
+
+    ``alive``: something came back. A gate prompt, a boot log and an echo all do that.
+    ``identified``: a line only this firmware prints came back, in answer to this probe.
+    ``gated``: the board showed its Dead Man's Switch gate. That overrides the other two.
+
+    ``health`` is the same vocabulary as ``Device.health``, plus ``"gated"``."""
 
     health: str
     banner: str = ""
     live_commands: "frozenset[str]" = frozenset()
     lines: "tuple[str, ...]" = ()
+    alive: bool = False
+    identified: bool = False
+    gated: bool = False
+    firmware: str = ""
+
+    def at_gate(self) -> "HandshakeResult":
+        """The result for a probe the gate answered: nothing it printed is a banner or proof."""
+        return HandshakeResult(health="gated", lines=self.lines, gated=True)
 
 
 def _protocol_for(device):
@@ -69,24 +95,45 @@ def probe_commands_for(device) -> list[str]:
     return list(DEFAULT_PROBE_COMMANDS)
 
 
-def classify_reply(lines, device) -> "tuple[str, str]":
-    """Pure. Given the collected reply *lines*, return ``(health, banner)``: ``"alive"`` if any non-empty line
-    came back, else ``"no-reply"``. The banner is the first line the firmware's ``protocol.identify()`` claims
-    (a real firmware fingerprint), or the first non-empty line as a fallback, capped for display."""
-    nonempty = [ln.strip() for ln in lines if ln and ln.strip()]
-    if not nonempty:
-        return ("no-reply", "")
-    proto = _protocol_for(device)
-    banner = ""
-    if proto is not None:
-        for ln in nonempty:
+def firmware_proof(lines, device, sent=()) -> "tuple[str, str]":
+    """Pure. ``(firmware, banner)`` when a reply line proves what the board runs, else ``("", "")``.
+
+    Proof is a line a firmware's own ``protocol.identify()`` claims. The firmware already set on
+    the device is asked first. If a person picked it by hand it is the only one asked: the choice
+    is kept and still has to be proven. Otherwise every protocol is asked and the one that claims
+    the most lines wins, so a firmware remembered from an earlier connection gives way to what the
+    board says now. A line that only repeats a probe command is an echo, not an answer."""
+    echoes = {str(command).strip().lower() for command in sent}
+    said = [ln.strip() for ln in lines if ln and ln.strip()]
+    said = [ln for ln in said if ln.lstrip("#>$ ").strip().lower() not in echoes]
+    if not said:
+        return ("", "")
+
+    def claimed_by(proto) -> str:
+        for ln in said:
             try:
                 if proto.identify(ln):
-                    banner = ln
-                    break
+                    return ln[:120]
             except Exception:  # noqa: BLE001
                 pass
-    return ("alive", (banner or nonempty[0])[:120])
+        return ""
+
+    known = (getattr(device, "firmware", "") or "") if _has_known_firmware(device) else ""
+    if known:
+        proto = _protocol_for(device)
+        banner = claimed_by(proto) if proto is not None else ""
+        if banner:
+            return (known, banner)
+        if getattr(device, "firmware_forced", False):
+            return ("", "")
+    detected = detect_firmware(said)
+    if not detected:
+        return ("", "")
+    try:
+        from src.protocols import get_protocol
+        return (detected, claimed_by(get_protocol(detected)))
+    except Exception:  # noqa: BLE001
+        return ("", "")
 
 
 def _has_known_firmware(device) -> bool:
@@ -141,15 +188,18 @@ def learn_vocabulary(lines, device) -> "frozenset[str]":
     return frozenset(present)
 
 
-def _probe_meshtastic_stream(conn, *, timeout: float = 1.2) -> bool:
+def _probe_meshtastic_stream(conn, *, admitted, timeout: float = 1.2) -> bool:
     """Definitive Meshtastic check: send ONE framed want_config and look for a valid FromRadio reply.
 
     A running Meshtastic node ignores ``help`` and its steady-state serial has no text marker, so the text
     probe can't identify it — but it always answers the protobuf StreamAPI. A text-CLI firmware never emits a
     valid 0x94/0xC3 frame that decodes to a FromRadio, so a positive here is specific. Temporarily switches
-    the connection to raw byte mode and restores the prior mode on exit. Best-effort — never raises. DMS-gated
-    ports never reach here (the connect probe skips them), so this inherits that safety; it only runs for a
-    device the text probe left unidentified.
+    the connection to raw byte mode and restores the prior mode on exit. Best-effort: never raises.
+
+    The frame carries no line terminator. At a Dead Man's Switch prompt its bytes would sit in
+    the gate's line buffer and corrupt the next line, a person's password included. So it is never
+    a fallback for a board that did not answer text: it runs only for a device whose driver is the
+    stream driver, and the write goes through *admitted* like every other.
     """
     try:
         receipt_writer = getattr(conn, "write_bytes_receipt", None)
@@ -205,7 +255,8 @@ def _probe_meshtastic_stream(conn, *, timeout: float = 1.2) -> bool:
         on_bytes(_collect)
         conn.raw = True
         payload = StreamFramer.frame(mp.encode_want_config(config_id))
-        try:
+
+        def put() -> None:
             if receipt_writer is not None:
                 if not callable(receipt_writer):
                     raise TypeError("receipt writer is not callable")
@@ -214,12 +265,16 @@ def _probe_meshtastic_stream(conn, *, timeout: float = 1.2) -> bool:
                 if not callable(legacy_writer):
                     raise TypeError("legacy writer is not callable")
                 legacy_writer(payload)
+
+        written = True
+        try:
+            written = admitted(put) is not NOT_WRITTEN
         except Exception:  # noqa: BLE001 -- bytes may be in flight; observe once, never replay
             _safe_probe_log(
                 logging.DEBUG,
                 "Meshtastic probe write failed; observing without replay",
             )
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + (timeout if written else 0.0)
         while time.monotonic() < deadline and not _is_meshtastic_reply(frames, config_id):
             time.sleep(0.05)
     except Exception:  # noqa: BLE001 — a probe must never raise
@@ -343,12 +398,31 @@ def _probe_write_completed(conn, command: str) -> bool:
     return True
 
 
-def probe_device(conn, device, *, timeout: float = 0.8, settle: float = 0.15) -> HandshakeResult:
-    """Probe an OPEN connection and set ``device.health`` / ``device.fw_banner``.
+def probe_device(conn, device, *, admitted, timeout: float = 0.8,
+                 settle: float = 0.15) -> HandshakeResult:
+    """Probe an OPEN connection. Sets ``device.health`` and ``device.fw_banner``, and the firmware
+    when the reply proves one.
 
-    Non-text-CLI nodes are marked ``"no-cli"`` with no write. Otherwise: attach a temporary line callback,
-    send the probe command(s), wait up to *timeout* for the first reply then a brief *settle* for the rest,
-    classify, and detach. Best-effort — never raises on I/O trouble."""
+    *admitted* is the caller's write gate: called with a function that performs one write, it runs
+    that function and returns its result if a write may go to the board at that moment, or returns
+    :data:`NOT_WRITTEN` without running it. It is asked again for every line.
+
+    A text board is sent ``help``. ``status`` follows only once the board has answered: a line
+    that drew no answer is never followed by another, and nothing is ever sent twice. So one probe
+    puts at most one line into a board that stays silent. A stream device gets one framed request.
+    A control-map node is marked ``"no-cli"`` with no write. Best-effort: never raises on I/O
+    trouble."""
+    driver = getattr(device, "driver_type", "text-cli")
+    if driver == "stream":
+        if _probe_meshtastic_stream(conn, admitted=admitted):
+            device.health = "no-cli"
+            device.fw_banner = "meshtastic/firmware (StreamAPI)"
+            return HandshakeResult(
+                health="no-cli", banner=device.fw_banner, alive=True, identified=True,
+                firmware=getattr(device, "firmware", "") or "")
+        device.health = "no-reply"
+        device.fw_banner = ""
+        return HandshakeResult(health="no-reply")
     if not probe_commands_for(device):
         device.health = "no-cli"
         return HandshakeResult(health="no-cli")
@@ -374,27 +448,21 @@ def probe_device(conn, device, *, timeout: float = 0.8, settle: float = 0.15) ->
             pass
         raise
 
-    write_failed = False
+    sent: list[str] = []
     try:
-        # Send the probe command(s), then wait for a reply. A slow-booting firmware — Marauder on a CYD does
-        # its display + touch init before the serial CLI answers — can miss a single probe, so re-send a
-        # couple more times while nothing has come back yet. A board that already replied (or a gate that
-        # printed a prompt) has non-empty lines and breaks out immediately, so a fast board pays no extra time
-        # and a DMS gate isn't hit with repeated writes.
-        cmds = probe_commands_for(device)
-        for _attempt in range(3):
-            for cmd in cmds:
-                if not _probe_write_completed(conn, cmd):
-                    write_failed = True
-                    break
-            # Even an uncertain result may have placed bytes on the wire.  Observe the already-
-            # registered reply channel once, but never replay the command or fall through to a
-            # different probe.  A definitely-not-written outcome pays the same small bounded wait
-            # so this control path never has to infer delivery from an error subtype.
-            _wait_for_reply(lines, timeout=timeout, settle=settle)
-            if lines or write_failed:
+        for cmd in probe_commands_for(device):
+            if sent and not lines:
+                break  # the line before drew no answer: nothing more goes into the silence
+            seen = len(lines)
+            outcome = admitted(lambda cmd=cmd: _probe_write_completed(conn, cmd))
+            if outcome is NOT_WRITTEN:
+                break  # the caller's rules stopped it, for one a gate that just showed
+            sent.append(cmd)
+            # Even an uncertain result may have placed bytes on the wire. Observe the already-
+            # registered reply channel once, but never replay the command or go on to the next.
+            _wait_for_reply(lines, seen=seen, timeout=timeout, settle=settle)
+            if outcome is not True:
                 break
-            time.sleep(0.5)  # give a still-booting board a moment, then re-probe
     except Exception:
         # Preserve an ordinary body failure unless cleanup raises control flow. As on the raw probe,
         # KeyboardInterrupt/SystemExit from otherwise-uncontended cleanup must remain observable.
@@ -417,62 +485,50 @@ def probe_device(conn, device, *, timeout: float = 0.8, settle: float = 0.15) ->
         except Exception:  # noqa: BLE001 -- ordinary best-effort cleanup behavior is unchanged
             pass
 
-    # Identify the firmware from what it printed, BEFORE classifying — so an unknown board gets its real
-    # firmware set and the banner/vocabulary use the right protocol. Never override an already-known firmware.
-    if not _has_known_firmware(device):
-        detected = detect_firmware(lines)
-        if detected:
-            from src.protocols import driver_type_for
-            if driver_type_for(detected) == "stream":
-                # A stream device (Meshtastic) attaches its backend via DeviceManager.on_device_changed, which
-                # fires only on a set_firmware CHANGE. Setting device.firmware here directly would make the
-                # caller's re-autodetect set_firmware a no-op, so the backend + panel would never attach. Set a
-                # canonical identifying banner instead and return early (so classify_reply doesn't overwrite
-                # it); the caller's re-autodetect matches the banner and sets the firmware through the DM.
-                device.health = "no-cli"
-                device.fw_banner = "meshtastic/firmware (StreamAPI)"
-                return HandshakeResult(health="no-cli", banner=device.fw_banner)
-            device.firmware = detected
-            try:
-                from src.models.device import Protocol
-                device.protocol = Protocol(detected)
-            except ValueError:
-                pass  # firmware string is the source of truth; some names have no Protocol enum (esp32-div/bw16)
-
-    # A running Meshtastic node has no text tell, so the text probe above found nothing. Ask the StreamAPI
-    # directly — a single framed want_config draws a valid FromRadio only from a Meshtastic node. Same
-    # banner-not-firmware handling as above, for the same on_device_changed reason.
-    if (
-        not write_failed
-        and not _has_known_firmware(device)
-        and _probe_meshtastic_stream(conn)
-    ):
+    alive = any(ln and ln.strip() for ln in lines)
+    firmware, banner = firmware_proof(lines, device, sent)
+    if firmware and firmware != (getattr(device, "firmware", "") or ""):
+        device.firmware = firmware
+        try:
+            from src.models.device import Protocol
+            device.protocol = Protocol(firmware)
+        except ValueError:
+            pass  # the firmware string is the truth. Some names have no Protocol member
+    if firmware and getattr(device, "driver_type", "text-cli") == "stream":
+        # A text line named a stream firmware (a Meshtastic node logs its name as it boots). It
+        # has no text CLI: the canonical banner is what the rest of the app matches on.
         device.health = "no-cli"
         device.fw_banner = "meshtastic/firmware (StreamAPI)"
-        return HandshakeResult(health="no-cli", banner=device.fw_banner)
+        return HandshakeResult(
+            health="no-cli", banner=device.fw_banner, lines=tuple(lines), alive=True,
+            identified=True, firmware=firmware)
 
-    health, banner = classify_reply(lines, device)
+    health = "alive" if alive else "no-reply"
     vocab = learn_vocabulary(lines, device)
     device.health = health
     device.fw_banner = banner
     _safe_probe_log(
         logging.INFO,
-        "handshake %s: %s (banner=%r, %d live commands)",
+        "handshake %s: %s (identified=%s, banner=%r, %d live commands)",
         getattr(device, "port", "?"),
         health,
+        bool(firmware),
         banner,
         len(vocab),
     )
-    return HandshakeResult(health=health, banner=banner, live_commands=vocab, lines=tuple(lines))
+    return HandshakeResult(
+        health=health, banner=banner, live_commands=vocab, lines=tuple(lines), alive=alive,
+        identified=bool(firmware), firmware=firmware)
 
 
-def _wait_for_reply(lines, *, timeout: float, settle: float) -> None:
-    """Wait up to *timeout* for the first line, then a short *settle* window for the rest of a multi-line
-    reply (help output arrives as many lines). Returns as soon as the reply stops growing."""
+def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float) -> None:
+    """Wait up to *timeout* for a line beyond the first *seen*, then a short *settle* window for
+    the rest of a multi-line reply (help output arrives as many lines). Returns as soon as the
+    reply stops growing."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline and not lines:
+    while time.monotonic() < deadline and len(lines) <= seen:
         time.sleep(0.01)
-    if not lines:
+    if len(lines) <= seen:
         return
     settle_deadline = time.monotonic() + settle
     while time.monotonic() < settle_deadline:

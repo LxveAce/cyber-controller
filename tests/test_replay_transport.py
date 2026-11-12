@@ -1336,6 +1336,8 @@ def test_device_manager_and_cross_comm_ingest_without_constructing_serial(monkey
     assert hub.router.list_rules() == []  # never inject synthetic targets into a live rule set
     dev = Device(port=conn.port, name="Synthetic LxveOS", firmware="lxveos")
     dm.attach_connection(dev, conn)
+    from tests.ports import identified
+    identified(dm, conn.port)  # the routed sink sends only to an identified board
 
     assert hub.send_to_port(conn.port, "status") is True
     conn.advance_to(2)

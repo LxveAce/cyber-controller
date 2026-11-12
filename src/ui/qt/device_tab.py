@@ -38,7 +38,7 @@ from src.core.bluejammer_control import (
     HttpTransport,
     Mode,
 )
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin
 from src.core.placeholders import placeholder_tokens, sanitize_arg, substitute_tokens
 from src.core.serial_handler import SerialConnection
 from src.protocols import (
@@ -805,7 +805,9 @@ class DeviceTab(QWidget):
         DeviceManager.probe), then marshals back to the Qt thread. Kept separate from _start_probe so tests can
         drive it synchronously without a thread."""
         try:
-            self._dm.probe(port)
+            # The probe straight after a connect. The device manager refuses it unless the person
+            # turned on "Identify boards as soon as they connect".
+            self._dm.identify(port, origin=Origin.IDENTIFY_ON_CONNECT)
         except Exception:  # noqa: BLE001 - probe is best-effort; a failure just leaves health "unknown"
             pass
         finally:

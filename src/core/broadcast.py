@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from src.core.device_manager import Origin
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -226,9 +227,14 @@ class BroadcastEngine:
         return {v: (1 if v in supported else 0) for v in self._actions}
 
     # ── dispatch (true simultaneous fan-out) ─────────────────────────
-    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False) -> list[BroadcastResult]:
+    def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *,
+                 origin: Origin) -> list[BroadcastResult]:
         """Send a pre-approved plan. If the plan is dangerous and not confirmed, sends nothing
-        and returns a single needs-confirmation sentinel (the UI owns the dialog)."""
+        and returns a single needs-confirmation sentinel (the UI owns the dialog).
+
+        *origin* says who decided to broadcast. Each line goes through
+        :meth:`DeviceManager.send_text`, so a board at its Dead Man's Switch prompt, or one the
+        app would write to on its own before identifying it, fails on its own and is reported."""
         if plan.worst_danger and not confirmed:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
 
@@ -244,21 +250,15 @@ class BroadcastEngine:
 
         def _send(cc: ConcreteCommand) -> None:
             nonlocal finalized
-            conn = self._dm.get_connection(cc.port)
-            if conn is None:
+            if self._dm.get_connection(cc.port) is None:
                 res = BroadcastResult(cc.port, cc.firmware, cc.command, "failed", "no active connection")
             else:
                 try:
-                    # Stamp the firmware's terminator before writing: a CR-only firmware (Flipper) would
-                    # otherwise get an LF-terminated command its shell ignores, so results never converge.
-                    try:
-                        from src.protocols import line_ending_for
-                        conn.line_ending = line_ending_for(cc.firmware)
-                    except Exception:
-                        pass
+                    # send_text stamps the firmware's terminator: a CR-only firmware (Flipper)
+                    # ignores an LF-terminated command, so results would never converge.
                     for pre in cc.pre_commands:
-                        conn.write(pre)
-                    conn.write(cc.command)
+                        self._dm.send_text(cc.port, pre, origin=origin)
+                    self._dm.send_text(cc.port, cc.command, origin=origin)
                     res = BroadcastResult(cc.port, cc.firmware, cc.command, "sent")
                 except Exception as exc:  # isolate one device's failure from the rest
                     res = BroadcastResult(cc.port, cc.firmware, cc.command, "failed", str(exc))

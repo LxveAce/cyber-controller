@@ -11,8 +11,10 @@ import pytest
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager, PortGated, SendRefused
+from src.core.node_link import NodeLink
 from src.models.device import Device
 from src.protocols.marauder import MarauderProtocol
+from tests.ports import PERSON
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
 
@@ -63,11 +65,11 @@ def open_port(monkeypatch):
 
 def test_the_terminator_follows_the_firmware_known_at_send_time(open_port):
     manager, conn = open_port()
-    manager.send_text(conn.port, "help")
+    manager.send_text(conn.port, "help", origin=PERSON)
     manager.set_firmware(conn.port, "flipper")
-    manager.send_text(conn.port, "device_info")
+    manager.send_text(conn.port, "device_info", origin=PERSON)
     manager.set_firmware(conn.port, "esp_at")
-    manager.send_text(conn.port, "AT+GMR")
+    manager.send_text(conn.port, "AT+GMR", origin=PERSON)
 
     assert conn.wire == ["help\n", "device_info\r", "AT+GMR\r\n"]
 
@@ -77,16 +79,42 @@ def test_a_gated_port_is_refused_and_nothing_is_written(open_port):
     conn.emit(PROMPT_LINE)
 
     with pytest.raises(PortGated) as refusal:
-        manager.send_text(conn.port, "help")
+        manager.send_text(conn.port, "help", origin=PERSON)
     assert "Dead Man's Switch" in str(refusal.value)
     assert conn.wire == []
+
+
+def test_a_node_link_writes_nothing_through_a_gateway_waiting_at_its_prompt(open_port):
+    # A node link's frames travel over its gateway's serial port, so that port's prompt gates it.
+    manager, gateway = open_port()
+    link = NodeLink(gateway, bytes(32), 5)
+    manager.attach_connection(Device(port=link.port, firmware="node"), link)
+    manager.send_text(link.port, "scanap", origin=PERSON)
+    assert len(gateway.wire) == 1
+
+    gateway.emit(PROMPT_LINE)
+    with pytest.raises(PortGated):
+        manager.send_text(link.port, "scanap", origin=PERSON)
+    with pytest.raises(PortGated):
+        manager.identify(link.port, origin=PERSON, settle=0.05)
+    assert len(gateway.wire) == 1
+
+
+def test_a_node_link_is_unlocked_by_answering_its_gateway(open_port):
+    manager, gateway = open_port()
+    link = NodeLink(gateway, bytes(32), 5)
+    manager.attach_connection(Device(port=link.port, firmware="node"), link)
+    gateway.emit(PROMPT_LINE)
+
+    manager.unlock_gate(link.port, "hunter2", timeout=0.05)
+    assert gateway.wire == ["hunter2\n"]
 
 
 def test_a_device_without_a_text_channel_is_refused(open_port):
     manager, conn = open_port(firmware="meshtastic")
 
     with pytest.raises(SendRefused):
-        manager.send_text(conn.port, "nodes")
+        manager.send_text(conn.port, "nodes", origin=PERSON)
     assert conn.wire == []
 
 
@@ -94,7 +122,7 @@ def test_a_port_without_a_live_connection_is_refused():
     manager = DeviceManager()
     manager.add_device(Device(port="COM7"))
     with pytest.raises(SendRefused):
-        manager.send_text("COM7", "help")
+        manager.send_text("COM7", "help", origin=PERSON)
 
 
 def test_listeners_hear_what_was_sent_and_cannot_fail_the_send(open_port):
@@ -106,13 +134,13 @@ def test_listeners_hear_what_was_sent_and_cannot_fail_the_send(open_port):
 
     manager.on_command_sent(broken)
     manager.on_command_sent(lambda port, command: heard.append((port, command)))
-    manager.send_text(conn.port, "scanall")
+    manager.send_text(conn.port, "scanall", origin=PERSON)
     assert heard == [(conn.port, "scanall")]
     assert conn.wire == ["scanall\n"]
 
     conn.emit(PROMPT_LINE)
     with pytest.raises(PortGated):
-        manager.send_text(conn.port, "stopscan")
+        manager.send_text(conn.port, "stopscan", origin=PERSON)
     assert heard == [(conn.port, "scanall")]
 
 
@@ -121,7 +149,7 @@ def test_a_removed_listener_hears_nothing(open_port):
     heard = []
     manager.on_command_sent(heard.append)
     manager.remove_command_sent_callback(heard.append)
-    manager.send_text(conn.port, "help")
+    manager.send_text(conn.port, "help", origin=PERSON)
     assert heard == []
 
 
@@ -135,7 +163,7 @@ def test_any_sender_resets_the_scan_state_the_hub_keeps(open_port):
         conn.emit(line)
     assert parser._ap_indices == {"aa:bb:cc:11:22:33": 0}
 
-    manager.send_text(conn.port, "clearlist -a")
+    manager.send_text(conn.port, "clearlist -a", origin=PERSON)
     assert parser._ap_indices == {}
 
 

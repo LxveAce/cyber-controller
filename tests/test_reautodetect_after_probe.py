@@ -32,7 +32,7 @@ def _tab(port, reply, *, provisional="marauder"):
     parser already on the provisional connect-time default (as if connect attached it before any probe)."""
     from src.ui.qt.device_tab import DeviceTab
 
-    dm = DeviceManager()
+    dm = DeviceManager(identify_on_connect=lambda: True)  # the person turned the connect probe on
     dev = Device(port=port, firmware=provisional, connected=True)
     dm.add_device(dev)
     conn = _FakeConn(reply)

@@ -172,7 +172,7 @@ def test_send_command_rejects_empty_command(monkeypatch, tmp_path):
     dm = DeviceManager()
     dm.add_device(Device(port="COM3", name="Marauder", firmware="marauder", connected=True))
     spy = _SpyConn()
-    monkeypatch.setattr(dm, "get_connection", lambda port: spy if port == "COM3" else None)
+    dm._connections["COM3"] = spy
 
     app, _sio = webapp.create_app(dm, FlashEngine(), EventBus(), TargetPool())
     handler = captured["send_command"]

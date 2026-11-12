@@ -90,10 +90,16 @@ class GateWatch:
     ordinary output. The real gate prints nothing on success. It just boots.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, barrier=None) -> None:
         self._changed = threading.Condition()
         self._one_unlock = threading.Lock()
+        # The lock every write to this board's port is made under. The watch passes through it
+        # each time the gate shows, so no write that began earlier is still on its way out when
+        # feed() returns.
+        self._barrier = barrier
         self.gated = False
+        # Times the gate has shown. Proof of a firmware from before the last one is void.
+        self.gatings = 0
         self.prompt = ""
         self.notice = ""
         self.attempts_left: Optional[int] = None
@@ -103,30 +109,43 @@ class GateWatch:
         self._answer: Optional[str] = None
 
     def feed(self, line: str) -> None:
-        """Take one line from the device. Called on the serial reader thread."""
+        """Take one line from the device. Called on the serial reader thread.
+
+        The port is gated before this returns, and any write admitted before the line was read
+        has finished. It cannot do more than that: a line still unread in the serial driver is
+        not known here, so a write can still cross a prompt that is on its way in."""
         kind = gate_line(line)
         with self._changed:
-            if kind == PROMPT:
-                self.gated, self.prompt = True, line.strip()
-                if not self._unlock_sent:
-                    self._changed.notify_all()
-                    return
-                answer = REFUSED
-            elif kind == REFUSED:
-                self.gated, self.notice = True, line.strip()
-                left = attempts_left(line)
-                if left is not None:
-                    self.attempts_left = left
-                answer = REFUSED
-            elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
-                self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
-                self.lifted_at = time.monotonic()
-                answer = UNLOCKED
-            else:
+            self._take(kind, line)
+        if kind in (PROMPT, REFUSED) and self._barrier is not None:
+            with self._barrier:
+                pass
+
+    def _take(self, kind: Optional[str], line: str) -> None:
+        """Move the gate for one classified line. Call with the condition held."""
+        if kind in (PROMPT, REFUSED) and not self.gated:
+            self.gatings += 1
+        if kind == PROMPT:
+            self.gated, self.prompt = True, line.strip()
+            if not self._unlock_sent:
+                self._changed.notify_all()
                 return
-            self._unlock_sent = False
-            self._answer = answer
-            self._changed.notify_all()
+            answer = REFUSED
+        elif kind == REFUSED:
+            self.gated, self.notice = True, line.strip()
+            left = attempts_left(line)
+            if left is not None:
+                self.attempts_left = left
+            answer = REFUSED
+        elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
+            self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
+            self.lifted_at = time.monotonic()
+            answer = UNLOCKED
+        else:
+            return
+        self._unlock_sent = False
+        self._answer = answer
+        self._changed.notify_all()
 
     def _moved_on(self, line: str) -> bool:
         """Ordinary output after an unlock: the firmware booted. Not the gate's own chatter and

@@ -15,6 +15,7 @@ from src.core.device_manager import DeviceManager
 from src.core.safety import command_danger
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from tests.ports import identified
 
 
 def _router(needs_confirm):
@@ -108,6 +109,7 @@ def hub_with(monkeypatch):
         manager.add_device(Device(port="COM7", firmware=firmware))
         conn = _Conn()
         manager._connections["COM7"] = conn
+        identified(manager, "COM7")  # these tests are about the command, not about the board
         return CrossCommHub(manager), conn, state
     return build
 

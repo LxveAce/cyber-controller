@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Any, Callable, Optional, TextIO
 
+from src.core.device_manager import Origin
 from src.core.wardrive import MultiWardriveSession, scan_commands_for
 from src.protocols import driver_type_for
 
@@ -92,7 +93,8 @@ class MultiWardriveController:
                 except Exception:  # noqa: BLE001
                     pass
                 for start_cmd in cmds.start:
-                    conn.write(start_cmd)
+                    # The person pressed Start for these boards.
+                    self._dm.send_text(b["port"], start_cmd, origin=Origin.PERSON)
                 b["conn"], b["cb"] = conn, cb
                 self._last_data[b["port"]] = time.monotonic()  # fresh: not "silent" until N s of no lines
             except Exception as exc:  # noqa: BLE001 — isolate one bad board from the rest of the deck
@@ -114,7 +116,8 @@ class MultiWardriveController:
             conn, cb = b["conn"], b["cb"]
             if conn is None:
                 continue
-            for step in (lambda c=conn, s=b["stop_cmd"]: c.write(s),
+            for step in (lambda p=b["port"], s=b["stop_cmd"]:
+                         self._dm.send_text(p, s, origin=Origin.PERSON),
                          lambda c=conn, f=cb: c.remove_line_callback(f),
                          lambda p=b["port"]: self._dm.close_connection(p, owner=self.OWNER)):
                 try:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 import threading
 import time
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable
 
 import serial.tools.list_ports
@@ -22,9 +24,37 @@ log = logging.getLogger(__name__)
 # Callback type aliases
 DeviceCallback = Callable[[Device], None]
 
-#: How long after a port opens a Dead Man's Switch prompt is given to show before the connect
-#: probe may write. A board prints the prompt as it boots or as the host attaches.
+#: How long after a port opens, or after its gate lifts, a Dead Man's Switch prompt is given to
+#: show before the port is reported or probed. A board prints the prompt as it boots.
 GATE_SETTLE_SECONDS = 1.5
+
+
+class Origin(Enum):
+    """Who decided that a line should be written to a board. Every send names one.
+
+    A board with a Dead Man's Switch gate counts wrong passwords and erases itself after too
+    many, and at its prompt almost any line is a wrong password. A gate that printed its prompt
+    before the port opened is silent, so the app cannot tell it from an idle board. That is why
+    the app writes on its own initiative only to a board it has identified on this connection.
+    """
+
+    #: A person's own act: a typed command, a button, a macro or broadcast they started.
+    PERSON = "person"
+    #: The app's own initiative: a routing rule that fires, a timer, a device event.
+    AUTOMATIC = "automatic"
+    #: The probe straight after a connect, for a person who turned that setting on.
+    IDENTIFY_ON_CONNECT = "identify-on-connect"
+
+
+class PortState(Enum):
+    """What is established about the board on an open port."""
+
+    #: Open. Nothing is proven. Silence, errors and ordinary-looking text prove nothing.
+    UNKNOWN = "unknown"
+    #: A Dead Man's Switch prompt or refusal was seen. It wins over the other two.
+    GATED = "gated"
+    #: A probe on this connection drew an answer only that firmware gives.
+    IDENTIFIED = "identified"
 
 
 class SendRefused(Exception):
@@ -40,13 +70,48 @@ class PortGated(SendRefused):
             "Unlock the board first.")
 
 
+class NotIdentified(SendRefused):
+    """The app would have written to a board on its own initiative before identifying it."""
+
+    def __init__(self, port: str) -> None:
+        super().__init__(
+            f"{port} has not been identified on this connection, so nothing was sent to it "
+            "automatically. Press Identify for that board first.")
+
+
+def identify_on_connect_enabled() -> bool:
+    """The Safety setting "Identify boards as soon as they connect". Off unless it is a literal
+    true: a missing or damaged value never turns the probe on."""
+    from src.config.settings import load_settings
+
+    safety = load_settings().get("safety")
+    return isinstance(safety, dict) and safety.get("identify_on_connect") is True
+
+
 @dataclass
-class _Gate:
-    """The gate watch for one live connection and when that connection opened."""
+class _Wire:
+    """One serial connection this manager opened: its gate watch, the lock every write to it is
+    made under, and whether a probe has proven what is on the other end."""
 
     conn: Any
     watch: GateWatch
     opened_at: float
+    lock: Any
+    #: The watch's gating count when a probe identified the board. A gate that shows afterwards
+    #: voids it, so an unlocked board is unknown again until it is probed again.
+    proven_at: int | None = None
+
+    @property
+    def state(self) -> PortState:
+        if self.watch.gated:
+            return PortState.GATED
+        if self.proven_at is not None and self.proven_at == self.watch.gatings:
+            return PortState.IDENTIFIED
+        return PortState.UNKNOWN
+
+
+# Stands in for a wire lock where a connection has no serial port of its own behind it.
+_NO_WIRE = contextlib.nullcontext()
 
 
 def _guess_board_type(info: ListPortInfo) -> BoardType:
@@ -85,7 +150,9 @@ class DeviceManager:
     - Managed :class:`SerialConnection` instances per device.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, identify_on_connect: Callable[[], bool] | None = None) -> None:
+        # Asked each time the connect probe wants to write to an unknown board.
+        self._identify_on_connect = identify_on_connect or identify_on_connect_enabled
         self._devices: dict[str, Device] = {}  # keyed by port
         self._connections: dict[str, SerialConnection] = {}
         self._conn_owners: dict[str, set[str]] = {}  # port -> UI owners sharing the connection
@@ -95,9 +162,10 @@ class DeviceManager:
         # first). Created lazily under _lock; different ports never block each other.
         self._build_locks: dict[str, threading.Lock] = {}
         self._probe_tokens: dict[str, object] = {}
-        # port -> gate watch for the serial connection this manager opened. A link injected through
-        # attach_connection is not a serial port and is not watched.
-        self._gates: dict[str, _Gate] = {}
+        # port -> the serial connection this manager opened, with its gate watch and write lock.
+        # A link injected through attach_connection is not a serial port and has no entry of its
+        # own: a node link writes onto its gateway's port and answers to that port's entry.
+        self._wires: dict[str, _Wire] = {}
 
         # Callbacks
         self._callback_lock = threading.Lock()
@@ -190,7 +258,7 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
             device = self._devices.pop(port, None)
             conn = self._connections.pop(port, None)
-            self._gates.pop(port, None)
+            self._wires.pop(port, None)
             self._conn_owners.pop(port, None)  # a physical removal drops all owners
         if conn:
             conn.disconnect()
@@ -323,7 +391,9 @@ class DeviceManager:
                 terminator = "\n"
             conn = SerialConnection(port, baud=baud, line_ending=terminator)
             # Listening before the port opens, so the very first line can be the gate prompt.
-            watch = GateWatch()
+            # A reply can arrive on the thread that is writing, so the lock is re-entrant.
+            wire_lock = threading.RLock()
+            watch = GateWatch(barrier=wire_lock)
             conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
@@ -339,7 +409,11 @@ class DeviceManager:
                         # A reused connection object can represent a new link incarnation.
                         # A lifecycle event fences an earlier probe even if the live state
                         # has already advanced back to connected before this callback runs.
+                        # What was proven about the board belonged to the link that just changed.
                         self._probe_tokens.pop(_port, None)
+                        wire = self._wires.get(_port)
+                        if wire is not None and wire.conn is _conn:
+                            wire.proven_at = None
                         d.connected = _conn.is_connected
 
             conn.on_state_change(_reconcile)
@@ -357,7 +431,7 @@ class DeviceManager:
                 else:
                     self._probe_tokens.pop(port, None)
                     self._connections[port] = conn
-                    self._gates[port] = _Gate(conn, watch, time.monotonic())
+                    self._wires[port] = _Wire(conn, watch, time.monotonic(), wire_lock)
                     dev.connected = True
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
@@ -382,7 +456,7 @@ class DeviceManager:
                 if owners:
                     return  # other owners still using it -> keep it alive
             conn = self._connections.pop(port, None)
-            self._gates.pop(port, None)
+            self._wires.pop(port, None)
             self._probe_tokens.pop(port, None)
             self._conn_owners.pop(port, None)
             dev = self._devices.get(port)
@@ -453,19 +527,58 @@ class DeviceManager:
         self._fire_conn_opened(port, conn)
         return conn
 
-    def _gate_for(self, port: str) -> _Gate | None:
-        """The gate record for the live connection on *port*. Call with the lock held."""
-        gate = self._gates.get(port)
-        if gate is None or gate.conn is not self._connections.get(port):
+    def _wire_for(self, port: str) -> _Wire | None:
+        """The entry for the serial port a write to *port* lands on: its own, or for a node link
+        the gateway that carries its frames. Call with the lock held."""
+        wire_port = getattr(self._connections.get(port), "gateway_port", "") or port
+        wire = self._wires.get(wire_port)
+        if wire is None or wire.conn is not self._connections.get(wire_port):
             return None
-        return gate if gate.conn.is_connected else None
+        return wire if wire.conn.is_connected else None
+
+    @staticmethod
+    def _state(conn: Any, wire: _Wire | None) -> PortState:
+        """What is established about where a write on *conn* lands."""
+        if wire is not None and wire.conn is conn:
+            return wire.state
+        # A link that rides another port, or one this manager did not open. Its gateway's gate
+        # still stops it. Its own proof is a frame it authenticated since that gate last lifted:
+        # only the far end holding the link's key can produce one, and a gate prints none.
+        if wire is not None and wire.watch.gated:
+            return PortState.GATED
+        if wire is not None and wire.state is PortState.IDENTIFIED:
+            return PortState.IDENTIFIED
+        proven = getattr(conn, "authenticated_at", None)
+        if isinstance(proven, float) and (wire is None or proven > wire.watch.lifted_at):
+            return PortState.IDENTIFIED
+        return PortState.UNKNOWN
+
+    def port_state(self, port: str) -> PortState | None:
+        """The state of the live connection on *port*, or ``None`` when there is none."""
+        with self._lock:
+            conn = self._connections.get(port)
+            wire = self._wire_for(port)
+        if conn is None or not getattr(conn, "is_connected", False):
+            return None
+        return self._state(conn, wire)
 
     def gate(self, port: str) -> GateWatch | None:
-        """The watch for *port* while its board is waiting at a Dead Man's Switch prompt, else
-        ``None``. It carries the prompt text and the attempt count the firmware reported."""
+        """The watch for *port* while its board (for a node link, its gateway) is waiting at a
+        Dead Man's Switch prompt, else ``None``. It carries the prompt text and the attempt count
+        the firmware reported."""
         with self._lock:
-            gate = self._gate_for(port)
-        return gate.watch if gate is not None and gate.watch.gated else None
+            wire = self._wire_for(port)
+        return wire.watch if wire is not None and wire.watch.gated else None
+
+    def listen(self, port: str, *, settle: float = GATE_SETTLE_SECONDS) -> PortState | None:
+        """Give the port its settle time to show a Dead Man's Switch prompt and return its state.
+        Nothing is written. Returns as soon as the prompt shows."""
+        with self._lock:
+            wire = self._wire_for(port)
+        if wire is not None:
+            wire.watch.wait_for_prompt(
+                max(wire.opened_at, wire.watch.lifted_at) + settle - time.monotonic())
+        return self.port_state(port)
 
     def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0,
                     settle: float = GATE_SETTLE_SECONDS) -> str | None:
@@ -476,30 +589,75 @@ class DeviceManager:
             SendRefused: The port is not waiting at a prompt, so nothing was written.
         """
         with self._lock:
-            gate = self._gate_for(port)
-        if gate is None or not gate.watch.gated:
+            wire = self._wire_for(port)
+        if wire is None or not wire.watch.gated:
             raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
-        return gate.watch.unlock(password, gate.conn.write, timeout, settle)
 
-    def send_text(self, port: str, command: str) -> None:
-        """Write one command line to the device on *port*. Every surface sends through here.
+        def answer(text: str) -> None:
+            # Under the wire lock like every other write, and released before the wait for the
+            # board's answer: the reader thread needs it to report a refusal.
+            with wire.lock:
+                wire.conn.write(text)
 
-        The firmware's own line terminator is stamped at send time (a firmware identified after the
-        port opened still gets the right one), and listeners registered with
-        :meth:`on_command_sent` are told once the write returned.
+        return wire.watch.unlock(password, answer, timeout, settle)
+
+    def _admit(self, port: str, state: PortState, origin: Origin) -> None:
+        """Raise unless a write from *origin* may go to a port in *state*."""
+        if state is PortState.GATED:
+            raise PortGated(port)
+        if origin is Origin.PERSON or state is PortState.IDENTIFIED:
+            return
+        if origin is Origin.IDENTIFY_ON_CONNECT:
+            if self._identify_on_connect():
+                return
+            raise SendRefused(
+                f"{port} was not identified on connect: that is turned off in Settings, Safety.")
+        raise NotIdentified(port)
+
+    def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any]) -> Any:
+        """Run *put*, the write, if *origin* may write to *port* now. The check and the write
+        happen under the wire lock, and the gate watch passes through the same lock when a prompt
+        is read, so a prompt the app has read is never overtaken by a later write.
+
+        That orders the lines the app has read against its writes. It cannot know what is still
+        unread in the serial driver: a prompt in transit can still be crossed by a write.
+
+        Raises:
+            SendRefused: Not admitted, or *conn* is no longer the live connection. Nothing was
+                written.
+        """
+        if not isinstance(origin, Origin):
+            raise TypeError("origin must be a device_manager.Origin: who decided to send this")
+        with self._lock:
+            current = self._connections.get(port)
+            wire = self._wire_for(port)
+        if current is None or current is not conn or not conn.is_connected:
+            raise SendRefused(f"No active connection on {port}")
+        with (wire.lock if wire is not None else _NO_WIRE):
+            self._admit(port, self._state(conn, wire), origin)
+            return put()
+
+    def send_text(self, port: str, command: str, *, origin: Origin) -> None:
+        """Write one command line to the device on *port*. Every surface sends through here, and
+        every caller says who decided to send (see :class:`Origin`).
+
+        A person's own send goes to any port that is not gated. The app's own sends go only to a
+        port it has identified on this connection. The firmware's own line terminator is stamped
+        at send time, and listeners registered with :meth:`on_command_sent` are told once the
+        write returned. A write that fails changes no state.
 
         Raises:
             PortGated: The board is waiting at its Dead Man's Switch prompt.
+            NotIdentified: An automatic send to a board that has not been identified.
             SendRefused: No live connection, or the device has no text command channel.
             ValueError: *command* carries a control character (see ``SerialConnection.write``).
         """
         conn = self.get_connection(port)
-        if conn is None or not conn.is_connected:
+        if conn is None:
             raise SendRefused(f"No active connection on {port}")
-        if self.gate(port) is not None:
-            raise PortGated(port)
         dev = self.get_device(port)
-        if not driver_for(dev).deliver_text(conn, dev, command):
+        if not self._admitted(
+                port, conn, origin, lambda: driver_for(dev).deliver_text(conn, dev, command)):
             raise SendRefused(f"The device on {port} has no text command channel.")
         for cb in self._callback_snapshot(self._on_command_sent):
             try:
@@ -509,42 +667,66 @@ class DeviceManager:
                 # and invite a retry of something that may not be safe to repeat.
                 log.exception("on_command_sent callback error")
 
-    def probe(self, port: str, *, timeout: float = 0.8, settle: float = GATE_SETTLE_SECONDS):
-        """Run the connect-time handshake probe on *port* and set the device's ``health``/``fw_banner``.
+    def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
+        """Write raw bytes to the stream device on *conn*, the live connection of *port*, under
+        the same admission as :meth:`send_text`. For a framed binary link such as Meshtastic.
 
-        The entry point for the S3-c handshake (src/core/handshake.py): it sends the firmware's probe command
-        over the open link, learns liveness + banner + live vocabulary, and returns a ``HandshakeResult`` (or
-        ``None`` if the port has no device / no live connection). Intentionally NOT called from
-        :meth:`open_connection` — a probe writes to the port and blocks briefly, so the caller runs it when it
-        makes sense (e.g. a UI connect flow, in a background thread), rather than on every open.
-
-        The probe writes ``help`` and ``status``. At a Dead Man's Switch prompt those lines can
-        count as wrong passwords, so the port gets *settle* seconds to show a prompt, counted from
-        when it opened or from when its gate last lifted, and a gated port is not probed at all
-        (``None``).
+        Raises:
+            SendRefused: Not admitted, *conn* was replaced, or it has no byte channel.
         """
-        with self._lock:
-            gate = self._gate_for(port)
-        if gate is not None and gate.watch.wait_for_prompt(
-                max(gate.opened_at, gate.watch.lifted_at) + settle - time.monotonic()):
-            return None
+        writer = getattr(conn, "write_bytes", None)
+        if not callable(writer):
+            raise SendRefused(f"The device on {port} has no byte channel.")
+        self._admitted(port, conn, origin, lambda: writer(payload))
+
+    def identify(self, port: str, *, origin: Origin, timeout: float = 0.8,
+                 settle: float = GATE_SETTLE_SECONDS):
+        """Ask the board on *port* what it runs. This is the only thing that makes a port
+        identified, and it writes to the board: ``help``, and ``status`` once the board has
+        answered, or one framed request for a stream device.
+
+        The result (a ``HandshakeResult``) keeps three facts apart. ``alive``: something came
+        back. ``identified``: a line only that firmware prints came back, on this connection, in
+        answer to this probe. ``gated``: the board showed its Dead Man's Switch gate, which
+        overrides both. A firmware picked by hand or remembered from an earlier connection is not
+        proof. Returns ``None`` when the port has no live connection, or when the connection or
+        the firmware selection changed while the probe waited: such a result changes nothing.
+
+        The port first gets its settle time to show a prompt, and each probe line is admitted on
+        its own, so a refusal that answers ``help`` stops ``status``.
+
+        Raises:
+            PortGated: The board is waiting at its prompt. Nothing was written.
+            SendRefused: *origin* may not probe this port now. Nothing was written.
+        """
+        if not isinstance(origin, Origin):
+            raise TypeError("origin must be a device_manager.Origin: who decided to send this")
+        self.listen(port, settle=settle)
         with self._lock:
             dev = self._devices.get(port)
             conn = self._connections.get(port)
             if dev is None or conn is None or not conn.is_connected:
                 return None
-            gate = self._gate_for(port)
-            if gate is not None and gate.watch.gated:
-                return None
+            wire = self._wire_for(port)
+            state = self._state(conn, wire)
+            gatings = wire.watch.gatings if wire is not None else 0
             # The helper mutates firmware/protocol/health/banner. Keep even nested metadata
             # detached while it waits, so a stale probe cannot write into a replacement.
             candidate = copy.deepcopy(dev)
             selection = (dev.firmware, dev.firmware_forced)
             token = object()
             self._probe_tokens[port] = token
-        from src.core.handshake import probe_device
+        from src.core.handshake import NOT_WRITTEN, probe_device
+
+        def admitted(put: Callable[[], Any]) -> Any:
+            try:
+                return self._admitted(port, conn, origin, put)
+            except SendRefused:
+                return NOT_WRITTEN
+
         try:
-            result = probe_device(conn, candidate, timeout=timeout)
+            self._admit(port, state, origin)
+            result = probe_device(conn, candidate, admitted=admitted, timeout=timeout)
             with self._lock:
                 if (self._probe_tokens.get(port) is not token
                         or self._devices.get(port) is not dev
@@ -552,11 +734,21 @@ class DeviceManager:
                         or not conn.is_connected
                         or (dev.firmware, dev.firmware_forced) != selection):
                     return None  # Superseded result: neither publish it nor notify consumers.
-                fields = ("firmware", "protocol", "health", "fw_banner")
+                wire = self._wire_for(port)
+                if self._state(conn, wire) is PortState.GATED:
+                    # The gate answered the probe. Nothing the board said counts as a banner.
+                    return result.at_gate()
+                fields = ["health", "fw_banner"]
+                proven = False
+                if result.identified:
+                    fields += ["firmware", "protocol"]
+                    if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
+                        wire.proven_at = gatings
+                        proven = True
                 changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
                 for name in fields:
                     setattr(dev, name, getattr(candidate, name))
-            if changed:
+            if changed or proven:
                 self._fire_changed(dev)
             return result
         finally:

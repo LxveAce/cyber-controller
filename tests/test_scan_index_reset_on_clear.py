@@ -15,6 +15,7 @@ from src.models.device import Device
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.marauder import MarauderProtocol
+from tests.ports import identified
 
 
 class _FakeConn:
@@ -53,6 +54,7 @@ def _hub_with_marauder(_monkeypatch, port="COM_X"):
     hub.ingestor.attach(conn, proto)
     hub.dm.add_device(Device(port=port, firmware="marauder"))
     hub.dm._connections[port] = conn
+    identified(hub.dm, port)  # the routed sink sends only to an identified board
     return hub, conn, proto, port
 
 

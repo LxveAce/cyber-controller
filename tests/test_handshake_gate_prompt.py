@@ -1,8 +1,8 @@
 """A board waiting at its Dead Man's Switch prompt is never probed.
 
-The connect-time probe writes `help` and `status`. At an unlock prompt those lines can count as
-wrong passwords, and the firmware wipes the board after too many. The device manager watches every
-serial port it opens for the prompt and gives it a moment to appear before the probe writes.
+Identify writes `help` and `status`. At an unlock prompt those lines can count as wrong passwords,
+and the firmware wipes the board after too many. The device manager watches every serial port it
+opens for the prompt and gives it a moment to appear before a probe writes.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from src.core import device_manager as dm_module
 from src.core.deadman_auth import REFUSED, UNLOCKED
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin, PortGated
 from src.models.device import Device
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
@@ -74,7 +74,8 @@ def open_port(monkeypatch):
 def test_probe_writes_nothing_to_a_port_that_showed_the_prompt(open_port):
     manager, conn = open_port(on_open=["rst:0x1 (POWERON_RESET),boot:0x13", PROMPT_LINE])
 
-    assert manager.probe(conn.port, settle=0.05) is None
+    with pytest.raises(PortGated):
+        manager.identify(conn.port, origin=Origin.PERSON, settle=0.05)
     assert conn.writes == []
     assert manager.gate(conn.port).prompt == PROMPT_LINE
 
@@ -83,14 +84,15 @@ def test_probe_waits_for_a_prompt_that_shows_just_after_open(open_port):
     manager, conn = open_port()
     threading.Timer(0.1, conn.emit, args=(PROMPT_LINE,)).start()
 
-    assert manager.probe(conn.port, settle=2.0) is None
+    with pytest.raises(PortGated):
+        manager.identify(conn.port, origin=Origin.PERSON, settle=2.0)
     assert conn.writes == []
 
 
 def test_probe_runs_once_the_settle_time_passes_without_a_prompt(open_port):
     manager, conn = open_port(reply=MARAUDER_HELP)
 
-    result = manager.probe(conn.port, settle=0.05)
+    result = manager.identify(conn.port, origin=Origin.PERSON, settle=0.05)
     assert result is not None and result.health == "alive"
     assert conn.writes == ["help", "status"]
     assert manager.gate(conn.port) is None
@@ -98,12 +100,13 @@ def test_probe_runs_once_the_settle_time_passes_without_a_prompt(open_port):
 
 def test_a_prompt_that_shows_later_still_gates_the_port(open_port):
     manager, conn = open_port(reply=MARAUDER_HELP)
-    manager.probe(conn.port, settle=0.05)
+    manager.identify(conn.port, origin=Origin.PERSON, settle=0.05)
     conn.emit(PROMPT_LINE)
 
     assert manager.gate(conn.port) is not None
     conn.writes.clear()
-    assert manager.probe(conn.port, settle=0.05) is None
+    with pytest.raises(PortGated):
+        manager.identify(conn.port, origin=Origin.PERSON, settle=0.05)
     assert conn.writes == []
 
 
@@ -140,7 +143,8 @@ def test_the_probe_gives_a_freshly_unlocked_board_time_to_show_its_prompt_again(
     conn._reply = []
     threading.Timer(0.1, conn.emit, args=(PROMPT_LINE,)).start()
 
-    assert manager.probe(conn.port, settle=2.0) is None
+    with pytest.raises(PortGated):
+        manager.identify(conn.port, origin=Origin.PERSON, settle=2.0)
     assert conn.writes == []
 
 

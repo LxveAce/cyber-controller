@@ -9,6 +9,7 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from tests.ports import identified
 
 
 class _FakeConn:
@@ -28,6 +29,7 @@ def _dm_with_conn(port: str, firmware: str, connected: bool = True) -> tuple[Dev
     dm.add_device(Device(port=port, firmware=firmware))
     conn = _FakeConn(connected=connected)
     dm._connections[port] = conn  # inject a live connection without real hardware (mirrors open_connection)
+    identified(dm, port)  # a routed send is the app's own, and goes only to an identified board
     return dm, conn
 
 

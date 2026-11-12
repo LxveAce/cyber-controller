@@ -38,7 +38,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin
 from src.core.target_export import export_targets_csv
 from src.models.target import Target, TargetType
 from src.ui.qt.widgets.signal_bars import SignalBarsDelegate
@@ -658,7 +658,7 @@ class TargetsTab(QWidget):
             # Prefer the proper execute_action function from the action_resolver module.
             if _HAS_ACTION_RESOLVER and _execute_action_fn is not None and self._dm is not None:
                 success = _execute_action_fn(
-                    action, port, self._dm, event_bus=None,
+                    action, port, self._dm, event_bus=None, origin=Origin.PERSON,
                 )
                 status = "success" if success else "failed"
                 detail = getattr(action, "command_template", "")

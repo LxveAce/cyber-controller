@@ -324,3 +324,34 @@ def test_version_endpoint_reports_running_build():
 
 def test_updates_check_requires_csrf():
     assert _client().post("/api/updates/check").status_code == 403
+
+
+# ── "Identify boards as soon as they connect" ────────────────────────
+
+def test_identify_on_connect_is_off_until_a_person_turns_it_on(_isolate):
+    c = _client()
+    assert c.get("/api/settings").get_json()["settings"]["safety"]["identify_on_connect"] is False
+
+    r = c.post("/api/settings", json={"safety": {"identify_on_connect": True}},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    assert r.get_json()["settings"]["safety"]["identify_on_connect"] is True
+    assert json.loads(_isolate.read_text(encoding="utf-8"))["safety"]["identify_on_connect"] is True
+
+    r = c.post("/api/settings", json={"reset": True}, headers={"X-CSRF-Token": "tok"})
+    assert r.get_json()["settings"]["safety"]["identify_on_connect"] is False
+
+
+def test_identify_on_connect_takes_only_a_boolean(_isolate):
+    c = _client()
+    for junk in ("true", 1, "on"):
+        r = c.post("/api/settings", json={"safety": {"identify_on_connect": junk}},
+                   headers={"X-CSRF-Token": "tok"})
+        assert r.status_code == 400 and "safety.identify_on_connect" in r.get_json()["errors"]
+    assert c.get("/api/settings").get_json()["settings"]["safety"]["identify_on_connect"] is False
+
+
+def test_a_stored_identify_value_that_is_not_true_reads_as_off(_isolate):
+    _isolate.write_text(json.dumps({"safety": {"identify_on_connect": "yes"}}), encoding="utf-8")
+    safety = _client().get("/api/settings").get_json()["settings"]["safety"]
+    assert safety["identify_on_connect"] is False

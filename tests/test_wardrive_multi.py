@@ -46,6 +46,7 @@ class _FakeDM:
         self.closed: list[tuple[str, str | None]] = []
         self._fail = set(fail_ports)
         self._write_fail = set(write_fail_ports)
+        self.origins: list = []
 
     def open_connection(self, port: str, baud: int = 115200, owner=None) -> _FakeConn:
         if port in self._fail:
@@ -55,6 +56,10 @@ class _FakeDM:
 
     def close_connection(self, port: str, owner=None) -> None:
         self.closed.append((port, owner))
+
+    def send_text(self, port: str, command: str, *, origin) -> None:
+        self.origins.append(origin)
+        self.conns[port].write(command)
 
 
 def _ctrl(dm, gps="COM_GPS"):

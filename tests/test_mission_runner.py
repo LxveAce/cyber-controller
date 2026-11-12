@@ -214,16 +214,25 @@ class _FakeConn:
 class _FakeDM:
     def __init__(self, conns: dict[str, _FakeConn]) -> None:
         self._conns = conns
+        self.origins: list = []
 
     def get_connection(self, port: str):
         return self._conns.get(port)
 
+    def send_text(self, port: str, command: str, *, origin) -> None:
+        self.origins.append(origin)
+        self._conns[port].write(command)
 
-def test_device_manager_sender_writes_to_connection():
+
+def test_device_manager_sender_sends_as_the_person_who_ran_the_mission():
+    from src.core.device_manager import Origin
+
     conn = _FakeConn()
-    send = device_manager_sender(_FakeDM({"COM3": conn}))
+    manager = _FakeDM({"COM3": conn})
+    send = device_manager_sender(manager)
     send("COM3", "scan")
     assert conn.writes == ["scan"]
+    assert manager.origins == [Origin.PERSON]
 
 
 def test_device_manager_sender_raises_without_connection():

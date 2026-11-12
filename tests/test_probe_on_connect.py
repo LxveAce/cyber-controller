@@ -23,12 +23,14 @@ def _qapp():
     yield app
 
 
-def _tab_with_live_fake(port: str, firmware: str, reply):
-    """A DeviceTab whose DeviceManager already holds a live fake connection for *port*, with *port*
-    selected — the post-open_connection state, so _probe_worker can be driven directly."""
+def _tab_with_live_fake(port: str, firmware: str, reply, identify_on_connect: bool = True):
+    """A DeviceTab whose DeviceManager already holds a live fake connection for *port*, with
+    *port* selected: the state right after open_connection, so _probe_worker can be driven
+    directly. The person has turned on "Identify boards as soon as they connect" unless the test
+    says otherwise."""
     from src.ui.qt.device_tab import DeviceTab
 
-    dm = DeviceManager()
+    dm = DeviceManager(identify_on_connect=lambda: identify_on_connect)
     dev = Device(port=port, firmware=firmware, connected=True)
     dm.add_device(dev)
     conn = _FakeConn(reply)
@@ -43,6 +45,16 @@ def test_probe_worker_populates_health_and_banner(_qapp):
     tab._probe_worker("C_M")  # synchronous body of the background probe
     assert dev.health == "alive"          # the firmware answered
     assert dev.fw_banner                  # an identifying line was captured
+
+
+def test_the_connect_probe_writes_nothing_unless_the_person_turned_it_on(_qapp):
+    # The probe types into the board. A board that printed its Dead Man's Switch prompt before
+    # the port opened is silent, and a typed line can count as a wrong password there.
+    tab, dev, conn = _tab_with_live_fake(
+        "C_M", "marauder", MARAUDER_HELP, identify_on_connect=False)
+    tab._probe_worker("C_M")
+    assert conn.writes == []
+    assert dev.health == "unknown" and not dev.fw_banner
 
 
 def test_probe_done_surfaces_health_in_the_label(_qapp):

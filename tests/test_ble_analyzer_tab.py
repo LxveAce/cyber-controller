@@ -188,7 +188,9 @@ class _FakeEngine:
         cmd = "sniffbt" if verb == BroadcastVerb.BLE_SCAN else "stopscan"
         return _Plan([_Cmd("COM3", "marauder", cmd) for _ in range(self._concrete)])
 
-    def dispatch(self, plan, confirmed=False):
+    def dispatch(self, plan, confirmed=False, *, origin):
+        from src.core.device_manager import Origin
+        assert origin is Origin.PERSON     # Start and Stop are the person's own buttons
         self.dispatched.append([c.command for c in plan.concrete])
         return []
 

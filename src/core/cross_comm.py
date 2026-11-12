@@ -311,7 +311,8 @@ class AutoRouter:
         """
         Args:
             bus: EventBus to subscribe to ``target.added`` events.
-            send_command: Callable(port, command) to execute matched rules.
+            send_command: Callable(port, command) to execute matched rules. It may return a
+                sentence saying why nothing was written, which is reported as a refusal.
             needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
                 confirm it first? With it, a fire is checked the way a typed command is (see
                 :meth:`_refusal`). Without it, every match fires.
@@ -429,9 +430,13 @@ class AutoRouter:
             log.info("AutoRouter: rule %r matched target %s", rule.name, target_key)
             log.debug("AutoRouter: rule %r -> %s", rule.name, cmd)
             try:
-                self._send(rule.device_port, cmd)
+                unsent = self._send(rule.device_port, cmd)
             except Exception:
                 log.exception("AutoRouter send_command failed")
+                continue
+            if isinstance(unsent, str) and unsent:
+                self._bus.publish("route.refused", {
+                    "rule": rule.name, "port": rule.device_port, "reason": unsent})
 
     def _refusal(self, rule: RoutingRule, ssid: str, cmd: str) -> str:
         """Why this fire must not go out, or ``""``.

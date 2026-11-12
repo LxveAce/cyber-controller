@@ -25,7 +25,7 @@ import time
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
-from src.core.device_manager import DeviceManager, SendRefused
+from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.sensing_model import SensingModel
 from src.core.target_ingest import TargetIngestor
@@ -154,7 +154,7 @@ class CrossCommHub:
         )
 
         # Routing rules engine — subscribes to target.added and dispatches via our own send sink.
-        self.router = AutoRouter(self.bus, self.send_to_port, needs_confirm=self._needs_confirm)
+        self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)
 
         # Unified Action Broadcast — one verb -> every connected device's native command; results
         # converge via the same ingestor/pool. Imported locally to match the window's original layering.
@@ -228,7 +228,11 @@ class CrossCommHub:
             if not is_current():
                 return
             if driver_type_for(fw) == "stream":
-                self._attach_stream_backend(port, conn)
+                # The backend writes as soon as it starts. A firmware picked by hand or kept from
+                # an earlier connection is not proof of what is on the port now, so it waits for
+                # an Identify. That fires this again through on_device_changed.
+                if self.dm.port_state(port) is PortState.IDENTIFIED:
+                    self._attach_stream_backend(port, conn)
             elif self._mesh_conns.get(port) is conn:
                 self._detach_stream_backend(port, expected_connection=conn)
         except Exception:
@@ -286,7 +290,12 @@ class CrossCommHub:
             if _is_current():
                 self.bus.publish("mesh.log", {"port": _port, "session_id": backend.session_id, "line": line})
 
-        backend = MeshtasticBackend(conn.write_bytes, on_event=_on_event, on_text=_on_text)
+        def _write(payload: bytes, _port: str = port) -> None:
+            # The backend sends on its own (config requests, heartbeats), so its frames are
+            # admitted as the app's own: only while this connection is identified.
+            self.dm.send_bytes(_port, conn, payload, origin=Origin.AUTOMATIC)
+
+        backend = MeshtasticBackend(_write, on_event=_on_event, on_text=_on_text)
 
         def _feed_current(data: bytes) -> None:
             if _is_current():
@@ -370,21 +379,27 @@ class CrossCommHub:
         return self.mesh_backends.get(port)
 
     def send_to_port(self, port: str, command: str) -> bool:
-        """Deliver a routed command through :meth:`DeviceManager.send_text` (the AutoRouter sink).
+        """Deliver a routed command through :meth:`DeviceManager.send_text` and say whether it
+        was written. See :meth:`_route`."""
+        return not self._route(port, command)
 
-        Returns whether it was written. A refusal (no live connection, a board waiting at its Dead
-        Man's Switch prompt, a device with no text command channel) is logged, never raised: this
-        runs on a device's reader thread.
+    def _route(self, port: str, command: str) -> str:
+        """The AutoRouter's sink. A routed command is the app's own initiative, so it goes only
+        to a board identified on this connection.
+
+        Returns ``""`` when the command was written, else why it was not. A refusal (no live
+        connection, a board at its Dead Man's Switch prompt or not identified yet, a device with
+        no text command channel) is logged, never raised: this runs on a device's reader thread.
         """
         try:
-            self.dm.send_text(port, command)
+            self.dm.send_text(port, command, origin=Origin.AUTOMATIC)
         except SendRefused as refusal:
             log.warning("send_to_port: %s", refusal)
-            return False
+            return str(refusal)
         except Exception:
             log.exception("send_to_port %s failed", port)
-            return False
-        return True
+            return f"the write to {port} failed"
+        return ""
 
     def _needs_confirm(self, port: str, text: str) -> bool:
         """Whether a person typing *text* to *port* would have to confirm it first: the same two

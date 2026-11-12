@@ -7,6 +7,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
+from src.core.device_manager import Origin
 from src.models.action import TargetAction
 from src.models.target import Target
 from src.protocols import get_protocol_module
@@ -128,11 +129,14 @@ def execute_action(
     device_port: str,
     device_manager: DeviceManager,
     event_bus: object | None = None,
+    *,
+    origin: Origin,
 ) -> bool:
     """Execute a target action on a specific device.
 
-    Sends pre_commands first (e.g., select AP), then the main command.
-    Returns ``True`` if the command was sent successfully.
+    Sends pre_commands first (e.g., select AP), then the main command, each through
+    :meth:`DeviceManager.send_text`, which stamps the firmware's terminator and refuses a board
+    that may not be written to. Returns ``True`` if the command was sent.
 
     Args:
         action: The resolved :class:`TargetAction` to execute.
@@ -140,31 +144,25 @@ def execute_action(
         device_manager: Active :class:`DeviceManager` instance.
         event_bus: Optional :class:`EventBus` to publish an
             ``action.executed`` event on success.
+        origin: Who decided to run this action. The caller that took the request knows.
+
+    Raises:
+        SendRefused: The board is at its Dead Man's Switch prompt, or this is the app's own
+            action and the board has not been identified. Nothing further is sent.
     """
-    conn = device_manager.get_connection(device_port)
-    if conn is None:
+    if device_manager.get_connection(device_port) is None:
         log.warning("No active connection on %s", device_port)
         return False
-
-    # Stamp the firmware terminator (Flipper CR vs LF) so a routed action on a non-active device's
-    # connection still executes instead of being silently dropped by a CR-only shell.
-    dev = device_manager.get_device(device_port)
-    if dev is not None:
-        try:
-            from src.protocols import line_ending_for
-            conn.line_ending = line_ending_for(dev.firmware or dev.name)
-        except Exception:
-            pass
 
     # Send pre-commands (e.g., "select -a 0")
     for pre_cmd in action.pre_commands:
         log.info("Pre-command -> %s: %s", device_port, pre_cmd)
-        conn.write(pre_cmd)
+        device_manager.send_text(device_port, pre_cmd, origin=origin)
         _echo_routed(device_port, pre_cmd)
 
     # Send main command
     log.info("Action -> %s: %s", device_port, action.command_template)
-    conn.write(action.command_template)
+    device_manager.send_text(device_port, action.command_template, origin=origin)
     _echo_routed(device_port, action.command_template)
 
     # Publish event if event_bus provided

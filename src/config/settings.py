@@ -59,6 +59,9 @@ DEFAULTS: dict[str, Any] = {
     "safety": {
         "confirm_dangerous": True,       # show a confirm before a dangerous send
         "suppress_all_warnings": False,  # master off-switch for per-command warnings
+        # Probe a board as soon as it connects. Off: the probe types commands, and on a board
+        # waiting at a Dead Man's Switch prompt those can count as failed password attempts.
+        "identify_on_connect": False,
     },
     # Secure container: when ON, app-internal saves (logs/sessions/captures) are encrypted at rest
     # in a gate-keyed container (src/security/secure_store.py) and are unreadable while the access

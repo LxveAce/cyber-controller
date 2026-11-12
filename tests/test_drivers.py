@@ -18,6 +18,7 @@ from src.core.drivers import (
     driver_for,
 )
 from src.models.device import Device
+from tests.ports import identified
 
 
 class _FakeConn:
@@ -144,6 +145,7 @@ def _dm_with_conn(port: str, firmware: str) -> tuple[DeviceManager, _FakeConn]:
     dm.add_device(Device(port=port, firmware=firmware))
     conn = _FakeConn()
     dm._connections[port] = conn
+    identified(dm, port)  # a routed send is the app's own, and goes only to an identified board
     return dm, conn
 
 

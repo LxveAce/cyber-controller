@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from src.core import safety
+from src.core.device_manager import Origin
 from src.core.mission_planner import (
     MissionContext,
     MissionPlan,
@@ -185,10 +186,10 @@ def device_manager_sender(device_manager) -> Sender:
     """
 
     def _send(port: str, command: str) -> None:
-        conn = device_manager.get_connection(port)
-        if conn is None:
+        if device_manager.get_connection(port) is None:
             raise RuntimeError(f"No open connection to {port}")
-        conn.write(command)
+        # A mission runs because a person started it.
+        device_manager.send_text(port, command, origin=Origin.PERSON)
 
     return _send
 

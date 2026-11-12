@@ -24,9 +24,11 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.node_link import NodeLink
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
+from tests.ports import identified
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
 HDR = {"X-CSRF-Token": "tok"}
@@ -93,8 +95,9 @@ def settings(monkeypatch):
     state = copy.deepcopy(app_settings.DEFAULTS)
     monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
 
-    def set_(confirm=True, suppress=False, acknowledged=False):
-        state["safety"] = {"confirm_dangerous": confirm, "suppress_all_warnings": suppress}
+    def set_(confirm=True, suppress=False, acknowledged=False, identify=False):
+        state["safety"] = {"confirm_dangerous": confirm, "suppress_all_warnings": suppress,
+                           "identify_on_connect": identify}
         state["_disclaimer_ack"] = acknowledged
     return set_
 
@@ -187,6 +190,21 @@ def test_command_to_a_gated_port_is_refused_with_409(rig):
     assert body["gate"]["prompt"] == PROMPT_LINE
     assert conn.wire == []
     assert not any("hunter2" in str(details) for _action, details in rig.audit.records)
+
+
+def test_command_to_a_node_is_refused_while_its_gateway_is_gated(rig):
+    # A node link's frames are written onto its gateway's serial port.
+    gateway = rig.open()
+    link = NodeLink(gateway, bytes(32), 5)
+    rig.dm.attach_connection(Device(port=link.port, firmware="node"), link)
+    rig.start()
+    gateway.emit(PROMPT_LINE)
+
+    response = rig.post("/api/command", {"port": link.port, "command": "scanap"})
+    assert response.status_code == 409
+    body = response.get_json()
+    assert body["gated"] is True and body["gate"]["prompt"] == PROMPT_LINE
+    assert gateway.wire == []
 
 
 def test_socket_command_to_a_gated_port_is_refused(rig, socket_handlers, monkeypatch):
@@ -379,17 +397,168 @@ def test_connect_to_a_gated_board_writes_nothing_and_reports_the_prompt(rig, mon
     assert built[0].wire == []
 
 
-def test_connect_to_an_ordinary_board_still_identifies_it(rig, monkeypatch):
-    replies = ["ESP32 Marauder v1.9.1", "  scanall", "  sniffpmkid"]
-    monkeypatch.setattr(
-        dm_module, "SerialConnection",
-        lambda port, baud=115200, line_ending="\n": FakeSerial(port, line_ending, replies))
+MARAUDER_REPLY = ["ESP32 Marauder v1.9.1", "  scanall", "  sniffpmkid"]
+
+
+def _plug(rig, monkeypatch, reply=()):
+    """A board that is plugged in and not yet connected. Returns the connections it gets."""
+    built: list[FakeSerial] = []
+
+    def build(port, baud=115200, line_ending="\n"):
+        built.append(FakeSerial(port, line_ending, reply))
+        return built[-1]
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
     rig.dm.add_device(Device(port="COM7"))
     rig.start()
-    _quick(rig, monkeypatch, probe={"settle": 0.05})
+    _quick(rig, monkeypatch, listen={"settle": 0.05},
+           identify={"settle": 0.05, "timeout": 0.05})
+    return built
+
+
+def test_connect_to_a_silent_board_writes_nothing_and_says_not_identified(rig, monkeypatch):
+    built = _plug(rig, monkeypatch)
 
     body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["status"] == "connected" and body["gate"] is None
+    assert body["identified"] is False and body["state"] == "unknown" and body["firmware"] == ""
+    assert built[0].wire == []
+
+
+def test_connect_does_not_probe_a_board_that_would_answer(rig, monkeypatch):
+    # The default. The probe types into the board, and a silent board may be waiting at a Dead
+    # Man's Switch prompt it printed before the port opened.
+    built = _plug(rig, monkeypatch, reply=MARAUDER_REPLY)
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["identified"] is False and body["firmware"] == ""
+    assert built[0].wire == []
+
+
+def test_connect_identifies_the_board_when_the_person_turned_that_on(rig, monkeypatch, settings):
+    settings(identify=True)
+    built = _plug(rig, monkeypatch, reply=MARAUDER_REPLY)
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["identified"] is True and body["state"] == "identified"
     assert body["firmware"] == "marauder" and body["gate"] is None
+    assert built[0].wire == ["help\n", "status\n"]
+
+
+def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(
+        rig, monkeypatch, settings):
+    settings(identify=True)
+    built = []
+
+    class PromptingSerial(FakeSerial):
+        def __init__(self, port, baud=115200, line_ending="\n"):
+            super().__init__(port, line_ending, MARAUDER_REPLY)
+            built.append(self)
+
+        def connect(self):
+            super().connect()
+            self.emit(PROMPT_LINE)
+
+    monkeypatch.setattr(dm_module, "SerialConnection", PromptingSerial)
+    rig.dm.add_device(Device(port="COM7"))
+    rig.start()
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["state"] == "gated" and body["identified"] is False
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    assert built[0].wire == []
+
+
+# ── identify: the person asks the board what it runs ──────────────────
+
+def _connected(rig, monkeypatch, reply=()):
+    built = _plug(rig, monkeypatch, reply=reply)
+    assert rig.post("/api/connect", {"port": "COM7"}).status_code == 200
+    return built[0]
+
+
+def _devices(rig):
+    return {row["port"]: row for row in rig.client.get("/api/devices").get_json()}
+
+
+def test_identify_asks_the_board_and_marks_the_port_identified(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=MARAUDER_REPLY)
+    assert _devices(rig)["COM7"]["port_state"] == "unknown"
+
+    response = rig.post("/api/device/identify", {"port": "COM7"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["identified"] is True and body["alive"] is True and body["state"] == "identified"
+    assert body["firmware"] == "marauder" and "Marauder" in body["banner"]
+    assert conn.wire == ["help\n", "status\n"]
+    row = _devices(rig)["COM7"]
+    assert row["port_state"] == "identified" and row["firmware"] == "marauder"
+    record = dict(rig.audit.records)["device_identify"]
+    assert (record["port"], record["identified"], record["gated"]) == ("COM7", True, False)
+
+
+def test_identify_reports_an_answer_that_proves_nothing(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=["help"])  # the board echoes
+
+    body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
+    assert body["identified"] is False and body["alive"] is True and body["state"] == "unknown"
+    assert body["firmware"] == "" and body["banner"] == ""
+    assert conn.wire == ["help\n", "status\n"]
+    assert _devices(rig)["COM7"]["port_state"] == "unknown"
+
+
+def test_identify_on_a_silent_board_sends_one_line(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch)
+
+    body = rig.post("/api/device/identify", {"port": "COM7"}).get_json()
+    assert body["identified"] is False and body["alive"] is False
+    assert conn.wire == ["help\n"]
+
+
+def test_identify_that_meets_a_gate_stops_and_says_what_it_may_have_cost(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=[WRONG_LINE])
+
+    response = rig.post("/api/device/identify", {"port": "COM7"})
+    assert response.status_code == 409
+    body = response.get_json()
+    assert body["gated"] is True and body["gate"]["attempts_left"] == 1
+    assert "may have counted as a failed attempt" in body["error"]
+    assert "Nothing was sent" not in body["error"]
+    assert conn.wire == ["help\n"]          # status never followed
+    assert _devices(rig)["COM7"]["port_state"] == "gated"
+
+
+def test_identify_is_refused_at_a_port_already_at_its_prompt(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=MARAUDER_REPLY)
+    conn.emit(PROMPT_LINE)
+
+    response = rig.post("/api/device/identify", {"port": "COM7"})
+    assert response.status_code == 409
+    refused = rig.post("/api/command", {"port": "COM7", "command": "help"})
+    assert response.get_json() == refused.get_json()     # the same body every send gets
+    assert conn.wire == []
+
+
+def test_identify_needs_a_known_connected_idle_port(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=MARAUDER_REPLY)
+
+    assert rig.post("/api/device/identify", {}).status_code == 400
+    assert rig.post("/api/device/identify", {"port": "COM99"}).status_code == 400
+    assert rig.client.post("/api/device/identify", json={"port": "COM7"}).status_code == 403
+    monkeypatch.setattr(FlashEngine, "is_port_busy", lambda self, port: True)
+    assert rig.post("/api/device/identify", {"port": "COM7"}).status_code == 409
+    monkeypatch.setattr(FlashEngine, "is_port_busy", lambda self, port: False)
+    rig.post("/api/disconnect", {"port": "COM7"})
+    assert rig.post("/api/device/identify", {"port": "COM7"}).status_code == 400
+    assert conn.wire == []
+
+
+def test_a_typed_command_still_goes_to_a_board_that_is_not_identified(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch)
+
+    assert rig.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 200
+    assert conn.wire == ["help\n"]
+    assert _devices(rig)["COM7"]["port_state"] == "unknown"   # its answer would prove nothing
 
 
 def test_unlock_writes_exactly_one_line_and_keeps_the_password_out_of_every_record(
@@ -734,8 +903,10 @@ def test_playback_stops_when_the_board_drops_to_its_gate_prompt(rig, tmp_path, m
 
 # ── routing rules: armed on the server, shown by the lamp, judged again when they fire ──
 
-def _rules(rig, monkeypatch, port="COM7", firmware="marauder"):
+def _rules(rig, monkeypatch, port="COM7", firmware="marauder", proven=True):
     conn = rig.open(port, firmware=firmware)
+    if proven:
+        identified(rig.dm, port)  # a rule fires on the app's own initiative
     hub = CrossCommHub(rig.dm, rig.bus, rig.pool)
     rig.start(auto_router=hub.router)
     emitted: list[tuple[str, dict]] = []
@@ -834,6 +1005,22 @@ def test_rules_follow_the_safety_settings(rig, monkeypatch, settings):
     assert _state(rig)["armed"] is True
     _see_ap(rig)
     assert conn.wire == ["attack -t deauth\n"]
+    hub.close()
+
+
+def test_a_rule_does_not_fire_into_a_port_that_is_not_identified(rig, monkeypatch):
+    hub, conn, emitted = _rules(rig, monkeypatch, proven=False)
+    assert _add_rule(rig, "channel -s {channel}").get_json()["enabled"] is True
+
+    _see_ap(rig)
+    assert conn.wire == []
+    lines = [data["line"] for event, data in emitted if event == "serial_output"]
+    assert len(lines) == 1 and lines[0].startswith("[rule 'r' did not fire: COM7 has not been")
+    assert "Press Identify" in lines[0]
+
+    identified(rig.dm, "COM7")
+    _see_ap(rig, mac="AA:BB:CC:DD:EE:01")
+    assert conn.wire == ["channel -s 6\n"]
     hub.close()
 
 

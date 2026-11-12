@@ -6,12 +6,17 @@ import pytest
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin
 from src.core.handshake import HandshakeResult
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device, Protocol
 from src.protocols import get_protocol
 from src.protocols.base import ParsedEvent
+
+
+def identify(dm, port, **kwargs):
+    """The probe as a person presses it, without the wait for a Dead Man's Switch prompt."""
+    return dm.identify(port, origin=Origin.PERSON, settle=0, **kwargs)
 
 
 class InertConnection:
@@ -86,7 +91,7 @@ def test_real_probe_publishes_detection_and_reconciles_parser(wired, monkeypatch
     monkeypatch.setattr(conn, "write", reply)
     changes = []
     dm.on_device_changed(lambda dev: changes.append(dev.firmware))
-    result = dm.probe(conn.port, timeout=0)
+    result = identify(dm, conn.port, timeout=0)
     assert device.firmware == "ghost-esp" and device.protocol is Protocol.GHOST_ESP
     assert device.health == result.health == "alive"
     assert device.fw_banner == result.banner == "GhostESP v1.0.0"
@@ -228,11 +233,11 @@ def test_stale_probe_cannot_publish_over_current_binding(wired, monkeypatch, sup
         candidate.protocol = Protocol.GHOST_ESP if ordinal == 0 else Protocol.HALEHOUND
         candidate.health = "alive"
         candidate.fw_banner = "old" if ordinal == 0 else "new"
-        return HandshakeResult(health="alive", banner=candidate.fw_banner)
+        return HandshakeResult(health="alive", banner=candidate.fw_banner, identified=True)
 
     monkeypatch.setattr(handshake, "probe_device", probe)
     with ThreadPoolExecutor(max_workers=1) as executor:
-        old = executor.submit(dm.probe, conn.port)
+        old = executor.submit(identify, dm, conn.port)
         assert entered.wait(3)
         try:
             if supersede == "replace":
@@ -243,7 +248,7 @@ def test_stale_probe_cannot_publish_over_current_binding(wired, monkeypatch, sup
             elif supersede == "manual-choice":
                 dm.set_firmware(conn.port, "halehound", forced=True)
             else:
-                assert dm.probe(conn.port).banner == "new"
+                assert identify(dm, conn.port).banner == "new"
         finally:
             resume.set()
         assert old.result(timeout=3) is None
@@ -269,10 +274,10 @@ def test_probe_snapshot_is_deep_and_publishes_only_authoritative_fields(wired, m
         candidate.protocol = Protocol.GHOST_ESP
         candidate.health = "alive"
         candidate.fw_banner = "new banner"
-        return HandshakeResult("alive", "new banner", frozenset({"help"}))
+        return HandshakeResult("alive", "new banner", frozenset({"help"}), identified=True)
 
     monkeypatch.setattr(handshake, "probe_device", probe)
-    result = dm.probe(conn.port)
+    result = identify(dm, conn.port)
     assert device.telemetry == {"nested": {"latest": 2}}
     assert device.tags == ["original"] and device.arm_state == "safe"
     assert (device.firmware, device.protocol, device.health, device.fw_banner) == (
@@ -307,7 +312,7 @@ def test_probe_state_events_belong_to_current_connection(monkeypatch, binding, c
         candidate.firmware = "ghost-esp"
         candidate.protocol = Protocol.GHOST_ESP
         candidate.health = "alive"
-        return HandshakeResult("alive", "")
+        return HandshakeResult("alive", "", identified=True)
 
     if change == "replacement-stale-callback":
         device = Device(port=conn.port)
@@ -316,7 +321,7 @@ def test_probe_state_events_belong_to_current_connection(monkeypatch, binding, c
     monkeypatch.setattr(handshake, "probe_device", probe)
     try:
         with ThreadPoolExecutor(max_workers=1) as executor:
-            pending = executor.submit(dm.probe, conn.port)
+            pending = executor.submit(identify, dm, conn.port)
             assert entered.wait(3)
             try:
                 conn.is_connected = False

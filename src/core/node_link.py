@@ -42,6 +42,7 @@ import logging
 import os
 import re
 import threading
+import time
 from typing import Any, Callable
 
 from cryptography.hazmat.primitives import hashes
@@ -156,6 +157,7 @@ class NodeLink:
         self._state_callbacks: list[Callable[[ConnectionState], None]] = []
         self._error_callbacks: list[Callable[[Exception], None]] = []
         self._rx_advance_cb: Callable[[], None] | None = None
+        self._authenticated_at: float | None = None
 
         # Wire onto the gateway: inbound frames -> our decode path, and the gateway's state transitions
         # -> our subscribers. connect() re-attaches too, so both genuinely survive disconnect/connect cycles.
@@ -176,6 +178,13 @@ class NodeLink:
         port). Lets the owner register the borrow against the gateway's refcount so the shared dongle
         isn't closed out from under an attached node."""
         return getattr(self._gateway, "port", "")
+
+    @property
+    def authenticated_at(self) -> float | None:
+        """``time.monotonic()`` of the last frame this link authenticated on its gateway as that
+        gateway is connected now, else ``None``. Only the node holding the link's key can produce
+        such a frame, so it shows what is on the far end of the gateway's port."""
+        return self._authenticated_at
 
     # ── Persistence state (save these before teardown; pass them back on re-create) ──
     @property
@@ -233,6 +242,7 @@ class NodeLink:
         double-emit every line/state. Called from __init__ and connect() so the callbacks truly survive
         disconnect/connect cycles (the class contract), matching SerialConnection's reconnect behaviour."""
         self._detach_from_gateway()   # remove-before-add: never stack duplicate callbacks
+        self._authenticated_at = None
         self._gateway.on_line(self._on_gateway_line)
         gw_state = getattr(self._gateway, "on_state_change", None)
         if callable(gw_state):
@@ -327,6 +337,7 @@ class NodeLink:
             log.debug("NodeLink %s: dropped malformed frame", self.port)
             return
 
+        self._authenticated_at = time.monotonic()
         # Frame accepted -> the replay-window head just advanced. Signal the owner so it can persist the
         # new head (throttled); a crash then rolls anti-replay back by at most a bounded window rather than
         # to the last clean detach (which would let every frame captured since then replay).
@@ -352,6 +363,8 @@ class NodeLink:
                 log.exception("NodeLink line callback error")
 
     def _emit_state(self, new_state: ConnectionState) -> None:
+        # The gateway's link changed. What an earlier frame showed belonged to the link before.
+        self._authenticated_at = None
         for cb in list(self._state_callbacks):
             try:
                 cb(new_state)

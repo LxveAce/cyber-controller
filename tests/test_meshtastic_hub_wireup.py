@@ -10,6 +10,7 @@ from __future__ import annotations
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
+from tests.ports import identified
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
@@ -65,6 +66,8 @@ def _hub_with_fw(firmware, request):
     hub = CrossCommHub(dm)
     request.addfinalizer(hub.close)
     conn = _FakeConn()
+    # A stream backend writes as soon as it starts, so it starts only on an identified port.
+    identified(dm, conn.port, conn)
     dm.attach_connection(Device(conn.port, firmware=firmware), conn, owner="inert-test")
     return hub, conn
 
