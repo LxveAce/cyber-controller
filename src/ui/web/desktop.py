@@ -13,8 +13,9 @@ Security posture (deliberately tighter than ``--ui web``):
     signs the window in with a one-time token, so the loopback port is not open even to another
     local user.
 
-pywebview is an optional dependency (``pip install pywebview``); if it is missing we say so and
-fall back to the ``--ui web`` browser path rather than crashing.
+pywebview is an optional dependency (``pip install pywebview``). If it is missing, or its window
+cannot open, this shell says so and returns: the launcher tries the QtWebEngine shell next and
+the browser last.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-import time
 from typing import Any
 from urllib.parse import quote
 
@@ -70,7 +70,7 @@ def launch_desktop(
         if not server.wait_ready():
             log.error("Web server did not come up on 127.0.0.1:%d in time", server.port)
             return 1
-        return _run_desktop_window(webview, server.port, bootstrap, token)
+        return _run_desktop_window(webview, server.port, token)
     finally:
         from src.ui.web.server_lifecycle import close_preserving_primary
         close_preserving_primary(server, sys.exc_info()[1])
@@ -101,50 +101,40 @@ def _preferred_backend(*, platform: str | None = None, frozen: bool | None = Non
     return _FROZEN_LINUX_BACKEND
 
 
-def _run_desktop_window(webview, port: int, bootstrap: DesktopBootstrap, token: str) -> int:
+def _run_desktop_window(webview, port: int, token: str) -> int:
+    """Open the window and block until it is closed.
+
+    A backend that cannot start raises, and a renderer that cannot run the workspace returns 1.
+    Either way the caller moves on to the next shell: this one opens no browser of its own.
+    """
+    backend = _preferred_backend()
+    if backend:
+        log.info("Frozen Linux build: using the bundled %s webview backend "
+                 "(set PYWEBVIEW_GUI to choose another)", backend)
+    # The same initialisation webview.start() performs. Doing it first tells us which renderer
+    # pywebview picked, before any window exists.
+    gui = webview.initialize(backend)
+    if gui.renderer == "mshtml":
+        # Without the WebView2 runtime pywebview does not fail: it opens the Internet Explorer
+        # engine, which cannot run the workspace.
+        log.warning("The WebView2 runtime is not installed, so the system webview cannot show "
+                    "the workspace.")
+        return 1
 
     # /desktop-auth consumes the one-time token, sets the session cookie, and 302s to /reform (clean
     # URL). No credentials ever ride in the address, so fetch()/WebSocket work in the window.
     url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
 
     log.info("Opening Cyber Controller desktop window (loopback :%d)", port)
-    try:
-        webview.create_window(
-            "Cyber Controller",
-            url,
-            width=1280,
-            height=820,
-            min_size=(900, 600),
-        )
-        backend = _preferred_backend()
-        if backend:
-            log.info("Frozen Linux build: using the bundled %s webview backend "
-                     "(set PYWEBVIEW_GUI to choose another)", backend)
-            webview.start(gui=backend)  # blocks until the window is closed
-        else:
-            webview.start()  # blocks until the window is closed; pywebview picks the backend
-        return 0
-    except Exception as exc:  # noqa: BLE001 — the system webview backend failed at RUNTIME
-        # The most common Windows cause: the WebView2 runtime isn't installed, so pywebview can import
-        # but can't open a window. A --windowed build would otherwise crash here with NO window and NO
-        # message ("installs but won't launch"). The loopback server is already up, so instead of dying
-        # we open the same UI in the user's default browser. The desktop-auth token in the URL logs the
-        # window in, so no password is needed, and we keep the process alive so the server keeps serving.
-        log.warning(
-            "The native desktop window failed (%s); trying the browser fallback.", exc,
-        )
-        import webbrowser
-
-        # The failed renderer may already have consumed its token. Issue a new one for the browser's
-        # separate cookie store; rotation also invalidates the old URL if it was never consumed.
-        token = bootstrap.rotate()
-        url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
-        if not webbrowser.open(url):
-            log.error("The browser fallback could not open; desktop startup did not complete.")
-            return 1
-        try:
-            while True:
-                time.sleep(1.0)
-        except KeyboardInterrupt:
-            pass
-        return 0
+    webview.create_window(
+        "Cyber Controller",
+        url,
+        width=1280,
+        height=820,
+        min_size=(900, 600),
+    )
+    if backend:
+        webview.start(gui=backend)  # blocks until the window is closed
+    else:
+        webview.start()  # blocks until the window is closed; pywebview picks the backend
+    return 0

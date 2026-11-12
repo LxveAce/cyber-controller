@@ -11,6 +11,7 @@ import os
 import sys
 
 import pytest
+from webview_double import fake_webview
 
 from src.ui.web import desktop
 
@@ -48,32 +49,9 @@ def test_defaults_read_the_process_metadata(monkeypatch):
     assert desktop._preferred_backend() is None, "other platform"
 
 
-# The window step, with webview and the bootstrap doubled.
+# The window step, with webview doubled.
 
-class FakeWebview:
-    def __init__(self, *, fail=False):
-        self.windows = []
-        self.starts = []
-        self.fail = fail
-
-    def create_window(self, title, url, **kwargs):
-        self.windows.append((title, url, kwargs))
-
-    def start(self, *args, **kwargs):
-        self.starts.append((args, kwargs))
-        if self.fail:
-            raise RuntimeError("backend failed (double)")
-
-
-class FakeBootstrap:
-    def __init__(self):
-        self.tokens = iter(["second", "third"])
-
-    def rotate(self):
-        return next(self.tokens)
-
-
-def run_window(monkeypatch, *, platform, frozen, env=None, fail=False):
+def run_window(monkeypatch, *, platform, frozen, env=None, **double):
     monkeypatch.setattr(sys, "platform", platform)
     if frozen:
         monkeypatch.setattr(sys, "frozen", True, raising=False)
@@ -82,8 +60,8 @@ def run_window(monkeypatch, *, platform, frozen, env=None, fail=False):
     monkeypatch.delenv("PYWEBVIEW_GUI", raising=False)
     for name, value in (env or {}).items():
         monkeypatch.setenv(name, value)
-    webview = FakeWebview(fail=fail)
-    code = desktop._run_desktop_window(webview, PORT, FakeBootstrap(), "first")
+    webview = fake_webview(**double)
+    code = desktop._run_desktop_window(webview, PORT, "first")
     return webview, code
 
 
@@ -92,6 +70,7 @@ def test_frozen_linux_starts_with_the_bundled_backend(monkeypatch, caplog):
         webview, code = run_window(monkeypatch, platform="linux", frozen=True)
     assert code == 0
     assert webview.starts == [((), {"gui": "qt"})]
+    assert webview.initialized == ["qt"], "the renderer check uses the bundled backend too"
     assert webview.windows[0][1] == f"http://127.0.0.1:{PORT}/desktop-auth?token=first"
     assert "using the bundled qt webview backend" in caplog.text
     assert "PYWEBVIEW_GUI" in caplog.text, "the override is named for the user"
@@ -107,6 +86,7 @@ def test_other_cases_leave_the_choice_to_pywebview(monkeypatch, platform, frozen
     webview, code = run_window(monkeypatch, platform=platform, frozen=frozen, env=env)
     assert code == 0
     assert webview.starts == [((), {})], "plain start(): pywebview applies its own selection"
+    assert webview.initialized == [None]
 
 
 def test_nothing_is_written_to_the_environment(monkeypatch):
@@ -118,16 +98,22 @@ def test_nothing_is_written_to_the_environment(monkeypatch):
     assert set(after) - set(before) == set()
 
 
-def test_backend_failure_on_frozen_linux_still_falls_back_to_the_browser(monkeypatch):
+def test_backend_failure_on_frozen_linux_reaches_the_caller(monkeypatch):
     opened = []
     import webbrowser
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
 
-    def interrupt(_seconds):
-        raise KeyboardInterrupt
+    def fail():
+        raise RuntimeError("backend failed (double)")
 
-    monkeypatch.setattr(desktop.time, "sleep", interrupt)
-    webview, code = run_window(monkeypatch, platform="linux", frozen=True, fail=True)
-    assert code == 0
-    assert webview.starts == [((), {"gui": "qt"})]
-    assert opened == [f"http://127.0.0.1:{PORT}/desktop-auth?token=second"], "rotated token"
+    with pytest.raises(RuntimeError, match="backend failed"):
+        run_window(monkeypatch, platform="linux", frozen=True, start=fail)
+    assert opened == [], "the shell opens no browser of its own"
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_internet_explorer_engine_is_refused(monkeypatch, caplog, platform):
+    webview, code = run_window(monkeypatch, platform=platform, frozen=False, renderer="mshtml")
+    assert code == 1
+    assert webview.windows == [] and webview.starts == []
+    assert "WebView2 runtime is not installed" in caplog.text

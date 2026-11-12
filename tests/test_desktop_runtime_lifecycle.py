@@ -13,10 +13,10 @@ import types
 from http.cookies import SimpleCookie
 from importlib.machinery import ModuleSpec
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import pytest
 import werkzeug.serving
+from webview_double import fake_webview
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
@@ -105,8 +105,6 @@ def test_each_return_closes_listener_and_a_replacement_ingests_only_once(monkeyp
         return server
 
     monkeypatch.setattr(webapp, "create_desktop_server", capture_server)
-    fake = types.ModuleType("webview")
-    fake.create_window = lambda *a, **k: None
 
     def render():
         dm._fire_conn_opened(conn.port, conn)
@@ -118,62 +116,18 @@ def test_each_return_closes_listener_and_a_replacement_ingests_only_once(monkeyp
         if mode == "native_failure":
             raise RuntimeError("synthetic renderer failure")
 
-    fake.start = render
-    monkeypatch.setitem(sys.modules, "webview", fake)
-    import webbrowser
-    monkeypatch.setattr(webbrowser, "open", lambda _url: False)
+    monkeypatch.setitem(sys.modules, "webview", fake_webview(start=render))
     if mode == "readiness_timeout":
         monkeypatch.setattr(OwnedWebServer, "wait_ready", lambda self: False)
     for _ in range(2):
-        assert desktop.launch_desktop(dm, engine, bus, pool) == (0 if mode == "normal" else 1)
+        if mode == "native_failure":
+            # The failure reaches the launcher, which picks the next shell. This shell's own
+            # server is closed first, so the next one starts on a clean slate.
+            with pytest.raises(RuntimeError, match="synthetic renderer failure"):
+                desktop.launch_desktop(dm, engine, bus, pool)
+        else:
+            assert desktop.launch_desktop(dm, engine, bus, pool) == (0 if mode == "normal" else 1)
         assert_closed(servers[-1], dm, bus, conn)
-
-
-def test_consumed_native_token_fallback_uses_same_server_then_closes(monkeypatch):
-    dm, engine, bus, pool, conn = environment()
-    servers, urls = [], []
-    create_server = webapp.create_desktop_server
-
-    def capture_server(*args, **kwargs):
-        server = create_server(*args, **kwargs)
-        servers.append(server)
-        return server
-
-    monkeypatch.setattr(webapp, "create_desktop_server", capture_server)
-
-    def authenticate(url):
-        urls.append(url)
-        parsed = urlsplit(url)
-        status, cookie, _ = request(parsed.port, parsed.path + "?" + parsed.query)
-        assert status == 302
-        assert request(parsed.port, "/api/targets", cookie)[0] == 200
-
-    fake = types.ModuleType("webview")
-    fake.create_window = lambda title, url, **kwargs: authenticate(url)
-
-    def fail():
-        raise RuntimeError("synthetic failure after authentication")
-
-    fake.start = fail
-    monkeypatch.setitem(sys.modules, "webview", fake)
-    import webbrowser
-
-    def open_browser(url):
-        assert len(servers) == 1 and servers[0].alive
-        authenticate(url)
-        assert urls[0] != urls[1]
-        old = urlsplit(urls[0])
-        assert request(old.port, old.path + "?" + old.query)[0] == 404
-        return True
-
-    monkeypatch.setattr(webbrowser, "open", open_browser)
-
-    def interrupt(_seconds):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(desktop, "time", types.SimpleNamespace(sleep=interrupt))
-    assert desktop.launch_desktop(dm, engine, bus, pool) == 0
-    assert_closed(servers[0], dm, bus, conn)
 
 
 @pytest.mark.parametrize("transport", ["polling", "websocket"])

@@ -228,7 +228,7 @@ def create_app(
     the tests) unchanged.
 
     ``desktop_token`` (loopback desktop shell only): a one-time secret or an in-process
-    DesktopBootstrap holder whose owner can rotate the secret on renderer fallback. When set, the
+    DesktopBootstrap holder whose owner issues the secret. When set, the
     ``/desktop-auth?token=`` route consumes it once to establish a session WITHOUT credentials in the
     URL — a browser refuses relative fetch() from a ``user:pass@host`` document, so the desktop window
     must reach a clean URL. It is inert (404) for the LAN ``--ui web`` server, which never sets it, so
@@ -283,8 +283,8 @@ def create_app(
     socketio = SocketIO(app, async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
 
-    # Keep the same in-process holder the desktop shell owns, so fallback can rotate an already
-    # consumed token. Legacy string callers receive an equivalent single-use holder of their own.
+    # The shell that starts this server hands over the holder it owns, so the token it issued is
+    # the one consumed here. A plain string gets an equivalent single-use holder of its own.
     _desktop_bootstrap = (desktop_token if isinstance(desktop_token, DesktopBootstrap)
                           else DesktopBootstrap(desktop_token))
 
