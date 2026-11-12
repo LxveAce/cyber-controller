@@ -297,24 +297,6 @@
     if (el) el.addEventListener("change", refreshArmed);
   });
 
-  // Raw free-text sends promise "danger verbs still confirm" — this is that confirm. It mirrors the
-  // command-grid's data-danger friction for typed commands (the grid buttons already confirm via the
-  // server's danger label). Substring match on transmitting-verb tokens; it errs toward asking, since
-  // a UX prompt that over-confirms is safe. It is NOT a security gate (safety.py is the server floor);
-  // it just makes the raw inputs honor the promise printed under them.
-  var _DANGER_HINTS = ["deauth", "disassoc", "attack", "jam", "beacon", "spam", "flood", "evil",
-    "portal", "karma", "pwn", "inject", "spoof", "rickroll", "badusb", "subghz tx", "rfid emulate",
-    "nfc emulate"];
-  function looksDangerous(cmd) {
-    var c = (cmd || "").trim().toLowerCase();
-    return _DANGER_HINTS.some(function (w) { return c.indexOf(w) !== -1; });
-  }
-  function confirmIfDangerous(cmd) {
-    if (!looksDangerous(cmd)) return true;
-    return window.confirm("This looks like a transmitting / offensive command:\n\n" + cmd +
-      "\n\nControlled / authorized use only. Proceed?");
-  }
-
   // Native file bridge (desktop shell only, #14): when the QtWebEngine QWebChannel bridge is present,
   // open a REAL OS file dialog and hand back the true absolute path. On the browser build
   // window.ccbridge is undefined, so callers fall back to the manual <input>/text field. Feature-
@@ -1234,16 +1216,38 @@
   }
 
   // ── OPERATE console (device select · command grid · send · activity) ─
-  function sendCommand(port, command, termEl, statusEl) {
-    postJSON("/api/command", { port: port, command: command })
-      .then(function () {
-        appendLine(termEl, "tx", "> " + command);
-        if (statusEl) statusEl.textContent = "» sent: " + command;
+  // Like postJSON, but a refusal keeps its status and body. The server's answer to a send says
+  // whether it wants a confirmation (403) or the board is waiting at its gate prompt (409).
+  function postForAnswer(url, body) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+      credentials: "same-origin",
+      body: JSON.stringify(body || {}),
+    }).then(function (r) {
+      return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+    });
+  }
+  // The server decides what is dangerous and whether to ask (Settings can turn asking off). It
+  // labels the command, this page shows the label, and OK resends the command confirmed.
+  function sendCommand(port, command, termEl, statusEl, confirmed) {
+    function report(cls, text) {
+      appendLine(termEl, cls, text);
+      if (statusEl) statusEl.textContent = text;
+    }
+    postForAnswer("/api/command", { port: port, command: command, confirm: confirmed === true })
+      .then(function (res) {
+        if (res.ok) {
+          appendLine(termEl, "tx", "> " + command);
+          if (statusEl) statusEl.textContent = "» sent: " + command;
+        } else if (res.data.needs_confirm) {
+          if (window.confirm(res.data.label)) sendCommand(port, command, termEl, statusEl, true);
+          else report("wa", "cancelled: " + command);
+        } else {
+          report("er", "error: " + (res.data.error || res.status));
+        }
       })
-      .catch(function (err) {
-        appendLine(termEl, "er", "error: " + err);
-        if (statusEl) statusEl.textContent = "error: " + err;
-      });
+      .catch(function () { report("er", "error: request failed"); });
   }
   function renderCmdGrid(groups, port, gridEl, termEl, statusEl) {
     if (!groups || !groups.length) {
@@ -1265,10 +1269,7 @@
     }).join("");
     gridEl.querySelectorAll(".cmdbtn").forEach(function (b) {
       b.addEventListener("click", function () {
-        var cmd = b.getAttribute("data-cmd");
-        var danger = b.getAttribute("data-danger");
-        if (danger && !window.confirm("Controlled / authorized use only (" + danger + "):\n\n" + cmd + "\n\nProceed?")) return;
-        sendCommand(port, cmd, termEl, statusEl);
+        sendCommand(port, b.getAttribute("data-cmd"), termEl, statusEl);
       });
     });
   }
@@ -1324,7 +1325,6 @@
     if (sendBtn) sendBtn.addEventListener("click", function () {
       var cmd = (input.value || "").trim();
       if (!cmd || !sel.value || draftBlocked) { if (statusEl) statusEl.textContent = "select a device + type a command"; return; }
-      if (!confirmIfDangerous(cmd)) return;
       sendCommand(sel.value, cmd, termEl, statusEl);
       input.value = "";
     });
@@ -1666,7 +1666,6 @@
       function doSend() {
         var cmd = (field.value || "").trim();
         if (!cmd) return;
-        if (!confirmIfDangerous(cmd)) return;
         sendCommand(port, cmd, term, null);
         field.value = "";
       }

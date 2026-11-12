@@ -34,6 +34,11 @@ class SendRefused(Exception):
 class PortGated(SendRefused):
     """The board is waiting at its Dead Man's Switch prompt. Only an unlock may be written."""
 
+    def __init__(self, port: str) -> None:
+        super().__init__(
+            f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
+            "Unlock the board first.")
+
 
 @dataclass
 class _Gate:
@@ -485,16 +490,12 @@ class DeviceManager:
             SendRefused: No live connection, or the device has no text command channel.
             ValueError: *command* carries a control character (see ``SerialConnection.write``).
         """
-        with self._lock:
-            dev = self._devices.get(port)
-            conn = self._connections.get(port)
-            gate = self._gate_for(port)
+        conn = self.get_connection(port)
         if conn is None or not conn.is_connected:
             raise SendRefused(f"No active connection on {port}")
-        if gate is not None and gate.watch.gated:
-            raise PortGated(
-                f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
-                "Unlock the board first.")
+        if self.gate(port) is not None:
+            raise PortGated(port)
+        dev = self.get_device(port)
         if not driver_for(dev).deliver_text(conn, dev, command):
             raise SendRefused(f"The device on {port} has no text command channel.")
         for cb in self._callback_snapshot(self._on_command_sent):
