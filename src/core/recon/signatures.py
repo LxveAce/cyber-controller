@@ -35,7 +35,8 @@ def identify(port: int, greeting: bytes, http: bytes | None, tls: TlsInfo | None
     tunnel = "ssl" if tls is not None else ""
     if re.match(rb"^HTTP/\d(?:\.\d)? \d{3}\b", response):
         service = Service(name="http", method="probed", tunnel=tunnel)
-        server = re.search(rb"^Server:[ \t]*([^\r\n]*)", response, re.I | re.M)
+        headers = response.partition(b"\r\n\r\n")[0]
+        server = re.search(rb"^Server:[ \t]*([^\r\n]*)", headers, re.I | re.M)
         if server and server[1].strip():
             token = server[1].decode("utf-8", errors="replace").strip().split()[0]
             service.product, _, service.version = token.partition("/")
