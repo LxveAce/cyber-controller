@@ -47,6 +47,7 @@ def _invalid(spec: str) -> TargetError:
 
 
 def _parts(text: str) -> Iterator[str]:
+    text = re.sub(r"\s*,\s*", ",", text)
     for word in text.split():
         current = ""
         for part in word.split(","):
