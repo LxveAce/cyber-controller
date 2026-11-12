@@ -1,0 +1,72 @@
+# What a Windows release build is made from, every package at one version.
+#
+# The release job installs exactly this list into a clean Python 3.12 and nothing else:
+#
+#   python -m pip install --no-deps -r requirements-build-windows.txt
+#   python -m pip check
+#
+# It was made in a fresh virtual environment with
+#
+#   python -m pip install pyinstaller ".[desktop]"
+#   python -m pip freeze --exclude cyber-controller
+#
+# and the build it produced was started and checked (scripts/check_built_resources.py,
+# scripts/smoke_web.py). To move a version, make the list again the same way, build, run both
+# checks on the result and commit the new list with it. tests/test_build_requirements.py fails
+# when pyproject.toml asks for something this list does not pin.
+altgraph==0.17.5
+bidict==0.24.1
+blinker==1.9.0
+bottle==0.13.4
+certifi==2026.10.23
+cffi==2.1.1
+charset-normalizer==3.5.2
+click==8.5.1
+clr_loader==0.3.1
+colorama==0.4.6
+cryptography==50.0.2
+defusedxml==0.7.1
+esp-pylib==1.2.1
+esp_idf_nvs_partition_gen==0.3.0
+esptool==5.6.0
+Flask==3.1.3
+Flask-SocketIO==5.7.2
+h11==0.16.0
+idna==3.20
+intelhex==2.3.0
+itsdangerous==2.2.0
+Jinja2==3.1.6
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+packaging==26.3
+pefile==2024.8.26
+proxy_tools==0.1.0
+psutil==7.2.2
+pycparser==3.12
+pycryptodomex==3.24.2
+Pygments==2.21.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+PyQt5_sip==12.20.1
+pyserial==3.5
+python-engineio==4.15.1
+python-socketio==5.18.1
+pythonnet==3.2.1
+pywebview==6.2.1
+pywin32-ctypes==0.2.3
+PyYAML==6.0.3
+pyzipper==0.4.0
+reedsolo==1.7.0
+requests==2.34.2
+rich==15.0.0
+rich-click==1.9.9
+setuptools==84.2.1
+simple-websocket==1.1.0
+typing_extensions==4.16.0
+urllib3==2.8.0
+websockets==17.4
+Werkzeug==3.1.9
+wsproto==1.3.2
