@@ -96,8 +96,7 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
     if backend:
         log.info("Frozen Linux build: using the bundled %s webview backend "
                  "(set PYWEBVIEW_GUI to choose another)", backend)
-    # The same initialisation webview.start() performs. Doing it first tells us which renderer
-    # pywebview picked, before any window exists.
+    # We need the renderer and screen size before creating the window.
     gui = webview.initialize(backend)
     if gui.renderer == "mshtml":
         # Without the WebView2 runtime pywebview does not fail: it opens the Internet Explorer
@@ -106,15 +105,22 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
                     "the workspace.")
         return 1
 
+    from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size
+    screen = gui.get_screens()[0]
+    min_width, min_height = adaptive_minimum_size(screen.width, screen.height)
+    width, height = adaptive_launch_size(screen.width, screen.height, want_h=820)
+    # pywebview cancels downloads by default, including exports.
+    webview.settings["ALLOW_DOWNLOADS"] = True
+
     url = f"http://127.0.0.1:{port}/desktop-auth?token={quote(token, safe='')}"
 
     log.info("Opening Cyber Controller desktop window (loopback :%d)", port)
     webview.create_window(
         "Cyber Controller",
         url,
-        width=1280,
-        height=820,
-        min_size=(900, 600),
+        width=max(width, min_width),
+        height=max(height, min_height),
+        min_size=(min_width, min_height),
     )
     if backend:
         webview.start(gui=backend)
