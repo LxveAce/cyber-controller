@@ -238,7 +238,13 @@ class _WindowsProcess:
     def stop(self) -> int | None:
         if self._job:
             self._k.TerminateJobObject(self._job, 1)
-        return self.wait(15)
+        code = self.wait(15)
+        # Wait for child processes to release files before the caller removes the temporary
+        # home.
+        deadline = time.monotonic() + 10
+        while self._alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return code
 
     def close(self) -> None:
         if self._job:

@@ -250,7 +250,8 @@ class Check:
         folder = _shortcut_folder(installed_entry(self.app_id))
         ran = run_to_the_end(uninstall_command(self.directory, self.logs / "uninstall.log"),
                              600, self.visible)
-        problems = []
+        problems = ([] if ran["exit_code"] == 0 else
+                    [f"the uninstaller ended with exit code {ran['exit_code']}"])
         if self.directory.exists():
             left = sorted(path.relative_to(self.directory).as_posix()
                           for path in self.directory.rglob("*"))[:10]
