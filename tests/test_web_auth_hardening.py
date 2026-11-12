@@ -90,3 +90,23 @@ def test_wildcard_bind_adds_enumerated_lan_origin(monkeypatch):
     assert "http://192.168.1.50:8443" in origins
     assert "https://192.168.1.50:8443" in origins
     assert "http://127.0.0.1:8443" in origins  # localhost still present
+
+
+@pytest.mark.parametrize("host", ["::1", "::"])
+def test_an_ipv6_bind_accepts_the_ipv6_loopback_origin(monkeypatch, host):
+    # A browser that reaches the app as http://[::1]:<port> sends that as its Origin. Without
+    # it in the list the sign-in works and every live update is refused.
+    monkeypatch.setattr(socket, "gethostname", lambda: "testhost")
+    monkeypatch.setattr(socket, "gethostbyname_ex", lambda n: ("testhost", [], []))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [])
+    origins = webapp._compute_allowed_origins(host, 5000)
+    assert "http://[::1]:5000" in origins and "https://[::1]:5000" in origins
+    assert "http://127.0.0.1:5000" in origins
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0", "localhost"])
+def test_an_ipv4_bind_does_not_list_an_origin_nothing_listens_on(monkeypatch, host):
+    monkeypatch.setattr(socket, "gethostname", lambda: "testhost")
+    monkeypatch.setattr(socket, "gethostbyname_ex", lambda n: ("testhost", [], []))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [])
+    assert not any("[::1]" in origin for origin in webapp._compute_allowed_origins(host, 5000))

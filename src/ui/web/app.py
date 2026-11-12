@@ -3739,6 +3739,11 @@ def _compute_allowed_origins(host: str, port: int) -> list[str]:
     for h in ("127.0.0.1", "localhost"):
         origins.add(f"http://{h}:{port}")
         origins.add(f"https://{h}:{port}")
+    if host in ("::1", "::"):
+        # An IPv6 bind is reached on this computer as http://[::1]:<port>, and that is the Origin
+        # the browser sends. Without it the sign-in works and every live update is refused.
+        origins.add(f"http://[::1]:{port}")
+        origins.add(f"https://[::1]:{port}")
     hosts: list[str] = []
     if host in ("0.0.0.0", "::"):
         # Wildcard bind: a LAN client's Origin header is the server's REAL LAN IP, which is neither
