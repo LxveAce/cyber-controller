@@ -178,7 +178,7 @@ def test_a_malformed_config_is_refused_before_any_file_is_written(home):
 
 @pytest.mark.parametrize("bad", [-1, 101, True, 2.0, "3", None])
 def test_the_wipe_threshold_is_a_whole_number_from_0_to_100(home, bad):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="a whole number from 0 to 100"):
         pk.set_wipe_on_failures(bad)
     assert not gate_file(home).exists()
 
@@ -224,13 +224,44 @@ def test_a_lockout_dated_in_the_future_lasts_one_cooldown_and_is_rewritten(home,
     assert pk.check_access(password="hunter2", drives=[])[0] is True
 
 
+def locked_out_since(monkeypatch, when: float, now: float) -> None:
+    monkeypatch.setattr(pk, "_now", lambda: now)
+    pk.set_admin_password("hunter2")
+    cfg = pk.load_config()
+    cfg["failed_attempts"], cfg["last_failure_ts"] = pk._LOCKOUT_AFTER, when
+    pk.save_config(cfg)
+
+
+def test_an_unlock_attempt_on_its_own_restarts_a_lockout_dated_in_the_future(home, monkeypatch):
+    # Nothing looks at the status first here. A console start is exactly that: the first thing
+    # to read the stored time is the attempt.
+    now = 1_700_000_000.0
+    locked_out_since(monkeypatch, now + 365 * 86400, now)
+
+    assert pk.check_access(password="hunter2", drives=[])[0] is False
+
+    monkeypatch.setattr(pk, "_now", lambda: now + pk._LOCKOUT_BASE_SECS + 1)
+    assert pk.check_access(password="hunter2", drives=[])[0] is True
+
+
+def test_a_lockout_dated_in_the_future_is_one_cooldown_when_that_cannot_be_written_down(
+        home, monkeypatch):
+    # A gate file that cannot be written keeps its future date. The wait is one cooldown all
+    # the same, counted from every look.
+    now = 1_700_000_000.0
+    locked_out_since(monkeypatch, now + 365 * 86400, now)
+    monkeypatch.setattr(pk, "_restart_a_lockout_from_the_future", lambda: None)
+
+    assert pk.lockout_status()["remaining_secs"] == pk._LOCKOUT_BASE_SECS
+
+
 # -- the key file ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     "[]", "null", "7", '"text"', "{}", '{"secret": 7}', '{"secret": "ab"}',
     '{"secret": "' + "zz" * 32 + '"}', '{"secret": "' + "AB" * 32 + '"}',
     '{"secret": "' + "ab" * 33 + '"}', '{"secret": "' + "ab" * 32 + '", "secret": "x"}',
-    "{" + " " * 5000 + "}", "not json"], ids=[
+    '{"secret": "' + "ab" * 32 + '"' + " " * 5000 + "}", "not json"], ids=[
     "a list",
     "null",
     "a number",
@@ -242,13 +273,21 @@ def test_a_lockout_dated_in_the_future_lasts_one_cooldown_and_is_rewritten(home,
     "a secret in capitals",
     "a long secret",
     "the secret twice",
-    "a file too large to be a key",
+    "a key in a file too large to be one",
     "not JSON"])
 def test_a_key_file_that_is_not_a_key_gives_no_secret(home, text):
     path = home / pk.KEY_FILENAME
     path.write_text(text, encoding="utf-8")
 
     assert pk._read_key_secret(path) is None
+
+
+def test_the_same_key_in_a_file_of_ordinary_size_is_read(home):
+    # So the large one above is refused for its size and for nothing else.
+    path = home / pk.KEY_FILENAME
+    path.write_text('{"secret": "' + "ab" * 32 + '"' + " " * 500 + "}", encoding="utf-8")
+
+    assert pk._read_key_secret(path) == bytes.fromhex("ab" * 32)
 
 
 def test_a_key_file_2_0_1_wrote_gives_its_secret(home):
@@ -310,13 +349,26 @@ def test_a_header_of_the_wrong_shape_is_corrupt_and_is_never_written_over(home, 
     assert (home / "vault.hdr.json").read_bytes() == written
 
 
-@pytest.mark.parametrize("written", [b"{", b"", b"\xff\xfe{}", b"{" + b" " * 70_000 + b"}"],
+def padded_header(spaces: int) -> bytes:
+    """The 2.0.1 header with spaces before its last brace: the same header, in a larger file."""
+    return json.dumps(header()).encode("utf-8")[:-1] + b" " * spaces + b"}"
+
+
+@pytest.mark.parametrize("written", [b"{", b"", b"\xff\xfe{}", padded_header(70_000)],
                          ids=["not JSON", "empty", "invalid UTF-8", "far too large"])
 def test_a_header_that_cannot_be_read_strictly_is_corrupt(home, written):
     (home / "vault.hdr.json").write_bytes(written)
 
     assert vault.header_state() == "corrupt" and vault.factors() == []
-    assert vault.open_vault({"password": b"hunter2"}) is None
+    assert vault.open_vault({"password": GOLDEN_PASSWORD.encode()}) is None
+
+
+def test_the_same_header_in_a_file_of_ordinary_size_is_read(home):
+    # So the large one above is refused for its size and for nothing else.
+    (home / "vault.hdr.json").write_bytes(padded_header(500))
+
+    assert vault.header_state() == "ok"
+    assert vault.open_vault({"password": GOLDEN_PASSWORD.encode()}) is not None
 
 
 def test_the_header_2_0_1_wrote_is_read_and_the_names_of_an_open_change_are_admitted(home):
@@ -459,6 +511,38 @@ def test_a_present_key_that_opens_the_vault_rebuilds_it_too(golden_home, monkeyp
 
     assert pk.has_physical_key() and pk.load_config()["key"]["key_id"] == "CCK-GOLDEN01"
     assert pk.key_present() is True and pk.has_admin_password() is False
+
+
+def stick_of_another_gate(golden_home) -> Path:
+    stick = golden_home / "another-stick"
+    stick.mkdir()
+    (stick / pk.KEY_FILENAME).write_text(json.dumps(
+        {"version": 1, "key_id": "CCK-OTHER001", "secret": "cd" * 32}), encoding="utf-8")
+    return stick
+
+
+def test_a_key_that_does_not_open_the_vault_is_no_part_of_the_rebuilt_gate(
+        golden_home, monkeypatch):
+    stick = stick_of_another_gate(golden_home)
+    monkeypatch.setattr(pk, "list_removable_drives", lambda: [stick])
+    feed(monkeypatch, GOLDEN_PASSWORD)
+
+    assert access_gate.recover_cli() == 0
+
+    assert pk.verify_admin_password(GOLDEN_PASSWORD) and pk.has_physical_key() is False
+
+
+def test_a_key_that_does_not_open_the_vault_rebuilds_nothing_on_its_own(
+        golden_home, monkeypatch, capsys):
+    stick = stick_of_another_gate(golden_home)
+    monkeypatch.setattr(pk, "list_removable_drives", lambda: [stick])
+    before = gate_file(golden_home).read_bytes()
+    feed(monkeypatch, "")
+
+    assert access_gate.recover_cli() == 2
+
+    assert gate_file(golden_home).read_bytes() == before and pk.config_state() == "corrupt"
+    assert "Nothing was changed" in capsys.readouterr().err
 
 
 def test_a_wrong_password_rebuilds_nothing(golden_home, monkeypatch, capsys):
