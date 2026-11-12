@@ -28,6 +28,7 @@ class CaptureStore:
     def __init__(self, bus: EventBus | None = None, persist_path: str | None = None) -> None:
         self._captures: dict[str, CaptureRecord] = {}
         self._lock = threading.Lock()
+        self._save_lock = threading.Lock()
         self.bus = bus or EventBus()
         # Opt-in durability: given a path, the library survives across sessions — loaded on
         # construction and rewritten atomically after every mutation. Left None (the default, and
@@ -165,15 +166,16 @@ class CaptureStore:
         swallowed — the in-memory store stays authoritative for the session."""
         if not self._persist_path:
             return
-        with self._lock:
-            payload = [r.to_dict() for r in self._captures.values()]
-        tmp = self._persist_path + ".tmp"
-        try:
-            parent = os.path.dirname(self._persist_path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2)
-            os.replace(tmp, self._persist_path)
-        except OSError:
-            pass
+        with self._save_lock:
+            with self._lock:
+                payload = [r.to_dict() for r in self._captures.values()]
+            tmp = self._persist_path + ".tmp"
+            try:
+                parent = os.path.dirname(self._persist_path)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, indent=2)
+                os.replace(tmp, self._persist_path)
+            except OSError:
+                pass

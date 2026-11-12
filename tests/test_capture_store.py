@@ -5,6 +5,10 @@ hardware — pure model + store."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+from src.core import capture_store
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
@@ -178,3 +182,36 @@ def test_corrupt_persist_file_starts_empty(tmp_path):
     assert s.count == 0
     s.add(CaptureRecord(bssid="AA:BB:CC:DD:EE:FF", capture_type="pmkid"))
     assert CaptureStore(EventBus(), persist_path=str(path)).count == 1   # healed
+
+
+def test_concurrent_saves_keep_the_newest_library(tmp_path, monkeypatch):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    first_waiting = Event()
+    release_first = Event()
+
+    def paused_open(filename, *args, **kwargs):
+        if filename == str(path) + ".tmp" and not first_waiting.is_set():
+            first_waiting.set()
+            assert release_first.wait(5)
+        return open(filename, *args, **kwargs)
+
+    monkeypatch.setattr(capture_store, "open", paused_open, raising=False)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(store.add, CaptureRecord(bssid="aa:bb:cc:dd:ee:01"))
+        try:
+            assert first_waiting.wait(5)
+            second = pool.submit(store.add, CaptureRecord(bssid="aa:bb:cc:dd:ee:02"))
+            try:
+                second.result(timeout=1)
+            except TimeoutError:
+                pass
+        finally:
+            release_first.set()
+        assert first.result(timeout=5)
+        assert second.result(timeout=5)
+
+    restored = CaptureStore(persist_path=str(path))
+    assert sorted(record.bssid for record in restored.all()) == [
+        "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"
+    ]
