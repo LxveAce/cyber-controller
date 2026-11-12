@@ -41,6 +41,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A broadcast is sent to each board as a single command through the same checks. One board at its Dead Man's Switch prompt stops the whole broadcast.
 
 ### Fixed
+- Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
+- Marauder: a probe request or a deauth frame seen during a sniff is no longer listed as an access point. The wardrive log does not record them as access points either.
+- Marauder: access point names are read exactly. The two bytes the firmware prints after a name are removed even when they contain A to F, and a name that ends in two numbers keeps them.
+- Marauder: a target's number in the board's list is used only while it can be right. It is dropped when the board starts its list again, during and after a Recon mission, after `clearlist -a` or a reboot, and on a new connection. Number-based actions come back with the next scan started from the app.
+- Marauder: `list -s` is labelled as saved network names, which is what it prints. `list -c` is the station list.
 - Captured handshakes, PMKIDs and recovered keys are kept between runs. The capture library is saved as `captures.json` in the captures folder and loaded at start. Before this it lived only in memory and was empty after every restart.
 - Nothing is sent to a board waiting at its Dead Man's Switch prompt except the unlock. Before this every send path could type into it.
 - A macro with a placeholder that has no value is refused. It used to send the placeholder text to the board.
