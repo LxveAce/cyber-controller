@@ -40,6 +40,20 @@ def test_captures_dir_honors_env_override(tmp_path, monkeypatch):
     assert d == override and d.is_dir()
 
 
+def test_recon_dir_defaults_under_config_and_is_created(cfg, monkeypatch):
+    monkeypatch.delenv("CC_RECON_DIR", raising=False)
+    d = install.recon_dir()
+    assert d == cfg / "recon"
+    assert d.is_dir()
+
+
+def test_recon_dir_honors_env_override(tmp_path, monkeypatch):
+    override = tmp_path / "elsewhere" / "recon"
+    monkeypatch.setenv("CC_RECON_DIR", str(override))
+    d = install.recon_dir()
+    assert d == override and d.is_dir()
+
+
 def test_fresh_when_no_state(cfg):
     assert install.has_existing_state() is False
     assert install.classify(current="1.4.0") == "fresh"

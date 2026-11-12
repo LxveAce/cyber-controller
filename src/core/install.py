@@ -64,6 +64,20 @@ def captures_dir() -> Path:
     return d
 
 
+def recon_dir() -> Path:
+    """The folder for Recon scans: ``$CC_RECON_DIR`` or ``~/.cyber-controller/recon``.
+
+    Every scan the Recon view runs or imports is kept under it until the user deletes it.
+    Created on first use; falls back to the path even if the mkdir fails."""
+    env = os.environ.get("CC_RECON_DIR")
+    d = Path(env) if env else (_CONFIG_DIR / "recon")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        log.debug("could not create recon dir %s", d, exc_info=True)
+    return d
+
+
 def _version_file() -> Path:
     return _CONFIG_DIR / ".installed_version"
 
