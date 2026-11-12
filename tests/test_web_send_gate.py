@@ -752,6 +752,9 @@ class _Booted:
     def write(self, data, now):
         return []
 
+    def due(self, now):
+        return []
+
 
 def _gate_board(rig, monkeypatch, password="hunter2"):
     """A simulated Dead Man's Switch board on COM7 that the app saw boot."""

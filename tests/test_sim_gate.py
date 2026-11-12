@@ -38,6 +38,9 @@ class Behind:
         self.got += data
         return []
 
+    def due(self, now):
+        return []
+
 
 def gate(**options):
     board = Gate(PASSWORD, **options)

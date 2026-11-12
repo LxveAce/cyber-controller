@@ -43,11 +43,16 @@ class Printed:
 
 
 class Firmware(Protocol):
-    """What a simulated connection drives: a board that can be powered and written to."""
+    """What a simulated connection drives: a board that can be powered and written to, and
+    that may print by itself as time passes."""
 
     def power_on(self, now: float) -> list[Printed]: ...
 
     def write(self, data: bytes, now: float) -> list[Printed]: ...
+
+    def due(self, now: float) -> list[Printed]:
+        """What the board printed by itself since it was last asked, up to *now*."""
+        ...
 
 
 def wrong_line(left: int) -> str:
@@ -136,6 +141,10 @@ class Gate:
             elif len(self._line) < LINE_KEPT:   # GI:94-95: more than fits is dropped
                 self._line.append(byte)
         return out
+
+    def due(self, now: float) -> list[Printed]:
+        """The gate prints only in answer to a line. The firmware it let through may not."""
+        return self.behind.due(now) if self.unlocked and self.behind is not None else []
 
     def _read_time(self, now: float) -> float:
         """The time the next byte is read, after any reads that ran out before it came.
@@ -248,6 +257,9 @@ class BootLog:
     def write(self, data: bytes, now: float) -> list[Printed]:
         return self.then.write(data, max(now, self._started_at + self.seconds))
 
+    def due(self, now: float) -> list[Printed]:
+        return self.then.due(now) if now >= self._started_at + self.seconds else []
+
 
 class Silent:
     """A board that prints nothing and ignores everything."""
@@ -256,4 +268,7 @@ class Silent:
         return []
 
     def write(self, data: bytes, now: float) -> list[Printed]:
+        return []
+
+    def due(self, now: float) -> list[Printed]:
         return []
