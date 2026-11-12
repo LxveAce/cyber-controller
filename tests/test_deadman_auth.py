@@ -1,9 +1,5 @@
-"""Dead Man's Switch serial auth detection (src/core/deadman_auth.py).
-
-Verifies the prompt/result patterns match the deadmans-switch boot-gate's ACTUAL serial strings
-(`suicide-gate: enter ...` / `suicide-gate: wrong. attempts left: N` / `suicide-gate: locked for Ns.`),
-that a detected prompt triggers exactly one password send, and that benign `SM>{...}` status JSON is
-never mistaken for an auth prompt (it must be safe to poll).
+"""An unlock prompt warrants one reply. Status polling and failure notices must never trigger
+one.
 """
 
 from __future__ import annotations
@@ -27,7 +23,7 @@ def test_real_prompt_triggers_one_send():
         sent.append,
     )
     assert handled is True
-    assert sent == ["s3cret"]
+    assert sent == ["unlock s3cret"]
 
 
 def test_wrong_attempt_line_is_a_failure():

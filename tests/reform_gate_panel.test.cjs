@@ -15,12 +15,16 @@ const plain = value => JSON.parse(JSON.stringify(value));
 async function settle() { for (let n = 0; n < 12; n++) await Promise.resolve(); }
 
 const PROMPT = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase.";
+const CONFIRM = "suicide-gate: `wipe` requires the password to authenticate. enter password to " +
+  "confirm (a wrong password counts as a failed attempt); empty line to abort.";
+const waiting = { port: 'COM7', prompt: PROMPT, notice: '', attempts_left: null, erase_asked: false };
+const asking = { port: 'COM7', prompt: PROMPT, notice: CONFIRM, attempts_left: null, erase_asked: true };
 
 function page({ gates = [], unlock = [] } = {}) {
   const elements = {};
   const element = id => (elements[id] = elements[id] || { id, hidden: true, textContent: '', value: '', listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; } });
-  const posts = [], messages = [], stateReplies = [];
+  const posts = [], messages = [], stateReplies = [], deviceRefreshes = [];
   const serverGates = { current: gates };
   const context = vm.createContext({
     Number, Array,
@@ -28,6 +32,7 @@ function page({ gates = [], unlock = [] } = {}) {
     selectedPort: 'COM7',
     safetyState: { armed: false, armed_rules: [], gates: [] },
     refreshArmed: () => {},
+    refreshDevices: () => { deviceRefreshes.push(true); return Promise.resolve(); },
     setDevMsg: text => messages.push(text),
     getJSON: url => { stateReplies.push(url); return Promise.resolve({ gates: serverGates.current }); },
     postForAnswer: (url, body) => { posts.push({ url, body }); return Promise.resolve(unlock.shift()); },
@@ -39,7 +44,7 @@ function page({ gates = [], unlock = [] } = {}) {
     element('gate-panel').listeners.submit({ preventDefault() { prevented = true; } });
     return prevented;
   };
-  return { context, element, posts, messages, serverGates, submit, stateReplies };
+  return { context, element, posts, messages, serverGates, submit, stateReplies, deviceRefreshes };
 }
 
 test('the panel is hidden until the selected port is gated', async () => {
@@ -78,6 +83,7 @@ test('unlock sends the password once, clears the field, and reports success outs
   assert.deepEqual(p.messages, ['unlocked COM7. Press Identify to find out what it runs.']);
   assert.equal(p.element('gate-panel').hidden, true);
   assert.equal(p.element('gate-status').textContent, '');
+  assert.equal(p.deviceRefreshes.length, 1, 'the connection line and Identify do not wait for the poll');
 });
 
 test('a refused unlock says so and keeps the panel with the new attempt count', async () => {
@@ -91,6 +97,42 @@ test('a refused unlock says so and keeps the panel with the new attempt count', 
   assert.equal(p.element('gate-status').textContent, 'The board refused that password.');
   assert.equal(p.element('gate-panel').hidden, false);
   assert.equal(p.element('gate-attempts').textContent, 'The firmware reports 1 attempt left.');
+  assert.equal(p.deviceRefreshes.length, 0);
+  await p.context.refreshSafetyState();
+  assert.equal(p.element('gate-status').textContent, 'The board refused that password.', 'a poll that changes nothing keeps it');
+});
+
+test('what an earlier unlock came to is not left under a board that changed state', async () => {
+  const p = page({ gates: [waiting],
+    unlock: [{ ok: true, status: 200, data: { status: 'refused', unlocked: false } }] });
+  await p.context.refreshSafetyState();
+  p.submit('nope');
+  await settle();
+  assert.equal(p.element('gate-status').textContent, 'The board refused that password.');
+
+  p.serverGates.current = [asking];
+  await p.context.refreshSafetyState();
+  assert.equal(p.element('gate-status').textContent, '');
+
+  p.element('gate-status').textContent = 'left over';
+  p.serverGates.current = [waiting];
+  await p.context.refreshSafetyState();
+  assert.equal(p.element('gate-status').textContent, '');
+});
+
+test('what an unlock came to on one board is not shown under another', async () => {
+  const other = { port: 'COM9', prompt: PROMPT, notice: '', attempts_left: null, erase_asked: false };
+  const p = page({ gates: [waiting, other],
+    unlock: [{ ok: true, status: 200, data: { status: 'refused', unlocked: false } }] });
+  await p.context.refreshSafetyState();
+  p.submit('nope');
+  await settle();
+  assert.equal(p.element('gate-status').textContent, 'The board refused that password.');
+
+  p.context.selectedPort = 'COM9';
+  p.context.renderGatePanel();
+  assert.equal(p.element('gate-panel').hidden, false);
+  assert.equal(p.element('gate-status').textContent, '');
 });
 
 test('silence from the board is reported as silence', async () => {
@@ -116,6 +158,59 @@ test('a server refusal is shown and nothing is sent for an empty password', asyn
   assert.equal(p.element('gate-status').textContent, "COM7 is not waiting at a Dead Man's Switch prompt.");
 });
 
+test('a board that asks to confirm an erase gets no password field', async () => {
+  const p = page({ gates: [asking] });
+  p.element('gate-password').value = 'hunter2';
+  await p.context.refreshSafetyState();
+
+  assert.equal(p.element('gate-panel').hidden, false);
+  assert.equal(p.element('gate-entry').hidden, true);
+  assert.equal(p.element('gate-erase').hidden, false);
+  assert.equal(p.element('gate-password').value, '');
+  assert.equal(p.element('gate-title-text').textContent, 'This board is asking for its password to confirm an erase.');
+  assert.equal(p.element('gate-lead').textContent, 'The password would erase it now, so nothing is sent to it. The board printed:');
+  assert.equal(p.element('gate-prompt').textContent, PROMPT + '\n' + CONFIRM);
+});
+
+test('the password field comes back when the board shows its prompt again', async () => {
+  const p = page({ gates: [asking] });
+  await p.context.refreshSafetyState();
+  p.serverGates.current = [waiting];
+  await p.context.refreshSafetyState();
+
+  assert.equal(p.element('gate-entry').hidden, false);
+  assert.equal(p.element('gate-erase').hidden, true);
+  assert.equal(p.element('gate-title-text').textContent, "This board is waiting at its Dead Man's Switch prompt.");
+  assert.equal(p.element('gate-lead').textContent, 'Nothing is sent to it until it is unlocked. The board printed:');
+});
+
+test('an unlock the board takes for a request to erase says so and takes the field away', async () => {
+  const p = page({ gates: [waiting],
+    unlock: [{ ok: true, status: 200, data: { status: 'erase-asked', unlocked: false } }] });
+  await p.context.refreshSafetyState();
+  p.serverGates.current = [asking];
+
+  p.submit('hunter2');
+  await settle();
+  assert.equal(p.element('gate-status').textContent, 'The board took that line for a request to erase. Nothing more is sent to it.');
+  assert.equal(p.element('gate-entry').hidden, true);
+  assert.equal(p.element('gate-erase').hidden, false);
+  assert.deepEqual(p.messages, []);
+});
+
+test('the refusal of a board that is already asking is shown as the server worded it', async () => {
+  const refusal = 'COM7 is asking for its password to confirm an erase. The password was not sent, ' +
+    'because it would erase the board. Restart the board to get its unlock prompt back.';
+  const p = page({ gates: [waiting], unlock: [{ ok: false, status: 409, data: { error: refusal } }] });
+  await p.context.refreshSafetyState();
+  p.serverGates.current = [asking];
+
+  p.submit('hunter2');
+  await settle();
+  assert.equal(p.element('gate-status').textContent, refusal);
+  assert.equal(p.element('gate-entry').hidden, true);
+});
+
 test('a late answer to an older state request does not overwrite a newer one', async () => {
   const replies = [];
   const p = page();
@@ -136,4 +231,16 @@ test('the panel markup has a labelled password field and the wipe warning', () =
   assert.equal(/id="gate-password"[^>]*\sname=/.test(panel), false);
   assert.match(panel, /Wrong attempts can make the firmware wipe the board\./);
   assert.match(panel, /id="gate-attempts"/);
+});
+
+test('the markup keeps the password field apart from the erase notice, which starts hidden', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const panel = html.slice(html.indexOf('id="gate-panel"'), html.indexOf('</form>', html.indexOf('id="gate-panel"')));
+  const entry = panel.slice(panel.indexOf('id="gate-entry"'), panel.indexOf('id="gate-erase"'));
+  assert.match(entry, /id="gate-password"/);
+  assert.match(entry, /id="gate-unlock"/);
+  assert.match(panel, /<div class="kv" id="gate-erase" hidden /);
+  assert.match(panel, /Restart the board with its reset button, or unplug it and plug it in again\./);
+  assert.match(panel, /id="gate-title-text"/);
+  assert.match(panel, /id="gate-lead"/);
 });

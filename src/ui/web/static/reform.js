@@ -358,9 +358,12 @@
 
   // `safetyState.gates` lists the boards waiting at a Dead Man's Switch prompt. A line typed at
   // that prompt can count as a wrong password and the firmware wipes the board after too many,
-  // so the server refuses every write to such a port except the unlock below.
+  // so the server refuses every write to such a port except the unlock below. A board that asks
+  // for its password to confirm an erase (`erase_asked`) gets nothing at all: the password would
+  // erase it. The panel then shows no password field, only how to get the prompt back.
   var safetyRequest = 0;
   var gatePanel = document.getElementById("gate-panel");
+  var gateShown = "";   // the board and the state the panel last showed
   function gateFor(port) {
     return safetyState.gates.filter(function (g) { return g.port === port; })[0] || null;
   }
@@ -368,7 +371,21 @@
     if (!gatePanel) return;
     var gate = selectedPort ? gateFor(selectedPort) : null;
     gatePanel.hidden = !gate;
-    if (!gate) { document.getElementById("gate-status").textContent = ""; return; }
+    var asked = !!gate && gate.erase_asked === true;
+    // What an earlier unlock came to is said about one board in one state.
+    var showing = gate ? selectedPort + (asked ? " asking" : " waiting") : "";
+    if (showing !== gateShown) document.getElementById("gate-status").textContent = "";
+    gateShown = showing;
+    if (!gate) return;
+    document.getElementById("gate-title-text").textContent = asked ?
+      "This board is asking for its password to confirm an erase." :
+      "This board is waiting at its Dead Man's Switch prompt.";
+    document.getElementById("gate-lead").textContent = asked ?
+      "The password would erase it now, so nothing is sent to it. The board printed:" :
+      "Nothing is sent to it until it is unlocked. The board printed:";
+    document.getElementById("gate-entry").hidden = asked;
+    document.getElementById("gate-erase").hidden = !asked;
+    if (asked) document.getElementById("gate-password").value = "";
     document.getElementById("gate-prompt").textContent =
       [gate.prompt, gate.notice].filter(Boolean).join("\n") || "(the board printed no prompt text)";
     document.getElementById("gate-attempts").textContent = Number.isSafeInteger(gate.attempts_left) ?
@@ -393,11 +410,22 @@
     status.textContent = "Sending the unlock to " + port + "…";
     postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
       var answer = res.data || {};
-      if (!res.ok) status.textContent = answer.error || "The unlock could not be sent.";
-      else if (answer.unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
-      else if (answer.status === "refused") status.textContent = "The board refused that password.";
-      else status.textContent = "The board did not answer. It may still be waiting at its prompt.";
-      return refreshSafetyState();
+      var unlocked = res.ok && answer.unlocked === true;
+      var outcome = !res.ok ? answer.error || "The unlock could not be sent." :
+        unlocked ? "" :
+        answer.status === "refused" ? "The board refused that password." :
+        answer.status === "erase-asked" ? "The board took that line for a request to erase. Nothing more is sent to it." :
+        "The board did not answer. It may still be waiting at its prompt.";
+      if (unlocked) setDevMsg("unlocked " + port + ". Press Identify to find out what it runs.");
+      // The outcome is written now, and again once the panel took the board's new state, which
+      // clears it. After an unlock the device list is read again at once, for the connection
+      // line and the Identify button. Identify stays hidden while a gate is listed, so the gate
+      // goes first.
+      status.textContent = outcome;
+      return refreshSafetyState().then(function () {
+        status.textContent = outcome;
+        if (unlocked) refreshDevices();
+      });
     }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
   });
 
