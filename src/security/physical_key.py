@@ -88,7 +88,7 @@ def load_config() -> dict:
         return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None}
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         # A config file EXISTS but can't be read/parsed. Do NOT collapse this to the unconfigured
         # default (that would silently turn a gate the owner configured into a no-op that grants
         # access — SEC-C2). Mark it corrupt so the gate fails CLOSED. An ABSENT file (above) stays a

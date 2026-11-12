@@ -176,6 +176,19 @@ def test_corrupt_gate_config_fails_closed(temp_gate):
     assert ok is False
 
 
+def test_a_gate_config_that_is_not_utf8_fails_closed_without_raising(temp_gate):
+    """Bytes that are not text are one more way for the file to be unreadable. Reading it used
+    to raise, which took the unlock, the status commands and every web request down with it."""
+    pk.set_admin_password("secret")
+    pk.set_policy("password")
+    temp_gate.write_bytes(b'{"version": 1, "policy": "\xff\xfe"}')
+
+    assert pk.load_config().get("__corrupt__") is True
+    assert pk.config_is_corrupt() is True
+    ok, reason = pk.check_access(password="secret")
+    assert ok is False and "corrupt" in reason.lower()
+
+
 def test_absent_gate_config_is_still_a_noop(temp_gate):
     """A truly-absent config (fresh install) must remain a no-op that grants — only a CORRUPT
     (present-but-unreadable) config fails closed, so a new user is never locked out."""
