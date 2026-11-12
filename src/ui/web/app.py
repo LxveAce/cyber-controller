@@ -2446,7 +2446,8 @@ def create_app(
         state = device_manager.listen(port)
         # What the connect itself wrote to the board, so the page never has to guess. None: no
         # probe ran and nothing was written. A board can be probed and still be unknown, or turn
-        # out to be at its gate, and then the probe line may have counted as an attempt.
+        # out to be at its gate, and then the probe line may have counted as an attempt. "sent"
+        # is None when the probe failed in a way that leaves what it wrote unknown.
         probe = None
         if state is PortState.UNKNOWN:
             try:
@@ -2455,10 +2456,13 @@ def create_app(
                 pass  # the setting is off, or the gate showed. Nothing was written
             except Exception:  # noqa: BLE001 -- a connect must still succeed without it
                 log.debug("web connect probe failed on %s", port, exc_info=True)
+                probe = {"sent": None, "alive": False, "identified": False, "gated": False,
+                         "stale": False}
             else:
                 if result is not None:
                     probe = {"sent": result.sent, "alive": result.alive,
-                             "identified": result.identified, "gated": result.gated}
+                             "identified": result.identified, "gated": result.gated,
+                             "stale": result.stale}
             state = device_manager.port_state(port)
         identified = state is PortState.IDENTIFIED
         _audit("device_connect", user=session.get("user"), port=port)
@@ -2500,8 +2504,13 @@ def create_app(
             log.exception("identify failed on %s", port)
             return jsonify({"error": "internal error identifying the board"}), 500
         if result is None:
-            return jsonify({"error": f"The connection on {port} changed while the board was "
-                                     "being identified. Nothing was recorded."}), 409
+            return jsonify({"error": f"No active connection on {port}"}), 400
+        if result.stale:
+            went_out = (" A command had already been sent to the board."
+                        if result.sent else " No command had been sent yet.")
+            return jsonify({"error": f"The connection on {port}, or the firmware chosen for it, "
+                                     "changed while the board was being identified, so the "
+                                     "answer was dropped." + went_out}), 409
         _audit("device_identify", user=session.get("user"), port=port,
                identified=result.identified, gated=result.gated)
         if result.gated:

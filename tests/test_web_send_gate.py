@@ -459,7 +459,57 @@ def test_connect_reports_a_probe_that_proved_nothing(rig, monkeypatch, settings)
     body = rig.post("/api/connect", {"port": "COM7"}).get_json()
     assert built[0].wire == ["help\n"]
     assert body["identified"] is False and body["state"] == "unknown"
-    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": False}
+    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": False,
+                             "stale": False}
+
+
+def test_connect_reports_a_probe_whose_answer_was_dropped(rig, monkeypatch, settings):
+    # The probe wrote its line, and then its result no longer applied: a firmware was picked
+    # for the port in the meantime. The reply must not read as if nothing had been written.
+    settings(identify=True)
+    built = _plug(rig, monkeypatch, reply=MARAUDER_REPLY)
+    write = FakeSerial.write
+
+    def write_then_choose(self, text):
+        rig.dm.set_firmware("COM7", "flipper", forced=True)
+        return write(self, text)
+
+    monkeypatch.setattr(FakeSerial, "write", write_then_choose)
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert built[0].wire[0] in ("help\n", "help\r")
+    assert body["identified"] is False
+    assert body["probe"]["stale"] is True and body["probe"]["sent"] >= 1
+
+
+def test_connect_does_not_guess_what_a_probe_that_failed_had_sent(rig, monkeypatch, settings):
+    settings(identify=True)
+    _plug(rig, monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the probe failed part way")
+
+    monkeypatch.setattr(rig.dm, "identify", broken)
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["status"] == "connected" and body["identified"] is False
+    assert body["probe"] == {"sent": None, "alive": False, "identified": False, "gated": False,
+                             "stale": False}
+
+
+def test_identify_whose_answer_was_dropped_says_a_command_went_out(rig, monkeypatch):
+    conn = _connected(rig, monkeypatch, reply=MARAUDER_REPLY)
+    write = FakeSerial.write
+
+    def write_then_choose(self, text):
+        rig.dm.set_firmware("COM7", "flipper", forced=True)
+        return write(self, text)
+
+    monkeypatch.setattr(FakeSerial, "write", write_then_choose)
+    response = rig.post("/api/device/identify", {"port": "COM7"})
+    assert response.status_code == 409
+    error = response.get_json()["error"]
+    assert "answer was dropped" in error and "had already been sent" in error
+    assert "Nothing" not in error
+    assert conn.wire and _devices(rig)["COM7"]["port_state"] == "unknown"
 
 
 def test_connect_reports_a_gate_its_own_probe_ran_into(rig, monkeypatch, settings):
@@ -469,7 +519,8 @@ def test_connect_reports_a_gate_its_own_probe_ran_into(rig, monkeypatch, setting
     body = rig.post("/api/connect", {"port": "COM7"}).get_json()
     assert built[0].wire == ["help\n"]
     assert body["state"] == "gated" and body["gate"]["attempts_left"] == 1
-    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": True}
+    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": True,
+                             "stale": False}
 
 
 def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(

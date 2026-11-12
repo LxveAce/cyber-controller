@@ -171,6 +171,25 @@ test('a connect that asked the board never claims it sent nothing', () => {
   for (const text of [silent, unproven, gated]) assert(!/nothing|sent it nothing/i.test(text), text);
 });
 
+test('a probe whose answer was dropped, or whose outcome is not known, is not called no write', () => {
+  const p = page();
+  const say = reply => p.context.connectMessage('COM7', reply);
+  const dropped = say({ identified: false, probe: { sent: 1, alive: false, gated: false, stale: true } });
+  const unknown = say({ identified: false, probe: { sent: null, alive: false, gated: false, stale: false } });
+  const gateUnknown = say({ gate: GATE, probe: { sent: null, alive: false, gated: false, stale: false } });
+  assert.match(dropped, /was asked what it runs/);
+  assert.match(dropped, /answer was dropped/);
+  assert.equal(unknown, 'connected COM7. It is not identified. Whether connecting sent it a command is not known.');
+  assert.match(gateUnknown, /waiting at its Dead Man's Switch prompt/);
+  assert.match(gateUnknown, /Whether connecting sent it a command is not known/);
+  for (const text of [dropped, unknown, gateUnknown]) {
+    assert(!/nothing was sent|sent it nothing/i.test(text), text);
+  }
+  // Dropped with nothing written is a known no-write.
+  assert.equal(say({ identified: false, probe: { sent: 0, alive: false, gated: false, stale: true } }),
+    'connected COM7. Not identified yet. Connecting sent it nothing.');
+});
+
 test('the panel for an unknown board makes no claim about what was sent', () => {
   const panel = template.slice(template.indexOf('id="identify-panel"'),
     template.indexOf('id="identify-status"'));

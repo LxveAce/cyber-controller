@@ -759,8 +759,10 @@ class DeviceManager:
         back. ``identified``: a line only that firmware prints came back, on this connection, in
         answer to this probe. ``gated``: the board showed its Dead Man's Switch gate, which
         overrides both. A firmware picked by hand or remembered from an earlier connection is not
-        proof. Returns ``None`` when the port has no live connection, or when the connection or
-        the firmware selection changed while the probe waited: such a result changes nothing.
+        proof. Returns ``None`` when the port has no live connection: nothing was written. When
+        the connection or the firmware selection changed while the probe waited, the result comes
+        back marked ``stale``: it changes nothing and proves nothing, and its ``sent`` still says
+        what the probe had written by then.
 
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
@@ -803,7 +805,9 @@ class DeviceManager:
                         or self._connections.get(port) is not conn
                         or not conn.is_connected
                         or (dev.firmware, dev.firmware_forced) != selection):
-                    return None  # Superseded result: neither publish it nor notify consumers.
+                    # Superseded: neither publish it nor notify consumers. What it wrote is
+                    # still a fact the caller may have to tell a person.
+                    return result.dropped()
                 wire = self._wire_for(port)
                 if self._state(conn, wire) is PortState.GATED:
                     # The gate answered the probe. Nothing the board said counts as a banner.

@@ -365,15 +365,24 @@
   // identified, or that turns out to be at its gate, may have been written to all the same, so
   // "nothing was sent" is said only when nothing was.
   function connectMessage(port, reply) {
-    var asked = !!(reply && reply.probe && reply.probe.sent > 0);
+    var probe = reply && reply.probe;
+    var asked = !!(probe && probe.sent > 0);
+    // A probe that failed part way leaves what it wrote unknown. Then nothing is claimed.
+    var unknown = !!(probe && typeof probe.sent !== "number");
+    var notKnown = " Whether connecting sent it a command is not known.";
     if (reply && reply.gate) {
+      if (unknown) return "connected " + port + ". It is waiting at its Dead Man's Switch prompt." + notKnown;
       return "connected " + port + (asked ?
         ". It answered from its Dead Man's Switch prompt when it was asked what it runs. That command may have counted as a failed attempt." :
         ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.");
     }
     if (reply && reply.identified) return "connected " + port + ". Identified as " + reply.firmware + ".";
+    if (unknown) return "connected " + port + ". It is not identified." + notKnown;
     if (!asked) return "connected " + port + ". Not identified yet. Connecting sent it nothing.";
-    return "connected " + port + (reply.probe.alive ?
+    if (probe.stale) {
+      return "connected " + port + ". It was asked what it runs, and the answer was dropped because the connection or the firmware choice changed meanwhile. It is not identified.";
+    }
+    return "connected " + port + (probe.alive ?
       ". It was asked what it runs and its answer did not say. It is not identified." :
       ". It was asked what it runs and did not answer. It is not identified.");
   }

@@ -251,7 +251,7 @@ def test_stale_probe_cannot_publish_over_current_binding(wired, monkeypatch, sup
                 assert identify(dm, conn.port).banner == "new"
         finally:
             resume.set()
-        assert old.result(timeout=3) is None
+        assert old.result(timeout=3).stale
     expected = "marauder" if supersede == "rebind-same" else "halehound"
     assert hub.ingestor.parser_for(conn.port).protocol_name == expected
     assert device.fw_banner != "old"
@@ -335,10 +335,10 @@ def test_probe_state_events_belong_to_current_connection(monkeypatch, binding, c
                 resume.set()
             result = pending.result(timeout=3)
         if change == "same-object-reconnect":
-            assert result is None and device.firmware == ""
+            assert result.stale and device.firmware == ""
             assert hub.ingestor.parser_for(conn.port).protocol_name == "marauder"
         else:
-            assert result is not None and device.firmware == "ghost-esp"
+            assert not result.stale and device.firmware == "ghost-esp"
             assert hub.ingestor.parser_for(conn.port).protocol_name == "ghost-esp"
     finally:
         resume.set()

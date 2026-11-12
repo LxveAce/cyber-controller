@@ -61,8 +61,10 @@ class HandshakeResult:
     ``gated``: the board showed its Dead Man's Switch gate. That overrides the other two.
 
     ``sent`` counts the probe lines or frames that were written, or may have been. A result with
-    none written proves nothing, whatever the board printed meanwhile. ``health`` is the same
-    vocabulary as ``Device.health``, plus ``"gated"``."""
+    none written proves nothing, whatever the board printed meanwhile. ``stale`` marks a result
+    that was dropped because the connection or the firmware choice changed while the probe ran:
+    it says nothing about the board, and still says what was written. ``health`` is the same
+    vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``."""
 
     health: str
     banner: str = ""
@@ -73,6 +75,11 @@ class HandshakeResult:
     gated: bool = False
     firmware: str = ""
     sent: int = 0
+    stale: bool = False
+
+    def dropped(self) -> "HandshakeResult":
+        """This result once it no longer applies: only the count of what was written is kept."""
+        return HandshakeResult(health="stale", sent=self.sent, stale=True)
 
     def at_gate(self) -> "HandshakeResult":
         """The result for a probe the gate answered: nothing it printed is a banner or proof."""

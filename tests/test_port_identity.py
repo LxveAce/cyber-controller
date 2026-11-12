@@ -55,6 +55,7 @@ class Board:
         self.frames: list[bytes] = []
         self.answers = dict(answers or {})
         self.broken = False
+        self.on_write = None
         self.hold: threading.Event | None = None
         self.writing = threading.Event()
         self._on_open = list(on_open)
@@ -108,6 +109,8 @@ class Board:
         if self.hold is not None:
             self.hold.wait(5)
         self.wire.append(text)
+        if self.on_write is not None:
+            self.on_write()
         for line in self.answers.get(text, ()):
             self.emit(line)
 
@@ -270,7 +273,8 @@ def test_a_stale_result_for_a_replaced_connection_changes_nothing(plug, monkeypa
     board.hold.set()
     probe.join(5)
 
-    assert results == [None]
+    assert results[0].stale and not results[0].identified
+    assert results[0].sent == 1, "the line that was in flight went out, and the result says so"
     assert manager.port_state(replacement.port) is PortState.UNKNOWN
     device = manager.get_device(replacement.port)
     assert device.firmware == "" and device.fw_banner == "" and device.health == "unknown"
@@ -812,3 +816,23 @@ def test_a_probe_of_the_gateway_says_nothing_about_the_node_behind_it(plug):
     assert manager.port_state(link.port) is PortState.UNKNOWN
     with pytest.raises(NotIdentified):
         manager.send_text(link.port, "scanap", origin=AUTOMATIC)
+
+
+def test_a_probe_dropped_as_stale_still_says_what_it_wrote(plug):
+    # A person picks a firmware for the port while the probe's first line is going out. The
+    # probe's answer is dropped, and the line it wrote was still written.
+    manager, board = plug(answers=MARAUDER)
+    board.on_write = lambda: manager.set_firmware(board.port, "flipper", forced=True)
+
+    result = identify(manager, board)
+    assert board.wire[0] == "help"
+    assert result is not None and result.stale and result.sent >= 1
+    assert not result.identified and not result.alive and result.banner == ""
+    assert manager.port_state(board.port) is PortState.UNKNOWN
+    assert manager.get_device(board.port).firmware == "flipper"    # the person's choice stands
+
+
+def test_identify_returns_nothing_only_when_there_was_no_connection_to_write_to():
+    manager = DeviceManager()
+    manager.add_device(Device(port="COM7"))
+    assert manager.identify("COM7", origin=PERSON, settle=0) is None
