@@ -13,3 +13,7 @@ src/config/tools/*.pack -text binary
 data/recon/device_catalog.json -text
 data/recon/device_catalog.schema.json -text
 data/recon/PROVENANCE.md -text
+
+# tests/test_storage_from_2_0_1.py needs the exact bytes written by release 2.0.1.
+tests/golden/storage_2_0_1/data/** -text
+tests/golden/storage_2_0_1/usb/** -text

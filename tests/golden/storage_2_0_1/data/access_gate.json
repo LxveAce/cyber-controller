@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "policy": "either",
+  "password": {
+    "salt": "b18dee9f7bb54245d95a9f6cf37ceffa",
+    "hash": "b50846b226398f395732ee4bf2a6b1fce9ade2c4616111c13d90cfa878a322bb",
+    "n": 32768,
+    "r": 8,
+    "p": 1
+  },
+  "key": {
+    "salt": "4fe974e035674e633cccc80091a87581",
+    "hash": "c836f87c4518dbb4cc10b2e8f8831b269518bffe9410d0fa688c172ff712eeae",
+    "n": 32768,
+    "r": 8,
+    "p": 1,
+    "key_id": "CCK-GOLDEN01"
+  }
+}

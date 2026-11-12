@@ -70,6 +70,9 @@ firmware_vault/
 vault.enc
 vault.hdr.json
 .cyber-controller/
+# The one exception: the files a 2.0.1 install writes, kept as test data for a throwaway password.
+!tests/golden/storage_2_0_1/data/vault.enc
+!tests/golden/storage_2_0_1/data/vault.hdr.json
 suicide-marauder/
 
 # Dead Man's Switch host-provisioner output (guardcfg.bin = per-device hashed pw + salt; owner-only, never commit)
