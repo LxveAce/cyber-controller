@@ -29,9 +29,22 @@ def _reset_touch():
     TM.set_touch_mode("auto")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_drive_scan(monkeypatch):
+    """The PowerShell scan can outlive the tab. Destroying a running Qt thread aborts the
+    interpreter.
+    """
+    import src.ui.qt.software_tab as ST
+    monkeypatch.setattr(ST.sd, "detect_sd_cards", lambda *_a, **_k: [])
+
+
 def _tab():
     from src.ui.qt.software_tab import SoftwareTab
-    return SoftwareTab()
+    tab = SoftwareTab()
+    if tab._drive_scan is not None:
+        tab._drive_scan.wait()
+    QApplication.processEvents()
+    return tab
 
 
 def test_top_row_stacks_on_compact(qapp):
