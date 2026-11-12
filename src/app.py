@@ -129,8 +129,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--recover-gate",
         action="store_true",
-        help="Rebuild an access-gate configuration that cannot be read, from the admin password "
-             "or an inserted key that opens the encrypted vault, then exit.",
+        help="Rebuild an access-gate configuration that cannot be read, from the admin password, "
+             "the recovery code or an inserted key that opens the encrypted vault, then exit.",
+    )
+    parser.add_argument(
+        "--new-recovery-code",
+        action="store_true",
+        help="Make a recovery code for the access gate and show it once, then exit. Typed at the "
+             "unlock prompt, it stands in for a forgotten password or a lost key.",
+    )
+    parser.add_argument(
+        "--remove-recovery-code",
+        action="store_true",
+        help="Make the access gate accept no recovery code any more, then exit.",
     )
     parser.add_argument(
         "--flash-tails",
@@ -782,12 +793,13 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         # It runs with no unlock, because it is for a gate file that cannot be read. What it
         # asks for instead is a factor that opens the vault, and it refuses any other state.
         if (args.create_physical_key or args.set_admin_password or args.gate_policy
-                or args.clear_gate):
+                or args.clear_gate or args.new_recovery_code or args.remove_recovery_code):
             print("--recover-gate runs on its own.", file=sys.stderr)
             return 1
         return _ag.recover_cli()
     _non_clear_gate_mutation = (
         args.create_physical_key or args.set_admin_password or args.gate_policy
+        or args.new_recovery_code or args.remove_recovery_code
     )
     _gate_mutation = _non_clear_gate_mutation or args.clear_gate
     if _gate_mutation:
@@ -822,6 +834,10 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         return _ag.set_password_cli()
     if args.gate_policy:
         return _ag.set_policy_cli(args.gate_policy)
+    if args.new_recovery_code:
+        return _ag.recovery_code_cli()
+    if args.remove_recovery_code:
+        return _ag.remove_recovery_code_cli()
     if args.clear_gate:
         return _ag.clear_cli()
 

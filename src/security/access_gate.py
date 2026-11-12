@@ -21,9 +21,8 @@ from contextlib import contextmanager
 from typing import Optional, Tuple
 
 from src.core.display import can_show_windows
-from src.security import gate_admin
+from src.security import gate_admin, recovery_code, vault
 from src.security import physical_key as pk
-from src.security import vault
 from src.security.macro_storage_owner import storage_fence
 
 log = logging.getLogger(__name__)
@@ -31,6 +30,8 @@ log = logging.getLogger(__name__)
 _MAX_TRIES = 5
 _CURRENT_VAULT: Optional["vault.Vault"] = None
 _VAULT_SESSION_LOCK = threading.RLock()
+#: True when the unlock that started this session was made with a recovery code.
+_UNLOCKED_WITH_RECOVERY = False
 
 
 def get_current_vault() -> Optional["vault.Vault"]:
@@ -51,9 +52,10 @@ def vault_session(*, wait: bool = True):
 
 def revoke_current_vault() -> None:
     """Forget the open vault. Protected data is locked again for this process."""
-    global _CURRENT_VAULT
+    global _CURRENT_VAULT, _UNLOCKED_WITH_RECOVERY
     with _VAULT_SESSION_LOCK:
         _CURRENT_VAULT = None
+        _UNLOCKED_WITH_RECOVERY = False
 
 
 # ── enforcement (startup) ────────────────────────────────────────────
@@ -70,7 +72,7 @@ def _uses_gui_unlock(ui: str | None) -> bool:
 
 def enforce(ui: str | None) -> bool:
     """Return True if access is granted (or no gate is configured); False if denied/cancelled."""
-    global _CURRENT_VAULT
+    global _CURRENT_VAULT, _UNLOCKED_WITH_RECOVERY
     revoke_current_vault()
     if pk.config_is_corrupt():
         # A gate config file exists but can't be parsed. Refuse to start regardless of whether a
@@ -98,7 +100,11 @@ def enforce(ui: str | None) -> bool:
     log.info("Access gate active (policy=%s) — authentication required.", pk.get_policy())
     gui = _uses_gui_unlock(ui)
     ok, pw = (False, None)
-    if gui:
+    if pk.key_alone_suffices() and pk.check_access()[0]:
+        # The key is in and it is all the policy asks for: nobody has to be there to press
+        # Enter or click Unlock. A start with the key out is not an attempt and is not counted.
+        ok = True
+    elif gui:
         try:
             from src.ui.qt.access_gate_dialog import unlock_gui
             ok, pw = unlock_gui()
@@ -109,6 +115,10 @@ def enforce(ui: str | None) -> bool:
         ok, pw = _unlock_console()
     if not ok:
         return False
+    if pw is not None and pk.recovery_match(pw) is not None:
+        _UNLOCKED_WITH_RECOVERY = True
+        print("Unlocked with the recovery code. Set a new admin password or make a new key "
+              "now: the code keeps working until you make another.", file=sys.stderr)
 
     # Open the gate-keyed vault with the factor(s) actually provided. Until this point the data is
     # ciphertext on disk and the key material does not exist in memory. A factor change that was
@@ -137,13 +147,20 @@ def _unlock_console() -> Tuple[bool, Optional[str]]:
     # no admin password — never blocked: it burned all _MAX_TRIES against an absent key in
     # milliseconds, tripping the persistent lockout and any opt-in duress self-wipe on a normal boot.
     wait_for_key = (not need_pw) and cfg.get("key") is not None
+    # A recovery code is typed where the password is, or at the key's prompt, and is not shown.
+    has_code = pk.has_recovery()
     if wait_for_key:
-        print("Insert the physical key USB, then press Enter (Ctrl+C to cancel)...", file=sys.stderr)
+        print("Insert the physical key USB, then press Enter"
+              + (", or type the recovery code" if has_code else "")
+              + " (Ctrl+C to cancel)...", file=sys.stderr)
     for attempt in range(1, _MAX_TRIES + 1):
         pw = None
         try:
             if need_pw:
-                pw = getpass.getpass("Admin password: ") or None
+                pw = getpass.getpass("Admin password, or the recovery code: " if has_code
+                                     else "Admin password: ") or None
+            elif wait_for_key and has_code:
+                pw = getpass.getpass("") or None
             elif wait_for_key:
                 input()
         except (EOFError, KeyboardInterrupt):
@@ -169,19 +186,33 @@ def gate_state() -> dict:
               else {"locked": False, "remaining_secs": 0})
     header = vault.header_state()
     key = cfg.get("key") or {}
+    staged = vault.staged()
+    # A recovery code that waits to be confirmed has a second slot and a second verifier, and
+    # that is not a change cut short. One without the other is.
+    code_waits = "recovery_next" in cfg
     return {
         "state": "unconfigured" if state == "absent" else state,
         "policy": cfg.get("policy", pk.DEFAULT_POLICY),
         "has_password": cfg.get("password") is not None,
         "has_key": cfg.get("key") is not None,
         "key_id": key.get("key_id"),
-        "change_pending": "key_next" in cfg or bool(vault.staged()),
+        "has_recovery": "recovery" in cfg or code_waits,
+        "recovery_unconfirmed": code_waits,
+        "unlocked_with_recovery": _UNLOCKED_WITH_RECOVERY,
+        "change_pending": ("key_next" in cfg or any(name != "recovery" for name in staged)
+                           or ("recovery" in staged) != code_waits),
         "vault": "corrupt" if header == "absent" and vault.exists() else header,
         "vault_factors": vault.factors(),
         "locked": bool(locked["locked"]),
         "remaining_secs": int(locked["remaining_secs"]),
         "duress_threshold": int(cfg.get("wipe_on_failures", 0) or 0),
     }
+
+
+def _recovery_words(state: dict) -> str:
+    if not state["has_recovery"]:
+        return "not set"
+    return "set, and a new one waits to be confirmed" if state["recovery_unconfirmed"] else "set"
 
 
 def state_line() -> str:
@@ -197,6 +228,7 @@ def state_line() -> str:
         f"policy: {state['policy']}",
         f"password: {'set' if state['has_password'] else 'not set'}",
         f"key: {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}",
+        f"recovery code: {_recovery_words(state)}",
         f"encrypted vault: {held[state['vault']]}",
         f"duress wipe: {'after ' + str(wipe) + ' fails' if wipe else 'off'}",
     ])
@@ -215,6 +247,11 @@ def status_cli() -> int:
     print(f"  physical   : {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}")
     if state["has_key"]:
         print(f"  key present now: {pk.key_present()}")
+    print(f"  recovery   : {_recovery_words(state)}")
+    if state["has_recovery"] and state["vault"] == "ok" \
+            and "recovery" not in state["vault_factors"] + vault.staged():
+        print("               it does not open the encrypted vault. Make a new one "
+              "(--new-recovery-code)")
     if state["change_pending"]:
         print("  change     : one was cut short. It is finished or dropped at the next unlock")
     if state["locked"]:
@@ -248,28 +285,105 @@ def recover_cli() -> int:
         return 2
     key = next(((kid, secret) for kid, secret in pk.present_key_files()
                 if vault.open_vault({"key": secret}) is not None), None)
-    password = None
-    if "password" in vault.factors():
-        typed = getpass.getpass("  Admin password"
-                                + (" (leave empty to keep only the key that is inserted): "
-                                   if key else ": "))
+    slots = vault.factors() + vault.staged()
+    password = code = None
+    typed = ""
+    if "password" in slots or "recovery" in slots:
+        typed = getpass.getpass(
+            "  Admin password" + (", or the recovery code" if "recovery" in slots else "")
+            + (" (leave empty to keep only the key that is inserted): " if key else ": "))
         try:
             if vault.open_vault({"password": pk.password_bytes(typed)}) is not None:
                 password = typed
         except ValueError:
             pass
-    if key is None and password is None:
-        print("Nothing presented opens the encrypted vault: not the password typed, and no key "
-              "on a removable drive. Nothing was changed.", file=sys.stderr)
+        if password is None and recovery_code.secret(typed) is not None \
+                and vault.open_vault({"recovery": recovery_code.secret(typed)}) is not None:
+            code = recovery_code.secret(typed)
+    if key is None and password is None and code is None:
+        slip = recovery_code.looks_like_one(typed) and recovery_code.secret(typed) is None
+        print("Nothing presented opens the encrypted vault: not what was typed, and no key on a "
+              "removable drive. "
+              + ("What was typed looks like a recovery code with a character mistyped. "
+                 if slip else "") + "Nothing was changed.", file=sys.stderr)
         return 2
-    pk.rebuild_config(password=password, key=key)
-    print("The access gate is rebuilt from what opened the vault:"
-          + (" the admin password" if password else "")
-          + (" and" if password and key else "")
-          + (f" the physical key {key[0]}" if key else "") + ".")
-    print("A factor that was not presented is no longer part of the gate. The policy is 'both', "
-          "the failed-attempt count is zero and the duress wipe is off.")
+    new_password = None
+    if code is not None and key is None:
+        # The code opens the vault, and a code on its own is not a gate.
+        print("The recovery code opens the encrypted vault. Set a new admin password now.")
+        new_password = getpass.getpass("  New admin password: ")
+        try:
+            if new_password != getpass.getpass("  Confirm: "):
+                raise ValueError("the two do not match")
+            pk.password_bytes(new_password)
+        except ValueError as unusable:
+            print(f"That cannot be the password: {unusable}. Nothing was changed.",
+                  file=sys.stderr)
+            return 2
+    with storage_fence():
+        if code is not None:
+            # The vault first, so that a run cut short here can simply be made again: the code
+            # keeps one slot, and the new password takes the place of the forgotten one.
+            opened = vault.open_vault({"recovery": code})
+            if opened.slot_opened_by("recovery", code) == "recovery" + vault.STAGED:
+                opened.promote("recovery")
+            else:
+                opened.discard("recovery")
+            if new_password is not None:
+                opened.ensure("password", pk.password_bytes(new_password))
+                opened.discard("password")
+        pk.rebuild_config(password=new_password or password, key=key, recovery=code)
+    print("The access gate is rebuilt from what opened the vault: " + " and ".join(filter(None, [
+        "the admin password" if password else "",
+        f"the physical key {key[0]}" if key else "",
+        "the recovery code" if code else ""]))
+          + (", with the new admin password." if new_password else "."))
+    print("A factor that was not presented is no longer part of the gate"
+          + ("" if code else ", and neither is a recovery code: make a new one with "
+                             "--new-recovery-code")
+          + ". The policy is 'both', the failed-attempt count is zero and the duress wipe is "
+            "off.")
     _print_policy_hint()
+    return 0
+
+
+def recovery_code_cli() -> int:
+    print("=== Make a Cyber Controller recovery code ===")
+    earlier = "recovery" in pk.load_config()
+    authority = open_vault_for_change(_ask_current_password)
+    try:
+        code = gate_admin.make_recovery_code(authority)
+    except gate_admin.Refused as refused:
+        print(f"No recovery code was made. {refused}", file=sys.stderr)
+        return 2
+    print(f"\n    {code}\n")
+    print("Write it down and keep it away from this computer. It is shown this once and is "
+          "stored nowhere.")
+    print("Typed where the password is asked for, it opens the access gate in place of the "
+          "password and the key, and it opens the encrypted vault.")
+    try:
+        typed = input("  Type its last four characters to confirm that you have it: ")
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    try:
+        if recovery_code.as_read(typed) != code[-recovery_code.GROUP:]:
+            raise gate_admin.Refused("What was typed is not how the code ends.")
+        gate_admin.confirm_recovery_code(code, authority)
+    except gate_admin.Refused as refused:
+        print(f"Not confirmed. {refused} The code above works all the same"
+              + (", and so does the one from before," if earlier else "")
+              + " until it is confirmed, used at the gate, or replaced by running this again.")
+        return 0
+    print("Confirmed. This is the gate's recovery code now"
+          + (", and the one from before no longer works." if earlier else "."))
+    return 0
+
+
+def remove_recovery_code_cli() -> int:
+    if gate_admin.remove_recovery_code(get_current_vault()):
+        print("The access gate accepts no recovery code any more.")
+    else:
+        print("The access gate has no recovery code. Nothing was changed.")
     return 0
 
 
@@ -332,6 +446,7 @@ def set_policy_cli(policy: str) -> int:
 def clear_cli() -> int:
     pk.clear_admin_password()
     pk.remove_physical_key()
+    pk.clear_recovery()
     pk.disarm_duress_wipe()  # a gate clear must also remove the opt-in destructive threshold (not just factors)
     if vault.exists():
         # The gate factors are gone, but an encrypted vault still on disk makes the NEXT launch fail
