@@ -14,6 +14,8 @@ from concurrent.futures import Future
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
+from cryptography import x509
+
 from src.core.oui import lookup_vendor
 from src.version import __version__
 
@@ -251,54 +253,19 @@ def estimate(targets: TargetSet, options: BuiltinOptions) -> int:
     return targets.count * (len(options.ports) + (len(DISCOVERY_PORTS) if options.discovery else 0))
 
 
-def _der_fields(data: bytes) -> list[tuple[int, bytes]]:
-    fields = []
-    offset = 0
-    while offset < len(data):
-        if offset + 2 > len(data):
-            raise ValueError("Truncated certificate field.")
-        tag, length = data[offset : offset + 2]
-        offset += 2
-        if length & 128:
-            size = length & 127
-            if not 1 <= size <= 4 or offset + size > len(data):
-                raise ValueError("Invalid certificate field length.")
-            length = int.from_bytes(data[offset : offset + size], "big")
-            offset += size
-        if offset + length > len(data):
-            raise ValueError("Truncated certificate value.")
-        fields.append((tag, data[offset : offset + length]))
-        offset += length
-    return fields
-
-
 def _certificate_names(der: bytes) -> TlsInfo:
-    # Only subject CN and SAN are read; certificate trust is deliberately not evaluated here.
-    certificate = _der_fields(der)
-    tbs = _der_fields(_der_fields(certificate[0][1])[0][1])
-    subject_index = 5 if tbs[0][0] == 0xA0 else 4
-    common_name = ""
-    for _, rdn in _der_fields(tbs[subject_index][1]):
-        for _, attribute in _der_fields(rdn):
-            pair = _der_fields(attribute)
-            if pair[0] == (6, b"\x55\x04\x03"):
-                tag, value = pair[1]
-                encoding = {30: "utf-16-be", 28: "utf-32-be", 20: "latin-1"}.get(tag, "utf-8")
-                common_name = value.decode(encoding, errors="replace")
-    dns_names, ip_addresses = [], []
-    for tag, extensions in tbs[subject_index + 2 :]:
-        if tag != 0xA3:
-            continue
-        for _, extension in _der_fields(_der_fields(extensions)[0][1]):
-            fields = _der_fields(extension)
-            if fields[0] != (6, b"\x55\x1d\x11"):
-                continue
-            for name_tag, name in _der_fields(_der_fields(fields[-1][1])[0][1]):
-                if name_tag == 0x82:
-                    dns_names.append(name.decode("ascii", errors="replace"))
-                elif name_tag == 0x87:
-                    ip_addresses.append(str(ipaddress.ip_address(name)))
-    return TlsInfo(common_name, tuple(dns_names), tuple(ip_addresses))
+    certificate = x509.load_der_x509_certificate(der)
+    common_names = certificate.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)
+    common_name = common_names[0].value if common_names else ""
+    try:
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return TlsInfo(common_name)
+    return TlsInfo(
+        common_name,
+        tuple(names.get_values_for_type(x509.DNSName)),
+        tuple(str(address) for address in names.get_values_for_type(x509.IPAddress)),
+    )
 
 
 async def _lookup(function, *args, timeout, should_cancel, **kwargs):
@@ -406,7 +373,7 @@ async def _service(address, port, reader, writer, timeout, warnings):
             tls = TlsInfo()
             try:
                 tls = _certificate_names(writer.get_extra_info("ssl_object").getpeercert(True))
-            except (ValueError, IndexError):
+            except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
                 warnings.append(f"Could not read certificate names from {address}:{port}.")
         response = await _http(address, reader, writer, timeout)
     return identify(port, greeting, response, tls), tls
