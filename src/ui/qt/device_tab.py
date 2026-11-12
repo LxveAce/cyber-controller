@@ -1441,7 +1441,20 @@ class DeviceTab(QWidget):
                     self._active_conn.line_ending = line_ending_for(_fw)
             except Exception:
                 pass
-            self._active_conn.write(cmd)
+            # The port's parser is told before the write: the board's echo can be read before
+            # the write returns. A write that fails takes the note back.
+            take_back = None
+            if self._ingestor is not None:
+                try:
+                    take_back = self._ingestor.note_command_writing(self._active_port, cmd)
+                except Exception:  # noqa: BLE001 — scan-state bookkeeping must never fail a send
+                    pass
+            try:
+                self._active_conn.write(cmd)
+            except Exception:
+                if take_back is not None:
+                    take_back()
+                raise
             # Terminal writes bypass the hub. Apply the same scan reset here so a clear or
             # reboot cannot leave stale row numbers pointing to a different network.
             if self._ingestor is not None:
