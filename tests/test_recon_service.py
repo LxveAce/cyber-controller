@@ -1,0 +1,352 @@
+"""The scan service with engines the test steers. No Nmap is started and no socket is opened."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from datetime import datetime, timezone
+
+import pytest
+
+from src.core.recon import service as service_module
+from src.core.recon.builtin_scan import BuiltinOptions
+from src.core.recon.model import Scan
+from src.core.recon.nmap_command import parse_command
+from src.core.recon.nmap_xml import Progress
+from src.core.recon.scan_store import ScanStore
+from src.core.recon.service import ReconBusy, ReconService
+from src.core.recon.targets import parse_targets
+from tests.recon_fakes import NMAP, ONE_HOST_XML, Engine, host
+
+
+@pytest.fixture
+def engine():
+    made = Engine()
+    yield made
+    made.release.set()
+
+
+def make(tmp_path, engine, **kwargs) -> ReconService:
+    return ReconService(ScanStore(tmp_path / "scans"), run_nmap=engine.nmap,
+                        run_builtin=engine.builtin, **kwargs)
+
+
+def wait_for(service, scan_id, state, seconds=5.0) -> Scan:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        scan, _progress = service.get(scan_id)
+        if scan.state == state and scan_id not in service._live:
+            return scan
+        time.sleep(0.01)
+    raise AssertionError(f"scan {scan_id} is {scan.state}, not {state}")
+
+
+def start_builtin(service, text="127.0.0.1", label=""):
+    return service.start_builtin(parse_targets(text), BuiltinOptions(), label)
+
+
+def test_a_started_scan_is_running_and_reports_what_it_has_so_far(tmp_path, engine):
+    engine.hosts, engine.lines, engine.progress = [host("10.0.0.5", 22)], ["line one\n"], 40
+    service = make(tmp_path, engine)
+
+    started = start_builtin(service)
+    assert started.state == "running" and started.engine == "builtin"
+    assert engine.entered.wait(5)
+
+    scan, progress = service.get(started.id)
+    assert scan.state == "running"
+    assert [h.key for h in scan.hosts] == ["10.0.0.5"]
+    assert progress == {"task": "", "percent": 40.0, "remaining_s": None}
+    assert [listed.id for listed in service.list()] == [started.id]
+    assert service.list()[0].state == "running"
+
+
+def test_a_finished_scan_is_done_with_hosts_and_output_on_disk(tmp_path, engine):
+    engine.hosts, engine.lines = [host("10.0.0.5", 22, 80)], ["found one host\n", "all done"]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    engine.release.set()
+
+    done = wait_for(service, started.id, "done")
+
+    folder = tmp_path / "scans" / started.id
+    assert json.loads((folder / "scan.json").read_text("utf-8"))["state"] == "done"
+    assert len(json.loads((folder / "hosts.json").read_text("utf-8"))) == 1
+    assert (folder / "output.txt").read_bytes() == b"found one host\nall done\n"
+    assert done.hosts_up == 1 and done.scanner == "Engine 1.0" and done.elapsed_s == 1.5
+    assert done.started_at and done.finished_at and done.finished_at >= done.started_at
+    # A new service over the same folder reads it back the same.
+    again, progress = ReconService(ScanStore(tmp_path / "scans")).get(started.id)
+    assert again.state == "done" and progress is None
+    assert [p.port for p in again.hosts[0].ports] == [22, 80]
+
+
+@pytest.mark.parametrize("error, sentence", [
+    (ValueError("Could not resolve target 'nowhere.example'."),
+     "Could not resolve target 'nowhere.example'."),
+    (FileNotFoundError(2, "The system cannot find the file specified", r"C:\secret\nmap.exe"),
+     "The scan could not run: The system cannot find the file specified."),
+    (RuntimeError("something private went wrong"), "The scan stopped on an internal error."),
+])
+def test_an_engine_that_raises_leaves_the_scan_failed_with_one_sentence(
+        tmp_path, engine, error, sentence):
+    engine.error, engine.hosts = error, [host("10.0.0.5")]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    engine.release.set()
+
+    failed = wait_for(service, started.id, "failed")
+
+    assert failed.message == sentence
+    assert "secret" not in failed.message and "private" not in failed.message
+    assert [h.key for h in failed.hosts] == ["10.0.0.5"], "what was found before the error is kept"
+
+
+def test_an_engine_that_returns_without_a_final_state_does_not_leave_the_scan_running(
+        tmp_path, engine):
+    engine.state = "running"
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    engine.release.set()
+    failed = wait_for(service, started.id, "failed")
+    assert failed.message == "The scan ended without a result."
+
+
+def test_a_third_scan_at_once_is_refused(tmp_path, engine):
+    service = make(tmp_path, engine)
+    first, second = start_builtin(service), start_builtin(service)
+    with pytest.raises(ReconBusy):
+        start_builtin(service)
+    assert len(service.list()) == 2
+
+    engine.release.set()
+    wait_for(service, first.id, "done")
+    wait_for(service, second.id, "done")
+    engine.release.clear()
+    assert start_builtin(service).state == "running"
+
+
+def test_cancel_stops_the_scan_and_keeps_its_hosts(tmp_path, engine):
+    engine.hosts = [host("10.0.0.5", 22)]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+
+    assert service.cancel(started.id) is True
+    cancelled = wait_for(service, started.id, "cancelled")
+
+    assert [h.key for h in cancelled.hosts] == ["10.0.0.5"]
+    assert service.cancel(started.id) is False, "a scan that is not running cannot be cancelled"
+    assert service.cancel("20260101-000000-abcd") is False
+
+
+def test_cancel_all_stops_every_running_scan(tmp_path, engine):
+    service = make(tmp_path, engine)
+    first, second = start_builtin(service), start_builtin(service)
+    service.cancel_all()
+    wait_for(service, first.id, "cancelled")
+    wait_for(service, second.id, "cancelled")
+
+
+def test_a_scan_left_running_by_a_crash_reads_back_as_interrupted(tmp_path, engine):
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+
+    after_restart = ReconService(ScanStore(tmp_path / "scans"))
+
+    assert [(s.id, s.state) for s in after_restart.list()] == [(started.id, "interrupted")]
+    assert after_restart.get(started.id)[0].state == "interrupted"
+    assert service.get(started.id)[0].state == "running", "and it is still running where it runs"
+
+
+def test_output_is_read_once_in_whole_lines_and_done_only_at_the_end(tmp_path, engine):
+    engine.lines = ["first\n", "second with caf\u00e9\r\n", "third without a newline"]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+
+    text, following, done = service.read_output(started.id, 0)
+    assert text == "first\nsecond with caf\u00e9\nthird without a newline\n" and done is False
+    assert service.read_output(started.id, following) == ("", following, False)
+
+    engine.release.set()
+    wait_for(service, started.id, "done")
+    assert service.read_output(started.id, following) == ("", following, True)
+    assert service.read_output(started.id, 0)[0] == text
+
+
+def test_progress_has_one_shape_for_both_engines(tmp_path, engine):
+    engine.progress = Progress("Service scan", 37.5, 12.0)
+    service = make(tmp_path, engine)
+    started = service.start_nmap(parse_command("-sV"), ["10.0.0.5"], "", NMAP)
+    assert engine.entered.wait(5)
+    assert service.get(started.id)[1] == {
+        "task": "Service scan", "percent": 37.5, "remaining_s": 12.0}
+
+
+def test_an_nmap_scan_records_what_the_user_asked_for(tmp_path, engine):
+    service = make(tmp_path, engine)
+    started = service.start_nmap(
+        parse_command('-sV --script "http-title"'), ["10.0.0.5", "10.0.0.6"], "", NMAP)
+    engine.release.set()
+    done = wait_for(service, started.id, "done")
+
+    assert done.command == "nmap -sV --script http-title 10.0.0.5 10.0.0.6"
+    assert done.targets == ["10.0.0.5", "10.0.0.6"]
+    assert done.label == "Nmap scan" and done.engine == "nmap"
+    assert "Program Files" not in done.command and "-oX" not in done.command
+    call = engine.calls[0]
+    assert call["command"].args == ("-sV", "--script", "http-title", "10.0.0.5", "10.0.0.6")
+    assert call["nmap"] is NMAP and call["scan_dir"] == tmp_path / "scans" / started.id
+
+
+def test_a_built_in_scan_is_labelled_and_described(tmp_path, engine):
+    service = make(tmp_path, engine)
+    plain, named = start_builtin(service), start_builtin(service, "10.0.0.0/30", "Lab bench")
+    engine.release.set()
+    plain, named = wait_for(service, plain.id, "done"), wait_for(service, named.id, "done")
+
+    assert plain.label == "Built-in scan" and named.label == "Lab bench"
+    assert plain.command == "what the engine says it ran"
+    assert named.targets == ["10.0.0.0/30"]
+    assert engine.calls[0]["scan_id"] == plain.id
+
+
+def test_a_running_scan_cannot_be_deleted_and_a_finished_one_can(tmp_path, engine):
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    with pytest.raises(ReconBusy):
+        service.delete(started.id)
+    assert service.exists(started.id)
+
+    engine.release.set()
+    wait_for(service, started.id, "done")
+    service.delete(started.id)
+
+    assert not service.exists(started.id) and service.list() == []
+    assert not (tmp_path / "scans" / started.id).exists()
+
+
+def test_a_scan_whose_thread_cannot_start_leaves_nothing_behind(tmp_path, engine):
+    def refuse(run, label):
+        raise RuntimeError("the app is closing")
+
+    service = make(tmp_path, engine, start_thread=refuse)
+    with pytest.raises(RuntimeError, match="closing"):
+        start_builtin(service)
+
+    assert service.list() == [] and list((tmp_path / "scans").iterdir()) == []
+    assert service._live == {}
+
+
+def test_the_thread_is_started_through_the_callable_it_was_given(tmp_path, engine):
+    labels = []
+
+    def start(run, label):
+        labels.append(label)
+        threading.Thread(target=run, daemon=True).start()
+
+    service = make(tmp_path, engine, start_thread=start)
+    started = start_builtin(service)
+    assert labels == [f"scan {started.id}"]
+
+
+def test_hosts_reach_the_disk_during_the_run_at_most_every_five_seconds(tmp_path, monkeypatch):
+    clock = [100.0]
+    gate, seen = threading.Event(), threading.Event()
+
+    def engine(targets, options, *, scan_id, on_host, should_cancel, **_):
+        on_host(host("10.0.0.1"))
+        clock[0] += service_module.HOSTS_SAVE_INTERVAL_S - 0.1
+        on_host(host("10.0.0.2"))               # too soon after the start: not written
+        clock[0] += 0.2
+        on_host(host("10.0.0.3"))               # five seconds since the start: written
+        seen.set()
+        gate.wait(5)
+        return Scan(state="done", hosts=[host("10.0.0.1"), host("10.0.0.2"), host("10.0.0.3")])
+
+    service = ReconService(ScanStore(tmp_path / "scans"), run_builtin=engine,
+                           clock=lambda: clock[0])
+    started = start_builtin(service)
+    assert seen.wait(5)
+
+    folder = tmp_path / "scans" / started.id
+    assert len(json.loads((folder / "hosts.json").read_text("utf-8"))) == 3
+    assert json.loads((folder / "scan.json").read_text("utf-8"))["state"] == "running"
+    gate.set()
+    wait_for(service, started.id, "done")
+
+
+def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):
+    asked = []
+
+    def find(configured):
+        asked.append(configured)
+        return NMAP if configured else None
+
+    service = make(tmp_path, engine, find_nmap=find)
+
+    assert service.engines("") == {"nmap": {"available": False, "path": "", "version": ""},
+                                   "builtin": {"available": True}}
+    assert service.engines(NMAP.path)["nmap"] == {
+        "available": True, "path": NMAP.path, "version": "7.95"}
+    assert asked == [None, NMAP.path]
+
+
+def test_scan_times_are_utc(tmp_path, engine):
+    fixed = datetime(2026, 11, 12, 14, 0, 0, tzinfo=timezone.utc)
+    service = make(tmp_path, engine, now=lambda: fixed)
+    started = start_builtin(service)
+    assert started.id.startswith("20261112-140000-")
+    assert started.started_at == "2026-11-12T14:00:00+00:00"
+
+
+def test_an_imported_file_is_kept_as_a_scan(tmp_path, engine):
+    service = make(tmp_path, engine)
+    imported = service.import_xml(ONE_HOST_XML, "lab.xml")
+    xml = ONE_HOST_XML
+    assert imported.engine == "import" and imported.label == "lab.xml"
+    assert service.get(imported.id)[0].hosts[0].key == "10.0.0.5"
+    assert service.store.raw_xml_path(imported.id).read_bytes() == xml
+
+
+def test_a_result_that_cannot_be_saved_at_once_is_saved_on_a_later_try(
+        tmp_path, engine, monkeypatch):
+    """Another program holding the file for a moment must not cost the scan its result."""
+    monkeypatch.setattr(service_module, "FINAL_SAVE_PAUSE_S", 0)
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    save, refusals = service.store.save, []
+
+    def held_twice(scan, output=None):
+        if len(refusals) < 2:
+            refusals.append(scan.state)
+            raise PermissionError(13, "The file is in use")
+        return save(scan, output)
+
+    monkeypatch.setattr(service.store, "save", held_twice)
+    engine.release.set()
+
+    done = wait_for(service, started.id, "done")
+    assert refusals == ["done", "done"] and done.state == "done"
+
+
+def test_a_result_that_can_never_be_saved_reads_back_as_interrupted(tmp_path, engine, monkeypatch):
+    monkeypatch.setattr(service_module, "FINAL_SAVE_PAUSE_S", 0)
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    tries = []
+
+    def never(scan, output=None):
+        tries.append(scan.state)
+        raise PermissionError(13, "The file is in use")
+
+    monkeypatch.setattr(service.store, "save", never)
+    engine.release.set()
+
+    assert wait_for(service, started.id, "interrupted").state == "interrupted"
+    assert len(tries) == service_module.FINAL_SAVE_TRIES
+    assert service._live == {}, "the scan is not left counted as running"
