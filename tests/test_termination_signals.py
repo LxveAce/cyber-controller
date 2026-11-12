@@ -1,0 +1,137 @@
+"""SIGTERM, and Ctrl+Break on Windows, shut the app down the way Ctrl+C does.
+
+The default action for both ends the process on the spot: no drain, ports left open, nothing
+recorded. While the browser-mode server or the system-webview window runs, they are delivered as
+an interrupt, so the same clean-up path runs.
+
+The signal is raised inside this process, at a listener double. Each double first checks that a
+handler is installed, so a missing handler fails the test and does not end the test run. Nothing
+binds and no window opens.
+"""
+from __future__ import annotations
+
+import importlib.util
+import signal
+import sys
+import types
+
+import pytest
+
+from src import app
+from src.ui.web import app as webapp
+
+ARGS = tuple(object() for _ in range(4))
+SIGNALS = [signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else [])
+
+
+def _interrupt_with(signum):
+    """What a serve loop sees when *signum* arrives: True when it was told to stop."""
+    assert signal.getsignal(signum) is not signal.SIG_DFL, \
+        "no handler is installed, so the signal would end this process"
+    try:
+        signal.raise_signal(signum)
+        for _ in range(100_000):   # a Python-level handler runs between bytecodes
+            pass
+    except KeyboardInterrupt:
+        return True
+    return False
+
+
+@pytest.fixture
+def served(monkeypatch):
+    """Browser mode down to a listener double, with the hub and the app factory doubled.
+    Returns the event log and a function that sets what the serve loop does."""
+    import src.core.cross_comm_hub as hub_module
+
+    events = []
+    monkeypatch.setattr(app, "has_display", lambda: False)
+    for name in ("CC_WEB_CERT", "CC_WEB_KEY", "CC_WEB_ALLOW_DEV_SERVER", "CC_WEB_ALLOW_LAN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(hub_module, "CrossCommHub", lambda *_, **__: types.SimpleNamespace(
+        captures=object(), router=object(), sensing=object(),
+        initialize=lambda **_k: None, fence=lambda: None,
+        close=lambda: events.append("hub closed")))
+    monkeypatch.setattr(webapp, "create_app", lambda *_a, **_k: (
+        types.SimpleNamespace(config={}, extensions={
+            "cc_begin_close": lambda: events.append("requests fenced"),
+            "cc_finish_close": lambda: events.append("app closed")}),
+        types.SimpleNamespace()))
+
+    def serve(loop):
+        def serve_forever():
+            # Werkzeug's own loop swallows the interrupt and returns, as this double does.
+            events.append("interrupted" if loop() else "served to the end")
+
+        listener = types.SimpleNamespace(
+            server_port=5000, service_actions=lambda: None, serve_forever=serve_forever,
+            server_close=lambda: events.append("listener closed"))
+        monkeypatch.setattr("werkzeug.serving.make_server", lambda *a, **k: listener)
+        return app._launch_web(*ARGS, host="127.0.0.1", port=5000, audit=None)
+
+    return events, serve
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_signal_in_the_serve_loop_runs_the_cleanup_path(served, signum):
+    events, serve = served
+    before = signal.getsignal(signum)
+    assert serve(lambda: _interrupt_with(signum)) == 0
+    assert events == ["interrupted", "listener closed", "requests fenced", "app closed",
+                      "hub closed"]
+    assert signal.getsignal(signum) is before, "the handler is in place only while serving"
+
+
+def test_serve_loop_that_ends_on_its_own_still_restores_the_handlers(served):
+    events, serve = served
+    before = signal.getsignal(signal.SIGTERM)
+    assert serve(lambda: False) == 0
+    assert events[0] == "served to the end"
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.fixture
+def desktop_shells(monkeypatch):
+    """_launch_desktop with both shells doubled. Each double reports what it saw."""
+    seen = {}
+    monkeypatch.delenv("CC_DESKTOP_SHELL", raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    lifecycle = types.ModuleType("src.ui.web.server_lifecycle")
+    lifecycle.DesktopCleanupError = type("DesktopCleanupError", (RuntimeError,), {})
+    monkeypatch.setitem(sys.modules, "src.ui.web.server_lifecycle", lifecycle)
+
+    def install(webview_shell, qt_shell=lambda *a, **k: 0):
+        module = types.ModuleType("src.ui.web.desktop")
+        module.launch_desktop = webview_shell
+        monkeypatch.setitem(sys.modules, "src.ui.web.desktop", module)
+        monkeypatch.setattr(app, "_launch_desktop_qt", qt_shell)
+        return app._launch_desktop(*ARGS)
+
+    return seen, install
+
+
+@pytest.mark.parametrize("signum", SIGNALS)
+def test_signal_reaches_the_system_webview_window_as_an_interrupt(desktop_shells, signum):
+    seen, install = desktop_shells
+    before = signal.getsignal(signum)
+
+    def window(*a, **k):
+        # pywebview closes its window on SIGINT. Here the interrupt simply ends the double.
+        seen["interrupted"] = _interrupt_with(signum)
+        return 0
+
+    assert install(window) == 0
+    assert seen == {"interrupted": True}
+    assert signal.getsignal(signum) is before
+
+
+def test_qt_shell_keeps_the_default_action(desktop_shells):
+    """Qt's event loop gives a Python handler no chance to run, so a handler there would only
+    make the process ignore the signal. The Qt shell is left as it was."""
+    seen, install = desktop_shells
+
+    def qt(*a, **k):
+        seen["during qt"] = signal.getsignal(signal.SIGTERM)
+        return 0
+
+    assert install(lambda *a, **k: 1, qt) == 0
+    assert seen["during qt"] is signal.SIG_DFL
