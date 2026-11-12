@@ -2276,19 +2276,26 @@ def create_app(
         # busy-guards below stop a client from re-grabbing it mid-flash.)
         device_manager.close_connection(port)
 
+        # A failed flash ends with the engine's own verdict line (for example the size mismatch that
+        # predicts a board will not boot), so the final event repeats it as the reason.
+        last_message = ""
+
         def progress_cb(pct: int, msg: str) -> None:
+            nonlocal last_message
+            last_message = msg
             socketio.emit("flash_progress", {"port": port, "percent": pct, "message": msg})
 
         import threading
 
         def flash_thread() -> None:
             ok = flash_engine.flash(port, profile, progress_callback=progress_cb)
+            failure = last_message if last_message.startswith("Flash failed") else "Flash failed"
             socketio.emit(
                 "flash_progress",
                 {
                     "port": port,
                     "percent": 100 if ok else 0,
-                    "message": "Flash complete" if ok else "Flash failed",
+                    "message": "Flash complete" if ok else failure,
                     "done": True,
                     "success": ok,
                 },

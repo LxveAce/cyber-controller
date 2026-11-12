@@ -590,13 +590,13 @@ class FlashEngine:
         run: Callable[[Callable[[str], None]], int],
         ok_msg: str = "Flash complete",
     ) -> bool:
-        """FLASH-MERGED-4MB: run a merged-image flash (`run(capture) -> rc`) and, when the image's
-        bootloader header demands MORE flash than the board has, warn honestly instead of reporting a
-        clean "Flash complete". A merged build for a 16MB board writes+verifies fine but boot-loops a
-        4MB board — `--flash_size detect` can't patch a bootloader buried at 0x1000-in-blob. Reads no
-        board state itself: it captures the size esptool detects during the write. Returns the bool the
-        flash path should return. (Auto-patching the header to the real size is a separate owner-gated
-        change; here we only warn — we never alter what bytes get written.)"""
+        """FLASH-MERGED-4MB: run a merged-image flash (`run(capture) -> rc`) and fail it when the
+        image's bootloader header demands MORE flash than the board has. A merged build for a 16MB
+        board writes+verifies fine but boot-loops a 4MB board — `--flash_size detect` can't patch a
+        bootloader buried at 0x1000-in-blob. Reads no board state itself: it captures the size esptool
+        detects during the write, so the verdict arrives after the bytes are on the board. Returns the
+        bool the flash path should return. (Auto-patching the header to the real size is a separate
+        owner-gated change; we never alter what bytes get written.)"""
         detected_mb: list[int | None] = [None]
 
         def capture(line: str) -> None:
@@ -610,9 +610,10 @@ class FlashEngine:
         if warn:
             on_line(warn)
             if progress:
-                progress(100, f"Flash wrote, but likely won't boot - image needs "
-                              f"{declared_mb}MB, board has {detected_mb[0]}MB")
-            return True
+                progress(0, f"Flash failed: the firmware was written, but it needs {declared_mb}MB "
+                            f"of flash and this board has {detected_mb[0]}MB, so it will not boot. "
+                            f"Flash a build made for a {detected_mb[0]}MB board.")
+            return False
         if progress:
             progress(100 if rc == 0 else 0, ok_msg if rc == 0 else "Flash failed")
         return rc == 0

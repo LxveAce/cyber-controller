@@ -92,9 +92,9 @@ def test_no_warning_when_either_size_unknown():
 from src.core.flash_engine import FlashEngine  # noqa: E402
 
 
-def test_engine_warns_on_mismatch_and_does_not_say_flash_complete():
+def test_engine_fails_a_flash_that_will_not_boot():
     """The shared glue used by both flash paths: a merged image demanding 16MB on a 4MB board
-    (esptool prints "Detected flash size: 4MB" during the write) warns and drops "Flash complete"."""
+    (esptool prints "Detected flash size: 4MB" during the write) is a failed flash, with the reason."""
     eng = FlashEngine()
     lines: list[str] = []
     progress: list[tuple[int, str]] = []
@@ -104,9 +104,12 @@ def test_engine_warns_on_mismatch_and_does_not_say_flash_complete():
         return 0
 
     ret = eng._flash_with_size_warning(16, lines.append, lambda p, m: progress.append((p, m)), run)
-    assert ret is True  # the write itself succeeded
+    assert ret is False
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
-    assert progress and "likely won't boot" in progress[-1][1]
+    percent, message = progress[-1]
+    assert percent == 0
+    assert message.startswith("Flash failed") and "will not boot" in message
+    assert "16MB" in message and "4MB" in message
     assert not any(msg == "Flash complete" for _, msg in progress)
 
 
@@ -162,10 +165,9 @@ def test_declared_merged_size_none_for_multifile_and_missing():
 import types  # noqa: E402
 
 
-def test_offline_vault_fallback_warns_on_size_mismatch(tmp_path, monkeypatch):
-    """The offline-vault fallback path (the 3rd merged-flash path) must ALSO warn on a size mismatch,
-    not report a clean 'Flash complete (offline vault)' on a board it will bootloop. (Found by the
-    flash bug-hunt: the shipped FLASH-MERGED-4MB fix had wired download + local_path but not this one.)"""
+def test_offline_vault_fallback_fails_on_size_mismatch(tmp_path, monkeypatch):
+    """The offline-vault fallback path (the 3rd merged-flash path) must ALSO fail on a size mismatch,
+    not report a clean 'Flash complete (offline vault)' on a board it will bootloop."""
     blob = tmp_path / "cached.bin"
     blob.write_bytes(b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x4F]) + b"\x00" * 64)  # 16MB header
 
@@ -184,11 +186,11 @@ def test_offline_vault_fallback_warns_on_size_mismatch(tmp_path, monkeypatch):
     progress: list[tuple[int, str]] = []
     ret = eng._flash_offline_fallback("COM_TEST", "esp32", prof,
                                       lines.append, lambda p, m: progress.append((p, m)), "offline")
-    assert ret is True  # the write itself succeeded
+    assert ret is False
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
     # must NOT claim a clean offline-vault success on a board that will bootloop
     assert not any(msg == "Flash complete (offline vault)" for _, msg in progress)
-    assert progress and "likely won't boot" in progress[-1][1]
+    assert progress and "will not boot" in progress[-1][1]
 
 
 def test_offline_vault_fallback_clean_when_sizes_match(tmp_path, monkeypatch):

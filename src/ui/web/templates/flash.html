@@ -161,7 +161,7 @@
                 statusEl.textContent = 'Flash completed successfully.';
                 statusEl.className = 'flash-status success';
             } else {
-                statusEl.textContent = 'Flash failed.';
+                statusEl.textContent = data.message || 'Flash failed';
                 statusEl.className = 'flash-status error';
             }
         } else {
