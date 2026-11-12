@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 import sys
 from typing import Any
 from urllib.parse import quote
@@ -37,6 +36,7 @@ from urllib.parse import quote
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.security.desktop_bootstrap import DesktopBootstrap
 
 log = logging.getLogger(__name__)
 
@@ -90,16 +90,13 @@ def launch_desktop_qt(
 
     # Other local users can reach the loopback port, so it still needs authentication.
     # Chromium rejects relative fetches from URLs containing a username and password.
-    if not os.environ.get("CC_WEB_PASS"):
-        os.environ["CC_WEB_USER"] = os.environ.get("CC_WEB_USER", "cc-desktop")
-        os.environ["CC_WEB_PASS"] = secrets.token_urlsafe(24)
-
-    token = secrets.token_urlsafe(32)
+    bootstrap = DesktopBootstrap.for_shell()
+    token = bootstrap.rotate()
     from src.ui.web.app import create_desktop_server
 
     server = create_desktop_server(
         device_manager, flash_engine, event_bus, target_pool,
-        audit=audit, desktop_token=token,
+        audit=audit, desktop_token=bootstrap,
     )
     try:
         server.start()

@@ -8,8 +8,9 @@ Security posture (deliberately tighter than ``--ui web``):
   * binds 127.0.0.1 on an ephemeral port — there is NO LAN listener. The window talks to the
     server in-process; nothing off-box can reach it.
   * the existing web auth gate is UNTOUCHED. The shell generates a random one-time credential for
-    THIS process (unless the operator already set CC_WEB_USER/CC_WEB_PASS) and authenticates the
-    window with it, so the loopback port is not open even to another local user.
+    its own server (unless the operator already set CC_WEB_PASS or saved a password in the app) and
+    signs the window in with a one-time token, so the loopback port is not open even to another
+    local user.
 
 pywebview is an optional dependency (``pip install pywebview``); if it is missing we say so and
 fall back to the ``--ui web`` browser path rather than crashing.
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 import sys
 import time
 from typing import Any
@@ -55,11 +55,7 @@ def launch_desktop(
     # Other local users can reach the loopback port, so it still needs authentication.
     # Browsers reject relative fetches from URLs containing a username and password.
     # The window trades a single-use token for a session cookie at /desktop-auth.
-    if not os.environ.get("CC_WEB_PASS"):
-        os.environ["CC_WEB_USER"] = os.environ.get("CC_WEB_USER", "cc-desktop")
-        os.environ["CC_WEB_PASS"] = secrets.token_urlsafe(24)
-
-    bootstrap = DesktopBootstrap()
+    bootstrap = DesktopBootstrap.for_shell()
     token = bootstrap.rotate()
     from src.ui.web.app import create_desktop_server
 
