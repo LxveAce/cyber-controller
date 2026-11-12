@@ -6,6 +6,7 @@ provenance model: valid; deleted resource (FRC-1); modified resource; unrelated 
 mutable/short commit ref (FRC-3); untracked extra; and the conditional Dead Man's Switch submodule
 path (FRC-4).
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -32,7 +33,15 @@ _ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_CO
         "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_SYSTEM": os.devnull}
 
+REQUIRED_RESOURCES = {
+    "data/recon/device_catalog.json": b'{"devices": []}\n',
+    "data/recon/device_catalog.schema.json": b'{"type": "object"}\n',
+    "data/recon/PROVENANCE.md": b"# Catalog provenance\n",
+}
+
+
 SEED = {
+    **REQUIRED_RESOURCES,
     "src/ui/web/templates/reform.html": b"<html>reform</html>\n",
     "src/ui/web/static/reform.js": b"console.log(1)\n",
     "src/ui/web/static/map_outline.js": b"// outline\n",
@@ -93,6 +102,11 @@ def test_valid_commit_bound_manifest(tmp_path):
     assert "src/ui/web/static/map_outline.js" in by  # FR-5 example present
     assert "src/ui/qt/theme/__init__.py" not in by   # code, not an --add-data data member
     assert by["src/config/tools/aircrack.pack"]["opaque"] is True
+    for rel, payload in REQUIRED_RESOURCES.items():
+        assert by[rel] == {
+            "path": rel, "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload),
+            "required": True, "opaque": False, "conditional": False,
+        }
     assert man["conditional_deadmans_switch"]["status"] == "not-materialized"
     assert man["untracked_extras"] == []
 
@@ -301,6 +315,51 @@ def test_no_gitlink_absent_conditional_data_is_clean(tmp_path):
     assert man["conditional_deadmans_switch"]["status"] == "not-materialized"
     assert man["untracked_extras"] == []
     assert not any(r.get("conditional") for r in man["resources"])
+
+
+def _binding_failure(capsys):
+    diagnostic = json.loads(capsys.readouterr().err)
+    assert diagnostic["error"] == "source-binding failure"
+    return json.loads(diagnostic["detail"])
+
+
+@pytest.mark.parametrize("resource", tuple(REQUIRED_RESOURCES))
+def test_required_resource_must_be_committed(tmp_path, capsys, resource):
+    files = {rel: payload for rel, payload in SEED.items() if rel != resource}
+    repo, commit = _repo(tmp_path, files)
+    rc, manifest = _run(repo, commit, tmp_path)
+    assert rc == 2
+    assert manifest is None
+    assert _binding_failure(capsys) == {"missing_required_resources_in_commit": [resource]}
+
+
+@pytest.mark.parametrize("resource", tuple(REQUIRED_RESOURCES))
+def test_untracked_required_resource_cannot_satisfy_commit_inventory(tmp_path, capsys, resource):
+    files = {rel: payload for rel, payload in SEED.items() if rel != resource}
+    repo, commit = _repo(tmp_path, files)
+    _seed(repo, {resource: REQUIRED_RESOURCES[resource]})
+    rc, manifest = _run(repo, commit, tmp_path)
+    assert rc == 2
+    assert manifest is None
+    assert _binding_failure(capsys) == {"missing_required_resources_in_commit": [resource]}
+
+
+@pytest.mark.parametrize("resource", tuple(REQUIRED_RESOURCES))
+@pytest.mark.parametrize("mutation", ["missing", "modified"])
+def test_committed_required_resource_must_match_bytes(tmp_path, capsys, resource, mutation):
+    repo, commit = _repo(tmp_path)
+    path = repo / resource
+    if mutation == "missing":
+        path.unlink()
+    else:
+        path.write_bytes(REQUIRED_RESOURCES[resource] + b"changed after commit\n")
+    rc, manifest = _run(repo, commit, tmp_path)
+    assert rc == 2
+    assert manifest is None
+    assert _binding_failure(capsys) == {
+        "missing": [resource] if mutation == "missing" else [],
+        "modified": [resource] if mutation == "modified" else [],
+    }
 
 
 if __name__ == "__main__":
