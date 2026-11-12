@@ -1,0 +1,215 @@
+"""The ``/api/ruview`` routes: where the user's RuView server is, what it says, and its recorder.
+
+The page polls ``/state``. That read is kept cheap: one round to the server at a time for the
+whole app, a request that arrives during a round gets that round's answer, and a server that
+does not answer costs one failed connection, not one for each thing the page shows. The list of
+recordings is its own route, because the server reads every recording file to build it.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any, Callable
+
+from flask import jsonify, request
+
+from src.integrations.ruview import client
+from src.integrations.ruview.client import RuViewError, Server
+
+log = logging.getLogger(__name__)
+
+MAX_TOKEN = 512
+_MASK = frozenset("•*·")
+
+
+class _Rounds:
+    """Runs one thing at a time. A caller that arrives while it runs waits for that result."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: dict | None = None
+
+    def result(self, make: Callable[[], Any]) -> Any:
+        with self._lock:
+            round_ = self._running
+            mine = round_ is None
+            if mine:
+                round_ = self._running = {"done": threading.Event(), "value": None, "error": None}
+        if mine:
+            try:
+                round_["value"] = make()
+            except BaseException as error:  # noqa: BLE001 - handed to every waiting caller
+                round_["error"] = error
+            finally:
+                with self._lock:
+                    self._running = None
+                round_["done"].set()
+        else:
+            round_["done"].wait()
+        if round_["error"] is not None:
+            raise round_["error"]
+        return round_["value"]
+
+
+def _problem(error: RuViewError) -> dict:
+    return {"kind": error.kind, "message": str(error)}
+
+
+def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
+             load_settings: Callable[[], dict], patch_settings: Callable[[dict], dict]) -> None:
+    """Add the ``/api/ruview`` routes to *app*."""
+    rounds = _Rounds()
+    # What this app knows about the server's recorder. The server has no way to ask, so this is
+    # only what start and stop told it, and it is forgotten when the server address changes.
+    recorder: dict = {"active": None}
+
+    def saved() -> tuple[str, str]:
+        section = load_settings().get("ruview")
+        section = section if isinstance(section, dict) else {}
+        url, token = section.get("url"), section.get("token")
+        return (url if isinstance(url, str) else "", token if isinstance(token, str) else "")
+
+    def server() -> Server | None:
+        url, token = saved()
+        return Server(url, token) if url else None
+
+    def body() -> dict:
+        data = request.get_json(silent=True)
+        return data if isinstance(data, dict) else {}
+
+    # ── where the server is ───────────────────────────────────────────
+
+    @app.route("/api/ruview/config")
+    @requires_auth
+    def api_ruview_config():
+        """The saved address, and whether a token is saved. The token never leaves the app."""
+        url, token = saved()
+        return jsonify({"url": url, "token_set": bool(token)})
+
+    @app.route("/api/ruview/config", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_config_save():
+        """Save the address and the token. An empty address clears both. A token field left as
+        the masked placeholder keeps the saved token, but only for the same address: a token
+        is never carried over to another server."""
+        data = body()
+        raw_url, raw_token = data.get("url", ""), data.get("token", "")
+        if not isinstance(raw_url, str) or not isinstance(raw_token, str):
+            return jsonify({"error": "The address and the token must be text."}), 400
+        old_url, old_token = saved()
+        if not raw_url.strip():
+            url, token = "", ""
+        else:
+            try:
+                url = client.check_url(raw_url)
+            except ValueError as refused:
+                return jsonify({"error": str(refused)}), 400
+            token = raw_token.strip()
+            if token and set(token) <= _MASK:
+                token = old_token if url == old_url else ""
+            if len(token) > MAX_TOKEN or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
+                return jsonify({"error": "That does not look like a RuView token."}), 400
+        patch_settings({"ruview": {"url": url, "token": token}})
+        if url != old_url:
+            recorder["active"] = None
+        audit("ruview_config", url=url, token_set=bool(token))
+        return jsonify({"url": url, "token_set": bool(token)})
+
+    # ── what it says ──────────────────────────────────────────────────
+
+    def read_round() -> dict:
+        target = server()
+        state: dict = {"configured": target is not None, "reachable": False, "problem": None,
+                       "status": None, "info": None, "latest": None, "nodes": None,
+                       "vitals": None, "recording": recorder["active"], "read_at": None}
+        if target is None:
+            return state
+        try:
+            state["status"] = client.read_status(target)
+        except RuViewError as error:
+            state["problem"] = _problem(error)
+            state["read_at"] = time.time()
+            return state
+        state["reachable"] = True
+        for part, read in (("info", client.read_info), ("latest", client.read_latest),
+                           ("nodes", client.read_nodes), ("vitals", client.read_vitals)):
+            try:
+                state[part] = read(target)
+            except RuViewError as error:
+                state["problem"] = state["problem"] or _problem(error)
+                if error.kind in ("unreachable", "timeout"):
+                    break       # it went away in the middle: the rest would wait as long
+        state["read_at"] = time.time()
+        return state
+
+    @app.route("/api/ruview/state")
+    @requires_auth
+    def api_ruview_state():
+        """One combined read for the page. Each part is what the server said or null, and
+        ``problem`` names the first thing that went wrong. A part that answered is kept when
+        another did not."""
+        return jsonify(rounds.result(read_round))
+
+    @app.route("/api/ruview/recordings")
+    @requires_auth
+    def api_ruview_recordings():
+        """The server's recordings. Not part of ``/state``: the server reads every recording
+        file to answer this."""
+        target = server()
+        if target is None:
+            return jsonify({"recordings": None, "problem": None})
+        try:
+            return jsonify({"recordings": client.list_recordings(target), "problem": None})
+        except RuViewError as error:
+            return jsonify({"recordings": None, "problem": _problem(error)})
+
+    # ── its recorder ──────────────────────────────────────────────────
+
+    @app.route("/api/ruview/recording/start", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_recording_start():
+        """Start a recording under the name the user typed. The server would overwrite a
+        recording of that name without a word, so the list is read first."""
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up."}), 409
+        try:
+            name = client.check_recording_id(body().get("id", ""))
+        except ValueError as refused:
+            return jsonify({"error": str(refused)}), 400
+        try:
+            if any(row["id"] == name for row in client.list_recordings(target)):
+                return jsonify({"error": f"A recording named \"{name}\" is already on the "
+                                         "server. Starting it again would overwrite it."}), 409
+            reply = client.start_recording(target, name)
+        except RuViewError as error:
+            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+        if reply["success"] is True:
+            recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
+                                  "watermark": reply["watermark"]}
+        elif reply["error"] == "recording already in progress" and reply["recording_id"]:
+            # Someone else's recording. This is the one way the server tells which is active.
+            recorder["active"] = {"id": reply["recording_id"], "started_here": False,
+                                  "watermark": None}
+        audit("ruview_recording_start", id=name, success=reply["success"] is True)
+        return jsonify({**reply, "recording": recorder["active"]})
+
+    @app.route("/api/ruview/recording/stop", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_recording_stop():
+        """Stop whichever recording is active on the server. It cannot be told which one."""
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up."}), 409
+        try:
+            reply = client.stop_recording(target)
+        except RuViewError as error:
+            return jsonify({"error": str(error), "problem": _problem(error)}), 502
+        if reply["success"] is True or reply["error"] == "no recording in progress":
+            recorder["active"] = None
+        audit("ruview_recording_stop", id=reply["recording_id"], success=reply["success"] is True)
+        return jsonify({**reply, "recording": recorder["active"]})

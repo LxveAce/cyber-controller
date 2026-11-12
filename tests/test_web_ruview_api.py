@@ -1,0 +1,365 @@
+"""The ``/api/ruview`` routes against a stand-in RuView server."""
+from __future__ import annotations
+
+import copy
+import threading
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.config import settings as app_settings
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.integrations.ruview import client
+from src.ui.web import app as webapp
+from tests.ruview_fake import FakeRuView
+
+HDR = {"X-CSRF-Token": "tok"}
+ROUTES = ["/api/ruview/config", "/api/ruview/state", "/api/ruview/recordings"]
+POSTS = ["/api/ruview/config", "/api/ruview/recording/start", "/api/ruview/recording/stop"]
+
+
+class Audit:
+    def __init__(self):
+        self.records = []
+
+    def record(self, action, details):
+        self.records.append((action, dict(details)))
+
+
+class Rig:
+    def __init__(self, app, client_, saved, audit):
+        self.app, self.client, self.saved, self.audit = app, client_, saved, audit
+
+    def get(self, path):
+        return self.client.get(path)
+
+    def post(self, path, body=None):
+        return self.client.post(path, json=body or {}, headers=HDR)
+
+    def point_at(self, fake, token=""):
+        assert self.post("/api/ruview/config", {"url": fake.url, "token": token}).status_code == 200
+
+    def state(self):
+        return self.get("/api/ruview/state").get_json()
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    saved = copy.deepcopy(app_settings.DEFAULTS)
+
+    def patch(changes):
+        for section, values in changes.items():
+            saved.setdefault(section, {}).update(values)
+        return copy.deepcopy(saved)
+
+    monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(saved))
+    monkeypatch.setattr(app_settings, "patch_settings", patch)
+    audit = Audit()
+    bus = EventBus()
+    app, _sio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus), audit=audit)
+    client_ = app.test_client()
+    with client_.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    yield Rig(app, client_, saved, audit)
+    app.extensions["cc_begin_close"]()
+
+
+@pytest.fixture
+def fake():
+    with FakeRuView() as running:
+        yield running
+
+
+@pytest.fixture(autouse=True)
+def _short_waits(monkeypatch):
+    # Windows reports a refused connection to this computer after about two seconds. The fake
+    # answers at once, so half a second is plenty and a stopped fake costs that much.
+    monkeypatch.setattr(client, "TIMEOUT_SECONDS", 0.5)
+
+
+# ── who may ask ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("path", ROUTES)
+def test_a_read_needs_a_signed_in_session(rig, path):
+    assert rig.app.test_client().get(path).status_code == 401
+
+
+@pytest.mark.parametrize("path", POSTS)
+def test_a_write_needs_a_signed_in_session_and_its_token(rig, path):
+    assert rig.app.test_client().post(path, json={}, headers=HDR).status_code == 401
+    assert rig.client.post(path, json={}).status_code == 403
+
+
+# ── where the server is ───────────────────────────────────────────────
+
+def test_nothing_is_set_up_at_first(rig):
+    assert rig.get("/api/ruview/config").get_json() == {"url": "", "token_set": False}
+    assert rig.state() == {
+        "configured": False, "reachable": False, "problem": None, "status": None, "info": None,
+        "latest": None, "nodes": None, "vitals": None, "recording": None, "read_at": None}
+    assert rig.get("/api/ruview/recordings").get_json() == {"recordings": None, "problem": None}
+
+
+def test_the_address_is_saved_normalised_and_the_token_never_comes_back(rig):
+    reply = rig.post("/api/ruview/config", {"url": " http://127.0.0.1:8080/ ", "token": " s3cret "})
+
+    assert reply.get_json() == {"url": "http://127.0.0.1:8080", "token_set": True}
+    assert rig.saved["ruview"] == {"url": "http://127.0.0.1:8080", "token": "s3cret"}
+    for path in ("/api/ruview/config", "/api/ruview/state", "/api/settings"):
+        assert "s3cret" not in rig.get(path).get_data(as_text=True), path
+    assert "s3cret" not in str(rig.audit.records)
+    assert ("ruview_config", "http://127.0.0.1:8080", True) in [
+        (action, details.get("url"), details.get("token_set"))
+        for action, details in rig.audit.records]
+
+
+@pytest.mark.parametrize("url, said", [
+    ("http://8.8.8.8:8080", "this computer or your local network"),
+    ("ftp://127.0.0.1", "http:// or https://"),
+    ("http://user:pw@127.0.0.1", "user name and password"),
+    ("http://127.0.0.1/path", "nothing after the port"),
+])
+def test_an_address_that_is_refused_changes_nothing(rig, url, said):
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": "keep"})
+
+    reply = rig.post("/api/ruview/config", {"url": url, "token": "other"})
+
+    assert reply.status_code == 400 and said in reply.get_json()["error"]
+    assert rig.saved["ruview"] == {"url": "http://127.0.0.1:8080", "token": "keep"}
+
+
+@pytest.mark.parametrize("body", [{"url": 5}, {"url": "http://127.0.0.1:8080", "token": ["x"]},
+                                  {"url": "http://127.0.0.1:8080", "token": "a\nb"},
+                                  {"url": "http://127.0.0.1:8080", "token": "x" * 513}])
+def test_a_value_that_is_not_an_address_or_a_token_is_refused(rig, body):
+    assert rig.post("/api/ruview/config", body).status_code == 400
+    assert rig.saved["ruview"] == {"url": "", "token": ""}
+
+
+def test_the_masked_placeholder_keeps_the_token_for_the_same_address_only(rig):
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": "s3cret"})
+
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": "••••••••"})
+    assert rig.saved["ruview"]["token"] == "s3cret"
+
+    # Another server must not be sent the first one's token.
+    moved = rig.post("/api/ruview/config", {"url": "http://192.168.1.20:8080", "token": "••••••••"})
+    assert moved.get_json() == {"url": "http://192.168.1.20:8080", "token_set": False}
+    assert rig.saved["ruview"]["token"] == ""
+
+
+def test_an_empty_token_field_removes_the_token_and_an_empty_address_clears_both(rig):
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": "s3cret"})
+
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": ""})
+    assert rig.saved["ruview"] == {"url": "http://127.0.0.1:8080", "token": ""}
+
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:8080", "token": "again"})
+    assert rig.post("/api/ruview/config", {"url": "  ", "token": "again"}).get_json() == {
+        "url": "", "token_set": False}
+    assert rig.saved["ruview"] == {"url": "", "token": ""}
+
+
+# ── what it says ──────────────────────────────────────────────────────
+
+def test_state_with_the_server_running(rig, fake):
+    rig.point_at(fake)
+
+    state = rig.state()
+
+    assert state["configured"] is True and state["reachable"] is True and state["problem"] is None
+    assert state["status"]["source_state"] == "synthetic"
+    assert state["info"] == {"version": "0.3.5", "source": "simulated"}
+    assert state["latest"]["state"] == "fresh"
+    assert state["latest"]["motion_level"] == "present_still"
+    assert state["nodes"] == [] and state["vitals"]["authority"] == "abstained"
+    assert isinstance(state["read_at"], float) and state["recording"] is None
+    assert fake.count("/api/v1/recording/list") == 0, "the costly list is not part of a poll"
+
+
+def test_state_with_the_server_stopped_costs_one_failed_connection(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    fake.stop()
+    calls = []
+    real = client._request
+    monkeypatch.setattr(client, "_request", lambda *args, **kwargs: (calls.append(args[2]),
+                                                                     real(*args, **kwargs))[1])
+
+    state = rig.state()
+
+    assert state["configured"] is True and state["reachable"] is False
+    assert state["problem"]["kind"] == "unreachable" and "running" in state["problem"]["message"]
+    assert state["status"] is None and state["latest"] is None and state["read_at"] is not None
+    assert calls == ["/health/ready"]
+
+
+def test_a_part_that_fails_does_not_blank_the_parts_that_answered(rig, fake):
+    rig.point_at(fake)
+    fake.broken = {"/api/v1/nodes", "/api/v1/vital-signs"}
+
+    state = rig.state()
+
+    assert state["reachable"] is True and state["problem"]["kind"] == "bad_reply"
+    assert state["status"] is not None and state["info"] is not None
+    assert state["latest"]["state"] == "fresh"
+    assert state["nodes"] is None and state["vitals"] is None
+
+
+def test_a_wrong_token_still_shows_the_source_and_names_the_token(rig):
+    with FakeRuView(token="s3cret") as fake:
+        rig.point_at(fake, token="wrong")
+
+        state = rig.state()
+
+        assert state["reachable"] is True and state["problem"]["kind"] == "unauthorized"
+        assert state["status"]["source_state"] == "synthetic", "that route needs no token"
+        assert state["info"] is None and state["latest"] is None
+
+        rig.point_at(fake, token="s3cret")
+        assert rig.state()["problem"] is None
+
+
+def test_a_server_that_goes_away_in_the_middle_is_not_asked_for_the_rest(rig, fake, monkeypatch):
+    rig.point_at(fake)
+    asked = []
+    real = client._request
+
+    def request(server, method, path, body=None):
+        asked.append(path)
+        if path == "/api/v1/sensing/latest":
+            raise client.RuViewError("timeout", "The RuView server took the connection and did "
+                                     "not answer in time.")
+        return real(server, method, path, body)
+
+    monkeypatch.setattr(client, "_request", request)
+
+    state = rig.state()
+
+    assert asked == ["/health/ready", "/api/v1/info", "/api/v1/sensing/latest"]
+    assert state["problem"]["kind"] == "timeout" and state["info"] is not None
+    assert state["nodes"] is None and state["vitals"] is None
+
+
+def test_two_state_requests_at_once_make_one_round(rig, fake):
+    rig.point_at(fake)
+    fake.stall = 0.3
+    replies = []
+
+    def ask():
+        with rig.app.test_client() as other:
+            with other.session_transaction() as sess:
+                sess["authenticated"] = True
+                sess["cred_gen"] = rig.app.extensions["cc_web_credentials"].generation
+            replies.append(other.get("/api/ruview/state").get_json())
+
+    threads = [threading.Thread(target=ask) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+
+    assert len(replies) == 3 and all(reply["reachable"] for reply in replies)
+    assert replies[0] == replies[1] == replies[2]
+    assert fake.count("/health/ready") == 1
+
+
+def test_the_recordings_are_their_own_request(rig, fake):
+    rig.point_at(fake)
+    listing = {"size_bytes": 52011, "frames": 120, "modified_epoch": 1794445212}
+    fake.recordings = {"walk-01": dict(listing)}
+
+    assert rig.get("/api/ruview/recordings").get_json() == {
+        "problem": None, "recordings": [{"id": "walk-01", **listing}]}
+
+    fake.stop()
+    gone = rig.get("/api/ruview/recordings").get_json()
+    assert gone["recordings"] is None and gone["problem"]["kind"] == "unreachable"
+
+
+# ── its recorder ──────────────────────────────────────────────────────
+
+def test_start_and_stop_a_recording(rig, fake):
+    rig.point_at(fake)
+
+    started = rig.post("/api/ruview/recording/start", {"id": "walk-01"}).get_json()
+
+    assert started["success"] is True and started["recording_id"] == "walk-01"
+    assert started["recording"] == {"id": "walk-01", "started_here": True, "watermark": "SYNTHETIC"}
+    assert rig.state()["recording"]["id"] == "walk-01"
+
+    stopped = rig.post("/api/ruview/recording/stop").get_json()
+
+    assert stopped["success"] is True and stopped["recording_id"] == "walk-01"
+    assert stopped["recording"] is None and rig.state()["recording"] is None
+    assert [(action, details["id"], details["success"]) for action, details in rig.audit.records
+            if action.startswith("ruview_recording")] == [
+        ("ruview_recording_start", "walk-01", True), ("ruview_recording_stop", "walk-01", True)]
+
+
+def test_a_name_that_is_already_on_the_server_is_not_started_again(rig, fake):
+    rig.point_at(fake)
+    fake.recordings = {"walk-01": {"size_bytes": 52011, "frames": 120, "modified_epoch": 1}}
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "walk-01"})
+
+    assert reply.status_code == 409 and "overwrite" in reply.get_json()["error"]
+    assert fake.count("/api/v1/recording/start") == 0
+    assert fake.recordings["walk-01"]["frames"] == 120
+
+
+@pytest.mark.parametrize("name", ["", "a/b", "..", "list", "x" * 65, 7])
+def test_a_name_the_app_will_not_send_is_refused_before_the_server_is_asked(rig, fake, name):
+    rig.point_at(fake)
+
+    assert rig.post("/api/ruview/recording/start", {"id": name}).status_code == 400
+    assert fake.requests == []
+
+
+def test_a_recording_someone_else_started_is_reported_and_remembered(rig, fake):
+    rig.point_at(fake)
+    fake.recording_current_id = "theirs"
+
+    reply = rig.post("/api/ruview/recording/start", {"id": "mine"}).get_json()
+
+    assert reply["success"] is False and reply["error"] == "recording already in progress"
+    assert reply["recording"] == {"id": "theirs", "started_here": False, "watermark": None}
+    assert rig.state()["recording"]["id"] == "theirs"
+
+
+def test_stop_with_nothing_recording_shows_the_servers_text(rig, fake):
+    rig.point_at(fake)
+
+    reply = rig.post("/api/ruview/recording/stop").get_json()
+
+    assert reply["success"] is False and reply["error"] == "no recording in progress"
+    assert reply["recording"] is None
+
+
+def test_the_recorder_with_no_server_set_up_or_none_answering(rig, fake):
+    assert rig.post("/api/ruview/recording/start", {"id": "walk-01"}).status_code == 409
+    assert rig.post("/api/ruview/recording/stop").status_code == 409
+
+    rig.point_at(fake)
+    fake.stop()
+    for path, body in (("/api/ruview/recording/start", {"id": "walk-01"}),
+                       ("/api/ruview/recording/stop", None)):
+        reply = rig.post(path, body)
+        assert reply.status_code == 502 and reply.get_json()["problem"]["kind"] == "unreachable"
+
+
+def test_what_is_known_about_the_recorder_is_forgotten_with_the_address(rig, fake):
+    rig.point_at(fake)
+    rig.post("/api/ruview/recording/start", {"id": "walk-01"})
+    assert rig.state()["recording"] is not None
+
+    rig.post("/api/ruview/config", {"url": "http://127.0.0.1:1", "token": ""})
+
+    assert rig.get("/api/ruview/state").get_json()["recording"] is None

@@ -112,6 +112,12 @@ DEFAULTS: dict[str, Any] = {
         "wigle_token": "",
         "wdgwars_token": "",
     },
+    # The user's own RuView sensing server (src/integrations/ruview). An empty url means none is
+    # set up. The token is the one the server was started with, if it wants one.
+    "ruview": {
+        "url": "",
+        "token": "",
+    },
     # One-time interface-mode choice prompt shown (so we ask Simple-vs-Pro exactly once).
     "_interface_mode_ack": False,
     # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,

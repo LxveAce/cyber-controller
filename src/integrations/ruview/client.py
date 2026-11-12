@@ -313,7 +313,7 @@ def list_recordings(server: Server) -> list[dict]:
 def check_recording_id(raw: str) -> str:
     """A recording id the app will send, or ``ValueError`` with a sentence for the user. The
     server takes any text and makes a file name of it."""
-    text = str(raw or "").strip()
+    text = raw.strip() if isinstance(raw, str) else ""
     if not RECORDING_ID.fullmatch(text):
         raise ValueError("A recording name starts with a letter or a digit and has up to 64 "
                          "letters, digits, dots, underscores or hyphens.")
