@@ -898,3 +898,29 @@ def test_a_link_change_waits_for_a_write_in_flight_and_ends_the_run_it_belonged_
     with pytest.raises(SendRefused):
         manager.send_text(board.port, "stopscan", origin=PERSON, bound=bound)
     assert board.wire == ["scanall"]
+
+
+def test_an_unlock_that_waited_while_the_gate_lifted_is_not_written(plug):
+    # The answer to an earlier unlock, which had timed out, arrives while this one waits for
+    # the port. The board has booted, and the password must not be typed into its firmware.
+    manager, board = plug(on_open=[PROMPT_LINE])
+    wire = manager._wires[board.port]
+    outcome = []
+
+    def unlock():
+        try:
+            outcome.append(manager.unlock_gate(board.port, "hunter2", timeout=0.2, settle=0))
+        except SendRefused as refusal:
+            outcome.append(refusal)
+
+    with wire.lock:                       # the port is busy, so the unlock waits to write
+        waiting = threading.Thread(target=unlock)
+        waiting.start()
+        time.sleep(0.1)
+        board.emit("SM_AUTH_OK")          # the gate lifts in the meantime
+    waiting.join(5)
+
+    assert isinstance(outcome[0], SendRefused), outcome
+    assert "not waiting at a Dead Man's Switch prompt" in str(outcome[0])
+    assert board.wire == []
+    assert manager.port_state(board.port) is PortState.UNKNOWN

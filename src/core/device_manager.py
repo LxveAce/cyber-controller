@@ -655,6 +655,10 @@ class DeviceManager:
                     # for the prompt that was showing before.
                     raise SendRefused(
                         f"The connection on {port} dropped and came back. Nothing was sent.")
+                if not wire.watch.gated:
+                    # The gate lifted while this waited: an earlier unlock was answered late.
+                    # The board has booted, and this would type the password into its firmware.
+                    raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
                 wire.conn.write(text)
 
         try:
