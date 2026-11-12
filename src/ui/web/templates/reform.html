@@ -23,7 +23,7 @@
   Software-OS catalog. Anything not yet backed by hardware/live topology (e.g. the Mesh layout) is
   labelled as an illustration in-place — never dressed up as live. Honest split.
 #}
-<div class="app{{ ' pro-hidden' if simple_depth }}" id="app">
+<div class="app{{ ' pro-hidden' if simple_depth }}" id="app"{% if first_run_due %} aria-hidden="true"{% endif %}>
   <h1 class="visually-hidden">Cyber Controller</h1>
   <div class="topbar">
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9z"/></svg></span> Cyber Controller</div>
@@ -777,11 +777,11 @@
     <div class="hunt-selection-toolbar"><button type="button" class="btn" id="hunt-draft-cancel">Cancel</button><button type="button" class="btn acc" id="hunt-draft-save">Save local drafts</button></div>
   </div>
 </div>
-{# Shown once per profile. reform.js opens it when /api/first-run says the notice is due and fills in the text. #}
-<div id="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-text" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:1100;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px" hidden>
+{# Shown once per profile. Rendered open, with its text, when the notice is due. reform.js holds focus in it and records the acceptance. #}
+<div id="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-text" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:1100;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px"{% if not first_run_due %} hidden{% endif %}>
   <div class="card" style="width:560px;max-width:100%;max-height:calc(100vh - 24px);display:flex;flex-direction:column">
     <h2 id="first-run-title">Authorized use only</h2>
-    <div id="first-run-text" tabindex="0" style="overflow:auto;margin:10px 0;padding:6px 8px;line-height:1.5;overflow-wrap:anywhere"></div>
+    <div id="first-run-text" tabindex="0" style="overflow:auto;margin:10px 0;padding:6px 8px;line-height:1.5;overflow-wrap:anywhere">{% if first_run_due %}{% for paragraph in first_run_text.split('\n\n') %}<p style="margin:0 0 10px">{{ paragraph }}</p>{% endfor %}{% endif %}</div>
     <p id="first-run-status" class="footnote" role="status"></p>
     <div class="row" style="justify-content:flex-end"><button type="button" class="btn acc" id="first-run-accept">Accept</button></div>
   </div>

@@ -813,6 +813,7 @@ def create_app(
         # design preview and get the same wiring in the Phase-2 port.
         devices = _devices_for_display()
         selected = next((d for d in devices if d.connected), None)
+        stored = app_settings.load_settings()
         return render_template(
             "reform.html",
             devices=devices,
@@ -824,7 +825,9 @@ def create_app(
             target_count=target_pool.count,
             sys=_gauge_ctx(),
             flash=_flash_rows(profiles),
-            simple_depth=app_settings.load_settings()["interface"]["mode"] == "simple",
+            simple_depth=stored["interface"]["mode"] == "simple",
+            first_run_due=safety.needs_first_run_disclaimer(stored),
+            first_run_text=safety.legal_disclaimer_text(),
         )
 
     @app.route("/api/system-health")
@@ -2021,15 +2024,6 @@ def create_app(
         _follow_auto_check(committed)
         _audit("web_settings_saved")
         return jsonify({"ok": True, "settings": _settings_public(committed)})
-
-    @app.route("/api/first-run")
-    @requires_auth
-    def api_first_run():
-        """Whether the one-time authorized-use notice is still due for this profile, and its text."""
-        return jsonify({
-            "due": safety.needs_first_run_disclaimer(app_settings.load_settings()),
-            "text": safety.legal_disclaimer_text(),
-        })
 
     @app.route("/api/first-run", methods=["POST"])
     @requires_auth

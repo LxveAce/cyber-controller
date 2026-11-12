@@ -25,16 +25,17 @@
 
   // ── first-run notice ──────────────────────────────────────────────
   // The authorized-use notice is due once per profile and must be accepted before the workspace
-  // is used. While it is open, Tab stays inside it, no key dismisses it, and the page behind it is
-  // hidden from assistive technology. The overlay itself blocks the pointer.
+  // is used. The server renders it open, with its text, so there is no request here that could
+  // fail and leave the workspace usable without it. While it is open, Tab stays inside it, no key
+  // dismisses it, and the page behind it is hidden from assistive technology. The overlay itself
+  // blocks the pointer.
   (function firstRunNotice() {
     var overlay = document.getElementById("first-run");
-    if (!overlay) return;
+    if (!overlay || overlay.hidden) return;
     var text = document.getElementById("first-run-text");
     var accept = document.getElementById("first-run-accept");
     var status = document.getElementById("first-run-status");
     var app = document.getElementById("app");
-    var returnTo = null;
 
     function keepFocusInside(e) {
       if (e.key !== "Tab") return;
@@ -43,28 +44,12 @@
       var at = stops.indexOf(document.activeElement);
       stops[(at + (e.shiftKey ? stops.length - 1 : 1) + stops.length) % stops.length].focus();
     }
-    function open(notice) {
-      returnTo = document.activeElement;
-      text.textContent = "";
-      notice.split("\n\n").forEach(function (paragraph) {
-        var p = document.createElement("p");
-        p.textContent = paragraph;
-        p.style.margin = "0 0 10px";
-        text.appendChild(p);
-      });
-      overlay.hidden = false;
-      if (app) app.setAttribute("aria-hidden", "true");
-      document.addEventListener("keydown", keepFocusInside, true);
-      text.focus();
-    }
     function close() {
       overlay.hidden = true;
       if (app) app.removeAttribute("aria-hidden");
       document.removeEventListener("keydown", keepFocusInside, true);
-      // Nothing had focus on a fresh page load, so land on the active rail tab instead of <body>.
-      var target = returnTo && returnTo !== document.body && document.contains(returnTo)
-        ? returnTo : document.querySelector("#rail .navitem.on");
-      if (target) target.focus();
+      var tab = document.querySelector("#rail .navitem.on");
+      if (tab) tab.focus();
     }
     accept.addEventListener("click", function () {
       accept.disabled = true;
@@ -73,9 +58,8 @@
         status.textContent = "Could not save your acceptance. Check that the app is still running, then press Accept again.";
       }).then(function () { accept.disabled = false; });
     });
-    getJSON("/api/first-run").then(function (reply) {
-      if (reply.due) open(reply.text);
-    }).catch(function () { /* the next load asks again */ });
+    document.addEventListener("keydown", keepFocusInside, true);
+    text.focus();
   })();   // firstRunNotice
 
   // ── mockup navigation ─────────────────────────────────────────────
