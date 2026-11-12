@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='reform.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='offline_metadata.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='recon.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='macro_editor.css') }}">
   <!-- Socket.IO client is VENDORED + served same-origin (no CDN) — same policy as base.html. -->
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
   <script nonce="{{ csp_nonce }}">window.CSRF_TOKEN = {{ csrf_token|tojson }};</script>
@@ -531,17 +532,18 @@
         </div>
       </div>
     </div>
-    <div class="sub" data-sub="macros" id="subpanel-operate-macros" role="tabpanel" aria-labelledby="subtab-operate-macros"><div class="card"><h3><span class="t">Saved Macros</span><span class="r" id="macros-count"></span></h3>
+    <div class="sub" data-sub="macros" id="subpanel-operate-macros" role="tabpanel" aria-labelledby="subtab-operate-macros"><div class="card"><h3><span class="t">Macros</span><span class="r" id="macros-count"></span></h3>
       <div class="row" style="align-items:center;margin-bottom:9px">
-        <span class="muted">Play on</span>
-        <select class="field" id="macro-device" aria-label="Macro playback device" style="width:auto"><option value="">no connected device</option></select>
+        <label class="muted" for="macro-device">Device</label>
+        <select class="field" id="macro-device" style="width:auto"><option value="">no connected device</option></select>
         <label class="chip warn" id="macro-consent-wrap" style="border-color:#8a6100;color:var(--amber)"><input type="checkbox" id="macro-consent" aria-label="Authorized use consent" style="vertical-align:-1px"> authorized use (arms transmitting macros)</label>
-        <button class="btn danger sm" id="macro-stop">Stop</button>
+        <button class="btn danger sm" id="macro-stop">Stop playback</button>
       </div>
-      <table><thead><tr><th>Name</th><th>Firmware</th><th class="r">Steps</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
-      <tbody id="macros-body"><tr><td class="off" colspan="4">loading macros&#8230;</td></tr></tbody></table>
-      <div class="footnote" id="macro-status" style="min-height:14px"></div>
-      <div class="footnote">Playback replays the steps to the selected device. A macro with placeholders asks for their values first and sends nothing until they are filled in. A macro that transmits on the selected board needs "authorized use" checked, unless confirmations are turned off in Settings.</div>
+      <table aria-label="Saved macros"><thead><tr><th>Name</th><th>Firmware</th><th class="r">Steps</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody id="macros-body"><tr><td class="off" colspan="4">Loading macros&#8230;</td></tr></tbody></table>
+      <div id="macro-editor-root"></div>
+      <div class="footnote macro-status" id="macro-status" role="status"></div>
+      <div class="footnote">Playing a macro sends its steps to the selected device. A macro with placeholders asks for their values first and sends nothing until they are filled in. A macro that transmits on the selected board needs &#8220;authorized use&#8221; checked, unless confirmations are turned off in Settings. Recording keeps the commands you send to the selected device from the Console, the Terminal or Broadcast, exactly as typed. Replace a password with a placeholder such as {{ '{{PASSWORD}}' }} before you save.</div>
     </div></div>
     <div class="sub pro" data-sub="broadcast" id="subpanel-operate-broadcast" role="tabpanel" aria-labelledby="subtab-operate-broadcast"><div class="card"><h3><span class="t">Broadcast</span><span class="r">one command &#8594; many devices</span></h3>
       <div class="footnote" style="margin:-2px 0 10px">Sends the SAME command to every checked device at once. Because fan-out amplifies, a transmitting/offensive command is refused unless "authorized use" is checked (re-checked server-side); recon commands fan out freely. Each device is gated on its own &#8212; a busy/disconnected one is skipped, not a whole-batch failure.</div>
@@ -842,6 +844,7 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='incident_workspace.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='offline_metadata.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='recon_panel.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='macro_editor.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='reform.js') }}"></script>
 </body>
 </html>

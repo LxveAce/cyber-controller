@@ -58,9 +58,11 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError
+from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
+from src.ui.web import macro_api
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
@@ -2741,6 +2743,9 @@ def create_app(
         except Exception:
             log.exception("serial command failed on %s", port)
             return 500, {"error": "internal error sending command"}
+        # A recording takes what a person sent to its port, once it is on the wire.
+        if macro_recorder.record_command(command, port=port):
+            socketio.emit("macro_recording", macro_recorder.recording_status())
         return 200, {"status": "sent", "port": port, "command": command}
 
     @app.route("/api/command", methods=["POST"])
@@ -3048,51 +3053,70 @@ def create_app(
             headers={"Content-Disposition": "attachment; filename=cc-targets.csv"},
         )
 
-    @app.route("/api/macros")
-    @requires_auth
-    def api_macros():
-        """Saved macros for the OPERATE Macros card. Display metadata only — name/steps/protocol/
-        secured; the filesystem PATH is redacted (never leak a server path to the client). Running a
-        macro replays commands (possibly offensive) — see /api/macros/run for the gated playback."""
-        from src.core.macro_recorder import is_offensive_macro
+    # The saved macros as a resource: list, read, create, replace, delete. The routes below
+    # are the ones that write to a device.
+    macro_catalog = MacroCatalog(macro_recorder)
+    macro_api.register(
+        app, catalog=macro_catalog, recorder=macro_recorder, requires_auth=requires_auth,
+        requires_csrf=requires_csrf, json_body=_json_body, audit=_audit)
 
+    @app.route("/api/macros/record/start", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_macros_record_start():
+        """Begin turning the commands a person sends to one connected port into macro steps.
+        Recording sends nothing itself: :func:`_send` hands it each command after the write."""
+        port = str(_json_body().get("port", ""))
+        conn = device_manager.get_connection(port) if port and _known_port(port) else None
+        if conn is None or not conn.is_connected:
+            return jsonify({"error": "invalid", "field": "port",
+                            "message": "Choose a connected device to record from."}), 400
         try:
-            rows = macro_recorder.list_saved_macros()
-        except Exception:
-            log.exception("macro listing failed")
-            rows = []
-        out = []
-        for m in rows:
-            offensive = False
-            path = m.get("path")
-            if path:  # classify from the real steps so the UI can warn + arm; file-based only
-                try:
-                    offensive = is_offensive_macro(macro_recorder.load_macro(path))
-                except Exception:
-                    offensive = False
-            out.append({
-                "name": m.get("name", ""),
-                "step_count": m.get("step_count", 0),
-                "protocol": m.get("protocol", ""),
-                "secured": bool(m.get("secured", False)),
-                "offensive": offensive,
-            })
-        return jsonify(out)
+            macro_recorder.start_recording(port, protocol=_firmware_of(port))
+        except RuntimeError:
+            return jsonify({"error": "recording", "recording": macro_recorder.recording_status(),
+                            "message": "A recording is already running. Stop it first."}), 409
+        _audit("macro_record_start", user=session.get("user"), port=port)
+        return jsonify({"recording": macro_recorder.recording_status()})
+
+    @app.route("/api/macros/record/stop", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_macros_record_stop():
+        """Stop recording and hand back what was recorded as a macro that is not saved yet."""
+        try:
+            recorded = macro_recorder.stop_recording(name="")
+        except RuntimeError:
+            return jsonify({"error": "not_recording", "message": "No recording is running."}), 409
+        return jsonify({
+            "macro": {"name": "", "description": "", "device_protocol": recorded.device_protocol,
+                      "steps": [{"command": step.command, "delay_ms": step.delay_ms,
+                                 "expected_response": ""} for step in recorded.steps]},
+            "dropped": macro_recorder.recording_dropped,
+        })
 
     @app.route("/api/macros/run", methods=["POST"])
     @requires_auth
     @requires_csrf
     def api_macros_run():
         # Play a saved macro on a CONNECTED device, through the same gate and send as a single
-        # command. Nothing is sent until every {{PLACEHOLDER}} has a value (400 names the missing
-        # ones). The steps are classified with their values filled in, for the firmware of the port
+        # command. The macro is named by its id, or by its name for a caller that has only that.
+        # Nothing is sent until every {{PLACEHOLDER}} has a value (400 names the missing ones).
+        # The steps are classified with their values filled in, for the firmware of the port
         # they will run on, and a dangerous macro needs consent:true unless the Safety settings
         # turn asking off. "started" is answered only when playback started.
-        from src.core.macro_recorder import macro_danger, missing_variables, resolve_macro
+        from src.core.macro_recorder import (
+            Macro,
+            ReplyReader,
+            macro_danger,
+            missing_variables,
+            resolve_macro,
+        )
 
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
+        entry_id = data.get("id")
         name = str(data.get("name", ""))
         port = str(data.get("port", ""))
         variables = data.get("variables", {})
@@ -3102,7 +3126,7 @@ def create_app(
         variables = {str(key): str(value) for key, value in variables.items()}
         if any(len(value) > _MAX_COMMAND_LEN for value in variables.values()):
             return jsonify({"error": "a placeholder value is too long"}), 400
-        if not name or not port:
+        if not (name or entry_id) or not port:
             return jsonify({"error": "name and port are required"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
@@ -3112,18 +3136,30 @@ def create_app(
         bound = device_manager.bind(port)
         if bound is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
-        match = next(
-            (m for m in macro_recorder.list_saved_macros()
-             if m.get("name") == name and m.get("path")),
-            None,
-        )
-        if not match:
-            return jsonify({"error": f"Unknown macro: {name}"}), 404
-        try:
-            macro = macro_recorder.load_macro(match["path"])
-        except Exception:
-            log.exception("macro load failed")
-            return jsonify({"error": "Could not load that macro"}), 400
+        if entry_id:
+            # Two macros can share a name. An id names one file.
+            try:
+                macro = Macro.from_dict(macro_catalog.get(entry_id)[1])
+            except MacroNotFound:
+                return jsonify({"error": "That macro no longer exists."}), 404
+            except MacroLocked:
+                return jsonify({"error": macro_api.LOCKED}), 423
+            except MacroInvalid:
+                return jsonify({"error": "Could not load that macro"}), 400
+            name = macro.name
+        else:
+            match = next(
+                (m for m in macro_recorder.list_saved_macros()
+                 if m.get("name") == name and m.get("path")),
+                None,
+            )
+            if not match:
+                return jsonify({"error": f"Unknown macro: {name}"}), 404
+            try:
+                macro = macro_recorder.load_macro(match["path"])
+            except Exception:
+                log.exception("macro load failed")
+                return jsonify({"error": "Could not load that macro"}), 400
         if device_manager.gate(port) is not None:
             status, body = _gated(port)
             return jsonify(body), status
@@ -3154,23 +3190,43 @@ def create_app(
             if threading.get_ident() != request_thread:
                 socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": msg})
 
+        # A step that expects a reply is checked against what the board prints after it. The
+        # reader listens on the connection the run is bound to, for the length of the run. A
+        # link with no line stream gets none, and playback then reports the check as not made.
+        listen = getattr(bound.conn, "on_line", None)
+        replies = (ReplyReader() if listen is not None and any(
+            step.expected_response.strip() for step in resolved.steps) else None)
+
+        def _send_step(text: str) -> None:
+            # The person started this macro on this connection, so every step of it is theirs
+            # and goes to this connection. If the board is swapped for another on the same port
+            # before a later step, that step is refused and the run ends.
+            if replies is not None:
+                replies.clear()
+            device_manager.send_text(port, text, origin=Origin.PERSON, bound=bound)
+
         with _start_lock:
             if _closing.is_set():
                 return _closing_answer()
+            if replies is not None:
+                listen(replies.feed)
             release_work = work.reserve()
+
+            def _leave() -> None:
+                if replies is not None:
+                    bound.conn.remove_line_callback(replies.feed)
+                release_work()
+
             try:
                 started = macro_recorder.play(
                     macro,
-                    # The person started this macro on this connection, so every step of it is
-                    # theirs and goes to this connection. If the board is swapped for another on
-                    # the same port before a later step, that step is refused and the run ends.
-                    send_command=lambda c: device_manager.send_text(
-                        port, c, origin=Origin.PERSON, bound=bound),
+                    send_command=_send_step,
                     variables=variables,
                     armed=True,  # the gate above is the confirmation the engine asks for
                     progress_callback=_progress,
                     complete_callback=_complete,
-                    on_exit=release_work,
+                    read_response=replies.read if replies is not None else None,
+                    on_exit=_leave,
                 )
             except Exception:
                 log.exception("macro playback failed to start on %s", port)

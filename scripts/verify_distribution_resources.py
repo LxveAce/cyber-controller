@@ -26,6 +26,8 @@ REQUIRED_SUFFIXES = (
     "src/core/default_macros/cc_marauder_ap_scan.json",
     "src/ui/qt/theme/cyber_dark.qss",
     "src/ui/web/static/incident_workspace.js",
+    "src/ui/web/static/macro_editor.css",
+    "src/ui/web/static/macro_editor.js",
     "src/ui/web/static/map_outline.js",
     "src/ui/web/static/map_raster.js",
     "src/ui/web/static/map_raster_loader.js",

@@ -1,0 +1,935 @@
+/* The Macros card: the saved macros, playing one, recording one, and the editor.
+ *
+ * A macro is a list of commands for a device. Everything the server sends is checked before it
+ * is used, and macro text goes into the page as text. The pure part (the rules, step editing,
+ * placeholders, change tracking, reading replies) runs under Node for the tests. mount() does
+ * the DOM and nothing else.
+ */
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.CCMacroEditor = factory();
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const LIMITS = Object.freeze({ name: 64, description: 512, firmware: 64, steps: 128,
+    command: 256, expected: 256, delay: 3600000, value: 256 });
+  /* True when *value* holds a control character. A description may hold tabs and new lines. */
+  function hasControl(value, linesAllowed) {
+    for (let at = 0; at < value.length; at++) {
+      const code = value.charCodeAt(at);
+      if ((code < 32 || code === 127) && !(linesAllowed && (code === 9 || code === 10))) return true;
+    }
+    return false;
+  }
+  const NO_ANSWER = "The app did not answer. Check that it is still running.";
+  const UNREADABLE = "The app sent an answer this page could not read.";
+
+  // ── a macro and its steps ─────────────────────────────────────────
+
+  const step = command => ({ command: command || "", delay_ms: 0, expected_response: "" });
+  const blank = firmware => ({ name: "", description: "", device_protocol: firmware || "",
+    steps: [step()] });
+  const clone = macro => ({ name: macro.name, description: macro.description,
+    device_protocol: macro.device_protocol, steps: macro.steps.map(item => ({ ...item })) });
+  /* What is sent to the server: the four fields, the name without the spaces around it. */
+  const payload = macro => ({ ...clone(macro), name: macro.name.trim() });
+
+  function sameMacro(a, b) {
+    return a.name.trim() === b.name.trim() && a.description === b.description &&
+      a.device_protocol === b.device_protocol && a.steps.length === b.steps.length &&
+      a.steps.every((item, index) => item.command === b.steps[index].command &&
+        item.delay_ms === b.steps[index].delay_ms &&
+        item.expected_response === b.steps[index].expected_response);
+  }
+
+  function insertStep(steps, index, item) {
+    const next = steps.slice();
+    next.splice(Math.max(0, Math.min(index, steps.length)), 0, item || step());
+    return next;
+  }
+  const removeStep = (steps, index) => steps.filter((_, at) => at !== index);
+  function moveStep(steps, index, by) {
+    const to = index + by;
+    if (index < 0 || index >= steps.length || to < 0 || to >= steps.length) return steps;
+    const next = steps.slice();
+    next.splice(to, 0, next.splice(index, 1)[0]);
+    return next;
+  }
+
+  /* The {{NAME}} placeholders in the commands, in the order they first appear. The server
+     reads a name the same way: letters and digits of any script, and the underscore. */
+  function variablesOf(steps) {
+    const names = [];
+    for (const item of steps) {
+      for (const found of String(item.command).matchAll(/\{\{([\p{L}\p{N}_]+)\}\}/gu)) {
+        if (!names.includes(found[1])) names.push(found[1]);
+      }
+    }
+    return names;
+  }
+
+  /* Every rule a macro breaks, each with the field path the server uses for it. Whether an
+     expected reply is a valid pattern is left to the server, which is what reads it. */
+  function problems(macro) {
+    const found = [];
+    const bad = (field, message) => found.push({ field, message });
+    const name = macro.name.trim();
+    if (!name) bad("name", "Give the macro a name.");
+    else if (name.length > LIMITS.name) bad("name", "A name can be at most " + LIMITS.name + " characters.");
+    else if (hasControl(name)) bad("name", "A name is one line of text.");
+    if (macro.description.length > LIMITS.description) {
+      bad("description", "A description can be at most " + LIMITS.description + " characters.");
+    } else if (hasControl(macro.description, true)) {
+      bad("description", "A description is plain text.");
+    }
+    if (!macro.steps.length) bad("steps", "A macro needs at least one step.");
+    else if (macro.steps.length > LIMITS.steps) bad("steps", "A macro can hold at most " + LIMITS.steps + " steps.");
+    macro.steps.forEach((item, index) => {
+      const at = "steps[" + index + "]", number = index + 1;
+      if (!item.command.trim()) bad(at + ".command", "Step " + number + " needs a command.");
+      else if (item.command.length > LIMITS.command) {
+        bad(at + ".command", "A command can be at most " + LIMITS.command + " characters.");
+      } else if (hasControl(item.command)) {
+        bad(at + ".command", "A command is one line of text.");
+      }
+      if (!Number.isInteger(item.delay_ms) || item.delay_ms < 0 || item.delay_ms > LIMITS.delay) {
+        bad(at + ".delay_ms", "The wait is a whole number of milliseconds from 0 to 3,600,000.");
+      }
+      if (item.expected_response.length > LIMITS.expected) {
+        bad(at + ".expected_response", "An expected reply can be at most " + LIMITS.expected + " characters.");
+      } else if (hasControl(item.expected_response)) {
+        bad(at + ".expected_response", "An expected reply is one line of text.");
+      }
+    });
+    return found;
+  }
+
+  /* The form: the entry it was opened from (none for a new macro), what it started as, and
+     what it holds now. A recording has never been saved, so it always counts as changed. */
+  const openForm = (entry, macro, recorded) => ({ entry: entry || null, base: clone(macro),
+    draft: clone(macro), recorded: !!recorded });
+  const isDirty = form => form.recorded || !sameMacro(form.draft, form.base);
+
+  const squash = name => String(name).toLowerCase().replace(/[\s_-]/g, "");
+  /* The app writes one firmware several ways ("ghost-esp", "ghostesp", "ghost_esp"). */
+  const sameFirmware = (a, b) => squash(a) === squash(b);
+
+  function sortMacros(macros) {
+    return macros.slice().sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  /* The list after a save: the entry in place of the one it was saved over, or added. */
+  function withEntry(macros, entry, previousId) {
+    return sortMacros(macros.filter(item => item.id !== entry.id && item.id !== previousId)
+      .concat([entry]));
+  }
+
+  // ── reading what the server sent ──────────────────────────────────
+
+  /** @returns {never} */
+  function fail(what) { throw new Error("unexpected reply: " + what); }
+  /* What *read* gives, or null when the reply is not what it should be. */
+  function attempt(read) {
+    try { return read(); } catch (_) { return null; }
+  }
+  const record = value => value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value : fail("not an object");
+  const text = (value, what) => typeof value === "string" ? value : fail(what);
+  const flag = (value, what) => typeof value === "boolean" ? value : fail(what);
+  const count = (value, what) => Number.isInteger(value) && value >= 0 ? value : fail(what);
+  const list = (value, what) => Array.isArray(value) ? value : fail(what);
+
+  function parseEntry(data) {
+    const entry = record(data);
+    const id = text(entry.id, "id"), store = text(entry.store, "store");
+    if (!/^(plain|secure):[^/\\.:]{1,200}$/.test(id) || id.slice(0, id.indexOf(":")) !== store) fail("id");
+    if (!/^[0-9a-f]{64}$/.test(text(entry.revision, "revision"))) fail("revision");
+    return Object.freeze({ id, store, revision: entry.revision, name: text(entry.name, "name"),
+      description: text(entry.description, "description"),
+      device_protocol: text(entry.device_protocol, "device_protocol"),
+      steps: count(entry.steps, "steps"),
+      variables: Object.freeze(list(entry.variables, "variables").map(name => text(name, "variable"))),
+      dangerous: flag(entry.dangerous, "dangerous"), starter: flag(entry.starter, "starter") });
+  }
+  function parseMacro(data) {
+    const macro = record(data);
+    return { name: text(macro.name, "name"), description: text(macro.description, "description"),
+      device_protocol: text(macro.device_protocol, "device_protocol"),
+      steps: list(macro.steps, "steps").map(raw => {
+        const item = record(raw);
+        return { command: text(item.command, "command"), delay_ms: count(item.delay_ms, "delay_ms"),
+          expected_response: text(item.expected_response, "expected_response") };
+      }) };
+  }
+  function parseRecording(data) {
+    if (data === null || data === undefined) return null;
+    const recording = record(data);
+    return { port: text(recording.port, "port"), steps: count(recording.steps, "steps"),
+      dropped: count(recording.dropped, "dropped") };
+  }
+  function parseList(data) {
+    const body = record(data), store = record(body.store);
+    return { macros: sortMacros(list(body.macros, "macros").map(parseEntry)),
+      skipped: list(body.skipped, "skipped").map(raw => {
+        const item = record(raw);
+        return { file: text(item.file, "file"), reason: text(item.reason, "reason") };
+      }),
+      store: { encrypting: flag(store.encrypting, "encrypting"), unlocked: flag(store.unlocked, "unlocked") },
+      recording: parseRecording(body.recording),
+      firmwares: list(body.firmwares, "firmwares").map(raw => {
+        const item = record(raw);
+        return { name: text(item.name, "name"), label: text(item.label, "label") };
+      }) };
+  }
+  /* The firmware's commands for the picker. A malformed group or command is left out. */
+  function parseCommands(data) {
+    const groups = data && Array.isArray(data.groups) ? data.groups : [];
+    return groups.map(group => ({
+      category: group && typeof group.category === "string" ? group.category : "",
+      commands: (group && Array.isArray(group.commands) ? group.commands : [])
+        .filter(item => item && typeof item.command === "string" && item.command)
+        .map(item => ({ command: item.command,
+          label: typeof item.label === "string" && item.label ? item.label : item.command,
+          danger: typeof item.danger === "string" ? item.danger : "" })),
+    })).filter(group => group.commands.length);
+  }
+  /* A refusal from the catalog and recording routes: a word to branch on, the field it is
+     about, and a sentence to show. */
+  function parseRefusal(data) {
+    const body = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+    const str = value => typeof value === "string" ? value : "";
+    return { error: str(body.error), field: str(body.field), message: str(body.message) };
+  }
+  /* A refusal from the run route, where "error" is the sentence itself. */
+  function parseRunRefusal(data) {
+    const body = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+    const missing = Array.isArray(body.missing) && body.missing.length &&
+      body.missing.every(name => typeof name === "string" && name) ? body.missing.slice() : null;
+    return { message: typeof body.error === "string" ? body.error : "", missing,
+      gated: body.gated === true };
+  }
+
+  // ── wording ───────────────────────────────────────────────────────
+
+  const quoted = name => "“" + name + "”";
+  const plural = (number, word) => number + " " + word + (number === 1 ? "" : "s");
+  function formTitle(form) {
+    if (form.entry) return "Editing " + quoted(form.entry.name);
+    return form.recorded ? "New macro from a recording" : "New macro";
+  }
+  function storeNote(store, form) {
+    if (!store.encrypting) return "";
+    if (form && form.entry) {
+      return form.entry.store === "secure" ? "This macro is saved encrypted."
+        : "This macro is a plain file. “Save as new” makes an encrypted copy.";
+    }
+    return store.unlocked ? "New macros are saved encrypted."
+      : "“Encrypt saved macros” is on and the access gate is locked. Encrypted macros are " +
+        "hidden, and a new macro cannot be saved until the gate is unlocked.";
+  }
+  function recordedText(steps, dropped) {
+    return "Recorded " + plural(steps, "step") + ". Name the macro and save it." +
+      (dropped ? " The recording was full at " + LIMITS.steps + " steps, so the last " +
+        plural(dropped, "command") + " " + (dropped === 1 ? "was" : "were") + " left out." : "");
+  }
+  /* The DOM id for a field path such as "steps[2].command". */
+  function fieldKey(field) {
+    const inStep = /^steps\[(\d+)\](?:\.(\w+))?$/.exec(field);
+    if (inStep) return "step-" + inStep[1];
+    return { name: "name", description: "description", device_protocol: "firmware",
+      steps: "steps" }[field] || "";
+  }
+
+  // ── the page ──────────────────────────────────────────────────────
+
+  /* deps: fetch, csrf() (the token), parts (the card's own elements: body, count, device,
+     consent, stop, status), socket ({on}) or null, onGated(), notify(title, body). */
+  function mount(doc, root, deps) {
+    const parts = deps.parts;
+    const state = { loaded: false, loading: true, failed: "", macros: [], skipped: [],
+      store: { encrypting: false, unlocked: false }, firmwares: [], recording: null,
+      devices: [], commands: {} };
+    let form = null;
+    let busy = false;
+    let serial = 0;             // an answer that was overtaken by a later request is dropped
+    let controls = {};          // field key -> { inputs: [...], error }
+    let stepControls = [];      // per step: { command, up, down }
+    let deviceSignature = null;
+
+    function el(tag, props, ...children) {
+      const node = doc.createElement(tag);
+      for (const key of Object.keys(props || {})) {
+        const value = props[key];
+        if (key === "class") node.className = value;
+        else if (key === "text") node.textContent = value;
+        else if (key.slice(0, 2) === "on") node.addEventListener(key.slice(2), value);
+        else if (key === "hidden" || key === "disabled" || key === "value" || key === "type" ||
+          key === "id") node[key] = value;
+        else node.setAttribute(key, value);
+      }
+      node.append(...children.filter(Boolean));
+      return node;
+    }
+    const button = (label, cls, onclick, more) => el("button", { class: "btn " + (cls || ""),
+      type: "button", text: label, onclick, ...(more || {}) });
+    const chip = (label, cls) => el("span", { class: "chip macro-chip " + (cls || ""), text: label });
+
+    function call(method, path, body) {
+      const headers = { "X-CSRF-Token": deps.csrf() || "" };
+      const options = { method, headers, credentials: "same-origin" };
+      if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
+      return deps.fetch(path, options).then(
+        response => response.status === 204 ? { ok: true, status: 204, data: null }
+          : response.json().then(data => data, () => null)
+            .then(data => ({ ok: response.ok, status: response.status, data })),
+        () => ({ ok: false, status: 0, data: null }));
+    }
+    const path = entry => "/api/macros/" + encodeURIComponent(entry.id);
+    function reason(reply) {
+      return reply.status === 0 ? NO_ANSWER : parseRefusal(reply.data).message || UNREADABLE;
+    }
+    function say(message, isError) {
+      parts.status.textContent = message || "";
+      parts.status.className = "footnote macro-status" + (isError ? " macro-status-error" : "");
+    }
+    function setBusy(on) { busy = on; refreshForm(); }
+
+    // The parts of the card this module adds under the list.
+    const newButton = button("New macro", "", () => leave(() => edit(openForm(null, blank(deviceFirmware())))));
+    const recordButton = button("Record", "", startRecording);
+    const reloadButton = button("Reload list", "", load);
+    const recordingText = el("span", { class: "macro-recording-text" });
+    const keepButton = button("Stop and keep", "acc", () => leave(() => stopRecording(true)));
+    const discardButton = button("Discard", "", () => stopRecording(false));
+    const recordingBar = el("div", { class: "notebar macro-recording", hidden: true },
+      recordingText, keepButton, discardButton);
+    const storeLine = el("div", { class: "footnote macro-store", hidden: true });
+    const skippedList = el("ul", { class: "macro-skipped-list" });
+    const skippedSummary = el("summary", {});
+    const skippedBox = el("details", { class: "footnote macro-skipped", hidden: true },
+      skippedSummary, skippedList);
+    const formHost = el("div", { class: "macro-form", hidden: true, role: "group",
+      "aria-labelledby": "macro-form-title" });
+    root.append(el("div", { class: "row macro-toolbar" }, newButton, recordButton, reloadButton),
+      recordingBar, storeLine, skippedBox, formHost);
+
+    // ── the list ──
+    function deviceFirmware() {
+      const device = state.devices.filter(item => item.port === parts.device.value)[0];
+      return device && typeof device.firmware === "string" ? device.firmware : "";
+    }
+    function firmwareLabel(name) {
+      if (!name) return "Any";
+      const known = state.firmwares.filter(item => sameFirmware(item.name, name))[0];
+      return known ? known.label : name;
+    }
+    function messageRow(message) {
+      return el("tr", {}, el("td", { class: "off", colspan: "4", text: message }));
+    }
+    function renderList() {
+      parts.count.textContent = state.loaded ? plural(state.macros.length, "macro") : "";
+      if (!state.loaded) {
+        parts.body.replaceChildren(messageRow(state.loading ? "Loading macros…"
+          : "The macros could not be loaded. " + state.failed));
+        return;
+      }
+      if (!state.macros.length) {
+        parts.body.replaceChildren(messageRow("No macros yet. Press “New macro” to write one, " +
+          "or “Record” to keep the commands you send to a device."));
+        return;
+      }
+      parts.body.replaceChildren(...state.macros.map(entry => {
+        const open = !!(form && form.entry && form.entry.id === entry.id);
+        const firmware = firmwareLabel(entry.device_protocol);
+        return el("tr", open ? { class: "on" } : {},
+          el("td", {}, el("span", { class: "macro-name", text: entry.name }),
+            entry.dangerous ? chip("transmits", "macro-chip-danger") : null,
+            entry.store === "secure" ? chip("encrypted") : null,
+            entry.starter ? chip("starter") : null,
+            // Shown instead of the Firmware column where the page is too narrow for it.
+            el("span", { class: "macro-row-firmware dim", text: firmware })),
+          el("td", { class: "dim", text: firmware }),
+          el("td", { class: "r", text: String(entry.steps) }),
+          el("td", { class: "r macro-row-actions" },
+            button("Play", "sm green", () => run(entry), { "aria-label": "Play " + quoted(entry.name) }),
+            button("Edit", "sm", () => leave(() => openEntry(entry)),
+              { "aria-label": "Edit " + quoted(entry.name) })));
+      }));
+    }
+    function renderNotes() {
+      const recording = state.recording;
+      recordingBar.hidden = !recording;
+      if (recording) {
+        recordingText.textContent = "Recording what you send to " + recording.port + ": " +
+          plural(recording.steps, "step") + " so far." +
+          (recording.dropped ? " It is full, so later commands are left out." : "");
+      }
+      recordButton.disabled = !!recording;
+      const note = storeNote(state.store, null);
+      storeLine.hidden = !note;
+      storeLine.textContent = note;
+      skippedBox.hidden = !state.skipped.length;
+      skippedSummary.textContent = plural(state.skipped.length, "file") +
+        " in the macros folder " + (state.skipped.length === 1 ? "was" : "were") + " left out";
+      skippedList.replaceChildren(...state.skipped.map(item =>
+        el("li", { text: item.file + ": " + item.reason })));
+    }
+    function renderAll() { renderList(); renderNotes(); renderForm(); }
+    /* The list and the notes changed. An open form keeps its inputs and the focus. */
+    function renderAround() {
+      renderList();
+      renderNotes();
+      if (form) { firmwareOptions(); refreshForm(); }
+    }
+
+    function load() {
+      const asked = ++serial;
+      state.loading = true;
+      if (!state.loaded) renderList();
+      return call("GET", "/api/macros").then(reply => {
+        if (asked !== serial) return;
+        state.loading = false;
+        const got = reply.ok ? attempt(() => parseList(reply.data)) : null;
+        if (!got) {
+          state.loaded = false;
+          state.failed = reply.ok ? UNREADABLE : reason(reply);
+          renderAround();
+          say("The macros could not be loaded. " + state.failed, true);
+          return;
+        }
+        Object.assign(state, got, { loaded: true, failed: "" });
+        renderAround();
+      });
+    }
+
+    // ── the dialog: values for placeholders, and questions before something is lost ──
+    function ask(options) {
+      const before = doc.activeElement;
+      const fields = (options.fields || []).map((name, index) => {
+        const input = el("input", { class: "field mono", type: "text", id: "macro-value-" + index,
+          maxlength: String(LIMITS.value), autocomplete: "off", spellcheck: "false", value: "" });
+        return { name, input, row: el("div", { class: "macro-field" },
+          el("label", { for: "macro-value-" + index, text: name }), input) };
+      });
+      const error = el("div", { class: "macro-error", id: "macro-dialog-error", role: "alert" });
+      const yes = button(options.action, options.danger ? "danger" : "acc", submit);
+      const no = button(options.cancel || "Cancel", "", () => finish(false));
+      const box = el("dialog", { class: "macro-dialog", "aria-labelledby": "macro-dialog-title",
+        "aria-describedby": "macro-dialog-text",
+        oncancel: event => { event.preventDefault(); finish(false); },
+        onkeydown: event => {
+          if (event.key === "Enter" && fields.some(field => field.input === event.target)) {
+            event.preventDefault();
+            submit();
+          }
+        } },
+        el("h3", { id: "macro-dialog-title", text: options.title }),
+        el("div", { id: "macro-dialog-text" },
+          ...options.lines.map(line => el("div", { text: line }))),
+        ...fields.map(field => field.row), error,
+        el("div", { class: "row macro-buttons" }, no, yes));
+      let done = false;
+      function finish(accepted, values) {
+        if (done) return;
+        done = true;
+        if (box.close && box.open) box.close();
+        box.remove();
+        if (before && before.focus) before.focus();
+        if (accepted) options.onYes(values);
+        else if (options.onNo) options.onNo();
+      }
+      function submit() {
+        const values = {};
+        let firstEmpty = null;
+        for (const field of fields) {
+          const value = field.input.value.trim();
+          if (value) field.input.removeAttribute("aria-invalid");
+          else {
+            field.input.setAttribute("aria-invalid", "true");
+            firstEmpty = firstEmpty || field.input;
+          }
+          values[field.name] = value;
+        }
+        if (firstEmpty) {
+          error.textContent = "Every value is needed. Nothing was sent.";
+          firstEmpty.focus();
+          return;
+        }
+        finish(true, values);
+      }
+      root.append(box);
+      if (box.showModal) box.showModal();
+      else box.setAttribute("open", "");
+      (fields.length ? fields[0].input : no).focus();
+    }
+    /* Run *next* once nothing would be lost by it: at once, or after the user agreed to
+       drop the unsaved changes. */
+    function leave(next) {
+      if (!form || !isDirty(form)) { next(); return; }
+      ask({ title: "Discard unsaved changes?",
+        lines: [(form.entry ? quoted(form.entry.name) : "The new macro") +
+          " has changes that are not saved."],
+        action: "Discard changes", cancel: "Keep editing", danger: true, onYes: next });
+    }
+
+    // ── playing ──
+    function askValues(entry, names, values, then) {
+      ask({ title: "Values for " + quoted(entry.name),
+        lines: ["Nothing is sent until every value is filled in."], fields: names,
+        action: "Run", onYes: filled => then({ ...values, ...filled }),
+        onNo: () => say("Not run: " + quoted(entry.name) + " needs a value for " +
+          names.join(", ") + ".", true) });
+    }
+    function run(entry, values) {
+      const port = parts.device.value;
+      if (!port) { say("Select a connected device first.", true); return; }
+      const given = values || {};
+      const needed = entry.variables.filter(name => !String(given[name] || "").trim());
+      if (needed.length) { askValues(entry, needed, given, filled => run(entry, filled)); return; }
+      say("Starting " + quoted(entry.name) + "…");
+      call("POST", "/api/macros/run", { id: entry.id, port, variables: given,
+        consent: !!parts.consent.checked }).then(reply => {
+        if (reply.ok) { say("Started " + quoted(entry.name) + " on " + port + "."); return; }
+        if (reply.status === 0) { say("Not run: the request did not complete.", true); return; }
+        const refusal = parseRunRefusal(reply.data);
+        if (refusal.missing) {
+          askValues(entry, refusal.missing, given, filled => run(entry, filled));
+          return;
+        }
+        say(refusal.message || "The macro did not start (" + reply.status + ").", true);
+        if (refusal.gated) deps.onGated();
+        if (reply.status === 404) load();
+      });
+    }
+    parts.stop.addEventListener("click", () => {
+      call("POST", "/api/macros/stop", {}).then(reply => {
+        say(reply.ok ? "Stopping…" : "The stop request did not complete.", !reply.ok);
+      });
+    });
+
+    // ── recording ──
+    function startRecording() {
+      const port = parts.device.value;
+      if (!port) { say("Select a connected device to record from.", true); return; }
+      leave(() => call("POST", "/api/macros/record/start", { port }).then(reply => {
+        const recording = attempt(() => parseRecording(reply.data && reply.data.recording));
+        if (!recording) { say(reason(reply), true); return; }
+        state.recording = recording;
+        form = null;
+        renderAll();
+        say(reply.ok ? "Recording. Send commands to " + recording.port + " from the Console or " +
+          "the Terminal, then press “Stop and keep”." : reason(reply), !reply.ok);
+        keepButton.focus();
+      }));
+    }
+    function stopRecording(keep) {
+      const port = state.recording ? state.recording.port : "the device";
+      call("POST", "/api/macros/record/stop", {}).then(reply => {
+        if (reply.status === 0) { say(NO_ANSWER, true); return; }
+        state.recording = null;
+        const got = reply.ok ? attempt(() => ({ macro: parseMacro(reply.data.macro),
+          dropped: count(reply.data.dropped, "dropped") })) : null;
+        renderAround();
+        if (!got) {
+          say(reply.ok ? UNREADABLE : reason(reply), true);
+        } else if (!keep) {
+          say("The recording was discarded.");
+        } else if (!got.macro.steps.length) {
+          say("Nothing was sent to " + port + " while recording, so there is nothing to keep.");
+        } else {
+          edit(openForm(null, got.macro, true));
+          say(recordedText(got.macro.steps.length, got.dropped));
+          return;
+        }
+        newButton.focus();
+      });
+    }
+
+    // ── the editor ──
+    function edit(next) {
+      form = next;
+      renderList();
+      renderForm();
+      controls.name.inputs[0].focus();
+    }
+    function openEntry(entry) {
+      const asked = ++serial;
+      call("GET", path(entry)).then(reply => {
+        if (asked !== serial) return;
+        const opened = reply.ok ? attempt(() =>
+          openForm(parseEntry(reply.data.entry), parseMacro(reply.data.macro))) : null;
+        if (!opened) {
+          say(reply.ok ? UNREADABLE : reason(reply), true);
+          if (reply.status === 404) load();
+          return;
+        }
+        state.macros = withEntry(state.macros, opened.entry, entry.id);
+        edit(opened);
+        say("");
+      });
+    }
+    function closeForm() {
+      form = null;
+      renderList();
+      renderForm();
+      newButton.focus();
+    }
+
+    function clearError(key) {
+      const control = controls[key];
+      if (!control || !control.error.textContent) return;
+      control.error.textContent = "";
+      for (const input of control.inputs) input.removeAttribute("aria-invalid");
+    }
+    function touched(key) { clearError(key); refreshForm(); }
+    /* Mark each field with what is wrong with it and put the focus on the first. */
+    function showProblems(found) {
+      let first = null;
+      const perKey = {};
+      for (const item of found) {
+        const key = fieldKey(item.field);
+        const control = controls[key];
+        if (!control) continue;
+        (perKey[key] = perKey[key] || []).push(item.message);
+        const tail = /\.(\w+)$/.exec(item.field);
+        const input = (tail && control.byField[tail[1]]) || control.inputs[0];
+        if (!control.whole) input.setAttribute("aria-invalid", "true");
+        first = first || input;
+      }
+      for (const key of Object.keys(perKey)) controls[key].error.textContent = perKey[key].join(" ");
+      if (first) first.focus();
+      return !!first;
+    }
+
+    function save(asNew) {
+      if (!form || busy) return;
+      const found = problems(form.draft);
+      if (found.length) {
+        showProblems(found);
+        say("Nothing was saved. " + plural(found.length, "field") + " need" +
+          (found.length === 1 ? "s" : "") + " fixing.", true);
+        return;
+      }
+      const saving = form, creating = asNew || !saving.entry, macro = payload(saving.draft);
+      setBusy(true);
+      say("Saving…");
+      (creating ? call("POST", "/api/macros", { macro })
+        : call("PUT", path(saving.entry), { macro, revision: saving.entry.revision })
+      ).then(reply => {
+        busy = false;
+        const entry = reply.ok ? attempt(() => parseEntry(reply.data.entry)) : null;
+        if (entry) state.macros = withEntry(state.macros, entry, creating ? null : saving.entry.id);
+        if (form !== saving) { renderAround(); return; }   // the form moved on: the list still has it
+        if (!entry) {
+          refreshForm();
+          const refusal = parseRefusal(reply.data);
+          if (refusal.field) showProblems([{ field: refusal.field, message: refusal.message }]);
+          say(reply.ok ? UNREADABLE : refusal.error === "changed_elsewhere"
+            ? "This macro was changed somewhere else after you opened it, so nothing was " +
+              "saved. “Revert” loads that version. “Save as new” keeps yours as another macro."
+            : reason(reply), true);
+          if (reply.ok || reply.status === 404) load();
+          return;
+        }
+        form = openForm(entry, macro);
+        renderAll();
+        saveButton.focus();
+        say(creating ? "Saved " + quoted(entry.name) + " as a new macro."
+          : "Saved " + quoted(entry.name) + ".");
+      });
+    }
+    function revert() {
+      if (!form || !isDirty(form)) return;
+      const entry = form.entry;
+      ask({ title: "Discard your changes?",
+        lines: [entry ? quoted(entry.name) + " goes back to the saved macro."
+          : "The form goes back to how it started."],
+        action: "Discard changes", cancel: "Keep editing", danger: true,
+        onYes: () => {
+          if (entry) { openEntry(entry); return; }
+          edit(openForm(null, form.base, form.recorded));
+        } });
+    }
+    function remove() {
+      if (!form || !form.entry || busy) return;
+      const entry = form.entry;
+      ask({ title: "Delete this macro?",
+        lines: [quoted(entry.name), "The macro is removed from this computer. This cannot be undone."],
+        action: "Delete macro", danger: true,
+        onYes: () => {
+          setBusy(true);
+          call("DELETE", path(entry), { revision: entry.revision }).then(reply => {
+            busy = false;
+            if (reply.ok || reply.status === 404) {
+              state.macros = state.macros.filter(item => item.id !== entry.id);
+              if (form && form.entry && form.entry.id === entry.id) form = null;
+              renderAll();
+              newButton.focus();
+              say(reply.ok ? "Deleted " + quoted(entry.name) + "."
+                : quoted(entry.name) + " was already gone.");
+              return;
+            }
+            refreshForm();
+            say(reason(reply), true);
+          });
+        } });
+    }
+
+    // Built by renderForm and read by the functions around it.
+    let title, dirtyMark, firmwareSelect, stepList, stepCount, variablesLine, formNote,
+      saveButton, saveAsButton, revertButton, deleteButton, addButton, picker, pickButton;
+
+    function field(key, label, control, hint) {
+      const error = el("div", { class: "macro-error", id: "macro-" + key + "-error" });
+      control.setAttribute("aria-describedby", "macro-" + key + "-error");
+      controls[key] = { inputs: [control], error, byField: {} };
+      return el("div", { class: "macro-field macro-field-" + key },
+        el("label", { for: control.id, text: label }), control,
+        hint ? el("div", { class: "footnote", text: hint }) : null, error);
+    }
+    function firmwareOptions() {
+      const current = form.draft.device_protocol;
+      const options = [el("option", { value: "", text: "Any firmware" })];
+      let selected = "";
+      for (const item of state.firmwares) {
+        options.push(el("option", { value: item.name, text: item.label }));
+        if (current && sameFirmware(item.name, current)) selected = item.name;
+      }
+      if (current && !selected) {
+        options.push(el("option", { value: current, text: current }));
+        selected = current;
+      }
+      firmwareSelect.replaceChildren(...options);
+      firmwareSelect.value = selected;
+    }
+    function fillPicker() {
+      const firmware = form ? form.draft.device_protocol : "";
+      const groups = state.commands[squash(firmware)] || [];
+      picker.replaceChildren(el("option", { value: "", text: !firmware
+        ? "Choose a firmware to pick from its commands"
+        : groups.length ? "Pick a command…" : "This firmware lists no commands" }),
+      ...groups.map(group => el("optgroup", { label: group.category },
+        ...group.commands.map(item => el("option", { value: item.command,
+          text: item.label === item.command ? item.command : item.label + "  (" + item.command + ")" })))));
+      picker.value = "";
+      picker.disabled = !groups.length;
+      pickButton.disabled = true;
+    }
+    function loadCommands() {
+      const firmware = form.draft.device_protocol, key = squash(firmware);
+      fillPicker();
+      if (!firmware || state.commands[key]) return;
+      call("GET", "/api/quick-commands?firmware=" + encodeURIComponent(firmware)).then(reply => {
+        state.commands[key] = reply.ok ? parseCommands(reply.data) : [];
+        if (form && squash(form.draft.device_protocol) === key) fillPicker();
+      });
+    }
+
+    function stepRow(item, index) {
+      const number = index + 1, key = "step-" + index, id = "macro-step-" + index;
+      const describe = id + "-error";
+      const input = (suffix, label, cls, props, onvalue) => el("input", { class: cls,
+        id: id + "-" + suffix, "aria-label": "Step " + number + " " + label,
+        "aria-describedby": describe, autocomplete: "off", spellcheck: "false", ...props,
+        oninput: event => { onvalue(event.target.value); touched(key); } });
+      const command = input("command", "command", "field mono", { type: "text",
+        maxlength: String(LIMITS.command), value: item.command }, value => { item.command = value; });
+      const delay = input("delay", "wait before sending, in milliseconds", "field", {
+        type: "number", min: "0", max: String(LIMITS.delay), step: "1", inputmode: "numeric",
+        value: String(item.delay_ms) }, value => {
+        item.delay_ms = value.trim() === "" ? 0 : Number(value);
+      });
+      const expected = input("expected", "expected reply", "field mono", { type: "text",
+        maxlength: String(LIMITS.expected), value: item.expected_response },
+      value => { item.expected_response = value; });
+      const steps = () => form.draft.steps;
+      const up = button("Up", "sm", () => restep(moveStep(steps(), index, -1), index - 1, "up"),
+        { "aria-label": "Move step " + number + " up", disabled: index === 0 });
+      const down = button("Down", "sm", () => restep(moveStep(steps(), index, 1), index + 1, "down"),
+        { "aria-label": "Move step " + number + " down", disabled: index === steps().length - 1 });
+      const insert = button("Insert below", "sm",
+        () => restep(insertStep(steps(), index + 1), index + 1, "command"),
+        { "aria-label": "Insert below step " + number,
+          disabled: steps().length >= LIMITS.steps });
+      const removeButton = button("Remove", "sm danger",
+        () => restep(removeStep(steps(), index), Math.min(index, steps().length - 2), "command"),
+        { "aria-label": "Remove step " + number, disabled: steps().length === 1 });
+      const error = el("div", { class: "macro-error", id: describe });
+      controls[key] = { inputs: [command, delay, expected], error,
+        byField: { command, delay_ms: delay, expected_response: expected } };
+      stepControls[index] = { command, up, down };
+      const cell = (suffix, label, control) => el("div", { class: "macro-step-" + suffix },
+        el("label", { for: id + "-" + suffix, text: label }), control);
+      return el("li", { class: "macro-step" },
+        el("span", { class: "macro-step-number", "aria-hidden": "true", text: number + "." }),
+        cell("command", "Command", command), cell("delay", "Wait (ms)", delay),
+        cell("expected", "Expect in reply", expected),
+        el("div", { class: "macro-step-buttons" }, up, down, insert, removeButton), error);
+    }
+    function renderSteps() {
+      for (const key of Object.keys(controls)) if (key.slice(0, 5) === "step-") delete controls[key];
+      stepControls = [];
+      stepList.replaceChildren(...form.draft.steps.map(stepRow));
+    }
+    /* Replace the steps and put the focus where the user was working. */
+    function restep(next, index, what) {
+      if (next === form.draft.steps) return;
+      form.draft.steps = next;
+      renderSteps();
+      clearError("steps");
+      refreshForm();
+      const at = stepControls[Math.max(0, Math.min(index, stepControls.length - 1))];
+      const wanted = at[what];
+      // A step moved to an end has that button disabled, so the other one takes the focus.
+      (wanted.disabled ? (what === "up" ? at.down : at.up) : wanted).focus();
+    }
+
+    function renderForm() {
+      formHost.hidden = !form;
+      controls = {};
+      stepControls = [];
+      if (!form) { formHost.replaceChildren(); return; }
+      const draft = form.draft;
+      title = el("h4", { class: "macro-form-title", id: "macro-form-title" });
+      dirtyMark = chip("unsaved changes", "macro-chip-dirty");
+      const name = el("input", { class: "field", id: "macro-name", type: "text",
+        maxlength: String(LIMITS.name), autocomplete: "off", value: draft.name,
+        oninput: event => { draft.name = event.target.value; touched("name"); } });
+      firmwareSelect = el("select", { class: "field", id: "macro-firmware",
+        onchange: event => {
+          draft.device_protocol = event.target.value;
+          touched("firmware");
+          loadCommands();
+        } });
+      const description = el("textarea", { class: "field", id: "macro-description", rows: "2",
+        maxlength: String(LIMITS.description),
+        oninput: event => { draft.description = event.target.value; touched("description"); } });
+      description.value = draft.description;
+      stepList = el("ol", { class: "macro-steps", id: "macro-steps", "aria-labelledby": "macro-steps-title" });
+      stepCount = el("span", { class: "dim" });
+      const stepsError = el("div", { class: "macro-error", id: "macro-steps-error" });
+      addButton = button("Add step", "", () =>
+        restep(insertStep(form.draft.steps, form.draft.steps.length), form.draft.steps.length, "command"));
+      picker = el("select", { class: "field", id: "macro-picker", "aria-label": "Commands of the firmware",
+        onchange: () => { pickButton.disabled = !picker.value; } });
+      pickButton = button("Add command", "", () => {
+        const picked = picker.value, steps = form.draft.steps, last = steps.length - 1;
+        if (!picked) return;
+        picker.value = "";
+        pickButton.disabled = true;
+        if (!steps[last].command.trim()) {
+          steps[last].command = picked;
+          restep(steps.slice(), last, "command");
+        } else if (steps.length < LIMITS.steps) {
+          restep(insertStep(steps, steps.length, step(picked)), steps.length, "command");
+        }
+      });
+      variablesLine = el("div", { class: "footnote", id: "macro-variables" });
+      formNote = el("div", { class: "footnote macro-store" });
+      saveButton = button("Save", "acc", () => save(false));
+      saveAsButton = button("Save as new", "", () => save(true));
+      revertButton = button("Revert", "", revert);
+      deleteButton = button("Delete", "danger", remove);
+      const nameField = field("name", "Name", name);
+      const firmwareField = field("firmware", "Firmware", firmwareSelect);
+      const descriptionField = field("description", "Description", description);
+      // The steps as a whole have no input of their own: the error goes under the list.
+      controls.steps = { inputs: [addButton], error: stepsError, byField: {}, whole: true };
+      formHost.replaceChildren(
+        el("div", { class: "row macro-form-head" }, title, dirtyMark),
+        el("div", { class: "macro-fields" }, nameField, firmwareField, descriptionField),
+        el("div", { class: "row macro-steps-head" },
+          el("h4", { id: "macro-steps-title", text: "Steps" }), stepCount),
+        el("div", { class: "macro-step macro-step-labels", "aria-hidden": "true" },
+          el("span", { class: "macro-step-number" }),
+          el("span", { class: "macro-step-command", text: "Command" }),
+          el("span", { class: "macro-step-delay", text: "Wait (ms)" }),
+          el("span", { class: "macro-step-expected", text: "Expect in reply" }),
+          el("span", { class: "macro-step-buttons" })),
+        stepList, stepsError,
+        el("div", { class: "row macro-add" }, addButton, picker, pickButton),
+        variablesLine,
+        el("div", { class: "footnote", text: "“Wait” is the pause before a step is sent. " +
+          "“Expect in reply” is optional: a pattern the board's answer must contain within " +
+          "two seconds, or the macro stops at that step." }),
+        formNote,
+        el("div", { class: "row macro-buttons" }, saveButton, saveAsButton, revertButton,
+          deleteButton, button("Close", "", () => leave(closeForm))));
+      firmwareOptions();
+      renderSteps();
+      loadCommands();
+      refreshForm();
+    }
+    /* What changes as the user types: the title, the counts and which buttons can be used. */
+    function refreshForm() {
+      if (!form) return;
+      const dirty = isDirty(form), steps = form.draft.steps;
+      title.textContent = formTitle(form);
+      dirtyMark.hidden = !dirty;
+      stepCount.textContent = steps.length + " of " + LIMITS.steps;
+      const names = variablesOf(steps);
+      variablesLine.textContent = names.length
+        ? "Asked for each time it runs: " + names.join(", ") + "."
+        : "Write {{NAME}} in a command to be asked for a value each time the macro runs.";
+      formNote.textContent = storeNote(state.store, form);
+      formNote.hidden = !formNote.textContent;
+      saveButton.disabled = busy || (!!form.entry && !dirty);
+      saveAsButton.hidden = !form.entry;
+      saveAsButton.disabled = busy;
+      revertButton.disabled = busy || !dirty;
+      deleteButton.hidden = !form.entry;
+      deleteButton.disabled = busy;
+      addButton.disabled = steps.length >= LIMITS.steps;
+    }
+
+    // ── what the rest of the page tells this card ──
+    function setDevices(devices) {
+      state.devices = (Array.isArray(devices) ? devices : []).filter(item => item && item.connected &&
+        typeof item.port === "string");
+      const labels = state.devices.map(item =>
+        [item.port, item.port + " · " + (item.firmware || item.name || "device")]);
+      // Rebuilt only when it changed, so a dropdown the user has open stays open.
+      const signature = JSON.stringify(labels);
+      if (signature === deviceSignature) return;
+      deviceSignature = signature;
+      const chosen = parts.device.value;
+      parts.device.replaceChildren(...(labels.length
+        ? labels.map(pair => el("option", { value: pair[0], text: pair[1] }))
+        : [el("option", { value: "", text: "no connected device" })]));
+      parts.device.value = labels.some(pair => pair[0] === chosen) ? chosen
+        : labels.length ? labels[0][0] : "";
+      renderNotes();
+    }
+    parts.device.addEventListener("change", renderNotes);
+    if (deps.socket) {
+      deps.socket.on("macro_recording", data => {
+        try { state.recording = parseRecording(data); } catch (_) { return; }
+        renderNotes();
+      });
+      deps.socket.on("macro_progress", data => {
+        const info = data || {};
+        say("Step " + info.step + " of " + info.total + (info.message ? ": " + info.message : ""));
+      });
+      deps.socket.on("macro_done", data => {
+        const info = data || {};
+        say((info.success ? "Finished: " : "Stopped: ") + (info.message || (info.success ? "done" : "failed")),
+          !info.success);
+        deps.notify(info.success ? "Macro finished" : "Macro stopped",
+          (info.macro || "macro") + (info.message ? ": " + info.message : ""));
+      });
+    }
+
+    renderAll();
+    return { load, setDevices, isDirty: () => !!form && isDirty(form) };
+  }
+
+  return { LIMITS, NO_ANSWER, UNREADABLE, step, blank, clone, payload, sameMacro, insertStep,
+    removeStep, moveStep, variablesOf, problems, openForm, isDirty, sameFirmware, sortMacros,
+    withEntry, parseEntry, parseMacro, parseRecording, parseList, parseCommands, parseRefusal,
+    parseRunRefusal, formTitle, storeNote, recordedText, fieldKey, mount };
+});

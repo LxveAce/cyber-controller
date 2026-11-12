@@ -2264,92 +2264,30 @@
   }
   initSettings();
 
-  // OPERATE Macros card — real saved macros from /api/macros (list only; run is device-gated).
+  // OPERATE Macros card: the list, playing, recording and the editor are macro_editor.js. This
+  // hands it the card's own elements and what it needs from the rest of the page.
   function initMacros() {
-    var body = document.getElementById("macros-body");
-    var count = document.getElementById("macros-count");
-    var sel = document.getElementById("macro-device");
-    var consent = document.getElementById("macro-consent");
-    var status = document.getElementById("macro-status");
-    var stopBtn = document.getElementById("macro-stop");
-    if (!body) return;
-
-    function setStatus(t, err) { if (status) { status.textContent = t || ""; status.style.color = err ? "var(--red)" : "var(--dim)"; } }
-
-    // The server decides whether a macro may run: it names the placeholder values it still needs,
-    // asks for "authorized use" when the steps are dangerous on the chosen board, and answers
-    // "started" only when playback started. Nothing is sent until every value is filled in.
-    function askForValues(names, values) {
-      var filled = Object.assign({}, values);
-      for (var i = 0; i < names.length; i++) {
-        var typed = window.prompt("This macro needs a value for " + names[i] + ".\n\nNothing is sent until every value is filled in.");
-        if (typed === null || !typed.trim()) return null;
-        filled[names[i]] = typed.trim();
-      }
-      return filled;
-    }
-    function run(name, values) {
-      if (!sel || !sel.value) { setStatus("select a connected device first", true); return; }
-      setStatus("running “" + name + "”…");
-      postForAnswer("/api/macros/run", { name: name, port: sel.value, variables: values || {}, consent: !!(consent && consent.checked) })
-        .then(function (res) {
-          if (res.ok) { setStatus("started “" + name + "”"); return; }
-          if (Array.isArray(res.data.missing)) {
-            var filled = askForValues(res.data.missing, values);
-            if (filled) run(name, filled);
-            else setStatus("not run: “" + name + "” needs a value for " + res.data.missing.join(", "), true);
-            return;
-          }
-          setStatus(res.data.error || "run failed (" + res.status + ")", true);
-          if (res.data.gated) refreshSafetyState();
-        })
-        .catch(function () { setStatus("run failed: the request did not complete", true); });
-    }
-
-    getJSON("/api/macros").then(function (ms) {
-      if (count) count.textContent = ms.length + (ms.length === 1 ? " macro" : " macros");
-      body.innerHTML = ms.length ? "" : '<tr><td class="off" colspan="4">no saved macros yet — this build plays back saved macros; recording isn\'t exposed in the web UI yet</td></tr>';
-      ms.forEach(function (m) {
-        var tr = document.createElement("tr");
-        var badge = m.offensive ? ' <span class="badge" style="background:#2b1416;color:var(--red)">transmits</span>' : "";
-        tr.innerHTML = "<td>" + (m.secured ? "🔒 " : "") + esc(m.name) + badge +
-          '</td><td class="dim">' + esc(m.protocol || "—") + '</td><td class="r">' + esc(m.step_count) + "</td>";
-        var td = document.createElement("td");
-        td.className = "r";
-        var play = document.createElement("button");
-        play.className = "btn sm green";
-        play.textContent = "▶ Play";
-        play.addEventListener("click", function () { run(m.name); });
-        td.appendChild(play);
-        tr.appendChild(td);
-        body.appendChild(tr);
-      });
-    }).catch(function () { body.innerHTML = '<tr><td class="off" colspan="4">macros unavailable</td></tr>'; });
-
-    if (stopBtn) stopBtn.addEventListener("click", function () {
-      postJSON("/api/macros/stop", {}).then(function () { setStatus("stopping…"); }).catch(function () {});
+    var root = document.getElementById("macro-editor-root");
+    if (!root || !window.CCMacroEditor) return;
+    var editor = window.CCMacroEditor.mount(document, root, {
+      fetch: window.fetch.bind(window),
+      csrf: function () { return window.CSRF_TOKEN || ""; },
+      parts: {
+        body: document.getElementById("macros-body"),
+        count: document.getElementById("macros-count"),
+        device: document.getElementById("macro-device"),
+        consent: document.getElementById("macro-consent"),
+        stop: document.getElementById("macro-stop"),
+        status: document.getElementById("macro-status"),
+      },
+      socket: ensureSocket(),
+      onGated: refreshSafetyState,
+      notify: notifyDesktop,
     });
-
-    // device select tracks connected devices; playback progress streams over the socket
-    window.__macroSyncDevices = function (devs) {
-      if (!sel) return;
-      var connected = devs.filter(function (d) { return d.connected; });
-      var prev = sel.value;
-      sel.innerHTML = connected.length
-        ? connected.map(function (d) { return '<option value="' + esc(d.port) + '">' + esc(d.port) + " — " + esc(d.firmware || d.name || "device") + "</option>"; }).join("")
-        : '<option value="">no connected device</option>';
-      if (connected.some(function (d) { return d.port === prev; })) sel.value = prev;
-    };
-    var s = ensureSocket();
-    if (s) {
-      s.on("macro_progress", function (d) { d = d || {}; setStatus("step " + d.step + "/" + d.total + (d.message ? " · " + d.message : "")); });
-      s.on("macro_done", function (d) {
-        d = d || {};
-        setStatus(d.success ? "✓ " + (d.message || "done") : "✗ " + (d.message || "failed"), !d.success);
-        notifyDesktop(d.success ? "Macro finished" : "Macro stopped",
-          (d.macro || "macro") + (d.message ? " — " + d.message : ""));
-      });
-    }
+    window.__macroSyncDevices = editor.setDevices;
+    // The list is read when the Macros tab is first opened. Listing an encrypted macro costs
+    // a key derivation, and a page that never shows the tab should not pay for it.
+    whenFirstShown(document.getElementById("subpanel-operate-macros"), editor.load);
   }
   initMacros();
 

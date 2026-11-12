@@ -91,7 +91,7 @@ def test_the_entry_is_what_the_file_holds(catalog, folder):
     assert entry.to_json()["variables"] == ["TARGET_INDEX", "CHANNEL"]
     assert stored == json.loads((folder / "deauth_one.json").read_text(encoding="utf-8"))
     assert set(stored) == {"name", "description", "device_protocol", "steps", "created_at"}
-    listed, skipped = catalog.list()
+    listed, skipped = catalog.listing()
     assert listed == [entry] and skipped == []
 
 
@@ -216,7 +216,7 @@ def test_with_encryption_on_a_new_macro_is_an_encrypted_entry_and_no_plain_file(
     assert list(folder.glob("*.json")) == []
     fetched, stored = catalog.get(entry.id)
     assert fetched == entry and [s["command"] for s in stored["steps"]] == ["scanall", "stopscan"]
-    assert catalog.list() == ([entry], [])
+    assert catalog.listing() == ([entry], [])
     # The recorder plays it from the same entry.
     loaded = MacroRecorder(macros_dir=folder).load_macro(
         secure_store.entry_path("macros", "ap_scan"))
@@ -254,7 +254,7 @@ def test_with_the_gate_locked_nothing_is_created_and_encrypted_macros_are_out_of
         catalog.create(macro(name="Another"))
     assert list(folder.glob("*")) == []
     assert [f.name for f in (tmp_path / "secure" / "macros").glob("*")] == ["ap_scan.enc"]
-    assert catalog.list() == ([], [])
+    assert catalog.listing() == ([], [])
     for call in (lambda: catalog.get(kept.id),
                  lambda: catalog.update(kept.id, macro(), kept.revision),
                  lambda: catalog.delete(kept.id, kept.revision)):
@@ -272,7 +272,7 @@ def test_a_plain_macro_stays_a_plain_file_while_encryption_is_on(catalog, stores
     assert changed.store == "plain" and (folder / "starter.json").is_file()
     encrypted = catalog.create(macro(name="Starter"))
     assert encrypted.id == "secure:starter"
-    assert {entry.id for entry in catalog.list()[0]} == {"plain:starter", "secure:starter"}
+    assert {entry.id for entry in catalog.listing()[0]} == {"plain:starter", "secure:starter"}
 
 
 def test_an_entry_that_was_tampered_with_is_skipped_and_the_rest_is_listed(
@@ -285,7 +285,7 @@ def test_an_entry_that_was_tampered_with_is_skipped_and_the_rest_is_listed(
     blob[-1] ^= 0xFF
     path.write_bytes(bytes(blob))
 
-    entries, skipped = catalog.list()
+    entries, skipped = catalog.listing()
 
     assert entries == [good]
     assert skipped == [{"file": "bad.enc", "reason": "The entry could not be decrypted."}]
@@ -299,7 +299,7 @@ def test_a_broken_encrypted_store_does_not_hide_the_plain_macros(catalog, stores
         raise OSError("container unreadable")
     monkeypatch.setattr(secure_store, "list_names", broken)
 
-    entries, skipped = catalog.list()
+    entries, skipped = catalog.listing()
 
     assert entries == [plain]
     assert skipped == [{"file": "encrypted store",
@@ -319,7 +319,7 @@ def test_a_file_that_breaks_a_rule_is_skipped_with_the_reason_and_never_repaired
     (folder / "com1.json").write_text(json.dumps(macro(name="Port")), encoding="utf-8")
     (folder / ".seeded.json").write_text('{"seeded": []}', encoding="utf-8")
 
-    entries, skipped = catalog.list()
+    entries, skipped = catalog.listing()
 
     assert entries == [good]
     assert {item["file"]: item["reason"] for item in skipped} == {
@@ -339,7 +339,7 @@ def test_two_files_with_one_name_are_two_entries(catalog, folder):
         (folder / f"{stem}.json").write_text(
             json.dumps(macro(name="Same name", commands=(command,))), encoding="utf-8")
 
-    entries, skipped = catalog.list()
+    entries, skipped = catalog.listing()
 
     assert [(e.id, e.name) for e in entries] == [
         ("plain:first", "Same name"), ("plain:second", "Same name")]
@@ -357,7 +357,7 @@ def test_the_bundled_starters_are_all_valid_and_marked(catalog, folder):
     written = recorder.seed_default_macros()
     own = catalog.create(macro(name="Mine"))
 
-    entries, skipped = catalog.list()
+    entries, skipped = catalog.listing()
 
     assert len(written) == 13 and skipped == []
     starters = [entry for entry in entries if entry.starter]

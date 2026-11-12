@@ -300,9 +300,10 @@ def test_macros_list_is_display_only_no_path_leak():
     r = c.get("/api/macros")
     assert r.status_code == 200
     data = r.get_json()
-    assert isinstance(data, list)
-    for m in data:
-        assert set(m) <= {"name", "step_count", "protocol", "secured", "offensive"}
+    assert set(data) == {"macros", "skipped", "store", "recording", "firmwares"}
+    for m in data["macros"]:
+        assert set(m) == {"id", "store", "revision", "name", "description", "device_protocol",
+                          "steps", "variables", "dangerous", "starter"}
         assert "path" not in m  # server path never crosses the wire
 
 

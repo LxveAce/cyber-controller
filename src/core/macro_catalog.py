@@ -263,7 +263,7 @@ class MacroCatalog:
             dangerous=is_offensive_macro(as_macro),
             starter=store == "plain" and f"{stem}.json" in starters)
 
-    def list(self) -> tuple[list[Entry], list[dict[str, str]]]:
+    def listing(self) -> tuple[list[Entry], list[dict[str, str]]]:
         """Every valid macro in both stores, and the files left out, each with the reason."""
         entries: list[Entry] = []
         skipped: list[dict[str, str]] = []
@@ -348,7 +348,11 @@ class MacroCatalog:
 
     def _unchanged(self, store: str, stem: str, revision: object) -> dict[str, Any]:
         """The macro on disk, if it is still the one with *revision*."""
-        blob, macro = self._read(store, stem)
+        try:
+            blob, macro = self._read(store, stem)
+        except MacroInvalid:
+            # The file held a valid macro when the caller read it, so it has changed since.
+            raise MacroChanged(f"{store}:{stem}") from None
         if not isinstance(revision, str) or _revision(blob) != revision:
             raise MacroChanged(f"{store}:{stem}")
         return macro

@@ -1,0 +1,77 @@
+/* The Macros card. Every selector is under #subpanel-operate-macros, and every colour but the
+   dialog's backdrop is one of the workspace's own custom properties. Component looks (card,
+   btn, field, chip, notebar) come from reform.css: only the layout of this card is here. */
+
+/* A long name wraps, anywhere if it must. Nothing else in the list breaks inside a word. */
+#subpanel-operate-macros th,#subpanel-operate-macros td{overflow-wrap:normal}
+#subpanel-operate-macros .macro-name{overflow-wrap:anywhere}
+#subpanel-operate-macros .macro-row-firmware{display:none;font-size:11px}
+#subpanel-operate-macros tbody tr.on td{background:var(--card2);box-shadow:inset 0 -1px 0 var(--acc-dim)}
+#subpanel-operate-macros .macro-name{margin-right:6px;color:var(--tx2)}
+#subpanel-operate-macros .macro-chip{margin-right:4px;white-space:nowrap}
+#subpanel-operate-macros .macro-chip-danger{border-color:#8b2c26;color:var(--red)}
+#subpanel-operate-macros .macro-chip-dirty{border-color:#8a6100;color:var(--amber)}
+#subpanel-operate-macros .macro-row-actions{white-space:nowrap}
+#subpanel-operate-macros .macro-row-actions .btn{margin-left:6px;white-space:nowrap}
+
+#subpanel-operate-macros .btn:disabled{opacity:.45;cursor:default}
+#subpanel-operate-macros .macro-toolbar{margin:10px 0 0}
+#subpanel-operate-macros .macro-status{min-height:1.45em}
+#subpanel-operate-macros .macro-status-error{color:var(--red)}
+#subpanel-operate-macros .macro-recording{margin:10px 0 0;flex-wrap:wrap}
+#subpanel-operate-macros .macro-recording-text{flex:1 1 220px;min-width:0}
+#subpanel-operate-macros .macro-skipped summary{cursor:pointer}
+#subpanel-operate-macros .macro-skipped-list{margin:4px 0 0;padding-left:18px}
+
+#subpanel-operate-macros .macro-form{margin-top:14px;padding-top:12px;border-top:1px solid var(--bd2)}
+#subpanel-operate-macros .macro-form h4{margin:0;font-size:13px;font-weight:600;color:var(--tx2)}
+#subpanel-operate-macros .macro-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px 12px;margin:10px 0 14px}
+#subpanel-operate-macros .macro-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+#subpanel-operate-macros .macro-field label{font-size:11px;color:var(--mut)}
+#subpanel-operate-macros .macro-field-description{grid-column:1 / -1}
+#subpanel-operate-macros .macro-field textarea{resize:vertical;min-height:44px}
+#subpanel-operate-macros .macro-error{color:var(--red);font-size:12px}
+#subpanel-operate-macros .macro-error:empty{display:none}
+#subpanel-operate-macros .field[aria-invalid="true"]{border-color:var(--red)}
+
+/* One step is one row: number, command, wait, expected reply, buttons. The column widths are
+   fixed where they can be, so the heading row above the list lines up with every step. */
+#subpanel-operate-macros .macro-steps{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+#subpanel-operate-macros .macro-step{display:grid;grid-template-columns:2.2em minmax(0,2fr) 96px minmax(0,1.2fr) 232px;gap:4px 8px;align-items:center}
+#subpanel-operate-macros .macro-step > div{min-width:0}
+#subpanel-operate-macros .macro-step-number{color:var(--dim);text-align:right;font-variant-numeric:tabular-nums}
+#subpanel-operate-macros .macro-step-labels{margin-top:8px;font-size:11px;color:var(--mut)}
+#subpanel-operate-macros .macro-step label{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#subpanel-operate-macros .macro-step-buttons{display:flex;gap:4px;justify-content:flex-end}
+#subpanel-operate-macros .macro-step-buttons .btn{white-space:nowrap;overflow-wrap:normal}
+#subpanel-operate-macros .macro-step .macro-error{grid-column:2 / -1}
+#subpanel-operate-macros .macro-add{margin:10px 0 2px}
+#subpanel-operate-macros .macro-add .field{flex:1 1 220px;width:auto}
+#subpanel-operate-macros .macro-buttons{margin-top:12px}
+
+#subpanel-operate-macros .macro-dialog{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:16px;width:min(480px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto}
+/* Custom properties do not reach the backdrop in the desktop window's engine. */
+#subpanel-operate-macros .macro-dialog::backdrop{background:rgba(8,5,16,.8)}
+#subpanel-operate-macros .macro-dialog h3{margin:0 0 8px;font-size:14px;color:var(--tx2)}
+#subpanel-operate-macros .macro-dialog .macro-field{margin-top:10px}
+#subpanel-operate-macros .macro-dialog .macro-buttons{justify-content:flex-end;margin-top:14px}
+
+#subpanel-operate-macros .macro-skipped summary:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+
+/* On a phone the firmware moves under the name, so the row fits without a sideways scroll. */
+@media(max-width:719px){
+ #subpanel-operate-macros th:nth-child(2),#subpanel-operate-macros td:nth-child(2){display:none}
+ #subpanel-operate-macros .macro-row-firmware{display:block}
+ #subpanel-operate-macros .macro-row-actions .btn{margin-left:4px}
+}
+@media(max-width:899px){
+ #subpanel-operate-macros .macro-fields{grid-template-columns:minmax(0,1fr)}
+ #subpanel-operate-macros .macro-step{grid-template-columns:2.2em minmax(0,1fr) minmax(0,1fr);align-items:end;padding-bottom:8px;border-bottom:1px solid var(--bd2)}
+ #subpanel-operate-macros .macro-step-number{align-self:start;padding-top:20px}
+ #subpanel-operate-macros .macro-step-command{grid-column:2 / -1}
+ #subpanel-operate-macros .macro-step-delay{grid-column:2}
+ #subpanel-operate-macros .macro-step-expected{grid-column:3}
+ #subpanel-operate-macros .macro-step-buttons{grid-column:2 / -1;justify-content:flex-start;flex-wrap:wrap}
+ #subpanel-operate-macros .macro-step label{position:static;display:block;width:auto;height:auto;margin:0 0 2px;overflow:visible;clip:auto;white-space:normal;font-size:11px;color:var(--mut)}
+ #subpanel-operate-macros .macro-step-labels{display:none}
+}
