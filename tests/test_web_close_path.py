@@ -274,6 +274,8 @@ def test_close_gives_up_on_work_that_ignores_the_stop_and_names_it(desktop, monk
     finally:
         release.set()
         closing.finished_within(10)
+        # The fixture closes the server again. Give the released worker a normal wait to let go.
+        monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 10.0)
 
 
 def test_crack_stop_also_terminates_a_tool_started_after_it(desktop, monkeypatch, tmp_path):
@@ -461,6 +463,8 @@ def test_close_gives_up_on_a_flash_that_never_finishes_and_names_it(desktop, mon
     finally:
         release.set()
         closing.finished_within(10)
+        # The retry below must not race the released flash against the patched ceiling.
+        monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 10.0)
     # The unfinished cleanup kept its owner. Once the flash ends, the same close completes.
     live.server.close()
     assert finished.is_set() and live.server._closed
