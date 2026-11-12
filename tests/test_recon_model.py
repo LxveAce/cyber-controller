@@ -129,3 +129,24 @@ def test_storage_boundary_reports_float_overflow_as_invalid_data():
     m = import_module("src.core.recon.model")
     with pytest.raises(ValueError):
         m.scan_from_json({"format": 1, "elapsed_s": 10**400})
+
+
+@pytest.mark.parametrize("depth", [66, 1100])
+def test_storage_rejects_excessive_script_depth_without_recursing(depth):
+    from src.core.recon.model import scan_from_json
+
+    data = "leaf"
+    for _ in range(depth):
+        data = [data]
+    with pytest.raises(ValueError, match="depth|nested"):
+        scan_from_json({"format": 1, "pre_scripts": [{"data": data}]})
+
+
+def test_storage_accepts_65_script_containers():
+    from src.core.recon.model import scan_from_json, scan_to_json
+
+    data = "leaf"
+    for _ in range(65):
+        data = [data]
+    value = {"format": 1, "pre_scripts": [{"data": data}]}
+    assert scan_to_json(scan_from_json(value))["pre_scripts"][0]["data"] == data
