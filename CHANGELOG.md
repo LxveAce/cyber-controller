@@ -56,6 +56,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A start that the access gate refuses says why: settings that cannot be read, a vault with no gate, or a lockout and how long it lasts. Each message names the way out. It used to say only "Access denied".
 
 ### Fixed
+- Wrong web passwords no longer lock the access gate. Five failed sign-ins to the web interface, from any device on the network, used to lock the unlock at the computer for up to an hour, and a web sign-in cleared the gate's count of failures. The web sign-in now keeps its own count, which survives a restart, and the gate keeps its own.
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
 - Marauder: a probe request or a deauth frame seen during a sniff is no longer listed as an access point. The wardrive log does not record them as access points either.
 - Marauder: access point names are read exactly. The two bytes the firmware prints after a name are removed even when they contain A to F, and a name that ends in two numbers keeps them.

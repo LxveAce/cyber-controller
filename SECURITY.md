@@ -55,6 +55,8 @@ is appreciated.
   until the supplied factor(s) open it for the session.
 - **Brute-force hardening:** failed unlocks increment a counter persisted in the ACL'd gate state
   (survives restart) with an exponential-backoff lockout window; password comparison is constant-time.
+  The web sign-in keeps a count of its own in a file beside it, with the same back-off, so failed web
+  sign-ins from the network do not lock the unlock at the machine, and the other way round.
 - **Recovery code (optional):** a code made on request and shown once, for a forgotten password or a
   lost key. Typed at the unlock prompt it passes the gate whatever the policy, and it opens the vault.
   It is 130 random bits. The app keeps a salted scrypt verifier of it and a vault keyslot wrapped by it,
