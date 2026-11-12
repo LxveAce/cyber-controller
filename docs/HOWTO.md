@@ -83,6 +83,10 @@ for, it opens the app when the password is forgotten or the key is lost. `--remo
 it away again. If the gate's settings file is damaged, `--recover-gate` rebuilds it from the password,
 the key or the recovery code.
 
+`--clear-gate` removes the gate and keeps what the vault holds. The app then starts without asking, and
+the vault's data is protected only by the file permissions of your account until you set a password or
+make a key again.
+
 ## Command-line quick reference
 - `--list-os` / `--flash-os <id>` — list/flash OSes to USB (`--os-image`, `--os-sig`, `--target`, `--offline`, `--yes`).
 - `--flash-tails` — flash Tails specifically (`--tails-image`, `--tails-sha256`, `--tails-sig`).
