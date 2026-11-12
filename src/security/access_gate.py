@@ -78,8 +78,9 @@ def enforce(ui: str | None) -> bool:
         # would open the app without authentication (SEC-C2).
         log.error("Access-gate config present but unreadable/corrupt — refusing to start "
                   "(fail-closed).")
-        print("Locked: the access-gate configuration is unreadable/corrupt. Restore it or reset the "
-              "gate to proceed.", file=sys.stderr)
+        print("Locked: the access-gate configuration is unreadable/corrupt. Run --recover-gate "
+              "to rebuild it from a password or key that opens the encrypted vault.",
+              file=sys.stderr)
         return False
     if not pk.is_configured():
         if vault.exists():
@@ -89,7 +90,8 @@ def enforce(ui: str | None) -> bool:
             log.error("Encrypted vault present but no access gate is configured — refusing to start "
                       "(fail-closed; gate config missing or tampered).")
             print("Locked: the access-gate configuration is missing but an encrypted vault exists. "
-                  "Restore the gate config or remove the vault to proceed.", file=sys.stderr)
+                  "Run --recover-gate to put a gate back in front of it, with a password or key "
+                  "that opens it.", file=sys.stderr)
             return False
         return True
 
@@ -120,6 +122,9 @@ def enforce(ui: str | None) -> bool:
     if _CURRENT_VAULT is None and vault.exists():
         log.warning("Gate satisfied but the encrypted vault could not be opened with the "
                     "supplied factor(s); protected data stays locked this session.")
+        print("The access gate is passed, but the encrypted vault could not be opened with "
+              "what was presented. Encrypted macros and node keys stay locked in this session.",
+              file=sys.stderr)
     return True
 
 
@@ -152,17 +157,119 @@ def _unlock_console() -> Tuple[bool, Optional[str]]:
 
 # ── setup / management (CLI) ─────────────────────────────────────────
 
+def gate_state() -> dict:
+    """The gate as every surface shows it: the command line, the workspace and the dialogs.
+
+    It holds no secret and no verifier. ``state`` is ``unconfigured``, ``configured`` or
+    ``corrupt``. ``vault`` is ``absent``, ``ok`` or ``corrupt``, and vault data without a
+    header that can be read is ``corrupt``.
+    """
+    state, cfg = pk.config_state(), pk.load_config()
+    locked = (pk.lockout_status() if state == "configured"
+              else {"locked": False, "remaining_secs": 0})
+    header = vault.header_state()
+    key = cfg.get("key") or {}
+    return {
+        "state": "unconfigured" if state == "absent" else state,
+        "policy": cfg.get("policy", pk.DEFAULT_POLICY),
+        "has_password": cfg.get("password") is not None,
+        "has_key": cfg.get("key") is not None,
+        "key_id": key.get("key_id"),
+        "change_pending": "key_next" in cfg or bool(vault.staged()),
+        "vault": "corrupt" if header == "absent" and vault.exists() else header,
+        "vault_factors": vault.factors(),
+        "locked": bool(locked["locked"]),
+        "remaining_secs": int(locked["remaining_secs"]),
+        "duress_threshold": int(cfg.get("wipe_on_failures", 0) or 0),
+    }
+
+
+def state_line() -> str:
+    """The gate's state on one line, for a label."""
+    state = gate_state()
+    if state["state"] == "corrupt":
+        return "CORRUPT (fail-closed): the app will not start. See --recover-gate"
+    held = {"absent": "none", "corrupt": "present but unreadable",
+            "ok": "provisioned: " + ", ".join(state["vault_factors"])}
+    wipe = state["duress_threshold"]
+    return "   ·   ".join([
+        "configured" if state["state"] == "configured" else "not set up",
+        f"policy: {state['policy']}",
+        f"password: {'set' if state['has_password'] else 'not set'}",
+        f"key: {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}",
+        f"encrypted vault: {held[state['vault']]}",
+        f"duress wipe: {'after ' + str(wipe) + ' fails' if wipe else 'off'}",
+    ])
+
+
 def status_cli() -> int:
-    cfg = pk.load_config()
+    state = gate_state()
+    gate = {"configured": "configured", "unconfigured": "not set up",
+            "corrupt": "CORRUPT (fail-closed): the app will not start. See --recover-gate"}
+    held = {"absent": "none", "corrupt": "present but unreadable",
+            "ok": "provisioned (" + ", ".join(state["vault_factors"]) + ")"}
     print("=== Cyber Controller — access gate status ===")
-    print(f"  configured : {pk.is_configured()}")
-    print(f"  policy     : {cfg.get('policy')}")
-    print(f"  password   : {'set' if cfg.get('password') else 'not set'}")
-    kid = (cfg.get("key") or {}).get("key_id") if cfg.get("key") else None
-    print(f"  physical   : {'set (' + kid + ')' if kid else 'not set'}")
-    if cfg.get("key"):
+    print(f"  gate       : {gate[state['state']]}")
+    print(f"  policy     : {state['policy']}")
+    print(f"  password   : {'set' if state['has_password'] else 'not set'}")
+    print(f"  physical   : {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}")
+    if state["has_key"]:
         print(f"  key present now: {pk.key_present()}")
-    print(f"  encrypted vault: {'provisioned (' + ', '.join(vault.factors()) + ')' if vault.is_provisioned() else 'none'}")
+    if state["change_pending"]:
+        print("  change     : one was cut short. It is finished or dropped at the next unlock")
+    if state["locked"]:
+        print(f"  locked     : for {state['remaining_secs']} more seconds, after failed attempts")
+    print(f"  encrypted vault: {held[state['vault']]}")
+    return 0
+
+
+def recover_cli() -> int:
+    """Put a working gate in front of the vault again, from a factor that opens the vault.
+
+    For the two states in which the app refuses to start and no unlock is possible: a gate file
+    that cannot be read, and a vault with no gate at all (the gate file was deleted, or cleared
+    while it was damaged). The vault is still there and still closed, so whoever opens it is
+    the owner: their factor is made the gate's factor again.
+    """
+    print("=== Recover the Cyber Controller access gate ===")
+    state = pk.config_state()
+    if state == "configured":
+        print("The access gate is set and can be read, so there is nothing to recover. "
+              "Nothing was changed.", file=sys.stderr)
+        return 2
+    if state != "corrupt" and not vault.exists():
+        print("There is no access gate and no encrypted vault, so there is nothing to recover. "
+              "Nothing was changed.", file=sys.stderr)
+        return 2
+    if vault.header_state() != "ok":
+        print("There is no encrypted vault that can be read, so nothing here can prove who is "
+              "asking. Nothing was changed. --clear-gate, on its own, resets the gate.",
+              file=sys.stderr)
+        return 2
+    key = next(((kid, secret) for kid, secret in pk.present_key_files()
+                if vault.open_vault({"key": secret}) is not None), None)
+    password = None
+    if "password" in vault.factors():
+        typed = getpass.getpass("  Admin password"
+                                + (" (leave empty to keep only the key that is inserted): "
+                                   if key else ": "))
+        try:
+            if vault.open_vault({"password": pk.password_bytes(typed)}) is not None:
+                password = typed
+        except ValueError:
+            pass
+    if key is None and password is None:
+        print("Nothing presented opens the encrypted vault: not the password typed, and no key "
+              "on a removable drive. Nothing was changed.", file=sys.stderr)
+        return 2
+    pk.rebuild_config(password=password, key=key)
+    print("The access gate is rebuilt from what opened the vault:"
+          + (" the admin password" if password else "")
+          + (" and" if password and key else "")
+          + (f" the physical key {key[0]}" if key else "") + ".")
+    print("A factor that was not presented is no longer part of the gate. The policy is 'both', "
+          "the failed-attempt count is zero and the duress wipe is off.")
+    _print_policy_hint()
     return 0
 
 
@@ -182,9 +289,10 @@ def open_vault_for_change(ask_password=None) -> Optional["vault.Vault"]:
     key = pk.present_key_secret()
     handle = vault.open_vault({"key": key}) if key is not None else None
     if handle is None and ask_password is not None and "password" in vault.factors():
-        typed = ask_password()
-        if typed:
-            handle = vault.open_vault({"password": typed.encode("utf-8")})
+        try:
+            handle = vault.open_vault({"password": pk.password_bytes(ask_password())})
+        except ValueError:
+            handle = None
     return handle
 
 
@@ -237,6 +345,8 @@ def clear_cli() -> int:
         print(f"    {vault._data_path()}")
         print(f"    {vault._hdr_path()}")
         print("The vault stays encrypted until then; once removed, the app starts without prompting.")
+        print("To keep the vault instead, run --recover-gate with a password or key that opens it: "
+              "that puts a gate back in front of it.")
         return 0
     print("Access gate cleared — the app will start without prompting.")
     return 0

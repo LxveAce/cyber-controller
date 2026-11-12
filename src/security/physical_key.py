@@ -27,7 +27,9 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
+import re
 import secrets
 import stat
 import string
@@ -36,6 +38,8 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from src.security.encrypted_storage import fixed_hex as _hex
+from src.security.encrypted_storage import parse_bounded_json
 from src.security.win_acl import restrict_to_current_user, secure_dir
 
 log = logging.getLogger(__name__)
@@ -53,6 +57,18 @@ _MAXMEM = 128 * 1024 * 1024  # headroom so N=2**15 doesn't trip OpenSSL's defaul
 
 POLICIES = ("both", "either", "password", "key")
 DEFAULT_POLICY = "both"
+
+# What a gate file and a key file may hold. Every released writer produced exactly these shapes,
+# and a file of any other shape is not one this app wrote: it is corrupt, and the gate stays
+# closed. Nothing is coerced. True is not 1 and "8" is not 8.
+_SALT_BYTES, _HASH_BYTES, _SECRET_BYTES = 16, 32, 32
+_MAX_CONFIG_BYTES = 64 * 1024
+_MAX_KEY_FILE_BYTES = 4096
+_MAX_COUNTER = 1_000_000
+_MAX_WIPE_THRESHOLD = 100
+_MAX_PASSWORD_CHARS = 1024
+_KEY_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_COUNTERS = ("failed_attempts", "wipe_failures", "wipe_on_failures")
 
 
 # ── config location (overridable for tests) ──────────────────────────
@@ -73,49 +89,130 @@ def _make_verifier(data: bytes) -> dict:
     return {"salt": salt.hex(), "hash": _scrypt(data, salt).hex(), "n": _N, "r": _R, "p": _P}
 
 
-def _check_verifier(data: bytes, ver: dict) -> bool:
-    try:
-        salt = bytes.fromhex(ver["salt"])
-        want = bytes.fromhex(ver["hash"])
-        got = hashlib.scrypt(data, salt=salt, n=int(ver.get("n", _N)), r=int(ver.get("r", _R)),
-                             p=int(ver.get("p", _P)), dklen=len(want), maxmem=_MAXMEM)
-    except (KeyError, ValueError, TypeError):
+def _check_verifier(data: bytes, ver) -> bool:
+    """True when *data* is what *ver* was made from. False for anything that is not a verifier
+    this app wrote, and for data that is not bytes."""
+    salt = _hex(ver.get("salt"), _SALT_BYTES) if type(ver) is dict else None
+    want = _hex(ver.get("hash"), _HASH_BYTES) if type(ver) is dict else None
+    if salt is None or want is None or type(data) is not bytes:
         return False
-    return hmac.compare_digest(got, want)
+    if any(name in ver and not _is_int(ver[name], fixed, fixed)
+           for name, fixed in (("n", _N), ("r", _R), ("p", _P))):
+        return False
+    return hmac.compare_digest(_scrypt(data, salt), want)
+
+
+# ── admission: is this a file this app wrote ─────────────────────────
+
+def _is_int(value, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _admit_verifier(ver, *, key: bool) -> dict:
+    """*ver* if it is a verifier as this app writes one. A key's verifier carries its key id.
+
+    Raises:
+        ValueError: it is not.
+    """
+    if type(ver) is not dict:
+        raise ValueError("a verifier is not an object")
+    allowed = {"salt", "hash", "n", "r", "p"} | ({"key_id"} if key else set())
+    if set(ver) - allowed:
+        raise ValueError("a verifier has a field this app does not write")
+    if _hex(ver.get("salt"), _SALT_BYTES) is None or _hex(ver.get("hash"), _HASH_BYTES) is None:
+        raise ValueError("a verifier's salt or hash is not what this app writes")
+    for name, fixed in (("n", _N), ("r", _R), ("p", _P)):
+        if name in ver and not _is_int(ver[name], fixed, fixed):
+            raise ValueError("a verifier's cost is not the one this app uses")
+    if key and not (type(ver.get("key_id")) is str and _KEY_ID.fullmatch(ver["key_id"])):
+        raise ValueError("a key's verifier has no usable key id")
+    return ver
+
+
+def _admit_config(raw) -> dict:
+    """*raw* with the defaults filled in, if it is a gate file as this app writes one.
+
+    A field this version does not know is kept as it is: a newer version may have written it,
+    and dropping it on the next write would damage that version's gate.
+
+    Raises:
+        ValueError: it is not.
+    """
+    if type(raw) is not dict or "__corrupt__" in raw:
+        raise ValueError("the gate file is not an object")
+    cfg = dict(raw)
+    if "version" in cfg and not _is_int(cfg["version"], 1, 1):
+        raise ValueError("the gate file is of a version this app does not read")
+    cfg.setdefault("policy", DEFAULT_POLICY)
+    if type(cfg["policy"]) is not str or cfg["policy"] not in POLICIES:
+        raise ValueError("the gate file names no policy this app has")
+    for name, is_key in (("password", False), ("key", True)):
+        cfg.setdefault(name, None)
+        if cfg[name] is not None:
+            _admit_verifier(cfg[name], key=is_key)
+    if "key_next" in cfg:
+        _admit_verifier(cfg["key_next"], key=True)
+    for name in _COUNTERS:
+        if name in cfg and not _is_int(cfg[name], 0, _MAX_COUNTER):
+            raise ValueError(f"{name} is not a count")
+    if cfg.get("wipe_on_failures", 0) > _MAX_WIPE_THRESHOLD:
+        raise ValueError("the wipe threshold is beyond its limit")
+    stamp = cfg.get("last_failure_ts", 0)
+    if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0:
+        raise ValueError("the time of the last failure is not a time")
+    return cfg
+
+
+_SAID_CORRUPT: set[tuple[str, str]] = set()
+
+
+def _defaults() -> dict:
+    return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None}
+
+
+def _read_config() -> tuple[str, dict]:
+    """The gate file as ``(state, config)``. The state is ``absent``, ``ok`` or ``corrupt``.
+
+    A corrupt file gives the defaults with the ``__corrupt__`` mark, which every caller reads as
+    a gate that is configured and cannot be passed.
+    """
+    path = _config_path()
+    try:
+        if not path.exists():
+            return "absent", _defaults()
+        if path.stat().st_size > _MAX_CONFIG_BYTES:
+            raise ValueError("the gate file is too large to be one")
+        return "ok", _admit_config(parse_bounded_json(path.read_bytes()))
+    except (OSError, ValueError) as why:
+        # Not the unconfigured default: that would turn a gate the owner set into no gate.
+        if (str(path), str(why)) not in _SAID_CORRUPT:
+            # Once for each reason: the file is read many times a minute while the app runs.
+            _SAID_CORRUPT.add((str(path), str(why)))
+            log.warning("Access-gate config present but not readable as one (%s): failing "
+                        "closed", why)
+        return "corrupt", {**_defaults(), "__corrupt__": True}
 
 
 # ── config persistence ───────────────────────────────────────────────
 
 def load_config() -> dict:
-    path = _config_path()
-    if not path.exists():
-        return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None}
-    try:
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
-        # A config file EXISTS but can't be read/parsed. Do NOT collapse this to the unconfigured
-        # default (that would silently turn a gate the owner configured into a no-op that grants
-        # access — SEC-C2). Mark it corrupt so the gate fails CLOSED. An ABSENT file (above) stays a
-        # legitimate unconfigured no-op so a fresh install isn't locked out.
-        log.warning("Access-gate config present but UNREADABLE/corrupt — failing closed")
-        return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None,
-                "__corrupt__": True}
-    if not isinstance(cfg, dict):
-        # Valid JSON but not an object ([], null, 123, "str") — same class as unparseable. Fail CLOSED and,
-        # crucially, don't fall through to cfg.setdefault() below (which raises AttributeError on a non-dict
-        # and would break the --clear-gate corrupt-config recovery path, bricking the owner).
-        log.warning("Access-gate config is valid JSON but not an object — failing closed")
-        return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None,
-                "__corrupt__": True}
-    cfg.setdefault("policy", DEFAULT_POLICY)
-    cfg.setdefault("password", None)
-    cfg.setdefault("key", None)
-    return cfg
+    """The gate's configuration. A file that is there and is not a gate file gives the defaults
+    with ``__corrupt__`` set: the gate is then closed, never open."""
+    return _read_config()[1]
+
+
+def config_state() -> str:
+    """``absent`` (no file), ``unconfigured`` (a file, no factor), ``configured`` or ``corrupt``."""
+    state, cfg = _read_config()
+    if state != "ok":
+        return state
+    return "configured" if cfg.get("password") or cfg.get("key") else "unconfigured"
 
 
 def save_config(cfg: dict) -> None:
     # Never persist the transient corrupt sentinel into a fresh, valid file.
     cfg = {k: v for k, v in cfg.items() if k != "__corrupt__"}
+    _admit_config(cfg)  # before any file is made: what is written must be readable again
     path = _config_path()
     secure_dir(path.parent)
     # access_gate.json is the single copy of the password/key verifiers, policy, and lockout counters,
@@ -235,21 +332,44 @@ _LOCKOUT_BASE_SECS = 30
 _LOCKOUT_MAX_SECS = 3600
 
 
+# 30 s doubled seven times is past the one-hour cap, so no larger power is ever computed.
+_MAX_DOUBLINGS = 7
+
+
 def _lockout_remaining(cfg: dict) -> int:
-    """Seconds left in the current cooldown (0 = not locked). Exponential after _LOCKOUT_AFTER."""
+    """Seconds left in the current cooldown (0 = not locked). Exponential after _LOCKOUT_AFTER.
+
+    A stored time that is in the future means the clock went back since the failure. The wait
+    is then one cooldown from now, never the years it would take the clock to catch up.
+    """
     fails = int(cfg.get("failed_attempts", 0) or 0)
     if fails < _LOCKOUT_AFTER:
         return 0
-    last = float(cfg.get("last_failure_ts", 0) or 0)
-    cooldown = min(_LOCKOUT_BASE_SECS * (2 ** (fails - _LOCKOUT_AFTER)), _LOCKOUT_MAX_SECS)
-    # Clamp to the cooldown (<= _LOCKOUT_MAX_SECS). last_failure_ts is a stored WALL-CLOCK time,
-    # so if the clock steps BACKWARD after a lockout (dead CMOS / RTC reset / negative NTP step)
-    # `last` is far ahead and `last + cooldown - now` returns up to YEARS, bricking the owner's
-    # OWN correct unlock. Remaining time can never legitimately exceed the cooldown.
-    return max(0, min(int(last + cooldown - _now()), int(cooldown)))
+    doublings = min(fails - _LOCKOUT_AFTER, _MAX_DOUBLINGS)
+    cooldown = min(_LOCKOUT_BASE_SECS * (2 ** doublings), _LOCKOUT_MAX_SECS)
+    now = _now()
+    last = min(float(cfg.get("last_failure_ts", 0) or 0), now)
+    return max(0, min(int(last + cooldown - now), int(cooldown)))
+
+
+def _restart_a_lockout_from_the_future() -> None:
+    """If the last failure is dated after now, date it now, and write that down.
+
+    The clock went back: a flat battery, a board with no clock that started offline, a
+    correction. Left alone, the cooldown would start again on every look and never end.
+    """
+    now = _now()
+
+    def restart(cfg):
+        if float(cfg.get("last_failure_ts", 0) or 0) <= now:
+            return False
+        cfg["last_failure_ts"] = now
+    if float(load_config().get("last_failure_ts", 0) or 0) > now:
+        _locked_config_update(restart, skip_if_corrupt=True)
 
 
 def lockout_status() -> dict:
+    _restart_a_lockout_from_the_future()
     cfg = load_config()
     rem = _lockout_remaining(cfg)
     return {"failed_attempts": int(cfg.get("failed_attempts", 0) or 0),
@@ -282,10 +402,10 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
     the shared 'failed_attempts' lockout counter stays shared across all surfaces (SEC-A1), but a network
     actor must not be able to pre-load the wipe counter so a later local slip trips it early."""
     def _inc(cfg):
-        cfg["failed_attempts"] = int(cfg.get("failed_attempts", 0) or 0) + 1
+        cfg["failed_attempts"] = min(int(cfg.get("failed_attempts", 0) or 0) + 1, _MAX_COUNTER)
         cfg["last_failure_ts"] = _now()
         if allow_wipe:  # only LOCAL failures may arm the physical duress wipe
-            cfg["wipe_failures"] = int(cfg.get("wipe_failures", 0) or 0) + 1
+            cfg["wipe_failures"] = min(int(cfg.get("wipe_failures", 0) or 0) + 1, _MAX_COUNTER)
         return int(cfg.get("wipe_on_failures", 0) or 0), int(cfg.get("wipe_failures", 0) or 0)
     res = _locked_config_update(_inc, skip_if_corrupt=True)
     wiped = False
@@ -303,8 +423,11 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
 def set_wipe_on_failures(threshold: int) -> None:
     """OPT-IN duress self-wipe: after *threshold* consecutive failed unlocks, the app's secrets are
     wiped. 0 disables (default). Owner-set knowingly; keep it well above _LOCKOUT_AFTER."""
+    if not _is_int(threshold, 0, _MAX_WIPE_THRESHOLD):
+        raise ValueError(f"the wipe threshold is a whole number from 0 to {_MAX_WIPE_THRESHOLD}")
+
     def _set(cfg):
-        cfg["wipe_on_failures"] = max(0, int(threshold))
+        cfg["wipe_on_failures"] = threshold
     _locked_config_update(_set)
 
 
@@ -520,13 +643,28 @@ def set_policy(policy: str) -> None:
 
 # ── admin password factor ────────────────────────────────────────────
 
-def set_admin_password(password: str) -> None:
-    if not password:
+def password_bytes(password) -> bytes:
+    """*password* as the bytes its verifier and its vault slot are made from.
+
+    Raises:
+        ValueError: it is not text, is empty, is longer than any password, or holds a character
+            that cannot be stored.
+    """
+    if type(password) is not str or not password:
         raise ValueError("password must not be empty")
+    if len(password) > _MAX_PASSWORD_CHARS:
+        raise ValueError(f"password is longer than {_MAX_PASSWORD_CHARS} characters")
+    try:
+        return password.encode("utf-8")
+    except UnicodeEncodeError as bad:
+        raise ValueError("password holds a character that cannot be stored") from bad
+
+
+def set_admin_password(password: str) -> None:
     # Compute the (slow) scrypt verifier BEFORE taking the lock, then apply it under
     # _locked_config_update so this whole-config rewrite can't roll back a concurrent lockout-counter
     # increment with a stale snapshot (SEC lost-update).
-    ver = _make_verifier(password.encode("utf-8"))
+    ver = _make_verifier(password_bytes(password))
     _locked_config_update(lambda cfg: cfg.__setitem__("password", ver))
 
 
@@ -540,9 +678,10 @@ def has_admin_password() -> bool:
 
 def verify_admin_password(password: str) -> bool:
     ver = load_config().get("password")
-    if not ver or not password:
+    try:
+        return bool(ver) and _check_verifier(password_bytes(password), ver)
+    except ValueError:
         return False
-    return _check_verifier(password.encode("utf-8"), ver)
 
 
 # ── physical USB key factor ──────────────────────────────────────────
@@ -680,11 +819,56 @@ def has_physical_key() -> bool:
 
 
 def _read_key_secret(key_file: Path) -> Optional[bytes]:
+    """The secret in a key file, or None when the file is not a key file as this app writes one."""
     try:
-        data = json.loads(key_file.read_text(encoding="utf-8"))
-        return bytes.fromhex(data["secret"])
-    except (OSError, json.JSONDecodeError, KeyError, ValueError):
+        if key_file.stat().st_size > _MAX_KEY_FILE_BYTES:
+            return None
+        data = parse_bounded_json(key_file.read_bytes())
+    except (OSError, ValueError):
         return None
+    return _hex(data.get("secret"), _SECRET_BYTES) if type(data) is dict else None
+
+
+def present_key_files(drives: Optional[list[Path]] = None) -> list[tuple[str, bytes]]:
+    """``(key id, secret)`` of every key file on the drives, whichever gate it belongs to.
+
+    For recovery, when the gate file cannot say which key is its own: the vault decides.
+    """
+    found = []
+    for drive in (drives if drives is not None else list_removable_drives()):
+        for name in (KEY_FILENAME, STAGED_KEY_FILENAME):
+            path = Path(drive) / name
+            secret = _read_key_secret(path)
+            if secret is None:
+                continue
+            kid = parse_bounded_json(path.read_bytes()).get("key_id")
+            if type(kid) is str and _KEY_ID.fullmatch(kid):
+                found.append((kid, secret))
+    return found
+
+
+def rebuild_config(*, password: Optional[str] = None,
+                   key: Optional[tuple[str, bytes]] = None) -> None:
+    """Replace the gate file with one made from these factors and nothing else.
+
+    The policy is the default, the counters are zero and the duress wipe is off. The file that
+    was there is kept beside it as ``.damaged``.
+    """
+    if password is None and key is None:
+        raise ValueError("a gate needs a factor")
+    made = _defaults()
+    if password is not None:
+        made["password"] = _make_verifier(password_bytes(password))
+    if key is not None:
+        made["key"] = _key_verifier(*key)
+    path = _config_path()
+    with contextlib.suppress(OSError):
+        os.replace(path, path.with_name(path.name + ".damaged"))
+
+    def replace(cfg):
+        cfg.clear()
+        cfg.update(made)
+    _locked_config_update(replace)
 
 
 def list_removable_drives() -> list[Path]:
@@ -821,6 +1005,7 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     web all route here), so the persistent failure counter + cooldown + wipe live here — covering all
     paths and surviving restarts.
     """
+    _restart_a_lockout_from_the_future()
     cfg = load_config()
     if cfg.get("__corrupt__"):
         # Present-but-unreadable config: fail closed rather than grant as "unconfigured" (SEC-C2).
