@@ -121,9 +121,9 @@ class WebRuntimeCleanup:
                     done = self.checker.stop(CHECKER_BRIEF_SECONDS)
                     # A stopped checker discards late replies, so its daemon can finish a slow
                     # fetch on its own. A worker stuck anywhere else still fails cleanup.
-                    if not done and not getattr(self.checker, "waiting_on_network", False):
+                    if not done and not self.checker.waiting_on_network:
                         done = self.checker.stop(CHECKER_JOIN_SECONDS)
-                        if not done and not getattr(self.checker, "waiting_on_network", False):
+                        if not done and not self.checker.waiting_on_network:
                             raise RuntimeError("update worker cleanup is incomplete")
                     self._checker_done = True
                 except BaseException as exc:
