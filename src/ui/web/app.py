@@ -1888,23 +1888,16 @@ def create_app(
     @app.route("/api/gate-status")
     @requires_auth
     def api_gate_status():
-        """Read-only access-gate status for the reform SETTINGS card. Returns ONLY booleans/policy —
-        never a password, key, or verifier byte."""
+        """The access gate's state for the SETTINGS card: what the command line prints, from the
+        same function. It holds no password, key or verifier byte. A state that cannot be read
+        is an error here, never a gate that looks unconfigured."""
+        from src.security import access_gate
         try:
-            cfg = physical_key.load_config()
-            lock = physical_key.lockout_status()
-            return jsonify({
-                "configured": bool(cfg.get("password") or cfg.get("key")),
-                "policy": cfg.get("policy", "either"),
-                "has_password": bool(cfg.get("password")),
-                "has_key": bool(cfg.get("key")),
-                "locked": bool(lock.get("locked")),
-                "remaining_secs": lock.get("remaining_secs", 0),
-            })
+            state = access_gate.gate_state()
         except Exception:
             log.exception("gate-status read failed")
-            return jsonify({"configured": False, "policy": "either", "has_password": False,
-                            "has_key": False, "locked": False, "remaining_secs": 0})
+            return jsonify({"error": "The access gate's state could not be read."}), 503
+        return jsonify({**state, "configured": state["state"] == "configured"})
 
     # ── SETTINGS: live read + owner write-back to the real settings store ──
     # The reform SETTINGS surface reads and writes ~/.cyber-controller/settings.json via the same

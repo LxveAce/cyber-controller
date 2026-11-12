@@ -1962,15 +1962,10 @@
     var gate = document.getElementById("set-gate");
     if (!gate) return;   // not the reform SETTINGS view
 
-    // Access gate — read-only live status (never a secret).
+    // Access gate: its state in words (gate_card.js). It holds no secret.
     getJSON("/api/gate-status").then(function (g) {
-      var factors = [];
-      if (g.has_password) factors.push("password");
-      if (g.has_key) factors.push("USB key");
-      gate.textContent = "configured=" + g.configured + " · policy=" + g.policy +
-        " · factors=" + (factors.join("+") || "none") +
-        (g.locked ? " · LOCKED (" + g.remaining_secs + "s)" : "");
-    }).catch(function () { gate.textContent = "gate status unavailable"; });
+      gate.textContent = window.CCGateCard.summary(g);
+    }).catch(function () { gate.textContent = window.CCGateCard.UNREADABLE; });
 
     // Report listening scope separately from a suggested network address. A local desktop listener
     // cannot be reached from another device, and a network bind alone does not prove connectivity.

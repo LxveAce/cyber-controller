@@ -618,13 +618,8 @@ class SettingsTab(QWidget):
 
     def _refresh_gate_status(self) -> None:
         try:
-            from src.security import physical_key as pk
-            cfg = pk.load_config()
-            self._gate_status_lbl.setText(
-                f"Status: configured={pk.is_configured()}  ·  policy={cfg.get('policy')}  ·  "
-                f"password={'set' if cfg.get('password') else 'not set'}  ·  "
-                f"key={'set' if cfg.get('key') else 'not set'}"
-            )
+            from src.security import access_gate
+            self._gate_status_lbl.setText("Status: " + access_gate.state_line())
         except Exception:  # noqa: BLE001
             self._gate_status_lbl.setText("Status: unavailable")
 

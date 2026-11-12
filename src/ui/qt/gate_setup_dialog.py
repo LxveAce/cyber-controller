@@ -148,20 +148,12 @@ class GateSetupDialog(QDialog):
     # ── state ────────────────────────────────────────────────────────
 
     def _refresh(self) -> None:
-        cfg = pk.load_config()
-        idx = self._policy.findText(cfg.get("policy", pk.DEFAULT_POLICY))
+        state = access_gate.gate_state()
+        idx = self._policy.findText(state["policy"])
         if idx >= 0:
             self._policy.setCurrentIndex(idx)
-        kid = (cfg.get("key") or {}).get("key_id") if cfg.get("key") else None
-        prov = (("provisioned: " + ", ".join(vault.factors())) if vault.is_provisioned() else "none")
-        wipe_n = int(cfg.get("wipe_on_failures", 0) or 0)
-        self._wipe_spin.setValue(wipe_n)
-        self._status.setText(
-            f"Configured: {pk.is_configured()}   ·   policy: {cfg.get('policy')}   ·   "
-            f"password: {'set' if cfg.get('password') else 'not set'}   ·   "
-            f"key: {('set (' + kid + ')') if kid else 'not set'}   ·   encrypted vault: {prov}   ·   "
-            f"duress wipe: {('after ' + str(wipe_n) + ' fails') if wipe_n else 'off'}"
-        )
+        self._wipe_spin.setValue(state["duress_threshold"])
+        self._status.setText(access_gate.state_line())
         self._refresh_drives()
 
     def _refresh_drives(self) -> None:

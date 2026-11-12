@@ -797,7 +797,7 @@
       <div class="card pro"><h3><span class="t">Wardrive Uploads</span></h3><label class="dim" style="font-size:11px">WiGLE token <span class="muted" id="set-wigle-state">&#183; not set</span></label><input class="field" id="set-wigle-token" type="password" aria-label="WiGLE token" placeholder="paste WiGLE 'Encoded for use' token"></div>
       <div class="card pro"><h3><span class="t">Safety &amp; Disclaimers</span></h3><span class="chip on switch-spaced" id="set-confirm-dangerous" data-key="confirm_dangerous">&#9745;&#xFE0E; Confirm dangerous commands</span><br><span class="chip switch-spaced" id="set-suppress-warnings" data-key="suppress_all_warnings">&#9744;&#xFE0E; Suppress all safety warnings</span><br><span class="chip" id="set-identify-on-connect" data-key="identify_on_connect" aria-describedby="set-identify-note">&#9744;&#xFE0E; Identify boards as soon as they connect</span><div class="footnote" id="set-identify-note">Sends commands to the board. On a board waiting at a Dead Man's Switch prompt they can count as failed password attempts, so unlock it first.</div></div>
       <div class="card pro"><h3><span class="t">Access Gate</span><span class="r">password / USB key</span></h3>
-        <div class="kv mono muted" id="set-gate">reading gate status&#8230;</div>
+        <div class="kv muted" id="set-gate" role="status">reading gate status&#8230;</div>
         <div class="footnote" style="margin:6px 0 0">Configured from the desktop app / console &#8212; this shows its live state (never a secret).</div>
         <button class="btn sm acc" id="set-gate-setup" style="margin-top:7px">Set up access gate&#8230;</button></div>
       <div class="card pro"><h3><span class="t">Remote Access</span><span class="r" id="set-remote-scope">checking access mode</span></h3>
@@ -857,6 +857,7 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='recon_panel.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='ruview_panel.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='macro_editor.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='gate_card.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='reform.js') }}"></script>
 </body>
 </html>

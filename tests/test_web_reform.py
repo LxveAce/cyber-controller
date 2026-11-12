@@ -178,14 +178,36 @@ def test_quick_commands_requires_auth():
 
 
 def test_gate_status_returns_booleans_never_secrets():
-    # SETTINGS reads the access-gate status — booleans + policy only, never a secret byte.
+    # SETTINGS reads the access-gate status: the one gate state, and never a secret byte.
+    from src.security import access_gate
     c = _client(DeviceManager())
     data = c.get("/api/gate-status").get_json()
-    expected = {"configured", "policy", "has_password", "has_key", "locked", "remaining_secs"}
-    assert set(data) == expected
-    assert isinstance(data["configured"], bool)
+    assert set(data) == set(access_gate.gate_state()) | {"configured"}
+    assert data["state"] in ("unconfigured", "configured", "corrupt")
+    assert data["configured"] is (data["state"] == "configured")
     # no verifier/secret fields leak
     assert "password" not in data and "key" not in data and "verifier" not in data
+    assert "salt" not in str(data) and "hash" not in str(data)
+
+
+def test_gate_status_of_a_corrupt_gate_says_corrupt_and_not_unconfigured(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
+    monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path))
+    (tmp_path / "access_gate.json").write_text('{"policy": 3}', encoding="utf-8")
+    data = _client(DeviceManager()).get("/api/gate-status").get_json()
+    assert data["state"] == "corrupt" and data["configured"] is False
+
+
+def test_gate_status_that_cannot_be_read_is_an_error_not_an_open_gate(monkeypatch):
+    from src.security import access_gate
+
+    def broken():
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(access_gate, "gate_state", broken)
+    answer = _client(DeviceManager()).get("/api/gate-status")
+    assert answer.status_code == 503
+    assert "configured" not in answer.get_json()
 
 
 def test_gate_status_requires_auth():
