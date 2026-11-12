@@ -52,7 +52,7 @@ class Fetch:
 class Hub:
     captures = router = sensing = None
 
-    def __init__(self, *args, defer=False):
+    def __init__(self, *args, captures_persist_path=None, defer=False):
         self.fences = self.closes = 0
         self.initialized = False
         self.injected_journal = None
@@ -537,8 +537,8 @@ def test_factory_rollback_preserves_primary_when_cleanup_succeeds(isolated, monk
     primary = SystemExit("factory primary") if control else RuntimeError("factory primary")
     hubs = []
 
-    def hub(*args, defer=False):
-        instance = Hub(*args, defer=defer)
+    def hub(*args, **kwargs):
+        instance = Hub(*args, **kwargs)
         hubs.append(instance)
         return instance
 

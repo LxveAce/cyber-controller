@@ -5,6 +5,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 
 ## [Unreleased]
 
+### Fixed
+- Captured handshakes, PMKIDs and recovered keys are kept between runs. The capture library is saved as `captures.json` in the captures folder and loaded at start. Before this it lived only in memory and was empty after every restart.
+
 ## [2.0.1] — 2026-09-04
 
 A patch release on top of 2.0.0: a batch of connection and validation fixes, plus the additions below.
