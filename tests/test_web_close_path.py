@@ -124,6 +124,8 @@ def start_flash(open_desktop, monkeypatch):
 
 
 def test_close_waits_for_a_flash_and_logs_its_port_once(desktop, monkeypatch, caplog):
+    # A flash is not held to the short wait that work which can be stopped gets.
+    monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 0.2)
     live, release, finished = start_flash(desktop, monkeypatch)
     with caplog.at_level(logging.INFO, logger="src.ui.web.server_lifecycle"):
         closing = Closing(live.server)
