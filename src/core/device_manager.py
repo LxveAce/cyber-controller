@@ -5,11 +5,14 @@ from __future__ import annotations
 import copy
 import logging
 import threading
+import time
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
+from src.core.deadman_auth import GateWatch
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
 
@@ -17,6 +20,23 @@ log = logging.getLogger(__name__)
 
 # Callback type aliases
 DeviceCallback = Callable[[Device], None]
+
+#: How long after a port opens a Dead Man's Switch prompt is given to show before the connect
+#: probe may write. A board prints the prompt as it boots or as the host attaches.
+GATE_SETTLE_SECONDS = 1.5
+
+
+class SendRefused(Exception):
+    """Nothing was written to the device. The message says why in plain words."""
+
+
+@dataclass
+class _Gate:
+    """The gate watch for one live connection and when that connection opened."""
+
+    conn: Any
+    watch: GateWatch
+    opened_at: float
 
 
 def _guess_board_type(info: ListPortInfo) -> BoardType:
@@ -65,6 +85,9 @@ class DeviceManager:
         # first). Created lazily under _lock; different ports never block each other.
         self._build_locks: dict[str, threading.Lock] = {}
         self._probe_tokens: dict[str, object] = {}
+        # port -> gate watch for the serial connection this manager opened. A link injected through
+        # attach_connection is not a serial port and is not watched.
+        self._gates: dict[str, _Gate] = {}
 
         # Callbacks
         self._callback_lock = threading.Lock()
@@ -146,6 +169,7 @@ class DeviceManager:
             self._probe_tokens.pop(port, None)
             device = self._devices.pop(port, None)
             conn = self._connections.pop(port, None)
+            self._gates.pop(port, None)
             self._conn_owners.pop(port, None)  # a physical removal drops all owners
         if conn:
             conn.disconnect()
@@ -277,6 +301,9 @@ class DeviceManager:
             except Exception:
                 terminator = "\n"
             conn = SerialConnection(port, baud=baud, line_ending=terminator)
+            # Listening before the port opens, so the very first line can be the gate prompt.
+            watch = GateWatch()
+            conn.on_line(watch.feed)
 
             def _reconcile(_state, _conn=conn, _port=port):
                 # Reflect the connection's OWN state changes back onto the Device so the indicator can't
@@ -309,6 +336,7 @@ class DeviceManager:
                 else:
                     self._probe_tokens.pop(port, None)
                     self._connections[port] = conn
+                    self._gates[port] = _Gate(conn, watch, time.monotonic())
                     dev.connected = True
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
@@ -333,6 +361,7 @@ class DeviceManager:
                 if owners:
                     return  # other owners still using it -> keep it alive
             conn = self._connections.pop(port, None)
+            self._gates.pop(port, None)
             self._probe_tokens.pop(port, None)
             self._conn_owners.pop(port, None)
             dev = self._devices.get(port)
@@ -403,7 +432,32 @@ class DeviceManager:
         self._fire_conn_opened(port, conn)
         return conn
 
-    def probe(self, port: str, *, timeout: float = 0.8):
+    def _gate_for(self, port: str) -> _Gate | None:
+        """The gate record for the live connection on *port*. Call with the lock held."""
+        gate = self._gates.get(port)
+        return gate if gate is not None and gate.conn is self._connections.get(port) else None
+
+    def gate(self, port: str) -> GateWatch | None:
+        """The watch for *port* while its board is waiting at a Dead Man's Switch prompt, else
+        ``None``. It carries the prompt text and the attempt count the firmware reported."""
+        with self._lock:
+            gate = self._gate_for(port)
+        return gate.watch if gate is not None and gate.watch.gated else None
+
+    def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0) -> str | None:
+        """Answer the Dead Man's Switch prompt on *port* with *password*. This is the one write a
+        gated port accepts. Returns what the device said (see :meth:`GateWatch.unlock`).
+
+        Raises:
+            SendRefused: The port is not waiting at a prompt, so nothing was written.
+        """
+        with self._lock:
+            gate = self._gate_for(port)
+        if gate is None or not gate.watch.gated:
+            raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
+        return gate.watch.unlock(password, gate.conn.write, timeout)
+
+    def probe(self, port: str, *, timeout: float = 0.8, settle: float = GATE_SETTLE_SECONDS):
         """Run the connect-time handshake probe on *port* and set the device's ``health``/``fw_banner``.
 
         The entry point for the S3-c handshake (src/core/handshake.py): it sends the firmware's probe command
@@ -411,11 +465,23 @@ class DeviceManager:
         ``None`` if the port has no device / no live connection). Intentionally NOT called from
         :meth:`open_connection` — a probe writes to the port and blocks briefly, so the caller runs it when it
         makes sense (e.g. a UI connect flow, in a background thread), rather than on every open.
+
+        The probe writes ``help`` and ``status``. At a Dead Man's Switch prompt those lines can
+        count as wrong passwords, so the port gets until *settle* seconds after it opened to show a
+        prompt, and a gated port is not probed at all (``None``).
         """
+        with self._lock:
+            gate = self._gate_for(port)
+        if gate is not None and gate.watch.wait_for_prompt(
+                gate.opened_at + settle - time.monotonic()):
+            return None
         with self._lock:
             dev = self._devices.get(port)
             conn = self._connections.get(port)
             if dev is None or conn is None or not conn.is_connected:
+                return None
+            gate = self._gate_for(port)
+            if gate is not None and gate.watch.gated:
                 return None
             # The helper mutates firmware/protocol/health/banner. Keep even nested metadata
             # detached while it waits, so a stale probe cannot write into a replacement.

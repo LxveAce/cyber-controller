@@ -18,6 +18,9 @@ class _FakeConn:
     def on_state_change(self, cb):
         self._state_cbs.append(cb)
 
+    def on_line(self, cb):
+        pass
+
     def _fire(self):
         for cb in list(self._state_cbs):
             cb(self._open)
@@ -146,6 +149,9 @@ def test_error_state_reflects_in_device_connected(monkeypatch):
 
         def on_state_change(self, cb):
             self._cbs.append(cb)
+
+        def on_line(self, cb):
+            pass
 
         def _set(self, s):
             self._state = s

@@ -6,6 +6,7 @@ the auth challenge across headed/headless modes.
 
 import logging
 import re
+import threading
 from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,122 @@ AUTH_FAIL_PATTERNS = [
     re.compile(r"attempts?\s*remaining[:\s]*(\d+)", re.IGNORECASE),
 ]
 
+#: What a line can say about the gate.
+PROMPT, REFUSED, UNLOCKED = "prompt", "refused", "unlocked"
+
+# The failure patterns that capture a number read the attempt count out of a refusal. On their own
+# ("attempts left: 3") they are not the gate speaking: other firmware prints such lines too.
+_COUNTS = [pattern for pattern in AUTH_FAIL_PATTERNS if pattern.groups]
+_REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
+
+# Lines the gate prints that decide nothing: its own unrecognised chatter and the status JSON.
+_GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
+
+
+def gate_line(line: str) -> Optional[str]:
+    """Classify a serial line: :data:`PROMPT`, :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when
+    the line is not the gate asking for or answering a password.
+
+    The gate speaks at the start of a line. A scan result that merely carries the same words
+    further in (a nearby network can be named anything) is not the gate."""
+    text = line.strip()
+    for kind, patterns in (
+        (PROMPT, AUTH_PATTERNS), (UNLOCKED, AUTH_SUCCESS_PATTERNS), (REFUSED, _REFUSALS),
+    ):
+        if any(pattern.match(text) for pattern in patterns):
+            return kind
+    return None
+
+
+def attempts_left(line: str) -> Optional[int]:
+    """The remaining-attempt count a refusal line reports, or ``None`` when it reports none."""
+    for pattern in _COUNTS:
+        match = pattern.search(line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+class GateWatch:
+    """Follows one connection's lines and knows whether the board is waiting at its gate prompt.
+
+    A wrong line typed at the prompt can count as a failed attempt, and the firmware wipes the
+    board after too many. So a port is gated from the first prompt or refusal it prints, and
+    stays gated until the firmware says it unlocked or, after an unlock was sent, moves on to
+    ordinary output. The real gate prints nothing on success. It just boots.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._one_unlock = threading.Lock()
+        self.gated = False
+        self.prompt = ""
+        self.notice = ""
+        self.attempts_left: Optional[int] = None
+        self._unlock_sent = False
+        self._in_flight: Optional[str] = None
+        self._answer: Optional[str] = None
+
+    def feed(self, line: str) -> None:
+        """Take one line from the device. Called on the serial reader thread."""
+        kind = gate_line(line)
+        with self._changed:
+            if kind == PROMPT:
+                self.gated, self.prompt = True, line.strip()
+                if not self._unlock_sent:
+                    self._changed.notify_all()
+                    return
+                answer = REFUSED
+            elif kind == REFUSED:
+                self.gated, self.notice = True, line.strip()
+                left = attempts_left(line)
+                if left is not None:
+                    self.attempts_left = left
+                answer = REFUSED
+            elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
+                self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
+                answer = UNLOCKED
+            else:
+                return
+            self._unlock_sent = False
+            self._answer = answer
+            self._changed.notify_all()
+
+    def _moved_on(self, line: str) -> bool:
+        """Ordinary output after an unlock: the firmware booted. Not the gate's own chatter and
+        not an echo of the line just sent."""
+        if not line.strip() or _GATE_CHATTER.search(line):
+            return False
+        return self._in_flight is None or self._in_flight not in line
+
+    def wait_for_prompt(self, timeout: float) -> bool:
+        """Wait up to *timeout* seconds for the gate to show. True as soon as the port is gated."""
+        with self._changed:
+            return self._changed.wait_for(lambda: self.gated, timeout)
+
+    def unlock(self, password: str, send: Callable[[str], None], timeout: float) -> Optional[str]:
+        """Answer the prompt with *password* in exactly one write and report what the device said:
+        :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when it said nothing within *timeout*.
+        A late answer still moves the gate. The password is kept only for the length of this call,
+        to tell its echo from a boot."""
+        auth = DeadManAuth()
+        auth.set_auth_handler(lambda: password)
+        with self._one_unlock:
+            with self._changed:
+                self._answer, self._in_flight, self._unlock_sent = None, password, True
+            sent = False
+            try:
+                auth._handle_auth(send)
+                sent = True
+                with self._changed:
+                    self._changed.wait_for(lambda: self._answer is not None, timeout)
+                    return self._answer
+            finally:
+                with self._changed:
+                    self._in_flight = None
+                    if not sent:
+                        self._unlock_sent = False
+
 
 class DeadManAuth:
     """Monitors serial lines for DMS auth challenges and coordinates password entry."""
@@ -71,32 +188,22 @@ class DeadManAuth:
             line: The serial line received from the device
             send_fn: Function to send a response back to the device
         """
-        # Check for auth required
-        for pattern in AUTH_PATTERNS:
-            if pattern.search(line):
-                log.info("Dead Man's Switch auth prompt detected")
-                self._handle_auth(send_fn)
-                return True
-
-        # Check for auth success
-        for pattern in AUTH_SUCCESS_PATTERNS:
-            if pattern.search(line):
-                log.info("Dead Man's Switch auth succeeded")
-                if self._on_auth_result:
-                    self._on_auth_result(True, line.strip())
-                return True
-
-        # Check for auth failure
-        for pattern in AUTH_FAIL_PATTERNS:
-            if pattern.search(line):
-                log.warning("Dead Man's Switch auth failed: %s", line.strip())
-                if self._on_auth_result:
-                    self._on_auth_result(False, line.strip())
-                return True
-
-        return False
+        kind = gate_line(line)
+        if kind == PROMPT:
+            log.info("Dead Man's Switch auth prompt detected")
+            self._handle_auth(send_fn)
+        elif kind == UNLOCKED:
+            log.info("Dead Man's Switch auth succeeded")
+            if self._on_auth_result:
+                self._on_auth_result(True, line.strip())
+        elif kind == REFUSED:
+            log.warning("Dead Man's Switch auth failed: %s", line.strip())
+            if self._on_auth_result:
+                self._on_auth_result(False, line.strip())
+        return kind is not None
 
     def _handle_auth(self, send_fn: Callable[[str], None]):
+        """Ask the auth handler for the password and write it once through *send_fn*."""
         if not self._on_auth_required:
             log.warning("Auth required but no handler set")
             return

@@ -21,6 +21,9 @@ class _FakeConn:
     def on_state_change(self, cb):
         self._cbs.append(cb)
 
+    def on_line(self, cb):
+        pass
+
     def connect(self):
         self._open = True
         for cb in list(self._cbs):
