@@ -3438,16 +3438,9 @@ def launch_web(
     """Serve the web remote on 127.0.0.1 by default. A non-local bind requires CC_WEB_ALLOW_LAN=1.
     TLS via CC_WEB_CERT/CC_WEB_KEY is strongly recommended for LAN exposure.
 
-    Defaults to binding 127.0.0.1. Binding to a non-local address requires the
-    explicit opt-in CC_WEB_ALLOW_LAN=1 (and TLS via CC_WEB_CERT/CC_WEB_KEY is
-    strongly recommended for LAN exposure).
-
-    ``ready`` (optional): a caller-owned readiness signal with a ``serving(url)`` method. When given
-    and the threading dev server is in use, the server is constructed explicitly so ``serving(url)``
-    is called exactly once from the server's own first ``service_actions`` — proving THIS process's
-    listener is serving (never an external port), with ``url`` derived from the real bound address.
-    It is duck-typed and never imported, so there is no dependency on the caller module. ``ready=None``
-    keeps the original ``socketio.run`` behaviour unchanged.
+    The caller may supply *ready* with a serving(url) method. Call it once from this server's
+    first service_actions with the bound URL. This proves our listener is serving, independent
+    of other processes, without importing the caller's module.
     """
     is_local = host in LOOPBACK_HOSTS
     if desktop_token is not None and not is_local:
@@ -3462,15 +3455,14 @@ def launch_web(
         )
         return 2
 
-    app, socketio, begin_close, finish_close = _build_web_runtime(
-        device_manager, flash_engine, event_bus, target_pool,
-        host=host, port=port, audit=audit, desktop_token=desktop_token,
-    )
-    try:
-        return _serve_web_runtime(app, socketio, host, port, is_local, ready)
-    finally:
-        from src.ui.web.server_lifecycle import close_preserving_primary
-        close_preserving_primary(app.config["cc_runtime_cleanup"], sys.exc_info()[1])
+    def build(bound_port: int):
+        app, _socketio, _begin_close, _finish_close = _build_web_runtime(
+            device_manager, flash_engine, event_bus, target_pool,
+            host=host, port=bound_port, audit=audit, desktop_token=desktop_token,
+        )
+        return app
+
+    return _serve_web_runtime(build, host, port, is_local, ready)
 
 
 def _ready_url(scheme: str, host: str, port: int) -> str:
@@ -3486,19 +3478,19 @@ def _ready_url(scheme: str, host: str, port: int) -> str:
     return f"{scheme}://{display}:{port}"
 
 
-def _serve_owned(app, host, port, scheme, ssl_args, ready):
-    """Serve the threading dev server on this (main) thread with an owned readiness signal instead of
-    ``socketio.run``, so the launcher opens the browser only once THIS server is actually serving.
+def _serve_owned(build, host, port, scheme, ssl_args, ready):
+    """Bind first. build(port) fixes Socket.IO origins and returns the app. With --port 0 only the
+    socket knows the port. A bind failure raises before the build.
 
-    Equivalent to flask_socketio's threading-mode run (``app.run`` -> ``run_simple`` ->
-    ``make_server(threaded=True)`` + ``serve_forever``) for the same Socket.IO-wrapped app; the
-    reloader is already disabled. Readiness fires from the server's own first ``service_actions`` (the
-    OwnedWebServer pattern), so no external listener or HTTP response can signal it, and a bind failure
-    raises before any serving loop. The URL is derived from the real bound port and published through
-    ``ready.serving`` before the event is set. One main-thread owner: the listener is closed on normal
-    exit and on a serving/hook failure. Cleanup preserves the first process-control failure and
-    retains any unresolved listener owner; ``launch_web`` still runs runtime cleanup either way."""
+    Serve on this thread. Only this server's first service_actions signals readiness, never an
+    external listener or HTTP response. Publish the bound URL through ready.serving before
+    setting the event.
+
+    On exit or failure the main thread closes the listener before the app runtime. Preserve the
+    first process-control failure and retain any owner still needing cleanup.
+    """
     from werkzeug.serving import make_server
+
     from src.ui.web.server_lifecycle import close_preserving_primary, raise_cleanup_failure
 
     class _ListenerCleanup:
@@ -3519,28 +3511,42 @@ def _serve_owned(app, host, port, scheme, ssl_args, ready):
                 raise_cleanup_failure(self, (error,), "web listener cleanup did not complete")
 
     owner = _ListenerCleanup()
+    runtime = None
     try:
-        ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
-        owner.server = make_server(host, port, app, threaded=True, ssl_context=ssl_context)
-        server = owner.server
-        url = _ready_url(scheme, host, server.server_port)
-        original_service_actions = server.service_actions
-        signalled = False
+        try:
+            ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
+            # No request is taken before serve_forever, by which time the real app is in place.
+            owner.server = make_server(host, port, lambda environ, start_response: (),
+                                       threaded=True, ssl_context=ssl_context)
+            server = owner.server
+            app = build(server.server_port)
+            runtime = app.config["cc_runtime_cleanup"]
+            server.app = app
+            url = _ready_url(scheme, host, server.server_port)
+            log.info("Starting web UI on %s (bind %s, origins=%s)", url, host,
+                     _compute_allowed_origins(host, server.server_port))
+            if ready is not None:
+                original_service_actions = server.service_actions
+                signalled = False
 
-        def service_actions():   # called each serve_forever iteration; the instance attr takes no self
-            nonlocal signalled
-            if not signalled:
-                signalled = True
-                ready.serving(url)   # publish the URL, then set the event, exactly once
-            original_service_actions()
+                def service_actions():   # Assigned to the instance, so it receives no self.
+                    nonlocal signalled
+                    if not signalled:
+                        signalled = True
+                        ready.serving(url)   # Publish the URL before waking waiters.
+                    original_service_actions()
 
-        server.service_actions = service_actions
-        server.serve_forever()
+                server.service_actions = service_actions
+            server.serve_forever()
+        finally:
+            close_preserving_primary(owner, sys.exc_info()[1])
     finally:
-        close_preserving_primary(owner, sys.exc_info()[1])
+        if runtime is not None:
+            close_preserving_primary(runtime, sys.exc_info()[1])
     return 0
 
-def _serve_web_runtime(app, socketio, host, port, is_local, ready=None):
+
+def _serve_web_runtime(build, host, port, is_local, ready=None):
     ssl_args: dict[str, Any] = {}
     certfile = os.environ.get("CC_WEB_CERT")
     keyfile = os.environ.get("CC_WEB_KEY")
@@ -3552,16 +3558,10 @@ def _serve_web_runtime(app, socketio, host, port, is_local, ready=None):
         log.warning("Binding to %s WITHOUT TLS — credentials/serial output are in cleartext.", host)
 
     scheme = "https" if ssl_args else "http"
-    # This app runs SocketIO in threading mode (async_mode="threading" at construction) for
-    # stability with the serial/threading-heavy core — so it serves on the Werkzeug DEV server,
-    # which needs allow_unsafe_werkzeug and is explicitly not hardened for hostile exposure
-    # (single-process, weak request parsing). We must never *silently* serve LAN traffic on it:
-    # for a non-local bind, require either a fronting reverse proxy (the recommended path) or an
-    # extra explicit opt-in (CC_WEB_ALLOW_DEV_SERVER=1) acknowledging the risk. Localhost is
-    # unchanged. (If a future build switches to a real eventlet/gevent worker, async_mode won't be
-    # "threading" and this gate steps aside automatically.)
-    using_dev_server = getattr(socketio, "async_mode", "threading") == "threading"
-    if not is_local and using_dev_server and os.environ.get("CC_WEB_ALLOW_DEV_SERVER") != "1":
+    # Threaded Socket.IO uses Werkzeug's development server here. Its single process
+    # and request parser aren't hardened for hostile traffic. Keep it on loopback behind
+    # a TLS proxy unless the user explicitly accepts the risk on a trusted LAN.
+    if not is_local and os.environ.get("CC_WEB_ALLOW_DEV_SERVER") != "1":
         log.error(
             "Refusing to serve the web remote to %s on the Werkzeug DEV server. It is not "
             "hardened for hostile exposure (single-process, weak request parsing), and the web UI "
@@ -3571,32 +3571,4 @@ def _serve_web_runtime(app, socketio, host, port, is_local, ready=None):
             host,
         )
         return 3
-    # The SSL keyword contract differs by async mode. The threading Werkzeug dev server serves via
-    # Flask app.run -> werkzeug run_simple, whose parameter is ``ssl_context`` (accepting a
-    # (certfile, keyfile) tuple); run_simple has NO certfile/keyfile keywords, so forwarding those
-    # raises a TypeError before the server ever binds. eventlet/gevent socketio.run DO take
-    # certfile/keyfile. So map to ssl_context only on the threading path and keep the keyword
-    # contract for the other async modes. (The owned-ready path already builds make_server with
-    # ssl_context; this fixes the socketio.run fallback to match.)
-    run_kwargs: dict[str, Any] = {}
-    if ssl_args:
-        if using_dev_server:
-            run_kwargs["ssl_context"] = (certfile, keyfile)
-        else:
-            run_kwargs["certfile"], run_kwargs["keyfile"] = certfile, keyfile
-    if using_dev_server:
-        # Only the dev-server path takes (and needs) this flag; production workers reject it.
-        run_kwargs["allow_unsafe_werkzeug"] = True
-    server_kind = "Werkzeug dev server" if using_dev_server else getattr(socketio, "async_mode", "?")
-    log.info(
-        "Starting web UI on %s://%s:%d (origins=%s, server=%s)",
-        scheme, host, port, _compute_allowed_origins(host, port), server_kind,
-    )
-    # With a readiness signal on the threading dev server, own the serving loop so the browser opens
-    # only once this listener is actually serving (see _serve_owned). Any other path (no ready, or a
-    # future non-threading async worker) keeps the original socketio.run behaviour and does NOT signal
-    # readiness — a caller's opener then simply times out, which is the truthful outcome.
-    if ready is not None and using_dev_server:
-        return _serve_owned(app, host, port, scheme, ssl_args, ready)
-    socketio.run(app, host=host, port=port, debug=False, **run_kwargs)
-    return 0
+    return _serve_owned(build, host, port, scheme, ssl_args, ready)
