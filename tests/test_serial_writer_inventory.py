@@ -55,6 +55,9 @@ ALLOWED = {
         "a host shell session, a local process",
     ("app.py", "main"):
         "an empty write to stdout or stderr to find out whether the stream works",
+    ("core/recon/builtin_scan.py", "_http"):
+        "an HTTP request to a TCP connection the built-in scanner opened to a scan target. An "
+        "asyncio stream to the network, never a serial port",
 }
 
 
