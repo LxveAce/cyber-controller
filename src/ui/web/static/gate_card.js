@@ -1,19 +1,51 @@
-/* The access gate card in Settings: what the gate's state means, in words.
+/* The access gate card in Settings: what the gate's state means, in words, and the forms that
+ * set it up, change it and remove it.
  *
  * The state is /api/gate-status, which is access_gate.gate_state() on the server: the same
- * picture the command line prints. It holds no secret. This module only puts it into words, and
- * a state it cannot read is never worded as "no gate".
+ * picture the command line prints. It holds no secret. A state this page cannot read is never
+ * worded as "no gate", and nothing is offered for it.
+ *
+ * The changes go to /api/gate/. The server takes them only at this computer and asks a gate that
+ * is set for its password, its key or its recovery code again. What is typed here is sent once
+ * and kept nowhere. A recovery code is shown once and forgotten when its box is closed.
+ *
+ * The pure part (the wording, and what is offered for a state) runs under Node for the tests.
+ * mount() does the DOM and the requests and nothing else.
  */
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) { module.exports = factory(); return; }
   root.CCGateCard = factory();
+  const doc = root.document;
+  if (!doc) return;
+  function init() {
+    const mountPoint = doc.getElementById("gate-card-root");
+    if (!mountPoint) return;
+    root.CCGate = root.CCGateCard.mount(doc, mountPoint, {
+      fetch: (path, options) => root.fetch(path, options),
+      csrf: root.CSRF_TOKEN || "",
+      copy: text => root.navigator.clipboard.writeText(text),
+    });
+  }
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init);
+  else init();
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
   const UNREADABLE = "The access gate's state could not be read.";
   const CORRUPT = "The access gate's settings cannot be read. Cyber Controller will not start " +
     "again until they are recovered: run it with --recover-gate.";
+  const ELSEWHERE = "The access gate is changed only at this computer: in the app's own window, " +
+    "or in a browser on it while the app is open to this computer alone.";
+  const NO_ANSWER = "The app did not answer. Nothing is known to have changed.";
+  const REMOVE_WARNING = "The app will then start without asking. The encrypted vault is kept and " +
+    "the app opens it by itself, so nothing but the file permissions protects its data.";
+  const CODE_ADVICE = "Write it down and keep it away from this computer. It is shown this once " +
+    "and is stored nowhere. Typed where the password is asked for, it opens the app in place of " +
+    "the password and the key.";
+  const POLICIES = [
+    ["both", "the password and the key"], ["either", "the password or the key"],
+    ["password", "the password alone"], ["key", "the key alone"]];
 
   function asked(state) {
     const password = "the admin password";
@@ -46,8 +78,10 @@
       notes.push("This session was unlocked with the recovery code. Set a new password or make a new key now.");
     }
     if (state.has_recovery === true) {
-      notes.push(state.recovery_unconfirmed === true ?
-        "A recovery code is set, and a new one waits to be confirmed." : "A recovery code is set.");
+      notes.push(state.recovery_unconfirmed !== true ? "A recovery code is set." :
+        state.recovery_confirmed === true ?
+          "A recovery code is set, and a new one waits to be confirmed. Both work until then." :
+          "A recovery code was made and waits to be confirmed. It works already.");
     }
     if (state.locked) {
       const seconds = Number.isInteger(state.remaining_secs) && state.remaining_secs > 0 ? state.remaining_secs : null;
@@ -62,5 +96,335 @@
     return notes.join(" ");
   }
 
-  return { UNREADABLE, CORRUPT, summary };
+  /* What the card offers for a state. Nothing for a state it cannot read, for settings that are
+     corrupt, and for a vault with no gate in front of it: those are for --recover-gate. */
+  function offers(state) {
+    const none = { any: false, current: null, password: null, key: null, policy: false,
+      code: null, dropCode: false, removeCode: false, removeGate: false };
+    if (!state || typeof state !== "object") return none;
+    const set = state.state === "configured" && !!asked(state);
+    const stranded = state.vault !== "absent" && state.vault_kept_open !== true;
+    if (!set && !(state.state === "unconfigured" && !stranded)) return none;
+    if (!set) return { ...none, any: true, password: "Set a password", key: "Make a key" };
+    const ways = [];
+    if (state.has_password === true) ways.push("Current admin password");
+    if (state.has_recovery === true) ways.push(ways.length ? "or the recovery code" : "Recovery code");
+    return {
+      any: true,
+      current: { label: ways.join(", ") || null,
+        note: state.has_key === true ? (ways.length ? "With the key in its drive this can stay empty." :
+          "Put the key in its drive before a change.") : "" },
+      password: state.has_password === true ? "Change the password" : "Set a password",
+      key: state.has_key === true ? "Make a new key" : "Make a key",
+      policy: state.has_password === true && state.has_key === true,
+      code: state.has_recovery === true ? "Make a new recovery code" : "Make a recovery code",
+      dropCode: state.recovery_unconfirmed === true,
+      removeCode: state.has_recovery === true,
+      removeGate: true,
+    };
+  }
+
+  /* How a recovery code ends, the way a code is read: no spaces or dashes, upper case, and
+     O, I and L as 0, 1 and 1. */
+  function endsAs(code, typed) {
+    const read = value => String(value).toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+    return read(typed) !== "" && read(typed) === read(code).slice(-4);
+  }
+
+  function mount(doc, root, deps) {
+    const el = (tag, className, content) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (content !== undefined) node.textContent = content;
+      return node;
+    };
+    const button = (label, className) => {
+      const made = el("button", className || "btn sm", label);
+      made.type = "button";
+      return made;
+    };
+    const field = (labelText, id, type) => {
+      const label = el("label", "dim", labelText);
+      label.htmlFor = id;
+      const input = el("input", "field mono");
+      input.id = id;
+      input.type = type;
+      input.autocomplete = type === "password" ? "new-password" : "off";
+      input.spellcheck = false;
+      return { label, input };
+    };
+    const row = (...nodes) => {
+      const made = el("div", "row gate-row");
+      nodes.forEach(node => made.appendChild(node));
+      return made;
+    };
+
+    let state = null, read = false, elsewhere = false, busy = false;
+    let shownCode = null;       // a recovery code, from the answer that made it until its box is closed
+    let removing = false;       // the warning before the gate is removed is open
+
+    const words = el("div", "kv gate-summary");
+    words.setAttribute("role", "status");
+    const elsewhereNote = el("div", "footnote", ELSEWHERE);
+    const forms = el("div", "gate-forms");
+
+    // The question a gate that is set asks again before a change.
+    const current = field("Current admin password", "gate-current", "password");
+    current.input.autocomplete = "current-password";
+    const currentNote = el("div", "footnote");
+    const currentBox = el("div", "gate-current");
+    currentBox.appendChild(current.label);
+    currentBox.appendChild(current.input);
+    currentBox.appendChild(currentNote);
+
+    const newPassword = field("New admin password", "gate-new-password", "password");
+    const again = field("The same again", "gate-new-password-again", "password");
+    const setPassword = button("Set a password", "btn sm acc");
+    const passwordBox = el("div", "gate-part");
+    passwordBox.appendChild(row(newPassword.label, newPassword.input, again.label, again.input, setPassword));
+
+    const driveLabel = el("label", "dim", "Removable drive");
+    driveLabel.htmlFor = "gate-drive";
+    const drive = el("select", "field mono");
+    drive.id = "gate-drive";
+    const lookAgain = button("Look again");
+    const makeKey = button("Make a key", "btn sm acc");
+    const keyNote = el("div", "footnote",
+      "Writes a key file to the drive. Whoever has that file, or a copy of it, has the key.");
+    const keyBox = el("div", "gate-part");
+    keyBox.appendChild(row(driveLabel, drive, lookAgain, makeKey));
+    keyBox.appendChild(keyNote);
+
+    const policyLabel = el("label", "dim", "A start asks for");
+    policyLabel.htmlFor = "gate-policy";
+    const policy = el("select", "field");
+    policy.id = "gate-policy";
+    POLICIES.forEach(([value, label]) => {
+      const option = el("option", "", label);
+      option.value = value;
+      policy.appendChild(option);
+    });
+    const applyPolicy = button("Apply");
+    const policyBox = el("div", "gate-part");
+    policyBox.appendChild(row(policyLabel, policy, applyPolicy));
+
+    const makeCode = button("Make a recovery code");
+    const dropCode = button("Drop the code that waits");
+    const removeCode = button("Remove the recovery code");
+    const codeNote = el("div", "footnote", "For the day the password is forgotten or the key is lost.");
+    const codeBox = el("div", "gate-part");
+    codeBox.appendChild(row(makeCode, dropCode, removeCode));
+    codeBox.appendChild(codeNote);
+
+    // A code that was just made. It is in this box and nowhere else.
+    const shown = el("div", "gate-code");
+    shown.setAttribute("role", "group");
+    shown.setAttribute("aria-label", "Recovery code");
+    const codeText = el("div", "mono gate-code-text");
+    const copy = button("Copy");
+    const copyNote = el("span", "footnote");
+    copyNote.setAttribute("role", "status");
+    const ending = field("Type its last four characters to confirm that you have it", "gate-code-ending", "text");
+    const confirmCode = button("Confirm", "btn sm acc");
+    const notNow = button("Not now");
+    shown.appendChild(codeText);
+    shown.appendChild(row(copy, copyNote));
+    shown.appendChild(el("div", "footnote", CODE_ADVICE));
+    shown.appendChild(row(ending.label, ending.input, confirmCode, notNow));
+
+    const removeGate = button("Remove the access gate…");
+    const warning = el("div", "gate-warning");
+    warning.setAttribute("role", "group");
+    warning.setAttribute("aria-label", "Remove the access gate");
+    const reallyRemove = button("Remove the gate", "btn sm warn");
+    const keepGate = button("Keep the gate");
+    warning.appendChild(el("div", "kv", REMOVE_WARNING));
+    warning.appendChild(row(reallyRemove, keepGate));
+    const removeBox = el("div", "gate-part");
+    removeBox.appendChild(row(removeGate));
+    removeBox.appendChild(warning);
+
+    const said = el("div", "footnote gate-said");
+    said.setAttribute("role", "status");
+
+    [currentBox, passwordBox, keyBox, policyBox, codeBox, shown, removeBox].forEach(part => forms.appendChild(part));
+    root.textContent = "";
+    [words, elsewhereNote, forms, said].forEach(part => root.appendChild(part));
+
+    function say(message) { said.textContent = message || ""; }
+
+    function render() {
+      const offered = offers(state);
+      words.textContent = read ? summary(state) : "Reading the gate's state…";
+      elsewhereNote.hidden = !elsewhere;
+      forms.hidden = elsewhere || !offered.any;
+      currentBox.hidden = !offered.current;
+      if (offered.current) {
+        current.label.textContent = offered.current.label || "";
+        current.label.hidden = current.input.hidden = !offered.current.label;
+        currentNote.textContent = offered.current.note;
+      }
+      setPassword.textContent = offered.password || "";
+      makeKey.textContent = offered.key || "";
+      policyBox.hidden = !offered.policy;
+      if (offered.policy && typeof state.policy === "string") policy.value = state.policy;
+      codeBox.hidden = !offered.code;
+      makeCode.textContent = offered.code || "";
+      dropCode.hidden = !offered.dropCode;
+      removeCode.hidden = !offered.removeCode;
+      shown.hidden = shownCode === null;
+      codeText.textContent = shownCode || "";
+      removeBox.hidden = !offered.removeGate;
+      warning.hidden = !removing;
+      removeGate.hidden = removing;
+      [setPassword, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
+        reallyRemove, removeGate].forEach(control => { control.disabled = busy; });
+    }
+
+    async function ask(path, body) {
+      const options = body === undefined ? {} : {
+        method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf },
+        body: JSON.stringify(body) };
+      let response, data = null;
+      try {
+        response = await deps.fetch(path, options);
+        data = await response.json();
+      } catch (_) {
+        if (!response) return { ok: false, status: 0, data: null };
+      }
+      const readable = data !== null && typeof data === "object";
+      return { ok: response.status === 200 && readable, status: response.status, data: readable ? data : null };
+    }
+
+    function refused(answer) {
+      const body = answer.data || {};
+      if (body.error === "not_here") { elsewhere = true; return ""; }
+      if (answer.status === 0) return NO_ANSWER;
+      return typeof body.message === "string" && body.message ? body.message :
+        "The app refused the change and gave no reason.";
+    }
+
+    function loadDrives() {
+      return ask("/api/gate/drives").then(answer => {
+        const drives = answer.ok && Array.isArray(answer.data.drives) ?
+          answer.data.drives.filter(name => typeof name === "string") : [];
+        if (!answer.ok) refused(answer);
+        drive.textContent = "";
+        drives.forEach(name => {
+          const option = el("option", "", name);
+          option.value = name;
+          drive.appendChild(option);
+        });
+        if (!drives.length) {
+          const option = el("option", "", "no removable drive is in");
+          option.value = "";
+          drive.appendChild(option);
+        }
+        drive.value = drives.length ? drives[0] : "";
+        render();
+      });
+    }
+
+    function refresh() {
+      return ask("/api/gate-status").then(answer => {
+        state = answer.ok ? answer.data : null;
+        read = true;
+        render();
+        return loadDrives();
+      });
+    }
+
+    /* One change at a time. The fields that held a secret are emptied when the answer is in,
+       whatever it was. */
+    function change(path, body, done) {
+      if (busy) return Promise.resolve();
+      busy = true;
+      say("");
+      render();
+      return ask(path, body).then(answer => {
+        busy = false;
+        [current.input, newPassword.input, again.input].forEach(input => { input.value = ""; });
+        if (answer.ok && answer.data.ok === true) {
+          if (answer.data.state && typeof answer.data.state === "object") state = answer.data.state;
+          say(done(answer.data) || "");
+        } else say(refused(answer));
+        render();
+      });
+    }
+    const typedCurrent = () => (current.input.value ? { current: current.input.value } : {});
+    const hadEarlierCode = () => !!state && state.recovery_confirmed === true;
+
+    setPassword.addEventListener("click", () => {
+      if (!newPassword.input.value) { say("Type the new admin password."); return; }
+      if (newPassword.input.value !== again.input.value) { say("The two new passwords are not the same."); return; }
+      change("/api/gate/password", { new: newPassword.input.value, ...typedCurrent() },
+        () => "The admin password is set. The next start asks for it.");
+    });
+    lookAgain.addEventListener("click", () => { loadDrives(); });
+    makeKey.addEventListener("click", () => {
+      if (!drive.value) { say("Put a removable drive in, then press Look again."); return; }
+      const where = drive.value;
+      change("/api/gate/key", { drive: where, ...typedCurrent() }, data =>
+        "Key " + (typeof data.key_id === "string" ? data.key_id + " " : "") + "is on " + where + ". Keep it safe.");
+    });
+    applyPolicy.addEventListener("click", () => {
+      change("/api/gate/policy", { policy: policy.value, ...typedCurrent() }, () => "The policy is changed.");
+    });
+    makeCode.addEventListener("click", () => {
+      change("/api/gate/recovery-code", typedCurrent(), data => {
+        shownCode = typeof data.code === "string" ? data.code : null;
+        ending.input.value = "";
+        copyNote.textContent = "";
+        return shownCode ? "" : "The app made a code and did not send it. Make another.";
+      });
+    });
+    copy.addEventListener("click", () => {
+      Promise.resolve().then(() => deps.copy(shownCode)).then(
+        () => { copyNote.textContent = "Copied. Clear the clipboard once it is written down."; },
+        () => { copyNote.textContent = "It could not be copied. Write it down from the screen."; });
+    });
+    confirmCode.addEventListener("click", () => {
+      if (!endsAs(shownCode, ending.input.value)) { say("That is not how the code ends."); return; }
+      const code = shownCode, earlier = hadEarlierCode();
+      change("/api/gate/recovery-code/confirm", { code }, () => {
+        shownCode = null;
+        return "Confirmed. This is the gate's recovery code now" +
+          (earlier ? ", and the one from before no longer works." : ".");
+      });
+    });
+    notNow.addEventListener("click", () => {
+      shownCode = null;
+      say("Not confirmed. The code works all the same" + (hadEarlierCode() ? ", and so does the one from before," : "") +
+        " until it is confirmed, used at the gate, or replaced by a new one.");
+      render();
+    });
+    dropCode.addEventListener("click", () => {
+      change("/api/gate/recovery-code/drop", typedCurrent(), () => {
+        shownCode = null;
+        return "The code that was waiting is dropped. A confirmed one still works.";
+      });
+    });
+    removeCode.addEventListener("click", () => {
+      change("/api/gate/recovery-code/remove", typedCurrent(), () => {
+        shownCode = null;
+        return "The gate accepts no recovery code any more.";
+      });
+    });
+    removeGate.addEventListener("click", () => { removing = true; say(""); render(); });
+    keepGate.addEventListener("click", () => { removing = false; render(); });
+    reallyRemove.addEventListener("click", () => {
+      removing = false;
+      change("/api/gate/remove", typedCurrent(), data => {
+        shownCode = null;
+        return "The access gate is removed. The app starts without asking." + (data.vault_kept === true ?
+          " The encrypted vault is kept, with nothing but the file permissions to protect it." : "");
+      });
+    });
+
+    render();
+    refresh();
+    return { refresh };
+  }
+
+  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, summary, offers, endsAs, mount };
 });

@@ -424,4 +424,17 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 @media(prefers-reduced-motion:reduce){.rail-open .rail{animation:none}}
 
 .map-mode-controls{margin:-2px 0 10px;gap:6px}
+
+/* SETTINGS: the access gate card (gate_card.js) */
+.gate-forms{margin-top:8px;display:flex;flex-direction:column;gap:10px}
+.gate-part,.gate-current{border-top:1px solid var(--bd);padding-top:9px}
+.gate-row{align-items:flex-end;gap:8px}
+.gate-row .field{flex:1 1 150px;width:auto}
+.gate-row label,.gate-current label{font-size:11px}
+.gate-current label{display:block;margin-bottom:4px}
+.gate-part .footnote,.gate-current .footnote{margin:6px 0 0}
+.gate-code,.gate-warning{border:1px solid #8a6100;border-radius:7px;padding:10px 12px}
+.gate-code-text{font-size:16px;letter-spacing:.04em;overflow-wrap:anywhere;user-select:all;margin-bottom:6px}
+.gate-warning .kv{color:var(--amber);margin-bottom:8px}
+.gate-said{min-height:14px;margin-top:8px;overflow-wrap:anywhere}
 .switch-spaced{margin-bottom:6px}

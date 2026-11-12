@@ -1959,13 +1959,9 @@
   }
 
   function initSettings() {
-    var gate = document.getElementById("set-gate");
-    if (!gate) return;   // not the reform SETTINGS view
+    if (!document.getElementById("view-settings")) return;   // not the reform SETTINGS view
 
-    // Access gate: its state in words (gate_card.js). It holds no secret.
-    getJSON("/api/gate-status").then(function (g) {
-      gate.textContent = window.CCGateCard.summary(g);
-    }).catch(function () { gate.textContent = window.CCGateCard.UNREADABLE; });
+    // The Access Gate card builds and fills itself (gate_card.js).
 
     // Report listening scope separately from a suggested network address. A local desktop listener
     // cannot be reached from another device, and a network bind alone does not prove connectivity.
@@ -2278,13 +2274,6 @@
       window.addEventListener("pageshow", function () { updatesCard.resume(); });
       updatesCard.start();
     }
-
-    // "Set up access gate…" — the gate is configured from the desktop app/console by design.
-    var gateBtn = document.getElementById("set-gate-setup");
-    if (gateBtn) gateBtn.addEventListener("click", function () {
-      setStatus("The access gate is set up in the desktop app / console (Security ▸ Access Gate) — " +
-        "it never takes a password over the web.", false);
-    });
   }
   initSettings();
 
