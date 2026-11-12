@@ -56,7 +56,7 @@ function makeSelect(options) {
 }
 
 function setup() {
-  const calls = [];
+  const calls = [], depths = [];
   const els = {
     "set-serial-baud": makeSelect(["9600", "115200", "230400", "460800", "921600"].map(function (t) { return { text: t }; })),
     "set-flash-baud": makeSelect([{ value: "auto", text: "Auto (firmware default)" }].concat(
@@ -70,11 +70,12 @@ function setup() {
     document,
     getJSON(url) { return new Promise(function (res, rej) { calls.push({ url, type: "get", res, rej }); }); },
     postJSON(url, body) { return new Promise(function (res, rej) { calls.push({ url, body, type: "post", res, rej }); }); },
+    setDepth(mode) { depths.push(mode); },
   });
   vm.runInContext(helpers, ctx);
   vm.runInContext(block, ctx);
   return {
-    calls, ctx,
+    calls, ctx, depths,
     el(id) { return document.getElementById(id); },
     status() { return els["set-status"].textContent; },
     posts() { return calls.filter(function (c) { return c.type === "post"; }); },
@@ -85,7 +86,7 @@ function settings(serialBaud, flashBaud) {
   return {
     ok: true,
     settings: {
-      serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud },
+      serial: { default_baud: serialBaud }, flash: { flash_baud: flashBaud }, interface: { mode: "simple" },
       updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
       security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
     },
@@ -113,6 +114,7 @@ test("a stored baud the page does not list loads an enabled form and shows as a 
   assert.equal(selected(serial).textContent, "250000 (custom)");
   assert.equal(selected(flash).value, "74880");
   assert.equal(f.el("set-vault-dir").value, "/data/vault");
+  assert.deepEqual(f.depths, ["simple"], "the stored depth is shown with the rest of the settings");
 });
 
 test("saving with the custom value untouched sends it back unchanged", async () => {

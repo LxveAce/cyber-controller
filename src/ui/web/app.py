@@ -824,6 +824,7 @@ def create_app(
             target_count=target_pool.count,
             sys=_gauge_ctx(),
             flash=_flash_rows(profiles),
+            simple_depth=app_settings.load_settings()["interface"]["mode"] == "simple",
         )
 
     @app.route("/api/system-health")
@@ -1859,6 +1860,7 @@ def create_app(
         return {
             "serial": {"default_baud": s["serial"]["default_baud"]},
             "flash": {"flash_baud": s["flash"]["flash_baud"]},
+            "interface": {"mode": s["interface"]["mode"]},
             "updates": {"enabled": s["updates"]["enabled"]},
             "safety": {
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
@@ -1968,6 +1970,11 @@ def create_app(
 
         _apply_int("serial", "default_baud", (*_SETTINGS_BAUDS, stored["serial"]["default_baud"]))
         _apply_flash_baud()
+        if _sec("interface").get("mode") is not None:
+            if _sec("interface")["mode"] in ("pro", "simple"):
+                _put("interface", "mode", _sec("interface")["mode"])
+            else:
+                errors.append("interface.mode")
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")

@@ -171,6 +171,41 @@ def test_settings_reset_restores_defaults(_isolate):
     assert r.get_json()["settings"]["serial"]["default_baud"] == 115200
 
 
+# ── Pro / Simple depth is stored with the other settings ─────────────
+
+def test_depth_defaults_to_pro_and_is_saved_through_settings(_isolate):
+    c = _client()
+    assert c.get("/api/settings").get_json()["settings"]["interface"] == {"mode": "pro"}
+    r = c.post("/api/settings", json={"interface": {"mode": "simple"}},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    assert r.get_json()["settings"]["interface"] == {"mode": "simple"}
+    assert json.loads(_isolate.read_text(encoding="utf-8"))["interface"]["mode"] == "simple"
+    assert _client().get("/api/settings").get_json()["settings"]["interface"]["mode"] == "simple"
+
+
+def test_depth_rejects_an_unknown_mode(_isolate):
+    r = _client().post("/api/settings", json={"interface": {"mode": "expert"}},
+                       headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 400 and "interface.mode" in r.get_json()["errors"]
+    assert not _isolate.exists()
+
+
+def test_workspace_opens_in_the_stored_depth():
+    def depth_markup():
+        body = _client().get("/reform").get_data(as_text=True)
+        app_classes = body.split('id="app"')[0].rsplit('class="', 1)[1].split('"')[0].split()
+        pro_on = '<button class="on" data-depth="pro">' in body
+        simple_on = '<button class="on" data-depth="simple">' in body
+        return "pro-hidden" in app_classes, pro_on, simple_on
+
+    assert depth_markup() == (False, True, False)
+    app_settings.save_settings({"interface": {"mode": "simple"}})
+    assert depth_markup() == (True, False, True)
+    app_settings.save_settings({"interface": {"mode": "not a mode"}})
+    assert depth_markup() == (False, True, False)
+
+
 # ── stored values the page does not list ─────────────────────────────
 
 def test_a_stored_baud_outside_the_page_list_is_served_and_can_be_saved_back(_isolate):

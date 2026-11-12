@@ -258,6 +258,30 @@
     }
   });
 
+  // The depth is stored with the other settings, so the workspace opens the way it was left, and
+  // Ctrl+M switches it from the keyboard. storedDepth is what the server holds: a click on the
+  // active button, or showing a stored value, saves nothing.
+  var storedDepth = document.getElementById("app").classList.contains("pro-hidden") ? "simple" : "pro";
+  function setDepth(mode) {
+    storedDepth = mode === "simple" ? "simple" : "pro";
+    var wanted = document.querySelector('#depth button[data-depth="' + storedDepth + '"]');
+    if (!wanted.classList.contains("on")) wanted.click();
+  }
+  document.getElementById("depth").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || b.dataset.depth === storedDepth) return;
+    storedDepth = b.dataset.depth;
+    postJSON("/api/settings", { interface: { mode: storedDepth } }).catch(function () {
+      /* the view still switched; the next change saves again */
+    });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.key.toLowerCase() !== "m") return;
+    if (!document.getElementById("first-run").hidden) return;
+    e.preventDefault();
+    document.querySelector("#depth button:not(.on)").click();
+  });   // Ctrl+M
+
   // topbar gear ⚙ → open SETTINGS (reuse the rail handler by clicking its navitem).
   var gearBtn = document.querySelector('.topbar .icon-btn[title="Settings"]');
   if (gearBtn) gearBtn.addEventListener("click", function () {
@@ -1891,7 +1915,7 @@
       function record(value) { return value && typeof value === "object" && !Array.isArray(value); }
       var s = response && response.settings;
       if (!record(response) || response.ok !== true || !record(s)) return null;
-      var sections = ["serial", "flash", "updates", "safety", "security", "vault", "uploads"];
+      var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
       return s;
     }
@@ -1902,6 +1926,7 @@
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // null/absent flash_baud == "Auto" (use the firmware's own baud); a number is an explicit override.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
+      setDepth(s.interface.mode);   // a reset or a save from another window changes the stored depth
       setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
       setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
