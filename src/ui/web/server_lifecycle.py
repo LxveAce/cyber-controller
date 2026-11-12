@@ -12,6 +12,14 @@ from src.core.lifecycle import ScopeClosedError, dispatch_owned
 
 log = logging.getLogger(__name__)
 
+# Close gives work that is safe to stop (a crack, a macro, a tool install) this long to end.
+STOP_WAIT_SECONDS = 10.0
+# Interrupting a write to a device can leave it unable to boot, so close waits for a flash to
+# finish. This is the ceiling on that wait.
+FLASH_WAIT_SECONDS = 15 * 60.0
+
+_UNNAMED_WORK = "background work"
+
 
 class DesktopCleanupError(RuntimeError):
     """An old desktop runtime has not fully stopped; starting another would duplicate it."""
@@ -47,9 +55,13 @@ def _raise_control(primary, carrier):
 
 
 def raise_cleanup_failure(owner, errors, message):
-    """Raise one error that keeps the owner for a retry. A control exception stays the primary."""
-    carrier = DesktopCleanupError(message, cleanup_owner=owner, secondary_errors=errors)
+    """Raise one error that says why cleanup stopped and keeps the owner for a retry.
+
+    A control exception stays the primary.
+    """
     primary = next((error for error in errors if not isinstance(error, Exception)), errors[0])
+    carrier = DesktopCleanupError(f"{message}: {primary}", cleanup_owner=owner,
+                                  secondary_errors=errors)
     if not isinstance(primary, Exception):
         _raise_control(primary, carrier)
     raise carrier from primary
@@ -65,26 +77,31 @@ def close_preserving_primary(owner, primary=None):
         if isinstance(primary, Exception) and not isinstance(cleanup_error, Exception):
             raise_cleanup_failure(owner, (primary, cleanup_error),
                                   "runtime cleanup did not complete")
-        carrier = DesktopCleanupError("runtime cleanup did not complete", cleanup_owner=owner,
-                                      secondary_errors=(cleanup_error,))
+        carrier = DesktopCleanupError(f"runtime cleanup did not complete: {cleanup_error}",
+                                      cleanup_owner=owner, secondary_errors=(cleanup_error,))
         if not isinstance(primary, Exception):
             _raise_control(primary, carrier)
         raise carrier from primary
 
 
 class WorkTracker:
-    """Reserve background work before dispatch, and wait rather than interrupt its commit."""
+    """Reserve background work before dispatch, so close can wait for it and name what is left.
+
+    Work that must not be interrupted, such as a flash, is reserved with ``must_finish=True``.
+    """
 
     def __init__(self) -> None:
         self._condition = threading.Condition()
-        self._active = 0
+        self._active: list[tuple[str, bool]] = []
         self._closing = False
 
-    def reserve(self) -> Callable[[], None]:
+    def reserve(self, label: str = _UNNAMED_WORK, *,
+                must_finish: bool = False) -> Callable[[], None]:
+        entry = (label, must_finish)
         with self._condition:
             if self._closing:
                 raise ScopeClosedError("web runtime is closing")
-            self._active += 1
+            self._active.append(entry)
         released = False
 
         def release() -> None:
@@ -92,25 +109,38 @@ class WorkTracker:
             with self._condition:
                 if not released:
                     released = True
-                    self._active -= 1
+                    self._active.remove(entry)
                     self._condition.notify_all()
 
         return release
 
-    def dispatch(self, start: Callable[[Callable[[], None]], Any], work: Callable[[], None]) -> Any:
-        return dispatch_owned(start, work, self.reserve())
+    def dispatch(self, start: Callable[[Callable[[], None]], Any], work: Callable[[], None],
+                 label: str = _UNNAMED_WORK, *, must_finish: bool = False) -> Any:
+        return dispatch_owned(start, work, self.reserve(label, must_finish=must_finish))
 
-    def close(self, timeout: float | None = None) -> None:
-        deadline = None if timeout is None else time.monotonic() + max(0, timeout)
+    def close(self, timeout: float, must_finish_timeout: float | None = None) -> None:
+        """Refuse new work, then wait for what is running.
+
+        Work gets ``timeout`` seconds to end. While work that must finish is still running, the
+        limit is ``must_finish_timeout`` instead (the same as ``timeout`` when not given). Raises
+        TimeoutError naming whatever is still running when the limit passes.
+        """
+        if must_finish_timeout is None:
+            must_finish_timeout = timeout
+        started = time.monotonic()
         with self._condition:
             self._closing = True
             if self._active:
-                log.info("Waiting for %d web operation(s) to finish before closing", self._active)
+                log.info("Waiting for %s to finish before closing", self._running())
             while self._active:
-                remaining = None if deadline is None else deadline - time.monotonic()
-                if remaining is not None and remaining <= 0:
-                    raise TimeoutError("web operations are still running")
+                limit = must_finish_timeout if any(must for _, must in self._active) else timeout
+                remaining = started + limit - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"still running after the close wait: {self._running()}")
                 self._condition.wait(remaining)
+
+    def _running(self) -> str:
+        return ", ".join(sorted(label for label, _ in self._active))
 
 
 class OwnedWebServer:

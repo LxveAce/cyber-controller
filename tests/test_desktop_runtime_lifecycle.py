@@ -8,6 +8,7 @@ import logging
 import socket
 import sys
 import threading
+import time
 import types
 from http.cookies import SimpleCookie
 from importlib.machinery import ModuleSpec
@@ -260,6 +261,36 @@ def _start(target):
     thread = threading.Thread(target=target)
     thread.start()
     return thread
+
+
+def test_work_tracker_names_what_is_still_running():
+    tracker = WorkTracker()
+    release_flash = tracker.reserve("flash on COM7", must_finish=True)
+    release_crack = tracker.reserve("crack")
+    with pytest.raises(TimeoutError, match="crack, flash on COM7$"):
+        tracker.close(timeout=0)
+    release_flash()
+    with pytest.raises(TimeoutError, match=": crack$"):
+        tracker.close(timeout=0)
+    release_crack()
+    tracker.close(timeout=0)
+
+
+def test_work_tracker_waits_longer_only_while_work_that_must_finish_is_running():
+    tracker = WorkTracker()
+    release_flash = tracker.reserve("flash on COM7", must_finish=True)
+    release_crack = tracker.reserve("crack")
+    flash_ends = threading.Timer(0.3, release_flash)
+    flash_ends.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError, match=": crack$"):
+            tracker.close(timeout=0, must_finish_timeout=30)
+        waited = time.monotonic() - started
+    finally:
+        flash_ends.join()
+        release_crack()
+    assert 0.25 < waited < 5, "the flash was waited for, the leftover crack was not"
 
 
 def test_constructor_failure_releases_bound_socket_and_partial_callbacks(monkeypatch):

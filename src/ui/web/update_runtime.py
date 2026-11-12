@@ -109,7 +109,7 @@ class WebRuntimeCleanup:
                 self.begin_close()
             except BaseException as exc:
                 errors.append(exc)
-            # This bounded join is independent of, and precedes, the app's indefinite commit drain.
+            # Join the update worker before the app stage, which can wait minutes for a flash.
             if self.checker is not None and not self._checker_done:
                 try:
                     if not self.checker.stop(5):
