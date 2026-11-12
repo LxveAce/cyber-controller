@@ -145,14 +145,38 @@ test('a failed request claims nothing about what the board received', async () =
   assert.equal(p.element('identify-run').disabled, false);
 });
 
-test('the connect line says whether anything was sent', () => {
+test('the connect line says nothing was sent only when nothing was', () => {
   const p = page();
-  assert.equal(p.context.connectMessage('COM7', { gate: GATE }),
+  const say = reply => p.context.connectMessage('COM7', reply);
+  // No probe ran: the connect only listened.
+  assert.equal(say({ gate: GATE, probe: null }),
     "connected COM7. It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.");
-  assert.equal(p.context.connectMessage('COM7', { identified: true, firmware: 'marauder' }),
+  assert.equal(say({ identified: false, firmware: '', probe: null }),
+    'connected COM7. Not identified yet. Connecting sent it nothing.');
+  assert.equal(say({ identified: true, firmware: 'marauder', probe: { sent: 2, alive: true } }),
     'connected COM7. Identified as marauder.');
-  assert.equal(p.context.connectMessage('COM7', { identified: false, firmware: '' }),
-    'connected COM7. Not identified yet, and nothing was sent to it.');
+});
+
+test('a connect that asked the board never claims it sent nothing', () => {
+  const p = page();
+  const say = reply => p.context.connectMessage('COM7', reply);
+  const silent = say({ identified: false, probe: { sent: 1, alive: false, gated: false } });
+  const unproven = say({ identified: false, probe: { sent: 2, alive: true, gated: false } });
+  const gated = say({ gate: GATE, probe: { sent: 1, alive: false, gated: true } });
+  assert.equal(silent, 'connected COM7. It was asked what it runs and did not answer. It is not identified.');
+  assert.equal(unproven,
+    'connected COM7. It was asked what it runs and its answer did not say. It is not identified.');
+  assert.match(gated, /answered from its Dead Man's Switch prompt when it was asked what it runs/);
+  assert.match(gated, /may have counted as a failed attempt/);
+  for (const text of [silent, unproven, gated]) assert(!/nothing|sent it nothing/i.test(text), text);
+});
+
+test('the panel for an unknown board makes no claim about what was sent', () => {
+  const panel = template.slice(template.indexOf('id="identify-panel"'),
+    template.indexOf('id="identify-status"'));
+  assert(panel.length > 0);
+  assert(!/nothing has been sent|nothing was sent/i.test(panel));
+  assert.match(panel, /wait until this board is identified/);
 });
 
 test('the page carries the panel, and the same warning beside the button and the setting', () => {

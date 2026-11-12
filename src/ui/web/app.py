@@ -2333,20 +2333,28 @@ def create_app(
         # The device manager refuses automatic identification unless the user opted in.
         # Otherwise the user can request it through /api/device/identify.
         state = device_manager.listen(port)
+        # What the connect itself wrote to the board, so the page never has to guess. None: no
+        # probe ran and nothing was written. A board can be probed and still be unknown, or turn
+        # out to be at its gate, and then the probe line may have counted as an attempt.
+        probe = None
         if state is PortState.UNKNOWN:
             try:
-                device_manager.identify(port, origin=Origin.IDENTIFY_ON_CONNECT)
+                result = device_manager.identify(port, origin=Origin.IDENTIFY_ON_CONNECT)
             except SendRefused:
                 pass  # No write if identification was disabled or the gate appeared.
             except Exception:  # noqa: BLE001 -- a connect must still succeed without it
                 log.debug("web connect probe failed on %s", port, exc_info=True)
+            else:
+                if result is not None:
+                    probe = {"sent": result.sent, "alive": result.alive,
+                             "identified": result.identified, "gated": result.gated}
             state = device_manager.port_state(port)
         identified = state is PortState.IDENTIFIED
         _audit("device_connect", user=session.get("user"), port=port)
         return jsonify({"status": "connected", "port": port,
                         "firmware": _firmware_of(port) if identified else "",
                         "identified": identified, "state": state.value if state else None,
-                        "gate": _gate_body(port)})
+                        "gate": _gate_body(port), "probe": probe})
 
     @app.route("/api/device/identify", methods=["POST"])
     @requires_auth
@@ -2906,8 +2914,9 @@ def create_app(
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
             return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
-        conn = device_manager.get_connection(port)
-        if not conn or not conn.is_connected:
+        # The run is tied to the connection that is checked and judged here.
+        bound = device_manager.bind(port)
+        if bound is None:
             return jsonify({"error": f"No active connection on {port}"}), 400
         match = next(
             (m for m in macro_recorder.list_saved_macros()
@@ -2955,8 +2964,11 @@ def create_app(
         try:
             started = macro_recorder.play(
                 macro,
-                # The person started this macro, so every step of it is theirs.
-                send_command=lambda c: device_manager.send_text(port, c, origin=Origin.PERSON),
+                # The person started this macro on this connection, so every step of it is
+                # theirs and goes to this connection. If the board is swapped for another on
+                # the same port before a later step, that step is refused and the run ends.
+                send_command=lambda c: device_manager.send_text(
+                    port, c, origin=Origin.PERSON, bound=bound),
                 variables=variables,
                 armed=True,  # the gate above is the confirmation the engine asks for
                 progress_callback=_progress,
