@@ -68,7 +68,7 @@ beacon metadata + your GPS position — it does **not** deauth or capture traffi
 
 ## Health / Macros / Settings
 - **Health**: resource + connection monitoring.
-- **Macros**: record and replay command sequences.
+- **Macros** (Operate, Macros): write, record, edit and replay command sequences. A step can wait before it is sent and can check the board's reply. Write `{{NAME}}` in a command to be asked for a value each time the macro runs.
 - **Settings**: persisted preferences.
 
 ## Access gate & encrypted vault
