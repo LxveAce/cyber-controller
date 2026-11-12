@@ -197,6 +197,9 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .fwgroup>summary:hover{background:var(--card)}
 .fwg-count{margin-left:auto;font:600 10.5px var(--mono);color:var(--mut);background:var(--bg);border:1px solid var(--bd2);border-radius:20px;padding:1px 8px}
 .fwrow{display:grid;grid-template-columns:1fr 160px auto;gap:8px;align-items:center;padding:5px 11px;border-top:1px solid var(--bd2)}
+.fwrow-description{display:flex;gap:6px;align-items:center;min-width:0}
+.fwrow-unavailable{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.fwrow-why.footnote{margin:0}
 .fwrow:hover{background:var(--bg)}
 .fwrow-name{font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fwrow .fw-variant{min-width:0;width:100%}
@@ -409,6 +412,8 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
  .fw-setup > * + *{margin-top:12px}
  .fwrow{grid-template-columns:minmax(0,1fr);justify-items:start}
  .fwrow-name{white-space:normal;overflow:visible}
+ .fwrow-description{flex-wrap:wrap}
+ .fwrow-description .fwrow-name{flex-basis:100%}
  .fw-output #fw-log{flex:auto;height:150px}
  .maplegend{position:static;margin:8px;max-width:100%}
  .mapover{position:static;flex-wrap:wrap;margin:8px}

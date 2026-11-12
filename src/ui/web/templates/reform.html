@@ -260,7 +260,7 @@
           </div>
           <div id="fw-profiles">
             {# One row shape for both groups: name, how it is flashed, and any danger label. #}
-            {% macro fw_what(row) %}<span style="display:flex;gap:6px;align-items:center;min-width:0"><span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>{% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}{% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}</span>{% endmacro %}
+            {% macro fw_what(row) %}<span class="fwrow-description"><span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>{% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}{% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}</span>{% endmacro %}
             {% for c in flash.cats %}
             {% set group = flash.flashable | selectattr('cat','equalto',c) | list %}
             {% if group %}
@@ -283,9 +283,9 @@
               <summary><span class="fwg-name">Not available from this workspace</span><span class="fwg-count">{{ flash.unavailable | length }}</span></summary>
               <div class="fwrows">
                 {% for row in flash.unavailable %}
-                <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+                <div class="fwrow fwrow-unavailable" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
                   {{ fw_what(row) }}
-                  <span class="fwrow-why footnote" style="margin:0">{{ row.reason }}</span>
+                  <span class="fwrow-why footnote">{{ row.reason }}</span>
                 </div>
                 {% endfor %}
               </div>
