@@ -59,13 +59,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tui = ["textual>=0.50"]
 web = ["flask>=3.0", "flask-socketio>=5.3"]
 # Linux pywebview needs an explicit renderer. Keep one Qt binding (Qt5) across the launcher,
 # pywebview and the direct Qt shell; installing plain pywebview supplies neither Linux backend.
 desktop = ["flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15; sys_platform=='linux'", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
 qtweb = ["flask>=3.0", "flask-socketio>=5.3", "PyQtWebEngine>=5.15"]
-full = ["textual>=0.50", "flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
+full = ["flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
 # pyinstaller is a TEST/build tool, not a runtime dependency: the frozen-resource checker tests
 # (tests/test_verify_frozen_app_resources.py, tests/test_gen_frozen_resource_manifest.py) build small
 # owned CArchive fixtures via PyInstaller.archive.writers.CArchiveWriter. Without it, `pip install
@@ -114,7 +113,6 @@ src = [
     "config/wordlists/*.txt",
     "core/default_macros/*.json",
     "ui/qt/theme/*.qss",
-    "ui/tui/*.tcss",
     "ui/web/static/*",
     "ui/web/static/icons/*",
     "ui/web/static/vendor/*",

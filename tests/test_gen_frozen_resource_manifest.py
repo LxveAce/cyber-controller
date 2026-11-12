@@ -54,7 +54,6 @@ SEED = {
     "src/config/os_catalog.json": b"{}\n",
     "src/config/oui_table.tsv.gz": b"\x1f\x8b\x00OUI\n",
     "src/config/ble_company_ids.tsv.gz": b"\x1f\x8b\x00BLE\n",
-    "src/ui/tui/styles.tcss": b".x{}\n",
     "docs/HOWTO.md": b"# how\n",
 }
 
