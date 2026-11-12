@@ -531,6 +531,24 @@ def test_http_headers_can_arrive_in_separate_reads(engine):
     assert (service.name, service.product, service.version) == ("http", "fixture", "2.0")
 
 
+def test_http_probe_keeps_headers_received_before_timeout(engine):
+    chunks = iter([b"", b"HTTP/1.0 200 OK\r\nServer: fixture/2.0\r\n"])
+
+    class PartialResponse:
+        async def read(self, size):
+            chunk = next(chunks, None)
+            if chunk is None:
+                raise TimeoutError()
+            return chunk
+
+    async def connection(host, port):
+        return PartialResponse(), Writer()
+
+    result, _ = scan(engine, connection=connection)
+    service = result.hosts[0].ports[0].service
+    assert (service.name, service.product, service.version) == ("http", "fixture", "2.0")
+
+
 def test_discovery_port_checks_stay_within_estimate(engine):
     from src.core.recon.targets import parse_targets
 
