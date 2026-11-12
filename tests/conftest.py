@@ -81,6 +81,26 @@ def _isolate_captures_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "captures"))
 
 
+@pytest.fixture(autouse=True)
+def _no_live_release_fetch(monkeypatch):
+    """Keep every test off the real GitHub API.
+
+    A web runtime built with default settings starts an enabled update checker, and its scheduler
+    asks GitHub for the release list at once. Every test that builds a real runtime would send that
+    request. All release fetches go through one shared opener, so refusing there covers them. A
+    test that exercises a fetch installs its own opener over this one.
+    """
+    import urllib.error
+
+    from src.core import flash_core
+
+    class _Refuse:
+        def open(self, request, timeout=None):
+            raise urllib.error.URLError("the test suite does not use the network")
+
+    monkeypatch.setattr(flash_core, "_OPENER", _Refuse())
+
+
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 

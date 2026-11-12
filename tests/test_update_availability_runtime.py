@@ -352,7 +352,7 @@ def test_legacy_bookkeeping_preserves_acknowledged_settings(environment, reset):
     assert after["updates"]["enabled"] == acknowledged["updates"]["enabled"]
     assert after["updates"]["last_check_iso"] == "2026-09-06T19:00:00+00:00"
     assert after["updates"]["last_seen_latest"] == "v2.0.1"
-    assert env.checker.snapshot().enabled is False
+    assert env.checker.snapshot().enabled is reset
 
 
 def test_legacy_offline_preserves_previous_tag_and_best_effort_save_failure(environment, monkeypatch):
@@ -524,18 +524,21 @@ def test_actual_native_server_bootstrap_retains_owner_until_join(monkeypatch):
     assert server._closed
 
 
-def test_real_factory_manual_start_and_close_create_one_checker_no_fetch(isolated, monkeypatch):
+@pytest.mark.parametrize("auto_check", [False, True])
+def test_real_factory_builds_one_checker_from_the_auto_check_setting(isolated, monkeypatch, auto_check):
     from src.core import cross_comm_hub
     created = []
     fetch = Fetch()
     real_checker = uc.UpdateChecker
 
     def construct(*args, **kwargs):
-        assert kwargs == {"enabled": False}
+        assert kwargs == {"enabled": auto_check}
         checker = real_checker(*args, **kwargs, fetch=fetch)
         created.append(checker)
         return checker
 
+    if not auto_check:
+        settings.save_settings({"updates": {"enabled": False}})
     monkeypatch.setattr(cross_comm_hub, "CrossCommHub", Hub)
     monkeypatch.setattr(uc, "UpdateChecker", construct)
     app, _socketio, begin, finish = webapp._build_web_runtime(
@@ -543,14 +546,49 @@ def test_real_factory_manual_start_and_close_create_one_checker_no_fetch(isolate
         audit=None, desktop_token=None)
     owner = app.config["cc_runtime_cleanup"]
     try:
-        assert len(created) == 1 and created[0]._thread is not None and fetch.calls == 0
+        assert len(created) == 1 and created[0]._thread is not None
         assert owner.checker is created[0]
+        assert created[0].snapshot().enabled is auto_check
+        # Auto-check on: the scheduler starts its first check without being asked. Off: it waits.
+        assert fetch.entered.wait(2 if auto_check else 0.2) is auto_check
+        assert fetch.calls == (1 if auto_check else 0)
         begin()
         assert post(app, {"schema_version": 2}).status_code == 503
     finally:
         fetch.release.set()
         finish()
     assert owner.closed and not created[0]._thread.is_alive()
+
+
+def test_saving_the_auto_check_setting_switches_the_checker(environment, monkeypatch):
+    env = environment
+    switched = []
+    real_switch = env.checker.set_enabled
+    monkeypatch.setattr(env.checker, "set_enabled",
+                        lambda value: (switched.append(value), real_switch(value))[1])
+    for value in (False, True, False):
+        response = post(env.app, {"updates": {"enabled": value}}, "/api/settings")
+        assert response.status_code == 200
+        assert response.get_json()["settings"]["updates"]["enabled"] is value
+        assert env.checker.snapshot().enabled is value
+    assert switched == [False, True, False]
+
+
+def test_a_rejected_settings_save_leaves_the_checker_alone(environment, monkeypatch):
+    env = environment
+    switched = []
+    monkeypatch.setattr(env.checker, "set_enabled", switched.append)
+    response = post(env.app, {"updates": {"enabled": "yes"}}, "/api/settings")
+    assert response.status_code == 400 and switched == []
+    assert env.checker.snapshot().enabled is False
+
+
+def test_resetting_settings_turns_the_auto_check_back_on(environment):
+    env = environment
+    assert post(env.app, {"updates": {"enabled": False}}, "/api/settings").status_code == 200
+    assert post(env.app, {"reset": True}, "/api/settings").status_code == 200
+    assert settings.load_settings()["updates"]["enabled"] is True
+    assert env.checker.snapshot().enabled is True
 
 
 @pytest.mark.parametrize("point", ["construct", "app", "start"])

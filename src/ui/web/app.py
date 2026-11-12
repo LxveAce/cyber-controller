@@ -1870,12 +1870,18 @@ def create_app(
         These are the owner's own preferences — the safety toggles set confirm-friction, they do NOT
         weaken safety.py's command classification (which stays label/warn-only, never blocked)."""
         data = _json_body()
+
+        def _follow_auto_check(committed: dict) -> None:
+            if availability is not None:
+                availability.checker.set_enabled(committed["updates"]["enabled"])
+
         if data.get("reset") is True:
             try:
                 committed = app_settings.patch_settings({}, reset=True)
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
+            _follow_auto_check(committed)
             _audit("web_settings_reset")
             return jsonify({"ok": True, "reset": True,
                             "settings": _settings_public(committed)})
@@ -1978,6 +1984,7 @@ def create_app(
         except Exception:
             log.exception("settings write failed")
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500
+        _follow_auto_check(committed)
         _audit("web_settings_saved")
         return jsonify({"ok": True, "settings": _settings_public(committed)})
 
@@ -3505,7 +3512,8 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     try:
         history.start()
         hub.initialize(journal=history.sink)
-        owner.checker = UpdateChecker(__version__, enabled=False)
+        owner.checker = UpdateChecker(
+            __version__, enabled=app_settings.load_settings()["updates"]["enabled"])
         app, socketio = create_app(
             device_manager, flash_engine, event_bus, target_pool,
             audit=audit, allowed_origins=_compute_allowed_origins(host, port),
