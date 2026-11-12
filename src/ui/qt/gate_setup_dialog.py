@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QComboBox,
     QDialog,
@@ -98,6 +99,23 @@ class GateSetupDialog(QDialog):
         btn_key = QPushButton("Create physical key on this drive")
         btn_key.clicked.connect(self._create_key)
         root.addWidget(btn_key)
+
+        # Recovery code
+        root.addWidget(self._label("Recovery code"))
+        note = QLabel("For the day the password is forgotten or the key is lost. Typed where the "
+                      "password is asked for, it opens the app in place of both.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        root.addWidget(note)
+        rrow = QHBoxLayout()
+        btn_code = QPushButton("Make a recovery code")
+        btn_code.clicked.connect(self._make_recovery_code)
+        rrow.addWidget(btn_code)
+        btn_no_code = QPushButton("Remove it")
+        btn_no_code.clicked.connect(self._remove_recovery_code)
+        rrow.addWidget(btn_no_code)
+        rrow.addStretch()
+        root.addLayout(rrow)
 
         root.addWidget(self._hline())
 
@@ -234,6 +252,52 @@ class GateSetupDialog(QDialog):
                                 f"Physical key {kid} created on {drive}. Applies on next launch.")
         self._refresh()
 
+    def _make_recovery_code(self) -> None:
+        earlier = access_gate.gate_state()["has_recovery"]
+        authority = access_gate.open_vault_for_change(self._ask_password)
+        try:
+            code = gate_admin.make_recovery_code(authority)
+        except gate_admin.Refused as refused:
+            QMessageBox.warning(self, "Access gate", f"No recovery code was made. {refused}")
+            return
+        if self._written_down(code):
+            gate_admin.confirm_recovery_code(code, authority)
+            QMessageBox.information(
+                self, "Access gate", "This is the gate's recovery code now"
+                + (", and one from before no longer works." if earlier else "."))
+        else:
+            QMessageBox.information(
+                self, "Access gate", "Not confirmed. The code works all the same"
+                + (", and so does one from before," if earlier else "")
+                + " until it is confirmed, used at the gate, or replaced by a new one.")
+        self._refresh()
+
+    def _written_down(self, code: str) -> bool:
+        """Show the code, once. True when the user says it is written down."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Recovery code")
+        box.setText("Write this code down and keep it away from this computer. It is shown this "
+                    "once and is stored nowhere.")
+        box.setInformativeText(code)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        done = box.addButton("I have written it down", QMessageBox.AcceptRole)
+        box.addButton("Not yet", QMessageBox.RejectRole)
+        box.exec_()
+        return box.clickedButton() is done
+
+    def _remove_recovery_code(self) -> None:
+        if not access_gate.gate_state()["has_recovery"]:
+            QMessageBox.information(self, "Access gate", "The gate has no recovery code.")
+            return
+        if QMessageBox.question(
+                self, "Remove the recovery code",
+                "The gate will accept no recovery code any more. A forgotten password or a lost "
+                "key then has no way back. Remove it?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        gate_admin.remove_recovery_code(access_gate.open_vault_for_change())
+        self._refresh()
+
     def _ask_password(self):
         """The current admin password, typed now, to open the vault for a change. None if the
         dialog was dismissed."""
@@ -256,6 +320,7 @@ class GateSetupDialog(QDialog):
             return
         pk.clear_admin_password()
         pk.remove_physical_key()
+        pk.clear_recovery()
         pk.disarm_duress_wipe()  # clearing the gate must also disarm the opt-in wipe (parity with the CLI)
         if vault.exists():
             QMessageBox.information(

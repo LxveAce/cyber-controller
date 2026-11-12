@@ -201,6 +201,89 @@ def test_a_key_that_is_not_a_vault_slot_does_not_replace_the_password_prompt(
     assert vault.open_vault({"password": b"old"}) is None
 
 
+def _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path):
+    gsd, asked, told = _quiet_dialog(monkeypatch, tmp_path)
+    d = gsd.GateSetupDialog()
+    d._pw1.setText("p0")
+    d._pw2.setText("p0")
+    d._set_password()
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("p0", True))
+    return gsd, d, asked, told
+
+
+def test_a_recovery_code_is_shown_once_and_confirmed_when_it_is_written_down(
+        qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+    from src.security import recovery_code, vault
+
+    shown = []
+    monkeypatch.setattr(d, "_written_down", lambda code: shown.append(code) or False)
+    d._make_recovery_code()
+    assert pk.recovery_match(shown[0]) == ("recovery_next", recovery_code.secret(shown[0]))
+    assert "Not confirmed" in told[-1] and "works all the same" in told[-1]
+    assert "recovery code: set" in d._status.text()
+
+    monkeypatch.setattr(d, "_written_down", lambda code: shown.append(code) or True)
+    d._make_recovery_code()
+
+    assert pk.recovery_match(shown[1]) == ("recovery", recovery_code.secret(shown[1]))
+    assert pk.recovery_match(shown[0]) is None and not pk.recovery_pending()
+    assert vault.open_vault({"recovery": recovery_code.secret(shown[1])}) is not None
+    assert vault.open_vault({"recovery": recovery_code.secret(shown[0])}) is None
+    assert "recovery code now" in told[-1]
+    assert not any(code in said for code in shown for said in told)
+
+
+def test_the_box_that_shows_the_code_tells_written_down_from_not_yet(
+        qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, _told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    seen = []
+
+    def press(label):
+        def shown(box):
+            seen.append(box.informativeText())
+            next(b for b in box.buttons() if b.text() == label).click()
+        return shown
+
+    monkeypatch.setattr(gsd.QMessageBox, "exec_", press("I have written it down"))
+    assert d._written_down("AAAA-BBBB") is True
+    monkeypatch.setattr(gsd.QMessageBox, "exec_", press("Not yet"))
+    assert d._written_down("AAAA-BBBB") is False
+    assert seen == ["AAAA-BBBB", "AAAA-BBBB"]
+
+
+def test_no_recovery_code_is_made_when_the_vault_cannot_be_opened(qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("not the password", True))
+    monkeypatch.setattr(d, "_written_down", lambda code: pytest.fail("a code was shown"))
+    d._make_recovery_code()
+
+    assert "No recovery code was made" in told[-1] and not pk.has_recovery()
+
+
+def test_the_recovery_code_is_removed_after_asking_and_with_the_gate(
+        qapp, monkeypatch, tmp_path):
+    gsd, d, asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    d._remove_recovery_code()
+    assert "has no recovery code" in told[-1]
+
+    shown = []
+    monkeypatch.setattr(d, "_written_down", lambda code: shown.append(code) or True)
+    d._make_recovery_code()
+    d._remove_recovery_code()
+    assert "no way back" in asked[-1]
+    assert pk.recovery_match(shown[0]) is None and not pk.has_recovery()
+
+    d._make_recovery_code()
+    d._clear()
+    assert pk.has_recovery() is False, "a cleared gate kept a recovery code"
+
+
 def test_settings_tab_has_gate_button(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     from src.ui.qt.settings_tab import SettingsTab

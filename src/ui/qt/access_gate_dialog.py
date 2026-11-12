@@ -67,6 +67,14 @@ class _GateDialog(QDialog):
             layout.addLayout(row)
             self._refresh_key()
 
+        # Shown as it is typed: 28 characters copied from paper, by someone already locked out.
+        self._code_edit = None
+        if pk.has_recovery():
+            layout.addWidget(QLabel("Password forgotten or key lost? Recovery code:"))
+            self._code_edit = QLineEdit()
+            self._code_edit.returnPressed.connect(self._attempt)
+            layout.addWidget(self._code_edit)
+
         self._status = QLabel("")
         self._status.setStyleSheet("color: #d9534f;")
         self._status.setWordWrap(True)
@@ -98,7 +106,9 @@ class _GateDialog(QDialog):
         self._key_label.setStyleSheet("color: %s;" % ("#5cb85c" if present else "#aaaaaa"))
 
     def _attempt(self) -> None:
-        pw = self._pw_edit.text() if self._pw_edit is not None else None
+        # A recovery code goes the way a password does: the gate tells which it was given.
+        code = self._code_edit.text().strip() if self._code_edit is not None else ""
+        pw = code or (self._pw_edit.text() if self._pw_edit is not None else None)
         granted, reason = pk.check_access(password=pw or None)
         if granted:
             self._accepted_pw = pw or None
