@@ -128,6 +128,26 @@ def _no_native_message_boxes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_input_dialogs(monkeypatch):
+    """Keep every test away from a real input dialog.
+
+    ``QInputDialog.getText`` waits for typing. In a test run nobody types, so the test never
+    ends, and the file is killed minutes later with nothing to say which test it was. Here a
+    test that reaches the dialog fails at once. One that expects the dialog replaces
+    ``getText`` with its own answer.
+    """
+    widgets = sys.modules.get("PyQt5.QtWidgets")
+    if widgets is None:
+        return
+
+    def nobody_types(*_args, **_kwargs):
+        raise AssertionError("the test reached a real input dialog: replace "
+                             "QInputDialog.getText with the answer it should get")
+
+    monkeypatch.setattr(widgets.QInputDialog, "getText", nobody_types)
+
+
+@pytest.fixture(autouse=True)
 def _no_vault_left_open():
     """Keep an unlocked vault from outliving the test that unlocked it.
 
