@@ -108,7 +108,7 @@ def test_a_node_link_is_unlocked_by_answering_its_gateway(open_port):
     gateway.emit(PROMPT_LINE)
 
     manager.unlock_gate(link.port, "hunter2", timeout=0.05)
-    assert gateway.wire == ["hunter2\n"]
+    assert gateway.wire == ["unlock hunter2\n"]
 
 
 def test_a_device_without_a_text_channel_is_refused(open_port):

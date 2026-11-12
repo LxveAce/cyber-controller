@@ -132,7 +132,7 @@ def test_unlock_writes_exactly_one_line_and_lifts_the_gate(open_port):
     manager, conn = open_port(on_open=[PROMPT_LINE], reply=["ESP32 Marauder v1.9.1"])
 
     assert manager.unlock_gate(conn.port, "hunter2", timeout=1, settle=0.05) == UNLOCKED
-    assert conn.writes == ["hunter2"]
+    assert conn.writes == ["unlock hunter2"]
     assert manager.gate(conn.port) is None
 
 
@@ -153,7 +153,7 @@ def test_a_refused_unlock_keeps_the_gate_and_the_attempt_count(open_port):
         on_open=[PROMPT_LINE], reply=["suicide-gate: wrong. attempts left: 1", PROMPT_LINE])
 
     assert manager.unlock_gate(conn.port, "nope", timeout=1) == REFUSED
-    assert conn.writes == ["nope"]
+    assert conn.writes == ["unlock nope"]
     assert manager.gate(conn.port).attempts_left == 1
 
 

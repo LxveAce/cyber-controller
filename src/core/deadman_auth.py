@@ -49,7 +49,16 @@ AUTH_FAIL_PATTERNS = [
 ]
 
 #: What a line can say about the gate.
-PROMPT, REFUSED, UNLOCKED = "prompt", "refused", "unlocked"
+PROMPT, REFUSED, UNLOCKED, ERASE_ASKED = "prompt", "refused", "unlocked", "erase-asked"
+
+# The Dead Man's Switch gate begins every line it prints with this.
+_SERIAL_GATE = re.compile(r"suicide-gate\s*:", re.IGNORECASE)
+
+# After `wipe`, or a line the gate reads as `wipe`, it asks for the password once more. The right
+# password then erases the board, with or without `unlock` in front (GateInput_serial.cpp, 320
+# to 352, firmware 1.0.0).
+_ERASE_ASKED = re.compile(
+    r"suicide-gate\s*:\s*\S?wipe\S?\s+requires\s+the\s+password", re.IGNORECASE)
 
 # The failure patterns that capture a number read the attempt count out of a refusal. On their own
 # ("attempts left: 3") they are not the gate speaking: other firmware prints such lines too.
@@ -59,9 +68,26 @@ _REFUSALS = [pattern for pattern in AUTH_FAIL_PATTERNS if not pattern.groups]
 # Lines the gate prints that decide nothing: its own unrecognised chatter and the status JSON.
 _GATE_CHATTER = re.compile(r"suicide-gate\s*:|^\s*SM>", re.IGNORECASE)
 
+# The kinds of line only a board at its gate prints.
+_GATE_SPEAKS = (PROMPT, REFUSED, ERASE_ASKED)
+
 
 class GateNotShowing(Exception):
     """An unlock found the gate already lifted. Nothing was written."""
+
+
+class EraseAsked(Exception):
+    """An unlock found the gate asking to confirm an erase. Nothing was written."""
+
+
+def unlock_line(password: str, said: str) -> str:
+    """The line that answers a gate with *password*. *said* is the gate's last line.
+
+    The Dead Man's Switch gate takes the password bare or after ``unlock``. Bare, it reads a
+    password that begins with ``sm_`` or with ``wipe`` as a command, and both ask to erase the
+    board (GateInput_serial.cpp, 305 to 321). After ``unlock`` the line is only ever a password.
+    No firmware is known to print the other prompts, so they get the bare password as before."""
+    return f"unlock {password}" if _SERIAL_GATE.match(said.strip()) else password
 
 
 class _Echo:
@@ -88,14 +114,16 @@ class _Echo:
 
 
 def gate_line(line: str) -> Optional[str]:
-    """Classify a serial line: :data:`PROMPT`, :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when
-    the line is not the gate asking for or answering a password.
+    """Classify a serial line: :data:`PROMPT`, :data:`UNLOCKED`, :data:`REFUSED`,
+    :data:`ERASE_ASKED`, or ``None`` when the line is not the gate asking for or answering a
+    password.
 
     The gate speaks at the start of a line. A scan result that merely carries the same words
     further in (a nearby network can be named anything) is not the gate."""
     text = line.strip()
     for kind, patterns in (
-        (PROMPT, AUTH_PATTERNS), (UNLOCKED, AUTH_SUCCESS_PATTERNS), (REFUSED, _REFUSALS),
+        (ERASE_ASKED, [_ERASE_ASKED]), (PROMPT, AUTH_PATTERNS),
+        (UNLOCKED, AUTH_SUCCESS_PATTERNS), (REFUSED, _REFUSALS),
     ):
         if any(pattern.match(text) for pattern in patterns):
             return kind
@@ -118,6 +146,11 @@ class GateWatch:
     board after too many. So a port is gated from the first prompt or refusal it prints, and
     stays gated until the firmware says it unlocked or, after an unlock was sent, moves on to
     ordinary output. The real gate prints nothing on success. It just boots.
+
+    A gate that asks to confirm an erase takes no unlock: the password would erase the board.
+    The firmware drops the question after two minutes, or on an empty line, and prints nothing
+    when it does. So the question stands here until the board prints its prompt again or
+    refuses a password, which is the only proof that it is over.
     """
 
     def __init__(self, barrier=None) -> None:
@@ -132,11 +165,14 @@ class GateWatch:
         self.gatings = 0
         self.prompt = ""
         self.notice = ""
+        #: True while the board asks for its password to confirm an erase.
+        self.erase_asked = False
         self.attempts_left: Optional[int] = None
         self.lifted_at = 0.0  # time.monotonic() of the last lift, for the caller's settle window
         self._unlock_sent = False
         self._echo: Optional[_Echo] = None
         self._answer: Optional[str] = None
+        self._said = ""  # the gate's last line: it decides the form of the unlock
 
     def feed(self, line: str) -> None:
         """Take one line from the device. Called on the serial reader thread.
@@ -147,28 +183,42 @@ class GateWatch:
         kind = gate_line(line)
         with self._changed:
             self._take(kind, line)
-        if kind in (PROMPT, REFUSED) and self._barrier is not None:
+        if kind in _GATE_SPEAKS and self._barrier is not None:
             with self._barrier:
                 pass
 
     def _take(self, kind: Optional[str], line: str) -> None:
         """Move the gate for one classified line. Call with the condition held."""
-        if kind in (PROMPT, REFUSED) and not self.gated:
-            self.gatings += 1
+        if kind in _GATE_SPEAKS:
+            if not self.gated:
+                self.gatings += 1
+            self.gated, self._said = True, line.strip()
+            # A prompt is a new boot, and a refusal is the answer to the question. Either way
+            # the question is over and is no longer what the board says.
+            if self.erase_asked and kind != ERASE_ASKED:
+                self.notice = ""
+            self.erase_asked = kind == ERASE_ASKED
         if kind == PROMPT:
-            self.gated, self.prompt = True, line.strip()
+            self.prompt = line.strip()
             if not self._unlock_sent:
                 self._changed.notify_all()
                 return
             answer = REFUSED
         elif kind == REFUSED:
-            self.gated, self.notice = True, line.strip()
+            self.notice = line.strip()
             left = attempts_left(line)
             if left is not None:
                 self.attempts_left = left
             answer = REFUSED
+        elif kind == ERASE_ASKED:
+            self.notice = line.strip()
+            if not self._unlock_sent:
+                self._changed.notify_all()
+                return
+            answer = ERASE_ASKED
         elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
             self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
+            self.erase_asked, self._said = False, ""
             self.lifted_at = time.monotonic()
             answer = UNLOCKED
         else:
@@ -197,8 +247,10 @@ class GateWatch:
 
     def unlock(self, password: str, send: Callable[[str], None], timeout: float,
                settle: float = 0.0) -> Optional[str]:
-        """Answer the prompt with *password* in exactly one write and report what the device said:
-        :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when it said nothing within *timeout*.
+        """Answer the prompt with *password* in exactly one write (see :func:`unlock_line`) and
+        report what the device said: :data:`UNLOCKED`, :data:`REFUSED`, :data:`ERASE_ASKED` when
+        it took the line for a request to erase, or ``None`` when it said nothing within
+        *timeout*.
 
         A late answer still moves the gate, and a late echo of the password does not: a board,
         or a cable, that repeats what was typed has not booted. The watch keeps no copy of the
@@ -211,17 +263,19 @@ class GateWatch:
         Raises:
             GateNotShowing: The gate lifted before this unlock got its turn, so nothing was
                 written. Unlocks take turns, and one that waited behind an unlock that worked
-                would otherwise type the password into the firmware that just booted."""
-        auth = DeadManAuth()
-        auth.set_auth_handler(lambda: password)
+                would otherwise type the password into the firmware that just booted.
+            EraseAsked: The gate is asking to confirm an erase, so nothing was written."""
         with self._one_unlock:
             with self._changed:
                 if not self.gated:
                     raise GateNotShowing
+                if self.erase_asked:
+                    raise EraseAsked
                 self._answer, self._echo, self._unlock_sent = None, _Echo(password), True
+                line = unlock_line(password, self._said)
             sent = False
             try:
-                auth._handle_auth(send)
+                send(line)
                 sent = True
                 with self._changed:
                     self._changed.wait_for(lambda: self._answer is not None, timeout)
@@ -264,19 +318,20 @@ class DeadManAuth:
         kind = gate_line(line)
         if kind == PROMPT:
             log.info("Dead Man's Switch auth prompt detected")
-            self._handle_auth(send_fn)
+            self._handle_auth(send_fn, line)
         elif kind == UNLOCKED:
             log.info("Dead Man's Switch auth succeeded")
             if self._on_auth_result:
                 self._on_auth_result(True, line.strip())
-        elif kind == REFUSED:
+        elif kind in (REFUSED, ERASE_ASKED):
             log.warning("Dead Man's Switch auth failed: %s", line.strip())
             if self._on_auth_result:
                 self._on_auth_result(False, line.strip())
         return kind is not None
 
-    def _handle_auth(self, send_fn: Callable[[str], None]):
-        """Ask the auth handler for the password and write it once through *send_fn*."""
+    def _handle_auth(self, send_fn: Callable[[str], None], said: str):
+        """Ask the auth handler for the password and answer *said*, the prompt, once through
+        *send_fn* (see :func:`unlock_line`)."""
         if not self._on_auth_required:
             log.warning("Auth required but no handler set")
             return
@@ -284,7 +339,7 @@ class DeadManAuth:
         if password is None:
             log.info("Auth cancelled by user")
             return
-        send_fn(password)
+        send_fn(unlock_line(password, said))
         # A Python str is immutable and cannot be wiped in place; rebinding it to a new string
         # does NOT scrub the original bytes from memory (the old claim here was a no-op). Drop the
         # reference promptly so GC can reclaim it. True in-memory zeroization would require carrying

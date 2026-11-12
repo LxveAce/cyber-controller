@@ -13,7 +13,7 @@ from typing import Any, Callable
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
-from src.core.deadman_auth import GateNotShowing, GateWatch
+from src.core.deadman_auth import EraseAsked, GateNotShowing, GateWatch
 from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
@@ -61,12 +61,21 @@ class SendRefused(Exception):
 
 
 class PortGated(SendRefused):
-    """The board is waiting at its Dead Man's Switch prompt. Only an unlock may be written."""
+    """The board is waiting at its Dead Man's Switch gate. Only an unlock may be written, and
+    not even that while the gate asks to confirm an erase."""
 
-    def __init__(self, port: str) -> None:
+    def __init__(self, port: str, *, erase_asked: bool = False) -> None:
         super().__init__(
+            f"{port} is asking for its password to confirm an erase. Nothing was sent. "
+            "Restart the board to get its unlock prompt back." if erase_asked else
             f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
             "Unlock the board first.")
+
+
+def _erase_refusal(port: str) -> SendRefused:
+    return SendRefused(
+        f"{port} is asking for its password to confirm an erase. The password was not sent, "
+        "because it would erase the board. Restart the board to get its unlock prompt back.")
 
 
 class NotIdentified(SendRefused):
@@ -641,7 +650,8 @@ class DeviceManager:
         gated port accepts. Returns what the device said (see :meth:`GateWatch.unlock`).
 
         Raises:
-            SendRefused: The port is not waiting at a prompt, so nothing was written.
+            SendRefused: The port is not waiting at a prompt, or its board is asking to confirm
+                an erase and the password would erase it. Nothing was written.
         """
         with self._lock:
             wire = self._wire_for(port)
@@ -666,6 +676,9 @@ class DeviceManager:
                     # The gate lifted while this waited: an earlier unlock was answered late.
                     # The board has booted, and this would type the password into its firmware.
                     raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
+                if wire.watch.erase_asked:
+                    # The question was read while this waited for the port.
+                    raise _erase_refusal(port)
                 wire.conn.write(text)
 
         try:
@@ -674,11 +687,14 @@ class DeviceManager:
             # It waited its turn behind an unlock that worked. The board has booted.
             raise SendRefused(
                 f"{port} is not waiting at a Dead Man's Switch prompt.") from None
+        except EraseAsked:
+            raise _erase_refusal(port) from None
 
-    def _admit(self, port: str, state: PortState, origin: Origin) -> None:
+    def _admit(self, port: str, state: PortState, origin: Origin,
+               wire: _Wire | None) -> None:
         """Raise unless a write from *origin* may go to a port in *state*."""
         if state is PortState.GATED:
-            raise PortGated(port)
+            raise PortGated(port, erase_asked=wire is not None and wire.watch.erase_asked)
         if origin is Origin.PERSON or state is PortState.IDENTIFIED:
             return
         if origin is Origin.IDENTIFY_ON_CONNECT:
@@ -721,7 +737,7 @@ class DeviceManager:
                     and (wire is None or wire.epoch == bound.epoch)):
                 raise SendRefused(
                     f"{port} is not the connection this was started on. Nothing was sent.")
-            self._admit(port, self._state(conn, wire), origin)
+            self._admit(port, self._state(conn, wire), origin, wire)
             return put()
 
     def send_text(self, port: str, command: str, *, origin: Origin,
@@ -823,7 +839,7 @@ class DeviceManager:
                 return NOT_WRITTEN
 
         try:
-            self._admit(port, state, origin)
+            self._admit(port, state, origin, wire)
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout)
             with self._lock:
                 if (self._probe_tokens.get(port) is not token

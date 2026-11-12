@@ -126,15 +126,18 @@
                 <span class="chip wrap-value" id="sel-connection"></span>
               </div>
               <form class="sel-section wrap-value" id="gate-panel" aria-labelledby="gate-title" hidden style="border:1px solid #8a6100;border-radius:7px;padding:10px 12px">
-                <div class="kv" id="gate-title"><b>This board is waiting at its Dead Man's Switch prompt.</b></div>
-                <div class="footnote">Nothing is sent to it until it is unlocked. The board printed:</div>
+                <div class="kv" id="gate-title"><b id="gate-title-text">This board is waiting at its Dead Man's Switch prompt.</b></div>
+                <div class="footnote" id="gate-lead">Nothing is sent to it until it is unlocked. The board printed:</div>
                 <div class="kv mono wrap-value" id="gate-prompt" style="white-space:pre-wrap"></div>
-                <div class="kv" id="gate-warning" style="color:var(--amber);margin-top:8px">Wrong attempts can make the firmware wipe the board. <span id="gate-attempts"></span></div>
-                <div class="row" style="margin-top:8px">
-                  <label class="visually-hidden" for="gate-password">Dead Man's Switch password</label>
-                  <input class="field mono" id="gate-password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="gate-warning" placeholder="password" style="flex:1 1 140px;width:auto;min-width:0">
-                  <button type="submit" class="btn sm" id="gate-unlock">Unlock</button>
+                <div id="gate-entry">
+                  <div class="kv" id="gate-warning" style="color:var(--amber);margin-top:8px">Wrong attempts can make the firmware wipe the board. <span id="gate-attempts"></span></div>
+                  <div class="row" style="margin-top:8px">
+                    <label class="visually-hidden" for="gate-password">Dead Man's Switch password</label>
+                    <input class="field mono" id="gate-password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="gate-warning" placeholder="password" style="flex:1 1 140px;width:auto;min-width:0">
+                    <button type="submit" class="btn sm" id="gate-unlock">Unlock</button>
+                  </div>
                 </div>
+                <div class="kv" id="gate-erase" hidden style="color:var(--amber);margin-top:8px">Restart the board with its reset button, or unplug it and plug it in again. Its unlock prompt comes back and nothing is erased. The app cannot tell when the board stops asking, so it waits for the restart.</div>
                 <div class="footnote" id="gate-status" role="status" style="min-height:14px"></div>
               </form>
               <div class="sel-section wrap-value" id="identify-panel" role="group" aria-labelledby="identify-title" hidden>

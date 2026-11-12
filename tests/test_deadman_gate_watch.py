@@ -78,7 +78,7 @@ def test_unlock_writes_one_line_and_reports_a_refusal():
         watch.feed(PROMPT_LINE)
 
     assert watch.unlock("hunter2", send, timeout=1) == REFUSED
-    assert sent == ["hunter2"]
+    assert sent == ["unlock hunter2"]
     assert watch.gated is True
     assert watch.attempts_left == 1
     assert watch.notice == WRONG_LINE
@@ -92,7 +92,7 @@ def test_unlock_is_accepted_when_the_firmware_boots():
         watch.feed("ESP32 Marauder v1.9.1")
 
     assert watch.unlock("hunter2", send, timeout=1) == UNLOCKED
-    assert sent == ["hunter2"]
+    assert sent == ["unlock hunter2"]
     assert watch.gated is False
 
 
@@ -249,4 +249,4 @@ def test_an_unlock_queued_behind_one_that_worked_writes_nothing():
     second.join(5)
 
     assert outcomes == {"first": UNLOCKED, "second": "not showing"}
-    assert sent == ["hunter2"], "the password was typed into a board that had already booted"
+    assert sent == ["unlock hunter2"], "the password was typed into a board that had already booted"

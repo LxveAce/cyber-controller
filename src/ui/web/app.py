@@ -2713,15 +2713,19 @@ def create_app(
                 "label": safety.lab_only_warning_text(text, danger)}
 
     def _gate_body(port: str) -> dict | None:
-        """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel."""
+        """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel.
+        ``erase_asked`` is true while it asks for its password to confirm an erase. The app
+        sends it nothing then, the unlock included."""
         gate = device_manager.gate(port)
         if gate is None:
             return None
         return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
-                "attempts_left": gate.attempts_left}
+                "attempts_left": gate.attempts_left, "erase_asked": gate.erase_asked}
 
     def _gated(port: str) -> tuple[int, dict]:
-        return 409, {"error": str(PortGated(port)), "gated": True, "gate": _gate_body(port)}
+        gate = _gate_body(port)
+        refusal = PortGated(port, erase_asked=bool(gate and gate["erase_asked"]))
+        return 409, {"error": str(refusal), "gated": True, "gate": gate}
 
     def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay."""
@@ -2790,7 +2794,11 @@ def create_app(
 
         The password goes to the board in a single line and nowhere else: not the log, not the
         audit trail, not the response. The audit record says only that an unlock was attempted on
-        the port and whether the board reported success."""
+        the port and whether the board reported success.
+
+        ``status`` is ``unlocked``, ``refused``, ``no-answer``, or ``erase-asked`` when the board
+        took the line for a request to erase and now asks for the password to confirm it. A
+        board that is already asking gets nothing: 409."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()

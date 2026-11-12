@@ -346,7 +346,7 @@ def test_a_gate_wins_over_proof_and_an_unlock_leads_back_to_unknown(plug):
         with pytest.raises(PortGated):
             manager.send_text(board.port, "scanall", origin=origin)
 
-    board.answers["hunter2"] = ["ESP32 Marauder v1.9.1"]
+    board.answers["unlock hunter2"] = ["ESP32 Marauder v1.9.1"]
     assert manager.unlock_gate(board.port, "hunter2", timeout=1, settle=0.05) == UNLOCKED
     assert manager.port_state(board.port) is PortState.UNKNOWN
     with pytest.raises(NotIdentified):
@@ -614,7 +614,7 @@ def test_a_node_link_s_proof_ends_when_its_gateway_shows_a_gate(plug):
 
     gateway.emit(PROMPT_LINE)
     assert manager.port_state(link.port) is PortState.GATED
-    gateway.answers["hunter2"] = ["booting"]
+    gateway.answers["unlock hunter2"] = ["booting"]
     assert manager.unlock_gate(link.port, "hunter2", timeout=1, settle=0.05) == UNLOCKED
     assert manager.port_state(link.port) is PortState.UNKNOWN   # the old frame proves nothing now
 
@@ -622,7 +622,8 @@ def test_a_node_link_s_proof_ends_when_its_gateway_shows_a_gate(plug):
 # ── an unlock, a send and a macro stay with the connection they were admitted on ──
 
 def test_a_second_unlock_queued_behind_the_first_types_nothing_into_the_booted_board(plug):
-    manager, board = plug(on_open=[PROMPT_LINE], answers={"hunter2": ["ESP32 Marauder v1.9.1"]})
+    manager, board = plug(
+        on_open=[PROMPT_LINE], answers={"unlock hunter2": ["ESP32 Marauder v1.9.1"]})
     board.hold = threading.Event()
     outcomes = {}
 
@@ -644,7 +645,7 @@ def test_a_second_unlock_queued_behind_the_first_types_nothing_into_the_booted_b
 
     assert outcomes["first"] == UNLOCKED
     assert "not waiting at a Dead Man's Switch prompt" in outcomes["second"]
-    assert board.wire == ["hunter2"]
+    assert board.wire == ["unlock hunter2"]
 
 
 def test_an_unlock_is_not_written_to_a_connection_that_was_replaced(plug, monkeypatch):

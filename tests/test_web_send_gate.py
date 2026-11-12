@@ -30,6 +30,8 @@ from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
 from tests.marauder_lines import start_scanall
 from tests.ports import identified
+from tests.support.sim_devices import SimConnection
+from tests.support.sim_gate import CONFIRM, Gate, Printed
 
 PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `wipe` to erase."
 HDR = {"X-CSRF-Token": "tok"}
@@ -652,7 +654,7 @@ def test_unlock_writes_exactly_one_line_and_keeps_the_password_out_of_every_reco
     assert response.status_code == 200
     body = response.get_json()
     assert body["unlocked"] is True and body["status"] == "unlocked" and body["gate"] is None
-    assert conn.wire == ["hunter2\n"]
+    assert conn.wire == ["unlock hunter2\n"]
 
     attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
     assert len(attempts) == 1
@@ -672,7 +674,7 @@ def test_a_refused_unlock_reports_the_attempts_left_and_keeps_the_gate(rig):
     body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "nope"}).get_json()
     assert body["unlocked"] is False and body["status"] == "refused"
     assert body["gate"]["attempts_left"] == 1 and body["gate"]["notice"] == WRONG_LINE
-    assert conn.wire == ["nope\n"]
+    assert conn.wire == ["unlock nope\n"]
     attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
     assert attempts[0]["unlocked"] is False and "nope" not in str(rig.audit.records)
     assert rig.post("/api/command", {"port": "COM7", "command": "scanall"}).status_code == 409
@@ -700,7 +702,7 @@ def test_an_unlock_the_board_does_not_answer_keeps_the_gate(rig, monkeypatch):
     body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"}).get_json()
     assert body["unlocked"] is False and body["status"] == "no-answer"
     assert body["gate"]["prompt"] == PROMPT_LINE
-    assert conn.wire == ["hunter2\n"]
+    assert conn.wire == ["unlock hunter2\n"]
 
 
 def test_unlock_is_refused_when_the_port_is_not_at_a_prompt(rig):
@@ -739,6 +741,112 @@ def test_a_password_the_board_cannot_be_sent_is_refused_without_describing_it(ri
     assert rig.dm.gate("COM7") is not None
 
 
+# ── against a model of the gate firmware ──────────────────────────────
+
+class _Booted:
+    """The firmware behind the gate."""
+
+    def power_on(self, now):
+        return [Printed(now, "ESP32 Marauder v1.20.0")]
+
+    def write(self, data, now):
+        return []
+
+
+def _gate_board(rig, monkeypatch, password="hunter2"):
+    """A simulated Dead Man's Switch board on COM7 that the app saw boot."""
+    conn = SimConnection("COM7", Gate(password, behind=_Booted()))
+    monkeypatch.setattr(dm_module, "SerialConnection", lambda *args, **kwargs: conn)
+    rig.dm.add_device(Device(port="COM7", firmware=""))
+    rig.dm.open_connection("COM7", owner="web")
+    rig.start()
+    conn.power_on()
+    return conn
+
+
+def _asked_to_erase(conn):
+    """Someone typed `wipe` at the board from another program."""
+    conn.typed(b"wipe\n")
+    assert conn.board.confirming_erase
+
+
+@pytest.mark.parametrize("password", ["sm_secret", "wipe me now", "SM_WIPE"])
+def test_unlock_boots_a_board_whose_password_looks_like_a_gate_command(
+        rig, monkeypatch, password):
+    conn = _gate_board(rig, monkeypatch, password)
+    _quick(rig, monkeypatch, unlock_gate={"settle": 0.05})
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": password}).get_json()
+
+    assert body["unlocked"] is True and body["status"] == "unlocked" and body["gate"] is None
+    assert conn.written == [f"unlock {password}\n"]
+    assert conn.board.unlocked and not conn.board.erased and conn.board.attempts_spent == 0
+    assert password not in str(rig.audit.records)
+
+
+def test_a_wrong_password_that_looks_like_a_gate_command_is_one_attempt(rig, monkeypatch):
+    conn = _gate_board(rig, monkeypatch)
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "sm_guess"}).get_json()
+
+    assert body["status"] == "refused" and body["gate"]["attempts_left"] == 4
+    assert body["gate"]["erase_asked"] is False
+    assert conn.board.attempts_spent == 1 and not conn.board.confirming_erase
+
+
+def test_nothing_is_written_to_a_board_that_asks_to_confirm_an_erase(rig, monkeypatch):
+    conn = _gate_board(rig, monkeypatch)
+    _asked_to_erase(conn)
+
+    gates = rig.client.get("/api/safety-state").get_json()["gates"]
+    assert gates == [{"port": "COM7", "prompt": gates[0]["prompt"], "notice": CONFIRM,
+                      "attempts_left": None, "erase_asked": True}]
+
+    unlock = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"})
+    assert unlock.status_code == 409
+    assert "confirm an erase" in unlock.get_json()["error"]
+    assert "Restart the board" in unlock.get_json()["error"]
+    assert "hunter2" not in unlock.get_data(as_text=True)
+
+    typed = rig.post("/api/command", {"port": "COM7", "command": "hunter2"})
+    assert typed.status_code == 409
+    body = typed.get_json()
+    assert body["gated"] is True and body["gate"]["erase_asked"] is True
+    assert "confirm an erase" in body["error"] and "Unlock the board" not in body["error"]
+
+    assert conn.written == []
+    assert not conn.board.erased and conn.board.attempts_spent == 0
+    assert "gate_unlock" not in rig.audit.actions()
+
+
+def test_a_restart_brings_the_unlock_back(rig, monkeypatch):
+    conn = _gate_board(rig, monkeypatch, "sm_secret")
+    _asked_to_erase(conn)
+    assert rig.post(
+        "/api/device/gate-unlock", {"port": "COM7", "password": "sm_secret"}).status_code == 409
+    _quick(rig, monkeypatch, unlock_gate={"settle": 0.05})
+
+    conn.power_on()
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "sm_secret"}).get_json()
+    assert body["unlocked"] is True
+    assert not conn.board.erased and conn.board.attempts_spent == 0
+
+
+def test_an_unlock_the_board_answers_with_the_erase_question_is_reported_as_that(rig):
+    conn = rig.open(firmware="", reply=[CONFIRM])
+    rig.start()
+    conn.emit(PROMPT_LINE)
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"}).get_json()
+
+    assert body["unlocked"] is False and body["status"] == "erase-asked"
+    assert body["gate"]["erase_asked"] is True and body["gate"]["notice"] == CONFIRM
+    assert rig.post(
+        "/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"}).status_code == 409
+    assert conn.wire == ["unlock hunter2\n"]
+
+
 def test_unlock_requires_login_and_csrf(rig):
     rig.open(firmware="")
     rig.start()
@@ -756,7 +864,8 @@ def test_the_state_route_lists_gated_ports(rig):
 
     state = rig.client.get("/api/safety-state").get_json()
     assert state["gates"] == [{
-        "port": "COM7", "prompt": PROMPT_LINE, "notice": WRONG_LINE, "attempts_left": 1}]
+        "port": "COM7", "prompt": PROMPT_LINE, "notice": WRONG_LINE, "attempts_left": 1,
+        "erase_asked": False}]
     assert rig.app.test_client().get("/api/safety-state").status_code == 401
 
 
