@@ -2437,6 +2437,8 @@ def create_app(
         # Run the connect-time handshake probe so the firmware is actually DETECTED on the web path (the Qt
         # device tab does this; without it a board flashed with, say, Marauder shows "no firmware" in the web
         # UI because dev.firmware was never populated). Best-effort: a probe write can fail on a quiet board.
+        # The probe gives a Dead Man's Switch prompt time to show and writes nothing to a board at
+        # one. `gate` then carries what the board printed, for the unlock panel.
         firmware = ""
         try:
             device_manager.probe(port)
@@ -2445,7 +2447,8 @@ def create_app(
         except Exception:  # noqa: BLE001 — detection is best-effort; a connect must still succeed without it
             log.debug("web connect probe failed on %s", port, exc_info=True)
         _audit("device_connect", user=session.get("user"), port=port)
-        return jsonify({"status": "connected", "port": port, "firmware": firmware})
+        return jsonify({"status": "connected", "port": port, "firmware": firmware,
+                        "gate": _gate_body(port)})
 
     @app.route("/api/remote-access")
     @requires_auth
@@ -2672,6 +2675,56 @@ def create_app(
         if status == 200:
             _audit("serial_command", user=session.get("user"), port=port, command=command)
         return jsonify(body), status
+
+    @app.route("/api/device/gate-unlock", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_gate_unlock():
+        """Answer a board's Dead Man's Switch prompt. This is the one write a gated port accepts.
+
+        The password goes to the board in a single line and nowhere else: not the log, not the
+        audit trail, not the response. The audit record says only that an unlock was attempted on
+        the port and whether the board reported success."""
+        if not cmd_limiter.allow(_client_ip()):
+            return jsonify({"error": "rate limited"}), 429
+        data = _json_body()
+        port = str(data.get("port", ""))
+        password = data.get("password")
+        if not port or not isinstance(password, str) or not password:
+            return jsonify({"error": "port and password are required"}), 400
+        if len(password) > _MAX_COMMAND_LEN:
+            return jsonify({"error": "password too long"}), 400
+        if not _known_port(port):
+            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
+        if flash_engine.is_port_busy(port):
+            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+        from src.core.deadman_auth import UNLOCKED
+
+        try:
+            answer = device_manager.unlock_gate(port, password)
+        except SendRefused as refusal:
+            return jsonify({"error": str(refusal)}), 409
+        except ValueError:
+            # The serial layer's message describes the offending characters. Say less.
+            return jsonify({"error": "The password has a character that cannot be sent to the "
+                                     "board. Nothing was sent."}), 400
+        except Exception as exc:  # noqa: BLE001
+            # Name the failure without its text or traceback, so nothing typed here reaches the log.
+            log.error("gate unlock failed on %s (%s)", port, type(exc).__name__)
+            return jsonify({"error": "internal error sending the unlock"}), 500
+        unlocked = answer == UNLOCKED
+        _audit("gate_unlock", user=session.get("user"), port=port, unlocked=unlocked)
+        return jsonify({"status": answer or "no-answer", "unlocked": unlocked,
+                        "gate": _gate_body(port)})
+
+    @app.route("/api/safety-state")
+    @requires_auth
+    def api_safety_state():
+        """What the SAFE lamp and the unlock panel show: the boards waiting at a Dead Man's Switch
+        prompt, with what each printed."""
+        gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
+                 if gate is not None]
+        return jsonify({"gates": gates})
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth

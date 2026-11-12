@@ -7,6 +7,8 @@ with the terminator its firmware reads.
 from __future__ import annotations
 
 import copy
+import functools
+import logging
 
 import pytest
 
@@ -337,3 +339,157 @@ def test_a_web_send_resets_the_scan_state_the_hub_keeps(rig):
     assert rig.post("/api/command", {"port": "COM7", "command": "clearlist -a"}).status_code == 200
     assert parser._ap_indices == {}
     hub.close()
+
+
+# ── connecting to and unlocking a board at its Dead Man's Switch prompt ──
+
+WRONG_LINE = "suicide-gate: wrong. attempts left: 1"
+
+
+def _quick(rig, monkeypatch, **patched):
+    """Shorten the waits the device manager makes on real hardware."""
+    for name, kwargs in patched.items():
+        monkeypatch.setattr(rig.dm, name, functools.partial(getattr(rig.dm, name), **kwargs))
+
+
+def test_connect_to_a_gated_board_writes_nothing_and_reports_the_prompt(rig, monkeypatch):
+    built = []
+
+    class PromptingSerial(FakeSerial):
+        def __init__(self, port, baud=115200, line_ending="\n"):
+            super().__init__(port, line_ending)
+            built.append(self)
+
+        def connect(self):
+            super().connect()
+            self.emit(PROMPT_LINE)
+
+    monkeypatch.setattr(dm_module, "SerialConnection", PromptingSerial)
+    rig.dm.add_device(Device(port="COM7"))
+    rig.start()
+
+    response = rig.post("/api/connect", {"port": "COM7"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "connected" and body["firmware"] == ""
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    assert built[0].wire == []
+
+
+def test_connect_to_an_ordinary_board_still_identifies_it(rig, monkeypatch):
+    replies = ["ESP32 Marauder v1.9.1", "  scanall", "  sniffpmkid"]
+    monkeypatch.setattr(
+        dm_module, "SerialConnection",
+        lambda port, baud=115200, line_ending="\n": FakeSerial(port, line_ending, replies))
+    rig.dm.add_device(Device(port="COM7"))
+    rig.start()
+    _quick(rig, monkeypatch, probe={"settle": 0.05})
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["firmware"] == "marauder" and body["gate"] is None
+
+
+def test_unlock_writes_exactly_one_line_and_keeps_the_password_out_of_every_record(
+        rig, caplog):
+    conn = rig.open(firmware="", reply=["ESP32 Marauder v1.9.1"])
+    rig.start()
+    conn.emit(PROMPT_LINE)
+
+    with caplog.at_level(logging.DEBUG):
+        response = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["unlocked"] is True and body["status"] == "unlocked" and body["gate"] is None
+    assert conn.wire == ["hunter2\n"]
+
+    attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
+    assert len(attempts) == 1
+    assert attempts[0]["port"] == "COM7" and attempts[0]["unlocked"] is True
+    assert "hunter2" not in str(rig.audit.records)
+    assert "hunter2" not in caplog.text
+    assert "hunter2" not in response.get_data(as_text=True)
+
+    assert rig.post("/api/command", {"port": "COM7", "command": "scanall"}).status_code == 200
+
+
+def test_a_refused_unlock_reports_the_attempts_left_and_keeps_the_gate(rig):
+    conn = rig.open(firmware="", reply=[WRONG_LINE, PROMPT_LINE])
+    rig.start()
+    conn.emit(PROMPT_LINE)
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "nope"}).get_json()
+    assert body["unlocked"] is False and body["status"] == "refused"
+    assert body["gate"]["attempts_left"] == 1 and body["gate"]["notice"] == WRONG_LINE
+    assert conn.wire == ["nope\n"]
+    attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
+    assert attempts[0]["unlocked"] is False and "nope" not in str(rig.audit.records)
+    assert rig.post("/api/command", {"port": "COM7", "command": "scanall"}).status_code == 409
+
+
+def test_an_unlock_the_board_does_not_answer_keeps_the_gate(rig, monkeypatch):
+    conn = rig.open(firmware="")
+    rig.start()
+    conn.emit(PROMPT_LINE)
+    _quick(rig, monkeypatch, unlock_gate={"timeout": 0.05})
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"}).get_json()
+    assert body["unlocked"] is False and body["status"] == "no-answer"
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    assert conn.wire == ["hunter2\n"]
+
+
+def test_unlock_is_refused_when_the_port_is_not_at_a_prompt(rig):
+    conn = rig.open()
+    rig.start()
+    response = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"})
+    assert response.status_code == 409
+    assert conn.wire == []
+    assert "hunter2" not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("body", [
+    {"port": "COM7"}, {"port": "COM7", "password": ""}, {"port": "COM7", "password": 1234},
+    {"password": "hunter2"},
+])
+def test_unlock_needs_a_port_and_a_password(rig, body):
+    conn = rig.open(firmware="")
+    rig.start()
+    conn.emit(PROMPT_LINE)
+    assert rig.post("/api/device/gate-unlock", body).status_code == 400
+    assert conn.wire == []
+
+
+def test_a_password_the_board_cannot_be_sent_is_refused_without_describing_it(rig):
+    conn = rig.open(firmware="")
+    rig.start()
+    conn.emit(PROMPT_LINE)
+
+    def write(_text):
+        raise ValueError("Refusing to send command with embedded control character(s) ['0x7']")
+
+    conn.write = write
+    response = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "bell\x07"})
+    assert response.status_code == 400
+    assert "0x7" not in response.get_data(as_text=True)
+    assert rig.dm.gate("COM7") is not None
+
+
+def test_unlock_requires_login_and_csrf(rig):
+    rig.open(firmware="")
+    rig.start()
+    assert rig.client.post("/api/device/gate-unlock", json={}).status_code == 403
+    anonymous = rig.app.test_client()
+    assert anonymous.post("/api/device/gate-unlock", json={}, headers=HDR).status_code == 401
+
+
+def test_the_state_route_lists_gated_ports(rig):
+    gated = rig.open("COM7", firmware="")
+    rig.open("COM8", firmware="marauder")
+    rig.start()
+    gated.emit(PROMPT_LINE)
+    gated.emit(WRONG_LINE)
+
+    state = rig.client.get("/api/safety-state").get_json()
+    assert state["gates"] == [{
+        "port": "COM7", "prompt": PROMPT_LINE, "notice": WRONG_LINE, "attempts_left": 1}]
+    assert rig.app.test_client().get("/api/safety-state").status_code == 401

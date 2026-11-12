@@ -297,6 +297,52 @@
     if (el) el.addEventListener("change", refreshArmed);
   });
 
+  // Safety state the server holds. `gates` lists the boards waiting at a Dead Man's Switch prompt.
+  // A line typed at that prompt can count as a wrong password and the firmware wipes the board
+  // after too many, so the server refuses every write to such a port except the unlock below.
+  var safetyState = { gates: [] };
+  var safetyRequest = 0;
+  var gatePanel = document.getElementById("gate-panel");
+  function gateFor(port) {
+    return safetyState.gates.filter(function (g) { return g.port === port; })[0] || null;
+  }
+  function renderGatePanel() {
+    if (!gatePanel) return;
+    var gate = selectedPort ? gateFor(selectedPort) : null;
+    gatePanel.hidden = !gate;
+    if (!gate) { document.getElementById("gate-status").textContent = ""; return; }
+    document.getElementById("gate-prompt").textContent =
+      [gate.prompt, gate.notice].filter(Boolean).join("\n") || "(the board printed no prompt text)";
+    document.getElementById("gate-attempts").textContent = Number.isSafeInteger(gate.attempts_left) ?
+      "The firmware reports " + gate.attempts_left + (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
+  }
+  function refreshSafetyState() {
+    var request = ++safetyRequest;
+    return getJSON("/api/safety-state").then(function (state) {
+      if (request !== safetyRequest || !state || !Array.isArray(state.gates)) return;
+      safetyState = state;
+      renderGatePanel();
+      refreshArmed();
+    }).catch(function () { /* keep the last answer; the next device poll asks again */ });
+  }
+  if (gatePanel) gatePanel.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var field = document.getElementById("gate-password");
+    var status = document.getElementById("gate-status");
+    var port = selectedPort, password = field.value;
+    field.value = "";
+    if (!port || !password) { status.textContent = "Type the board's password first."; return; }
+    status.textContent = "Sending the unlock to " + port + "…";
+    postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
+      var answer = res.data || {};
+      if (!res.ok) status.textContent = answer.error || "The unlock could not be sent.";
+      else if (answer.unlocked) setDevMsg("unlocked " + port + ". Press Connect to identify its firmware.");
+      else if (answer.status === "refused") status.textContent = "The board refused that password.";
+      else status.textContent = "The board did not answer. It may still be waiting at its prompt.";
+      return refreshSafetyState();
+    }).catch(function () { status.textContent = "The unlock request failed. Nothing is known about what the board received."; });
+  });
+
   // Native file bridge (desktop shell only, #14): when the QtWebEngine QWebChannel bridge is present,
   // open a REAL OS file dialog and hand back the true absolute path. On the browser build
   // window.ccbridge is undefined, so callers fall back to the manual <input>/text field. Feature-
@@ -542,6 +588,8 @@
       "Previously reported details" : "Last reported details";
     document.getElementById("sel-detail").textContent = show ? reportedDetails(selDev) || "No details reported" : "";
     refreshArmed();
+    renderGatePanel();
+    refreshSafetyState();   // rides the device poll, so a board that reboots into its prompt shows up
   }
   var devTable = document.getElementById("dash-devices");
   if (devTable) {
@@ -559,11 +607,16 @@
   }
   wireBtn("dash-connect", function () {
     if (!selectedPort) { setDevMsg("select a device first", true); return; }
-    setDevMsg("connecting " + selectedPort + "…");
-    postJSON("/api/connect", { port: selectedPort })
+    var port = selectedPort;
+    setDevMsg("connecting " + port + "…");
+    postJSON("/api/connect", { port: port })
       .then(function (r) {
         var fw = r && r.firmware;
-        setDevMsg("connected " + selectedPort + (fw ? " — detected " + fw : " — no firmware detected"));
+        // A board at its Dead Man's Switch prompt is connected but was sent nothing, so it has
+        // no firmware to report yet. The unlock panel on the Selected Device card takes over.
+        setDevMsg(r && r.gate
+          ? "connected " + port + ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it."
+          : "connected " + port + (fw ? " — detected " + fw : " — no firmware detected"));
         refreshDevices();
       })
       .catch(function (err) { setDevMsg("connect failed: " + err, true); });
@@ -1245,6 +1298,7 @@
           else report("wa", "cancelled: " + command);
         } else {
           report("er", "error: " + (res.data.error || res.status));
+          if (res.data.gated) refreshSafetyState();   // the unlock panel is on DEVICE ▸ Dashboard
         }
       })
       .catch(function () { report("er", "error: request failed"); });
