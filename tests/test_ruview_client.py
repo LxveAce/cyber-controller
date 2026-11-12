@@ -219,7 +219,13 @@ def test_a_reply_larger_than_a_megabyte_is_a_bad_reply(fake):
 
     with pytest.raises(RuViewError) as refused:
         client.read_status(server(fake))
-    assert refused.value.kind == "bad_reply"
+    assert refused.value.kind == "bad_reply" and "larger than" in str(refused.value)
+
+    # A reply that is whole within the limit and has more behind it is refused the same way.
+    instead(fake, "/health/ready", b'{"source": "simulated"}' + b" " * (1024 * 1024))
+    with pytest.raises(RuViewError) as refused:
+        client.read_status(server(fake))
+    assert "larger than" in str(refused.value)
 
 
 def test_no_server_on_the_port_is_unreachable(monkeypatch):

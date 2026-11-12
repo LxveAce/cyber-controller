@@ -271,7 +271,9 @@
       scroll.appendChild(tableEl);
       return { scroll, body };
     }
-    function fill(body, rows, labelled) {
+    function fill(shownTable, rows, labelled) {
+      const body = shownTable.body;
+      shownTable.scroll.hidden = rows.length === 0;      // no headings over nothing
       body.textContent = "";
       rows.forEach(values => {
         const row = el("tr");
@@ -381,20 +383,20 @@
       const reading = view.status && text(view.status.source);
       sourceNote.textContent = view.status ? (reading ? "The server reads from: " + reading + "." : "The server did not name what it reads from.") : "";
       latestNoteEl.textContent = view.reachable || view.latest ? latestNote(view.latest) : "";
-      fill(latestTable.body, latestRows(view.latest), true);
+      fill(latestTable, latestRows(view.latest), true);
       const nodeList = nodeRows(view.nodes);
       nodesNote.textContent = view.nodes === null ? (connected ? "The server did not give its nodes." : "") :
         nodeList.length ? "" : "The server lists no nodes. A simulated source has none.";
-      fill(nodesTable.body, nodeList, false);
+      fill(nodesTable, nodeList, false);
       vitalsNoteEl.textContent = connected ? vitalsNote(view.vitals) : "";
-      fill(vitalsTable.body, vitalRows(view.vitals), true);
+      fill(vitalsTable, vitalRows(view.vitals), true);
       const wording = stopWording(view.recording);
       stop.textContent = wording.button;
       stopNote.textContent = wording.note;
       const list = recordingRows(view.recordings);
       recordingsNote.textContent = view.recordingsProblem ? view.recordingsProblem.message :
         view.recordings === null ? "" : list.length ? "" : "The server has no recordings.";
-      fill(recordingsTable.body, list, false);
+      fill(recordingsTable, list, false);
     }
 
     const headers = { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf };

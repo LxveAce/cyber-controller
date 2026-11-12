@@ -212,6 +212,10 @@ test('a connected server shows its source, its reading and that the values are f
   assert.deepEqual(p.cells('Latest reading')[0], ['Motion', 'present_still']);
   assert.deepEqual(p.cells('Latest reading')[4], ['Posture', '—unknown'], 'a dash, and the word for a screen reader');
   assert.match(said, /The server lists no nodes\. A simulated source has none\./);
+  const scroll = title => all(p.cardOf(title), node => node.className === 'ruview-scroll')[0];
+  assert.equal(scroll('Nodes').hidden, true, 'no column headings over an empty list');
+  assert.equal(scroll('Recordings').hidden, true);
+  assert.equal(scroll('Latest reading').hidden, false);
 });
 
 test('the source line is marked live only for a verified live source that is fresh', async () => {
