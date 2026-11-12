@@ -372,7 +372,7 @@ def test_worker_control_exit_retires_exact_operation_and_preserves_primary(monke
         finish(c, fetch)
 
 
-def test_cooldown_outcome_has_no_old_view_or_new_identity():
+def test_inside_the_cooldown_the_finished_check_comes_back_labelled_recent():
     fetch = Fetch()
     fetch.release.set()
     c = uc.UpdateChecker('2.0.1', enabled=False, fetch=fetch, monotonic=lambda: 0)
@@ -380,10 +380,25 @@ def test_cooldown_outcome_has_no_old_view_or_new_identity():
         c.start()
         first = c.request_operation()
         old = wait(c, first.view)
+        again = c.request_operation()
+        assert again.outcome == uc.RequestOutcome(True, 'recent') and again.view == old
+        assert c._active_operation is None, 'no new check was admitted'
+        assert c.operation_view(c.runtime_id, first.view.operation_id) == old
+        assert fetch.calls == 1
+    finally:
+        finish(c, fetch)
+
+
+def test_a_cooldown_with_no_finished_check_in_this_run_has_no_view_and_no_new_identity():
+    fetch = Fetch()
+    fetch.release.set()
+    c = uc.UpdateChecker('2.0.1', enabled=False, fetch=fetch, monotonic=lambda: 0)
+    try:
+        c.start()
+        c._answered_mono = 0            # a check from an earlier run counts toward the cooldown
         denied = c.request_operation()
         assert denied.outcome == uc.RequestOutcome(False, 'cooldown', 60) and denied.view is None
-        assert c._active_operation is None
-        assert c.operation_view(c.runtime_id, first.view.operation_id) == old
+        assert c._active_operation is None and fetch.calls == 0
     finally:
         finish(c, fetch)
 

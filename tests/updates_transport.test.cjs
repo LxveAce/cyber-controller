@@ -149,3 +149,14 @@ test('transient poll failure shows an error, then a coalesced manual retry compl
   assert(states.some(s=>s.kind==='error'));
   owner.suspend();assert.equal(f.timers.size,0);
 });
+
+test('a check inside the cooldown resolves with the result the app already has',async()=>{
+  const f=fixture();const promise=f.client.check(f.control.signal);await flush();
+  f.reply(0,admission('completed',newer,{reason:'recent'}));
+  assert.deepEqual(await promise,newer);assert.equal(f.calls.length,1);assert.equal(f.timers.size,0);
+});
+test('a recent answer with no result is not an admission',async()=>{
+  const f=fixture();const promise=f.client.check(f.control.signal);await flush();
+  f.reply(0,admission('queued',null,{reason:'recent'}));
+  await assert.rejects(promise);assert.equal(f.calls.length,1);
+});

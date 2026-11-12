@@ -1960,9 +1960,16 @@ def create_app(
     @app.route("/api/version")
     @requires_auth
     def api_version():
-        """Running build version for the reform SETTINGS ▸ Updates card. GET only, no network."""
+        """Running version and last completed startup or manual check this run, or null if none has
+        finished. GET reads the checker's state without network access.
+        """
         from src.version import __version__
-        return jsonify({"version": __version__})
+        update = None
+        if availability is not None:
+            finished = availability.checker.latest_completed()
+            if finished is not None:
+                update = availability.terminal(finished)
+        return jsonify({"version": __version__, "update": update})
 
     def _update_error(code, status, retry=None):
         body = {"schema_version": 2, "error": code}
