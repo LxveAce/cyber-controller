@@ -10,6 +10,8 @@ from __future__ import annotations
 import inspect
 import logging
 import math
+import subprocess
+import sys
 import threading
 import time
 import types
@@ -220,6 +222,55 @@ def test_close_terminates_the_crack_tool_and_any_tool_started_after_the_stop(
         assert closing.error is None
         assert converter.terminated.is_set()
         assert cracker.terminated.is_set(), "a tool started after the stop kept running"
+    finally:
+        release.set()
+        closing.finished_within(10)
+
+
+def test_close_terminates_a_real_tool_process(desktop, monkeypatch, tmp_path):
+    spawned = []
+
+    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+        tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        spawned.append(tool)
+        on_proc(tool)
+        tool.wait()
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    live = desktop()
+    start_crack(live, tmp_path, "aircrack")
+    wait_until(lambda: spawned)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close is still waiting for the crack"
+        assert closing.error is None
+        assert spawned[0].poll() is not None, "the tool process is still running"
+    finally:
+        for tool in spawned:
+            tool.kill()
+        closing.finished_within(10)
+
+
+def test_close_gives_up_on_work_that_ignores_the_stop_and_names_it(desktop, monkeypatch, tmp_path):
+    monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 0.3)
+    cracking, release = threading.Event(), threading.Event()
+
+    def run_native(_capture, _wordlist, _on_line, bssid="", should_stop=None):
+        cracking.set()
+        release.wait()
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "run_native", run_native)
+    live = desktop()
+    start_crack(live, tmp_path, "native")
+    assert cracking.wait(5)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close has no limit on work that ignores the stop"
+        assert isinstance(closing.error, DesktopCleanupError)
+        assert str(closing.error).endswith(": crack")
     finally:
         release.set()
         closing.finished_within(10)
