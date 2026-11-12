@@ -836,3 +836,65 @@ def test_identify_returns_nothing_only_when_there_was_no_connection_to_write_to(
     manager = DeviceManager()
     manager.add_device(Device(port="COM7"))
     assert manager.identify("COM7", origin=PERSON, settle=0) is None
+
+
+# ── what arrives while a write waits its turn, and a link that came back ──
+
+def test_a_banner_that_arrives_while_the_probe_waits_to_write_is_not_its_answer(plug):
+    manager, board = plug()               # the board answers no command at all
+    wire = manager._wires[board.port]
+    results = []
+    with wire.lock:                       # the port is busy, so the probe's first line waits
+        probing = threading.Thread(target=lambda: results.append(identify(manager, board)))
+        probing.start()
+        time.sleep(0.2)
+        board.emit("ESP32 Marauder v1.9.1")   # the board speaks unasked in the meantime
+    probing.join(5)
+
+    assert board.wire == ["help"], "a line that drew no answer was followed by another"
+    assert results[0].sent == 1 and not results[0].identified
+    assert manager.port_state(board.port) is PortState.UNKNOWN
+
+
+def test_an_unlock_that_waited_through_a_reconnect_is_not_written(plug):
+    manager, board = plug(on_open=[PROMPT_LINE])
+    wire = manager._wires[board.port]
+    outcome = []
+
+    def unlock():
+        try:
+            outcome.append(manager.unlock_gate(board.port, "hunter2", timeout=0.2, settle=0))
+        except SendRefused as refusal:
+            outcome.append(refusal)
+
+    with wire.lock:                       # the port is busy, so the unlock waits to write
+        waiting = threading.Thread(target=unlock)
+        waiting.start()
+        time.sleep(0.1)
+        board.relink()                    # the link drops and returns on the same connection
+    waiting.join(5)
+
+    assert isinstance(outcome[0], SendRefused), outcome
+    assert board.wire == [], "the password went to whatever is on the link now"
+
+
+def test_a_link_change_waits_for_a_write_in_flight_and_ends_the_run_it_belonged_to(plug):
+    manager, board = plug()
+    bound = manager.bind(board.port)
+    board.hold = threading.Event()
+    sender = threading.Thread(
+        target=lambda: manager.send_text(board.port, "scanall", origin=PERSON, bound=bound))
+    sender.start()
+    assert board.writing.wait(5)
+    relinked = threading.Event()
+    changer = threading.Thread(target=lambda: (board.relink(), relinked.set()))
+    changer.start()
+
+    assert not relinked.wait(0.2)         # the change is not seen in the middle of a write
+    board.hold.set()
+    assert relinked.wait(5)
+    sender.join(5)
+    changer.join(5)
+    with pytest.raises(SendRefused):
+        manager.send_text(board.port, "stopscan", origin=PERSON, bound=bound)
+    assert board.wire == ["scanall"]

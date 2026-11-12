@@ -417,17 +417,23 @@ class DeviceManager:
                 # AutoRouter silently drops every routed command to the dead port. A late callback after a
                 # remove_device finds no device and no-ops.
                 with self._lock:
+                    wire = self._wires.get(_port)
+                    if wire is not None and wire.conn is not _conn:
+                        wire = None
+                if wire is not None:
+                    # A reused connection object can represent a new link incarnation. What was
+                    # proven about the board, and every unlock and run admitted so far, belonged
+                    # to the link that just changed. The change is recorded under the write
+                    # lock, so it is never seen between a write's check and the write itself.
+                    with wire.lock:
+                        wire.proven_at = None
+                        wire.epoch += 1
+                with self._lock:
                     d = self._devices.get(_port)
                     if d is not None and self._connections.get(_port) is _conn:
-                        # A reused connection object can represent a new link incarnation.
                         # A lifecycle event fences an earlier probe even if the live state
                         # has already advanced back to connected before this callback runs.
-                        # What was proven about the board belonged to the link that just changed.
                         self._probe_tokens.pop(_port, None)
-                        wire = self._wires.get(_port)
-                        if wire is not None and wire.conn is _conn:
-                            wire.proven_at = None
-                            wire.epoch += 1
                         d.connected = _conn.is_connected
 
             conn.on_state_change(_reconcile)
@@ -634,6 +640,7 @@ class DeviceManager:
             wire = self._wire_for(port)
         if wire is None or not wire.watch.gated:
             raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
+        epoch = wire.epoch
 
         def answer(text: str) -> None:
             # Under the wire lock like every other write, and released before the wait for the
@@ -643,6 +650,11 @@ class DeviceManager:
                     live = self._wire_for(port) is wire
                 if not live:
                     raise SendRefused(f"The connection on {port} was closed. Nothing was sent.")
+                if wire.epoch != epoch:
+                    # The link dropped and came back while this waited. The password was meant
+                    # for the prompt that was showing before.
+                    raise SendRefused(
+                        f"The connection on {port} dropped and came back. Nothing was sent.")
                 wire.conn.write(text)
 
         try:
