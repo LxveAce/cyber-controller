@@ -107,6 +107,26 @@ def test_an_echo_of_the_password_is_not_a_boot():
     assert watch.gated is True
 
 
+def test_a_board_that_restarts_into_the_prompt_was_not_unlocked():
+    # A wrong password can make the board restart: boot text first, then the prompt again.
+    watch = _gated()
+
+    def send(_line):
+        watch.feed("rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)")
+        threading.Timer(0.05, watch.feed, args=(PROMPT_LINE,)).start()
+
+    assert watch.unlock("nope", send, timeout=1, settle=2) == REFUSED
+    assert watch.gated is True
+
+
+def test_an_unlock_is_reported_once_the_prompt_stays_away():
+    watch = _gated()
+    before = watch.lifted_at
+    assert watch.unlock("hunter2", lambda line: watch.feed("ESP32 Marauder v1.9.1"),
+                        timeout=1, settle=0.05) == UNLOCKED
+    assert watch.lifted_at > before
+
+
 def test_a_late_answer_still_decides():
     silent = _gated()
     assert silent.unlock("hunter2", lambda line: None, timeout=0.05) is None
