@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import atexit
 import logging
+import logging.handlers
 import multiprocessing
 import os
+import re
 import sys
 import threading
 import time
@@ -28,6 +30,13 @@ _UI_LEGACY = {"qt": "desktop", "qtweb": "desktop", "webview": "desktop", "gui": 
               "tk": "web", "tui": "web"}
 _LOG_FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 _LOG_DATE = "%H:%M:%S"
+_LOG_FILE_BYTES = 1024 * 1024
+_LOG_FILE_BACKUPS = 3
+# The web server logs every request line. Two query values in those lines are live credentials:
+# the one-time sign-in token and the Socket.IO session id.
+_URL_SECRET = re.compile(r"""\b((?:token|sid)=)[^&\s"']+""")
+# It also colours them for a terminal. In a file the colour codes are noise.
+_TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 # ── CLI ──────────────────────────────────────────────────────────────
@@ -54,7 +63,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--log-file",
         default=None,
-        help="Optional path to a log file.",
+        help="Path of the log file (default: logs/cyber-controller.log in the user data folder).",
     )
     parser.add_argument(
         "--host",
@@ -140,13 +149,29 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 # ── Logging ──────────────────────────────────────────────────────────
 
-def _setup_logging(level: str, log_file: str | None = None) -> None:
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return _URL_SECRET.sub(r"\1<redacted>", super().format(record))
+
+
+class _FileFormatter(_RedactingFormatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return _TERMINAL_COLOUR.sub("", super().format(record))
+
+
+def _default_log_file() -> Path:
+    return Path.home() / ".cyber-controller" / "logs" / "cyber-controller.log"
+
+
+def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler | None:
+    """Attach the console, ring and file handlers. Returns the file handler, or None when there
+    is no log file."""
     root = logging.getLogger()
     root.setLevel(getattr(logging, level, logging.INFO))
 
     # Console handler
     console = logging.StreamHandler(sys.stderr)
-    console.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_LOG_DATE))
+    console.setFormatter(_RedactingFormatter(_LOG_FORMAT, datefmt=_LOG_DATE))
     root.addHandler(console)
 
     # In-memory ring buffer so Help ▸ Report a Bug can attach recent logs (redacted). Session-only.
@@ -157,7 +182,7 @@ def _setup_logging(level: str, log_file: str | None = None) -> None:
     except Exception:  # noqa: BLE001 — diagnostics capture must never block startup
         pass
 
-    # Optional file handler. It is a diagnostic sink, so a path the process cannot create (its
+    # The log file. It is a diagnostic sink, so a path the process cannot create (its
     # parent is a regular file, it is itself a directory, its drive does not exist, or Python
     # rejects the name) is reported once through the console and ring handlers above and startup
     # continues without it; it must never end the launch in a traceback.
@@ -165,13 +190,18 @@ def _setup_logging(level: str, log_file: str | None = None) -> None:
         try:
             path = Path(log_file)
             path.parent.mkdir(parents=True, exist_ok=True)
-            fh = logging.FileHandler(str(path), encoding="utf-8")
+            fh = logging.handlers.RotatingFileHandler(
+                str(path), maxBytes=_LOG_FILE_BYTES, backupCount=_LOG_FILE_BACKUPS,
+                encoding="utf-8")
         except (OSError, ValueError) as exc:
             log.warning("log file %s could not be opened (%s); logging to the console only",
                         log_file, exc)
-            return
-        fh.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_LOG_DATE))
+            return None
+        # A file outlives the day it was written on, so its lines carry the date as well.
+        fh.setFormatter(_FileFormatter(_LOG_FORMAT))
         root.addHandler(fh)
+        return fh
+    return None
 
 
 # ── Core bootstrapping ──────────────────────────────────────────────
@@ -546,8 +576,18 @@ def main(argv: list[str] | None = None) -> int:
         return esptool.main(_argv[1:])
 
     args = _parse_args(argv)
-    _setup_logging(args.log_level, args.log_file)
+    log_handler = _setup_logging(args.log_level, args.log_file or str(_default_log_file()))
+    try:
+        return _start(args)
+    finally:
+        # The run is over. Release the file so nothing holds it open once main() has returned.
+        if log_handler is not None:
+            logging.getLogger().removeHandler(log_handler)
+            log_handler.close()
 
+
+def _start(args: argparse.Namespace) -> int:
+    """Everything after argument parsing and logging: the one-shot commands, then the interface."""
     # Smart install: reconcile the persistent config (~/.cyber-controller) against this version —
     # migrate-on-upgrade (silent), record the version, and flag a downgrade so the GUI can prompt to
     # keep or back-up-and-start-fresh. Safe + silent for headless/CLI flows.

@@ -115,3 +115,125 @@ def test_main_reaches_the_parser_past_an_unusable_log_file(monkeypatch, root_log
         app.main([])
     assert reached.get("install") is True
     assert len(_warnings(caplog)) == 1
+
+
+# The default log file, its rotation, and what must never be written to it.
+
+REQUEST = '127.0.0.1 - - [11/Nov/2026 21:40:03] "%s" %s %s'
+
+
+def _log_text(handler):
+    handler.flush()
+    with open(handler.baseFilename, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_default_log_file_is_under_the_user_data_directory():
+    from pathlib import Path
+
+    expected = Path.home() / ".cyber-controller" / "logs" / "cyber-controller.log"
+    assert app._default_log_file() == expected
+
+
+def test_file_handler_rotates_at_one_mebibyte_with_three_backups(root_logger, tmp_path):
+    import logging.handlers
+
+    handler = app._setup_logging("INFO", str(tmp_path / "logs" / "cc.log"))
+    assert isinstance(handler, logging.handlers.RotatingFileHandler)
+    assert handler.maxBytes == 1024 * 1024 and handler.backupCount == 3
+    assert handler in root_logger.handlers
+
+
+def test_unusable_path_returns_no_handler(root_logger, tmp_path):
+    assert app._setup_logging("INFO", str(tmp_path)) is None
+
+
+def test_sign_in_token_never_reaches_the_log_file(root_logger, tmp_path):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger("werkzeug").info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
+    text = _log_text(handler)
+    assert "GET /desktop-auth?token=" in text, "the request line itself is still logged"
+    assert "abc" not in text
+
+
+def test_socket_session_ids_never_reach_the_log_file(root_logger, tmp_path):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger("werkzeug").info(
+        REQUEST, "POST /socket.io/?EIO=4&transport=polling&t=PfX1&sid=S3cr3tSid HTTP/1.1", 200, "-")
+    logging.getLogger("werkzeug").info(
+        REQUEST, "GET /socket.io/?EIO=4&sid=S3cr3tSid&transport=polling HTTP/1.1", 200, "-")
+    text = _log_text(handler)
+    assert text.count("/socket.io/?EIO=4") == 2 and "transport=polling" in text
+    assert "S3cr3tSid" not in text
+
+
+def test_network_names_are_not_mistaken_for_session_ids(root_logger, tmp_path):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger("cyber-controller").info("joined ssid=HomeNet bssid=AA:BB:CC:DD:EE:FF")
+    assert "ssid=HomeNet bssid=AA:BB:CC:DD:EE:FF" in _log_text(handler)
+
+
+def test_file_lines_carry_the_date(root_logger, tmp_path):
+    import re
+
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger("cyber-controller").info("dated line")
+    assert re.search(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", _log_text(handler))
+
+
+def test_console_lines_are_redacted_too(root_logger, capsys):
+    app._setup_logging("INFO", "")
+    logging.getLogger("werkzeug").info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
+    err = capsys.readouterr().err
+    assert "GET /desktop-auth?token=" in err and "abc" not in err
+
+
+@pytest.fixture
+def stopped_main(monkeypatch):
+    """main() runs for real up to the install step, which records the logging state and stops."""
+    seen = {}
+
+    def stop():
+        seen["handlers"] = [h for h in logging.getLogger().handlers
+                            if isinstance(h, logging.FileHandler)]
+        raise SystemExit(0)
+
+    import src.core.install as install
+    monkeypatch.setattr(install, "reconcile", stop)
+    return seen
+
+
+def test_main_logs_to_the_default_file_when_none_is_named(root_logger, stopped_main):
+    before = [h for h in root_logger.handlers if isinstance(h, logging.FileHandler)]
+    with pytest.raises(SystemExit):
+        app.main(["--ui", "web"])
+    (handler,) = [h for h in stopped_main["handlers"] if h not in before]
+    assert os.path.samefile(handler.baseFilename, app._default_log_file())
+
+
+def test_log_file_option_still_names_the_file(root_logger, stopped_main, tmp_path):
+    target = tmp_path / "named.log"
+    before = [h for h in root_logger.handlers if isinstance(h, logging.FileHandler)]
+    with pytest.raises(SystemExit):
+        app.main(["--ui", "web", "--log-file", str(target)])
+    (handler,) = [h for h in stopped_main["handlers"] if h not in before]
+    assert os.path.samefile(handler.baseFilename, target)
+
+
+def test_main_releases_the_log_file_when_it_returns(root_logger, stopped_main, tmp_path):
+    target = tmp_path / "released.log"
+    before = list(root_logger.handlers)
+    with pytest.raises(SystemExit):
+        app.main(["--ui", "web", "--log-file", str(target)])
+    assert _file_handlers_added(root_logger, before) == []
+    target.unlink()   # on Windows this fails while any handler still holds the file open
+
+
+def test_terminal_colour_codes_are_not_written_to_the_file(root_logger, tmp_path):
+    # The web server colours the request line of every response that is not a plain 200.
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger("werkzeug").info(
+        REQUEST, "\x1b[31m\x1b[1mGET /missing HTTP/1.1\x1b[0m", 404, "-")
+    text = _log_text(handler)
+    assert '"GET /missing HTTP/1.1" 404 -' in text
+    assert "\x1b" not in text
