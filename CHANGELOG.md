@@ -14,8 +14,13 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An Identify button for a connected board. It asks the board what it runs and names the firmware when the answer proves it.
 - Settings, Safety: "Identify boards as soon as they connect", off by default.
 - Running a macro asks for the values its placeholders need.
+- A macro editor under Operate, Macros. Write a macro step by step, pick commands from the firmware's own list, reorder steps, and save, rename, duplicate or delete it. No device has to be connected. The page asks before unsaved changes are dropped, and a macro changed somewhere else is not overwritten.
+- Macros can be recorded. Press Record, send commands to a connected device from the Console, the Terminal or Broadcast, and the commands become the steps of a new macro with the pauses between them.
+- A step can check the board's reply. "Expect in reply" is a pattern the answer must contain within two seconds, or the macro stops at that step.
 
 ### Changed
+- The macro list shows every saved macro, plain and encrypted, and names the files in the macros folder it left out and why. Two macros with the same name can both be played.
+- A recording stops taking steps at 128 and says how many commands it left out. Its first step no longer carries the time it took to send the first command.
 - Opening the server address in a browser goes to the workspace. The older pages stay reachable at /devices, /flash, /targets, /nodes and /remote.
 - Closing the interface chooser quits. It used to start the desktop interface.
 - The "Web based" choice says it opens in the browser on this computer and names what another device needs.
