@@ -266,6 +266,37 @@ def classify(cmd: str, info: CommandInfo | None = None) -> str:
     return level
 
 
+#: Command prefixes that transmit or disrupt. Most also carry a danger keyword; the rest (``probe``,
+#: ``startportal``, ``evilportal``, ``subghz tx``, ``nfc emulate``, ``rfid emulate``) are labelled
+#: only by their firmware's catalog, so this floor covers them when no catalog entry names the
+#: command. Over-flagging costs one confirmation. Missing a real attack is not acceptable.
+_TRANSMIT_PREFIXES: tuple[str, ...] = (
+    "attack", "deauth", "at+deauth", "beacon", "blespam", "spam", "rickroll", "karma", "probe",
+    "startportal", "evilportal", "sourapple", "jam", "subghz tx", "nfc emulate", "rfid emulate",
+    "wifi_deauth", "ble_cinder", "cinder", "subghz_replay", "replay", "mousejack", "protokill",
+    "tag_disrupt",
+)
+
+
+def command_danger(command: str, firmware: str = "") -> str:
+    """Danger class of the exact text about to be sent to a device running *firmware*.
+
+    The firmware's catalog entry for the command supplies its label (see
+    :meth:`~src.protocols.base.BaseProtocol.command_info`); :func:`classify` adds the keyword
+    scan. A command that is not itself a catalog name also gets the transmit-prefix floor, so
+    typing more after a short safe entry (``nfc`` then ``emulate ...``) is not read as that entry.
+    """
+    from src.protocols import get_protocol
+
+    typed = " ".join(command.split())
+    info = get_protocol(firmware).command_info(command)
+    danger = classify(command, info)
+    is_catalog_name = info is not None and info.name == typed
+    if not danger and not is_catalog_name and typed.lower().startswith(_TRANSMIT_PREFIXES):
+        return LAB_ONLY
+    return danger
+
+
 def worst_of(*levels: str) -> str:
     """Return the highest-severity danger level among *levels*.
 
@@ -331,6 +362,18 @@ def should_confirm(danger: str, settings: dict[str, Any] | None) -> bool:
     confirm = bool(section.get(KEY_CONFIRM_DANGEROUS, True))
     suppressed = bool(section.get(KEY_SUPPRESS_ALL, False))
     return confirm and not suppressed
+
+
+def confirmation_required(danger: str, settings: dict[str, Any] | None) -> bool:
+    """Whether a person must confirm a command of this danger class before it is sent.
+
+    :func:`should_confirm`, except that "suppress all warnings" takes effect only once the
+    one-time notice has been acknowledged (:func:`needs_first_run_disclaimer`). Every send path
+    that reaches a device asks this, so the two settings mean the same thing everywhere.
+    """
+    if needs_first_run_disclaimer(settings):
+        settings = {SAFETY_SECTION: {**_safety_section(settings), KEY_SUPPRESS_ALL: False}}
+    return should_confirm(danger, settings)
 
 
 def tx_hard_block(danger: str, supports_arm: bool, arm_state: str) -> bool:
