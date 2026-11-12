@@ -360,12 +360,22 @@
       dev.health === "no-cli" ? "no CLI" : "";
     return probe ? text + " · Last probe: " + probe : text;
   }
+  // What a connect did. `reply.probe` is there only when the connect itself asked the board what
+  // it runs (the Settings switch), with how many commands that wrote. A board that is still not
+  // identified, or that turns out to be at its gate, may have been written to all the same, so
+  // "nothing was sent" is said only when nothing was.
   function connectMessage(port, reply) {
+    var asked = !!(reply && reply.probe && reply.probe.sent > 0);
     if (reply && reply.gate) {
-      return "connected " + port + ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.";
+      return "connected " + port + (asked ?
+        ". It answered from its Dead Man's Switch prompt when it was asked what it runs. That command may have counted as a failed attempt." :
+        ". It is waiting at its Dead Man's Switch prompt, so nothing was sent to it.");
     }
     if (reply && reply.identified) return "connected " + port + ". Identified as " + reply.firmware + ".";
-    return "connected " + port + ". Not identified yet, and nothing was sent to it.";
+    if (!asked) return "connected " + port + ". Not identified yet. Connecting sent it nothing.";
+    return "connected " + port + (reply.probe.alive ?
+      ". It was asked what it runs and its answer did not say. It is not identified." :
+      ". It was asked what it runs and did not answer. It is not identified.");
   }
   var identifyPanel = document.getElementById("identify-panel");
   var identifyButton = document.getElementById("identify-run");

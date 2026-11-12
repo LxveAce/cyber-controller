@@ -38,6 +38,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A macro with a placeholder that has no value is refused. It used to send the placeholder text to the board.
 - A command keeps its danger label after its placeholders are filled in, and a macro is judged for the firmware of the board it runs on.
 - GhostESP client deauth selects the access point by its own index.
+- A macro stays with the board it was started on. If that board is disconnected or swapped for another on the same port, the macro ends there and sends nothing to the new one.
 - Browser mode opens the browser already signed in on this computer. A fresh install no longer ends at a password prompt.
 - A second launch shows "Cyber Controller is already running" in a message box.
 - A start-up failure (an error before the window, a denied access gate, a port that cannot be bound) shows a message with the path of the log file.

@@ -445,6 +445,33 @@ def test_connect_identifies_the_board_when_the_person_turned_that_on(rig, monkey
     assert built[0].wire == ["help\n", "status\n"]
 
 
+def test_connect_says_what_its_own_probe_sent(rig, monkeypatch, settings):
+    # Off: nothing was written, and the reply says there was no probe.
+    built = _plug(rig, monkeypatch)
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert body["probe"] is None and built[0].wire == []
+
+
+def test_connect_reports_a_probe_that_proved_nothing(rig, monkeypatch, settings):
+    settings(identify=True)
+    built = _plug(rig, monkeypatch)                      # a silent board
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert built[0].wire == ["help\n"]
+    assert body["identified"] is False and body["state"] == "unknown"
+    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": False}
+
+
+def test_connect_reports_a_gate_its_own_probe_ran_into(rig, monkeypatch, settings):
+    settings(identify=True)
+    built = _plug(rig, monkeypatch, reply=[WRONG_LINE])   # silent until typed at
+
+    body = rig.post("/api/connect", {"port": "COM7"}).get_json()
+    assert built[0].wire == ["help\n"]
+    assert body["state"] == "gated" and body["gate"]["attempts_left"] == 1
+    assert body["probe"] == {"sent": 1, "alive": False, "identified": False, "gated": True}
+
+
 def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(
         rig, monkeypatch, settings):
     settings(identify=True)
@@ -466,7 +493,7 @@ def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(
     body = rig.post("/api/connect", {"port": "COM7"}).get_json()
     assert body["state"] == "gated" and body["identified"] is False
     assert body["gate"]["prompt"] == PROMPT_LINE
-    assert built[0].wire == []
+    assert built[0].wire == [] and body["probe"] is None
 
 
 # ── identify: the person asks the board what it runs ──────────────────
@@ -899,6 +926,27 @@ def test_playback_stops_when_the_board_drops_to_its_gate_prompt(rig, tmp_path, m
     result = _finished(done)[0]
     assert result["success"] is False and "Dead Man's Switch" in result["message"]
     assert conn.wire == ["reboot\n"]
+
+
+def test_a_macro_does_not_carry_on_into_a_board_connected_in_its_place(
+        rig, tmp_path, monkeypatch):
+    first = rig.open("COM7", firmware="marauder")
+    slow = Macro(name="Recorded", steps=[MacroStep("help"), MacroStep("status", delay_ms=600)])
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, slow)
+
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    deadline = time.monotonic() + 5
+    while first.wire != ["help\n"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert first.wire == ["help\n"]
+    # The person unplugs the board and connects another one on the same port before step two.
+    assert rig.post("/api/disconnect", {"port": "COM7"}).status_code == 200
+    second = rig.open("COM7", firmware="")
+
+    result = _finished(done)[0]
+    assert result["success"] is False
+    assert "not the connection this was started on" in result["message"]
+    assert first.wire == ["help\n"] and second.wire == []
 
 
 # ── routing rules: armed on the server, shown by the lamp, judged again when they fire ──
