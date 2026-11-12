@@ -254,7 +254,7 @@ def test_a_recovery_code_is_shown_once_and_confirmed_when_it_is_written_down(
     d._make_recovery_code()
     assert pk.recovery_match(shown[0]) == ("recovery_next", recovery_code.secret(shown[0]))
     assert "Not confirmed" in told[-1] and "works all the same" in told[-1]
-    assert "recovery code: set" in d._status.text()
+    assert "recovery code: made, and waits to be confirmed" in d._status.text()
 
     monkeypatch.setattr(d, "_written_down", lambda code: shown.append(code) or True)
     d._make_recovery_code()
@@ -264,6 +264,7 @@ def test_a_recovery_code_is_shown_once_and_confirmed_when_it_is_written_down(
     assert vault.open_vault({"recovery": recovery_code.secret(shown[1])}) is not None
     assert vault.open_vault({"recovery": recovery_code.secret(shown[0])}) is None
     assert "recovery code now" in told[-1]
+    assert "recovery code: set" in d._status.text() and "waits" not in d._status.text()
     assert not any(code in said for code in shown for said in told)
 
 
