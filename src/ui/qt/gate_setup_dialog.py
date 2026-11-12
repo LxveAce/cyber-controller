@@ -13,7 +13,6 @@ Owner-only, defensive use on hardware you own.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -29,8 +28,8 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
+from src.security import access_gate, gate_admin, vault
 from src.security import physical_key as pk
-from src.security import vault
 
 log = logging.getLogger(__name__)
 
@@ -203,40 +202,13 @@ class GateSetupDialog(QDialog):
         if not pw or pw != pw2:
             QMessageBox.warning(self, "Access gate", "Passwords are empty or do not match.")
             return
-        # Gather a factor that already unlocks an EXISTING vault so its 'password' keyslot can be
-        # RE-KEYED under the new password. Mirrors access_gate.set_password_cli: re-key the vault
-        # FIRST and commit the new gate verifier only if that succeeds, so the gate and the vault
-        # never desync. Committing the verifier first (as this did before) left a changed password
-        # that passes the gate but can no longer unwrap the DEK — a permanent, silent vault lockout.
-        unlock = {}
-        # The present key only helps when the vault has a key slot. A key that is in the gate
-        # but not in the vault opens nothing, and offering it would skip the password prompt.
-        if pk.has_physical_key() and vault.is_provisioned() and "key" in vault.factors():
-            ks = pk.present_key_secret()
-            if ks:
-                unlock["key"] = ks
-        if not unlock and vault.is_provisioned() and "password" in vault.factors():
-            current, ok = QInputDialog.getText(
-                self, "Current admin password",
-                "Enter the CURRENT admin password to re-key the encrypted vault:",
-                QLineEdit.Password)
-            if ok and current:
-                unlock["password"] = current.encode("utf-8")
+        # The vault is opened before anything is written, and the change is made in the order
+        # that cannot lose it (src/security/gate_admin.py).
         try:
-            vault.set_factor("password", pw.encode("utf-8"), unlock_with=unlock or None)
-        except vault.NeedExistingFactor:
-            options = []
-            if vault.is_provisioned() and "password" in vault.factors():
-                options.append("the current admin password")
-            if pk.has_physical_key():
-                options.append("insert the physical key")
-            need = " or ".join(options) if options else "an existing unlock factor"
-            QMessageBox.warning(
-                self, "Access gate",
-                "Admin password NOT changed: the encrypted vault could not be unlocked to re-key it. "
-                f"Provide {need} and try again.")
+            gate_admin.change_password(pw, access_gate.open_vault_for_change(self._ask_password))
+        except gate_admin.Refused as refused:
+            QMessageBox.warning(self, "Access gate", f"Admin password NOT changed. {refused}")
             return
-        pk.set_admin_password(pw)
         self._pw1.clear(); self._pw2.clear()
         QMessageBox.information(
             self, "Access gate",
@@ -255,29 +227,29 @@ class GateSetupDialog(QDialog):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         try:
-            kid = pk.create_physical_key(drive)
-        except (OSError, NotADirectoryError) as exc:
-            QMessageBox.critical(self, "Access gate", f"Failed to write the key to {drive}:\n{exc}")
+            kid = gate_admin.enroll_key(
+                drive, access_gate.open_vault_for_change(self._ask_password))
+        except gate_admin.Refused as refused:
+            QMessageBox.warning(self, "Access gate", f"Physical key NOT created. {refused}")
             return
-        secret = pk._read_key_secret(Path(drive) / pk.KEY_FILENAME)
-        unlock = {}
-        if pk.has_admin_password():
-            pwd, ok = QInputDialog.getText(
-                self, "Admin password",
-                "Enter the existing admin password to add this key to the encrypted vault:",
-                QLineEdit.Password)
-            if ok and pwd:
-                unlock["password"] = pwd.encode("utf-8")
-        try:
-            if secret is not None:
-                vault.set_factor("key", secret, unlock_with=unlock or None)
-            QMessageBox.information(self, "Access gate",
-                                   f"Physical key {kid} created on {drive}. Applies on next launch.")
-        except vault.NeedExistingFactor:
-            QMessageBox.warning(self, "Access gate",
-                                "Key written to the USB, but the vault keyslot needs the admin password. "
-                                "Re-create the key and enter the admin password to add it.")
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "Access gate",
+                f"Physical key NOT created: {drive} could not be written.\n{exc}\n"
+                "Nothing was changed.")
+            return
+        QMessageBox.information(self, "Access gate",
+                                f"Physical key {kid} created on {drive}. Applies on next launch.")
         self._refresh()
+
+    def _ask_password(self):
+        """The current admin password, typed now, to open the vault for a change. None if the
+        dialog was dismissed."""
+        typed, ok = QInputDialog.getText(
+            self, "Current admin password",
+            "Enter the CURRENT admin password to open the encrypted vault:",
+            QLineEdit.Password)
+        return typed if ok and typed else None
 
     def _clear(self) -> None:
         # The app refuses to start when a vault exists and no gate is configured, so with a
