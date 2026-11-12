@@ -277,6 +277,21 @@ def _termination_as_interrupt():
             signal.signal(signum, handler)
 
 
+@contextlib.contextmanager
+def _ctrl_c_handed_back():
+    """Always restore the incoming Ctrl+C handler on exit. On Windows, pywebview
+    redirects SIGINT to a flag polled by a window timer. If the window fails to open,
+    that handler would swallow the next interface's interrupts, including forwarded
+    SIGTERM.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        yield
+    finally:
+        if previous is not None:  # None: set from outside Python, and cannot be put back from here
+            signal.signal(signal.SIGINT, previous)
+
+
 def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
                 host="127.0.0.1", port=5000, audit=None) -> int:
     log.info("Launching Flask web remote UI")
@@ -329,7 +344,7 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
         try:
             from src.ui.web.desktop import launch_desktop
             # A pywebview window answers SIGINT by closing, so the signals can be passed on.
-            with _termination_as_interrupt():
+            with _ctrl_c_handed_back(), _termination_as_interrupt():
                 rc = launch_desktop(dm, fe, bus, pool, audit=audit)
             if rc == 0:
                 return rc
@@ -348,7 +363,8 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
                   "Run --ui web to try the browser interface.")
         return 1
 
-    rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+    with _ctrl_c_handed_back():
+        rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
     if rc == 0:
         return rc
     # Fall back to the browser if neither native shell opens. Windowed builds have no console to
