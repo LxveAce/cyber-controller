@@ -50,10 +50,12 @@ def test_platform_neighbour_tables(platform, output, expected):
     assert kwargs["timeout"] > 0
     assert not kwargs.get("shell", False)
     if platform == "win32":
+        assert kwargs.get("creationflags", 0) & 0x08000000
         assert PureWindowsPath(argv[0]).is_absolute()
         assert PureWindowsPath(argv[0]).parts[-2:] == ("System32", "arp.exe")
         assert argv[1:] == ["-a"]
     else:
+        assert kwargs.get("creationflags", 0) == 0
         assert argv == (["ip", "neigh"] if platform == "linux" else ["arp", "-an"])
 
 
