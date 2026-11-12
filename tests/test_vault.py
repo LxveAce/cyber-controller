@@ -281,3 +281,82 @@ def test_set_factor_on_header_missing_salt_raises_need_existing(v):
     v._hdr_path().write_text(_json.dumps(hdr), encoding="utf-8")
     with pytest.raises(v.NeedExistingFactor):
         v.set_factor("password", b"newpass", unlock_with={"password": b"hunter2"})
+
+
+# ── a handle and the vault on disk ───────────────────────────────────
+
+def test_a_handle_goes_stale_when_the_vault_is_replaced_under_it(v):
+    """Another process removes the vault and sets up a new one. A save through the old handle
+    would write data the new header cannot open, so it is refused."""
+    from src.security.macro_storage_owner import StorageUnavailable
+
+    v.set_factor("password", b"one")
+    handle = v.open_vault({"password": b"one"})
+    handle.set("note", "first vault")
+    assert handle.is_current() is True
+
+    v._hdr_path().unlink()
+    v._data_path().unlink()
+    v.set_factor("password", b"two")
+
+    assert handle.is_current() is False
+    with pytest.raises(StorageUnavailable):
+        handle.save({"note": "written through a stale handle"})
+    with pytest.raises(StorageUnavailable):
+        handle.set("note", "written through a stale handle")
+    assert v.open_vault({"password": b"two"}).load() == {}
+
+
+def test_a_handle_stays_current_through_a_password_change(v):
+    v.set_factor("password", b"one")
+    handle = v.open_vault({"password": b"one"})
+
+    v.set_factor("password", b"two", unlock_with={"password": b"one"})
+
+    assert handle.is_current() is True
+    handle.set("note", "kept")
+    assert v.open_vault({"password": b"two"}).get("note") == "kept"
+
+
+def test_a_handle_is_stale_once_the_data_it_saw_is_gone(v):
+    """Data that was there and is gone was removed on purpose, by a wipe or by hand. A later
+    save must not put a file back in its place."""
+    from src.security.macro_storage_owner import StorageUnavailable
+
+    v.set_factor("password", b"one")
+    handle = v.open_vault({"password": b"one"})
+    handle.set("note", "kept")
+
+    v._data_path().unlink()
+
+    assert handle.is_current() is False
+    with pytest.raises(StorageUnavailable):
+        handle.set("note", "back again")
+    assert not v._data_path().exists()
+
+
+def test_a_handle_made_directly_from_a_key_is_always_current(v):
+    """Tests and tools build ``Vault(dek)`` without opening a vault on disk."""
+    assert v.Vault(b"k" * 32).is_current() is True
+
+
+def test_get_bounded_reads_an_entry_without_creating_anything(v):
+    v.set_factor("password", b"one")
+    handle = v.open_vault({"password": b"one"})
+    assert handle.get_bounded("missing", "fallback") == "fallback"
+    assert not v._data_path().exists(), "a read created the data file"
+
+    handle.set("container", "abc")
+    assert handle.get_bounded("container") == "abc"
+    assert handle.get_bounded("missing", "fallback") == "fallback"
+
+
+def test_get_bounded_refuses_a_stale_handle(v):
+    from src.security.macro_storage_owner import StorageUnavailable
+
+    v.set_factor("password", b"one")
+    handle = v.open_vault({"password": b"one"})
+    v._hdr_path().unlink()
+    v.set_factor("password", b"two")
+    with pytest.raises(StorageUnavailable):
+        handle.get_bounded("container")
