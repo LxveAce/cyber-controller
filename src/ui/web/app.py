@@ -3562,6 +3562,11 @@ def _compute_allowed_origins(host: str, port: int) -> list[str]:
     for h in ("127.0.0.1", "localhost"):
         origins.add(f"http://{h}:{port}")
         origins.add(f"https://{h}:{port}")
+    if host in ("::1", "::"):
+        # Include the bracketed IPv6 loopback origin. Otherwise sign-in succeeds but
+        # the browser can't establish a live connection.
+        origins.add(f"http://[::1]:{port}")
+        origins.add(f"https://[::1]:{port}")
     hosts: list[str] = []
     if host in ("0.0.0.0", "::"):
         # On a wildcard bind, LAN browsers send the machine's address as the origin.
