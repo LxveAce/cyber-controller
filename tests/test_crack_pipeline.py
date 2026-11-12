@@ -156,6 +156,62 @@ def test_parse_hashcat_show_ignores_noise() -> None:
     assert parse_hashcat_show("") == []
 
 
+@pytest.mark.parametrize("ssid_field, password_field, ssid, password", [
+    ("LabNet", "made-up-pass", "LabNet", "made-up-pass"),
+    ("$HEX[4c61623a4e6574]", "made-up-pass", "Lab:Net", "made-up-pass"),
+    ("LabNet", "$HEX[706173733a776f7264]", "LabNet", "pass:word"),
+    ("$HEX[4c61623a4e6574]", "$HEX[706173733a776f7264]", "Lab:Net", "pass:word"),
+    ("$HEX[244845585b34315d]", "$HEX[244845585b34325d]", "$HEX[41]", "$HEX[42]"),
+])
+def test_parse_legacy_hashcat_results(ssid_field, password_field, ssid, password):
+    line = f"{'12' * 16}:020000000001:020000000002:{ssid_field}:{password_field}"
+    assert parse_hashcat_show(line) == [
+        {"ssid": ssid, "bssid": "020000000001", "password": password}
+    ]
+
+
+def test_parse_hashcat_original_hash_with_hex_password():
+    assert parse_hashcat_show(f"{_HASHLINE}:$HEX[706173733a776f7264]") == [
+        {"ssid": "TestNet", "bssid": "aabbccddeeff", "password": "pass:word"}
+    ]
+
+
+def test_parse_hashcat_results_continue_after_unrecognized_line():
+    valid = f"{'34' * 16}:020000000001:020000000002:LabNet:made-up-pass"
+    assert parse_hashcat_show(f"not:a:result\n{valid}\nStatus: Exhausted") == [
+        {"ssid": "LabNet", "bssid": "020000000001", "password": "made-up-pass"}
+    ]
+
+
+@pytest.mark.parametrize("prefix", [
+    _HASHLINE,
+    f"{'56' * 16}:020000000001:020000000002:LabNet",
+])
+@pytest.mark.parametrize("password", ["pa:ss:word", " padded password ", "$HEX[xyz]", "$HEX[1]"])
+def test_hashcat_plain_password_is_preserved(prefix, password):
+    creds = parse_hashcat_show(f"{prefix}:{password}\n")
+    assert len(creds) == 1
+    assert creds[0]["password"] == password
+
+
+def test_original_hash_essid_is_not_hex_decoded_twice():
+    hashline = _HASHLINE.replace("546573744e6574", "244845585b34315d")
+    assert parse_hashcat_show(f"{hashline}:made-up-pass")[0]["ssid"] == "$HEX[41]"
+
+
+@pytest.mark.parametrize("line", [
+    "bad:020000000001:020000000002:LabNet:password",
+    f"{'12' * 16}:bad:020000000002:LabNet:password",
+    f"{'12' * 16}:020000000001:bad:LabNet:password",
+    f"{'12' * 16}:020000000001:020000000002:LabNet",
+    "WPA*not-a-hash:password",
+    f"{_HASHLINE}:$HEX[ff]",
+])
+def test_hashcat_invalid_result_does_not_hide_later_success(line):
+    expected = {"ssid": "TestNet", "bssid": "aabbccddeeff", "password": "made-up-pass"}
+    assert parse_hashcat_show(f"{line}\n{_HASHLINE}:made-up-pass") == [expected]
+
+
 def test_parse_aircrack_output() -> None:
     assert parse_aircrack_output("KEY FOUND! [ correcthorse ]") == "correcthorse"
     assert parse_aircrack_output("      KEY FOUND! [ p@ss w0rd ]  ") == "p@ss w0rd"

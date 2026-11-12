@@ -330,19 +330,34 @@ def _essid_from_hashline(hashline: str) -> tuple[str, str]:
     return (bssid, ssid)
 
 
-def parse_hashcat_show(text: str) -> list[dict]:
-    """Parse ``hashcat -m 22000 --show`` output into cracked creds.
+_HASHCAT_HEX_RE = re.compile(r"\$HEX\[(?:[0-9a-fA-F]{2})*\]")
 
-    Each cracked line is ``<hashline>:<password>``. The 22000 hashline contains no ``:`` (its own
-    fields are ``*``-separated), so a split on the FIRST ``:`` cleanly separates it from a password
-    that may itself contain colons. Returns [{ssid, bssid, password}, ...] (possibly empty)."""
+
+def parse_hashcat_show(text: str) -> list[dict]:
+    """Read original-hash and legacy mode-22000 results into SSID/BSSID/password records."""
     creds: list[dict] = []
     for ln in text.splitlines():
-        ln = ln.strip()
-        if not ln.startswith("WPA*") or ":" not in ln:
-            continue
-        hashline, password = ln.split(":", 1)
-        bssid, ssid = _essid_from_hashline(hashline)
+        if ln.startswith("WPA*"):
+            hashline, separator, password = ln.partition(":")
+            if not separator or not is_wpa_hashline(hashline):
+                continue
+            bssid, ssid = _essid_from_hashline(hashline)
+        else:
+            parts = ln.split(":", 4)
+            if len(parts) != 5:
+                continue
+            digest, bssid, station, ssid, password = parts
+            if (not re.fullmatch(r"[0-9a-fA-F]{32}", digest)
+                    or not _is_mac_hex(bssid) or not _is_mac_hex(station)):
+                continue
+            # Hashcat hex-encodes colons in ESSIDs, so later separators belong to the password.
+            if _HASHCAT_HEX_RE.fullmatch(ssid):
+                ssid = bytes.fromhex(ssid[5:-1]).decode("utf-8", "replace")
+        if _HASHCAT_HEX_RE.fullmatch(password):
+            try:
+                password = bytes.fromhex(password[5:-1]).decode("utf-8")
+            except UnicodeDecodeError:
+                continue
         creds.append({"ssid": ssid, "bssid": bssid, "password": password})
     return creds
 
