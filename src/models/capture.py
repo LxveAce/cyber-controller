@@ -82,6 +82,7 @@ class CaptureRecord:
 
     crack_status: str = "uncracked"      # uncracked | running | cracked | no-key | unsupported
     password: str = ""
+    password_hex: str = ""               # the recovered key as hex when its bytes are not text
     crack_detail: str = ""
     wordlist: str = ""
 
@@ -152,6 +153,7 @@ class CaptureRecord:
             "hashes_extracted": self.hashes_extracted,
             "crack_status": self.crack_status,
             "password": self.password,
+            "password_hex": self.password_hex,
             "crack_detail": self.crack_detail,
             "wordlist": self.wordlist,
             "raw": self.raw,
