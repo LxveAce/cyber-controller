@@ -650,7 +650,7 @@ def test_a_macro_runs_with_its_values_filled_in(rig, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("variables", [["TARGET_INDEX"], "3", {"TARGET_INDEX": {"x": 1}},
-                                       {"TARGET_INDEX": True}])
+                                       {"TARGET_INDEX": True}, {"TARGET_INDEX": "9" * 300}])
 def test_macro_values_must_be_plain_text(rig, tmp_path, monkeypatch, variables):
     conn = rig.open("COM7", firmware="marauder")
     _macros(rig, tmp_path, monkeypatch, _steps("select -a {{TARGET_INDEX}}"))
@@ -708,6 +708,7 @@ def test_a_run_that_is_declined_is_not_reported_as_started(rig, tmp_path, monkey
     assert response.status_code == 409
     assert "still playing" in response.get_json()["error"]
     assert conn.wire == [] and done == []
+    assert "macro_run" not in rig.audit.actions()
 
 
 def test_macro_steps_use_the_firmware_terminator(rig, tmp_path, monkeypatch):
