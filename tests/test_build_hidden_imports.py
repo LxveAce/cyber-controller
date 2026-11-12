@@ -252,6 +252,60 @@ def test_the_windows_check_names_only_what_the_build_would_skip(build_script):
     build_script._require_windows_runtime(available=lambda name: True)
 
 
+def test_the_version_resource_names_the_version_in_numbers_and_in_full(build_script):
+    text = build_script._version_info("2.1.0-beta.1")
+
+    assert "filevers=(2, 1, 0, 0)" in text and "prodvers=(2, 1, 0, 0)" in text
+    assert "StringStruct('ProductVersion', '2.1.0-beta.1')" in text
+    assert "StringStruct('FileVersion', '2.1.0-beta.1')" in text
+    assert "StringStruct('ProductName', 'Cyber Controller')" in text
+    assert "StringStruct('OriginalFilename', 'CyberController.exe')" in text
+    assert "filevers=(12, 0, 34, 0)" in build_script._version_info("12.0.34")
+    # PyInstaller reads the file as one expression made of these calls and nothing else.
+    called = {node.func.id for node in ast.walk(ast.parse(text, mode="eval"))
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    assert called == {"VSVersionInfo", "FixedFileInfo", "StringFileInfo", "StringTable",
+                      "StringStruct", "VarFileInfo", "VarStruct"}
+    with pytest.raises(ValueError):
+        build_script._version_info("beta")
+
+
+def test_the_version_resource_is_handed_to_pyinstaller_only_when_given(build_script,
+                                                                        monkeypatch, tmp_path):
+    without = assemble(build_script, monkeypatch, "Windows")
+    assert "--version-file" not in without
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    given = build_script._assemble_command(True, available=lambda name: True,
+                                           version_file=tmp_path / "version_info.txt")
+    assert values_after(given, "--version-file") == [str(tmp_path / "version_info.txt")]
+
+
+def test_a_windows_build_writes_the_version_of_the_source_into_its_resource(build_script,
+                                                                            monkeypatch,
+                                                                            tmp_path):
+    from src.version import __version__
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(build_script, "_ROOT", tmp_path)
+    monkeypatch.syspath_prepend(str(ROOT))
+    monkeypatch.setattr(build_script, "_require_windows_runtime", lambda: None)
+    seen = {}
+
+    def assemble_command(onedir, **kwargs):
+        seen.update(kwargs)
+        return ["fake-pyinstaller"]
+
+    monkeypatch.setattr(build_script, "_assemble_command", assemble_command)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=0))
+
+    assert build_script._build() == 0
+    written = tmp_path / "build" / "version_info.txt"
+    assert seen["version_file"] == written
+    assert f"StringStruct('ProductVersion', {__version__!r})" in written.read_text("utf-8")
+
+
 def test_build_hands_the_assembled_command_to_pyinstaller(build_script, monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])

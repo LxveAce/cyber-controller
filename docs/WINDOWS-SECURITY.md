@@ -147,8 +147,8 @@ the thing to actually worry about (and would mean something is wrong with the bu
 ```bash
 git clone --recurse-submodules https://github.com/LxveAce/cyber-controller
 cd cyber-controller
-pip install .
-python build.py        # produces the same dist/CyberController.exe
+python -m pip install --no-deps -r requirements-build-windows.txt
+python build.py        # dist/CyberController.exe, from the package versions the release used
 ```
 
 ---

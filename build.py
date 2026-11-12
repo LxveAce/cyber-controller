@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -55,6 +56,35 @@ def _require_windows_runtime(available=None) -> None:
         raise RuntimeError(
             "This environment cannot build the whole Windows app. Not installed: "
             + ", ".join(missing) + '. Install with: pip install ".[desktop]"')
+
+
+def _version_info(version: str) -> str:
+    """The version resource of the Windows executable, in the form PyInstaller reads.
+
+    Without it the file's Properties page is empty and nothing tells one CyberController.exe
+    from another. Windows wants four numbers, so a beta of 2.1.0 is 2.1.0.0 there and carries
+    its full name in the text fields.
+    """
+    number = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if number is None:
+        raise ValueError(f"{version!r} does not begin with X.Y.Z")
+    four = (*map(int, number.groups()), 0)
+    strings = {"CompanyName": "LxveAce", "FileDescription": "Cyber Controller",
+               "FileVersion": version, "InternalName": _NAME,
+               "OriginalFilename": f"{_NAME}.exe", "ProductName": "Cyber Controller",
+               "ProductVersion": version}
+    rows = ",\n        ".join(f"StringStruct({key!r}, {value!r})"
+                             for key, value in strings.items())
+    return f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={four}, prodvers={four}, mask=0x3f, flags=0x0, OS=0x40004,
+                    fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+        {rows}])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"""
 
 
 def _tool_pack_files(tools_dir: Path, system: str) -> list[Path]:
@@ -118,8 +148,12 @@ def _module_available(name: str) -> bool:
     return True
 
 
-def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]:
-    """The PyInstaller argv for this checkout; optional inputs are decided through *available*."""
+def _assemble_command(onedir: bool, *, available=_module_available,
+                      version_file: Path | None = None) -> list[str]:
+    """The PyInstaller argv for this checkout; optional inputs are decided through *available*.
+
+    *version_file* is the Windows version resource to put into the executable, if any.
+    """
     cmd: list[str] = [
         sys.executable, "-m", "PyInstaller",
         # Non-interactive: overwrite an existing dist/ without the "…will be REMOVED! Continue? (y/N)"
@@ -132,6 +166,8 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
 
     if _ICON.exists():
         cmd.extend(["--icon", str(_ICON)])
+    if version_file is not None:
+        cmd.extend(["--version-file", str(version_file)])
 
     # Splash screen — CRITICAL UX for the ONEFILE build only: a --onefile --windowed exe extracts ~80MB
     # to a temp dir on launch (10-20s on first run / slow disks) with NO visible feedback, so users think
@@ -357,7 +393,15 @@ def _build() -> int:
     print(f"Icon     : {_ICON if _ICON.exists() else '(not found, skipping)'}")
     print()
 
-    cmd = _assemble_command(onedir)
+    version_file = None
+    if platform.system() == "Windows":
+        sys.path.insert(0, str(_ROOT))
+        from src.version import __version__
+        version_file = _ROOT / "build" / "version_info.txt"
+        version_file.parent.mkdir(exist_ok=True)
+        version_file.write_text(_version_info(__version__), encoding="utf-8")
+        print(f"Version  : {__version__}")
+    cmd = _assemble_command(onedir, version_file=version_file)
 
     print(f"Running: {' '.join(cmd)}")
     print()
