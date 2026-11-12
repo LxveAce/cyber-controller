@@ -115,12 +115,33 @@ def test_the_gate_is_forgotten_when_the_connection_closes(open_port):
     assert manager.gate(conn.port) is None
 
 
+def test_a_dropped_connection_is_not_reported_as_gated(open_port):
+    manager, conn = open_port(on_open=[PROMPT_LINE])
+    conn.is_connected = False
+
+    assert manager.gate(conn.port) is None
+    with pytest.raises(dm_module.SendRefused):
+        manager.unlock_gate(conn.port, "hunter2", timeout=0.05)
+    assert conn.writes == []
+
+
 def test_unlock_writes_exactly_one_line_and_lifts_the_gate(open_port):
     manager, conn = open_port(on_open=[PROMPT_LINE], reply=["ESP32 Marauder v1.9.1"])
 
-    assert manager.unlock_gate(conn.port, "hunter2", timeout=1) == UNLOCKED
+    assert manager.unlock_gate(conn.port, "hunter2", timeout=1, settle=0.05) == UNLOCKED
     assert conn.writes == ["hunter2"]
     assert manager.gate(conn.port) is None
+
+
+def test_the_probe_gives_a_freshly_unlocked_board_time_to_show_its_prompt_again(open_port):
+    manager, conn = open_port(on_open=[PROMPT_LINE], reply=["rst:0x1 (POWERON_RESET)"])
+    assert manager.unlock_gate(conn.port, "nope", timeout=1, settle=0.0) == UNLOCKED
+    conn.writes.clear()
+    conn._reply = []
+    threading.Timer(0.1, conn.emit, args=(PROMPT_LINE,)).start()
+
+    assert manager.probe(conn.port, settle=2.0) is None
+    assert conn.writes == []
 
 
 def test_a_refused_unlock_keeps_the_gate_and_the_attempt_count(open_port):

@@ -393,10 +393,11 @@ def test_connect_to_an_ordinary_board_still_identifies_it(rig, monkeypatch):
 
 
 def test_unlock_writes_exactly_one_line_and_keeps_the_password_out_of_every_record(
-        rig, caplog):
+        rig, caplog, monkeypatch):
     conn = rig.open(firmware="", reply=["ESP32 Marauder v1.9.1"])
     rig.start()
     conn.emit(PROMPT_LINE)
+    _quick(rig, monkeypatch, unlock_gate={"settle": 0.05})
 
     with caplog.at_level(logging.DEBUG):
         response = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "hunter2"})
@@ -427,6 +428,19 @@ def test_a_refused_unlock_reports_the_attempts_left_and_keeps_the_gate(rig):
     attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
     assert attempts[0]["unlocked"] is False and "nope" not in str(rig.audit.records)
     assert rig.post("/api/command", {"port": "COM7", "command": "scanall"}).status_code == 409
+
+
+def test_a_board_that_restarts_after_a_wrong_password_is_not_reported_unlocked(
+        rig, monkeypatch):
+    conn = rig.open(firmware="", reply=["rst:0x1 (POWERON_RESET),boot:0x13", PROMPT_LINE])
+    rig.start()
+    conn.emit(PROMPT_LINE)
+
+    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "nope"}).get_json()
+    assert body["unlocked"] is False and body["status"] == "refused"
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    attempts = [details for action, details in rig.audit.records if action == "gate_unlock"]
+    assert attempts[0]["unlocked"] is False
 
 
 def test_an_unlock_the_board_does_not_answer_keeps_the_gate(rig, monkeypatch):

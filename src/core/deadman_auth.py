@@ -7,6 +7,7 @@ the auth challenge across headed/headless modes.
 import logging
 import re
 import threading
+import time
 from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class GateWatch:
         self.prompt = ""
         self.notice = ""
         self.attempts_left: Optional[int] = None
+        self.lifted_at = 0.0  # time.monotonic() of the last lift, for the caller's settle window
         self._unlock_sent = False
         self._in_flight: Optional[str] = None
         self._answer: Optional[str] = None
@@ -118,6 +120,7 @@ class GateWatch:
                 answer = REFUSED
             elif kind == UNLOCKED or (self._unlock_sent and self._moved_on(line)):
                 self.gated, self.prompt, self.notice, self.attempts_left = False, "", "", None
+                self.lifted_at = time.monotonic()
                 answer = UNLOCKED
             else:
                 return
@@ -137,11 +140,15 @@ class GateWatch:
         with self._changed:
             return self._changed.wait_for(lambda: self.gated, timeout)
 
-    def unlock(self, password: str, send: Callable[[str], None], timeout: float) -> Optional[str]:
+    def unlock(self, password: str, send: Callable[[str], None], timeout: float,
+               settle: float = 0.0) -> Optional[str]:
         """Answer the prompt with *password* in exactly one write and report what the device said:
         :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when it said nothing within *timeout*.
         A late answer still moves the gate. The password is kept only for the length of this call,
-        to tell its echo from a boot."""
+        to tell its echo from a boot.
+
+        A board that restarts after a wrong password prints boot text too, then the prompt again.
+        So an unlock is reported only if the prompt stays away for *settle* seconds."""
         auth = DeadManAuth()
         auth.set_auth_handler(lambda: password)
         with self._one_unlock:
@@ -153,6 +160,9 @@ class GateWatch:
                 sent = True
                 with self._changed:
                     self._changed.wait_for(lambda: self._answer is not None, timeout)
+                    if self._answer == UNLOCKED and self._changed.wait_for(
+                            lambda: self.gated, settle):
+                        return REFUSED
                     return self._answer
             finally:
                 with self._changed:

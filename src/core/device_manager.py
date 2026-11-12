@@ -456,7 +456,9 @@ class DeviceManager:
     def _gate_for(self, port: str) -> _Gate | None:
         """The gate record for the live connection on *port*. Call with the lock held."""
         gate = self._gates.get(port)
-        return gate if gate is not None and gate.conn is self._connections.get(port) else None
+        if gate is None or gate.conn is not self._connections.get(port):
+            return None
+        return gate if gate.conn.is_connected else None
 
     def gate(self, port: str) -> GateWatch | None:
         """The watch for *port* while its board is waiting at a Dead Man's Switch prompt, else
@@ -465,7 +467,8 @@ class DeviceManager:
             gate = self._gate_for(port)
         return gate.watch if gate is not None and gate.watch.gated else None
 
-    def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0) -> str | None:
+    def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0,
+                    settle: float = GATE_SETTLE_SECONDS) -> str | None:
         """Answer the Dead Man's Switch prompt on *port* with *password*. This is the one write a
         gated port accepts. Returns what the device said (see :meth:`GateWatch.unlock`).
 
@@ -476,7 +479,7 @@ class DeviceManager:
             gate = self._gate_for(port)
         if gate is None or not gate.watch.gated:
             raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
-        return gate.watch.unlock(password, gate.conn.write, timeout)
+        return gate.watch.unlock(password, gate.conn.write, timeout, settle)
 
     def send_text(self, port: str, command: str) -> None:
         """Write one command line to the device on *port*. Every surface sends through here.
@@ -516,13 +519,14 @@ class DeviceManager:
         makes sense (e.g. a UI connect flow, in a background thread), rather than on every open.
 
         The probe writes ``help`` and ``status``. At a Dead Man's Switch prompt those lines can
-        count as wrong passwords, so the port gets until *settle* seconds after it opened to show a
-        prompt, and a gated port is not probed at all (``None``).
+        count as wrong passwords, so the port gets *settle* seconds to show a prompt, counted from
+        when it opened or from when its gate last lifted, and a gated port is not probed at all
+        (``None``).
         """
         with self._lock:
             gate = self._gate_for(port)
         if gate is not None and gate.watch.wait_for_prompt(
-                gate.opened_at + settle - time.monotonic()):
+                max(gate.opened_at, gate.watch.lifted_at) + settle - time.monotonic()):
             return None
         with self._lock:
             dev = self._devices.get(port)
