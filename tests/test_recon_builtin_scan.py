@@ -1003,6 +1003,21 @@ def test_recorded_command_uses_port_shorthand(engine, ports, expected):
     assert result.command == f"builtin -p {expected} 127.0.0.1"
 
 
+def test_recorded_command_says_when_live_host_discovery_was_skipped(engine):
+    from src.core.recon.targets import parse_targets
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1"),
+        engine.BuiltinOptions(ports=(22,), discovery=False, names=False),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: True,
+        scan_id="command",
+    )
+    assert result.command == "builtin -Pn -p 22 127.0.0.1"
+
+
 def test_malformed_certificate_gives_one_warning_and_no_names(engine):
     from cryptography import x509
     from cryptography.hazmat.primitives import serialization
