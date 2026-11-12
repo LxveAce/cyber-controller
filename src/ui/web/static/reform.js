@@ -408,6 +408,20 @@
     });
   }
 
+  // Run fn the first time el carries the "on" class, which is how a view or sub-tab becomes visible.
+  // Reads that start a process or reach the network on the host wait for this instead of running
+  // when the page loads.
+  function whenFirstShown(el, fn) {
+    var observer = new MutationObserver(check);
+    function check() {
+      if (!el.classList.contains("on")) return;
+      observer.disconnect();
+      fn();
+    }
+    observer.observe(el, { attributes: true, attributeFilter: ["class"] });
+    check();
+  }
+
   // ── Dashboard device actions (Connect / Disconnect / Scan) ─────────
   var selectedPort = null;
   var lastDevices = [];
@@ -2332,7 +2346,8 @@
           : '<option value="">no removable drives detected</option>';
       }).catch(function () { drvSel.innerHTML = '<option value="">drive scan unavailable</option>'; });
     }
-    loadDrives();
+    // The scan starts PowerShell on Windows, so it waits until the Software OS tab is opened.
+    whenFirstShown(document.getElementById("subpanel-device-sw"), loadDrives);
     if (rescan) rescan.addEventListener("click", function (e) { e.preventDefault(); loadDrives(); });
 
     if (flash) flash.addEventListener("click", function () {
@@ -2486,7 +2501,8 @@
       if (!panel.hidden) renderCrackPanel(panel);
     });
     if (reBtn) reBtn.addEventListener("click", function () { initCrack(); });
-    initCrack();
+    // Detection probes tool versions and asks PowerShell about Defender, so it waits for the view.
+    whenFirstShown(document.getElementById("view-crack"), initCrack);
   })();
 
   // ── DEVICE ▸ Flipper Zero: qFlipper provisioning + device-management ops ──
@@ -2635,21 +2651,39 @@
     }
     html += '<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap;align-items:center">' +
       '<input class="field mono" id="orbic-pw" type="password" aria-label="Orbic admin password" placeholder="Orbic admin / WiFi password" style="width:200px">' +
-      '<button class="btn acc" id="orbic-install">Install rayhunter</button></div>' +
+      '<button class="btn acc" id="orbic-install">Install rayhunter</button>' +
+      '<button class="btn sm" data-orbic="refresh">Check again</button></div>' +
       '<div class="footnote" style="margin-top:4px">Installer: ' + (d.installer_present ? "ready" : "downloads on first use") + ".</div>";
     body.innerHTML = html;
   }
   function initOrbic() {
-    if (!document.getElementById("orbic-body")) return;
+    var body = document.getElementById("orbic-body");
+    if (!body) return;
+    body.textContent = "checking…";
     getJSON("/api/rayhunter").then(renderOrbic).catch(function () {
-      var b = document.getElementById("orbic-body");
-      if (b) b.textContent = "rayhunter status unavailable";
+      var again = document.createElement("button");
+      again.className = "btn sm";
+      again.setAttribute("data-orbic", "refresh");
+      again.textContent = "Check again";
+      body.textContent = "rayhunter status unavailable. ";
+      body.appendChild(again);
     });
   }
   (function wireOrbic() {
     var card = document.getElementById("orbic-card");
     if (!card) return;
     card.addEventListener("click", function (e) {
+      // The status read connects to the Orbic's address and starts PowerShell, so it runs when the
+      // user opens the card or asks for a check. A card restored open at load waits for that.
+      if (e.target.closest("summary")) {
+        if (!card.open) initOrbic();
+        return;
+      }
+      if (e.target.closest('[data-orbic="refresh"]')) {
+        e.preventDefault();
+        initOrbic();
+        return;
+      }
       var snap = e.target.closest('[data-orbic="snapshot"]');
       if (snap) {
         e.preventDefault();
@@ -2716,7 +2750,6 @@
         btn.textContent = "Install rayhunter";
       });
     });
-    initOrbic();
   })();
 
   // ── CRACK ▸ Wordlists: bundled + installed picker, on-demand catalog download, bring-your-own ─
