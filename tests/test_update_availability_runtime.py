@@ -779,7 +779,7 @@ def test_qt_finalizer_with_inert_import_surface_preserves_actual_start_control(i
     from src.ui.web import desktop_qt
     # These names are never instantiated: the exact launcher fails at server.start before Qt setup.
     names = {
-        "QtCore": "QFile QIODevice QObject QSettings Qt QUrl pyqtSlot",
+        "QtCore": "QFile QIODevice QObject QSettings Qt QTimer QUrl pyqtSlot",
         "QtGui": "QDesktopServices QKeySequence", "QtWebChannel": "QWebChannel",
         "QtWebEngineWidgets": "QWebEnginePage QWebEngineScript QWebEngineSettings QWebEngineView",
         "QtWidgets": "QAction QApplication QFileDialog QMainWindow QMenu QSystemTrayIcon",
