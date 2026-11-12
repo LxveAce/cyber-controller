@@ -430,6 +430,9 @@ def run_scan(
     resolution_failed = False
     closing = set()
 
+    def stopped():
+        return should_cancel() or result.state == "failed"
+
     async def close_connection(writer):
         try:
             await _close(writer, options.timeout_s, closing)
@@ -444,7 +447,7 @@ def run_scan(
     async def resolved_targets():
         nonlocal resolution_failed
         for spec in targets.specs:
-            if should_cancel():
+            if stopped():
                 return
             name = spec if re.search(r"[a-zA-Z]", spec) and ":" not in spec else ""
             try:
@@ -455,7 +458,7 @@ def run_scan(
                         None,
                         type=socket.SOCK_STREAM,
                         timeout=options.timeout_s,
-                        should_cancel=should_cancel,
+                        should_cancel=stopped,
                     )
                 for address in expand(
                     TargetSet((spec,), 1, targets.public),
@@ -485,7 +488,7 @@ def run_scan(
 
         async def probe(address, port, services):
             async with semaphore:
-                if should_cancel() or result.state == "failed":
+                if stopped():
                     return None
                 found = Port(protocol="tcp", port=port)
                 try:
@@ -503,7 +506,7 @@ def run_scan(
                 found.state, found.reason = "open", "syn-ack"
                 found.service = _table_service(port)
                 try:
-                    if services and not should_cancel():
+                    if services and not stopped():
                         try:
                             service, tls = await _service(
                                 address, port, reader, writer, options.timeout_s, result.warnings
@@ -511,7 +514,7 @@ def run_scan(
                         except (ssl.SSLError, TimeoutError):
                             original, writer = writer, None
                             await close_connection(original)
-                            if should_cancel() or result.state == "failed":
+                            if stopped():
                                 return found
                             reader, writer = await asyncio.wait_for(
                                 open_connection(address, port), options.timeout_s
@@ -543,7 +546,7 @@ def run_scan(
             found = []
 
             async def worker():
-                while not should_cancel() and result.state != "failed":
+                while not stopped():
                     port = next(pending, None)
                     if port is None:
                         return
@@ -563,9 +566,9 @@ def run_scan(
                 await asyncio.gather(*workers, return_exceptions=True)
             return sorted(found, key=lambda item: item.port)
 
-        async for address, name in resolved_targets():
-            if should_cancel():
-                break
+        async def scan_host(address, name):
+            if stopped():
+                return
             host = Host(
                 status="up",
                 reason="user-set",
@@ -578,7 +581,7 @@ def run_scan(
             if options.discovery:
                 discovered = await scan_ports(address, DISCOVERY_PORTS, False)
                 if len(discovered) != len(DISCOVERY_PORTS):
-                    break
+                    return
                 answered = next((port for port in discovered if port.state == "open"), None)
                 answered = answered or next((p for p in discovered if p.state == "closed"), None)
                 host.status = "up" if answered else "down"
@@ -586,7 +589,7 @@ def run_scan(
             if host.status == "up":
                 ports = await scan_ports(address, options.ports, options.services)
                 if len(ports) != len(options.ports):
-                    break
+                    return
                 for state in ("closed", "filtered"):
                     group = [port for port in ports if port.state == state]
                     if len(group) > 10:
@@ -615,8 +618,8 @@ def run_scan(
                                 and name not in {n.name for n in host.hostnames}
                             ):
                                 host.hostnames.append(Hostname(name=name))
-                if options.names and not should_cancel():
-                    name = await _reverse_name(address, options.timeout_s, should_cancel)
+                if options.names and not stopped():
+                    name = await _reverse_name(address, options.timeout_s, stopped)
                     if name:
                         host.hostnames.append(Hostname(name=name, type="PTR"))
             host.ended_at = int(now())
@@ -625,6 +628,23 @@ def run_scan(
             on_host(host)
             if targets.count:
                 on_progress(min(99, len(result.hosts) * 100 // targets.count))
+
+        hosts = set()
+        try:
+            async for address, name in resolved_targets():
+                if len(hosts) >= 64:
+                    completed, _ = await asyncio.wait(hosts, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.gather(*completed)
+                    hosts.difference_update(completed)
+                if stopped():
+                    break
+                hosts.add(asyncio.create_task(scan_host(address, name)))
+            await asyncio.gather(*hosts)
+        finally:
+            for task in hosts:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*hosts, return_exceptions=True)
 
     async def scan_and_close():
         try:
@@ -646,6 +666,12 @@ def run_scan(
         result.state = "cancelled" if should_cancel() else "done"
     if result.state == "done" and not result.hosts and resolution_failed:
         result.state, result.message = "failed", "No targets could be resolved."
+    result.hosts.sort(
+        key=lambda host: (
+            ipaddress.ip_address(host.addresses[0].addr).version,
+            int(ipaddress.ip_address(host.addresses[0].addr)),
+        )
+    )
     neighbours = read_neighbours()
     for host in result.hosts:
         mac = neighbours.get(host.addresses[0].addr)
