@@ -327,6 +327,7 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
     one path with CC_DESKTOP_SHELL=pywebview|qtweb."""
     import importlib.util
     import os
+
     from src.ui.web.server_lifecycle import DesktopCleanupError
     shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
     if shell == "qtweb":
