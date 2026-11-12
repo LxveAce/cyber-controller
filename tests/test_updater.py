@@ -45,6 +45,26 @@ def test_behind_count(installed, tags, expected):
     assert updater.behind_count(installed, tags) == expected
 
 
+@pytest.mark.parametrize("installed, tags, expected", [
+    ("2.0.0-beta", ["2.0.0"], 1),                   # the final release of a running beta is newer
+    ("2.0.0-beta", ["v2.0.0"], 1),
+    ("v2.0.0-rc1", ["2.0.0", "2.0.1"], 2),
+    ("2.0.0-beta", ["2.0.0-beta"], 0),              # the same prerelease is not newer than itself
+    ("2.0.0-beta", ["1.9.0"], 0),                   # a beta is still newer than an older final
+    ("2.0.0", ["2.0.0-beta", "v2.0.0-rc.2"], 0),    # a prerelease tag never outranks its final
+    ("2.0.0+build7", ["2.0.0"], 0),                 # build metadata is not a prerelease
+    ("2.0", ["2.0.0"], 0),                          # missing parts read as zero
+])
+def test_behind_count_orders_a_prerelease_before_its_final(installed, tags, expected):
+    assert updater.behind_count(installed, tags) == expected
+
+
+def test_newest_prefers_the_final_over_its_prerelease_tag():
+    releases = [_rel("v2.0.0-beta"), _rel("v2.0.0"), _rel("v1.9.9")]
+    assert updater._newest(releases)[0] == "v2.0.0"
+    assert updater._newest(list(reversed(releases)))[0] == "v2.0.0"
+
+
 # ── should_prompt truth table ────────────────────────────────────────
 # state = (suppressed, suppressed_at_behind)
 @pytest.mark.parametrize("suppressed, at_behind, behind, expected", [

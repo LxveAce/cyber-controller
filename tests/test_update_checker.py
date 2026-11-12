@@ -120,6 +120,13 @@ def test_available_when_a_published_release_is_ahead():
         c.stop()
 
 
+def test_a_running_beta_is_offered_its_published_final():
+    state, tag, url = uc.classify_releases("2.0.0-beta", [_release("v2.0.0")])
+    assert state == uc.AVAILABLE
+    assert tag == "v2.0.0" and url.endswith("/v2.0.0")
+    assert uc.classify_releases("2.0.0", [_release("v2.0.0")])[0] == uc.UP_TO_DATE
+
+
 def test_prerelease_and_draft_are_not_offered():
     fetch = _FakeFetch(result=[_release("v9.9.9", prerelease=True), _release("v9.9.8", draft=True)])
     c = uc.UpdateChecker("2.0.1", fetch=fetch)

@@ -10,8 +10,8 @@ Design notes
 * The network fetch reuses the SSRF-hardened opener + allowlist from :mod:`src.core.flash_core`
   (``api.github.com`` is already on that allowlist), so a redirect can never point the fetch off the
   trusted GitHub host set. Any network/parse failure is folded into a clean :class:`UpdaterOffline`.
-* Version parsing/compare reuses :func:`src.core.install._parse` (regex over the digit groups), so a
-  ``v`` prefix or extra suffix is tolerated: ``v2.0.0`` == ``2.0``.
+* Versions compare by :func:`_version_key`: a ``v`` prefix is tolerated, missing parts read as zero
+  (``v2.0.0`` == ``2.0``), and a prerelease is older than its final (``2.0.0-beta`` < ``2.0.0``).
 * :func:`should_prompt` is a PURE decision so it can be table-tested exhaustively with no network.
 """
 
@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from src.core import flash_core, install
+from src.core import flash_core
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ RELEASES_PAGE = "https://github.com/LxveAce/cyber-controller/releases"
 _RELEASES_HOST = "github.com"
 _RELEASES_PATH = "/LxveAce/cyber-controller/releases"
 _RELEASE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_VERSION_NUMBERS = re.compile(r"\d+(?:\.\d+)*")
 _LINK_CHARS = re.compile(r"[A-Za-z0-9:/._-]+\Z")     # every canonical release link, nothing else
 
 # Hard, short default timeout so the check never lingers (it also runs off the UI thread).
@@ -121,10 +122,22 @@ def release_tags(releases: list[dict]) -> list[str]:
     return [str(r["tag_name"]) for r in _published_releases(releases)]
 
 
+def _version_key(version: str) -> tuple[int, int, int, int]:
+    """Sort key for a version or tag: major, minor, patch, then 1 for a final release and 0 for a
+    prerelease. Anything after the numbers marks a prerelease (``-beta``, ``rc1``), except build
+    metadata after ``+``. Text with no number sorts below every real version."""
+    numbers = _VERSION_NUMBERS.search(version)
+    if numbers is None:
+        return (0, 0, 0, 0)
+    major, minor, patch = ([int(part) for part in numbers.group().split(".")] + [0, 0])[:3]
+    suffix = version[numbers.end():].split("+", 1)[0].strip()
+    return (major, minor, patch, 0 if suffix else 1)
+
+
 def behind_count(installed: str, tags: list[str]) -> int:
-    """Number of tags strictly newer than *installed* (tolerant of 'v' prefixes / suffixes)."""
-    iv = install._parse(installed)
-    return sum(1 for t in tags if install._parse(t) > iv)
+    """Number of tags strictly newer than *installed* (see :func:`_version_key`)."""
+    current = _version_key(installed)
+    return sum(1 for tag in tags if _version_key(tag) > current)
 
 
 def release_page_url(html_url: object) -> str:
@@ -164,7 +177,7 @@ def _newest(releases: list[dict]) -> tuple[str, str]:
     best_rel: dict | None = None
     best_ver: tuple[int, ...] | None = None
     for rel in _published_releases(releases):
-        ver = install._parse(str(rel.get("tag_name")))
+        ver = _version_key(str(rel.get("tag_name")))
         if best_ver is None or ver > best_ver:
             best_ver, best_rel = ver, rel
     if best_rel is None:
