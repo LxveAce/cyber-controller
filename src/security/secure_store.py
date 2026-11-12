@@ -236,6 +236,13 @@ def load(category: str, name: str) -> Optional[dict[str, Any]]:
     return _storage_for_key(key).load(p)
 
 
+def decrypt(blob: bytes) -> Optional[dict[str, Any]]:
+    """What the bytes of a container entry hold, or None while the container is locked. For a
+    caller that read the entry itself, to hash the same bytes it decrypts. Raises on tamper."""
+    key = _container_key()
+    return None if key is None else _storage_for_key(key).decrypt(blob)
+
+
 def load_text(category: str, name: str) -> Optional[str]:
     d = load(category, name)
     return None if d is None else d.get("text")
