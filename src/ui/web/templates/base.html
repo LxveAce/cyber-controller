@@ -60,7 +60,7 @@
         });
 
         // Authenticate the socket handshake with the per-session CSRF/connection token.
-        const socket = io({ auth: { csrf: window.CSRF_TOKEN } });
+        const socket = io({ auth: { csrf: window.CSRF_TOKEN }, transports: ["polling"], upgrade: false });
 
         socket.on('connect', function() {
             console.log('WebSocket connected');
