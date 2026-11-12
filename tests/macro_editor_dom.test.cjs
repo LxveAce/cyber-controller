@@ -23,10 +23,14 @@ function rig({ list = [entry()], skipped = [], store = { encrypting: false, unlo
   recording = null, devices = [{ port: "COM7", firmware: "marauder", connected: true }],
   consent = false } = {}) {
   const doc = fakeDocument();
-  const root = doc.createElement("div");
+  const form = doc.createElement("div");
   const parts = { body: doc.createElement("tbody"), count: doc.createElement("span"),
     device: doc.createElement("select"), consent: doc.createElement("input"),
-    stop: doc.createElement("button"), status: doc.createElement("div") };
+    stop: doc.createElement("button"), tools: doc.createElement("div"),
+    status: doc.createElement("div") };
+  // The card as the template lays it out: the tools above the list, the form below it.
+  const root = doc.createElement("div");
+  root.append(parts.tools, parts.status, parts.body, form);
   parts.consent.checked = consent;
   const calls = [], gated = [], notices = [], handlers = {};
   const server = { list, skipped, store, recording, routes: {} };
@@ -45,7 +49,7 @@ function rig({ list = [entry()], skipped = [], store = { encrypting: false, unlo
     return Promise.resolve({ ok: status >= 200 && status < 300, status,
       json: () => data === undefined ? Promise.reject(new Error("no body")) : Promise.resolve(data) });
   };
-  const card = macros.mount(doc, root, { fetch, csrf: () => "tok", parts,
+  const card = macros.mount(doc, form, { fetch, csrf: () => "tok", parts,
     socket: { on: (event, handler) => { handlers[event] = handler; } },
     onGated: () => gated.push(true), notify: (title, text) => notices.push([title, text]) });
   card.setDevices(devices);
@@ -426,6 +430,23 @@ test("what the server refuses is shown on the field it names", async () => {
   assert.equal(r.failed(), true);
   assert.deepEqual(r.commands(), ["scanall"], "the form keeps what was typed");
   assert.equal(r.parts.count.textContent, "1 macro");
+});
+
+test("what happened is said in the status line and repeated beside the form's buttons", async () => {
+  const r = rig();
+  r.server.routes["POST /api/macros"] = () => [409, { error: "name_taken", field: "name", message: "Taken." }];
+  await r.load();
+  r.parts.status.textContent = "left over";
+  await r.press("New macro");
+  assert.equal(r.status(), "", "a form that opens starts with a clean line");
+  await r.type("macro-name", "AP scan");
+  await r.type("macro-step-0-command", "scanall");
+  await r.press("Save");
+  const lines = all(r.root, node => node.className === "footnote macro-status macro-status-error");
+  assert.deepEqual(lines.map(node => node.textContent), ["Taken.", "Taken."]);
+  assert.equal(lines[0], r.parts.status);
+  assert.equal(lines[1].getAttribute("aria-hidden"), "true", "only the status line is announced");
+  assert.equal(lines[1].parentNode, r.form());
 });
 
 test("a save that gets no answer keeps the form and says so", async () => {
