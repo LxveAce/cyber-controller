@@ -41,6 +41,9 @@ from src.security.win_acl import restrict_to_current_user, secure_dir
 log = logging.getLogger(__name__)
 
 KEY_FILENAME = ".cyber-controller-key.json"
+#: The name a new key is written under until it takes the key file's place.
+STAGED_KEY_FILENAME = KEY_FILENAME + ".new"
+_KEY_NOTE = "Cyber Controller physical key — keep this USB safe; do not share."
 _CONFIG_NAME = "access_gate.json"
 _CONFIG_DIR = Path.home() / ".cyber-controller"
 
@@ -549,31 +552,114 @@ def _new_key_id() -> str:
     return "CCK-" + "".join(secrets.choice(alphabet) for _ in range(8))
 
 
-def create_physical_key(usb_dir: str | Path, key_id: Optional[str] = None) -> str:
-    """Generate a new key secret, write it to *usb_dir*, and store its verifier in the gate config.
+def new_key() -> tuple[str, bytes]:
+    """A fresh key id and secret. Nothing is written."""
+    return _new_key_id(), secrets.token_bytes(32)
 
-    Returns the key_id. The plaintext secret is written ONLY to the USB key file; the app stores
-    only a scrypt verifier of it.
+
+def _key_verifier(kid: str, secret: bytes) -> dict:
+    ver = _make_verifier(secret)
+    ver["key_id"] = kid
+    return ver
+
+
+# A key is replaced in steps, so that the stick, the gate and the vault never disagree in a way
+# that locks the owner out (src/security/gate_admin.py has the whole sequence). The new key is
+# written beside the key file under a second name, the gate takes a second verifier for it, and
+# only then does one rename put it in the key file's place. Until the change is finished the gate
+# accepts either key, read from either file.
+
+def stage_key_file(usb_dir: str | Path, kid: str, secret: bytes) -> Path:
+    """Write a new key beside the key file, under its staging name, and read it back.
+
+    The key file itself is not touched. A staging file left by an attempt that was cut short is
+    replaced.
+    """
+    staged = Path(usb_dir) / STAGED_KEY_FILENAME
+    with contextlib.suppress(FileNotFoundError):
+        staged.unlink()
+    payload = {"version": 1, "key_id": kid, "secret": secret.hex(), "note": _KEY_NOTE}
+    fd = os.open(str(staged), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    with contextlib.suppress(OSError):
+        os.chmod(staged, 0o600)
+    if _read_key_secret(staged) != secret:
+        with contextlib.suppress(OSError):
+            staged.unlink()
+        raise OSError(f"the key written to {staged} does not read back")
+    return staged
+
+
+def commit_key_file(usb_dir: str | Path) -> None:
+    """The staged key becomes the key file, in one rename."""
+    usb = Path(usb_dir)
+    os.replace(usb / STAGED_KEY_FILENAME, usb / KEY_FILENAME)
+
+
+def discard_key_file(usb_dir: str | Path) -> None:
+    """Remove a staged key. The key file is not touched."""
+    with contextlib.suppress(OSError):
+        (Path(usb_dir) / STAGED_KEY_FILENAME).unlink()
+
+
+def stage_key_verifier(kid: str, secret: bytes) -> None:
+    """The gate also accepts this key from now on, beside the one it has."""
+    ver = _key_verifier(kid, secret)  # slow scrypt, done before the lock
+    _locked_config_update(lambda cfg: cfg.__setitem__("key_next", ver))
+
+
+def promote_key_verifier() -> bool:
+    """The staged key becomes the gate's key. False when none is staged."""
+    def swap(cfg):
+        if not cfg.get("key_next"):
+            return False
+        cfg["key"] = cfg.pop("key_next")
+    return _locked_config_update(swap) is not False
+
+
+def discard_key_verifier() -> bool:
+    """Forget the staged key. False when none is staged."""
+    def drop(cfg):
+        if "key_next" not in cfg:
+            return False
+        del cfg["key_next"]
+    return _locked_config_update(drop) is not False
+
+
+def foreign_key_on(usb_dir: str | Path) -> bool:
+    """True when the folder holds a key file that is not a key of this gate.
+
+    Such a file may be the only copy of another installation's secret. It is never written over.
+    """
+    path = Path(usb_dir) / KEY_FILENAME
+    if not path.exists():
+        return False
+    secret = _read_key_secret(path)
+    cfg = load_config()
+    return secret is None or not any(
+        cfg.get(name) and _check_verifier(secret, cfg[name]) for name in ("key", "key_next"))
+
+
+def create_physical_key(usb_dir: str | Path, key_id: Optional[str] = None) -> str:
+    """Write a first key to *usb_dir* and make it this gate's key. Returns the key id.
+
+    The secret is written only to the key file. The gate keeps a scrypt verifier of it. This is
+    for a gate with no key and no vault to keep in step. It refuses a folder that already holds
+    a key file. Adding a key to a gate with a vault, and replacing a key, is
+    ``gate_admin.enroll_key``.
     """
     usb = Path(usb_dir)
     if not usb.is_dir():
         raise NotADirectoryError(f"USB target is not a directory: {usb}")
-    kid = key_id or _new_key_id()
-    secret = secrets.token_bytes(32)
-    key_file = usb / KEY_FILENAME
-    payload = {"version": 1, "key_id": kid, "secret": secret.hex(),
-               "note": "Cyber Controller physical key — keep this USB safe; do not share."}
-    fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-    finally:
-        try:
-            os.chmod(key_file, 0o600)
-        except OSError:
-            pass
-    ver = _make_verifier(secret)  # slow scrypt — done before the lock
-    ver["key_id"] = kid
+    if (usb / KEY_FILENAME).exists():
+        raise FileExistsError(f"{usb / KEY_FILENAME} is already there and is not written over")
+    kid, secret = key_id or _new_key_id(), secrets.token_bytes(32)
+    stage_key_file(usb, kid, secret)
+    commit_key_file(usb)
+    ver = _key_verifier(kid, secret)
     # Apply under _locked_config_update so this whole-config rewrite can't clobber a concurrent
     # lockout-counter increment with a stale snapshot (SEC lost-update).
     _locked_config_update(lambda cfg: cfg.__setitem__("key", ver))
@@ -582,8 +668,11 @@ def create_physical_key(usb_dir: str | Path, key_id: Optional[str] = None) -> st
 
 
 def remove_physical_key() -> None:
-    """Forget the configured key (does not wipe the USB file)."""
-    _locked_config_update(lambda cfg: cfg.__setitem__("key", None))
+    """Forget the configured key and any staged one (does not wipe the USB file)."""
+    def forget(cfg):
+        cfg["key"] = None
+        cfg.pop("key_next", None)
+    _locked_config_update(forget)
 
 
 def has_physical_key() -> bool:
@@ -630,26 +719,68 @@ def list_removable_drives() -> list[Path]:
     return uniq
 
 
-def key_present(drives: Optional[list[Path]] = None) -> bool:
-    """True if any *drives* (default: removable drives) hold the provisioned key secret."""
-    ver = load_config().get("key")
-    if not ver:
-        return False
+def _present_keys(drives: Optional[list[Path]]) -> list[tuple[Path, bytes]]:
+    """Every readable key on the drives, the key file and a staged one, with where it was read."""
+    found = []
     for drive in (drives if drives is not None else list_removable_drives()):
-        secret = _read_key_secret(Path(drive) / KEY_FILENAME)
-        if secret is not None and _check_verifier(secret, ver):
-            return True
-    return False
+        for name in (KEY_FILENAME, STAGED_KEY_FILENAME):
+            secret = _read_key_secret(Path(drive) / name)
+            if secret is not None:
+                found.append((Path(drive) / name, secret))
+    return found
+
+
+def key_present(drives: Optional[list[Path]] = None) -> bool:
+    """True if any *drives* (default: removable drives) hold a key of this gate."""
+    return present_key_secret(drives) is not None
 
 
 def present_key_secret(drives: Optional[list[Path]] = None) -> Optional[bytes]:
-    """Return the secret of a PRESENT, matching physical key (for vault unlock), or None."""
-    ver = load_config().get("key")
-    if not ver:
+    """The secret of a present key of this gate (for the vault), or None.
+
+    While a key is being replaced the gate accepts the new key and the old one, whichever the
+    stick holds. The new one is preferred when both are there.
+    """
+    cfg = load_config()
+    if not cfg.get("key"):
         return None
-    for drive in (drives if drives is not None else list_removable_drives()):
-        secret = _read_key_secret(Path(drive) / KEY_FILENAME)
-        if secret is not None and _check_verifier(secret, ver):
+    present = _present_keys(drives)
+    for ver in filter(None, (cfg.get("key_next"), cfg["key"])):
+        for _where, secret in present:
+            if _check_verifier(secret, ver):
+                return secret
+    return None
+
+
+def settle_key(drives: Optional[list[Path]] = None) -> Optional[bytes]:
+    """Finish or undo a key change that was cut short, and return the present key's secret.
+
+    With a change pending, a present key that matches the new verifier finishes it: a staged file
+    takes the key file's place and the new verifier takes the old one's. A present key that
+    matches only the old verifier undoes it. With no key present nothing is changed.
+    """
+    cfg = load_config()
+    pending, current = cfg.get("key_next"), cfg.get("key")
+    present = _present_keys(drives)
+    if not pending:
+        for where, secret in present:
+            if current and _check_verifier(secret, current):
+                if where.name == KEY_FILENAME:
+                    # A staged file beside the key in use is what an abandoned attempt left.
+                    discard_key_file(where.parent)
+                return secret
+        return None
+    for where, secret in present:
+        if _check_verifier(secret, pending):
+            if where.name == STAGED_KEY_FILENAME:
+                with contextlib.suppress(OSError):
+                    commit_key_file(where.parent)
+            promote_key_verifier()
+            return secret
+    for where, secret in present:
+        if current and _check_verifier(secret, current):
+            discard_key_verifier()
+            discard_key_file(where.parent)
             return secret
     return None
 
