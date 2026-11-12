@@ -113,6 +113,16 @@
         input.focus();
     }
 
+    // The server labels a dangerous command and asks before sending it. OK resends it confirmed.
+    socket.on('confirm_required', function (data) {
+        if (data.port !== currentPort) return;
+        if (window.confirm(data.label)) {
+            socket.emit('send_command', {port: currentPort, command: data.command, confirm: true});
+        } else {
+            onSerialOutput({port: currentPort, line: '[Cancelled: ' + data.command + ']'});
+        }
+    });
+
     // Handlers moved off inline onkeydown=/onclick= for the strict nonce CSP.
     document.getElementById('btn-send').addEventListener('click', sendCommand);
     document.getElementById('cmd-input').addEventListener('keydown', function (event) {

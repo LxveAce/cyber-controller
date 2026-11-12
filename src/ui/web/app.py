@@ -2474,6 +2474,55 @@ def create_app(
         dev = device_manager.get_device(port) if port else None
         return getattr(dev, "firmware", "") if dev is not None else ""
 
+    # All device writes share these checks. Safety settings govern when a dangerous
+    # command requires explicit confirmation. A board waiting at its Dead Man's Switch
+    # prompt must never receive a command.
+    from src.core import safety
+    from src.core.device_manager import PortGated, SendRefused
+
+    def _confirmed(data: dict) -> bool:
+        """A literal true under ``confirm``, or ``consent``, the Operate cards' name for it."""
+        return data.get("confirm") is True or data.get("consent") is True
+
+    def _needs_confirm(danger: str) -> bool:
+        return safety.confirmation_required(danger, app_settings.load_settings())
+
+    def _confirm_body(danger: str, text: str, error: str) -> dict:
+        return {"error": error, "needs_confirm": True, "danger": danger,
+                "label": safety.lab_only_warning_text(text, danger)}
+
+    def _gate_body(port: str) -> dict | None:
+        """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel."""
+        gate = device_manager.gate(port)
+        if gate is None:
+            return None
+        return {"port": port, "prompt": gate.prompt, "notice": gate.notice,
+                "attempts_left": gate.attempts_left}
+
+    def _gated(port: str) -> tuple[int, dict]:
+        return 409, {"error": str(PortGated(port)), "gated": True, "gate": _gate_body(port)}
+
+    def _send(port: str, command: str, confirmed: bool) -> tuple[int, dict]:
+        """Gate and send one command. Returns the HTTP status and body for the caller to relay."""
+        if device_manager.gate(port) is not None:
+            return _gated(port)
+        danger = safety.command_danger(command, _firmware_of(port))
+        if _needs_confirm(danger) and not confirmed:
+            return 403, _confirm_body(
+                danger, command, "This command is dangerous. Confirm it to send it.")
+        try:
+            device_manager.send_text(port, command)
+        except PortGated:
+            return _gated(port)
+        except (SendRefused, ValueError) as refusal:
+            # A control character in the command, no live connection, or no text channel. The
+            # message names the reason and carries nothing sensitive.
+            return 400, {"error": str(refusal)}
+        except Exception:
+            log.exception("serial command failed on %s", port)
+            return 500, {"error": "internal error sending command"}
+        return 200, {"status": "sent", "port": port, "command": command}
+
     @app.route("/api/command", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -2498,18 +2547,10 @@ def create_app(
         if not conn or not conn.is_connected:
             return jsonify({"error": f"No active connection on {port}"}), 400
 
-        try:
-            conn.write(command)  # SerialConnection.write rejects embedded control chars
+        status, body = _send(port, command, _confirmed(data))
+        if status == 200:
             _audit("serial_command", user=session.get("user"), port=port, command=command)
-            return jsonify({"status": "sent", "port": port, "command": command})
-        except ValueError as exc:
-            # The validation message (e.g. "embedded control character") is useful to the
-            # operator and not sensitive — safe to surface.
-            return jsonify({"error": str(exc)}), 400
-        except Exception:
-            # Keep exception details in the server log and return a generic message.
-            log.exception("serial command failed on %s", port)
-            return jsonify({"error": "internal error sending command"}), 500
+        return jsonify(body), status
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
@@ -3143,21 +3184,22 @@ def create_app(
             emit("serial_output", {"port": port, "line": f"[Port {port} is busy with a flash]"})
             return
         conn = device_manager.get_connection(port)
-        if conn and conn.is_connected:
-            try:
-                conn.write(command)  # SerialConnection.write rejects embedded control chars
-                _audit("serial_command_ws", user=session.get("user"), port=port, command=command)
-                emit("serial_output", {"port": port, "line": f"> {command}"})
-            except ValueError as exc:
-                # The validation message (e.g. "embedded control character") is useful + not sensitive.
-                emit("serial_output", {"port": port, "line": f"[Error: {exc}]"})
-            except Exception:
-                # Parity with the HTTP /api/command path: never leak internal exception text (device
-                # paths / OS errno) to the client. Log server-side, surface a generic message.
-                log.exception("serial command (ws) failed on %s", port)
-                emit("serial_output", {"port": port, "line": "[Error sending command]"})
-        else:
+        if not (conn and conn.is_connected):
             emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+            return
+        # Sockets have no HTTP status code. Send a separate event so the page can
+        # ask for confirmation and resubmit through the same checks as /api/command.
+        status, body = _send(port, command, _confirmed(data))
+        if status == 200:
+            _audit("serial_command_ws", user=session.get("user"), port=port, command=command)
+            emit("serial_output", {"port": port, "line": f"> {command}"})
+        elif body.get("needs_confirm"):
+            emit("confirm_required", {"port": port, "command": command,
+                                      "danger": body["danger"], "label": body["label"]})
+        elif status == 500:
+            emit("serial_output", {"port": port, "line": "[Error sending command]"})
+        else:
+            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
 
     # Register no shell handlers on LAN binds or without explicit loopback opt-in.
     # Each socket owns at most one shell. Close it on disconnect and apply the same

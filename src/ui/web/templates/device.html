@@ -47,14 +47,22 @@
       for (var k = 0; k < path.length; k++) { parts.push(node[path[k]].label); node = node[path[k]].children; }
       return parts.length ? parts.join(' › ') : 'Main Menu';
     }
-    function send(cmd) {
+    function send(cmd, confirmed) {
       fetch('/api/command', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
-        body: JSON.stringify({port: port, command: cmd})
+        body: JSON.stringify({port: port, command: cmd, confirm: confirmed === true})
       })
         .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
-        .then(function (res) { statusEl.textContent = res.ok ? ('» sent: ' + cmd) : ('error: ' + (res.j.error || 'failed')); })
+        .then(function (res) {
+          // Label, never block: the server asks before a dangerous command, and OK always sends it.
+          if (!res.ok && res.j.needs_confirm) {
+            if (window.confirm(res.j.label)) { send(cmd, true); }
+            else { statusEl.textContent = 'cancelled: ' + cmd; }
+            return;
+          }
+          statusEl.textContent = res.ok ? ('» sent: ' + cmd) : ('error: ' + (res.j.error || 'failed'));
+        })
         .catch(function () { statusEl.textContent = 'error: request failed'; });
     }
     function activate(idx) {
@@ -62,10 +70,6 @@
       if (node.children) { path.push(idx); render(); return; }
       if (node.needs_arg) { statusEl.textContent = 'needs arg: ' + node.command + ' — use the terminal'; return; }
       if (!node.command) { return; }
-      // Label, never block: a flagged command warns + requires confirm, but "proceed" is always offered.
-      if (node.danger) {
-        if (!window.confirm('Controlled / authorized use only (' + node.danger + '):\n\n' + node.command + '\n\nProceed?')) { return; }
-      }
       send(node.command);
     }
     function render() {

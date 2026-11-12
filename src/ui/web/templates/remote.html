@@ -50,32 +50,27 @@
 <script nonce="{{ csp_nonce }}">
 (function () {
   var status = document.getElementById('remote-status');
-  function send(port, command) {
+  function send(port, command, confirmed) {
     fetch('/api/command', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
-      body: JSON.stringify({port: port, command: command})
+      body: JSON.stringify({port: port, command: command, confirm: confirmed === true})
     })
       .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
       .then(function (res) {
+        // Label, never block: the server asks before a dangerous command, and OK always sends it.
+        if (!res.ok && res.j.needs_confirm) {
+          if (window.confirm(res.j.label)) { send(port, command, true); }
+          else { status.textContent = 'cancelled: ' + command; }
+          return;
+        }
         status.textContent = res.ok ? ('» sent: ' + command) : ('error: ' + (res.j.error || 'failed'));
       })
       .catch(function () { status.textContent = 'error: request failed'; });
   }
   document.querySelectorAll('.cmd-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var port = btn.getAttribute('data-port');
-      var command = btn.getAttribute('data-command');
-      var danger = btn.getAttribute('data-danger');
-      // Label, never block: a flagged command warns + requires an explicit confirm, but "OK / proceed"
-      // is always offered (mirrors the Qt/tk safety gate). A safe command sends immediately.
-      if (danger) {
-        if (!window.confirm('Controlled / authorized use only (' + danger + '):\n\n' + command +
-                            '\n\nProceed?')) {
-          return;
-        }
-      }
-      send(port, command);
+      send(btn.getAttribute('data-port'), btn.getAttribute('data-command'));
     });
   });
 })();
