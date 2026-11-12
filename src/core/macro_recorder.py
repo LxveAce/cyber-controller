@@ -115,15 +115,71 @@ def is_offensive_macro(macro: Macro) -> bool:
 
 #: Clamp ceiling for a step delay (1 hour). A hand-edited macro could carry an absurd delay_ms that would
 #: otherwise wedge playback in an effectively unbounded interruptible-sleep.
-_MAX_DELAY_MS = 3_600_000
+MAX_DELAY_MS = 3_600_000
+
+#: The most steps one macro holds. A recording takes no more than this and counts what it left out.
+MAX_STEPS = 128
 
 #: Per-step timeout (seconds) handed to a wired ``read_response`` when verifying a step's
 #: ``expected_response`` regex.
 _RESPONSE_TIMEOUT_S = 2.0
 
 
+def file_stem(name: str) -> str:
+    """The file name a macro's name gives, without the extension. An empty or all-separator name
+    would give a hidden dotfile that no listing shows, so it falls back to a usable stem."""
+    stem = re.sub(r"[^\w\-]", "_", name.lower().strip())
+    return stem if stem.strip("_-") else "macro"
+
+
+class ReplyReader:
+    """What a board printed since the last step was sent, for a step that checks its reply.
+
+    Register :meth:`feed` as the connection's line callback and call :meth:`clear` before each
+    step is written. :meth:`read` is the ``read_response`` of :meth:`MacroRecorder.play`.
+    """
+
+    #: A board that printed something and then stayed silent this long has finished answering.
+    QUIET_SECONDS = 0.25
+    #: Text kept for one step. A reply check needs the start of the answer, not a scan's output.
+    MAX_CHARS = 8192
+
+    def __init__(self) -> None:
+        self._arrived = threading.Condition()
+        self._lines: list[str] = []
+        self._size = 0
+        self._last = 0.0
+
+    def feed(self, line: str) -> None:
+        with self._arrived:
+            if self._size < self.MAX_CHARS:
+                self._lines.append(line)
+                self._size += len(line) + 1
+            self._last = time.monotonic()
+            self._arrived.notify_all()
+
+    def clear(self) -> None:
+        with self._arrived:
+            self._lines, self._size = [], 0
+
+    def read(self, timeout: float) -> str:
+        """The lines since :meth:`clear`. Returns once the board has printed something and then
+        stayed quiet for a moment, or when *timeout* seconds have passed."""
+        deadline = time.monotonic() + timeout
+        with self._arrived:
+            while True:
+                now = time.monotonic()
+                quiet_for = now - self._last
+                if now >= deadline or (self._lines and quiet_for >= self.QUIET_SECONDS):
+                    return "\n".join(self._lines)[: self.MAX_CHARS]
+                wait = deadline - now
+                if self._lines:
+                    wait = min(wait, self.QUIET_SECONDS - quiet_for)
+                self._arrived.wait(max(wait, 0.001))
+
+
 def _coerce_delay_ms(value: Any) -> int:
-    """Normalize a step's delay to a sane non-negative int in [0, _MAX_DELAY_MS].
+    """Normalize a step's delay to a sane non-negative int in [0, MAX_DELAY_MS].
 
     Macro JSON is hand-editable / untrusted: a delay_ms of ``"100"`` (string), ``None``, a negative, or an
     absurd value would otherwise crash the playback loop's ``delay_ms > 0`` compare (TypeError) or hang it.
@@ -132,7 +188,7 @@ def _coerce_delay_ms(value: Any) -> int:
         ms = int(value)
     except (TypeError, ValueError):
         return 0
-    return max(0, min(ms, _MAX_DELAY_MS))
+    return max(0, min(ms, MAX_DELAY_MS))
 
 
 @dataclass
@@ -236,6 +292,8 @@ class MacroRecorder:
         self._record_port: str = ""
         self._record_protocol: str = ""
         self._last_timestamp: float = 0.0
+        #: Commands the current or last recording left out because it already held MAX_STEPS.
+        self.recording_dropped = 0
 
     # ── First-run seeding of bundled starter macros ──────────────────
 
@@ -279,6 +337,10 @@ class MacroRecorder:
         if written:
             self._save_seeded_ledger(ledger_path, seeded)
         return written
+
+    def seeded_names(self) -> set[str]:
+        """File names of the bundled starters this folder was seeded with."""
+        return self._load_seeded_ledger(Path(self.macros_dir) / _SEEDED_LEDGER)
 
     @staticmethod
     def _load_seeded_ledger(ledger_path: Path) -> set[str]:
@@ -328,25 +390,44 @@ class MacroRecorder:
             self._record_port = device_port
             self._record_protocol = protocol
             self._last_timestamp = time.monotonic()
+            self.recording_dropped = 0
         log.info("Macro recording started on %s", device_port)
 
-    def record_command(self, command: str) -> None:
-        """Record a single command during an active recording session.
+    def recording_status(self) -> dict[str, Any] | None:
+        """The port and step count of the recording in progress, or None when there is none."""
+        with self._lock:
+            if not self._recording:
+                return None
+            return {"port": self._record_port, "steps": len(self._record_steps),
+                    "dropped": self.recording_dropped}
 
-        Automatically computes the delay since the previous command.
+    def record_command(self, command: str, port: str | None = None) -> bool:
+        """Record a single command during an active recording session. Returns True when the
+        command became a step.
+
+        The delay is the time since the previous command. The first step has none: the time a
+        person took to send the first command is not part of the macro. A recording that
+        already holds ``MAX_STEPS`` takes no more and counts the command as dropped.
 
         Args:
             command: The command string that was sent.
+            port: Where it was sent. When given, a command sent to a port other than the one
+                being recorded is left out.
         """
         with self._lock:
-            if not self._recording:
-                return
+            if not self._recording or (port is not None and port != self._record_port):
+                return False
+            if len(self._record_steps) >= MAX_STEPS:
+                self.recording_dropped += 1
+                return False
             now = time.monotonic()
-            delay_ms = int((now - self._last_timestamp) * 1000)
+            delay_ms = (min(int((now - self._last_timestamp) * 1000), MAX_DELAY_MS)
+                        if self._record_steps else 0)
             self._last_timestamp = now
             step = MacroStep(command=command, delay_ms=delay_ms)
             self._record_steps.append(step)
         log.debug("Macro recorded: %s (delay=%dms)", command, delay_ms)
+        return True
 
     def stop_recording(self, name: str = "Untitled", description: str = "") -> Macro:
         """Stop recording and return the captured macro.
@@ -648,12 +729,7 @@ class MacroRecorder:
             Path to the saved file.
         """
         if path is None:
-            safe_name = re.sub(r"[^\w\-]", "_", macro.name.lower().strip())
-            if not safe_name.strip("_-"):
-                # An empty / all-separator name would become ".json" — a hidden dotfile that
-                # list_saved_macros skips, so the saved session could never be reselected. Fall back
-                # to a usable stem (the collision resolver below still keeps it from clobbering).
-                safe_name = "macro"
+            safe_name = file_stem(macro.name)
             # Internal save. When the secure container is ENABLED the recorded session MUST be
             # encrypted at rest — we never silently fall back to a plaintext file (that would leak a
             # session the user chose to protect, SEC-B1). If the gate is locked or the encrypted save
