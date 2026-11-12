@@ -695,16 +695,6 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     if args.mission:
         return _run_mission_cli(args.mission)
 
-    # Single-instance lock guards ONLY the interactive launch (GUI/TUI/web) — never the headless one-shot
-    # CLI subcommands handled above. Those (--deadman-setup, --flash-os, --flash-tails, gate mutations, ...)
-    # are routinely run from a terminal WHILE the GUI is open — the DMS fail-safe even directs the user to
-    # run `--deadman-setup` right after clicking Flash — so acquiring the lock before them made them a
-    # silent no-op that returned 0 (success). A genuine second GUI launch is refused with a nonzero code.
-    if not _acquire_instance_lock():
-        log.warning("Cyber Controller is already running; this launch is exiting.")
-        _tell_user("Cyber Controller is already running.")
-        return 1
-
     # Explicit --ui modes skip the chooser, so dismiss the extraction overlay here before
     # either the chooser or an access-gate dialog can be covered by its always-on-top window.
     try:
@@ -753,6 +743,13 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
             log.warning("Access denied — exiting.")
             _tell_user("Access denied. Cyber Controller did not start.", log_file)
             return 1  # nonzero: a fail-closed exit must never report success
+
+        # One-shot commands can run alongside the app. Lock only after unlock so a pending
+        # prompt cannot block another launch.
+        if not _acquire_instance_lock():
+            log.warning("Cyber Controller is already running; this launch is exiting.")
+            _tell_user("Cyber Controller is already running.")
+            return 1
 
         dm, fe, bus, pool, vault, health, macro, audit = _bootstrap()
     except Exception as exc:
