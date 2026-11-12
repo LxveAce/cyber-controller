@@ -10,6 +10,21 @@ class FakeNode {
     this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0;
   }
   append(...nodes) { for (const node of nodes) { node.remove(); node.parentNode = this; this.children.push(node); } }
+  appendChild(node) { this.append(node); return node; }
+  get classList() {
+    const names = () => this.className.split(" ").filter(Boolean);
+    const set = list => { this.className = list.join(" "); };
+    return {
+      contains: name => names().includes(name),
+      add: name => { if (!names().includes(name)) set([...names(), name]); },
+      remove: name => set(names().filter(other => other !== name)),
+      toggle: (name, on) => {
+        const want = on === undefined ? !names().includes(name) : !!on;
+        set(want ? [...names().filter(other => other !== name), name] : names().filter(other => other !== name));
+        return want;
+      },
+    };
+  }
   replaceChildren(...nodes) {
     for (const child of this.children) child.parentNode = null;
     this.children = []; this.own = "";

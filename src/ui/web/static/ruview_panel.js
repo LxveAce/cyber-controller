@@ -1,0 +1,500 @@
+/* The RuView view: what the user's own RuView sensing server reports, and its recorder.
+ *
+ * Nothing is shown as live that the server did not call live, a value the server did not report
+ * is shown as unknown and never as 0, and every word from the server goes into the page as text.
+ * The pure part (reply checks, labels, the freshness rule, wording) runs under Node for the
+ * tests. mount() does the DOM and the timer and nothing else.
+ */
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) { module.exports = factory(); return; }
+  root.CCRuViewPanel = factory();
+  const doc = root.document;
+  if (!doc) return;
+  function init() {
+    const mountPoint = doc.getElementById("ruview-root");
+    if (!mountPoint) return;
+    root.CCRuView = root.CCRuViewPanel.mount(doc, mountPoint, {
+      fetch: (path, options) => root.fetch(path, options),
+      csrf: root.CSRF_TOKEN || "",
+      now: () => Date.now(),
+      setTimeout: (run, ms) => root.setTimeout(run, ms),
+      clearTimeout: id => root.clearTimeout(id),
+      visible: () => !doc.hidden && !!doc.querySelector('.view.on[data-view="ruview"]'),
+    });
+    doc.addEventListener("visibilitychange", () => root.CCRuView.syncVisibility());
+    root.CCRuView.syncVisibility();
+  }
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init);
+  else init();
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const POLL_MS = 2000;
+  const STALE_MS = 10000;
+  const MASK = "••••••••";
+  const UNREADABLE = "The app sent an answer this page could not read.";
+  const SIMULATED = "docker run --rm -p 127.0.0.1:3000:3000 -e CSI_SOURCE=simulated " +
+    "-e RUVIEW_ALLOW_UNAUTHENTICATED=1 ghcr.io/ruvnet/wifi-densepose:sha-ce8d296";
+
+  const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const text = value => (typeof value === "string" ? value : null);
+  const number = value => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const flag = value => (typeof value === "boolean" ? value : null);
+  const part = value => (isRecord(value) ? value : null);
+
+  // ── what the app sends, checked before use ──────────────────────────────────
+  function parseState(value) {
+    if (!isRecord(value) || typeof value.configured !== "boolean" || typeof value.reachable !== "boolean") {
+      throw new Error(UNREADABLE);
+    }
+    const problem = part(value.problem);
+    const recording = part(value.recording);
+    return {
+      configured: value.configured,
+      reachable: value.reachable,
+      problem: problem && text(problem.kind) ? { kind: problem.kind, message: text(problem.message) || "" } : null,
+      status: part(value.status),
+      info: part(value.info),
+      latest: part(value.latest),
+      nodes: Array.isArray(value.nodes) ? value.nodes.filter(isRecord) : null,
+      vitals: part(value.vitals),
+      recording: recording && text(recording.id) ?
+        { id: recording.id, startedHere: recording.started_here === true, watermark: text(recording.watermark) } : null,
+    };
+  }
+
+  function parseRecordings(value) {
+    if (!isRecord(value)) throw new Error(UNREADABLE);
+    const problem = part(value.problem);
+    return {
+      problem: problem && text(problem.kind) ? { kind: problem.kind, message: text(problem.message) || "" } : null,
+      recordings: Array.isArray(value.recordings) ?
+        value.recordings.filter(row => isRecord(row) && typeof row.id === "string") : null,
+    };
+  }
+
+  // ── the source: never Live unless the server said a value that means Live ───
+  const SOURCES = new Map([
+    ["synthetic", { label: "Simulation", live: false }],
+    ["live_verified", { label: "Live", live: true }],
+    ["live_unverified", { label: "Live, not verified", live: false }],
+    ["stale", { label: "Stale", live: false }],
+    ["disconnected", { label: "Waiting for frames", live: false }],
+  ]);
+  function sourceLabel(sourceState) {
+    const known = typeof sourceState === "string" ? SOURCES.get(sourceState) : undefined;
+    if (known) return { label: known.label, live: known.live, raw: null };
+    return { label: "Unknown", live: false, raw: typeof sourceState === "string" ? sourceState : null };
+  }
+
+  // ── freshness: by this page's own clock, from when the last good read arrived
+  function freshness(readAtMs, nowMs) {
+    if (readAtMs === null) return { stale: false, text: "" };
+    const age = Math.max(0, nowMs - readAtMs);
+    const seconds = Math.floor(age / 1000);
+    const ago = seconds === 1 ? "1 second ago" : seconds + " seconds ago";
+    return age > STALE_MS ? { stale: true, text: "Stale. Last read " + ago + "." } : { stale: false, text: "As of " + ago + "." };
+  }
+
+  function connectionLine(view) {
+    if (view.loading) return "Connecting…";
+    if (!view.configured) return "No RuView server is set up.";
+    if (view.problem && !view.reachable) return view.problem.message || "The RuView server is not reachable.";
+    const version = view.info && text(view.info.version);
+    const connected = version ? "Connected to RuView " + version + "." : "Connected to a RuView server.";
+    return view.problem ? connected + " " + view.problem.message : connected;
+  }
+
+  // ── a value, or that it is unknown. Never 0 for a value the server did not report
+  function shown(value, unit, digits) {
+    const n = number(value);
+    if (n === null) return null;
+    const rounded = typeof digits === "number" ? n.toFixed(digits) : String(n);
+    return unit ? rounded + " " + unit : rounded;
+  }
+  const percent = value => (number(value) === null ? null : Math.round(value * 100) + "%");
+  const yesNo = value => (flag(value) === null ? null : value ? "yes" : "no");
+
+  function latestRows(latest) {
+    if (!latest || latest.state !== "fresh") return [];
+    return [
+      ["Motion", text(latest.motion_level)],
+      ["Presence", yesNo(latest.presence)],
+      ["Confidence", percent(latest.confidence)],
+      ["Mean signal", shown(latest.mean_rssi, "dBm", 1)],
+      ["Posture", text(latest.posture)],
+      ["Signal quality", shown(latest.signal_quality_score, "", 2)],
+      ["Quality verdict", text(latest.quality_verdict)],
+      ["Nodes in this reading", shown(latest.node_count)],
+      ["Reading age at the server", shown(latest.age_ms, "ms", 0)],
+    ];
+  }
+  function latestNote(latest) {
+    if (!latest) return "The server did not give a reading.";
+    if (latest.state === "no_data") return "The server has no reading yet.";
+    if (latest.state === "stale") {
+      const seconds = number(latest.age_ms) === null ? null : Math.round(latest.age_ms / 1000);
+      return "The server's newest reading is " + (seconds === null ? "more than ten" : seconds) + " seconds old.";
+    }
+    return "";
+  }
+
+  function nodeRows(nodes) {
+    return (nodes || []).map(node => [
+      shown(node.node_id),
+      text(node.status),
+      shown(node.last_seen_ms, "ms ago"),
+      shown(node.rssi_dbm, "dBm", 1),
+      text(node.motion_level),
+      node.person_count_valid === false ? null : shown(node.person_count),
+      flag(node.position_configured) === null ? null : node.position_configured ? "configured" : "default",
+    ]);
+  }
+
+  function vitalRows(vitals) {
+    if (!vitals) return [];
+    return [
+      ["Breathing", shown(vitals.breathing_rate_bpm, "per minute", 1)],
+      ["Heart rate", shown(vitals.heart_rate_bpm, "per minute", 1)],
+      ["Breathing confidence", percent(vitals.breathing_confidence)],
+      ["Heartbeat confidence", percent(vitals.heartbeat_confidence)],
+      ["Signal quality", percent(vitals.signal_quality)],
+    ];
+  }
+  function vitalsNote(vitals) {
+    if (!vitals) return "The server did not give vital signs.";
+    if (vitals.withheld === true) return "The server is in privacy mode and withholds vital signs.";
+    if (vitals.authority === "abstained") {
+      const why = text(vitals.abstention_reason);
+      return "The server is not publishing vital signs" + (why ? ": " + why + "." : ".");
+    }
+    return "";
+  }
+
+  function bytes(value) {
+    const n = number(value);
+    if (n === null) return null;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+  function when(epochSeconds) {
+    const n = number(epochSeconds);
+    if (n === null) return null;
+    const d = new Date(n * 1000);
+    const two = v => String(v).padStart(2, "0");
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  const recordingRows = list => (list || []).map(row => [row.id, shown(row.frames), bytes(row.size_bytes), when(row.modified_epoch)]);
+
+  function stopWording(recording) {
+    if (!recording) {
+      return { button: "Stop recording", note: "The server cannot say whether it is recording. Stop ends whichever recording is active on it." };
+    }
+    return recording.startedHere ?
+      { button: "Stop " + recording.id, note: "Recording " + recording.id + ", started here. The server stops whichever recording is active." } :
+      { button: "Stop " + recording.id, note: "The server is recording " + recording.id + ", which was not started here. Stop ends it." };
+  }
+
+  function recorderOutcome(reply, started) {
+    if (!isRecord(reply)) return UNREADABLE;
+    if (reply.success === true) {
+      const name = text(reply.recording_id) || "";
+      if (!started) return "Stopped " + name + (number(reply.duration_secs) === null ? "." : " after " + reply.duration_secs + " seconds.");
+      return "Recording " + name + "." + (text(reply.watermark) ? " The server marks it " + reply.watermark + "." : "");
+    }
+    const said = text(reply.error);
+    if (said === "recording already in progress" && text(reply.recording_id)) {
+      return "The server is already recording " + reply.recording_id + ". Stop that one first.";
+    }
+    return said ? "The server said: " + said : "The server refused and gave no reason.";
+  }
+
+  // ── the page ────────────────────────────────────────────────────────────────
+  function mount(doc, root, deps) {
+    const el = (tag, className, content) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (content !== undefined) node.textContent = content;
+      return node;
+    };
+    const view = { loading: true, configured: false, reachable: false, problem: null, info: null, status: null,
+      latest: null, nodes: null, vitals: null, recording: null, readAt: null, recordings: null, recordingsProblem: null };
+    let timer = null, busy = false, running = false, announced = "";
+
+    function card(title, id) {
+      const box = el("div", "card ruview-card");
+      const heading = el("h3");
+      heading.appendChild(el("span", "t", title));
+      const side = el("span", "r ruview-fresh");
+      heading.appendChild(side);
+      box.appendChild(heading);
+      if (id) box.id = id;
+      return { box, side };
+    }
+    function field(labelText, id, type) {
+      const wrap = el("div", "ruview-field");
+      const label = el("label", "", labelText);
+      label.htmlFor = id;
+      const input = el("input", "field mono");
+      input.id = id;
+      input.type = type;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      wrap.appendChild(label);
+      wrap.appendChild(input);
+      return { wrap, input };
+    }
+    function cell(row, value, tag) {
+      const td = el(tag || "td");
+      if (value === null || value === undefined || value === "") {
+        td.appendChild(el("span", "ruview-dash", "—"));
+        td.appendChild(el("span", "visually-hidden", "unknown"));
+      } else td.textContent = value;
+      row.appendChild(td);
+    }
+    function table(caption, headings) {
+      const scroll = el("div", "ruview-scroll");
+      scroll.tabIndex = 0;
+      scroll.setAttribute("role", "region");
+      scroll.setAttribute("aria-label", caption);
+      const tableEl = el("table");
+      if (headings) {
+        const head = el("thead"), row = el("tr");
+        headings.forEach(h => row.appendChild(el("th", "", h)));
+        head.appendChild(row);
+        tableEl.appendChild(head);
+      }
+      const body = el("tbody");
+      tableEl.appendChild(body);
+      scroll.appendChild(tableEl);
+      return { scroll, body };
+    }
+    function fill(body, rows, labelled) {
+      body.textContent = "";
+      rows.forEach(values => {
+        const row = el("tr");
+        values.forEach((value, at) => cell(row, value, labelled && at === 0 ? "th" : "td"));
+        body.appendChild(row);
+      });
+    }
+
+    // Server
+    const server = card("Server");
+    const form = el("form", "ruview-form");
+    const address = field("RuView server address", "ruview-url", "text");
+    address.input.placeholder = "http://127.0.0.1:8080";
+    const token = field("Token, if the server wants one", "ruview-token", "password");
+    const save = el("button", "btn sm", "Save");
+    save.type = "submit";
+    form.appendChild(address.wrap);
+    form.appendChild(token.wrap);
+    form.appendChild(save);
+    const connection = el("div", "kv ruview-connection");
+    connection.setAttribute("role", "status");
+    connection.setAttribute("aria-live", "polite");
+    const formNote = el("div", "footnote ruview-form-note");
+    formNote.setAttribute("role", "status");
+    const intro = el("div", "ruview-intro");
+    intro.appendChild(el("p", "", "RuView is a Wi-Fi sensing server that you run yourself, on this computer or on your network. " +
+      "It reads signal data from Wi-Fi hardware and reports presence and motion, and breathing and heart rate once it is calibrated. " +
+      "This view shows what your server reports and works its recorder."));
+    intro.appendChild(el("p", "", "For a first look with no hardware, the RuView project gives this command for a simulated source. " +
+      "Run it, then enter http://127.0.0.1:3000 above."));
+    intro.appendChild(el("pre", "mono ruview-command", SIMULATED));
+    server.box.appendChild(form);
+    server.box.appendChild(formNote);
+    server.box.appendChild(connection);
+    server.box.appendChild(intro);
+
+    // Source
+    const source = card("Source");
+    const sourceLine = el("div", "kv ruview-source");
+    const sourceNote = el("div", "footnote");
+    source.box.appendChild(sourceLine);
+    source.box.appendChild(sourceNote);
+
+    // Latest, nodes, vitals
+    const latest = card("Latest reading");
+    const latestNoteEl = el("div", "footnote");
+    const latestTable = table("Latest reading");
+    latest.box.appendChild(latestNoteEl);
+    latest.box.appendChild(latestTable.scroll);
+    const nodes = card("Nodes");
+    const nodesNote = el("div", "footnote");
+    const nodesTable = table("Nodes", ["Node", "Status", "Last frame", "Signal", "Motion", "People", "Position"]);
+    nodes.box.appendChild(nodesNote);
+    nodes.box.appendChild(nodesTable.scroll);
+    const vitals = card("Vital signs");
+    const vitalsNoteEl = el("div", "footnote");
+    const vitalsTable = table("Vital signs");
+    vitals.box.appendChild(vitalsNoteEl);
+    vitals.box.appendChild(vitalsTable.scroll);
+
+    // Recordings
+    const recordings = card("Recordings");
+    const recorder = el("form", "ruview-form");
+    const name = field("Name for a new recording", "ruview-recording-id", "text");
+    name.input.maxLength = 64;
+    const start = el("button", "btn sm", "Start");
+    start.type = "submit";
+    const stop = el("button", "btn sm", "Stop recording");
+    stop.type = "button";
+    const refresh = el("button", "btn sm", "Refresh list");
+    refresh.type = "button";
+    recorder.appendChild(name.wrap);
+    recorder.appendChild(start);
+    recorder.appendChild(stop);
+    recorder.appendChild(refresh);
+    const stopNote = el("div", "footnote");
+    const recorderStatus = el("div", "kv ruview-recorder-status");
+    recorderStatus.setAttribute("role", "status");
+    const recordingsNote = el("div", "footnote");
+    const recordingsTable = table("Recordings", ["Name", "Frames", "Size", "Last written"]);
+    recordings.box.appendChild(recorder);
+    recordings.box.appendChild(stopNote);
+    recordings.box.appendChild(recorderStatus);
+    recordings.box.appendChild(recordingsNote);
+    recordings.box.appendChild(recordingsTable.scroll);
+    recordings.box.appendChild(el("div", "footnote", "Recordings are removed on the server. This server version cannot delete one on request."));
+
+    const live = [source, latest, nodes, vitals];
+    const grid = el("div", "ruview-grid");
+    [server, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
+    root.appendChild(grid);
+
+    function render() {
+      const line = connectionLine(view);
+      if (line !== announced) { connection.textContent = line; announced = line; }
+      intro.hidden = view.loading || view.configured;
+      const connected = view.configured && view.readAt !== null;
+      [source, latest, nodes, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
+      const fresh = freshness(view.readAt, deps.now());
+      live.forEach(c => {
+        c.side.textContent = connected ? fresh.text : "";
+        c.box.classList.toggle("ruview-stale", connected && fresh.stale);
+      });
+      const label = sourceLabel(view.status && view.status.source_state);
+      sourceLine.textContent = view.status ? label.label + (label.raw !== null ? " (" + label.raw + ")" : "") : "—";
+      sourceLine.classList.toggle("ruview-live", !!view.status && label.live && !fresh.stale);
+      const reading = view.status && text(view.status.source);
+      sourceNote.textContent = view.status ? (reading ? "The server reads from: " + reading + "." : "The server did not name what it reads from.") : "";
+      latestNoteEl.textContent = view.reachable || view.latest ? latestNote(view.latest) : "";
+      fill(latestTable.body, latestRows(view.latest), true);
+      const nodeList = nodeRows(view.nodes);
+      nodesNote.textContent = view.nodes === null ? (connected ? "The server did not give its nodes." : "") :
+        nodeList.length ? "" : "The server lists no nodes. A simulated source has none.";
+      fill(nodesTable.body, nodeList, false);
+      vitalsNoteEl.textContent = connected ? vitalsNote(view.vitals) : "";
+      fill(vitalsTable.body, vitalRows(view.vitals), true);
+      const wording = stopWording(view.recording);
+      stop.textContent = wording.button;
+      stopNote.textContent = wording.note;
+      const list = recordingRows(view.recordings);
+      recordingsNote.textContent = view.recordingsProblem ? view.recordingsProblem.message :
+        view.recordings === null ? "" : list.length ? "" : "The server has no recordings.";
+      fill(recordingsTable.body, list, false);
+    }
+
+    const headers = { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf };
+    const getJSON = path => deps.fetch(path, { credentials: "same-origin" }).then(r => r.json());
+    const postJSON = (path, body) => deps.fetch(path, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body || {}) })
+      .then(r => r.json().then(data => ({ ok: r.ok, data })));
+
+    function take(reply) {
+      const next = parseState(reply);
+      view.loading = false;
+      view.configured = next.configured;
+      view.reachable = next.reachable;
+      view.problem = next.problem;
+      view.recording = next.recording;
+      if (!next.configured) {
+        Object.assign(view, { info: null, status: null, latest: null, nodes: null, vitals: null, readAt: null, recordings: null, recordingsProblem: null });
+      } else if (next.reachable) {
+        // A good read replaces what was shown. Nothing of the old reading is kept beside it.
+        Object.assign(view, { info: next.info, status: next.status, latest: next.latest, nodes: next.nodes, vitals: next.vitals, readAt: deps.now() });
+      }
+    }
+    function poll() {
+      timer = null;
+      if (!running || busy) return;
+      busy = true;
+      getJSON("/api/ruview/state").then(take).catch(() => {
+        view.loading = false;
+        view.problem = { kind: "app", message: "This page could not read the app. The values shown are the last ones read." };
+        view.reachable = false;
+      }).then(() => {
+        busy = false;
+        render();
+        if (running) timer = deps.setTimeout(poll, POLL_MS);
+      });
+    }
+    function loadRecordings() {
+      return getJSON("/api/ruview/recordings").then(parseRecordings).then(reply => {
+        view.recordings = reply.recordings;
+        view.recordingsProblem = reply.problem;
+      }).catch(() => { view.recordingsProblem = { kind: "app", message: UNREADABLE }; }).then(render);
+    }
+    function loadConfig() {
+      return getJSON("/api/ruview/config").then(reply => {
+        if (!isRecord(reply)) return;
+        address.input.value = text(reply.url) || "";
+        token.input.value = reply.token_set === true ? MASK : "";
+      }).catch(() => {});
+    }
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      formNote.textContent = "Saving…";
+      postJSON("/api/ruview/config", { url: address.input.value, token: token.input.value }).then(result => {
+        if (!result.ok) { formNote.textContent = text(result.data && result.data.error) || "The address could not be saved."; return; }
+        address.input.value = text(result.data.url) || "";
+        token.input.value = result.data.token_set === true ? MASK : "";
+        formNote.textContent = address.input.value ? "Saved." : "Cleared.";
+        Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
+        render();
+        if (timer !== null) deps.clearTimeout(timer);
+        poll();
+        if (address.input.value) loadRecordings();
+      }).catch(() => { formNote.textContent = "The address could not be saved."; });
+    });
+    function recorderCall(path, body, started) {
+      recorderStatus.textContent = started ? "Starting…" : "Stopping…";
+      postJSON(path, body).then(result => {
+        const data = result.data;
+        if (!result.ok) { recorderStatus.textContent = text(data && data.error) || "The server could not be asked."; return; }
+        recorderStatus.textContent = recorderOutcome(data, started);
+        const known = part(data.recording);
+        view.recording = known && text(known.id) ? { id: known.id, startedHere: known.started_here === true, watermark: text(known.watermark) } : null;
+        if (started && data.success === true) name.input.value = "";
+        render();
+        return loadRecordings();
+      }).catch(() => { recorderStatus.textContent = "The request failed. Nothing is known about what the server did."; });
+    }
+    recorder.addEventListener("submit", event => {
+      event.preventDefault();
+      recorderCall("/api/ruview/recording/start", { id: name.input.value }, true);
+    });
+    stop.addEventListener("click", () => recorderCall("/api/ruview/recording/stop", {}, false));
+    refresh.addEventListener("click", () => { loadRecordings(); });
+
+    function syncVisibility() {
+      const visible = deps.visible();
+      if (visible && !running) {
+        running = true;
+        loadConfig().then(() => { poll(); loadRecordings(); });
+      } else if (!visible && running) {
+        running = false;
+        if (timer !== null) { deps.clearTimeout(timer); timer = null; }
+      }
+    }
+    render();
+    return { syncVisibility, render, view: () => view };
+  }
+
+  return {
+    POLL_MS, STALE_MS, MASK, parseState, parseRecordings, sourceLabel, freshness, connectionLine, shown,
+    latestRows, latestNote, nodeRows, vitalRows, vitalsNote, recordingRows, stopWording, recorderOutcome, bytes, when, mount,
+  };
+});
