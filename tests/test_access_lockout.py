@@ -6,6 +6,8 @@ suite never touches real data.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 pk = pytest.importorskip("src.security.physical_key")
@@ -223,6 +225,116 @@ def test_secure_delete_reports_false_when_file_cannot_be_removed(tmp_path, monke
 
     assert pk._secure_delete(f) is False   # was None (falsely swallowed) before the fix
     assert f.exists()                      # the file genuinely remains on disk
+
+
+def test_secure_delete_leaves_a_file_that_has_a_second_name(tmp_path):
+    """Overwriting a hard-linked file destroys the content under its other name too."""
+    elsewhere = tmp_path / "elsewhere.bin"
+    elsewhere.write_bytes(b"other-content" * 64)
+    linked = tmp_path / "secret.bin"
+    os.link(elsewhere, linked)
+
+    assert pk._secure_delete(linked) is False
+    assert linked.exists()
+    assert elsewhere.read_bytes() == b"other-content" * 64
+
+
+def test_secure_delete_leaves_a_symbolic_link_and_its_target(tmp_path):
+    target = tmp_path / "real.bin"
+    target.write_bytes(b"real" * 64)
+    link = tmp_path / "secret.bin"
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip("this account may not create symbolic links")
+
+    assert pk._secure_delete(link) is False
+    assert os.path.lexists(link)
+    assert target.read_bytes() == b"real" * 64
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows link")
+def test_secure_delete_leaves_a_junction_and_what_is_behind_it(tmp_path):
+    import _winapi
+
+    folder = tmp_path / "real"
+    folder.mkdir()
+    (folder / "kept.bin").write_bytes(b"kept" * 64)
+    junction = tmp_path / "secret"
+    _winapi.CreateJunction(str(folder), str(junction))
+
+    assert pk._secure_delete(junction) is False
+    assert (folder / "kept.bin").read_bytes() == b"kept" * 64
+
+
+def test_secure_delete_writes_nothing_when_the_name_is_swapped_under_it(tmp_path, monkeypatch):
+    """Between looking at the file and opening it, the name is made to reach other content.
+    What gets opened is then not what was looked at, and it must not be overwritten."""
+    other = tmp_path / "other.bin"
+    other.write_bytes(b"other" * 64)
+    victim = tmp_path / "secret.bin"
+    victim.write_bytes(b"secret" * 64)
+    real_open = os.open
+
+    def swap_then_open(path, flags, *args, **kwargs):
+        if os.fspath(path) == os.fspath(victim):
+            os.remove(victim)
+            os.link(other, victim)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(pk.os, "open", swap_then_open)
+
+    assert pk._secure_delete(victim) is False
+    assert other.read_bytes() == b"other" * 64
+
+
+@pytest.fixture
+def wipe_target(temp_gate, tmp_path, monkeypatch):
+    """A gate, a vault location and a secure container in a scratch folder."""
+    from src.security import secure_store, vault
+
+    monkeypatch.setattr(vault, "_data_path", lambda: tmp_path / "vault.enc")
+    monkeypatch.setattr(vault, "_hdr_path", lambda: tmp_path / "vault.hdr.json")
+    container = tmp_path / "secure"
+    monkeypatch.setattr(secure_store, "_DIR", container)
+    (container / "macros").mkdir(parents=True)
+    (container / "macros" / "a.enc").write_bytes(b"ciphertext" * 32)
+    pk.set_admin_password("secret")
+    return container
+
+
+def test_duress_wipe_removes_the_container_the_store_uses(wipe_target):
+    """The wipe used to build the container path on its own. It has to be the store's."""
+    assert pk.trigger_duress_wipe() is True
+    assert not wipe_target.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows link")
+def test_duress_wipe_does_not_pass_through_a_junction(wipe_target, tmp_path):
+    import _winapi
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    kept = outside / "not-ours.bin"
+    kept.write_bytes(b"not-ours" * 64)
+    _winapi.CreateJunction(str(outside), str(wipe_target / "macros" / "link"))
+
+    pk.trigger_duress_wipe()
+
+    assert kept.read_bytes() == b"not-ours" * 64
+    assert not wipe_target.exists()
+
+
+def test_duress_wipe_does_not_overwrite_a_file_that_has_a_name_outside(wipe_target, tmp_path):
+    kept = tmp_path / "not-ours.bin"
+    kept.write_bytes(b"not-ours" * 64)
+    os.link(kept, wipe_target / "macros" / "b.enc")
+
+    wiped = pk.trigger_duress_wipe()
+
+    assert kept.read_bytes() == b"not-ours" * 64
+    assert not wipe_target.exists(), "the name inside the container goes with the folder"
+    assert wiped is False, "content that still exists elsewhere was not destroyed"
 
 
 def test_duress_wipe_reports_false_when_a_secret_survives(temp_gate, tmp_path, monkeypatch):
