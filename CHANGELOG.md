@@ -9,6 +9,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A log file at `logs/cyber-controller.log` in the user data folder, rotating at 1 MiB with three backups. Sign-in tokens and socket session ids are left out of it.
 - The authorized-use notice is shown once on first run and must be accepted before the workspace is used.
 - Ctrl+M switches between Pro and Simple, and the chosen depth is remembered.
+- Recon, a new view for network scans. With Nmap installed it runs your own Nmap with any options and shows its output live. Without Nmap a built-in scanner does TCP connect scans, service detection and name lookups. Each scan lists hosts, ports, services, OS guesses and script results, and is kept until you delete it. Two scans can be compared, a scan can be exported as XML, JSON or CSV, and an Nmap XML file can be imported. A scan that is labelled intrusive or disruptive asks before it runs. Cyber Controller does not include or download Nmap.
 - An unlock panel on the Selected Device card for a board waiting at its Dead Man's Switch prompt. It shows what the board printed and the attempts the firmware reports, and sends the password once. The password is not logged, audited or kept.
 - An Identify button for a connected board. It asks the board what it runs and names the firmware when the answer proves it.
 - Settings, Safety: "Identify boards as soon as they connect", off by default.
