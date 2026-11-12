@@ -144,13 +144,16 @@ def test_malformed_variable_value_does_not_kill_playback(tmp_path):
     assert done and done[0][0] is True
 
 
-def test_unknown_placeholder_is_left_verbatim_and_not_offensive(tmp_path):
+def test_unknown_placeholder_is_never_sent(tmp_path):
     rec = MacroRecorder(macros_dir=tmp_path)
     sent: list[str] = []
-    # No value supplied for ACTION: the placeholder stays literal (not silently blanked), and a bare
-    # ``{{ACTION}}`` is not an attack keyword, so it plays as the benign string it is.
-    rec.play(_template(), send_command=sent.append, variables={}, armed=False, async_=False)
-    assert sent == ["{{ACTION}}"]
+    done: list = []
+    # No value supplied for ACTION: the literal ``{{ACTION}}`` must not reach the device, and the
+    # refusal names the placeholder so the caller can ask for it.
+    rec.play(_template(), send_command=sent.append, variables={}, armed=False, async_=False,
+             complete_callback=lambda ok, msg: done.append((ok, msg)))
+    assert sent == []
+    assert done and done[0][0] is False and "ACTION" in done[0][1]
 
 
 # 8. Web-style call shape (no variables passed) stays compatible ────────────────────────────────────

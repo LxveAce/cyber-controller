@@ -100,49 +100,38 @@ def resolve_macro(macro: Macro, variables: dict[str, str] | None) -> Macro:
     )
 
 
-def is_offensive_macro(macro: Macro) -> bool:
-    """Return True if a macro transmits / can disrupt and therefore needs the play-time arm gate.
-
-    Heuristic (spec §4.3): the ``device_protocol`` ends with ``-attack``, OR the name starts with
-    ``[TEMPLATE``, OR any step command is flagged by :func:`src.core.safety.classify` (the SAME
-    substring danger classifier the terminal/UI uses, so the arm gate can't disagree-low with it —
-    it catches non-leading verbs like ``wifi deauth 5`` / ``run attack`` / ``flood 2400`` the old
-    startswith list missed) OR matches ``_ATTACK_PREFIXES`` (kept as an additive floor for verbs
-    whose danger lives only in CommandInfo metadata — ``probe`` / ``startportal`` / ``subghz tx`` —
-    that a bare macro step string can't convey to ``classify``).
-    Pure logic (no Qt) so it is unit testable and reusable by the UI play path.
-    """
-    if macro.device_protocol.endswith("-attack"):
-        return True
-    if macro.name.startswith("[TEMPLATE"):
-        return True
-    from src.core import safety
-    # Resolve the macro's protocol so each step can be classified WITH its CommandInfo — a verb whose
-    # danger lives only in metadata (bluestress START, ghost_esp dhcpstarve, …) has no danger keyword in
-    # the bare step string, so classify(cmd) alone misses it and the macro would play unarmed.
-    # Info-aware via the macro's own device_protocol; falls back cleanly when it's unset.
-    info_for = None
-    if macro.device_protocol:
-        try:
-            from src.core.broadcast import command_info_for
-            info_for = lambda c: command_info_for(macro.device_protocol, c)  # noqa: E731
-        except Exception:  # noqa: BLE001 — the floor below still gates
-            info_for = None
+def missing_variables(macro: Macro, variables: dict[str, str] | None) -> list[str]:
+    """Names of the ``{{PLACEHOLDER}}`` values *macro* needs and *variables* does not supply, in
+    first-use order. A blank value counts as missing: ``select -a `` selects nothing useful."""
+    supplied = variables or {}
+    missing: list[str] = []
     for step in macro.steps:
-        cmd = step.command.strip()
-        # safety.classify() (a substring scan) is the authoritative danger classifier, so it catches
-        # offensive verbs the startswith prefix list misses when the keyword is NOT leading -- e.g.
-        # 'wifi deauth 5', 'run attack', 'flood 2400', 'rf_jam'. Keep the prefix list as an additive
-        # floor for verbs whose danger lives only in CommandInfo metadata ('probe', 'startportal',
-        # 'evilportal', 'subghz tx', 'nfc/rfid emulate') -- a bare step string can't give classify()
-        # that metadata. Union => never miss (safety) and never regress the curated prefix list.
-        if safety.classify(cmd) or any(cmd.lower().startswith(p) for p in _ATTACK_PREFIXES):
-            return True
-        if info_for is not None:
-            info = info_for(cmd)
-            if info is not None and safety.classify(cmd, info):
-                return True
-    return False
+        for name in _VARIABLE_PATTERN.findall(step.command):
+            if name not in missing and not str(supplied.get(name, "")).strip():
+                missing.append(name)
+    return missing
+
+
+def macro_danger(macro: Macro, firmware: str) -> str:
+    """Worst danger class among the macro's steps as *firmware* reads them
+    (:func:`src.core.safety.command_danger`). Pass the firmware of the port the macro will run on:
+    a recorded macro often has no protocol of its own, and the same word means different things on
+    different boards. A macro that declares itself an attack (an ``-attack`` protocol or a
+    ``[TEMPLATE`` name) is at least lab-only whatever its steps are."""
+    from src.core import safety
+
+    declared = macro.device_protocol.endswith("-attack") or macro.name.startswith("[TEMPLATE")
+    return safety.worst_of(
+        safety.LAB_ONLY if declared else safety.SAFE,
+        *(safety.command_danger(step.command.strip(), firmware) for step in macro.steps),
+    )
+
+
+def is_offensive_macro(macro: Macro) -> bool:
+    """True if a macro transmits or can disrupt, read with the macro's own protocol. This is the
+    engine's play-time arm gate and the list badge. A caller that knows the port the macro will
+    run on asks :func:`macro_danger` with that port's firmware instead."""
+    return bool(macro_danger(macro, macro.device_protocol))
 
 
 #: Clamp ceiling for a step delay (1 hour). A hand-edited macro could carry an absurd delay_ms that would
@@ -425,8 +414,10 @@ class MacroRecorder:
         read_response: Callable[[float], str] | None = None,
         async_: bool = True,
         on_exit: Callable[[], None] | None = None,
-    ) -> None:
-        """Replay a macro's commands.
+    ) -> bool:
+        """Replay a macro's commands. Returns True when playback started, False when it was
+        declined (a placeholder has no value, the macro is not armed, or another is playing).
+        A declined playback sends nothing and reports why through *complete_callback*.
 
         Args:
             macro: The Macro to replay.
@@ -450,8 +441,19 @@ class MacroRecorder:
 
         transferred = False
 
-        def prepare_and_play():
+        def prepare_and_play() -> bool:
             nonlocal transferred
+            # An unfilled placeholder would go to the device as literal text, and the steps after it
+            # would still run against whatever the device already had selected.
+            missing = missing_variables(macro, variables)
+            if missing:
+                if complete_callback:
+                    complete_callback(
+                        False,
+                        f"This macro needs a value for {', '.join(missing)} before it can run.",
+                    )
+                return False
+
             # Resolve variables into a DETACHED snapshot BEFORE the arm gate so classification and
             # transmission act on the exact expanded strings. Classifying the raw template let a benign-
             # looking ``{{ACTION}}`` pass the gate then expand to ``attack -d -t all`` at send time; the
@@ -473,13 +475,13 @@ class MacroRecorder:
                         "Macro not armed — a transmitting/offensive macro needs arm "
                         "confirmation before playback.",
                     )
-                return
+                return False
 
             with self._lock:
                 if self._playing:
                     if complete_callback:
                         complete_callback(False, "Playback already in progress")
-                    return
+                    return False
                 self._playing = True
                 self._stop_playback.clear()
 
@@ -511,9 +513,10 @@ class MacroRecorder:
                     resolved, send_command, speed_multiplier,
                     progress_callback, complete_callback, read_response,
                 )
+            return True
 
         try:
-            prepare_and_play()
+            started = prepare_and_play()
         except BaseException as original:
             if not transferred and on_exit is not None:
                 try:
@@ -524,6 +527,7 @@ class MacroRecorder:
         else:
             if not transferred and on_exit is not None:
                 on_exit()
+            return started
 
     def stop_playback(self) -> None:
         """Request playback to stop after the current step."""
