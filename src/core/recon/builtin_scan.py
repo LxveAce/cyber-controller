@@ -10,6 +10,7 @@ import ssl
 import threading
 import time
 from collections import Counter
+from concurrent.futures import Future
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
@@ -206,6 +207,7 @@ TLS_PORTS = (
     8531,
     8883,
 )
+_DNS_SLOTS = threading.BoundedSemaphore(4)
 
 
 @dataclass(frozen=True)
@@ -299,38 +301,71 @@ def _certificate_names(der: bytes) -> TlsInfo:
     return TlsInfo(common_name, tuple(dns_names), tuple(ip_addresses))
 
 
-async def _reverse_name(address: str, timeout: float) -> str:
+async def _lookup(function, *args, timeout, should_cancel, **kwargs):
     loop = asyncio.get_running_loop()
-    result = loop.create_future()
-
-    def deliver(name):
-        if not result.done():
-            result.set_result(name)
+    deadline = loop.time() + timeout
+    slots = _DNS_SLOTS
+    while True:
+        if should_cancel():
+            raise asyncio.CancelledError
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError
+        if slots.acquire(blocking=False):
+            break
+        await asyncio.sleep(min(0.02, remaining))
+    result = Future()
 
     def lookup():
         try:
-            name = socket.gethostbyaddr(address)[0]
-        except OSError:
-            name = ""
-        try:
-            loop.call_soon_threadsafe(deliver, name)
-        except RuntimeError:
-            pass
+            result.set_result(function(*args, **kwargs))
+        except BaseException as error:
+            result.set_exception(error)
+        finally:
+            slots.release()
 
-    # A slow system resolver must not delay asyncio.run's executor shutdown after cancellation.
-    threading.Thread(target=lookup, daemon=True).start()
+    # Timed-out callers leave the slot occupied until the operating-system lookup returns.
     try:
-        return await asyncio.wait_for(result, timeout)
-    except TimeoutError:
+        threading.Thread(target=lookup, name="recon-dns", daemon=True).start()
+    except RuntimeError:
+        slots.release()
+        raise
+    while True:
+        if should_cancel():
+            raise asyncio.CancelledError
+        if result.done():
+            return result.result()
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError
+        await asyncio.sleep(min(0.02, remaining))
+
+
+async def _reverse_name(address: str, timeout: float, should_cancel=lambda: False) -> str:
+    try:
+        result = await _lookup(
+            socket.gethostbyaddr, address, timeout=timeout, should_cancel=should_cancel
+        )
+        return result[0]
+    except (OSError, TimeoutError, asyncio.CancelledError):
         return ""
 
 
 async def _close(writer, timeout):
     writer.close()
+    closed = asyncio.create_task(writer.wait_closed())
     try:
-        await asyncio.wait_for(writer.wait_closed(), timeout)
+        await asyncio.wait_for(asyncio.shield(closed), timeout)
     except (OSError, TimeoutError):
-        pass
+        writer.transport.abort()
+        await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        writer.transport.abort()
+        raise
+    finally:
+        if not closed.done():
+            closed.cancel()
+        await asyncio.gather(closed, return_exceptions=True)
 
 
 async def _read(reader, timeout):
@@ -415,19 +450,40 @@ def run_scan(
         unused = ", ".join(f"{address} (not scanned)" for address in others)
         on_output(f"{name} resolves to {selected}; {unused}.")
 
-    def resolved_targets():
+    async def resolved_targets():
         nonlocal resolution_failed
         for spec in targets.specs:
             if should_cancel():
                 return
             name = spec if re.search(r"[a-zA-Z]", spec) and ":" not in spec else ""
             try:
+                if name:
+                    records = await _lookup(
+                        socket.getaddrinfo,
+                        name,
+                        None,
+                        type=socket.SOCK_STREAM,
+                        timeout=options.timeout_s,
+                        should_cancel=should_cancel,
+                    )
                 for address in expand(
                     TargetSet((spec,), 1, targets.public),
-                    resolve=socket.getaddrinfo,
+                    resolve=lambda *args, **kwargs: records,
                     on_extra=extra_addresses,
                 ):
                     yield address, name
+            except asyncio.CancelledError:
+                return
+            except TimeoutError:
+                resolution_failed = True
+                message = f"Could not resolve target '{spec}' before the deadline."
+                result.warnings.append(message)
+                on_output(message)
+            except OSError:
+                resolution_failed = True
+                message = f"Could not resolve target '{spec}'."
+                result.warnings.append(message)
+                on_output(message)
             except TargetError as exc:
                 resolution_failed = True
                 result.warnings.append(str(exc))
@@ -505,7 +561,7 @@ def run_scan(
             await asyncio.gather(*(worker() for _ in range(min(len(ports), options.concurrency))))
             return sorted(found, key=lambda item: item.port)
 
-        for address, name in resolved_targets():
+        async for address, name in resolved_targets():
             if should_cancel():
                 break
             host = Host(
@@ -558,7 +614,7 @@ def run_scan(
                             ):
                                 host.hostnames.append(Hostname(name=name))
                 if options.names and not should_cancel():
-                    name = await _reverse_name(address, options.timeout_s)
+                    name = await _reverse_name(address, options.timeout_s, should_cancel)
                     if name:
                         host.hostnames.append(Hostname(name=name, type="PTR"))
             host.ended_at = int(now())
