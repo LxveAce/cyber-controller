@@ -48,6 +48,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The web app manifest no longer names icon files that do not exist.
 - `docs/RECOMMENDED-SPECS.md` describes the two interface modes that exist, the desktop window and the web interface.
 - The diagnostics log buffer keeps collecting after logging is reconfigured. Before, it could go silently empty.
+- A capture file with Prism headers is read. Before, such a file gave no handshakes. A damaged record is skipped and the rest of the file is still read.
+- A crack result in hashcat's older output layout is read. Before, it was dropped and the network read back as not found.
+- A password that hashcat wrote hex-encoded is shown decoded, with its spaces and separators kept.
+- A recovered key that is not valid text is kept. It is stored and shown as bytes in hex, apart from the password, in the capture library, the API and the Password column.
 
 ## [2.0.1] — 2026-09-04
 
