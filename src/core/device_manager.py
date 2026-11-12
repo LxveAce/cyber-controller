@@ -101,6 +101,8 @@ class _Wire:
     proven_at: int | None = None
     #: Counts the times the serial link dropped or returned on this connection object.
     epoch: int = 0
+    #: ``time.monotonic()`` of the last such change.
+    changed_at: float = 0.0
 
     @property
     def state(self) -> PortState:
@@ -417,23 +419,26 @@ class DeviceManager:
                 # AutoRouter silently drops every routed command to the dead port. A late callback after a
                 # remove_device finds no device and no-ops.
                 with self._lock:
+                    current = self._connections.get(_port) is _conn
+                    if current:
+                        # A lifecycle event fences an earlier probe even if the live state
+                        # has already advanced back to connected before this callback runs.
+                        self._probe_tokens.pop(_port, None)
                     wire = self._wires.get(_port)
                     if wire is not None and wire.conn is not _conn:
                         wire = None
                 if wire is not None:
                     # A reused connection object can represent a new link incarnation. What was
-                    # proven about the board, and every unlock and run admitted so far, belonged
-                    # to the link that just changed. The change is recorded under the write
-                    # lock, so it is never seen between a write's check and the write itself.
+                    # proven about the board, and every unlock, probe and run admitted so far,
+                    # belonged to the link that just changed. The change is recorded under the
+                    # write lock, so it is never seen between a write's check and the write.
                     with wire.lock:
                         wire.proven_at = None
                         wire.epoch += 1
+                        wire.changed_at = time.monotonic()
                 with self._lock:
                     d = self._devices.get(_port)
                     if d is not None and self._connections.get(_port) is _conn:
-                        # A lifecycle event fences an earlier probe even if the live state
-                        # has already advanced back to connected before this callback runs.
-                        self._probe_tokens.pop(_port, None)
                         d.connected = _conn.is_connected
 
             conn.on_state_change(_reconcile)
@@ -592,12 +597,14 @@ class DeviceManager:
             return wire.state
         # A link that rides another port, or one this manager did not open. Its gateway's gate
         # still stops it. Its proof is its own: a frame it authenticated since that gate last
-        # lifted. Only the far end holding the link's key can produce one, and a gate prints
-        # none. What a probe proved about the gateway says nothing about the node behind it.
+        # lifted and since the gateway's link last changed. Only the far end holding the link's
+        # key can produce one, and a gate prints none. What a probe proved about the gateway
+        # says nothing about the node behind it.
         if wire is not None and wire.watch.gated:
             return PortState.GATED
         proven = getattr(conn, "authenticated_at", None)
-        if isinstance(proven, float) and (wire is None or proven > wire.watch.lifted_at):
+        if isinstance(proven, float) and (
+                wire is None or proven > max(wire.watch.lifted_at, wire.changed_at)):
             return PortState.IDENTIFIED
         return PortState.UNKNOWN
 
@@ -798,6 +805,9 @@ class DeviceManager:
             wire = self._wire_for(port)
             state = self._state(conn, wire)
             gatings = wire.watch.gatings if wire is not None else 0
+            # The probe belongs to the link it starts on. If that drops and returns, its
+            # remaining lines are not written and its answer is not used.
+            started_on = ConnectionBinding(conn, wire, wire.epoch if wire is not None else 0)
             # The helper mutates firmware/protocol/health/banner. Keep even nested metadata
             # detached while it waits, so a stale probe cannot write into a replacement.
             candidate = copy.deepcopy(dev)
@@ -808,7 +818,7 @@ class DeviceManager:
 
         def admitted(put: Callable[[], Any]) -> Any:
             try:
-                return self._admitted(port, conn, origin, put)
+                return self._admitted(port, conn, origin, put, started_on)
             except SendRefused:
                 return NOT_WRITTEN
 
@@ -820,6 +830,7 @@ class DeviceManager:
                         or self._devices.get(port) is not dev
                         or self._connections.get(port) is not conn
                         or not conn.is_connected
+                        or (wire is not None and wire.epoch != started_on.epoch)
                         or (dev.firmware, dev.firmware_forced) != selection):
                     # Superseded: neither publish it nor notify consumers. What it wrote is
                     # still a fact the caller may have to tell a person.

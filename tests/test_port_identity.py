@@ -924,3 +924,37 @@ def test_an_unlock_that_waited_while_the_gate_lifted_is_not_written(plug):
     assert "not waiting at a Dead Man's Switch prompt" in str(outcome[0])
     assert board.wire == []
     assert manager.port_state(board.port) is PortState.UNKNOWN
+
+
+def test_a_probe_does_not_carry_on_across_a_link_that_came_back(plug):
+    manager, board = plug(answers=MARAUDER)
+    board.on_write = board.relink          # the link drops and returns as the first line goes out
+
+    result = identify(manager, board)
+    assert board.wire == ["help"], "the second probe line went to whatever is on the link now"
+    assert result.stale and not result.identified and result.sent == 1
+    assert manager.port_state(board.port) is PortState.UNKNOWN
+    assert manager.get_device(board.port).firmware == ""
+
+
+def test_a_link_s_proof_is_void_once_its_gateway_s_link_came_back(plug):
+    # Whether or not the link has heard of the change itself yet.
+    import types
+
+    manager, gateway = plug()
+    link = types.SimpleNamespace(
+        port="node:9", gateway_port=gateway.port, is_connected=True, wire=[],
+        authenticated_at=time.monotonic())
+    link.write = link.wire.append
+    time.sleep(0.02)
+    manager.attach_connection(Device(port=link.port, firmware="node"), link)
+    link.authenticated_at = time.monotonic()
+    time.sleep(0.02)
+    assert manager.port_state(link.port) is PortState.IDENTIFIED
+
+    time.sleep(0.02)
+    gateway.relink()
+    assert manager.port_state(link.port) is PortState.UNKNOWN
+    with pytest.raises(NotIdentified):
+        manager.send_text(link.port, "scanap", origin=AUTOMATIC)
+    assert link.wire == []
