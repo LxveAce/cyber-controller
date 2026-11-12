@@ -14,6 +14,7 @@ import pytest
 import werkzeug.serving
 
 from src.ui.web import app as webapp
+from src.ui.web.server_lifecycle import DesktopCleanupError
 
 
 class FakeServer:
@@ -106,12 +107,20 @@ def test_serve_failure_closes_listener_and_preserves_primary(env):
     assert ready.urls == ["http://127.0.0.1:54321"], "the first iteration still signalled before the failure"
 
 
-def test_close_failure_does_not_mask_the_serving_failure(env):
-    server = FakeServer(serve_error=RuntimeError("primary"), close_error=RuntimeError("close boom"))
+def test_close_failure_keeps_the_serving_failure_as_its_cause(env):
+    """When serving fails and the listener then fails to close, the caller gets one error that
+    says cleanup is unfinished, names the listener it can retry, and still carries both
+    failures: the serving error as the cause, the close error among the secondary ones."""
+    primary, close_error = RuntimeError("primary"), RuntimeError("close boom")
+    server = FakeServer(serve_error=primary, close_error=close_error)
     _make(env, server, [])
-    with pytest.raises(RuntimeError, match="primary"):
+    with pytest.raises(DesktopCleanupError) as raised:
         webapp._serve_web_runtime(object(), _socketio([]), "127.0.0.1", 5000, True, ready=Ready())
-    assert server.closed == 1, "close was attempted; its failure did not replace the primary"
+    assert server.closed == 1, "close was attempted once"
+    assert raised.value.__cause__ is primary, "the serving failure is not lost"
+    assert raised.value.cleanup_owner is not None, "the unclosed listener can be retried"
+    (listener_failure,) = raised.value.secondary_errors
+    assert listener_failure.__cause__ is close_error
 
 
 def test_tls_maps_to_ssl_context_and_https_url(env):
