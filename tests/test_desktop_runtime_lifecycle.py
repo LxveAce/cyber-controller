@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import socket
 import sys
 import threading
@@ -569,6 +570,28 @@ def test_stalled_worker_is_released_and_closed_even_when_the_body_fails(monkeypa
                 server._thread.join(5)
             server.close()
     assert worker is not None and not worker.is_alive()  # released + joined in finally despite the failure
+    assert_closed(server, dm, bus, conn)
+
+
+def test_a_serving_thread_that_dies_is_logged_and_reported_by_the_server(monkeypatch, caplog):
+    dm, engine, bus, pool, conn = environment()
+    server = webapp.create_desktop_server(dm, engine, bus, pool)
+    failure = RuntimeError("synthetic serving failure")
+
+    def die(**_kwargs):
+        raise failure
+
+    monkeypatch.setattr(server._server, "serve_forever", die)
+    try:
+        assert server.failure is None
+        with caplog.at_level(logging.ERROR, logger="src.ui.web.server_lifecycle"):
+            server.start()
+            server._thread.join(5)
+        assert not server.alive and server.failure is failure
+        assert [record for record in caplog.records if record.levelno == logging.ERROR
+                and record.exc_info and record.exc_info[1] is failure]
+    finally:
+        server.close()
     assert_closed(server, dm, bus, conn)
 
 

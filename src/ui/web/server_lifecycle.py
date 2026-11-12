@@ -186,6 +186,11 @@ class OwnedWebServer:
     def alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def failure(self) -> BaseException | None:
+        """The error that ended the serving thread on its own, or None while it has not failed."""
+        return self._failure
+
     def close(self) -> None:
         """Stop admission/listening, drain the app, and release only this runtime's resources."""
         with self._close_lock:
