@@ -1774,7 +1774,7 @@
 
     var statusEl = document.getElementById("set-status");
     var settingsReady = false, settingsWriting = false, settingsLoading = false, savedShown = false;
-    var settingIds = ["set-serial-baud", "set-flash-baud", "set-touch-mode", "set-wigle-token",
+    var settingIds = ["set-serial-baud", "set-flash-baud", "set-wigle-token",
       "set-vault-dir", "set-updates-enabled", "set-confirm-dangerous", "set-suppress-warnings",
       "set-secure-container", "set-save", "set-reset"];
     function updateSettingControls() {
@@ -1798,7 +1798,7 @@
     // A "saved ✓" / "reset to defaults ✓" confirmation is only truthful until the form changes again. Clear it
     // on the first edit so the status never shows a saved-state that no longer matches the visible form.
     function markEdited() { if (savedShown) { savedShown = false; setStatus(""); } }
-    ["set-serial-baud", "set-flash-baud", "set-touch-mode", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
+    ["set-serial-baud", "set-flash-baud", "set-vault-dir", "set-wigle-token"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) { el.addEventListener("change", markEdited); el.addEventListener("input", markEdited); }
     });
@@ -1809,12 +1809,11 @@
       function record(value) { return value && typeof value === "object" && !Array.isArray(value); }
       var s = response && response.settings;
       if (!record(response) || response.ok !== true || !record(s)) return null;
-      var sections = ["serial", "flash", "interface", "updates", "safety", "security", "vault", "uploads"];
+      var sections = ["serial", "flash", "updates", "safety", "security", "vault", "uploads"];
       if (!sections.every(function (name) { return record(s[name]); })) return null;
       var bauds = [9600, 115200, 230400, 460800, 921600];
       if (bauds.indexOf(s.serial.default_baud) < 0 ||
           (s.flash.flash_baud !== null && bauds.indexOf(s.flash.flash_baud) < 0) ||
-          ["auto", "on", "off"].indexOf(s.interface.touch_mode) < 0 ||
           typeof s.updates.enabled !== "boolean" ||
           typeof s.safety.confirm_dangerous !== "boolean" ||
           typeof s.safety.suppress_all_warnings !== "boolean" ||
@@ -1830,7 +1829,6 @@
       setSelect(document.getElementById("set-serial-baud"), s.serial.default_baud);
       // null/absent flash_baud == "Auto" (use the firmware's own baud); a number is an explicit override.
       setSelect(document.getElementById("set-flash-baud"), s.flash.flash_baud == null ? "auto" : s.flash.flash_baud);
-      setSelect(document.getElementById("set-touch-mode"), s.interface.touch_mode);
       setChip(document.getElementById("set-updates-enabled"), s.updates.enabled);
       setChip(document.getElementById("set-confirm-dangerous"), s.safety.confirm_dangerous);
       setChip(document.getElementById("set-suppress-warnings"), s.safety.suppress_all_warnings);
@@ -1877,7 +1875,6 @@
           // "auto" -> null (use the firmware's own baud); a number -> explicit override.
           flash_baud: valOf("set-flash-baud") === "auto" ? null : parseInt(valOf("set-flash-baud"), 10),
         },
-        interface: { touch_mode: valOf("set-touch-mode") },
         updates: { enabled: chipOn(document.getElementById("set-updates-enabled")) },
         safety: {
           confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),

@@ -48,7 +48,7 @@ function setup(src) {
 const VALID = {
   ok: true,
   settings: {
-    serial: { default_baud: 115200 }, flash: { flash_baud: null }, interface: { touch_mode: "auto" },
+    serial: { default_baud: 115200 }, flash: { flash_baud: null },
     updates: { enabled: true }, safety: { confirm_dangerous: true, suppress_all_warnings: false },
     security: { secure_container: false }, vault: { dir: "/data/vault" }, uploads: { wigle_token_set: false },
   },

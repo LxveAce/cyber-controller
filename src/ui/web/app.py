@@ -1829,20 +1829,12 @@ def create_app(
     # cross the wire in the clear: the WiGLE token is exposed ONLY as a "set" boolean, and a write
     # skips the token unless the client sends a real new value (not the masked placeholder).
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
-    _TOUCH_MODES = ("auto", "on", "off")
-    _FLASH_MODES = ("dio", "qio", "dout", "qout")
 
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""
         return {
             "serial": {"default_baud": s["serial"]["default_baud"]},
-            "flash": {
-                "flash_baud": s["flash"]["flash_baud"],
-                "verify": s["flash"]["verify"],
-                "auto_backup": s["flash"]["auto_backup"],
-                "mode": s["flash"]["mode"],
-            },
-            "interface": {"touch_mode": s["interface"]["touch_mode"]},
+            "flash": {"flash_baud": s["flash"]["flash_baud"]},
             "updates": {"enabled": s["updates"]["enabled"]},
             "safety": {
                 "confirm_dangerous": s["safety"]["confirm_dangerous"],
@@ -1910,15 +1902,6 @@ def create_app(
                 return
             _put(section, key, iv)
 
-        def _apply_choice(section: str, key: str, allowed) -> None:
-            v = _sec(section).get(key)
-            if v is None:
-                return
-            if v not in allowed:
-                errors.append(f"{section}.{key}")
-                return
-            _put(section, key, v)
-
         def _apply_bool(section: str, key: str) -> None:
             v = _sec(section).get(key)
             if v is None:
@@ -1951,10 +1934,6 @@ def create_app(
 
         _apply_int("serial", "default_baud", _SETTINGS_BAUDS)
         _apply_flash_baud()
-        _apply_choice("flash", "mode", _FLASH_MODES)
-        _apply_bool("flash", "verify")
-        _apply_bool("flash", "auto_backup")
-        _apply_choice("interface", "touch_mode", _TOUCH_MODES)
         _apply_bool("updates", "enabled")
         _apply_bool("safety", "confirm_dangerous")
         _apply_bool("safety", "suppress_all_warnings")

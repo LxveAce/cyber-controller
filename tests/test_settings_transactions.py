@@ -172,16 +172,16 @@ def test_validated_web_patch_uses_current_store_at_commit(app, monkeypatch):
     try:
         assert entered.wait(5)
         other = post(app, "/api/settings", {
-            "interface": {"touch_mode": "on"}, "uploads": {"wigle_token": "new-secret"}})
+            "flash": {"flash_baud": 460800}, "uploads": {"wigle_token": "new-secret"}})
         assert other.status_code == 200
     finally:
         release.set()
         first = settle(thread, outcome)
     assert first.status_code == 200
-    assert first.get_json()["settings"]["interface"]["touch_mode"] == "on"
+    assert first.get_json()["settings"]["flash"]["flash_baud"] == 460800
     after = settings.load_settings()
     assert after["serial"]["default_baud"] == 9600
-    assert after["interface"]["touch_mode"] == "on"
+    assert after["flash"]["flash_baud"] == 460800
     assert after["uploads"]["wigle_token"] == "new-secret"
     assert "new-secret" not in first.get_data(as_text=True)
 
@@ -208,15 +208,15 @@ def test_web_response_projects_its_own_committed_state(app, monkeypatch):
     def interleaved(changes, **kwargs):
         committed = original(changes, **kwargs)
         if "serial" in changes:
-            response = post(app, "/api/settings", {"interface": {"touch_mode": "on"}})
+            response = post(app, "/api/settings", {"flash": {"flash_baud": 460800}})
             assert response.status_code == 200
         return committed
 
     monkeypatch.setattr(settings, "patch_settings", interleaved)
     response = post(app, "/api/settings", {"serial": {"default_baud": 9600}})
     assert response.status_code == 200
-    assert response.get_json()["settings"]["interface"]["touch_mode"] == "auto"
-    assert settings.load_settings()["interface"]["touch_mode"] == "on"
+    assert response.get_json()["settings"]["flash"]["flash_baud"] is None
+    assert settings.load_settings()["flash"]["flash_baud"] == 460800
 
 
 def test_patch_serializes_read_merge_write(store, monkeypatch):

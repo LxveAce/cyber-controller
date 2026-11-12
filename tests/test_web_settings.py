@@ -71,8 +71,7 @@ def test_settings_get_is_secret_free_and_shaped():
     s = body["settings"]
     # the surfaces the reform view renders
     assert s["serial"]["default_baud"] == 115200
-    assert set(s["flash"]) == {"flash_baud", "verify", "auto_backup", "mode"}
-    assert s["interface"]["touch_mode"] == "auto"
+    assert set(s["flash"]) == {"flash_baud"}
     # the WiGLE secret is exposed ONLY as a boolean flag, never as a raw `wigle_token` value
     assert s["uploads"] == {"wigle_token_set": False}
     assert "wigle_token" not in s["uploads"]
@@ -104,16 +103,14 @@ def test_settings_post_persists(_isolate):
     c = _client()
     r = c.post("/api/settings", json={
         "serial": {"default_baud": 921600},
-        "flash": {"flash_baud": 460800, "verify": False, "auto_backup": True, "mode": "qio"},
-        "interface": {"touch_mode": "on"},
+        "flash": {"flash_baud": 460800},
         "safety": {"confirm_dangerous": True, "suppress_all_warnings": True},
     }, headers={"X-CSRF-Token": "tok"})
     assert r.status_code == 200
     # the response reflects the change
     s = r.get_json()["settings"]
     assert s["serial"]["default_baud"] == 921600
-    assert s["flash"]["mode"] == "qio"
-    assert s["interface"]["touch_mode"] == "on"
+    assert s["flash"]["flash_baud"] == 460800
     # and it truly hit disk via the real store (not just the response)
     on_disk = json.loads(_isolate.read_text(encoding="utf-8"))
     assert on_disk["serial"]["default_baud"] == 921600
@@ -133,11 +130,35 @@ def test_settings_post_rejects_bad_value_and_saves_nothing(_isolate):
         json.loads(_isolate.read_text())["serial"]["default_baud"] == 115200
 
 
-def test_settings_post_rejects_bad_touch_mode():
-    r = _client().post("/api/settings", json={"interface": {"touch_mode": "sideways"}},
-                       headers={"X-CSRF-Token": "tok"})
-    assert r.status_code == 400
-    assert "interface.touch_mode" in r.get_json()["errors"]
+# ── controls the workspace does not act on are not offered ───────────
+
+def test_settings_page_offers_no_control_the_workspace_ignores():
+    s = _client().get("/api/settings").get_json()["settings"]
+    assert set(s["flash"]) == {"flash_baud"}          # no verify, auto_backup or mode
+    assert "touch_mode" not in s.get("interface", {})
+
+
+def test_settings_post_leaves_the_removed_controls_stored_values_alone(_isolate):
+    app_settings.save_settings({"flash": {"verify": False, "auto_backup": False, "mode": "qio"},
+                                "interface": {"touch_mode": "on"}})
+    r = _client().post("/api/settings", json={
+        "serial": {"default_baud": 9600},
+        "flash": {"verify": True, "auto_backup": True, "mode": "dout"},
+        "interface": {"touch_mode": "off"},
+    }, headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 200
+    on_disk = json.loads(_isolate.read_text(encoding="utf-8"))
+    assert on_disk["serial"]["default_baud"] == 9600
+    assert on_disk["flash"]["verify"] is False and on_disk["flash"]["auto_backup"] is False
+    assert on_disk["flash"]["mode"] == "qio"
+    assert on_disk["interface"]["touch_mode"] == "on"
+
+
+def test_reform_settings_view_renders_no_removed_control():
+    body = _client().get("/reform").get_data(as_text=True)
+    for gone in ("set-touch-mode", "Touch mode", "set-flash-verify", "set-flash-backup",
+                 "set-flash-mode"):
+        assert gone not in body
 
 
 def test_settings_reset_restores_defaults(_isolate):
