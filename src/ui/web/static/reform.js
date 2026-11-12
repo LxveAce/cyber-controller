@@ -155,7 +155,8 @@
       setDrawer(false, railMenu);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      (document.activeElement === railMenu ? rail.querySelector(".navitem.on") : railMenu).focus();
+      var activeTab = /** @type {HTMLElement} */ (rail.querySelector(".navitem.on"));
+      (document.activeElement === railMenu ? activeTab : railMenu).focus();
     }
   });
   narrowRail.addEventListener("change", function () {
