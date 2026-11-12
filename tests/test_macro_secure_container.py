@@ -24,6 +24,9 @@ class _FakeVault:
     def set(self, k, v):
         self._d[k] = v
 
+    def is_current(self):
+        return True
+
 
 def test_macro_saved_into_container(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")

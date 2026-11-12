@@ -21,26 +21,39 @@ the container — only app-internal saves do.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
-import shutil
+import stat
 import threading
-from pathlib import Path
-from typing import Any, Optional
+from contextlib import contextmanager, nullcontext
+from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from src.security import access_gate
-from src.security.encrypted_storage import SecureStorage
+from src.security.macro_storage_owner import StorageUnavailable, storage_fence
+
+if TYPE_CHECKING:
+    from src.security.encrypted_storage import SecureStorage
 
 log = logging.getLogger(__name__)
 
 _KEY_ENTRY = "secure_container_key"
 _DIR = Path.home() / ".cyber-controller" / "secure"
 
-# Serialises the mint-on-first-use of the container key. Two concurrent saves (Qt thread + a worker)
-# could otherwise each read an empty key, each mint a *different* one, and the second overwrite the
-# first in the vault — orphaning any ciphertext already written under the first key (data loss).
-_KEY_LOCK = threading.Lock()
+_MACRO_DIR = _DIR / "macros"
+_MAX_MACRO_CIPHERTEXT_BYTES = 256 * 1024 + 50
+_MAX_MACRO_SCAN = 512
+_MAX_MACRO_ENTRIES = 64
+_MISSING_KEY = object()
+
+
+class ContainerLocked(StorageUnavailable):
+    """An editor operation requires an unlocked gate session."""
+
+
+class ContainerKeyUnavailable(StorageUnavailable):
+    """An editor operation requires an existing authenticated container key."""
 
 
 def enabled() -> bool:
@@ -70,30 +83,37 @@ def entry_path(category: str, name: str) -> Path:
 
 
 def _container_key(create: bool = False) -> Optional[str]:
-    """The per-install container key from the unlocked vault, or None when the gate is locked / not
-    provisioned (→ container sealed).
+    """The container key from the open vault, or None when the vault is locked or stale.
 
-    Read paths (load/list/status) pass create=False and never mint — reading must not mutate state.
-    Only the write path (:func:`save`) passes create=True, which mints+persists the key ONCE under
-    _KEY_LOCK with a re-check, so concurrent saves converge on a single key instead of racing."""
-    v = access_gate.get_current_vault()
-    if v is None:
-        return None
-    key = v.get(_KEY_ENTRY)
-    if key or not create:
-        return key or None
-    with _KEY_LOCK:
-        key = v.get(_KEY_ENTRY)      # re-check: another thread may have minted while we waited
-        if not key:
+    With *create*, a missing key is made and stored. Only a save does that: a read or a status
+    check never writes to the vault.
+    """
+    from src.security import access_gate
+
+    with access_gate.vault_session() as vault:
+        if vault is None or not vault.is_current():
+            return None
+        key = vault.get(_KEY_ENTRY)
+        if not key and create:
             key = secrets.token_hex(32)
-            v.set(_KEY_ENTRY, key)
-        return key
+            vault.set(_KEY_ENTRY, key)
+        return key or None
+
+
+def _storage_for_key(key: str) -> SecureStorage:
+    from src.security.encrypted_storage import SecureStorage
+
+    return SecureStorage(key)
 
 
 def available() -> bool:
     """True if container mode is ON *and* the vault is unlocked. Non-mutating: it does NOT mint a key
     (the key is created lazily on the first save), so a status check never writes to the vault."""
-    return enabled() and access_gate.get_current_vault() is not None
+    if not enabled():
+        return False
+    from src.security import access_gate
+
+    return access_gate.get_current_vault() is not None
 
 
 def _safe_cat(category: str) -> str:
@@ -119,16 +139,86 @@ def is_container_path(path: Any) -> bool:
         return False
 
 
+def _resolve_legacy_path(path: Path) -> Path:
+    """Resolve the existing ancestor and append only genuinely missing components."""
+    missing: list[str] = []
+    while True:
+        try:
+            return path.resolve(strict=True).joinpath(*reversed(missing))
+        except FileNotFoundError:
+            if path.name in ("", ".."):
+                raise
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                missing.append(path.name)
+                path = path.parent
+                continue
+            # An existing dangling entry is ambiguous.
+            raise
+
+
+def _classify_legacy_mutation(path: Path) -> tuple[Path, bool, bool]:
+    try:
+        if path.name in ("", ".."):
+            raise ValueError("missing legacy file name")
+        if os.name == "nt":
+            names = path.parts[1:] if path.anchor else path.parts
+            if len(path.drive) > 2 or any(
+                ":" in part or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
+                for part in names if part != ".."
+            ):
+                raise ValueError("ambiguous Windows legacy path")
+
+        root = _resolve_legacy_path(_DIR)
+        entry = _resolve_legacy_path(path.parent) / path.name
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            target = entry
+        else:
+            if (not stat.S_ISREG(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not info.st_ino or info.st_nlink != 1):
+                raise ValueError("ambiguous legacy file")
+            target = entry.resolve(strict=True)
+            if not os.path.samestat(info, target.stat()):
+                raise ValueError("legacy file identity differs")
+
+        if os.name == "nt" and any(len(p.drive) != 2 for p in (root, entry, target)):
+            raise ValueError("unsupported Windows legacy path namespace")
+    except (OSError, RuntimeError, ValueError):
+        raise StorageUnavailable("legacy mutation path unavailable") from None
+
+    target_inside = target.is_relative_to(root)
+    protected = entry.is_relative_to(root) or target_inside
+    return entry, protected, target_inside and target.suffix == ".enc"
+
+
+@contextmanager
+def legacy_file_mutation(path: Path, *, plaintext_export: bool = False):
+    """Yield the classified entry under its owner; refuse protected plaintext exports."""
+    entry, protected, secured = _classify_legacy_mutation(path)
+    lease = storage_fence() if protected else nullcontext()
+    with lease:
+        if protected:
+            entry, _, secured = _classify_legacy_mutation(path)
+        if plaintext_export and protected:
+            raise StorageUnavailable("plaintext export to protected storage unavailable")
+        yield entry, secured
+
+
 def save(category: str, name: str, data: dict[str, Any]) -> Path:
     """Encrypt + save a dict into the container (ciphertext only). Raises if the container is
     locked/unavailable (caller decides whether to fall back to a plaintext path when the feature is OFF)."""
-    key = _container_key(create=True)
-    if key is None:
-        raise RuntimeError("secure container is locked — unlock the access gate first")
-    p = _path(category, name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    SecureStorage(key).save(data, p)   # AES-256-GCM ciphertext written directly; 0600 + ACL
-    return p
+    with storage_fence():
+        key = _container_key(create=True)
+        if key is None:
+            raise RuntimeError("secure container is locked — unlock the access gate first")
+        p = _path(category, name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _storage_for_key(key).save(data, p)   # AES-256-GCM ciphertext written directly; 0600 + ACL
+        return p
 
 
 def save_text(category: str, name: str, text: str) -> Path:
@@ -143,7 +233,7 @@ def load(category: str, name: str) -> Optional[dict[str, Any]]:
     p = _path(category, name)
     if not p.exists():
         return None
-    return SecureStorage(key).load(p)
+    return _storage_for_key(key).load(p)
 
 
 def load_text(category: str, name: str) -> Optional[str]:
@@ -159,7 +249,7 @@ def load_file(path: Any) -> Optional[dict[str, Any]]:
     p = Path(path)
     if not p.exists():
         return None
-    return SecureStorage(key).load(p)
+    return _storage_for_key(key).load(p)
 
 
 def list_names(category: str) -> list[str]:
@@ -172,15 +262,109 @@ def list_names(category: str) -> list[str]:
     return sorted(p.name[: -len(".enc")] for p in d.glob("*.enc"))
 
 
-def wipe() -> None:
-    """Securely remove the entire container (used by the access-gate duress wipe)."""
-    if not _DIR.exists():
-        return
-    try:
-        from src.security.physical_key import _secure_delete
-        for p in _DIR.rglob("*"):
-            if p.is_file():
-                _secure_delete(p)
-    except Exception:
-        pass
-    shutil.rmtree(_DIR, ignore_errors=True)
+class _MacroDefinitionStore:
+    """The macro editor's view of the container: list, read and compare-and-save entries.
+
+    It lives for one ``with macro_definition_store(...)`` block, on the thread that opened it,
+    and holds the container key only for that long. It never creates the key.
+    """
+
+    def __init__(self, storage: SecureStorage | None, check_mode: Callable[[], None]) -> None:
+        self._storage = storage
+        self._check_mode = check_mode
+        self._owner: int | None = threading.get_ident()
+
+    def _close(self) -> None:
+        self._owner = None
+        self._storage = None
+
+    def _require_scope(self) -> None:
+        if self._owner != threading.get_ident():
+            raise StorageUnavailable("editor storage scope expired")
+
+    def _require_key(self) -> SecureStorage:
+        self._require_scope()
+        if self._storage is None:
+            raise ContainerKeyUnavailable("editor container key unavailable")
+        return self._storage
+
+    def entry_id(self, filename: str) -> str:
+        root = os.fsencode(os.path.normcase(os.path.abspath(_MACRO_DIR)))
+        return hashlib.sha256(
+            b"macro-definition-secure-v1\0" + root + b"\0" + os.fsencode(filename)).hexdigest()
+
+    def _path(self, filename: str) -> Path:
+        from src.security.encrypted_storage import editor_directory
+
+        if (not filename or filename.startswith(".") or Path(filename).name != filename
+                or not os.path.normcase(filename).endswith(".enc")
+                or os.name == "nt" and (
+                    ":" in filename or PureWindowsPath(filename).is_reserved())):
+            raise StorageUnavailable("editor entry name unavailable")
+        editor_directory(_MACRO_DIR, missing_ok=True)
+        return _MACRO_DIR / filename
+
+    def entries(self, *, creating: bool = False) -> list[tuple[str, str]]:
+        from src.security.encrypted_storage import editor_directory
+
+        self._require_scope()
+        if not editor_directory(_MACRO_DIR, missing_ok=True):
+            return []
+        names = []
+        with os.scandir(_MACRO_DIR) as entries:
+            for number, entry in enumerate(entries, 1):
+                if number > _MAX_MACRO_SCAN or (creating and number == _MAX_MACRO_SCAN):
+                    raise StorageUnavailable("editor directory scan limit exceeded")
+                if entry.name.startswith(".") or not os.path.normcase(entry.name).endswith(".enc"):
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    raise StorageUnavailable("editor entry unavailable")
+                names.append(entry.name)
+                if (len(names) > _MAX_MACRO_ENTRIES
+                        or (creating and len(names) == _MAX_MACRO_ENTRIES)):
+                    raise StorageUnavailable("editor entry limit exceeded")
+        if names:
+            self._require_key()
+        return [(self.entry_id(name), name) for name in sorted(names)]
+
+    def read(self, filename: str, limit: int) -> tuple[bytes, str, int]:
+        return self._require_key().load_bounded(
+            self._path(filename), min(limit, _MAX_MACRO_CIPHERTEXT_BYTES),
+            self.entry_id(filename).encode("ascii"),
+        )
+
+    def save(self, filename: str, data: dict[str, Any], expected: str | None,
+             check_catalog: Callable[[int], None]) -> str:
+        return self._require_key()._publish_bounded(
+            data, self._path(filename), _MAX_MACRO_CIPHERTEXT_BYTES,
+            self.entry_id(filename).encode("ascii"), expected, self._check_mode, check_catalog,
+        )
+
+
+@contextmanager
+def macro_definition_store(check_mode: Callable[[], None]):
+    """Yield the editor's store for the body, under the storage lock.
+
+    *check_mode* is called before anything is read and again before each save. It raises when
+    the caller may not use the container any more, for example because the setting was turned
+    off. A locked gate raises :class:`ContainerLocked`. The lock is not waited for: when
+    another operation holds it this raises ``StorageBusy`` at once.
+    """
+    from src.security import access_gate
+
+    with access_gate.vault_session(wait=False) as vault:
+        check_mode()
+        if vault is None:
+            raise ContainerLocked("editor container locked")
+        key = vault.get_bounded(_KEY_ENTRY, _MISSING_KEY)
+        storage = None
+        if key is not _MISSING_KEY:
+            if (type(key) is not str or len(key) != 64
+                    or any(c not in "0123456789abcdef" for c in key)):
+                raise ContainerKeyUnavailable("editor container key unavailable")
+            storage = _storage_for_key(key)
+        store = _MacroDefinitionStore(storage, check_mode)
+        try:
+            yield store
+        finally:
+            store._close()

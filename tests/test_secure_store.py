@@ -21,6 +21,9 @@ class _FakeVault:
     def set(self, k, v):
         self._d[k] = v
 
+    def is_current(self):
+        return True
+
 
 @pytest.fixture
 def container(tmp_path, monkeypatch):
