@@ -2730,18 +2730,16 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_broadcast():
-        """OPERATE Broadcast fan-out: send ONE command to MANY connected ports
-        at once. Because fan-out AMPLIFIES an offensive verb across every selected device, an
-        offensive command is refused unless the body carries consent:true (server-side re-check,
-        same floor as the auto-router rules + macros). Recon/benign commands fan out freely, like
-        the single-send /api/command. Each port is gated independently (busy/disconnected → per-port
-        skip, not a whole-batch failure); safety.py is untouched — LABELS + gates, never blocks."""
+        """OPERATE Broadcast fan-out: send ONE command to MANY connected ports at once, through the
+        same gate and send as a single command. The danger is the worst the command has on any
+        selected board, and a dangerous command needs consent:true (or confirm:true) unless the
+        Safety settings turn asking off. One board at its Dead Man's Switch prompt stops the whole
+        batch. A busy, disconnected or text-less board is skipped on its own and reported."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
         command = str(data.get("command", ""))
         ports = data.get("ports")
-        consent = data.get("consent") is True
 
         if not command:
             return jsonify({"error": "command is required"}), 400
@@ -2753,14 +2751,19 @@ def create_app(
         if len(ports) > 64:
             return jsonify({"error": "too many ports"}), 400
 
-        # Info-aware: offensive if the command is dangerous for ANY selected port's firmware (or by the
-        # firmware-agnostic floor). A string-only check here let metadata-danger verbs (bluestress START,
-        # ghost_esp dhcpstarve, …) fan out to every device with no consent.
-        offensive = _command_is_offensive(command, [_firmware_of(p) for p in ports])
-        if offensive and not consent:
+        gated = [p for p in ports if device_manager.gate(p) is not None]
+        if gated:
             return jsonify({
-                "error": "This command transmits — confirm authorized use to broadcast it.",
-            }), 403
+                "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. Nothing "
+                         "was sent to any device. Unlock it or leave it out.",
+                "gated": True, "ports": gated,
+            }), 409
+        danger = safety.worst_of(*(safety.command_danger(command, _firmware_of(p)) for p in ports))
+        offensive = bool(danger)
+        if _needs_confirm(danger) and not _confirmed(data):
+            return jsonify(_confirm_body(
+                danger, command,
+                "This command transmits. Confirm authorized use to broadcast it.")), 403
 
         results = []
         sent = 0
@@ -2775,17 +2778,15 @@ def create_app(
             if not conn or not conn.is_connected:
                 results.append({"port": port, "error": "no active connection"})
                 continue
-            try:
-                conn.write(command)  # SerialConnection.write rejects embedded control chars
+            # The batch was gated above on its worst danger, so each board's send is confirmed.
+            status, body = _send(port, command, True)
+            if status == 200:
                 _audit("serial_broadcast", user=session.get("user"), port=port,
                        command=command, offensive=offensive)
                 results.append({"port": port, "status": "sent"})
                 sent += 1
-            except ValueError as exc:
-                results.append({"port": port, "error": str(exc)})
-            except Exception:
-                log.exception("broadcast command failed on %s", port)
-                results.append({"port": port, "error": "internal error"})
+            else:
+                results.append({"port": port, "error": body["error"]})
 
         return jsonify({
             "command": command, "offensive": offensive,

@@ -493,3 +493,79 @@ def test_the_state_route_lists_gated_ports(rig):
     assert state["gates"] == [{
         "port": "COM7", "prompt": PROMPT_LINE, "notice": WRONG_LINE, "attempts_left": 1}]
     assert rig.app.test_client().get("/api/safety-state").status_code == 401
+
+
+# ── broadcast: one command to many boards goes through the same gate ──
+
+def test_broadcast_that_includes_a_gated_port_sends_to_nobody(rig):
+    gated = rig.open("COM7", firmware="")
+    other = rig.open("COM8", firmware="marauder")
+    rig.start()
+    gated.emit(PROMPT_LINE)
+
+    response = rig.post(
+        "/api/broadcast", {"command": "scanall", "ports": ["COM7", "COM8"], "consent": True})
+    assert response.status_code == 409
+    body = response.get_json()
+    assert body["gated"] is True and body["ports"] == ["COM7"]
+    assert "COM7" in body["error"] and "Dead Man's Switch" in body["error"]
+    assert gated.wire == [] and other.wire == []
+
+
+def test_broadcast_reports_the_worst_danger_across_the_selected_boards(rig):
+    marauder = rig.open("COM7", firmware="marauder")
+    stress = rig.open("COM8", firmware="bluestress")
+    rig.start()
+
+    response = rig.post("/api/broadcast", {"command": "START", "ports": ["COM7", "COM8"]})
+    assert response.status_code == 403
+    body = response.get_json()
+    assert body["needs_confirm"] is True and body["danger"] == "illegal-tx"
+    assert marauder.wire == [] and stress.wire == []
+
+
+def test_broadcast_gates_a_filled_in_template(rig):
+    conn = rig.open("COM7", firmware="marauder")
+    rig.start()
+    assert rig.post(
+        "/api/broadcast", {"command": "spoofat -t 0", "ports": ["COM7"]}).status_code == 403
+    assert conn.wire == []
+
+
+def test_confirmed_broadcast_reaches_each_board_with_its_own_terminator(rig):
+    marauder = rig.open("COM7", firmware="")
+    flipper = rig.open("COM8", firmware="")
+    rig.start()
+    rig.dm.set_firmware("COM7", "marauder")
+    rig.dm.set_firmware("COM8", "flipper")
+
+    for flag in ("consent", "confirm"):
+        response = rig.post("/api/broadcast", {
+            "command": "attack -t deauth", "ports": ["COM7", "COM8"], flag: True})
+        assert response.status_code == 200
+        assert response.get_json()["sent"] == 2
+    assert marauder.wire == ["attack -t deauth\n"] * 2
+    assert flipper.wire == ["attack -t deauth\r"] * 2
+
+
+def test_broadcast_needs_no_consent_when_confirmations_are_off(rig, settings):
+    conn = rig.open("COM7", firmware="marauder")
+    rig.start()
+    settings(confirm=False)
+
+    response = rig.post("/api/broadcast", {"command": "attack -t deauth", "ports": ["COM7"]})
+    assert response.status_code == 200 and response.get_json()["offensive"] is True
+    assert conn.wire == ["attack -t deauth\n"]
+
+
+def test_broadcast_skips_a_board_without_a_text_channel(rig):
+    marauder = rig.open("COM7", firmware="marauder")
+    mesh = rig.open("COM8", firmware="meshtastic")
+    rig.start()
+
+    body = rig.post("/api/broadcast", {"command": "scanall", "ports": ["COM7", "COM8"]}).get_json()
+    assert body["sent"] == 1 and body["failed"] == 1
+    results = {item["port"]: item for item in body["results"]}
+    assert results["COM7"]["status"] == "sent"
+    assert "no text command channel" in results["COM8"]["error"]
+    assert marauder.wire == ["scanall\n"] and mesh.wire == []
