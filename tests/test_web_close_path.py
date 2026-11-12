@@ -1,4 +1,4 @@
-"""Closing the app waits for a flash, and never waits without limit.
+"""Closing the app stops a crack, waits for a flash, and never waits without limit.
 
 Each test starts the real loopback server with an inert device, puts work in flight through its
 real route, then closes the server the way the desktop shell does.
@@ -10,16 +10,19 @@ import inspect
 import logging
 import math
 import threading
+import time
 import types
 from pathlib import Path
 
 import pytest
 import werkzeug.serving
 
+from src.core import crack_pipeline
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope
+from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.security import physical_key, web_auth
 from src.ui.web import app as webapp
@@ -72,12 +75,13 @@ def desktop(monkeypatch):
         servers.append(server)
         server.start()
         assert server.wait_ready()
-        client = server._server.app.test_client()
+        app = server._server.app
+        client = app.test_client()
         assert client.get("/desktop-auth?token=synthetic-bootstrap").status_code == 302
         with client.session_transaction() as session:
             csrf = session["csrf"]
         return types.SimpleNamespace(
-            server=server, engine=engine,
+            server=server, app=app, engine=engine,
             post=lambda path, body: client.post(path, json=body, headers={"X-CSRF-Token": csrf}))
 
     yield open_desktop
@@ -104,6 +108,48 @@ class Closing:
         return not self._thread.is_alive()
 
 
+def wait_until(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the test did not reach its starting state"
+        time.sleep(0.01)
+
+
+def start_crack(live, tmp_path, engine):
+    capture, wordlist = tmp_path / "capture.pcap", tmp_path / "words.txt"
+    capture.write_bytes(b"inert capture")
+    wordlist.write_text("password1\n", encoding="utf-8")
+    record = CaptureRecord(bssid="fc:69:0c:15:82:64", ssid="netbyte", pcap_path=str(capture))
+    live.app.config["cc_hub"].captures.add(record)
+    response = live.post("/api/crack/run", {"consent": True, "capture_key": record.key,
+                                            "wordlist": str(wordlist), "engine": engine})
+    assert response.status_code == 202
+
+
+def hold_native_crack(monkeypatch):
+    """Replace the native engine with one that runs until its stop flag is set."""
+    cracking, stopped, release = threading.Event(), threading.Event(), threading.Event()
+
+    def run_native(_capture, _wordlist, _on_line, bssid="", should_stop=None):
+        cracking.set()
+        while not should_stop() and not release.is_set():
+            time.sleep(0.01)
+        if should_stop():
+            stopped.set()
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "run_native", run_native)
+    return cracking, stopped, release
+
+
+class FakeToolProcess:
+    def __init__(self):
+        self.terminated = threading.Event()
+
+    def terminate(self):
+        self.terminated.set()
+
+
 def start_flash(open_desktop, monkeypatch):
     """Start a flash through the real route. The fake engine holds it until ``release`` is set."""
     flashing, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -121,6 +167,116 @@ def start_flash(open_desktop, monkeypatch):
     assert live.post("/api/flash", {"port": PORT, "profile_id": "synthetic"}).status_code == 200
     assert flashing.wait(5)
     return live, release, finished
+
+
+def test_close_stops_a_native_crack(desktop, monkeypatch, tmp_path):
+    cracking, stopped, release = hold_native_crack(monkeypatch)
+    live = desktop()
+    start_crack(live, tmp_path, "native")
+    assert cracking.wait(5)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close is still waiting for the crack"
+        assert closing.error is None and stopped.is_set()
+    finally:
+        release.set()
+        closing.finished_within(10)
+
+
+def test_close_terminates_the_crack_tool_and_any_tool_started_after_the_stop(
+        desktop, monkeypatch, tmp_path):
+    converter, cracker = FakeToolProcess(), FakeToolProcess()
+    running, release = threading.Event(), threading.Event()
+
+    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+        on_proc(converter)
+        running.set()
+        while not converter.terminated.is_set() and not release.is_set():
+            time.sleep(0.01)
+        # A pipeline starts its next tool after the first one exits, here after the stop.
+        on_proc(cracker)
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    live = desktop()
+    start_crack(live, tmp_path, "aircrack")
+    assert running.wait(5)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close is still waiting for the crack"
+        assert closing.error is None
+        assert converter.terminated.is_set()
+        assert cracker.terminated.is_set(), "a tool started after the stop kept running"
+    finally:
+        release.set()
+        closing.finished_within(10)
+
+
+def test_crack_stop_also_terminates_a_tool_started_after_it(desktop, monkeypatch, tmp_path):
+    late_tool = FakeToolProcess()
+    running, stop_sent, done = threading.Event(), threading.Event(), threading.Event()
+
+    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
+        running.set()
+        stop_sent.wait(5)
+        on_proc(late_tool)
+        done.set()
+        return crack_pipeline.CrackResult(detail="stopped")
+
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    live = desktop()
+    start_crack(live, tmp_path, "aircrack")
+    assert running.wait(5)
+    assert live.post("/api/crack/stop", {}).get_json() == {"stopping": True}
+    stop_sent.set()
+    assert done.wait(5)
+    assert late_tool.terminated.is_set()
+
+
+def test_work_is_told_to_stop_as_soon_as_the_app_begins_closing(desktop, monkeypatch, tmp_path):
+    cracking, stopped, release = hold_native_crack(monkeypatch)
+    live = desktop()
+    start_crack(live, tmp_path, "native")
+    assert cracking.wait(5)
+    try:
+        live.app.extensions["cc_begin_close"]()
+        assert stopped.wait(PROMPT), "the crack ran on after the app began closing"
+    finally:
+        release.set()
+
+
+def test_close_stops_a_crack_started_by_a_request_already_in_progress(
+        desktop, monkeypatch, tmp_path):
+    cracking, stopped, release = hold_native_crack(monkeypatch)
+    in_route, proceed = threading.Event(), threading.Event()
+    validate_wordlist = crack_pipeline.validate_wordlist
+
+    def held_validate(path):
+        in_route.set()
+        proceed.wait(5)
+        return validate_wordlist(path)
+
+    monkeypatch.setattr(crack_pipeline, "validate_wordlist", held_validate)
+    live = desktop()
+    request = threading.Thread(target=start_crack, args=(live, tmp_path, "native"), daemon=True)
+    request.start()
+    assert in_route.wait(5)
+    closing = Closing(live.server)
+    try:
+        # Close has fenced new requests and sent its first stop. Only then does the request,
+        # admitted earlier, start the crack.
+        wait_until(lambda: live.app.config["cc_hub"]._callbacks.closed)
+        proceed.set()
+        assert cracking.wait(5)
+        assert closing.finished_within(PROMPT), "close is still waiting for the crack"
+        assert closing.error is None and stopped.is_set()
+    finally:
+        proceed.set()
+        release.set()
+        request.join(5)
+        closing.finished_within(10)
 
 
 def test_close_waits_for_a_flash_and_logs_its_port_once(desktop, monkeypatch, caplog):

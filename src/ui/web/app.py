@@ -1687,6 +1687,13 @@ def create_app(
     _crack_run = {"busy": False, "stop": False, "proc": None}
     _crack_lock = threading.Lock()
 
+    def _stop_crack() -> None:
+        with _crack_lock:
+            _crack_run["stop"] = True
+            proc = _crack_run["proc"]
+        if proc is not None:
+            proc.terminate()
+
     @app.route("/api/crack/run", methods=["POST"])
     @requires_auth
     @requires_csrf
@@ -1744,9 +1751,14 @@ def create_app(
             socketio.emit("crack_log", {"line": str(line)})
 
         def _register_proc(proc: Any) -> None:
-            # Hold the external tool's process so /api/crack/stop can kill it (native cancels via should_stop).
+            # Hold the external tool's process so a stop can kill it (native cancels via should_stop).
+            # A run starts its next tool after the first one exits, so one that starts after the
+            # stop is terminated here.
             with _crack_lock:
                 _crack_run["proc"] = proc
+                stopped = _crack_run["stop"]
+            if stopped:
+                proc.terminate()
 
         def _worker() -> None:
             tmp_hash = ""
@@ -1815,14 +1827,7 @@ def create_app(
     def api_crack_stop():
         """Cancel the in-flight crack: the native engine polls should_stop; an external engine
         (aircrack/hashcat) is killed via the process handle registered during the run."""
-        with _crack_lock:
-            _crack_run["stop"] = True
-            proc = _crack_run.get("proc")
-        if proc is not None:
-            try:
-                proc.terminate()
-            except Exception:  # noqa: BLE001 — best-effort kill; the worker's finally still cleans up
-                pass
+        _stop_crack()
         return jsonify({"stopping": True})
 
     @app.route("/api/gate-status")
@@ -3457,9 +3462,13 @@ def create_app(
     if engine_connect is not None:
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
 
+    def _stop_cancellable_work() -> None:
+        _stop_crack()
+
     def _begin_close() -> None:
         callbacks.fence()
         _desktop_bootstrap.invalidate()
+        _stop_cancellable_work()
 
     def _finish_close() -> None:
         # The owned listener is already closed. Allow admitted actions to finish before disconnecting
@@ -3476,6 +3485,8 @@ def create_app(
         socketio.server.shutdown()
 
         # Admitted requests/Socket.IO handlers have finished, so no new background job can appear.
+        # One of them may have started work after the stop in _begin_close, so stop again.
+        _stop_cancellable_work()
         # A flash is left to complete instead of tearing down its connection.
         work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
         if host_shell_enabled:
