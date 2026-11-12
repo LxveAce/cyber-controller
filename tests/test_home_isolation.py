@@ -1,0 +1,45 @@
+"""The suite must never read or write the developer's real home directory.
+
+``conftest`` redirects the home before any ``src`` import. These checks fail if a module starts
+computing a user-data path some other way, or if the redirect stops covering it.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from conftest import TEST_HOME
+
+
+def _inside_test_home(path) -> bool:
+    return Path(path).resolve().is_relative_to(TEST_HOME.resolve())
+
+
+def test_home_directory_is_the_throwaway_one():
+    assert _inside_test_home(Path.home())
+    assert _inside_test_home(os.path.expanduser("~"))
+
+
+@pytest.mark.parametrize("module, attribute", [
+    ("src.security.physical_key", "_CONFIG_DIR"),
+    ("src.security.vault", "_DEFAULT_DIR"),
+    ("src.security.secure_store", "_DIR"),
+    ("src.security.web_auth", "_CONFIG_DIR"),
+    ("src.config.settings", "SETTINGS_DIR"),
+    ("src.core.install", "_CONFIG_DIR"),
+    ("src.core.macro_recorder", "_DEFAULT_MACROS_DIR"),
+    ("src.core.firmware_vault", "_DEFAULT_VAULT_DIR"),
+])
+def test_user_data_paths_resolve_inside_the_throwaway_home(module, attribute):
+    loaded = pytest.importorskip(module)
+    assert _inside_test_home(getattr(loaded, attribute)), f"{module}.{attribute}"
+
+
+def test_default_backup_and_tool_locations_stay_inside_the_throwaway_home(monkeypatch):
+    from src.core import backup, tool_installer
+
+    monkeypatch.delenv("CC_TOOLS_DIR", raising=False)
+    assert _inside_test_home(backup._data_dir())
+    assert _inside_test_home(tool_installer.default_tools_dir())

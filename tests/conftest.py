@@ -13,10 +13,48 @@ so a missing dep SKIPS rather than errors. ``cryptography`` / ``requests`` /
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+
+
+def _isolate_home() -> Path:
+    """Give the whole session a throwaway home directory, before any ``src`` module is imported.
+
+    Many modules compute their data paths from ``Path.home()`` at import time
+    (``~/.cyber-controller`` for the access gate, vault, secure container, web credentials,
+    settings and macros). Run against the real home, the suite writes failed-login counters into
+    the developer's own access gate, creates vault files there, and the duress-wipe tests delete
+    the real ``~/.cyber-controller/secure``. Redirecting the home here, at conftest import, is the
+    one place early enough to cover every one of those module constants.
+
+    This file is imported twice in one run, once by pytest and once by test modules that say
+    ``from conftest import ...``. The second import must reuse the first home, so the choice is
+    recorded in ``CC_TEST_HOME`` together with the process id. A different process (an xdist
+    worker, a child interpreter) gets a home of its own.
+    """
+    owner, _, recorded = os.environ.get("CC_TEST_HOME", "").partition("|")
+    if owner == str(os.getpid()) and recorded and Path.home().resolve() == Path(recorded):
+        return Path(recorded)
+    home = Path(tempfile.mkdtemp(prefix="cc-test-home-")).resolve()
+    for name, sub in (("USERPROFILE", ""), ("HOME", ""),
+                      ("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local")):
+        target = home / sub
+        target.mkdir(parents=True, exist_ok=True)
+        os.environ[name] = str(target)
+    if Path.home().resolve() != home:
+        raise RuntimeError(
+            f"test home isolation failed: Path.home() is {Path.home()}, expected {home}")
+    os.environ["CC_TEST_HOME"] = f"{os.getpid()}|{home}"
+    return home
+
+
+TEST_HOME = _isolate_home()
+
 
 # Repo root = the directory that CONTAINS the ``src`` package (one level up from tests/).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -92,8 +130,12 @@ def _join_leaked_qt_workers():
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Stash the real exit code so :func:`pytest_unconfigure` can force a clean Qt exit with it."""
+    """Stash the real exit code so :func:`pytest_unconfigure` can force a clean Qt exit with it.
+
+    Also removes the throwaway home here, because the forced Qt exit skips ``atexit``.
+    """
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
+    shutil.rmtree(TEST_HOME, ignore_errors=True)
 
 
 @pytest.hookimpl(trylast=True)
