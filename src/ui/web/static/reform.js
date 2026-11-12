@@ -1304,7 +1304,10 @@
           else report("wa", "cancelled: " + command);
         } else {
           report("er", "error: " + (res.data.error || res.status));
-          if (res.data.gated) refreshSafetyState();   // the unlock panel is on DEVICE ▸ Dashboard
+          if (res.data.gated) {
+            appendLine(termEl, "wa", "To unlock it, select " + port + " under DEVICE ▸ Dashboard.");
+            refreshSafetyState();
+          }
         }
       })
       .catch(function () { report("er", "error: request failed"); });

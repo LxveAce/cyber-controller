@@ -71,6 +71,7 @@ test('a refusal from a gated port shows the server message and refreshes the unl
   await settle();
   assert.deepEqual(p.prompts, []);
   assert.match(p.lines[0][1], /^error: COM7 is waiting at its Dead Man's Switch prompt/);
+  assert.deepEqual(p.lines[1], ['wa', 'To unlock it, select COM7 under DEVICE ▸ Dashboard.']);
   assert.equal(p.stateRefreshes.length, 1);
 });
 
