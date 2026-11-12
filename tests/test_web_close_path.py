@@ -1,4 +1,4 @@
-"""Closing the app stops a crack and a macro, waits for a flash, and never waits without limit.
+"""Closing the app stops what can be stopped, waits for a flash, and never waits without limit.
 
 Each test starts the real loopback server with an inert device, puts work in flight through its
 real route, then closes the server the way the desktop shell does.
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import werkzeug.serving
 
-from src.core import crack_pipeline
+from src.core import crack_pipeline, tool_bundle, tool_installer
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -314,6 +314,37 @@ def test_close_stops_macro_playback(desktop, monkeypatch, tmp_path):
         assert live.conn.sent == ["status"], "the macro kept sending after close"
     finally:
         stop_playback()
+        closing.finished_within(10)
+
+
+def test_close_cancels_a_tool_install(desktop, monkeypatch, tmp_path):
+    spec = tool_installer.ToolInstallSpec(
+        tool="aircrack-ng", os_key="windows", version="1.7", url="http://tools.invalid/a.zip",
+        archive="zip", member_prefix="pfx/", exe_name="aircrack-ng.exe", license="GPL",
+        sha256="0" * 64)
+    downloading, cancelled, release = threading.Event(), threading.Event(), threading.Event()
+
+    def install_tool(_spec, should_cancel=None, **_kwargs):
+        downloading.set()
+        while not should_cancel() and not release.is_set():
+            time.sleep(0.01)
+        if should_cancel():
+            cancelled.set()
+        raise tool_bundle.ToolCancelled("cancelled before install completed")
+
+    monkeypatch.setattr(tool_installer, "installable_tools", lambda: ["aircrack-ng"])
+    monkeypatch.setattr(tool_installer, "spec_for", lambda _tool: spec)
+    monkeypatch.setattr(tool_installer, "default_tools_dir", lambda: str(tmp_path / "tools"))
+    monkeypatch.setattr(tool_installer, "install_tool", install_tool)
+    live = desktop()
+    assert live.post("/api/crack/install-tool/async", {"tool": "aircrack-ng"}).status_code == 202
+    assert downloading.wait(5)
+    closing = Closing(live.server)
+    try:
+        assert closing.finished_within(PROMPT), "close is still waiting for the install"
+        assert closing.error is None and cancelled.is_set()
+    finally:
+        release.set()
         closing.finished_within(10)
 
 

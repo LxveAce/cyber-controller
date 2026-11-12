@@ -577,7 +577,18 @@ class JobRegistry:
             job = self._owned(job_id, owner)
             if job is None:
                 return None
-            if job.state in _TERMINAL or job._committing:
-                return False
-            job._cancel = True
-            return True
+            return self._request_cancel(job)
+
+    def cancel_all(self) -> None:
+        """Request cooperative cancellation of every job, whoever owns it. Used when the app closes.
+        A job past ``begin_commit`` is left to finish its publish, as with :meth:`cancel`."""
+        with self._lock:
+            for job in self._jobs.values():
+                self._request_cancel(job)
+
+    @staticmethod
+    def _request_cancel(job: _Job) -> bool:
+        if job.state in _TERMINAL or job._committing:
+            return False
+        job._cancel = True
+        return True
