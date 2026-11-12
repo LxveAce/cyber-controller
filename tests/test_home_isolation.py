@@ -37,6 +37,22 @@ def test_user_data_paths_resolve_inside_the_throwaway_home(module, attribute):
     assert _inside_test_home(getattr(loaded, attribute)), f"{module}.{attribute}"
 
 
+@pytest.mark.parametrize("module, getter", [
+    ("src.security.vault", "_dir"),
+    ("src.security.physical_key", "_config_path"),
+    ("src.core.node_provision", "_lock_dir"),
+    ("src.core.tool_installer", "default_tools_dir"),
+    ("src.core.wordlist_manager", "default_wordlist_dir"),
+    ("src.core.qflipper_tool", "default_qflipper_dir"),
+    ("src.core.map_tiles", "default_cache_root"),
+])
+def test_data_locations_ignore_overrides_inherited_from_the_shell(module, getter):
+    # These functions honour an environment variable. One left set in the shell that started the
+    # run must not send the suite to a real folder.
+    loaded = pytest.importorskip(module)
+    assert _inside_test_home(getattr(loaded, getter)()), f"{module}.{getter}()"
+
+
 def test_default_backup_and_tool_locations_stay_inside_the_throwaway_home(monkeypatch):
     from src.core import backup, tool_installer
 

@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+#: ``CC_LIVE_PORT`` is how a developer opts in to the tests that talk to a real board.
+_KEPT_ENVIRONMENT = ("CC_TEST_HOME", "CC_LIVE_PORT")
+
 
 def _isolate_home() -> Path:
     """Give the whole session a throwaway home directory, before any ``src`` module is imported.
@@ -32,6 +35,11 @@ def _isolate_home() -> Path:
     the real ``~/.cyber-controller/secure``. Redirecting the home here, at conftest import, is the
     one place early enough to cover every one of those module constants.
 
+    Several data folders can also be moved with a ``CC_`` environment variable (the vault, the
+    gate configuration, tools, wordlists, map tiles). One left set in the shell that started the
+    run would send the suite straight back to a real folder, so every ``CC_`` variable is dropped
+    here except the ones in ``_KEPT_ENVIRONMENT``. A test that needs one sets it itself.
+
     This file is imported twice in one run, once by pytest and once by test modules that say
     ``from conftest import ...``. The second import must reuse the first home, so the choice is
     recorded in ``CC_TEST_HOME`` together with the process id. A different process (an xdist
@@ -40,6 +48,9 @@ def _isolate_home() -> Path:
     owner, _, recorded = os.environ.get("CC_TEST_HOME", "").partition("|")
     if owner == str(os.getpid()) and recorded and Path.home().resolve() == Path(recorded):
         return Path(recorded)
+    for name in [name for name in os.environ
+                 if name.startswith("CC_") and name not in _KEPT_ENVIRONMENT]:
+        del os.environ[name]
     home = Path(tempfile.mkdtemp(prefix="cc-test-home-")).resolve()
     for name, sub in (("USERPROFILE", ""), ("HOME", ""),
                       ("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local")):
