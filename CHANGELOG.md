@@ -21,6 +21,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `--no-browser` for browser mode. The server starts and no browser is opened.
 - The Windows installer accepts `/NOICONS` and then makes no Start-menu shortcuts.
 - `CyberController.exe` carries its version. The file's Properties page shows it.
+- `--recover-gate` rebuilds an access-gate configuration that cannot be read, from the admin password or an inserted key that opens the encrypted vault. Before, the only way on was `--clear-gate`, after which the app would not start and its advice was to delete the vault.
 
 ### Changed
 - The macro list shows every saved macro, plain and encrypted, and names the files in the macros folder it left out and why. Two macros with the same name can both be played.
@@ -47,6 +48,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Windows build is made from a fixed list of packages, `requirements-build-windows.txt`, so two builds of one version hold the same libraries. The installer is compiled with one fixed version of Inno Setup.
 - A Windows release is started before it is uploaded. Both downloads are asked for their pages, the app is checked for every data file it looks up, its window and its interface chooser are opened, and the installer is installed, upgraded and uninstalled.
 - The old tab window's code is no longer packed into builds. Nothing could start it. The aircrack-ng pack is packed into Windows builds only, where it runs.
+- `--gate-status` and Settings show the same access-gate state, in words, and say when the gate's settings or the encrypted vault cannot be read. Settings used to show a damaged gate as not set up.
 
 ### Fixed
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
@@ -113,6 +115,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Access gate: a key file that belongs to another installation is never written over.
 - Access gate: a key the gate accepts and the vault does not know, which older versions could leave behind, gets its place in the vault at the next unlock.
 - `--create-physical-key` and `--set-admin-password` say when a change was refused, say that nothing was changed, and exit with a code that is not zero.
+- Access gate: a settings file with the wrong kind of value in it, such as a number where a salt belongs or a counter of a billion, is treated as damaged and keeps the gate closed. It used to make every unlock fail or raise an error, with no way to clear it, because clearing asks for the gate first.
+- Access gate: a key file or a vault header that is not what the app writes is refused. It used to be used as far as it parsed.
+- Access gate: after the computer's clock was set back, a lockout lasts one cooldown. It used to last until the clock caught up, which could be years.
 
 ## [2.0.1] — 2026-09-04
 
