@@ -349,7 +349,7 @@ def _lockout_remaining(cfg: dict) -> int:
     cooldown = min(_LOCKOUT_BASE_SECS * (2 ** doublings), _LOCKOUT_MAX_SECS)
     now = _now()
     last = min(float(cfg.get("last_failure_ts", 0) or 0), now)
-    return max(0, min(int(last + cooldown - now), int(cooldown)))
+    return max(0, int(last + cooldown - now))
 
 
 def _restart_a_lockout_from_the_future() -> None:
