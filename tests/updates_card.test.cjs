@@ -24,11 +24,40 @@ test('only explicit successful terminal replies can claim up to date',()=>{
 });
 test('offline accepts actual producer shapes, but rejects present malformed fields',()=>{
   for(const ok of [true,false]) {
-    assert.deepEqual(card.parseReply({ok,status:'OFFLINE'},'2.0.1'),{kind:'offline',current:'2.0.1'});
+    assert.deepEqual(card.parseReply({ok,status:'OFFLINE'},'2.0.1'),{kind:'offline',reason:null,current:'2.0.1'});
     assert.equal(card.parseReply({ok,status:'OFFLINE'}).current,null);
   }
   for(const extra of [{ok:'false'},{current:null},{current:''},{current:undefined},{behind:1},{latest_tag:'v9'},
     {latest_url:'https://other.invalid'}])assert.throws(()=>card.parseReply({ok:false,status:'OFFLINE',...extra},'2.0.1'));
+});
+test('an offline reply keeps the reason the server gave, and drops one it does not know',()=>{
+  for(const reason of ['offline','timeout','rate_limited','http_error','payload','too_large']) {
+    assert.equal(card.parseReply({ok:false,status:'OFFLINE',current:'2.0.1',reason}).reason,reason);
+  }
+  for(const reason of [undefined,null,7,'','<b>','constructor','__proto__']) {
+    assert.equal(card.parseReply({ok:false,status:'OFFLINE',current:'2.0.1',reason}).reason,null);
+  }
+});
+test('each failure reason reads as its own sentence',()=>{
+  const line=reason=>card.describe({kind:'offline',reason,current:'2.0.1'}).text;
+  const lines=['offline','timeout','rate_limited','http_error','payload',null].map(line);
+  assert.equal(new Set(lines).size,lines.length);
+  assert.notEqual(line('rate_limited'),line('timeout'));
+  assert.equal(line('too_large'),line('payload'));
+  for(const text of lines) { assert.match(text,/^v2\.0\.1 · \S/); assert.doesNotMatch(text,/\u2014/); }
+  assert.match(line('rate_limited'),/limit/i);
+  assert.match(line('timeout'),/too long/i);
+  assert.match(line('offline'),/reach GitHub/);
+});
+test('results and progress states have plain status lines',()=>{
+  assert.deepEqual(card.describe({kind:'up_to_date',current:'v2.0.1'}),{text:'v2.0.1 · up to date',link:null});
+  assert.deepEqual(card.describe({kind:'newer',current:'2.0.1',latestTag:'v9.9.9',latestURL:card.RELEASES+'/tag/v9.9.9'}),
+    {text:'v2.0.1 · update available: ',link:{text:'v9.9.9',url:card.RELEASES+'/tag/v9.9.9'}});
+  assert.equal(card.describe({kind:'version',current:'2.0.1'}).text,'Current v2.0.1');
+  assert.equal(card.describe({kind:'checking',current:'2.0.1'}).text,'checking…');
+  assert.equal(card.describe({kind:'version_unavailable',current:null}).text,'version unavailable');
+  assert.equal(card.describe({kind:'no such kind',current:null}).text,'version unavailable');
+  for(const kind of ['error','cancelled']) assert.doesNotMatch(card.describe({kind,current:null}).text,/\u2014/);
 });
 test('newer fields are validated and only its URL has a safe fallback',()=>{
   assert.equal(card.parseReply(newer).latestURL,newer.latest_url);

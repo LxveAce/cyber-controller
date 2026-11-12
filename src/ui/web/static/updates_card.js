@@ -12,6 +12,31 @@
   const tag = value => typeof value === "string" && value.length <= 120 && value.trim() === value &&
     /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(value);
   const has = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+  const UNREADABLE = "GitHub sent an answer this app could not read. Try again later.";
+  const FAILURES = new Map([
+    ["offline", "Could not reach GitHub. Check the internet connection and try again."],
+    ["timeout", "GitHub took too long to answer. Try again."],
+    ["rate_limited", "GitHub is limiting requests from this network. Try again in about an hour."],
+    ["http_error", "GitHub answered with an error. Try again later."],
+    ["payload", UNREADABLE],
+    ["too_large", UNREADABLE],
+  ]);
+
+  function describe(state) {
+    const prefix = state.current ? "v" + state.current.replace(/^[vV]/, "") + " · " : "";
+    if (state.kind === "newer") {
+      return { text: prefix + "update available: ", link: { text: state.latestTag, url: state.latestURL } };
+    }
+    const lines = {
+      checking: "checking…",
+      error: "check failed",
+      cancelled: "check interrupted. Try again.",
+      offline: prefix + (FAILURES.get(state.reason) || "The update check did not finish. Try again."),
+      up_to_date: prefix + "up to date",
+      version: "Current " + prefix.slice(0, -3),
+    };
+    return { text: has(lines, state.kind) ? lines[state.kind] : "version unavailable", link: null };
+  }
 
   function releaseURL(value) {
     return typeof value === "string" && value.length <= 400 && value.trim() === value &&
@@ -27,7 +52,8 @@
       if ((has(value, "behind") && value.behind !== 0) ||
           (has(value, "latest_tag") && value.latest_tag !== "") ||
           (has(value, "latest_url") && value.latest_url !== "")) throw new Error("Invalid offline reply");
-      return { kind: "offline", current: current || (version(cachedVersion) ? cachedVersion : null) };
+      return { kind: "offline", reason: FAILURES.has(value.reason) ? value.reason : null,
+        current: current || (version(cachedVersion) ? cachedVersion : null) };
     }
     if (!value.ok || !version(current) || !Number.isSafeInteger(value.behind)) throw new Error("Invalid update result");
     if (value.status === "UP_TO_DATE" && value.behind === 0 &&
@@ -135,5 +161,5 @@
       },
     };
   }
-  return { create, parseReply, releaseURL, RELEASES };
+  return { create, describe, parseReply, releaseURL, RELEASES };
 });
