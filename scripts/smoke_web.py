@@ -239,7 +239,13 @@ class _WindowsProcess:
     def stop(self) -> int | None:
         if self._job:
             self._k.TerminateJobObject(self._job, 1)
-        return self.wait(15)
+        code = self.wait(15)
+        # The other processes of the job end a moment later. Until they have, the files they
+        # hold cannot be deleted, and the caller is about to delete the app's temporary home.
+        deadline = time.monotonic() + 10
+        while self._alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return code
 
     def close(self) -> None:
         if self._job:
