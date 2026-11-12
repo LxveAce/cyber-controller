@@ -1,5 +1,6 @@
-import io
+import os
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,10 +12,27 @@ HOST = b'<host><address addr="192.0.2.1" addrtype="ipv4"/></host>'
 FINISH = b'<runstats><finished exit="success"/></runstats></nmaprun>'
 
 
+def pipe_output(text):
+    read_fd, write_fd = os.pipe()
+
+    def write():
+        data = text.encode("utf-8")
+        try:
+            while data:
+                data = data[os.write(write_fd, data):]
+        except BrokenPipeError:
+            pass
+        finally:
+            os.close(write_fd)
+
+    threading.Thread(target=write, daemon=True).start()
+    return os.fdopen(read_fd, "r", encoding="utf-8", errors="replace")
+
+
 class FakeProcess:
     def __init__(self, xml_path, *, code=0, hang=False, stubborn=False):
         self.xml_path = xml_path
-        self.stdout = io.StringIO("first line\nlast error line\n")
+        self.stdout = pipe_output("first line\nlast error line\n")
         self.code = code
         self.hang = hang
         self.stubborn = stubborn
@@ -123,7 +141,7 @@ def test_callback_exception_stops_child(tmp_path):
 def test_missing_xml_and_success_is_failed(tmp_path):
     from src.core.recon.nmap_runner import NmapInfo, run_scan
 
-    process = SimpleNamespace(stdout=io.StringIO(""), poll=lambda: 0)
+    process = SimpleNamespace(stdout=pipe_output(""), poll=lambda: 0)
     scan = run_scan(parse_command(""), NmapInfo("fake", "1"), tmp_path,
                     on_output=lambda line: None, on_host=lambda host: None,
                     on_progress=lambda progress: None, should_cancel=lambda: False,
@@ -185,7 +203,7 @@ def test_cancel_precedes_backlog_drain_and_keeps_final_results(tmp_path, source)
     output, hosts = [], []
 
     class BusyProcess:
-        stdout = io.StringIO("".join(expected_lines))
+        stdout = pipe_output("".join(expected_lines))
         returncode = None
         drained_at_stop = None
 
@@ -209,3 +227,96 @@ def test_cancel_precedes_backlog_drain_and_keeps_final_results(tmp_path, source)
     assert scan.state == "cancelled"
     assert output == expected_lines
     assert len(hosts) == len(scan.hosts) == host_count
+
+
+@pytest.mark.parametrize("already_exited", [True, False])
+def test_exited_process_does_not_wait_for_inherited_stdout_writer(tmp_path, already_exited):
+    from src.core.recon.nmap_runner import NmapInfo, run_scan
+
+    read_fd, inherited_writer = os.pipe()
+    stdout = os.fdopen(read_fd, "r", encoding="utf-8")
+    os.write(inherited_writer, b"available line\nfragment")
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    class Process:
+        returncode = 0 if already_exited else None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = -15
+
+        def wait(self, timeout):
+            return self.returncode
+
+    process = Process()
+    process.stdout = stdout
+    output, scans, errors = [], [], []
+    done = threading.Event()
+    ticks = iter(range(1000))
+
+    def run():
+        try:
+            scans.append(run_scan(
+                parse_command(""), NmapInfo("fake", "1"), tmp_path,
+                on_output=output.append, on_host=lambda host: None,
+                on_progress=lambda progress: None,
+                should_cancel=lambda: not already_exited and bool(output),
+                popen=lambda *args, **kwargs: process, clock=lambda: next(ticks) / 4,
+            ))
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        assert done.wait(0.5), "Scan waited for an inherited stdout writer to close"
+        assert not errors
+        assert scans[0].state == ("done" if already_exited else "cancelled")
+        assert len(scans[0].hosts) == 1
+        assert output == ["available line\n", "fragment"]
+        assert any("output" in warning and "closed" in warning for warning in scans[0].warnings)
+        assert stdout.closed
+    finally:
+        os.close(inherited_writer)
+        worker.join(2)
+
+
+def test_nonblocking_setup_failure_stops_child_and_closes_pipe(tmp_path, monkeypatch):
+    from src.core.recon import nmap_runner
+
+    process = FakeProcess(tmp_path / "nmap.xml", hang=True)
+
+    def unsupported(fd, blocking):
+        raise OSError("nonblocking unavailable")
+
+    monkeypatch.setattr(nmap_runner.os, "set_blocking", unsupported)
+    scan = nmap_runner.run_scan(
+        parse_command(""), nmap_runner.NmapInfo("fake", "1"), tmp_path,
+        on_output=lambda line: None, on_host=lambda host: None,
+        on_progress=lambda progress: None, should_cancel=lambda: process.polls > 1,
+        popen=lambda *args, **kwargs: process,
+    )
+    assert scan.state == "failed" and "nonblocking" in scan.message
+    assert process.terminated and process.stdout.closed
+
+
+def test_pipe_text_decodes_split_utf8_newlines_and_final_fragment(tmp_path, monkeypatch):
+    from src.core.recon import nmap_runner
+
+    (tmp_path / "nmap.xml").write_bytes(OPEN + HOST + FINISH)
+    process = SimpleNamespace(stdout=pipe_output("é\r\nsecond\rthird\nlast"), poll=lambda: 0)
+    original_read = os.read
+    monkeypatch.setattr(nmap_runner.os, "read", lambda fd, size: original_read(fd, 1))
+    output = []
+    scan = nmap_runner.run_scan(
+        parse_command(""), nmap_runner.NmapInfo("fake", "1"), tmp_path,
+        on_output=output.append, on_host=lambda host: None,
+        on_progress=lambda progress: None, should_cancel=lambda: False,
+        popen=lambda *args, **kwargs: process,
+    )
+    assert scan.state == "done" and not scan.warnings
+    assert output == ["é\n", "second\n", "third\n", "last"]
+    assert process.stdout.closed
