@@ -1,0 +1,1 @@
+<nmaprun><host><address addr="198.51.100.10" addrtype="ipv4"/><ports><port protocol="udp" portid="53"><state state="open|filtered" reason="no-response"/></port></ports></host><runstats><finished/></runstats></nmaprun>

@@ -1,0 +1,1 @@
+<nmaprun future="value"><future><host><address addr="192.0.2.99"/></host></future><host future="ok"><status state="up"/><address addr="192.0.2.2" addrtype="ipv4" future="ok"/><mystery><port portid="99"/></mystery></host><runstats><finished/></runstats></nmaprun>

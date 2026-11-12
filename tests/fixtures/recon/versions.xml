@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="https://example.net/never-fetch.xsl" type="text/xsl"?>
+<nmaprun scanner="nmap" args="nmap -A 192.0.2.0/24" start="1700000000" version="7.95" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1-1000"/><verbose level="0"/><debugging level="0"/>
+<taskbegin task="Service scan" time="1700000000"/><taskprogress task="Service scan" percent="50.5" remaining="2"/>
+<prescript><script id="before" output="ready"><elem key="ok">yes</elem></script></prescript>
+<host starttime="1700000001" endtime="1700000003"><status state="up" reason="syn-ack"/>
+<address addr="192.0.2.10" addrtype="ipv4"/><address addr="02:00:00:00:00:10" addrtype="mac" vendor="Example"/>
+<hostnames><hostname name="web.example.net" type="PTR"/></hostnames>
+<ports><extraports state="closed" count="999"><extrareasons reason="reset" count="999"/></extraports>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="https" product="Example Server" version="2.0" extrainfo="test" ostype="ExampleOS" hostname="web.example.net" devicetype="general purpose" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:example:server:2</cpe></service>
+<script id="details" output="two rows"><table key="rows"><table><elem key="name">first</elem></table><table><elem key="name">second</elem></table></table><elem key="count">2</elem></script></port></ports>
+<os><osmatch name="ExampleOS 1" accuracy="98"><osclass type="general purpose" vendor="Example" osfamily="ExampleOS" osgen="1" accuracy="98"><cpe>cpe:/o:example:os:1</cpe></osclass></osmatch><osfingerprint fingerprint="EXAMPLE"/></os>
+<uptime seconds="600" lastboot="example time"/><distance value="2"/>
+<trace proto="tcp" port="443"><hop ttl="1" ipaddr="192.0.2.1" rtt="1.25" host="router.example.net"/><hop ttl="2" ipaddr="192.0.2.10" rtt="2.5"/></trace>
+<hostscript><script id="host-check" output="ok"/></hostscript></host>
+<host><status state="down" reason="no-response"/><address addr="192.0.2.11" addrtype="ipv4"/></host>
+<host><status state="up"/><address addr="198.51.100.2" addrtype="ipv4"/><ports><port protocol="tcp" portid="22"><state state="filtered"/></port></ports></host>
+<postscript><script id="after" output="done"/></postscript><taskend task="Service scan"/>
+<runstats><finished time="1700000004" elapsed="4.25" summary="Three hosts checked" exit="success"/><hosts up="2" down="1" total="3"/></runstats></nmaprun>
