@@ -25,8 +25,7 @@ import time
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
-from src.core.device_manager import DeviceManager
-from src.core.drivers import driver_for
+from src.core.device_manager import DeviceManager, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.sensing_model import SensingModel
 from src.core.target_ingest import TargetIngestor
@@ -148,6 +147,10 @@ class CrossCommHub:
         self._callbacks.register(
             self.dm.on_device_changed, self.dm.remove_device_changed_callback,
             self._on_device_changed,
+        )
+        self._callbacks.register(
+            self.dm.on_command_sent, self.dm.remove_command_sent_callback,
+            self._note_command_sent,
         )
 
         # Routing rules engine — subscribes to target.added and dispatches via our own send sink.
@@ -367,36 +370,24 @@ class CrossCommHub:
         return self.mesh_backends.get(port)
 
     def send_to_port(self, port: str, command: str) -> bool:
-        """Deliver a command to a connected device (the AutoRouter / Network-tab send sink).
+        """Deliver a routed command through :meth:`DeviceManager.send_text` (the AutoRouter sink).
 
-        Pure core. The *how* is delegated to the node's :class:`~src.core.drivers.Driver` (selected by its
-        ``driver_type``): a text-CLI node gets the firmware terminator stamped + a serial write; a stream
-        (Meshtastic protobuf) or control-map (BlueJammer web-UI) node has no text command channel, so the
-        command is an honest logged refusal rather than useless bytes on the wire. Returns whether the
-        driver accepted the delivery. Refuses with a warning when the port has no live connection.
+        Returns whether it was written. A refusal (no live connection, a board waiting at its Dead
+        Man's Switch prompt, a device with no text command channel) is logged, never raised: this
+        runs on a device's reader thread.
         """
-        conn = self.dm.get_connection(port)
-        if not (conn and conn.is_connected):
-            log.warning("send_to_port: no active connection on %s for routed command", port)
-            return False
-        dev = self.dm.get_device(port)
         try:
-            delivered = driver_for(dev).deliver_text(conn, dev, command)
+            self.dm.send_text(port, command)
+        except SendRefused as refusal:
+            log.warning("send_to_port: %s", refusal)
+            return False
         except Exception:
             log.exception("send_to_port %s failed", port)
             return False
-        if not delivered:
-            log.warning("send_to_port: driver refused text delivery on %s", port)
-            return False
-        # A device list-clear/reboot through THIS sink flushes the port's parser scan
-        # ordinals so a later `select -a {index}` binds right. The reset lives on the
-        # ingestor (which owns the per-port parser) so the Devices-tab terminal Send
-        # shares the exact same path — see TargetIngestor.note_command_sent. NOT fired
-        # on a UI `target.cleared` pool wipe (the on-device list stays populated there).
-        try:
-            self.ingestor.note_command_sent(port, command)
-        except Exception:
-            # Delivery already happened. Accounting failure must not report an unsent
-            # command and invite a caller to retry a potentially non-idempotent action.
-            log.exception("send_to_port: post-delivery accounting failed on %s", port)
         return True
+
+    def _note_command_sent(self, port: str, command: str) -> None:
+        # A list-clear or reboot sent by ANY path flushes the port's parser scan ordinals, so a
+        # later `select -a {index}` binds to the right row. Not fired on a UI pool wipe: that sends
+        # no device command, and the on-device list stays populated.
+        self.ingestor.note_command_sent(port, command)

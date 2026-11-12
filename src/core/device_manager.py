@@ -13,6 +13,7 @@ import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
 from src.core.deadman_auth import GateWatch
+from src.core.drivers import driver_for
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
 
@@ -28,6 +29,10 @@ GATE_SETTLE_SECONDS = 1.5
 
 class SendRefused(Exception):
     """Nothing was written to the device. The message says why in plain words."""
+
+
+class PortGated(SendRefused):
+    """The board is waiting at its Dead Man's Switch prompt. Only an unlock may be written."""
 
 
 @dataclass
@@ -101,6 +106,8 @@ class DeviceManager:
         # Fired with (device) when a device's firmware (or forced state) changes via set_firmware — so the
         # Broadcast panel + anything else can react (per-device sections, capability chips) without polling.
         self._on_changed: list[DeviceCallback] = []
+        # Fired with (port, command) after send_text wrote a command.
+        self._on_command_sent: list = []
 
         self._hotplug: HotPlugMonitor | None = None
 
@@ -140,6 +147,15 @@ class DeviceManager:
 
     def remove_device_changed_callback(self, cb: DeviceCallback) -> None:
         self._remove_callback(self._on_changed, cb)
+
+    def on_command_sent(self, cb) -> None:
+        """Register ``cb(port, command)`` fired after :meth:`send_text` wrote a command. The
+        cross-comm hub uses this to keep each port's scan state in step with what was sent."""
+        with self._callback_lock:
+            self._on_command_sent.append(cb)
+
+    def remove_command_sent_callback(self, cb) -> None:
+        self._remove_callback(self._on_command_sent, cb)
 
     def _remove_callback(self, callbacks: list, cb) -> None:
         """Remove one exact registration without disturbing another consumer."""
@@ -456,6 +472,38 @@ class DeviceManager:
         if gate is None or not gate.watch.gated:
             raise SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
         return gate.watch.unlock(password, gate.conn.write, timeout)
+
+    def send_text(self, port: str, command: str) -> None:
+        """Write one command line to the device on *port*. Every surface sends through here.
+
+        The firmware's own line terminator is stamped at send time (a firmware identified after the
+        port opened still gets the right one), and listeners registered with
+        :meth:`on_command_sent` are told once the write returned.
+
+        Raises:
+            PortGated: The board is waiting at its Dead Man's Switch prompt.
+            SendRefused: No live connection, or the device has no text command channel.
+            ValueError: *command* carries a control character (see ``SerialConnection.write``).
+        """
+        with self._lock:
+            dev = self._devices.get(port)
+            conn = self._connections.get(port)
+            gate = self._gate_for(port)
+        if conn is None or not conn.is_connected:
+            raise SendRefused(f"No active connection on {port}")
+        if gate is not None and gate.watch.gated:
+            raise PortGated(
+                f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
+                "Unlock the board first.")
+        if not driver_for(dev).deliver_text(conn, dev, command):
+            raise SendRefused(f"The device on {port} has no text command channel.")
+        for cb in self._callback_snapshot(self._on_command_sent):
+            try:
+                cb(port, command)
+            except Exception:
+                # The command is already on the wire. A listener bug must not report it unsent
+                # and invite a retry of something that may not be safe to repeat.
+                log.exception("on_command_sent callback error")
 
     def probe(self, port: str, *, timeout: float = 0.8, settle: float = GATE_SETTLE_SECONDS):
         """Run the connect-time handshake probe on *port* and set the device's ``health``/``fw_banner``.

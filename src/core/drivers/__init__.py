@@ -16,7 +16,7 @@ assuming every firmware speaks a line-based text CLI:
 - **UnsupportedDriver**: a fail-closed sink for an unregistered driver kind. It never inherits
   text-CLI behavior, so a typo or future binary transport cannot receive plaintext by accident.
 
-`CrossCommHub.send_to_port` dispatches through `driver_for(dev)`. Selection reuses the `Device.driver_type`
+`DeviceManager.send_text` dispatches through `driver_for(dev)`. Selection reuses the `Device.driver_type`
 accessor so there's a single source of truth for "what kind of node is this."
 """
 

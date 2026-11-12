@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
+from src.models.device import Device
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.marauder import MarauderProtocol
@@ -35,26 +36,23 @@ class _FakeConn:
             for cb in list(self._cbs):
                 cb(ln)
 
+    def write(self, text):
+        pass
+
 
 def _ap(essid, bssid):
     return (f"ESSID: {essid}", f"BSSID: {bssid}", "RSSI: -50")
 
 
-def _hub_with_marauder(monkeypatch, port="COM_X"):
-    """A hub with a Marauder parser attached to *port*, and send_to_port's connection/driver stubbed
-    so a routed command reaches the scan-reset without real serial."""
+def _hub_with_marauder(_monkeypatch, port="COM_X"):
+    """A hub with a Marauder parser attached to *port* and a fake live connection registered for
+    it, so a routed command reaches the scan-reset without real serial."""
     hub = CrossCommHub(DeviceManager())
     conn = _FakeConn(port)
     proto = MarauderProtocol()
     hub.ingestor.attach(conn, proto)
-
-    # send_to_port needs a live connection + a delivering driver; stub both (assert the reset, not I/O).
-    monkeypatch.setattr(hub.dm, "get_connection", lambda p: conn if p == port else None)
-    monkeypatch.setattr(hub.dm, "get_device", lambda p: object())
-    monkeypatch.setattr(
-        "src.core.cross_comm_hub.driver_for",
-        lambda dev: type("_D", (), {"deliver_text": staticmethod(lambda *a, **k: True)})(),
-    )
+    hub.dm.add_device(Device(port=port, firmware="marauder"))
+    hub.dm._connections[port] = conn
     return hub, conn, proto, port
 
 
