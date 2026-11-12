@@ -363,19 +363,19 @@ async def _service(address, port, reader, writer, timeout, warnings):
 
 async def _http(address, reader, writer, timeout):
     host_header = f"[{address}]" if ":" in address else address
+    response = bytearray()
     try:
         writer.write(f"HEAD / HTTP/1.0\r\nHost: {host_header}\r\n\r\n".encode("ascii"))
         await asyncio.wait_for(writer.drain(), timeout)
-        response = bytearray()
         async with asyncio.timeout(timeout):
             while len(response) < 2048 and b"\r\n\r\n" not in response:
                 chunk = await reader.read(2048 - len(response))
                 if not chunk:
                     break
                 response.extend(chunk)
-        return bytes(response)
     except (OSError, TimeoutError):
-        return b""
+        pass
+    return bytes(response)
 
 
 def _table_service(port):
