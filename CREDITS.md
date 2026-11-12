@@ -119,7 +119,6 @@ Cyber Controller is written in Python and depends on the following open-source l
 
 | Library | Author / Org | Link | License |
 |---------|-------------|------|---------|
-| Textual (`tui` extra) | Textualize / Will McGugan | https://github.com/Textualize/textual | MIT |
 | Flask (`web` extra) | Pallets | https://github.com/pallets/flask | BSD-3-Clause |
 | Flask-SocketIO (`web` extra) | Miguel Grinberg | https://github.com/miguelgrinberg/Flask-SocketIO | MIT |
 | pytest (`dev` extra) | Holger Krekel & the pytest-dev team | https://github.com/pytest-dev/pytest | MIT |

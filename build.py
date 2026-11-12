@@ -186,12 +186,6 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
     for qss in theme_dir.glob("*.qss"):
         cmd.extend(["--add-data", f"{qss}{sep}src/ui/qt/theme"])
 
-    # Textual TUI stylesheet — CyberControllerTUI.CSS_PATH resolves it via resource_path; without
-    # bundling it the packaged `--ui tui` crashes on launch (Textual can't find styles.tcss in _MEIPASS).
-    tui_styles = _ROOT / "src" / "ui" / "tui" / "styles.tcss"
-    if tui_styles.is_file():
-        cmd.extend(["--add-data", f"{tui_styles}{sep}src/ui/tui"])
-
     # --collect-submodules skips Jinja templates and static files. Missing templates break every
     # page in the frozen app.
     web_templates = _ROOT / "src" / "ui" / "web" / "templates"
@@ -235,9 +229,6 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
         "--hidden-import", "PyQt5.QtWebChannel",
         "--hidden-import", "PyQt5.QtNetwork",
         "--hidden-import", "PyQt5.QtPrintSupport",
-        # Textual (TUI)
-        "--hidden-import", "textual",
-        "--hidden-import", "textual.app",
         # Launcher
         "--hidden-import", "src.ui.launcher",
     ])
@@ -284,7 +275,6 @@ def _assemble_command(onedir: bool, *, available=_module_available) -> list[str]
     # Collect submodules for all UI variants
     cmd.extend([
         "--collect-submodules", "src.ui.qt",
-        "--collect-submodules", "src.ui.tui",
         "--collect-submodules", "src.ui.web",
     ])
 
