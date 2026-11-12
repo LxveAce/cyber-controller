@@ -829,11 +829,8 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
 
     # Explicit --ui modes skip the chooser, so dismiss the extraction overlay here before
     # either the chooser or an access-gate dialog can be covered by its always-on-top window.
-    try:
-        import pyi_splash
-        pyi_splash.close()
-    except Exception:
-        pass  # absent in source/onedir builds; splash IPC failure must not alter authentication
+    from src.core.splash import close_splash
+    close_splash()
 
     # Qt aborts the process (not a catchable Python exception) when no display is usable, so the
     # default UI is decided from the environment alone, before the chooser is imported.

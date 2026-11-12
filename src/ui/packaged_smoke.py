@@ -277,11 +277,8 @@ def run() -> int:
                         .getPropertyValue('--acc').trim() !== '';
             })()""", checked)
 
-        try:
-            import pyi_splash
-            pyi_splash.close()
-        except ImportError:
-            pass
+        from src.core.splash import close_splash
+        close_splash()
         view.loadFinished.connect(loaded)
         view.resize(1100, 760)
         view.show()
