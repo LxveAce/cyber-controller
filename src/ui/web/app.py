@@ -1744,6 +1744,8 @@ def create_app(
 
     # The web and desktop settings share an atomic, owner-only store. Return only
     # whether a WiGLE token is set. Saving the masked value must preserve the secret.
+    from src.core import safety
+
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
 
     def _settings_public(s: dict) -> dict:
@@ -1783,8 +1785,12 @@ def create_app(
                 availability.checker.set_enabled(committed["updates"]["enabled"])
 
         if data.get("reset") is True:
+            # The authorized-use notice is shown once. Restoring defaults is not a reason to show it
+            # again, and it must not accept the notice for a user who has not seen it.
+            kept = {safety.KEY_DISCLAIMER_ACK:
+                    not safety.needs_first_run_disclaimer(app_settings.load_settings())}
             try:
-                committed = app_settings.patch_settings({}, reset=True)
+                committed = app_settings.patch_settings(kept, reset=True)
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
@@ -1895,6 +1901,24 @@ def create_app(
         _follow_auto_check(committed)
         _audit("web_settings_saved")
         return jsonify({"ok": True, "settings": _settings_public(committed)})
+
+    @app.route("/api/first-run")
+    @requires_auth
+    def api_first_run():
+        """Whether the one-time authorized-use notice is still due for this profile, and its text."""
+        return jsonify({
+            "due": safety.needs_first_run_disclaimer(app_settings.load_settings()),
+            "text": safety.legal_disclaimer_text(),
+        })
+
+    @app.route("/api/first-run", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_first_run_acknowledge():
+        """Record that the user accepted the notice, in the setting the desktop window used."""
+        app_settings.patch_settings({safety.KEY_DISCLAIMER_ACK: True})
+        _audit("first_run_acknowledged", user=session.get("user"))
+        return jsonify({"due": False})
 
     @app.route("/api/version")
     @requires_auth
