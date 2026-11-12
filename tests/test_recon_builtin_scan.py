@@ -31,6 +31,7 @@ class Writer:
     def __init__(self):
         self.data = b""
         self.closed = False
+        self.transport = self
 
     def write(self, data):
         self.data += data
@@ -39,6 +40,9 @@ class Writer:
         pass
 
     def close(self):
+        self.closed = True
+
+    def abort(self):
         self.closed = True
 
     async def wait_closed(self):
@@ -590,23 +594,267 @@ def test_filtered_summary_counts_every_port(engine):
     assert [(group.state, group.count) for group in host.extraports] == [("filtered", 11)]
 
 
-def test_reverse_dns_timeout_does_not_wait_for_system_resolver(engine, monkeypatch):
+def test_reverse_dns_cancellation_does_not_wait_for_system_resolver(engine, monkeypatch):
     released = threading.Event()
     entered = threading.Event()
+    lookups = []
 
     def resolve(address):
+        lookups.append(threading.current_thread())
         entered.set()
         released.wait(3)
         return "late.example", [], [address]
 
-    async def deadline(future, timeout):
-        future.cancel()
-        raise TimeoutError()
-
     monkeypatch.setattr(socket, "gethostbyaddr", resolve)
-    monkeypatch.setattr(asyncio, "wait_for", deadline)
     try:
-        assert asyncio.run(engine._reverse_name("127.0.0.1", 1.0)) == ""
+        assert asyncio.run(engine._reverse_name("127.0.0.1", 1.0, entered.is_set)) == ""
         assert entered.is_set()
     finally:
         released.set()
+        for lookup in lookups:
+            lookup.join(2)
+
+
+def test_cancel_during_forward_dns_keeps_completed_hosts(engine, monkeypatch):
+    from src.core.recon.targets import parse_targets
+
+    entered, released, cancelled, finished = (threading.Event() for _ in range(4))
+    lookups, connections, results, errors = [], [], [], []
+
+    def resolve(*args, **kwargs):
+        lookups.append(threading.current_thread())
+        entered.set()
+        released.wait(2)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    async def connection(host, port):
+        connections.append((host, port))
+        return Reader(), Writer()
+
+    def run():
+        try:
+            results.append(
+                engine.run_scan(
+                    parse_targets("127.0.0.1 blocked.example"),
+                    engine.BuiltinOptions(
+                        ports=(12345,), discovery=False, services=False, names=False, timeout_s=1
+                    ),
+                    on_output=lambda line: None,
+                    on_host=lambda host: None,
+                    on_progress=lambda value: None,
+                    should_cancel=cancelled.is_set,
+                    scan_id="dns-cancel",
+                    open_connection=connection,
+                )
+            )
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(1)
+        cancelled.set()
+        assert finished.wait(0.3), "Cancellation waited for the blocked resolver"
+        assert not errors
+        assert results[0].state == "cancelled"
+        assert len(results[0].hosts) == 1
+        assert connections == [("127.0.0.1", 12345)]
+    finally:
+        released.set()
+        worker.join(2)
+        for lookup in lookups:
+            lookup.join(2)
+
+
+def test_forward_dns_deadline_warns_and_scans_next_literal(engine, monkeypatch):
+    entered, released = threading.Event(), threading.Event()
+    lookups = []
+
+    def resolve(*args, **kwargs):
+        lookups.append(threading.current_thread())
+        entered.set()
+        released.wait(2)
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))]
+
+    async def connection(host, port):
+        assert host in ("127.0.0.1", "::1")
+        return Reader(), Writer()
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    try:
+        result, callbacks = scan(
+            engine,
+            text="blocked.example 127.0.0.1",
+            connection=connection,
+            services=False,
+            timeout_s=0.01,
+        )
+        assert entered.is_set()
+        assert result.state == "done" and len(result.hosts) == 1
+        assert result.warnings == [
+            "Could not resolve target 'blocked.example' before the deadline."
+        ]
+        assert result.warnings[0] in callbacks["output"]
+    finally:
+        released.set()
+        for lookup in lookups:
+            lookup.join(2)
+
+
+def test_dns_work_is_bounded_across_scans_and_recovers(engine, monkeypatch):
+    from src.core.recon.targets import parse_targets
+
+    released = threading.Event()
+    active = peak = calls = 0
+    lookups = []
+    forward_calls = []
+    lock = threading.Lock()
+
+    def reverse(address):
+        nonlocal active, peak, calls
+        with lock:
+            lookups.append(threading.current_thread())
+            active += 1
+            peak = max(peak, active)
+            calls += 1
+        try:
+            released.wait(2)
+            return "recovered.example", [], [address]
+        finally:
+            with lock:
+                active -= 1
+
+    async def connection(host, port):
+        raise ConnectionRefusedError()
+
+    def forward(*args, **kwargs):
+        forward_calls.append(args[0])
+        assert released.is_set(), "Forward DNS bypassed the occupied shared slots"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    def run(text):
+        return engine.run_scan(
+            parse_targets(text),
+            engine.BuiltinOptions(ports=(12345,), discovery=False, services=False, timeout_s=0.01),
+            on_output=lambda line: None,
+            on_host=lambda host: None,
+            on_progress=lambda value: None,
+            should_cancel=lambda: False,
+            scan_id="dns-cap",
+            open_connection=connection,
+        )
+
+    monkeypatch.setattr(socket, "gethostbyaddr", reverse)
+    monkeypatch.setattr(socket, "getaddrinfo", forward)
+    try:
+        assert len(run("127.0.0.1-3").hosts) == 3
+        assert len(run("127.0.0.4-6").hosts) == 3
+        blocked = run("waiting.example 127.0.0.7")
+        assert len(blocked.hosts) == 1
+        assert blocked.warnings == [
+            "Could not resolve target 'waiting.example' before the deadline."
+        ]
+        assert forward_calls == []
+        assert (active, peak, calls) == (4, 4, 4)
+    finally:
+        released.set()
+        for lookup in lookups:
+            lookup.join(2)
+    result = run("127.0.0.1")
+    assert [(name.name, name.type) for name in result.hosts[0].hostnames] == [
+        ("recovered.example", "PTR")
+    ]
+    assert active == 0 and peak == 4 and calls == 5
+    assert len(run("waiting.example").hosts) == 1
+    assert forward_calls == ["waiting.example"]
+    assert active == 0 and peak == 4 and calls == 6
+
+
+@pytest.mark.parametrize("mode", ["plain", "tls-fallback", "cancel"])
+def test_close_deadline_aborts_before_reusing_connection_capacity(engine, mode):
+    from src.core.recon.targets import parse_targets
+
+    live = peak = aborts = calls = 0
+    cancelled = False
+
+    class SlowClose(Writer):
+        def __init__(self):
+            super().__init__()
+            self.transport = self
+            self.aborted = False
+
+        async def wait_closed(self):
+            raise TimeoutError()
+
+        async def start_tls(self, context, **kwargs):
+            raise ssl.SSLError("not TLS")
+
+        def abort(self):
+            nonlocal live, aborts
+            if not self.aborted:
+                live -= 1
+                aborts += 1
+                self.aborted = True
+
+    async def connection(host, port):
+        nonlocal live, peak, calls, cancelled
+        live += 1
+        peak = max(peak, live)
+        calls += 1
+        if mode == "cancel":
+            cancelled = True
+        return Reader(), SlowClose()
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1"),
+        engine.BuiltinOptions(
+            ports=(443,) if mode == "tls-fallback" else (20000, 20001, 20002),
+            discovery=False,
+            names=False,
+            services=mode == "tls-fallback",
+            concurrency=1,
+        ),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: cancelled,
+        scan_id="close-cap",
+        open_connection=connection,
+    )
+    assert live == 0 and peak == 1 and aborts == calls
+    assert result.state == ("cancelled" if mode == "cancel" else "done")
+
+
+def test_tls_fallback_failure_can_close_the_same_writer_twice(engine):
+    calls = 0
+
+    class PendingClose(Writer):
+        def __init__(self):
+            super().__init__()
+            self.transport = self
+            self.close_waiter = asyncio.get_running_loop().create_future()
+
+        async def start_tls(self, context, **kwargs):
+            raise ssl.SSLError("not TLS")
+
+        async def wait_closed(self):
+            await self.close_waiter
+
+        def abort(self):
+            if not self.close_waiter.done():
+                self.close_waiter.set_result(None)
+
+    async def connection(host, port):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ConnectionRefusedError()
+        return Reader(), PendingClose()
+
+    result, _ = scan(engine, ports=(443,), connection=connection, timeout_s=0.01)
+    assert result.state == "done" and result.hosts[0].ports[0].state == "open"
+    assert calls == 2
