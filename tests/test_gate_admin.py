@@ -514,16 +514,6 @@ def test_a_header_with_a_staged_slot_still_opens_for_a_reader_that_predates_them
     assert set(header) == {"version", "salt", "slots", "check"}
 
 
-def test_removing_the_key_forgets_a_staged_one_too(home):
-    key_only_gate(home)
-    pk.stage_key_verifier("CCK-PENDING1", b"n" * 32)
-
-    pk.remove_physical_key()
-
-    cfg = pk.load_config()
-    assert cfg["key"] is None and "key_next" not in cfg
-
-
 def test_the_gate_accepts_the_old_key_and_the_new_while_a_change_is_open(home):
     key_only_gate(home)
     old = key_on(home)

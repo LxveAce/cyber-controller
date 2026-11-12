@@ -47,9 +47,11 @@ def test_gate_setup_dialog_sets_and_clears(qapp, monkeypatch, tmp_path):
     d._apply_policy()
     assert pk.get_policy() == "password"
 
-    # clear
+    # clear: the dialog asks for the current password to open the vault, which is kept
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("s3cret!", True))
     d._clear()
     assert pk.is_configured() is False
+    assert vault.factors() == ["open"]
 
 
 def test_gate_setup_dialog_password_change_rekeys_vault_in_sync(qapp, monkeypatch, tmp_path):
@@ -134,23 +136,53 @@ def _quiet_dialog(monkeypatch, tmp_path):
     return gsd, asked, told
 
 
-def test_clearing_the_gate_says_the_app_stays_locked_while_a_vault_remains(
+def test_removing_the_gate_keeps_the_vault_and_says_what_protects_it_then(
         qapp, monkeypatch, tmp_path):
     gsd, asked, told = _quiet_dialog(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
     from src.security import vault
 
     d = gsd.GateSetupDialog()
     d._pw1.setText("s3cret!")
     d._pw2.setText("s3cret!")
     d._set_password()
-    assert vault.exists()
+    opened = vault.open_vault({"password": b"s3cret!"})
+    opened.set("note", "launch codes")
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("s3cret!", True))
 
     d._clear()
 
-    assert "stays locked" in asked[-1] and "stays locked" in told[-1]
-    assert str(vault._data_path()) in told[-1] and str(vault._hdr_path()) in told[-1]
-    assert "without asking" not in asked[-1] + told[-1]
-    assert vault.exists(), "clearing the gate deletes no file"
+    assert "nothing but the file permissions" in asked[-1], "the warning comes before the act"
+    assert "without asking" in asked[-1] and "without asking" in told[-1]
+    assert "file permissions" in told[-1] and "stays locked" not in asked[-1] + told[-1]
+    assert pk.is_configured() is False
+    kept = vault.open_vault({"open": pk.open_secret()})
+    assert kept is not None and kept.get("note") == "launch codes"
+    assert "file permissions" in d._status.text()
+
+
+def test_a_test_that_reaches_a_real_input_dialog_fails_at_once(qapp):
+    # tests/conftest.py. The real dialog waits for typing that never comes.
+    from PyQt5.QtWidgets import QInputDialog
+
+    with pytest.raises(AssertionError, match="real input dialog"):
+        QInputDialog.getText(None, "Current admin password", "Enter it:")
+
+
+def test_the_gate_is_not_removed_when_the_current_password_is_not_given(
+        qapp, monkeypatch, tmp_path):
+    gsd, _asked, told = _quiet_dialog(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    d = gsd.GateSetupDialog()
+    d._pw1.setText("s3cret!")
+    d._pw2.setText("s3cret!")
+    d._set_password()
+    monkeypatch.setattr(gsd.QInputDialog, "getText", lambda *a, **k: ("", False))
+
+    d._clear()
+
+    assert "NOT removed" in told[-1] and pk.verify_admin_password("s3cret!")
 
 
 def test_clearing_a_gate_with_no_vault_says_the_app_starts_without_asking(

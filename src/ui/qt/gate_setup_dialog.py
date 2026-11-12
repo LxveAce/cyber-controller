@@ -308,27 +308,22 @@ class GateSetupDialog(QDialog):
         return typed if ok and typed else None
 
     def _clear(self) -> None:
-        # The app refuses to start when a vault exists and no gate is configured, so with a
-        # vault on disk a cleared gate does not mean a start without a prompt. Say which it is.
         if QMessageBox.question(
-                self, "Clear access gate",
-                "Remove the admin password, the physical key and the duress threshold?\n\n"
-                + ("The encrypted vault is left in place, and the app stays locked on the next "
-                   "launch while it exists. To finish, remove the vault files by hand."
-                   if vault.exists() else "The app will then start without asking."),
+                self, "Remove the access gate",
+                "Remove the admin password, the physical key, the recovery code and the duress "
+                "threshold?\n\nThe app will then start without asking."
+                + ("\n\nThe encrypted vault is kept and the app opens it by itself. Its data is "
+                   "then protected by nothing but the file permissions of this account."
+                   if vault.exists() else ""),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        pk.clear_admin_password()
-        pk.remove_physical_key()
-        pk.clear_recovery()
-        pk.disarm_duress_wipe()  # clearing the gate must also disarm the opt-in wipe (parity with the CLI)
-        if vault.exists():
-            QMessageBox.information(
-                self, "Access gate",
-                "Password, key and duress threshold removed. The encrypted vault is still there, "
-                "so the app stays locked on the next launch until these files are removed:\n\n"
-                f"    {vault._data_path()}\n    {vault._hdr_path()}")
-        else:
-            QMessageBox.information(
-                self, "Access gate", "Access gate cleared. The app will start without asking.")
+        try:
+            kept = gate_admin.remove_gate(access_gate.open_vault_for_change(self._ask_password))
+        except gate_admin.Refused as refused:
+            QMessageBox.warning(self, "Access gate", f"The access gate was NOT removed. {refused}")
+            return
+        QMessageBox.information(
+            self, "Access gate", "The access gate is removed. The app starts without asking."
+            + (" The encrypted vault is kept, with nothing but the file permissions to protect "
+               "it. Set a password or make a key to protect it again." if kept else ""))
         self._refresh()

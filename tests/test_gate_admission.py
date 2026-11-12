@@ -430,8 +430,9 @@ def test_the_state_of_a_gate_that_is_not_there(home):
     assert state == {
         "state": "unconfigured", "policy": "both", "has_password": False, "has_key": False,
         "key_id": None, "has_recovery": False, "recovery_unconfirmed": False,
-        "unlocked_with_recovery": False, "change_pending": False, "vault": "absent",
-        "vault_factors": [], "locked": False, "remaining_secs": 0, "duress_threshold": 0}
+        "unlocked_with_recovery": False, "vault_kept_open": False, "change_pending": False,
+        "vault": "absent", "vault_factors": [], "locked": False, "remaining_secs": 0,
+        "duress_threshold": 0}
 
 
 def test_the_state_of_a_configured_gate_names_what_is_set_and_holds_no_secret(home):
@@ -579,14 +580,15 @@ def test_a_gate_that_is_set_and_readable_is_never_rebuilt(home, monkeypatch, cap
     assert gate_file(home).read_bytes() == before
 
 
-@pytest.mark.parametrize("how", ["the gate file was deleted", "the damaged gate was cleared"])
+@pytest.mark.parametrize("how", ["the gate file was deleted", "2.0.1 cleared the gate"])
 def test_a_vault_left_with_no_gate_gets_one_back(golden_home, monkeypatch, how, capsys):
     # The state the old messages led to: a vault, no gate, and an app that will not start.
     if how == "the gate file was deleted":
         gate_file(golden_home).unlink()
     else:
-        assert access_gate.clear_cli() == 0
-        assert "--recover-gate" in capsys.readouterr().out
+        # What --clear-gate wrote up to 2.0.1: a gate with nothing in it, beside the vault.
+        gate_file(golden_home).write_text(json.dumps(
+            {"version": 1, "policy": "both", "password": None, "key": None}), encoding="utf-8")
     assert access_gate.enforce("console") is False
     assert "--recover-gate" in capsys.readouterr().err
     feed(monkeypatch, GOLDEN_PASSWORD)

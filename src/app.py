@@ -804,24 +804,21 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     _gate_mutation = _non_clear_gate_mutation or args.clear_gate
     if _gate_mutation:
         if _pk.config_is_corrupt():
-            # CC-GATE: a present-but-unreadable gate config is CONFIGURED-AND-LOCKED, never "absent".
-            # is_configured() reports False for a corrupt config (password/key can't be read), so the old
-            # `and is_configured()` guard skipped enforce() and let a mutation run PRE-AUTH — a fail-open
-            # that contradicts the fail-closed invariant the runtime path holds (enforce() and
-            # check_access() both refuse a corrupt config). enforce() can't authenticate a config it can't
-            # parse, so the ONLY thing allowed here is a PURE --clear-gate: the recovery path that resets the
-            # unreadable gate so the owner can reprovision. Clearing leaves the encrypted vault in place, and
-            # enforce() still fails closed on vault-without-gate afterward, so no protected data is exposed.
-            # NB: the action dispatch below runs create/set/policy BEFORE clear_gate, so a co-passed mutation
-            # (e.g. `--set-admin-password --clear-gate`) must ALSO be blocked — otherwise --clear-gate would
-            # wave a real mutation through pre-auth on a config we can't authenticate against.
+            # A gate file that is there and cannot be read is a gate that is set and cannot be
+            # passed, never an absent one. is_configured() is False for it, so asking only that
+            # would let a change of the gate run with no unlock. enforce() has nothing to check a
+            # password against, so no change runs here, with one exception: --clear-gate on its
+            # own. It asks for what opens the vault and removes the gate only then, and with no
+            # vault there is nothing behind the gate and it resets the file. The dispatch below
+            # runs the other changes before --clear-gate, so one passed along with it is refused
+            # here too.
             if _non_clear_gate_mutation:
-                print("Locked: the access-gate configuration is unreadable/corrupt. Run "
-                      "--recover-gate to rebuild it from a password or key that opens the "
-                      "encrypted vault. Only --clear-gate (on its own) may proceed otherwise — "
-                      "it resets the gate so you can reprovision.", file=sys.stderr)
+                print("Locked: the access gate's settings cannot be read. Run --recover-gate to "
+                      "rebuild them from a password, a key or a recovery code that opens the "
+                      "encrypted vault. --clear-gate, on its own, removes the gate instead, "
+                      "once it is given what opens the vault.", file=sys.stderr)
                 return 1  # nonzero: the mutation was BLOCKED — a script checking $? must not read it as done
-            # else: only --clear-gate was requested — fall through to the recovery path (no enforce()).
+            # else: only --clear-gate was requested — fall through to it (no enforce()).
         elif _pk.is_configured():
             if not _ag.enforce("console"):
                 print("Access denied — authenticate to modify the access gate.", file=sys.stderr)
@@ -927,10 +924,11 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     try:
         # Access gate (physical key / admin password). Fail-closed: a denied/cancelled gate exits
         # before any device bootstrap. A no-op when no gate is configured.
-        from src.security.access_gate import enforce as _enforce_gate
-        if not _enforce_gate(args.ui):
+        from src.security import access_gate as _gate
+        if not _gate.enforce(args.ui):
             log.warning("Access denied — exiting.")
-            _tell_user("Access denied. Cyber Controller did not start.", log_file)
+            _tell_user(_gate.why_refused() or "Access denied. Cyber Controller did not start.",
+                       log_file)
             return 1  # nonzero: a fail-closed exit must never report success
 
         # The lock guards only the interactive launch, never the one-shot commands above: those

@@ -758,14 +758,14 @@ def test_the_state_says_when_a_change_of_the_code_was_cut_short(
     assert access_gate.gate_state()["change_pending"] is False
 
 
-def test_a_cleared_gate_keeps_no_recovery_code(home):
+def test_a_removed_gate_keeps_no_recovery_code(home):
     opened = home.with_password("p0")
-    confirmed_code(opened)
-    gate_admin.make_recovery_code(opened)
+    old = confirmed_code(opened)
+    new = gate_admin.make_recovery_code(opened)
 
-    assert access_gate.clear_cli() == 0
+    gate_admin.remove_gate(opened)
 
-    assert pk.has_recovery() is False
+    assert pk.has_recovery() is False and opens_nothing(old) and opens_nothing(new)
 
 
 # -- recovering a damaged gate with it --------------------------------------------------------

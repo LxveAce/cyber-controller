@@ -31,6 +31,17 @@ runs when they confirm that they have it, or use it::
     3. gate    R1's verifier takes the place of R0's                  <- R0 stops working
     4. vault   R1's slot takes the place of R0's
 
+Removing the gate while keeping the vault::
+
+    1. vault   add a slot ``open``, wrapped by a fresh secret          (the factors' slots stay)
+    2. gate    one write: that secret in, every factor out            <- the gate asks nothing
+    3. vault   drop the factors' slots
+
+From step 2 the app starts without asking and opens the vault with the secret in the gate file.
+Whoever can read that file can open the vault: the data is protected by the file permissions and
+nothing else. Any later write of a factor takes the secret out of the gate file in that same
+write, and the vault drops the ``open`` slot.
+
 Every reader accepts both forms: the gate takes a key or a code that matches either verifier, and
 the vault is opened by trying a factor's slot and its second slot. :func:`settle` runs at every
 unlock and finishes a change whose new secret was presented, or removes what an abandoned one
@@ -50,6 +61,7 @@ import contextlib
 import functools
 import logging
 import os
+import secrets
 from pathlib import Path
 from typing import Optional
 
@@ -61,7 +73,7 @@ log = logging.getLogger(__name__)
 
 #: The vault's slots that belong to a factor of the gate, and the gate's fields for that factor.
 _GATE_FIELDS = {"password": ("password",), "key": ("key", "key_next"),
-                "recovery": ("recovery", "recovery_next")}
+                "recovery": ("recovery", "recovery_next"), "open": ("open",)}
 
 
 class Refused(Exception):
@@ -194,11 +206,42 @@ def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"]) -> Non
     try:
         if authority is not None:
             authority.promote(name)
+            _follow_the_gate(authority)
         elif not vault.exists():
             vault.set_factor(name, secret)
     except Exception:  # noqa: BLE001
         log.warning("The %s is changed. The vault will be tidied at the next unlock.", name,
                     exc_info=True)
+
+
+@_alone
+def remove_gate(authority: Optional["vault.Vault"]) -> bool:
+    """Take the gate away and keep what the vault holds. True when there is a vault, which the
+    app opens by itself from now on. *authority* is the open vault, or None when there is none.
+
+    Raises:
+        Refused: a vault exists and is not open. Nothing is changed.
+    """
+    _needs_the_vault_open(authority)
+    if authority is None:
+        pk.remove_factors()
+        return False
+    if pk.config_state() == "unconfigured" and pk.open_secret() is not None:
+        return True
+    opening = secrets.token_bytes(32)
+    authority.ensure("open", opening)
+    try:
+        pk.remove_factors(opening)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            authority.drop("open")
+        raise
+    try:
+        _follow_the_gate(authority)
+    except Exception:  # noqa: BLE001 (the gate is removed and the vault opens: settle finishes this)
+        log.warning("The gate is removed. The vault will be tidied at the next start.",
+                    exc_info=True)
+    return True
 
 
 # ── the recovery code ────────────────────────────────────────────────
@@ -305,10 +348,14 @@ def settle(password: Optional[str] = None,
     Every presented factor that the gate's verifier accepts ends with a slot of its own in the
     vault. A gate with no vault gets one. A password the gate does not accept is ignored: under
     the ``either`` policy a key lets someone in whatever was typed. What was typed may be a
-    recovery code instead, and a new code that is used is confirmed by that.
+    recovery code instead, and a new code that is used is confirmed by that. A gate that was
+    removed presents the secret it kept for the vault.
     """
     with storage_fence():
         presented: dict[str, bytes] = {}
+        opening = pk.open_secret()  # read first: finishing a key change below may take it away
+        if opening is not None:
+            presented["open"] = opening
         if password and pk.verify_admin_password(password):
             presented["password"] = password.encode("utf-8")
         key = pk.settle_key(drives)
@@ -319,8 +366,8 @@ def settle(password: Optional[str] = None,
             presented["recovery"] = code[1]
         if not vault.exists():
             # A vault is made for a password or a key. A recovery code alone never makes one:
-            # nothing else the owner holds would open it.
-            name = next((name for name in presented if name != "recovery"), None)
+            # nothing else the owner holds would open it. Nor does a gate that was removed.
+            name = next((name for name in presented if name not in ("recovery", "open")), None)
             if name is None:
                 return None
             vault.set_factor(name, presented[name])

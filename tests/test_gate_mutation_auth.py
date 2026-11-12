@@ -118,11 +118,11 @@ def test_cli_subcommand_runs_despite_single_instance_lock(tmp_path, monkeypatch)
     assert rc == 0
 
 
-def test_disarm_duress_wipe_clears_threshold_and_counters(tmp_path, monkeypatch):
+def test_removing_the_factors_clears_the_wipe_threshold_and_the_counters(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     pk.set_wipe_on_failures(3)
     pk.record_failed_attempt(allow_wipe=True)  # bump the counters too
-    pk.disarm_duress_wipe()
+    pk.remove_factors()
     cfg = pk.load_config()
     assert cfg.get("wipe_on_failures", 0) == 0
     assert cfg.get("wipe_failures", 0) == 0

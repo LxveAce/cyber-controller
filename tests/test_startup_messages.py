@@ -75,6 +75,15 @@ def test_gate_refusal_is_shown_with_the_log_path(startup, boxes, monkeypatch):
     assert text.startswith("Access denied.") and LOG in text
 
 
+def test_a_gate_that_says_why_it_refused_is_shown_saying_it(startup, boxes, monkeypatch):
+    why = "Locked: the access gate's settings cannot be read. Run --recover-gate."
+    monkeypatch.setattr(access_gate, "enforce", lambda ui: False)
+    monkeypatch.setattr(access_gate, "why_refused", lambda: why)
+    assert app.main(["--ui", "desktop"]) == 1
+    (text,) = boxes
+    assert text.startswith(why) and LOG in text and "Access denied" not in text
+
+
 def test_startup_exception_is_shown_with_the_log_path(startup, boxes, monkeypatch, caplog):
     def broken():
         raise RuntimeError("the audit trail could not be read")

@@ -98,9 +98,8 @@ def test_remove_and_clear(pk, tmp_path):
     usb = tmp_path / "USB"; usb.mkdir()
     pk.set_admin_password("pw")
     pk.create_physical_key(usb)
-    pk.remove_physical_key()
+    pk.remove_factors()
     assert pk.has_physical_key() is False
-    pk.clear_admin_password()
     assert pk.has_admin_password() is False
     assert pk.is_configured() is False
 
@@ -125,6 +124,7 @@ def test_set_policy_rejects_unsatisfiable(pk, tmp_path):
     pk.create_physical_key(usb)
     pk.set_policy("key")
     # 'both'/'either' stay allowed even with a single factor (evaluate only requires what exists)
-    pk.clear_admin_password()
+    pk.remove_factors()
+    pk.set_admin_password("pw")
     pk.set_policy("either")
     pk.set_policy("both")
