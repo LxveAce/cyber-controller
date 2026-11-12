@@ -20,6 +20,7 @@ Security posture (hardened — see SECURITY findings remediation):
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -62,6 +63,7 @@ from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
+from src.ui.web import recon_api
 from src.security import physical_key
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
@@ -216,6 +218,7 @@ def create_app(
     availability=None,
     ble_history=None,
     mesh_snapshot_provider=None,
+    recon=None,
 ) -> tuple[Flask, SocketIO]:
     """Create and configure the hardened Flask application and SocketIO instance.
 
@@ -508,6 +511,38 @@ def create_app(
             return f(*args, **kwargs)
 
         return decorated
+
+    # ── Recon: scans run by the user's own Nmap or by the built-in scanner ────────────────────
+    # A scan's thread is started through the work tracker, so closing the app knows a scan is
+    # running and can name it. *recon* builds the service from that thread starter. Tests pass
+    # one with stand-in engines.
+    def _start_scan_thread(run, label):
+        work.dispatch(
+            lambda body: threading.Thread(target=body, name="recon-scan", daemon=True).start(),
+            run, label)
+
+    if recon is None:
+        def recon(start_thread):
+            from src.core import install
+            from src.core.recon.scan_store import ScanStore
+            from src.core.recon.service import ReconService
+
+            return ReconService(ScanStore(install.recon_dir() / "scans"), start_thread=start_thread)
+
+    recon_service = recon(_start_scan_thread)
+
+    @contextlib.contextmanager
+    def _starting_stoppable_work():
+        """Hold the start lock around the start of stoppable work. False once closing began."""
+        with _start_lock:
+            yield not _closing.is_set()
+
+    recon_api.register(
+        app, service=recon_service, requires_auth=requires_auth, requires_csrf=requires_csrf,
+        requires_csrf_header=requires_csrf_header, audit=_audit,
+        load_settings=lambda: app_settings.load_settings(),
+        patch_settings=lambda changes: app_settings.patch_settings(changes),
+        starting=_starting_stoppable_work, local_only=bool(host_shell_loopback))
 
     # ── async "Get tools" job service (owner-bound, polling) ──────────────────────────────────────────
     # One shared registry per app instance; a process-local HMAC key so the owner discriminator never
@@ -3673,10 +3708,11 @@ def create_app(
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
 
     def _stop_cancellable_work() -> None:
-        """Tell the crack, the macro and the tool installs to stop. Each is told whatever
-        happened to the others, and what failed is raised together afterwards."""
+        """Tell the crack, the macro, the tool installs and the scans to stop. Each is told
+        whatever happened to the others, and what failed is raised together afterwards."""
         failed = []
-        for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all):
+        for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all,
+                     recon_service.cancel_all):
             try:
                 stop()
             except Exception as error:  # noqa: BLE001 -- the other stops still have to be sent

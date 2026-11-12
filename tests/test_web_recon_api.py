@@ -1,0 +1,651 @@
+"""The Recon routes, through the real app with stand-in engines. No Nmap, no sockets."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import time
+
+import pytest
+
+pytest.importorskip("flask")
+
+from flask import Flask  # noqa: E402
+
+from src.config import settings as app_settings  # noqa: E402
+from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
+from src.core.device_manager import DeviceManager  # noqa: E402
+from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.core.recon.model import Hostname, Scan, scan_from_json  # noqa: E402
+from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE  # noqa: E402
+from src.core.recon.scan_store import ScanStore  # noqa: E402
+from src.core.recon.service import ReconService  # noqa: E402
+from src.ui.web import app as webapp  # noqa: E402
+from src.ui.web import recon_api  # noqa: E402
+from tests.recon_fakes import NMAP, ONE_HOST_XML, Engine, host  # noqa: E402
+
+HDR = {"X-CSRF-Token": "tok"}
+BUILTIN = {"engine": "builtin", "targets": "127.0.0.1"}
+
+
+class Audit:
+    def __init__(self):
+        self.records: list[tuple[str, dict]] = []
+
+    def record(self, action, details):
+        self.records.append((action, dict(details)))
+
+    def actions(self):
+        return [action for action, _details in self.records]
+
+
+@pytest.fixture(autouse=True)
+def _creds(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    """The settings the routes read and write, kept in memory."""
+    state = copy.deepcopy(app_settings.DEFAULTS)
+    state["_disclaimer_ack"] = True
+    monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
+
+    def patch(changes, reset=False):
+        state.update(copy.deepcopy(changes))
+        return copy.deepcopy(state)
+
+    monkeypatch.setattr(app_settings, "patch_settings", patch)
+    return state
+
+
+class Rig:
+    def __init__(self, tmp_path, local=True):
+        self.engine = Engine()
+        self.nmap = NMAP                      # what find_nmap answers. None: not installed
+        self.audit = Audit()
+        self.root = tmp_path / "scans"
+        bus = EventBus()
+        # host_shell_loopback is how the launcher says the app is open to this computer only.
+        self.app, _socketio = webapp.create_app(
+            DeviceManager(), FlashEngine(), bus, TargetPool(bus), audit=self.audit,
+            recon=self._service, host_shell_loopback=local)
+        self.client = self.app.test_client()
+        self.sign_in(self.client)
+
+    def _service(self, start_thread):
+        self.service = ReconService(
+            ScanStore(self.root), find_nmap=self._find, run_nmap=self.engine.nmap,
+            run_builtin=self.engine.builtin, start_thread=start_thread)
+        return self.service
+
+    def _find(self, configured):
+        if configured:
+            return type(NMAP)(configured, "7.95") if configured.lower().endswith(
+                ("nmap", "nmap.exe")) and "missing" not in configured else None
+        return self.nmap
+
+    def sign_in(self, client):
+        with client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+            sess["csrf"] = "tok"
+            sess["user"] = "admin"
+
+    def post(self, path, body=None, **kwargs):
+        return self.client.post(path, json=body if body is not None else {}, headers=HDR, **kwargs)
+
+    def get(self, path):
+        return self.client.get(path)
+
+    def start(self, body, expect=202):
+        response = self.post("/api/recon/scans", body)
+        assert response.status_code == expect, response.get_json()
+        return response.get_json()
+
+    def finish(self, scan_id, state="done"):
+        self.engine.release.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if scan_id not in self.service._live:
+                scan = self.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
+                assert scan["state"] == state, scan
+                self.engine.release.clear()
+                return scan
+            time.sleep(0.01)
+        raise AssertionError("the scan did not end")
+
+
+@pytest.fixture
+def rig(tmp_path, settings):
+    made = Rig(tmp_path)
+    yield made
+    made.engine.release.set()
+    made.service.cancel_all()
+
+
+# ── who may call ─────────────────────────────────────────────────────
+
+ROUTES = [
+    ("GET", "/api/recon/engines"), ("POST", "/api/recon/engines/nmap"),
+    ("GET", "/api/recon/profiles"), ("POST", "/api/recon/check"),
+    ("POST", "/api/recon/scans"), ("GET", "/api/recon/scans"),
+    ("GET", "/api/recon/scans/20260101-000000-abcd"),
+    ("GET", "/api/recon/scans/20260101-000000-abcd/output"),
+    ("POST", "/api/recon/scans/20260101-000000-abcd/cancel"),
+    ("DELETE", "/api/recon/scans/20260101-000000-abcd"),
+    ("POST", "/api/recon/import"),
+    ("GET", "/api/recon/scans/20260101-000000-abcd/export"),
+    ("GET", "/api/recon/compare"),
+]
+
+
+@pytest.mark.parametrize("method, path", ROUTES)
+def test_every_route_refuses_a_request_that_is_not_signed_in(rig, method, path):
+    stranger = rig.app.test_client()
+    response = stranger.open(path, method=method, headers=HDR, json={})
+    assert response.status_code in (401, 302), response.status_code
+
+
+@pytest.mark.parametrize("method, path", [r for r in ROUTES if r[0] != "GET"])
+def test_every_changing_route_refuses_a_request_without_the_csrf_token(rig, method, path):
+    response = rig.client.open(path, method=method, json={})
+    assert response.status_code == 403
+    assert rig.service.list() == []
+
+
+# ── engines and profiles ─────────────────────────────────────────────
+
+def test_engines_says_what_this_computer_has(rig):
+    assert rig.get("/api/recon/engines").get_json() == {
+        "nmap": {"available": True, "path": NMAP.path, "version": "7.95"},
+        "builtin": {"available": True}}
+    rig.nmap = None
+    assert rig.get("/api/recon/engines").get_json()["nmap"] == {
+        "available": False, "path": "", "version": ""}
+
+
+def test_profiles_are_listed(rig):
+    profiles = rig.get("/api/recon/profiles").get_json()["profiles"]
+    assert {"id", "label", "args", "description"} == set(profiles[0])
+    assert ["-sV"] in [p["args"] for p in profiles]
+
+
+def test_the_nmap_path_is_saved_only_after_it_answers_as_nmap(rig, settings):
+    good = r"D:\tools\Nmap\nmap.exe"
+    response = rig.post("/api/recon/engines/nmap", {"path": good})
+    assert response.status_code == 200 and response.get_json()["nmap"]["path"] == good
+    assert settings["recon"] == {"nmap_path": good}
+    assert rig.audit.actions()[-1] == "recon_nmap_path"
+
+    for bad, part in ((r"D:\tools\ncat.exe", "named nmap"),
+                      (r"D:\missing\nmap.exe", "did not answer")):
+        response = rig.post("/api/recon/engines/nmap", {"path": bad})
+        assert response.status_code == 400 and part in response.get_json()["message"]
+        assert response.get_json()["field"] == "path"
+    assert settings["recon"] == {"nmap_path": good}, "a refused path was saved"
+
+    assert rig.post("/api/recon/engines/nmap", {"path": ""}).status_code == 200
+    assert settings["recon"] == {"nmap_path": ""}
+
+
+def test_the_nmap_path_cannot_be_set_while_the_app_is_open_to_other_devices(tmp_path, settings):
+    """Whoever sets this path chooses a program this computer will run."""
+    lan = Rig(tmp_path, local=False)
+    response = lan.post("/api/recon/engines/nmap", {"path": r"D:\tools\Nmap\nmap.exe"})
+    assert response.status_code == 403 and response.get_json()["error"] == "local_only"
+    assert "recon" not in settings and "recon_nmap_path" not in lan.audit.actions()
+    assert lan.get("/api/recon/engines").status_code == 200, "reading stays allowed"
+
+
+@pytest.mark.parametrize("path", [
+    r"\\fileserver\share\nmap.exe", "//fileserver/share/nmap", "nmap.exe", r"..\nmap.exe",
+    r"\\?\C:\Nmap\nmap.exe", "C:nmap.exe", r"tools\nmap.exe",
+])
+def test_the_nmap_path_must_be_a_full_path_on_this_computer(rig, settings, path):
+    response = rig.post("/api/recon/engines/nmap", {"path": path})
+    assert response.status_code == 400 and response.get_json()["field"] == "path"
+    assert "recon" not in settings
+
+
+def test_a_full_posix_path_is_accepted_as_local(rig, settings):
+    assert rig.post("/api/recon/engines/nmap", {"path": "/usr/bin/nmap"}).status_code == 200
+    assert settings["recon"] == {"nmap_path": "/usr/bin/nmap"}
+
+
+# ── check ────────────────────────────────────────────────────────────
+
+def test_check_shows_the_command_that_would_run(rig):
+    body = rig.post("/api/recon/check", {
+        "engine": "nmap", "targets": "10.0.0.5 10.0.0.6", "command": "-sV"}).get_json()
+    assert body["argv"] == ["nmap", "-oX", "nmap.xml", "--stats-every", "2s", "-sV",
+                            "10.0.0.5", "10.0.0.6"]
+    assert body["level"] == "routine" and body["reasons"] == [] and body["notes"] == []
+    assert "estimate" not in body
+    assert rig.service.list() == [], "a check started a scan"
+
+
+def test_check_labels_a_script_category_and_says_how_scripts_are_labelled(rig):
+    body = rig.post("/api/recon/check", {
+        "engine": "nmap", "targets": "10.0.0.5", "command": "--script vuln"}).get_json()
+    assert body["level"] == "intrusive"
+    assert body["reasons"] == ["The --script expression includes the vuln category."]
+    assert SCRIPT_NAMES_NOTE in body["notes"]
+
+
+def test_check_of_a_built_in_scan_gives_its_size(rig):
+    body = rig.post("/api/recon/check", {
+        "engine": "builtin", "targets": "10.0.0.0/30", "options": {"ports": "22,80"}}).get_json()
+    assert body["level"] == "routine" and "argv" not in body
+    assert body["estimate"] == 2 * (2 + 3)      # two hosts, two ports and three discovery ports
+
+    large = rig.post("/api/recon/check", {
+        "engine": "builtin", "targets": "10.0.0.0/16", "options": {"ports": "-"}}).get_json()
+    assert large["estimate"] > 1_000_000
+    assert any(f"{large['estimate']:,}" in note for note in large["notes"])
+
+
+@pytest.mark.parametrize("targets, expected", [
+    ("8.8.8.8", [recon_api.PUBLIC_NOTE]),
+    ("10.0.0.5 192.168.1.0/24", []),
+    ("scanme.example", [recon_api.UNKNOWN_NOTE]),
+    ("10.0.0.5 scanme.example", [recon_api.UNKNOWN_NOTE]),
+    ("8.8.8.8 scanme.example", [recon_api.PUBLIC_NOTE, recon_api.UNKNOWN_NOTE]),
+    ("192.168.1.*", [recon_api.UNKNOWN_NOTE]),            # Nmap reads this, this app does not
+])
+def test_the_notes_say_what_is_known_about_where_the_targets_are(rig, targets, expected):
+    body = rig.post("/api/recon/check", {"engine": "nmap", "targets": targets}).get_json()
+    assert body["notes"] == expected
+
+
+@pytest.mark.parametrize("body, field", [
+    ([1, 2], "body"),
+    ({"engine": "zmap", "targets": "10.0.0.5"}, "engine"),
+    ({"engine": "nmap"}, "targets"),
+    ({"engine": "nmap", "targets": "   "}, "targets"),
+    ({"engine": "nmap", "targets": 5}, "targets"),
+    ({"engine": "nmap", "targets": "10.0.0.5\n10.0.0.6"}, "targets"),
+    ({"engine": "nmap", "targets": "x" * 4097}, "targets"),
+    ({"engine": "nmap", "targets": "-iL hosts.txt"}, "targets"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "command": "-oX out.xml"}, "command"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "command": "--resume old"}, "command"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "command": '-sV "unclosed'}, "command"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "command": "x" * 4097}, "command"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "options": {}}, "options"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "extra": 1}, "extra"),
+    ({"engine": "nmap", "targets": "10.0.0.5", "label": "not for a check"}, "label"),
+    ({"engine": "builtin", "targets": "10.0.0.999"}, "targets"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "command": "-sV"}, "command"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": []}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"ports": "0"}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"ports": 80}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"discovery": "yes"}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"timeout_s": 0}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"concurrency": 5000}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"udp": True}}, "options"),
+])
+def test_a_request_that_is_not_valid_names_the_field(rig, body, field):
+    response = rig.post("/api/recon/check", body)
+    assert response.status_code == 400, response.get_json()
+    answer = response.get_json()
+    assert answer["field"] == field and answer["message"].endswith(".")
+    assert "Traceback" not in answer["message"]
+
+
+def test_the_reserved_output_option_is_refused_with_the_readers_sentence(rig):
+    answer = rig.post("/api/recon/check", {
+        "engine": "nmap", "targets": "10.0.0.5", "command": "-oX out.xml"}).get_json()
+    assert answer["message"] == "Option -oX is reserved for CC's XML output; use Export."
+
+
+# ── starting ─────────────────────────────────────────────────────────
+
+def test_a_built_in_scan_starts_and_is_recorded(rig):
+    scan = rig.start({**BUILTIN, "label": "Lab bench"})["scan"]
+    assert scan["state"] == "running" and scan["engine"] == "builtin"
+    assert scan["label"] == "Lab bench" and "hosts" not in scan
+    assert rig.audit.records[-1] == ("recon_start", {
+        "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "builtin",
+        "targets": "127.0.0.1", "level": "routine"})
+    options = rig.engine.calls[0]["options"]
+    assert options.discovery is True and len(options.ports) > 10
+
+
+def test_built_in_options_reach_the_engine(rig):
+    rig.start({**BUILTIN, "options": {"ports": "22,8000-8002", "discovery": False,
+                                      "services": False, "names": False, "timeout_s": 2,
+                                      "concurrency": 10}})
+    options = rig.engine.calls[0]["options"]
+    assert options.ports == (22, 8000, 8001, 8002) and options.discovery is False
+    assert (options.services, options.names, options.timeout_s, options.concurrency) == (
+        False, False, 2.0, 10)
+
+
+def test_an_nmap_scan_gets_the_command_with_the_targets_appended(rig):
+    scan = rig.start(
+        {"engine": "nmap", "targets": "10.0.0.5 10.0.0.6", "command": "nmap -sV -p 80"})
+    assert scan["scan"]["command"] == "nmap -sV -p 80 10.0.0.5 10.0.0.6"
+    assert rig.engine.calls[0]["command"].args == ("-sV", "-p", "80", "10.0.0.5", "10.0.0.6")
+
+
+def test_a_disruptive_scan_asks_first_and_starts_nothing(rig):
+    body = {"engine": "nmap", "targets": "10.0.0.5", "command": "--script dos"}
+    response = rig.post("/api/recon/scans", body)
+    assert response.status_code == 409
+    answer = response.get_json()
+    assert answer["error"] == "confirm_required" and answer["level"] == "disruptive"
+    assert answer["reasons"] == [
+        "The --script expression includes dos, which can take a service down."]
+    assert rig.service.list() == [] and rig.engine.calls == []
+
+    for not_yes in ("true", 1, "yes", None, False):
+        assert rig.post("/api/recon/scans", {**body, "confirm": not_yes}).status_code == 409
+    assert rig.service.list() == []
+
+    scan = rig.start({**body, "confirm": True})["scan"]
+    assert scan["state"] == "running"
+    assert rig.audit.records[-1][1]["level"] == "disruptive"
+
+
+def test_with_warnings_turned_off_a_labelled_scan_starts_without_asking(rig, settings):
+    settings["safety"]["suppress_all_warnings"] = True
+    rig.start({"engine": "nmap", "targets": "10.0.0.5", "command": "--script dos"})
+
+
+def test_warnings_turned_off_do_not_count_before_the_notice_was_accepted(rig, settings):
+    settings["safety"]["suppress_all_warnings"] = True
+    settings["_disclaimer_ack"] = False
+    response = rig.post("/api/recon/scans", {
+        "engine": "nmap", "targets": "10.0.0.5", "command": "--script dos"})
+    assert response.status_code == 409
+
+
+def test_a_routine_scan_never_asks(rig):
+    rig.start({"engine": "nmap", "targets": "10.0.0.5", "command": "-sV -O"})
+
+
+def test_an_nmap_scan_without_nmap_says_so(rig):
+    rig.nmap = None
+    answer = rig.start({"engine": "nmap", "targets": "10.0.0.5"}, expect=503)
+    assert answer["error"] == "nmap_missing" and rig.service.list() == []
+    check = rig.post("/api/recon/check", {"engine": "nmap", "targets": "10.0.0.5"})
+    assert check.status_code == 200, "a check does not need Nmap"
+
+
+def test_a_target_this_app_cannot_read_does_not_stop_an_nmap_scan(rig):
+    scan = rig.start({"engine": "nmap", "targets": "192.168.1.*"})["scan"]
+    assert scan["targets"] == ["192.168.1.*"]
+
+
+def test_a_third_scan_at_once_is_busy(rig):
+    rig.start(BUILTIN)
+    rig.start(BUILTIN)
+    assert rig.start(BUILTIN, expect=409)["error"] == "busy"
+
+
+def test_nothing_starts_once_the_app_has_begun_closing(tmp_path):
+    """The route asks before it starts. Here the answer is that the app is closing."""
+    engine, audit = Engine(), Audit()
+    service = ReconService(ScanStore(tmp_path / "scans"), run_builtin=engine.builtin)
+    app = Flask(__name__)
+
+    @contextlib.contextmanager
+    def closing():
+        yield False
+
+    recon_api.register(
+        app, service=service, requires_auth=lambda f: f, requires_csrf=lambda f: f,
+        requires_csrf_header=lambda f: f, audit=audit.record, load_settings=dict,
+        patch_settings=lambda changes: changes, starting=closing, local_only=True)
+    app.secret_key = "test"
+
+    response = app.test_client().post("/api/recon/scans", json=BUILTIN)
+
+    assert response.status_code == 503 and response.get_json()["error"] == "closing"
+    assert service.list() == [] and engine.calls == [] and audit.records == []
+
+
+# ── reading ──────────────────────────────────────────────────────────
+
+def test_a_running_scan_is_read_with_its_hosts_and_progress(rig):
+    rig.engine.hosts, rig.engine.progress = [host("10.0.0.5", 22)], 25
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    assert rig.engine.entered.wait(5)
+
+    body = rig.get(f"/api/recon/scans/{scan_id}").get_json()
+    assert body["scan"]["state"] == "running" and len(body["scan"]["hosts"]) == 1
+    assert body["progress"] == {"task": "", "percent": 25.0, "remaining_s": None}
+
+    done = rig.finish(scan_id)
+    assert done["hosts"][0]["ports"][0]["port"] == 22
+    assert rig.get(f"/api/recon/scans/{scan_id}").get_json()["progress"] is None
+
+
+def test_the_history_is_newest_first_without_hosts(rig):
+    first = rig.start(BUILTIN)["scan"]["id"]
+    rig.finish(first)
+    time.sleep(1.1)                 # ids sort by the second they were made
+    second = rig.start(BUILTIN)["scan"]["id"]
+    scans = rig.get("/api/recon/scans").get_json()["scans"]
+    assert [s["id"] for s in scans] == [second, first]
+    assert all("hosts" not in s for s in scans)
+    assert [s["state"] for s in scans] == ["running", "done"]
+
+
+def test_output_is_read_once_and_done_only_after_the_scan_ends(rig):
+    rig.engine.lines = ["Starting scan\n", "10.0.0.5 is up\n"]
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    assert rig.engine.entered.wait(5)
+
+    first = rig.get(f"/api/recon/scans/{scan_id}/output").get_json()
+    assert first["text"] == "Starting scan\n10.0.0.5 is up\n" and first["done"] is False
+    again = rig.get(f"/api/recon/scans/{scan_id}/output?offset={first['next']}").get_json()
+    assert again == {"text": "", "next": first["next"], "done": False}
+
+    rig.finish(scan_id)
+    last = rig.get(f"/api/recon/scans/{scan_id}/output?offset={first['next']}").get_json()
+    assert last == {"text": "", "next": first["next"], "done": True}
+    for bad in ("-1", "abc", "1.5", "9" * 13):
+        assert rig.get(f"/api/recon/scans/{scan_id}/output?offset={bad}").status_code == 400
+
+
+@pytest.mark.parametrize("scan_id", ["20260101-000000-abcd", "..", "not-an-id", "a" * 300])
+def test_an_unknown_scan_is_not_found(rig, scan_id):
+    for path in (f"/api/recon/scans/{scan_id}", f"/api/recon/scans/{scan_id}/output",
+                 f"/api/recon/scans/{scan_id}/export"):
+        assert rig.get(path).status_code == 404, path
+    assert rig.post(f"/api/recon/scans/{scan_id}/cancel").status_code == 404
+    assert rig.client.delete(f"/api/recon/scans/{scan_id}", headers=HDR).status_code == 404
+
+
+# ── stopping and removing ────────────────────────────────────────────
+
+def test_cancel_stops_a_running_scan_and_keeps_what_it_found(rig):
+    rig.engine.hosts = [host("10.0.0.5", 22)]
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    assert rig.engine.entered.wait(5)
+
+    response = rig.post(f"/api/recon/scans/{scan_id}/cancel")
+    assert response.status_code == 200 and response.get_json() == {"cancelled": True}
+    deadline = time.monotonic() + 5
+    while scan_id in rig.service._live and time.monotonic() < deadline:
+        time.sleep(0.01)
+    scan = rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
+    assert scan["state"] == "cancelled" and len(scan["hosts"]) == 1
+    assert rig.audit.actions()[-1] == "recon_cancel"
+
+    again = rig.post(f"/api/recon/scans/{scan_id}/cancel")
+    assert again.status_code == 409 and again.get_json()["error"] == "not_running"
+
+
+def test_a_running_scan_cannot_be_deleted_and_a_finished_one_can(rig):
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    response = rig.client.delete(f"/api/recon/scans/{scan_id}", headers=HDR)
+    assert response.status_code == 409 and response.get_json()["error"] == "running"
+
+    rig.finish(scan_id)
+    response = rig.client.delete(f"/api/recon/scans/{scan_id}", headers=HDR)
+    assert response.status_code == 204 and response.data == b""
+    assert not (rig.root / scan_id).exists()
+    assert rig.get(f"/api/recon/scans/{scan_id}").status_code == 404
+    assert rig.audit.actions()[-1] == "recon_delete"
+
+
+# ── import ───────────────────────────────────────────────────────────
+
+def upload(rig, data, name="lab scan.xml", **kwargs):
+    return rig.client.post(f"/api/recon/import?name={name}", data=data, headers=HDR,
+                           content_type="application/xml", **kwargs)
+
+
+def test_an_nmap_xml_file_is_imported_as_a_scan(rig):
+    response = upload(rig, ONE_HOST_XML)
+    assert response.status_code == 201, response.get_json()
+    scan = response.get_json()["scan"]
+    assert scan["engine"] == "import" and scan["label"] == "lab scan.xml"
+
+    listed = rig.get("/api/recon/scans").get_json()["scans"]
+    assert [(s["id"], s["engine"]) for s in listed] == [(scan["id"], "import")]
+    full = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
+    assert full["hosts"][0]["addresses"][0]["addr"] == "10.0.0.5"
+    assert rig.audit.records[-1][0] == "recon_import"
+
+
+def test_the_label_of_an_import_is_cut_and_cleaned(rig):
+    response = upload(rig, ONE_HOST_XML, name="x" * 200)
+    assert response.get_json()["scan"]["label"] == "x" * 80
+    assert upload(rig, ONE_HOST_XML, name="").get_json()["scan"]["label"] == "Imported scan"
+
+
+@pytest.mark.parametrize("data", [b"this is not xml", b"<html><body>no</body></html>", b" "])
+def test_a_file_that_is_not_nmap_xml_is_refused_and_nothing_is_kept(rig, data):
+    response = upload(rig, data)
+    assert response.status_code == 400 and response.get_json()["field"] == "body"
+    assert response.get_json()["message"]
+    assert rig.service.list() == []
+
+
+def test_an_upload_that_does_not_state_its_size_is_refused(rig):
+    response = rig.client.post("/api/recon/import?name=a.xml", headers=HDR,
+                               environ_overrides={"CONTENT_LENGTH": "many"})
+    assert response.status_code == 411 and response.get_json()["error"] == "length_required"
+    assert rig.service.list() == []
+
+
+def test_an_upload_cut_short_is_refused(rig):
+    response = rig.client.post(
+        "/api/recon/import?name=a.xml", headers=HDR,
+        environ_overrides={"wsgi.input": io.BytesIO(ONE_HOST_XML[:40]),
+                           "CONTENT_LENGTH": str(len(ONE_HOST_XML))})
+    assert response.status_code == 400 and "whole file" in response.get_json()["message"]
+    assert rig.service.list() == []
+
+
+def test_a_file_over_the_limit_is_refused_before_it_is_read(rig, monkeypatch):
+    monkeypatch.setattr(recon_api, "IMPORT_MAX_BYTES", 64)
+    read = []
+
+    class Watched(io.BytesIO):
+        def read(self, *args):
+            read.append(args)
+            return super().read(*args)
+
+    response = rig.client.post(
+        "/api/recon/import?name=big.xml", headers={**HDR, "Content-Length": "65"},
+        environ_overrides={"wsgi.input": Watched(b"x" * 65), "CONTENT_LENGTH": "65"})
+    assert response.status_code == 413 and response.get_json()["error"] == "too_large"
+    assert read == [] and rig.service.list() == []
+
+
+def test_an_import_needs_the_csrf_header_and_not_a_token_in_the_body(rig):
+    response = rig.client.post("/api/recon/import?name=a.xml", data=ONE_HOST_XML,
+                               content_type="application/xml")
+    assert response.status_code == 403 and rig.service.list() == []
+
+
+# ── export and compare ───────────────────────────────────────────────
+
+def stored(rig, *hosts, hostname=None) -> str:
+    """Put a finished scan with *hosts* straight into the store."""
+    scan = Scan(id=f"20260101-00000{len(rig.service.list())}-abcd", engine="builtin",
+                state="done", hosts=list(hosts), label="stored", targets=["10.0.0.0/24"])
+    if hostname:
+        scan.hosts[0].hostnames.append(Hostname(hostname, "PTR"))
+    rig.service.store.create(scan)
+    return scan.id
+
+
+def test_export_as_json_reads_back_as_the_same_scan(rig):
+    scan_id = stored(rig, host("10.0.0.5", 22, 80), host("10.0.0.6"))
+    response = rig.get(f"/api/recon/scans/{scan_id}/export?format=json")
+    assert response.status_code == 200
+    assert response.headers["Content-Disposition"] == f'attachment; filename="{scan_id}.json"'
+    assert scan_from_json(json.loads(response.data)) == rig.service.get(scan_id)[0]
+
+
+def test_export_as_csv_has_a_row_per_port_and_makes_formulas_harmless(rig):
+    scan_id = stored(rig, host("10.0.0.5", 22, 80), host("10.0.0.6"), hostname="=cmd|calc")
+    response = rig.get(f"/api/recon/scans/{scan_id}/export?format=csv")
+    assert response.status_code == 200 and response.mimetype == "text/csv"
+    lines = response.data.decode("utf-8").split("\r\n")
+    assert lines[0] == "address,hostname,mac,vendor,protocol,port,state,service,product,version"
+    assert lines[1] == "10.0.0.5,'=cmd|calc,,,tcp,22,open,,,"
+    assert lines[2] == "10.0.0.5,'=cmd|calc,,,tcp,80,open,,,"
+    assert lines[3] == "10.0.0.6,,,,,,,,,", "a host with no ports still has its row"
+    assert lines[4] == ""
+
+
+def test_export_as_xml_gives_the_file_nmap_wrote_and_says_when_there_is_none(rig):
+    imported = upload(rig, ONE_HOST_XML).get_json()["scan"]["id"]
+    response = rig.get(f"/api/recon/scans/{imported}/export?format=xml")
+    assert response.status_code == 200 and response.data == ONE_HOST_XML
+    assert f'filename="{imported}.xml"' in response.headers["Content-Disposition"] or \
+        f"filename={imported}.xml" in response.headers["Content-Disposition"]
+    response.close()
+
+    built_in = stored(rig, host("10.0.0.5"))
+    response = rig.get(f"/api/recon/scans/{built_in}/export?format=xml")
+    assert response.status_code == 404 and response.get_json()["error"] == "no_xml"
+    assert rig.get(f"/api/recon/scans/{built_in}/export?format=pdf").status_code == 400
+
+
+def test_compare_lists_the_added_host_and_the_changed_port(rig):
+    old = stored(rig, host("10.0.0.5", 22))
+    new = stored(rig, host("10.0.0.5", 22, 443), host("10.0.0.9", 80))
+
+    response = rig.get(f"/api/recon/compare?a={old}&b={new}")
+
+    assert response.status_code == 200
+    text = json.dumps(response.get_json())
+    assert "10.0.0.9" in text and "443" in text
+
+    missing = rig.get(f"/api/recon/compare?a={old}&b=20991231-000000-ffff")
+    assert missing.status_code == 404 and missing.get_json()["id"] == "20991231-000000-ffff"
+    assert rig.get(f"/api/recon/compare?b={new}").status_code == 404
+
+
+def test_a_saved_scan_that_cannot_be_read_says_so_in_one_sentence(rig):
+    good = stored(rig, host("10.0.0.5", 22))
+    broken = stored(rig, host("10.0.0.6", 80))
+    (rig.root / broken / "hosts.json").write_text("{ not json", encoding="utf-8")
+
+    for path in (f"/api/recon/scans/{broken}", f"/api/recon/scans/{broken}/export?format=csv",
+                 f"/api/recon/compare?a={good}&b={broken}"):
+        response = rig.get(path)
+        assert response.status_code == 500, path
+        assert response.get_json() == {
+            "error": "unreadable", "message": "This scan's saved files could not be read."}
+    assert rig.get(f"/api/recon/scans/{good}").status_code == 200
+
+
+def test_a_scan_whose_folder_cannot_be_written_is_refused_cleanly(rig, monkeypatch):
+    def full_disk(scan):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rig.service.store, "create", full_disk)
+    answer = rig.start(BUILTIN, expect=500)
+    assert answer["error"] == "not_saved" and "No space" not in answer["message"]
+    assert rig.engine.calls == []

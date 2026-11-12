@@ -731,3 +731,33 @@ def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeyp
     finally:
         release.set()
         closing.finished_within(10)
+
+
+def test_close_cancels_a_running_scan(desktop, monkeypatch, tmp_path):
+    """A scan is stoppable work: closing tells it to stop, waits for it, and what it found
+    before that is kept as a cancelled scan."""
+    import json
+
+    from src.core.recon.scan_store import ScanStore
+    from src.core.recon.service import ReconService
+    from tests.recon_fakes import Engine, host
+
+    engine = Engine(hosts=[host("10.0.0.5", 22)])
+    create_app = webapp.create_app
+    monkeypatch.setattr(webapp, "create_app", lambda *args, **kwargs: create_app(
+        *args, recon=lambda start_thread: ReconService(
+            ScanStore(tmp_path / "scans"), run_builtin=engine.builtin,
+            start_thread=start_thread), **kwargs))
+    live = desktop()
+    response = live.post("/api/recon/scans", {"engine": "builtin", "targets": "127.0.0.1"})
+    assert response.status_code == 202, response.get_json()
+    scan_id = response.get_json()["scan"]["id"]
+    assert engine.entered.wait(5)
+
+    closing = Closing(live.server)
+
+    assert closing.finished_within(PROMPT), "close waited for a scan it should have cancelled"
+    assert closing.error is None
+    kept = tmp_path / "scans" / scan_id
+    assert json.loads((kept / "scan.json").read_text("utf-8"))["state"] == "cancelled"
+    assert len(json.loads((kept / "hosts.json").read_text("utf-8"))) == 1
