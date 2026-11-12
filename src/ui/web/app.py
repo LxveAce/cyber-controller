@@ -240,9 +240,9 @@ def create_app(
         static_folder=str(_STATIC_DIR),
     )
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
-    from src.ui.web.server_lifecycle import WorkTracker
+    from src.ui.web import server_lifecycle
 
-    work = WorkTracker()
+    work = server_lifecycle.WorkTracker()
 
     @app.before_request
     def _enter_runtime_request():
@@ -1340,7 +1340,7 @@ def create_app(
         try:
             _audit("crack_enable_bundled_async", user=session.get("user"), tool=pack.tool)
             worker = _make_enable_worker(pack, lease)
-            release_work = work.reserve()
+            release_work = work.reserve(f"{pack.tool} enable")
 
             def finish_job():
                 try:
@@ -1403,7 +1403,7 @@ def create_app(
         try:
             _audit("crack_install_tool_async", user=session.get("user"), tool=tool)
             worker = _make_install_worker(spec, lease)
-            release_work = work.reserve()
+            release_work = work.reserve(f"{spec.tool} install")
 
             def finish_job():
                 try:
@@ -1806,7 +1806,7 @@ def create_app(
                     _crack_run["busy"] = False
                     _crack_run["proc"] = None
 
-        work.dispatch(socketio.start_background_task, _worker)
+        work.dispatch(socketio.start_background_task, _worker, "crack")
         return jsonify({"started": True}), 202
 
     @app.route("/api/crack/stop", methods=["POST"])
@@ -2355,7 +2355,8 @@ def create_app(
                 },
             )
 
-        work.dispatch(lambda run: threading.Thread(target=run, daemon=True).start(), flash_thread)
+        work.dispatch(lambda run: threading.Thread(target=run, daemon=True).start(), flash_thread,
+                      f"flash on {port}", must_finish=True)
         return jsonify({"status": "flashing", "port": port, "profile": profile_name})
 
     @app.route("/api/variants")
@@ -3463,7 +3464,9 @@ def create_app(
     def _finish_close() -> None:
         # The owned listener is already closed. Allow admitted actions to finish before disconnecting
         # their clients and removing observers; no request or socket callback can start new work.
-        callbacks.close(timeout=None)
+        # A request still in progress can itself be writing to a device (a qFlipper update runs
+        # inside its request), so it gets the same ceiling as a flash.
+        callbacks.close(timeout=server_lifecycle.FLASH_WAIT_SECONDS)
         # Engine.IO disconnect() waits for queue.join(). A polling client may leave a close
         # sentinel queued, so desktop teardown must not depend on another client request.
         engine = socketio.server.eio
@@ -3473,8 +3476,8 @@ def create_app(
         socketio.server.shutdown()
 
         # Admitted requests/Socket.IO handlers have finished, so no new background job can appear.
-        # Let existing flashes and tool commits complete instead of tearing down their connections.
-        work.close()
+        # A flash is left to complete instead of tearing down its connection.
+        work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
         if host_shell_enabled:
             with _host_shells_lock:
                 sessions = tuple(_host_shells)

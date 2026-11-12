@@ -126,7 +126,7 @@ def test_install_async_releases_runtime_work_and_admission_on_finish(monkeypatch
     _poll(c, job_id)
     time.sleep(0.05)
     assert trackers, "a WorkTracker was created for the app"
-    assert all(t._active == 0 for t in trackers)   # the terminal finalizer released the runtime reservation
+    assert not any(t._active for t in trackers)   # the terminal finalizer released the reservation
     # ...and the destination admission was released too (a second job for the same tool can start)
     r2 = c.post("/api/crack/install-tool/async", json={"tool": "aircrack-ng"}, headers={"X-CSRF-Token": tok})
     assert r2.status_code == 202
