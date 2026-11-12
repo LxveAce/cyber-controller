@@ -13,6 +13,8 @@ so a missing dep SKIPS rather than errors. ``cryptography`` / ``requests`` /
 
 from __future__ import annotations
 
+import gc
+import importlib.util
 import os
 import shutil
 import sys
@@ -153,11 +155,25 @@ def reap_qt_workers() -> None:
     app.removePostedEvents(None)
 
 
+# Qt objects have to be destroyed on the thread that owns them. CPython's cyclic collector runs
+# on whichever thread happens to allocate next, so a widget that a test dropped can be torn down
+# in the middle of a later test, on a helper thread that ``subprocess`` or the code under test
+# just started. That kills the interpreter with a native exception and no Python traceback, long
+# after the test that built the widget passed. With PyQt5 installed the suite therefore collects
+# only at one known point: here, on the main thread, after each test's workers are joined.
+_QT_INSTALLED = importlib.util.find_spec("PyQt5") is not None
+if _QT_INSTALLED:
+    gc.disable()
+
+
 @pytest.fixture(autouse=True)
 def _join_leaked_qt_workers():
-    """Autouse teardown that runs :func:`reap_qt_workers` after every test (see it for the why)."""
+    """Autouse teardown that runs :func:`reap_qt_workers` after every test (see it for the why),
+    then collects garbage while still on the main thread."""
     yield
     reap_qt_workers()
+    if _QT_INSTALLED:
+        gc.collect()
 
 
 def pytest_sessionfinish(session, exitstatus):
