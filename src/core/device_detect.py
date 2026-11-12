@@ -1,21 +1,18 @@
 """
 DeviceDetect — automatic device identification for the Universal Flasher.
 
-Enumerates USB serial ports, identifies hardware by VID/PID, probes firmware
-version over serial, and generates a cyberdeck manifest (JSON snapshot of
-everything connected). Pure Python + pyserial.
+Enumerates USB serial ports, identifies hardware by VID/PID, and matches firmware
+names in text a board has printed. It opens no port and writes to none: a board is
+asked what it runs through ``DeviceManager.identify``. Pure Python + pyserial.
 """
 
 from __future__ import annotations
 
-import json
 import re
-import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 try:
-    import serial
     from serial.tools import list_ports
     _HAVE_PYSERIAL = True
 except Exception:
@@ -147,16 +144,6 @@ _CHIP_PATTERNS: Dict[str, re.Pattern] = {
     "stm32":   re.compile(r"\bSTM32\b", re.IGNORECASE),
 }
 
-# serial probe commands — sent in order, with expected firmware and timeout
-_PROBE_COMMANDS: List[Tuple[str, float]] = [
-    ("version\n",      1.5),
-    ("\n",             0.8),
-]
-
-_DEFAULT_BAUD = 115200
-_PROBE_BAUD_RATES = (115200, 9600, 921600)
-
-
 # ── DeviceInfo ──────────────────────────────────────────────────────────── #
 
 @dataclass
@@ -207,101 +194,6 @@ def detect_chip_from_text(text: str) -> Optional[str]:
     return None
 
 
-# ── serial probe ────────────────────────────────────────────────────────── #
-
-def _read_until_idle(ser: serial.Serial, timeout: float,
-                     max_total: float = 10.0, max_bytes: int = 1 << 20) -> str:
-    """Read from serial until no new data arrives for `timeout` seconds.
-
-    Bounded so a device that streams forever (wedged boot-spew, a chatty console/GPS, or a hostile
-    banner that never goes idle) can't hang the caller or exhaust memory. The idle timeout ALONE is
-    not enough: it resets on every read that returns bytes (below), so a never-idle stream loops
-    forever and grows `buf` without limit. Two hard caps end the read regardless -- an OVERALL
-    wall-clock bound (`max_total`, independent of the per-read reset) and a `max_bytes` buffer cap.
-    Port enumeration probes ports serially, so an unbounded read here would wedge the whole scan
-    (mirrors serial_handler._MAX_LINE_CHARS). A legit device idles within `timeout` and never hits
-    either cap.
-    """
-    buf = b""
-    start = time.monotonic()
-    deadline = start + timeout
-    hard_deadline = start + max_total
-    while True:
-        now = time.monotonic()
-        if now >= deadline or now >= hard_deadline or len(buf) >= max_bytes:
-            break
-        waiting = ser.in_waiting
-        if waiting:
-            buf += ser.read(waiting)
-            deadline = time.monotonic() + timeout
-        else:
-            time.sleep(0.05)
-    return buf.decode("utf-8", "replace")
-
-
-def probe_firmware(port: str, baud: int = _DEFAULT_BAUD,
-                   timeout: float = 2.0) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Open `port`, send probe commands, and try to identify firmware.
-    Returns (firmware, version, chip) — any field may be None."""
-    if not _HAVE_PYSERIAL:
-        return None, None, None
-
-    try:
-        # Build the handle and DEASSERT DTR/RTS before open() — same pattern as
-        # serial_handler.connect(). pyserial's construct-with-args form opens with DTR=RTS=True
-        # asserted, which on non-auto-reset CH340K CYD / Guition boards yanks EN/GPIO0 low and drops
-        # the chip into ROM download mode: the firmware stops running (screen blanks) and the ROM
-        # loader never answers the CLI probe, so firmware/chip come back None. Deasserting both first
-        # leaves the running firmware (and its banner) undisturbed so the probe can actually read it.
-        # write_timeout guards the ser.write()/flush() below: without it a device that isn't draining
-        # its input (asserted flow control / wedged firmware / USB stall) would block the write forever
-        # and hang the whole port enumeration (scan probes ports serially). A stuck write now raises
-        # SerialTimeoutException (a SerialException subclass), which the probe loop already handles.
-        ser = serial.Serial()
-        ser.port = port
-        ser.baudrate = baud
-        ser.timeout = 0.3
-        ser.write_timeout = 1.0
-        ser.dtr = False
-        ser.rts = False
-        ser.open()
-    except (serial.SerialException, OSError):
-        return None, None, None
-
-    collected = ""
-    try:
-        # drain any pending boot output
-        time.sleep(0.3)
-        collected += _read_until_idle(ser, 0.5)
-
-        for cmd, wait in _PROBE_COMMANDS:
-            ser.write(cmd.encode())
-            ser.flush()
-            collected += _read_until_idle(ser, wait)
-
-        fw, ver = match_firmware(collected)
-        chip = detect_chip_from_text(collected)
-        return fw, ver, chip
-    except (serial.SerialException, OSError):
-        fw, ver = match_firmware(collected)
-        chip = detect_chip_from_text(collected)
-        return fw, ver, chip
-    finally:
-        try:
-            ser.close()
-        except Exception:
-            pass
-
-
-def probe_firmware_multi_baud(port: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Try multiple baud rates to identify firmware. Stops on first match."""
-    for baud in _PROBE_BAUD_RATES:
-        fw, ver, chip = probe_firmware(port, baud=baud)
-        if fw:
-            return fw, ver, chip
-    return None, None, None
-
-
 # ── port scanner ────────────────────────────────────────────────────────── #
 
 def enumerate_ports() -> List[DeviceInfo]:
@@ -325,57 +217,3 @@ def enumerate_ports() -> List[DeviceInfo]:
     return devices
 
 
-def scan_ports(probe: bool = True, multi_baud: bool = False) -> List[DeviceInfo]:
-    """Enumerate all serial ports and optionally probe each for firmware.
-    Set probe=False for fast hardware-only scan, or multi_baud=True to try
-    multiple baud rates per port (slower but catches more firmware)."""
-    devices = enumerate_ports()
-    if not probe:
-        return devices
-
-    for dev in devices:
-        if multi_baud:
-            fw, ver, chip = probe_firmware_multi_baud(dev.port)
-        else:
-            fw, ver, chip = probe_firmware(dev.port)
-        dev.firmware = fw
-        dev.version = ver
-        if chip:
-            dev.chip = chip
-    return devices
-
-
-# ── manifest generation ─────────────────────────────────────────────────── #
-
-def generate_manifest(probe: bool = True, multi_baud: bool = False) -> dict:
-    """Scan all ports and return a JSON-serializable cyberdeck manifest."""
-    scan_start = time.time()
-    devices = scan_ports(probe=probe, multi_baud=multi_baud)
-    scan_end = time.time()
-
-    device_list = []
-    for dev in devices:
-        d = asdict(dev)
-        if d["vid"] is not None:
-            d["vid_hex"] = f"0x{d['vid']:04X}"
-        if d["pid"] is not None:
-            d["pid_hex"] = f"0x{d['pid']:04X}"
-        device_list.append(d)
-
-    return {
-        "devices": device_list,
-        "scan_time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "scan_duration_s": round(scan_end - scan_start, 2),
-        "total_devices": len(device_list),
-    }
-
-
-def save_manifest(path: str, **kwargs) -> str:
-    """Generate manifest and write it to `path`. Returns the path."""
-    manifest = generate_manifest(**kwargs)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-    import os
-    os.replace(tmp, path)
-    return path
