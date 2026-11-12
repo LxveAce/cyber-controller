@@ -67,3 +67,18 @@ def test_turning_confirmation_off_removes_it():
 def test_suppressing_warnings_counts_only_after_the_notice_was_acknowledged():
     assert confirmation_required(LAB_ONLY, _settings(suppress=True)) is False
     assert confirmation_required(LAB_ONLY, _settings(suppress=True, acknowledged=False)) is True
+
+
+def test_the_gate_agrees_with_the_label_every_command_button_shows():
+    # The command grid labels its buttons from the catalog. The server gate must reach the same
+    # answer for the same text, or a button marked safe would be met with a confirmation.
+    from src.core.quick_commands import quick_commands_for
+    from src.protocols import PROTOCOLS
+
+    checked = 0
+    for firmware in PROTOCOLS:
+        for button in quick_commands_for(firmware):
+            assert command_danger(button.command, firmware) == button.danger, (
+                f"{firmware}: {button.command!r}")
+            checked += 1
+    assert checked > 300
