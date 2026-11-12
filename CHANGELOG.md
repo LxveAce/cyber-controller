@@ -20,6 +20,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A step can check the board's reply. "Expect in reply" is a pattern the answer must contain within two seconds, or the macro stops at that step.
 - `--no-browser` for browser mode. The server starts and no browser is opened.
 - The Windows installer accepts `/NOICONS` and then makes no Start-menu shortcuts.
+- `CyberController.exe` carries its version. The file's Properties page shows it.
 
 ### Changed
 - The macro list shows every saved macro, plain and encrypted, and names the files in the macros folder it left out and why. Two macros with the same name can both be played.
