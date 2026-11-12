@@ -1,0 +1,157 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(path.join(__dirname, "../src/ui/web/static/reform.js"), "utf8");
+const start = source.indexOf("var crumbNames =");
+const end = source.indexOf('document.querySelectorAll(".subtabs").forEach', start);
+assert(start >= 0 && end > start);
+const navigation = source.slice(start, end);
+
+function setup(narrow = true) {
+  const document = { activeElement: null };
+  function element(id, classes = []) {
+    const values = new Set(classes), handlers = {};
+    return {
+      id, hidden: false, attributes: {}, dataset: {}, scrollTop: 0,
+      classList: {
+        contains: c => values.has(c),
+        toggle(c, on) { if (on) values.add(c); else values.delete(c); },
+      },
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+      getAttribute(name) { return this.attributes[name] ?? null; },
+      removeAttribute(name) { delete this.attributes[name]; },
+      addEventListener(type, fn) { (handlers[type] ??= []).push(fn); },
+      fire(type, fields = {}) {
+        const event = { target: this, preventDefault() {}, ...fields };
+        for (const fn of handlers[type] ?? []) fn(event);
+      },
+      focus() { document.activeElement = this; },
+      closest(selector) { return selector === ".navitem" && values.has("navitem") ? this : null; },
+      querySelector() { return null; },
+    };
+  }
+  const ids = {};
+  for (const id of ["rail", "rail-tabs", "rail-menu", "rail-backdrop", "main", "app", "crumb"]) ids[id] = element(id);
+  const navitems = ["device", "hunt", "settings"].map((view, i) => {
+    const item = element("railtab-" + view, i ? ["navitem"] : ["navitem", "on"]);
+    item.dataset.view = view;
+    ids[item.id] = item;
+    ids["heading-" + view] = element("heading-" + view);
+    return item;
+  });
+  const views = navitems.map((item, i) => {
+    const view = element("view-" + item.dataset.view, i ? ["view"] : ["view", "on"]);
+    view.dataset.view = item.dataset.view;
+    view.querySelector = selector => selector === ".view-title" ? ids["heading-" + item.dataset.view] : null;
+    return view;
+  });
+  ids.rail.querySelectorAll = () => navitems;
+  ids.rail.querySelector = selector => selector === ".navitem.on" ? navitems.find(n => n.classList.contains("on")) : null;
+  ids.rail.contains = target => target === ids.rail || navitems.includes(target);
+  ids.main.querySelector = () => views.find(v => v.classList.contains("on"));
+  const events = element("document");
+  document.addEventListener = events.addEventListener;
+  document.fire = events.fire;
+  document.getElementById = id => ids[id] || null;
+  document.querySelectorAll = selector => selector === ".main .view" ? views : [];
+  document.querySelector = selector => views.find(v => selector.includes('"' + v.dataset.view + '"')) || null;
+  let changed;
+  const media = { matches: narrow, addEventListener(_type, fn) { changed = fn; } };
+  const window = { matchMedia: () => media };
+  vm.runInNewContext(navigation, { document, window });
+  return {
+    ids, document, navitems, views,
+    clickMenu() { ids["rail-menu"].fire("click"); },
+    key(key, fields) { ids.rail.fire("keydown", { key, ...fields }); },
+    resize(matches) { media.matches = matches; changed(); },
+  };
+}
+
+test("a narrow rail starts closed and the menu exposes its state", () => {
+  const f = setup();
+  assert.equal(f.ids.rail.hidden, true);
+  assert.equal(f.ids["rail-menu"].getAttribute("aria-expanded"), "false");
+  f.clickMenu();
+  assert.equal(f.ids.rail.hidden, false);
+  assert.equal(f.ids["rail-backdrop"].hidden, false);
+  assert.equal(f.ids["rail-menu"].getAttribute("aria-expanded"), "true");
+  assert.equal(f.document.activeElement, f.navitems[0]);
+});
+
+test("choosing a destination closes the drawer and focuses its heading", () => {
+  const f = setup();
+  f.clickMenu();
+  f.ids.rail.fire("click", { target: f.navitems[1] });
+  assert.equal(f.ids.rail.hidden, true);
+  assert.equal(f.ids["rail-menu"].getAttribute("aria-expanded"), "false");
+  assert.equal(f.document.activeElement, f.ids["heading-hunt"]);
+  assert.equal(f.views[1].classList.contains("on"), true);
+});
+
+for (const dismissal of ["Escape", "outside", "menu"]) {
+  test(dismissal + " dismisses the drawer and returns focus to the menu", () => {
+    const f = setup();
+    f.clickMenu();
+    if (dismissal === "Escape") f.document.fire("keydown", { key: "Escape" });
+    else if (dismissal === "outside") f.ids["rail-backdrop"].fire("click");
+    else f.clickMenu();
+    assert.equal(f.ids.rail.hidden, true);
+    assert.equal(f.ids["rail-backdrop"].hidden, true);
+    assert.equal(f.document.activeElement, f.ids["rail-menu"]);
+  });
+}
+
+test("arrow navigation stays in the drawer until a destination is chosen", () => {
+  const f = setup();
+  f.clickMenu();
+  f.key("ArrowDown");
+  assert.equal(f.document.activeElement, f.navitems[1]);
+  assert.equal(f.ids.rail.hidden, false);
+  f.key("Enter");
+  assert.equal(f.ids.rail.hidden, true);
+  assert.equal(f.document.activeElement, f.ids["heading-hunt"]);
+});
+
+test("Tab stays between the open drawer and its menu", () => {
+  const f = setup();
+  f.clickMenu();
+  f.document.fire("keydown", { key: "Tab" });
+  assert.equal(f.document.activeElement, f.ids["rail-menu"]);
+  f.document.fire("keydown", { key: "Tab", shiftKey: true });
+  assert.equal(f.document.activeElement, f.navitems[0]);
+});
+
+test("desktop resizing releases the drawer and narrowing never strands rail focus", () => {
+  const f = setup();
+  f.clickMenu();
+  f.resize(false);
+  assert.equal(f.ids.rail.hidden, false);
+  assert.equal(f.ids["rail-backdrop"].hidden, true);
+  assert.equal(f.ids["rail-menu"].getAttribute("aria-expanded"), "false");
+  f.navitems[0].focus();
+  f.resize(true);
+  assert.equal(f.ids.rail.hidden, true);
+  assert.equal(f.document.activeElement, f.ids["rail-menu"]);
+});
+
+
+test("widening while the menu has focus moves focus to the visible rail", () => {
+  const f = setup();
+  f.ids["rail-menu"].focus();
+  f.resize(false);
+  assert.equal(f.document.activeElement, f.navitems[0]);
+  assert.equal(f.ids.rail.hidden, false);
+});
+
+test("desktop navigation stays visible without a drawer", () => {
+  const f = setup(false);
+  assert.equal(f.ids.rail.hidden, false);
+  f.navitems[0].focus();
+  f.key("End");
+  assert.equal(f.document.activeElement, f.navitems[2]);
+  assert.equal(f.views[2].classList.contains("on"), true);
+  assert.equal(f.ids["rail-backdrop"].hidden, true);
+});
