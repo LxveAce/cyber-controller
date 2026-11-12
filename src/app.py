@@ -363,8 +363,17 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
                   "Run --ui web to try the browser interface.")
         return 1
 
-    with _ctrl_c_handed_back():
-        rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+    try:
+        with _ctrl_c_handed_back():
+            rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+    except DesktopCleanupError:
+        # The Qt runtime did not stop. A browser runtime beside it would duplicate it.
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the browser is still worth trying
+        # An ordinary error means the Qt shell cleaned up after itself before it raised.
+        log.warning("The Qt desktop window failed (%s): %s", type(exc).__name__, exc,
+                    exc_info=True)
+        rc = 1
     if rc == 0:
         return rc
     # Fall back to the browser if neither native shell opens. Windowed builds have no console to
