@@ -21,9 +21,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag with an EXISTING DRAFT release to build into (e.g. v2.0.1)"
+        # No default: a default names one version and goes stale at the next. The tag has to be
+        # "v" plus the version in src/version.py, and preflight fails the run when it is not.
+        description: "Existing tag with an EXISTING DRAFT release to build into (v + the version in src/version.py)"
         required: true
-        default: "v2.0.1"
 
 # Serialize runs per tag so two builds of the same tag can never interleave their uploads.
 # `cancel-in-progress: false` lets a running build finish; a newly dispatched same-tag run waits.
@@ -40,7 +41,9 @@ permissions:
 
 jobs:
   # Gate: the tag exists, and exactly one release carries it and it is still a DRAFT (published
-  # rejected). Also validates the tag format so nothing shell-hostile reaches the build steps.
+  # rejected). Also validates the tag format so nothing shell-hostile reaches the build steps, and
+  # that the tag is the version the tagged source declares: otherwise the installer would be
+  # labelled with one version and hold an app that reports another.
   preflight:
     runs-on: ubuntu-latest
     env:
@@ -57,14 +60,21 @@ jobs:
         # releases; the script does the strict matching. --slurp keeps multi-page output valid JSON.
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" \
-            | python scripts/release_preflight.py "$TAG"
+            | python scripts/release_preflight.py "$TAG" --source-version src/version.py
 
+  # Nothing is uploaded until every check below has passed: the folder build and the one-file
+  # build are both started and asked for their pages, the folder build is checked for every
+  # resource the app looks up, and the installer is installed, upgraded and uninstalled.
   build-windows:
     runs-on: windows-latest
     needs: preflight
     env:
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
+      # The installer compiler, at one version, from the address jrsoftware.org links to. The
+      # runner's own copy and `choco install innosetup` are whatever is newest that day.
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,36 +84,78 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      # Exactly the pinned list and nothing it does not name. The app itself is not installed:
+      # the build freezes this checkout.
+      - name: Install the pinned build environment
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller
-          pip install ".[desktop]"
-      - name: Build executable (onefile)
+          python -m pip install --no-deps -r requirements-build-windows.txt
+          python -m pip check
+      - name: Build the folder build (what the installer packs)
+        run: python build.py --onedir
+      # --strict: the Dead Man's Switch submodule has to be in the checkout and in the build.
+      - name: Check that every resource the app looks up is in the folder
+        run: python scripts/check_built_resources.py --source . --bundle dist/CyberController --strict
+      - name: Start the folder build and ask it for its pages
+        shell: bash
+        run: python scripts/smoke_web.py dist/CyberController/CyberController.exe --expect-version "${TAG#v}"
+      # Exit code 2 means the runner has no WebView2 runtime, so no build could open the window.
+      - name: Start the folder build as a person does (window, then chooser)
+        shell: bash
+        run: |
+          code=0
+          python scripts/smoke_window.py dist/CyberController/CyberController.exe || code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning::No WebView2 runtime on this runner: the desktop window was not checked."
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+          python scripts/smoke_window.py dist/CyberController/CyberController.exe --chooser
+      - name: Build the one-file executable
         run: python build.py
+      # It unpacks itself on every start, so it is given longer.
+      - name: Start the one-file executable and ask it for its pages
+        shell: bash
+        run: python scripts/smoke_web.py dist/CyberController.exe --expect-version "${TAG#v}" --wait 240
       - name: Rename binary
         shell: cmd
         run: |
           move dist\CyberController.exe dist\cyber-controller-%TAG%-windows-x64.exe
-      - name: Upload release asset (draft-guarded)
-        shell: bash
-        run: bash scripts/release_upload.sh "$TAG" "dist/cyber-controller-$TAG-windows-x64.exe"
       # Installer (registers in Settings > Apps > Installed apps). REQUIRED asset — no
       # continue-on-error: if the installer can't build, the release must fail rather than fall back
       # to a stale installer left on the draft by an earlier run.
       # NOTE: unsigned — SmartScreen still applies until a code-signing cert is added
       # (see docs/WINDOWS-SECURITY.md).
-      - name: Build folder build (for installer)
-        run: python build.py --onedir
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
+      - name: Get Inno Setup at the pinned version
+        shell: pwsh
+        run: |
+          $setup = Join-Path $Env:RUNNER_TEMP "innosetup.exe"
+          Invoke-WebRequest -Uri $Env:INNO_URL -OutFile $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          if ($hash -ne $Env:INNO_SHA256) { throw "Inno Setup download has SHA-256 $hash, not $Env:INNO_SHA256" }
+          # For this user, into a folder of its own, with no entry in Installed apps.
+          $dir = Join-Path $Env:RUNNER_TEMP "innosetup"
+          $done = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/PORTABLE=1", "/NOICONS", "/DIR=$dir")
+          if ($done.ExitCode -ne 0) { throw "Inno Setup's installer ended with $($done.ExitCode)" }
+          "ISCC=$dir\ISCC.exe" | Out-File -FilePath $Env:GITHUB_ENV -Append -Encoding utf8
       - name: Build installer
         shell: pwsh
         run: |
           $ver = $Env:TAG.TrimStart('v')
-          # ${Env:ProgramFiles(x86)} MUST be brace-wrapped — otherwise the '(x86)' parses as a call
-          # and yields a nonexistent path, so ISCC is never found.
-          & "${Env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" "installer\cyber-controller.iss"
+          & $Env:ISCC "/DMyAppVersion=$ver" "installer\cyber-controller.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A fresh runner has no Cyber Controller, so the real installer is safe to install here.
+      - name: Install, start, upgrade and uninstall the installer
+        shell: pwsh
+        run: |
+          $ver = $Env:TAG.TrimStart('v')
+          $setup = (Get-ChildItem installer\Output\*.exe | Select-Object -First 1).FullName
+          python scripts\check_installer.py $setup --expect-version $ver --source . --with-shortcuts --dir (Join-Path $Env:RUNNER_TEMP "cc-installed")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload release asset (draft-guarded)
+        shell: bash
+        run: bash scripts/release_upload.sh "$TAG" "dist/cyber-controller-$TAG-windows-x64.exe"
       - name: Upload installer asset (draft-guarded)
         shell: bash
         run: bash scripts/release_upload.sh "$TAG" installer/Output/*.exe

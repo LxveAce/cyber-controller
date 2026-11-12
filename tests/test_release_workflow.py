@@ -170,3 +170,88 @@ def test_virustotal_requires_secret_and_never_prints_it():
 
 def test_no_other_secrets_referenced():
     assert RAW.count("secrets.") == 1  # only VT_API_KEY; github.token is not a secrets.* ref
+
+
+# -- the Windows job: pinned inputs, and nothing uploaded before it was checked --------------
+
+WINDOWS_STEPS = [
+    "Install the pinned build environment",
+    "Build the folder build (what the installer packs)",
+    "Check that every resource the app looks up is in the folder",
+    "Start the folder build and ask it for its pages",
+    "Start the folder build as a person does (window, then chooser)",
+    "Build the one-file executable",
+    "Start the one-file executable and ask it for its pages",
+    "Rename binary",
+    "Get Inno Setup at the pinned version",
+    "Build installer",
+    "Install, start, upgrade and uninstall the installer",
+    "Upload release asset (draft-guarded)",
+    "Upload installer asset (draft-guarded)",
+]
+
+
+def _windows(name):
+    return next(s for s in _steps("build-windows") if s.get("name") == name)["run"]
+
+
+def test_windows_job_checks_everything_before_it_uploads():
+    """The order is the guarantee: a build that fails a check never reaches the draft."""
+    names = [s["name"] for s in _steps("build-windows") if "name" in s]
+    assert names == WINDOWS_STEPS
+    assert all(UPLOAD_WRAPPER in _windows(name) for name in WINDOWS_STEPS[-2:])
+    assert not any(UPLOAD_WRAPPER in _windows(name) for name in WINDOWS_STEPS[:-2])
+
+
+def test_windows_job_installs_exactly_the_pinned_list():
+    install = _windows("Install the pinned build environment")
+    assert "pip install --no-deps -r requirements-build-windows.txt" in install
+    assert "pip check" in install
+    everything = "\n".join(_run_blocks("build-windows"))
+    assert "pip install pyinstaller" not in everything, "PyInstaller comes from the pinned list"
+    assert ".[desktop]" not in everything, "the app is frozen from the checkout, not installed"
+    assert "choco install" not in everything, "the installer compiler is pinned too"
+
+
+def test_windows_job_runs_each_check_on_what_it_just_built():
+    assert _windows(WINDOWS_STEPS[1]).strip() == "python build.py --onedir"
+    resources = _windows(WINDOWS_STEPS[2])
+    assert "check_built_resources.py" in resources and "--strict" in resources
+    assert "--bundle dist/CyberController" in resources
+    served = _windows(WINDOWS_STEPS[3])
+    assert "smoke_web.py dist/CyberController/CyberController.exe" in served
+    assert '--expect-version "${TAG#v}"' in served
+    window = _windows(WINDOWS_STEPS[4])
+    assert window.count("smoke_window.py dist/CyberController/CyberController.exe") == 2
+    assert "--chooser" in window
+    # Only "this runner has no WebView2" is let through, and it is said out loud.
+    assert '"$code" -eq 2' in window and "::warning::" in window and 'exit "$code"' in window
+    assert _windows(WINDOWS_STEPS[5]).strip() == "python build.py"
+    one_file = _windows(WINDOWS_STEPS[6])
+    assert "smoke_web.py dist/CyberController.exe" in one_file
+    assert '--expect-version "${TAG#v}"' in one_file
+    installed = _windows(WINDOWS_STEPS[10])
+    assert "check_installer.py" in installed and "--source ." in installed
+    assert "--expect-version $ver" in installed and "$LASTEXITCODE" in installed
+
+
+def test_windows_job_pins_the_installer_compiler_and_checks_it_before_running_it():
+    env = JOBS["build-windows"]["env"]
+    assert env["INNO_URL"].startswith("https://github.com/jrsoftware/issrc/releases/download/")
+    assert env["INNO_URL"].endswith(".exe")
+    assert len(env["INNO_SHA256"]) == 64 and set(env["INNO_SHA256"]) <= set("0123456789abcdef")
+    get = _windows("Get Inno Setup at the pinned version")
+    assert get.index("Get-FileHash") < get.index("throw") < get.index("Start-Process")
+    assert "/CURRENTUSER" in get and "/PORTABLE=1" in get
+    assert "$Env:ISCC" in _windows("Build installer")
+    assert "Inno Setup 6" not in "\n".join(_run_blocks("build-windows")), \
+        "no path that assumes where some version installs itself"
+
+
+def test_the_tag_has_to_be_the_source_version_and_has_no_default():
+    preflight = "\n".join(_run_blocks("preflight"))
+    assert "release_preflight.py" in preflight
+    assert "--source-version src/version.py" in preflight
+    assert "default" not in ON["workflow_dispatch"]["inputs"]["tag"], \
+        "a default tag names one version and goes stale at the next"
+
