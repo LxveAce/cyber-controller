@@ -624,7 +624,11 @@ def test_web_finalizer_preserves_body_control_and_cleanup_owner(isolated, monkey
     owner = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("cleanup pending")))
     app = SimpleNamespace(config={"cc_runtime_cleanup": owner})
     monkeypatch.setattr(webapp, "_build_web_runtime", lambda *a, **k: (app, object(), lambda: None, owner.close))
-    monkeypatch.setattr(webapp, "_serve_web_runtime", lambda *a: (_ for _ in ()).throw(primary))
+    # The listener is bound before the app is built, so the serve loop is where the control arrives.
+    listener = SimpleNamespace(server_port=5000, service_actions=lambda: None,
+                               server_close=lambda: None,
+                               serve_forever=lambda: (_ for _ in ()).throw(primary))
+    monkeypatch.setattr("werkzeug.serving.make_server", lambda *a, **k: listener)
     with pytest.raises(KeyboardInterrupt) as caught:
         webapp.launch_web(object(), object(), object(), object())
     assert caught.value is primary and cleanup_owner_from(primary) is owner
