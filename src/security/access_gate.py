@@ -16,21 +16,43 @@ from __future__ import annotations
 import getpass
 import logging
 import sys
+import threading
+from contextlib import contextmanager
 from typing import Optional, Tuple
 
 from src.core.display import can_show_windows
 from src.security import physical_key as pk
 from src.security import vault
+from src.security.macro_storage_owner import storage_fence
 
 log = logging.getLogger(__name__)
 
 _MAX_TRIES = 5
 _CURRENT_VAULT: Optional["vault.Vault"] = None
+_VAULT_SESSION_LOCK = threading.RLock()
 
 
 def get_current_vault() -> Optional["vault.Vault"]:
     """The vault opened at unlock for this session, or None (locked / not provisioned)."""
     return _CURRENT_VAULT
+
+
+@contextmanager
+def vault_session(*, wait: bool = True):
+    """Yield the open vault, or None, while holding the store's lock.
+
+    For an operation that reads the vault and then writes through it. No other process changes
+    the vault in between, and no other thread here can drop the handle.
+    """
+    with storage_fence(wait=wait), _VAULT_SESSION_LOCK:
+        yield get_current_vault()
+
+
+def revoke_current_vault() -> None:
+    """Forget the open vault. Protected data is locked again for this process."""
+    global _CURRENT_VAULT
+    with _VAULT_SESSION_LOCK:
+        _CURRENT_VAULT = None
 
 
 # ── enforcement (startup) ────────────────────────────────────────────
@@ -48,6 +70,7 @@ def _uses_gui_unlock(ui: str | None) -> bool:
 def enforce(ui: str | None) -> bool:
     """Return True if access is granted (or no gate is configured); False if denied/cancelled."""
     global _CURRENT_VAULT
+    revoke_current_vault()
     if pk.config_is_corrupt():
         # A gate config file exists but can't be parsed. Refuse to start regardless of whether a
         # vault is present — a corrupt config must never silently degrade to the no-gate no-op that
@@ -97,9 +120,10 @@ def enforce(ui: str | None) -> bool:
         if secret is not None:
             avail["key"] = secret
         try:
-            _CURRENT_VAULT = vault.open_vault(avail)
+            with vault_session():
+                _CURRENT_VAULT = vault.open_vault(avail)
         except Exception:  # pragma: no cover
-            _CURRENT_VAULT = None
+            revoke_current_vault()
         if _CURRENT_VAULT is None:
             log.warning("Gate satisfied but the encrypted vault could not be opened with the "
                         "supplied factor(s); protected data stays locked this session.")

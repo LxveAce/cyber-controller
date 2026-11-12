@@ -355,6 +355,21 @@ def trigger_duress_wipe() -> bool:
     that could not destroy a file (held open, read-only, ACL) must NOT be reported as success, or the
     owner is falsely told their secrets were destroyed while recoverable ciphertext remains on disk.
     Defeats casual/seizure access to the secrets, NOT a forensic adversary on modern SSDs."""
+    from src.security import access_gate
+    from src.security.macro_storage_owner import StorageUnavailable, storage_fence
+
+    # Under the store's lock no other process is in the middle of writing these files, and the
+    # open vault is dropped first so nothing here writes them back afterwards.
+    try:
+        with storage_fence():
+            access_gate.revoke_current_vault()
+            return _trigger_duress_wipe_owned()
+    except StorageUnavailable:
+        log.error("duress wipe: the storage lock could not be taken, so nothing was destroyed")
+        return False
+
+
+def _trigger_duress_wipe_owned() -> bool:
     log.warning("Duress wipe triggered (failed-attempt threshold reached) — destroying app secrets.")
     attempted = False   # did we target at least one existing secret?
     all_gone = True     # is every targeted secret verifiably gone?

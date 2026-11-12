@@ -21,13 +21,14 @@ import hashlib
 import json
 import os
 import tempfile
-import threading
 from pathlib import Path
 from typing import Optional
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from src.security.encrypted_storage import editor_directory, parse_bounded_json, read_bounded_file
+from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 from src.security.win_acl import restrict_to_current_user, secure_dir
 
 _DEFAULT_DIR = Path.home() / ".cyber-controller"
@@ -47,25 +48,8 @@ def _dir() -> Path:
     return Path(os.environ.get("CC_VAULT_DIR") or _DEFAULT_DIR)
 
 
-# Vault.set() is a load→mutate→save read-modify-write, and the Vault handle is the process-global
-# singleton written by MULTIPLE subsystems under their OWN, non-shared locks (node_provision._RES_LOCK,
-# secure_store._KEY_LOCK). Without a lock shared across all writers of the SAME vault, a container-key
-# mint and a node-table write interleave and the second save clobbers the first key (lost update →
-# orphaned ciphertext / dropped node). This registry hands every writer of a given vault dir the SAME
-# lock, keyed on the resolved dir, so the read-modify-write is atomic regardless of which subsystem (or
-# which Vault instance) initiates it. Reentrant so a future update(key, fn) can nest load()/save().
-_DIR_LOCKS: dict[str, threading.RLock] = {}
-_DIR_LOCKS_GUARD = threading.Lock()
-
-
-def _dir_lock() -> threading.RLock:
-    key = str(_dir().resolve())
-    with _DIR_LOCKS_GUARD:
-        lock = _DIR_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _DIR_LOCKS[key] = lock
-        return lock
+_MAX_EDITOR_HEADER_BYTES = 64 * 1024
+_MAX_EDITOR_VAULT_BYTES = 1024 * 1024
 
 
 def _hdr_path() -> Path:
@@ -91,6 +75,9 @@ def _atomic_write(path: Path, data: bytes) -> None:
     filesystem, so a crash leaves EITHER the old file or the complete new one, never a torn hybrid;
     the fsync flushes the data blocks before the rename commits. Mirrors flock.checkpoint /
     settings.save_settings, which already write this way. The temp file is created 0600.
+
+    Two limits: the folder itself is not synced, and the header and the data are two writes, not
+    one transaction.
     """
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
@@ -199,6 +186,11 @@ def set_factor(name: str, secret: bytes, unlock_with: Optional[dict] = None) -> 
     of currently-available factor secrets) or with *name* itself if it was already a slot. Raises
     :class:`NeedExistingFactor` if the vault exists and cannot be unlocked.
     """
+    with storage_fence():
+        _set_factor_locked(name, secret, unlock_with)
+
+
+def _set_factor_locked(name: str, secret: bytes, unlock_with: Optional[dict]) -> None:
     hdr = _load_hdr()
     if not hdr:
         # _load_hdr() returns {} for BOTH "no vault yet" AND "vault present but its header could not be
@@ -242,11 +234,12 @@ def set_factor(name: str, secret: bytes, unlock_with: Optional[dict] = None) -> 
 
 
 def remove_factor(name: str) -> None:
-    hdr = _load_hdr()
-    slots = hdr.get("slots", {})
-    if name in slots and len(slots) > 1:
-        del slots[name]
-        _save_hdr(hdr)
+    with storage_fence():
+        hdr = _load_hdr()
+        slots = hdr.get("slots", {})
+        if name in slots and len(slots) > 1:
+            del slots[name]
+            _save_hdr(hdr)
 
 
 # ── open / use ───────────────────────────────────────────────────────
@@ -256,48 +249,107 @@ class Vault:
 
     def __init__(self, dek: bytes) -> None:
         self._dek = dek
+        self._opened_dir: Path | None = None
+        self._header_check: dict | None = None
+        self._legacy_header: dict | None = None
+        self._data_seen = False
+
+    def _require_current(self, *, bounded: bool = False) -> None:
+        if self._opened_dir is None:
+            if bounded:
+                raise StorageUnavailable("gate vault unavailable")
+            return
+        if self._opened_dir != Path(os.path.abspath(_dir())):
+            raise StorageUnavailable("gate vault changed")
+        if bounded:
+            editor_directory(self._opened_dir)
+            header = parse_bounded_json(read_bounded_file(_hdr_path(), _MAX_EDITOR_HEADER_BYTES))
+            if (type(header) is not dict or header.get("version") != 1
+                    or self._header_check is None):
+                raise StorageUnavailable("gate vault generation unavailable")
+        else:
+            header = _load_hdr()
+        if self._header_check is not None:
+            if (header.get("check") != self._header_check
+                    or not _check_ok(self._dek, self._header_check)):
+                raise StorageUnavailable("gate vault generation changed")
+        elif header != self._legacy_header:
+            raise StorageUnavailable("gate vault generation changed")
+        if self._data_seen and not _data_path().exists():
+            raise StorageUnavailable("gate vault data no longer present")
+
+    def is_current(self) -> bool:
+        """True while this handle still matches the vault on disk: same folder, same header.
+
+        A handle goes stale when the vault is replaced or removed under it, for example by a
+        gate command run in another process. Saving through a stale handle would write data
+        the header on disk cannot open, so :meth:`save` refuses, and callers ask here first.
+        """
+        try:
+            self._require_current()
+        except StorageUnavailable:
+            return False
+        return True
+
+    def _decrypt_data(self, blob: bytes) -> bytes:
+        if len(blob) < 12 + 16:
+            raise ValueError("vault data corrupt or tampered")
+        nonce, ct = blob[:12], blob[12:]
+        return AESGCM(self._dek).decrypt(nonce, ct, None)
 
     def load(self) -> dict:
         p = _data_path()
         if not p.exists():
             return {}
         blob = p.read_bytes()
-        # A GCM nonce (12) + auth tag (16) is the minimum valid ciphertext; anything shorter is
-        # truncated/corrupt. Wrap decrypt + JSON parse so a tampered/truncated vault surfaces as ONE
-        # clean, fail-closed error instead of a raw InvalidTag/JSONDecodeError crashing the caller
-        # (mirrors SecureStorage.decrypt). Never returns plaintext on failure.
-        if len(blob) < 12 + 16:
-            raise ValueError("vault data corrupt or tampered")
-        nonce, ct = blob[:12], blob[12:]
         try:
-            pt = AESGCM(self._dek).decrypt(nonce, ct, None)
-            return json.loads(pt.decode("utf-8"))
+            data = json.loads(self._decrypt_data(blob).decode("utf-8"))
         except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
             raise ValueError("vault data corrupt or tampered") from exc
+        self._data_seen = True
+        return data
+
+    def get_bounded(self, key: str, default=None):
+        """Read an entry of the current gate generation without provisioning it."""
+        with storage_fence():
+            self._require_current(bounded=True)
+            path = _data_path()
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                if self._data_seen:
+                    raise StorageUnavailable("gate vault data no longer present") from None
+                return default
+            blob = read_bounded_file(path, _MAX_EDITOR_VAULT_BYTES, initial=info)
+            data = parse_bounded_json(self._decrypt_data(blob))
+            if type(data) is not dict:
+                raise StorageUnavailable("gate vault payload unavailable")
+            self._data_seen = True
+            return data.get(key, default)
 
     def save(self, data: dict) -> None:
-        p = _data_path()
-        secure_dir(p.parent)
-        nonce = os.urandom(12)
-        ct = AESGCM(self._dek).encrypt(nonce, json.dumps(data).encode("utf-8"), None)
-        # vault.enc holds every node key + the secure-container key as one all-or-nothing GCM blob.
-        # A plain O_TRUNC rewrite interrupted mid-write (power loss / OS kill) would leave it 0-length
-        # or partial and permanently unrecoverable, so write it atomically (temp + fsync + replace).
-        _atomic_write(p, nonce + ct)
-        try:
-            os.chmod(p, 0o600)
-        except OSError:
-            pass
-        restrict_to_current_user(p)
+        with storage_fence():
+            self._require_current()
+            p = _data_path()
+            secure_dir(p.parent)
+            nonce = os.urandom(12)
+            ct = AESGCM(self._dek).encrypt(nonce, json.dumps(data).encode("utf-8"), None)
+            _atomic_write(p, nonce + ct)
+            self._data_seen = True
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
+            restrict_to_current_user(p)
 
     def get(self, key: str, default=None):
         return self.load().get(key, default)
 
     def set(self, key: str, value) -> None:
-        # Serialize the whole load→mutate→save against every other writer of this same vault dir so
-        # concurrent sets of DIFFERENT keys (e.g. secure_container_key vs node_keys) can't lose one
-        # another's update — see _dir_lock() for why a shared, per-dir lock is required here.
-        with _dir_lock():
+        # Read, change and save as one step under the store's lock. Without it two writers of
+        # different keys (the container key and the node table, say) can each save their own
+        # copy and one change is lost.
+        with storage_fence():
             data = self.load()
             data[key] = value
             self.save(data)
@@ -305,8 +357,16 @@ class Vault:
 
 def open_vault(available: dict) -> Optional[Vault]:
     """Return a :class:`Vault` if any of *available* {factor: secret} unwraps the DEK, else None."""
-    hdr = _load_hdr()
-    if not hdr:
-        return None
-    dek = _dek_from(hdr, available)
-    return Vault(dek) if dek is not None else None
+    with storage_fence():
+        hdr = _load_hdr()
+        if not hdr:
+            return None
+        dek = _dek_from(hdr, available)
+        if dek is None:
+            return None
+        handle = Vault(dek)
+        handle._opened_dir = Path(os.path.abspath(_dir()))
+        handle._header_check = hdr.get("check") or None
+        handle._legacy_header = hdr if handle._header_check is None else None
+        handle._data_seen = _data_path().exists()
+        return handle
