@@ -21,6 +21,28 @@ test('a vault with no gate in front of it is said, because the next start is ref
   }
 });
 
+test('a removed gate that kept its vault says what protects the data now, and refuses nothing', () => {
+  const said = card.summary({ ...NONE, vault: 'ok', vault_factors: ['open'], vault_kept_open: true });
+  assert.match(said, /^No access gate is set\. Cyber Controller starts without asking\./);
+  assert.match(said, /nothing but the file permissions protects its data/);
+  assert.match(said, /Set a password or make a key to protect it again\./);
+  assert.doesNotMatch(said, /refused/);
+  // Only the server's own true says so.
+  for (const not_true of [false, 'true', 1, undefined]) {
+    assert.match(card.summary({ ...NONE, vault: 'ok', vault_kept_open: not_true }), /will be refused/);
+  }
+});
+
+test('a recovery code is said, and so is one that waits and a session it unlocked', () => {
+  assert.match(card.summary(set({ has_recovery: true })), /A recovery code is set\.$/);
+  assert.match(card.summary(set({ has_recovery: true, recovery_unconfirmed: true })),
+    /A recovery code is set, and a new one waits to be confirmed\./);
+  assert.match(card.summary(set({ has_recovery: true, unlocked_with_recovery: true })),
+    /This session was unlocked with the recovery code\. Set a new password or make a new key now\./);
+  assert.doesNotMatch(card.summary(set({ has_recovery: false, recovery_unconfirmed: true })), /recovery/);
+  assert.doesNotMatch(card.summary(set()), /recovery/);
+});
+
 test('each policy names what a start asks for', () => {
   const both = set({ has_key: true, key_id: 'CCK-AB12CD34' });
   assert.equal(card.summary(both), 'On. A start asks for the admin password and the USB key CCK-AB12CD34.');
