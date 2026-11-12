@@ -161,6 +161,12 @@ def reap_qt_workers() -> None:
 # just started. That kills the interpreter with a native exception and no Python traceback, long
 # after the test that built the widget passed. With PyQt5 installed the suite therefore collects
 # only at one known point: here, on the main thread, after each test's workers are joined.
+#
+# Whatever survives a collection is then frozen, which takes it out of every later collection.
+# Each collection so only walks what the test just run allocated. Without that, a full pass over
+# everything the process has imported, once per test, makes the suite three times slower. A
+# frozen object that turns into garbage later is never collected, which costs a little memory
+# and is exactly as safe: it is never destroyed on the wrong thread.
 _QT_INSTALLED = importlib.util.find_spec("PyQt5") is not None
 if _QT_INSTALLED:
     gc.disable()
@@ -174,6 +180,7 @@ def _join_leaked_qt_workers():
     reap_qt_workers()
     if _QT_INSTALLED:
         gc.collect()
+        gc.freeze()
 
 
 def pytest_sessionfinish(session, exitstatus):
