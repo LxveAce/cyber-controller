@@ -53,6 +53,18 @@ QRadioButton::indicator:hover {
 """
 
 
+OPTIONS = (
+    ("desktop", "Normal GUI (Recommended)",
+     "Cyber Controller in a native desktop window: the single-window workspace (Device, "
+     "Hunt, Operate, Crack, Map, Terminal, Settings). Choose the download for your operating "
+     "system and processor, and check its system requirements."),
+    ("web", "Web based",
+     "The same workspace in the browser on this computer. To use it from another device, "
+     "start with --ui web --host 0.0.0.0 and set CC_WEB_ALLOW_LAN=1 and "
+     "CC_WEB_ALLOW_DEV_SERVER=1."),
+)
+
+
 class LauncherDialog(QDialog):
     """Dark-themed dialog to select which UI variant to launch."""
 
@@ -90,17 +102,7 @@ class LauncherDialog(QDialog):
 
         self._group = QButtonGroup(self)
 
-        options = [
-            ("desktop", "Normal GUI (Recommended)",
-             "Cyber Controller in a native desktop window — the single-window workspace (Device, "
-             "Hunt, Operate, Crack, Map, Terminal, Settings). Choose the download for your operating "
-             "system and processor, and check its system requirements."),
-            ("web", "Web based",
-             "The same interface served over your network, driven from a browser or phone. Ideal for "
-             "a headless Raspberry Pi cyberdeck — control it from any device on your LAN."),
-        ]
-
-        for i, (key, label, desc) in enumerate(options):
+        for i, (key, label, desc) in enumerate(OPTIONS):
             card = QFrame()
             card.setObjectName("launcher-card")
             card_layout = QVBoxLayout(card)
@@ -146,14 +148,13 @@ class LauncherDialog(QDialog):
 
 
 def select_ui() -> str:
-    """Show the launcher dialog and return the selected UI key."""
+    """Show the launcher dialog. Returns the chosen UI key, or ``quit`` when the dialog was
+    closed without pressing Launch."""
     app = QApplication.instance()
-    own_app = False
     if app is None:
         from src.ui.qt.screen import enable_high_dpi
         enable_high_dpi()  # before the first QApplication so high-DPI scaling is on app-wide
         app = QApplication(sys.argv)
-        own_app = True
 
     # Close the PyInstaller splash (if present) BEFORE showing this dialog — the splash is always-on-top
     # and would otherwise cover the launcher, making it look like the app never asks which interface to
@@ -166,9 +167,4 @@ def select_ui() -> str:
 
     dialog = LauncherDialog()
     dialog.exec_()
-    result = dialog.selected_ui or "desktop"
-
-    if own_app:
-        pass
-
-    return result
+    return dialog.selected_ui or "quit"

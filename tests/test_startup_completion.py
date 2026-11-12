@@ -55,6 +55,15 @@ def test_default_ui_closes_splash_before_chooser(startup, monkeypatch):
     assert events[:3] == ["splash", "chooser", ("gate", "desktop")]
 
 
+def test_closing_the_chooser_exits_zero_and_starts_nothing(startup, monkeypatch):
+    events, _manager = startup
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "src.ui.launcher", SimpleNamespace(
+        select_ui=lambda: events.append("chooser") or "quit"))
+    assert app.main([]) == 0
+    assert events == ["splash", "chooser"], "no gate, no bootstrap and no launcher after a close"
+
+
 @pytest.mark.parametrize("fault", ["absent", "broken"])
 def test_optional_splash_failure_preserves_denied_gate(startup, monkeypatch, fault):
     events, _manager = startup
