@@ -758,6 +758,15 @@
     <div class="hunt-selection-toolbar"><button type="button" class="btn" id="hunt-draft-cancel">Cancel</button><button type="button" class="btn acc" id="hunt-draft-save">Save local drafts</button></div>
   </div>
 </div>
+{# Shown once per profile. reform.js opens it when /api/first-run says the notice is due and fills in the text. #}
+<div id="first-run" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-text" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:1100;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px" hidden>
+  <div class="card" style="width:560px;max-width:100%;max-height:calc(100vh - 24px);display:flex;flex-direction:column">
+    <h2 id="first-run-title">Authorized use only</h2>
+    <div id="first-run-text" tabindex="0" style="overflow:auto;margin:10px 0;line-height:1.5;overflow-wrap:anywhere"></div>
+    <p id="first-run-status" class="footnote" role="status"></p>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn acc" id="first-run-accept">Accept</button></div>
+  </div>
+</div>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='tool_jobs_client.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='tool_jobs_panel.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='target_snapshots.js') }}"></script>
