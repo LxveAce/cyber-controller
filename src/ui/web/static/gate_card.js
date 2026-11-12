@@ -32,13 +32,23 @@
     const notes = [];
     if (state.state === "unconfigured") {
       notes.push("No access gate is set. Cyber Controller starts without asking.");
-      if (state.vault !== "absent") {
+      if (state.vault_kept_open === true) {
+        notes.push("The encrypted vault is kept and the app opens it by itself, so nothing but the file " +
+          "permissions protects its data. Set a password or make a key to protect it again.");
+      } else if (state.vault !== "absent") {
         notes.push("An encrypted vault is on disk with no gate in front of it, so the next start will be refused.");
       }
       return notes.join(" ");
     }
     if (state.state !== "configured" || !asked(state)) return UNREADABLE;
     notes.push("On. A start asks for " + asked(state) + ".");
+    if (state.unlocked_with_recovery === true) {
+      notes.push("This session was unlocked with the recovery code. Set a new password or make a new key now.");
+    }
+    if (state.has_recovery === true) {
+      notes.push(state.recovery_unconfirmed === true ?
+        "A recovery code is set, and a new one waits to be confirmed." : "A recovery code is set.");
+    }
     if (state.locked) {
       const seconds = Number.isInteger(state.remaining_secs) && state.remaining_secs > 0 ? state.remaining_secs : null;
       notes.push("Locked" + (seconds ? " for " + seconds + " more seconds" : "") + " after failed attempts.");
