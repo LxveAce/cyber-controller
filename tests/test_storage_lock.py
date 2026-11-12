@@ -4,6 +4,8 @@ the isolated test home keeps the real app and other runs out of contention.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -188,3 +190,48 @@ def test_a_lock_whose_holder_died_is_taken():
         assert _in_thread(_try_without_waiting) == "held", "and it is released as usual afterwards"
     finally:
         kernel.CloseHandle(keep)
+
+
+_HOLDER = """
+import sys
+from src.security.macro_storage_owner import storage_fence
+with storage_fence():
+    print("held", flush=True)
+    sys.stdin.readline()
+"""
+
+
+def _holder_process():
+    """A second interpreter that takes the lock, says so, and holds it until told to stop.
+    It inherits this run's home folder, so it works on the same store and the same lock."""
+    child = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER], cwd=Path(__file__).resolve().parent.parent,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_a_second_process_holding_the_lock_makes_this_one_busy():
+    child = _holder_process()
+    try:
+        with pytest.raises(StorageBusy):
+            with storage_fence(wait=False):
+                pass
+    finally:
+        child.stdin.write("\n")
+        child.stdin.close()
+        child.wait(10)
+    with storage_fence(wait=False):
+        require_storage_owner()
+
+
+def test_the_lock_of_a_process_that_was_killed_is_taken():
+    """A process can crash while it holds the storage lock."""
+    child = _holder_process()
+    child.kill()
+    child.wait(10)
+    child.stdout.close()
+    child.stdin.close()
+    with storage_fence():
+        require_storage_owner()
+    assert _in_thread(_try_without_waiting) == "held"
