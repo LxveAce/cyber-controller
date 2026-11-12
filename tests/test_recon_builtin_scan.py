@@ -4,6 +4,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -935,3 +936,102 @@ def test_abort_deadline_fails_scan_before_opening_more_connections(engine, servi
     assert calls == [("127.0.0.1", port) for port in (443, 20001, 20002)[:concurrency]]
     assert len(writers) == concurrency
     assert all(writer.close_calls == 1 and writer.waiter.cancelled() for writer in writers)
+
+
+def test_silent_hosts_run_concurrently_with_bounded_admission(engine):
+    from src.core.recon.targets import parse_targets
+
+    active = peak = host_peak = calls = 0
+    by_host = {}
+    started = time.monotonic()
+
+    async def connection(host, port):
+        nonlocal active, peak, host_peak, calls
+        assert ipaddress.ip_address(host).is_loopback
+        active += 1
+        calls += 1
+        by_host[host] = by_host.get(host, 0) + 1
+        peak = max(peak, active)
+        host_peak = max(host_peak, len(by_host))
+        try:
+            await asyncio.get_running_loop().create_future()
+        finally:
+            active -= 1
+            by_host[host] -= 1
+            if not by_host[host]:
+                del by_host[host]
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1-200"),
+        engine.BuiltinOptions(services=False, names=False, timeout_s=0.2, concurrency=200),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: time.monotonic() - started > 2.5,
+        scan_id="silent-range",
+        open_connection=connection,
+    )
+    elapsed = time.monotonic() - started
+    assert result.state == "done" and len(result.hosts) == 200, (elapsed, len(result.hosts))
+    assert calls == 200 * len(engine.DISCOVERY_PORTS)
+    assert elapsed < 2.5
+    assert 1 < host_peak <= 64 and peak <= 200
+    assert active == 0 and not by_host
+
+
+@pytest.mark.parametrize("ports, expected", [("common", "common"), ("-", "-"), ("22,80", "22,80")])
+def test_recorded_command_uses_port_shorthand(engine, ports, expected):
+    from src.core.recon.targets import parse_targets
+
+    result = engine.run_scan(
+        parse_targets("127.0.0.1"),
+        engine.BuiltinOptions(ports=engine.parse_ports(ports), names=False),
+        on_output=lambda line: None,
+        on_host=lambda host: None,
+        on_progress=lambda value: None,
+        should_cancel=lambda: True,
+        scan_id="command",
+    )
+    assert result.command == f"builtin -p {expected} 127.0.0.1"
+
+
+def test_malformed_certificate_gives_one_warning_and_no_names(engine):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.x509.oid import NameOID
+
+    key = ed25519.Ed25519PrivateKey.generate()
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "invalid.example")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(2)
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, None)
+        .public_bytes(serialization.Encoding.DER)
+    )
+
+    class InvalidCertificate(Writer):
+        async def start_tls(self, context, **kwargs):
+            pass
+
+        def get_extra_info(self, name):
+            return self
+
+        def getpeercert(self, binary):
+            return b"\x31" + certificate[1:]
+
+    async def connection(host, port):
+        return Reader(), InvalidCertificate()
+
+    result, _ = scan(engine, ports=(443,), connection=connection)
+    assert result.warnings == ["Could not read certificate names from 127.0.0.1:443."]
+    assert result.hosts[0].hostnames == []
+    assert result.hosts[0].ports[0].scripts[0].data == {
+        "common_name": "", "dns_names": [], "ip_addresses": []
+    }
