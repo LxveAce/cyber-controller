@@ -49,6 +49,9 @@ class Booted:
             return [Printed(now, line) for line in ("ESP32 Marauder v1.20.0", "  scanall")]
         return []
 
+    def due(self, now):
+        return []
+
 
 class Typist:
     """A gate and a watch joined the way a serial port joins them: what is sent reaches the
