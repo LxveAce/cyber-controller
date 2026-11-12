@@ -1225,3 +1225,173 @@ def test_certificate_names_tolerate_missing_optional_fields(engine, with_common_
     assert names.common_name == ("lab.example" if with_common_name else "")
     assert names.dns_names == (() if with_common_name else ("san.example",))
     assert names.ip_addresses == ()
+
+
+@pytest.fixture
+def certificate_factory():
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.x509.oid import NameOID
+
+    key = ed25519.Ed25519PrivateKey.generate()
+
+    def make(common_name="lab.example", alternatives=()):
+        attributes = (
+            []
+            if common_name is None
+            else [x509.NameAttribute(NameOID.COMMON_NAME, common_name, _validate=False)]
+        )
+        now = datetime.now(timezone.utc)
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name(attributes))
+            .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "issuer.example")]))
+            .public_key(key.public_key())
+            .serial_number(4)
+            .not_valid_before(now - timedelta(minutes=1))
+            .not_valid_after(now + timedelta(days=1))
+        )
+        if alternatives:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName(alternatives), critical=False
+            )
+        return builder.sign(key, None).public_bytes(serialization.Encoding.DER)
+
+    return make
+
+
+def certificate_scan(engine, certificate, ports=(443,)):
+    class CertificateWriter(Writer):
+        async def start_tls(self, context, **kwargs):
+            assert context.verify_mode == ssl.CERT_NONE
+
+        def get_extra_info(self, name):
+            return self
+
+        def getpeercert(self, binary):
+            return certificate
+
+    async def connection(host, port):
+        if host == "127.0.0.1":
+            return Reader(), CertificateWriter()
+        return Reader(b"SSH-2.0-OpenSSH_9.6\r\n"), Writer()
+
+    return scan(engine, text="127.0.0.1-3", ports=ports, connection=connection)
+
+
+@pytest.mark.parametrize("failure", ["invalid-version", "no-certificate"])
+def test_certificate_failure_keeps_other_hosts(engine, certificate_factory, failure):
+    certificate = certificate_factory()
+    if failure == "invalid-version":
+        marker = bytes.fromhex("a003020102")
+        assert certificate.count(marker) == 1
+        certificate = certificate.replace(marker, bytes.fromhex("a003020107"))
+    else:
+        certificate = None
+    result, _ = certificate_scan(engine, certificate)
+    assert result.state == "done" and len(result.hosts) == 3
+    assert all(host.ports[0].state == "open" for host in result.hosts)
+    assert result.warnings == ["Could not read certificate names from 127.0.0.1:443."]
+    assert result.hosts[0].hostnames == []
+    assert result.hosts[0].ports[0].scripts[0].data == {
+        "common_name": "",
+        "dns_names": [],
+        "ip_addresses": [],
+    }
+    assert all(host.ports[0].service.name == "ssh" for host in result.hosts[1:])
+
+
+def test_certificate_names_limit_count_across_common_dns_and_ip(engine, certificate_factory):
+    from cryptography import x509
+
+    certificate = certificate_factory(
+        alternatives=[
+            x509.IPAddress(ipaddress.ip_address("::1")),
+            *(x509.DNSName(f"host{i}.example") for i in range(20000)),
+        ]
+    )
+    result, _ = certificate_scan(engine, certificate)
+    host = result.hosts[0]
+    script = host.ports[0].scripts[0]
+    assert result.state == "done" and len(result.hosts) == 3
+    assert script.data == {
+        "common_name": "lab.example",
+        "dns_names": [f"host{i}.example" for i in range(98)],
+        "ip_addresses": ["::1"],
+    }
+    assert len(host.hostnames) == len(script.output.splitlines()) == 100
+    assert result.warnings == ["Certificate names from 127.0.0.1:443 were omitted or cleaned."]
+
+
+def test_certificate_names_clean_controls_and_discard_long_or_empty_values(
+    engine, certificate_factory
+):
+    from cryptography import x509
+
+    certificate = certificate_factory(
+        "x" * 60000,
+        [
+            x509.DNSName("good.example"),
+            x509.DNSName("b" * 254),
+            x509.DNSName("\r\n\x00"),
+            x509.DNSName("c" * 253),
+            x509.DNSName("clean\x1b\x00.example"),
+        ],
+    )
+    result, _ = certificate_scan(engine, certificate)
+    script = result.hosts[0].ports[0].scripts[0]
+    assert script.data == {
+        "common_name": "",
+        "dns_names": ["good.example", "c" * 253, "clean.example"],
+        "ip_addresses": [],
+    }
+    assert script.output == "good.example\n" + "c" * 253 + "\nclean.example"
+    assert result.warnings == ["Certificate names from 127.0.0.1:443 were omitted or cleaned."]
+
+
+def test_certificate_common_name_removes_unicode_controls(engine, certificate_factory):
+    result, _ = certificate_scan(
+        engine, certificate_factory("a\r\n\x1b\x00\x85\u202e\u2028\u2029.example")
+    )
+    host = result.hosts[0]
+    assert [name.name for name in host.hostnames] == ["a.example"]
+    assert host.ports[0].scripts[0].data["common_name"] == "a.example"
+    assert result.warnings == ["Certificate names from 127.0.0.1:443 were omitted or cleaned."]
+
+
+@pytest.mark.parametrize("common_name, count", [(None, 100), ("lab.example", 99)])
+def test_certificate_name_boundary_is_inclusive(engine, certificate_factory, common_name, count):
+    from cryptography import x509
+
+    certificate = certificate_factory(
+        common_name, [x509.DNSName(f"h{i}.example") for i in range(count)]
+    )
+    result, _ = certificate_scan(engine, certificate)
+    assert len(result.hosts[0].hostnames) == 100
+    assert result.warnings == []
+
+
+def test_certificate_hostnames_are_deduplicated_across_ports(engine, certificate_factory):
+    from cryptography import x509
+
+    certificate = certificate_factory(
+        "same.example",
+        [
+            x509.DNSName("same.example"),
+            *(x509.DNSName(f"h{i}.example") for i in range(98)),
+        ],
+    )
+    result, _ = certificate_scan(engine, certificate, ports=(443, 8443))
+    names = [name.name for name in result.hosts[0].hostnames]
+    assert len(names) == len(set(names)) == 99
+    assert result.warnings == []
+
+
+def test_certificate_extraction_does_not_swallow_cancellation(engine, monkeypatch):
+    def cancelled(certificate):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(engine, "_certificate_names", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        certificate_scan(engine, b"unused")
