@@ -17,6 +17,8 @@
 .ruview-scroll table{width:100%;border-collapse:collapse}
 .ruview-scroll th,.ruview-scroll td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--line);font-weight:400;vertical-align:top;overflow-wrap:anywhere}
 .ruview-scroll thead th,.ruview-scroll tbody th{color:var(--muted);font-size:11.5px}
+.ruview-scroll thead th{white-space:nowrap;overflow-wrap:normal}
+.ruview-scroll[hidden]{display:none}
 .ruview-dash{color:var(--muted)}
 /* A reading the page could not renew: still shown, plainly older. */
 .ruview-stale .ruview-scroll,.ruview-stale .ruview-source{opacity:.5}
