@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 from collections import Counter
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass
@@ -42,6 +43,8 @@ TLS_PORTS = (
     6697, 8443, 8531, 8883
 )  # fmt: skip
 _DNS_SLOTS = threading.BoundedSemaphore(4)
+_MAX_CERTIFICATE_NAMES = 100
+_MAX_CERTIFICATE_NAME_LENGTH = 253
 
 
 @dataclass(frozen=True)
@@ -85,18 +88,47 @@ def estimate(targets: TargetSet, options: BuiltinOptions) -> int:
     return targets.count * (len(options.ports) + (len(DISCOVERY_PORTS) if options.discovery else 0))
 
 
-def _certificate_names(der: bytes) -> TlsInfo:
+def _certificate_names(der: bytes) -> tuple[TlsInfo, bool]:
     certificate = x509.load_der_x509_certificate(der)
-    common_names = certificate.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)
-    common_name = common_names[0].value if common_names else ""
+    common_name = next(
+        (
+            attribute.value
+            for attribute in certificate.subject
+            if attribute.oid == x509.NameOID.COMMON_NAME
+        ),
+        None,
+    )
+    candidates = [] if common_name is None else [("cn", common_name)]
     try:
-        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        alternatives = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        ).value
     except x509.ExtensionNotFound:
-        return TlsInfo(common_name)
-    return TlsInfo(
-        common_name,
-        tuple(names.get_values_for_type(x509.DNSName)),
-        tuple(str(address) for address in names.get_values_for_type(x509.IPAddress)),
+        alternatives = ()
+    for name in alternatives:
+        if isinstance(name, x509.DNSName):
+            candidates.append(("dns", name.value))
+        elif isinstance(name, x509.IPAddress):
+            candidates.append(("ip", str(name.value)))
+        if len(candidates) > _MAX_CERTIFICATE_NAMES:
+            break
+
+    changed = len(candidates) > _MAX_CERTIFICATE_NAMES
+    names = {"cn": [], "dns": [], "ip": []}
+    for kind, value in candidates[:_MAX_CERTIFICATE_NAMES]:
+        if len(value) > _MAX_CERTIFICATE_NAME_LENGTH:
+            changed = True
+            continue
+        cleaned = "".join(
+            char for char in value if unicodedata.category(char) not in {"Cc", "Cf", "Zl", "Zp"}
+        )
+        if cleaned != value or not cleaned:
+            changed = True
+        if cleaned:
+            names[kind].append(cleaned)
+    return (
+        TlsInfo(names["cn"][0] if names["cn"] else "", tuple(names["dns"]), tuple(names["ip"])),
+        changed,
     )
 
 
@@ -204,9 +236,16 @@ async def _service(address, port, reader, writer, timeout, warnings):
             )
             tls = TlsInfo()
             try:
-                tls = _certificate_names(writer.get_extra_info("ssl_object").getpeercert(True))
-            except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
+                tls, changed = _certificate_names(
+                    writer.get_extra_info("ssl_object").getpeercert(True)
+                )
+            except Exception:
                 warnings.append(f"Could not read certificate names from {address}:{port}.")
+            else:
+                if changed:
+                    warnings.append(
+                        f"Certificate names from {address}:{port} were omitted or cleaned."
+                    )
         response = await _http(address, reader, writer, timeout)
     return identify(port, greeting, response, tls), tls
 
@@ -444,16 +483,14 @@ def run_scan(
                         )
                         ports = [port for port in ports if port.state != state]
                 host.ports = ports
+                seen_names = {name.name for name in host.hostnames}
                 for port in ports:
                     for script in port.scripts:
                         data = script.data
                         names = [data["common_name"], *data["dns_names"], *data["ip_addresses"]]
                         for name in names:
-                            if (
-                                name
-                                and "*" not in name
-                                and name not in {n.name for n in host.hostnames}
-                            ):
+                            if name and "*" not in name and name not in seen_names:
+                                seen_names.add(name)
                                 host.hostnames.append(Hostname(name=name))
                 if options.names and not stopped():
                     name = await _reverse_name(address, options.timeout_s, stopped)

@@ -428,7 +428,7 @@ def test_names_neighbours_and_table_service(engine, monkeypatch):
 def test_tls_certificate_survives_a_non_http_service(engine, monkeypatch):
     from src.core.recon.signatures import TlsInfo
 
-    monkeypatch.setattr(engine, "_certificate_names", lambda der: TlsInfo("tls.example"))
+    monkeypatch.setattr(engine, "_certificate_names", lambda der: (TlsInfo("tls.example"), False))
 
     class TlsWriter(Writer):
         async def start_tls(self, context, **kwargs):
@@ -1221,7 +1221,8 @@ def test_certificate_names_tolerate_missing_optional_fields(engine, with_common_
             x509.SubjectAlternativeName([x509.DNSName("san.example")]), critical=False
         )
     certificate = builder.sign(key, None).public_bytes(serialization.Encoding.DER)
-    names = engine._certificate_names(certificate)
+    names, changed = engine._certificate_names(certificate)
+    assert not changed
     assert names.common_name == ("lab.example" if with_common_name else "")
     assert names.dns_names == (() if with_common_name else ("san.example",))
     assert names.ip_addresses == ()
