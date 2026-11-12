@@ -23,6 +23,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The Tkinter and terminal (Textual) interfaces are removed from the source and from packaged builds. Neither could be started any more. `--ui tk` and `--ui tui` still open the browser interface with a notice.
 - The `tk` and `tui` install extras are removed, and `full` no longer installs Textual.
 - A failed update check now says why: no connection, GitHub rate limit, GitHub error, timeout or an unreadable answer.
+- "Check now" in the minute after an update check shows that check's result. It used to show "check failed". Settings, Updates opens on the result of the check made at start.
+- An update check that could not reach GitHub can be tried again at once. The one-minute wait applies after GitHub has answered.
 - "Touch mode" is removed from Settings, because it had no effect in the workspace. The settings API no longer accepts flash verify, auto backup or flash mode, which no flash path used.
 - The Firmware list offers Flash only for firmware this build can flash on this computer. Other firmware is listed with the reason, and illegal-tx and lab-only labels are shown.
 - Connecting to a board no longer sends it anything. The app used to type `help` and `status` into every board as it connected. A board at a Dead Man's Switch prompt can count a typed line as a wrong password, and one that printed its prompt before the port opened gives no sign of it. Connect now listens, and Identify is a separate step.
@@ -47,6 +49,13 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The desktop window's web password is no longer placed in the environment of child processes.
 - Downloads work in the desktop window, and the window fits small screens.
 - SIGTERM, and Ctrl+Break on Windows, shut the app down cleanly in browser mode and in the system-webview window.
+- SIGTERM and Ctrl+Break also close the Qt window cleanly.
+- Ctrl+C and SIGTERM work in browser mode after a desktop window failed to open. The failed window's handler used to swallow them.
+- A Qt window that fails to start leads to the browser interface. It used to end the launch.
+- Once the app has begun closing, no crack, macro or tool install can start. A request already in progress could start one that then ran for as long as the close waited.
+- A crack tool that cannot be terminated no longer keeps the macro and the tool installs from being told to stop.
+- Closing the app while an update check waits on a network that does not answer no longer takes five seconds and fails.
+- The live connection works when the app is opened over IPv6 loopback (`http://[::1]:<port>`).
 - `--port 0` works. Live updates connect on the port the system chose.
 - A web server that cannot bind its port says so, with the address and the port.
 - A saved firmware folder that no longer exists does not stop the app from starting.
