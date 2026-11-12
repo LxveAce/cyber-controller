@@ -223,32 +223,51 @@
           <div class="footnote" id="fw-port-msg" style="margin-top:6px;min-height:14px"></div>
         </div>
         <div class="card fw-catalog">
-          <h3><span class="t">Firmware</span><span class="r">esptool bundled</span></h3>
+          <h3><span class="t">Firmware</span><span class="r">{{ flash.flashable | length }} ready to flash</span></h3>
           <div class="fw-controls" style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
             <input class="field" id="fw-search" type="search" placeholder="Search firmware&#8230;" aria-label="Search firmware" style="flex:1 1 auto;width:auto;min-width:0">
             <select class="field" id="fw-cat" aria-label="Filter firmware by category" style="flex:0 0 auto;width:auto;min-width:180px">
               <option value="">All categories</option>
-              {% for c in flash_cats %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+              {% for c in flash.cats %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
             </select>
             <button class="btn sm" id="fw-collapse-all" type="button" title="Collapse or expand all groups">Collapse all</button>
           </div>
           <div id="fw-profiles">
-            {% for c in flash_cats %}
+            {# One row shape for both groups: name, how it is flashed, and any danger label. #}
+            {% macro fw_what(row) %}<span style="display:flex;gap:6px;align-items:center;min-width:0"><span class="fwrow-name" title="{{ row.name }}">{{ row.name }}</span>{% if row.label and not row.reason %}<span class="chip" style="flex:none">{{ row.label }}</span>{% endif %}{% if row.danger %}<span class="chip" style="flex:none;border-color:#8a6100;color:var(--amber)">{{ row.danger }}</span>{% endif %}</span>{% endmacro %}
+            {% for c in flash.cats %}
+            {% set group = flash.flashable | selectattr('cat','equalto',c) | list %}
+            {% if group %}
             <details class="fwgroup" open data-cat="{{ c }}">
-              <summary><span class="fwg-name">{{ c }}</span><span class="fwg-count">{{ flash_rows | selectattr('cat','equalto',c) | list | length }}</span></summary>
+              <summary><span class="fwg-name">{{ c }}</span><span class="fwg-count">{{ group | length }}</span></summary>
               <div class="fwrows">
-                {% for row in flash_rows if row.cat == c %}
+                {% for row in group %}
                 <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
-                  <span class="fwrow-name">{{ row.name }}</span>
+                  {{ fw_what(row) }}
                   <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Variant for {{ row.name }}"><option value="">Default (auto)</option></select>
                   <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
                 </div>
                 {% endfor %}
               </div>
             </details>
-            {% else %}
-            <div class="off" style="padding:8px">no firmware profiles found</div>
+            {% endif %}
             {% endfor %}
+            {% if flash.unavailable %}
+            <details class="fwgroup" data-cat="unavailable">
+              <summary><span class="fwg-name">Not available from this workspace</span><span class="fwg-count">{{ flash.unavailable | length }}</span></summary>
+              <div class="fwrows">
+                {% for row in flash.unavailable %}
+                <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+                  {{ fw_what(row) }}
+                  <span class="fwrow-why footnote" style="margin:0">{{ row.reason }}</span>
+                </div>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
+            {% if not flash.flashable and not flash.unavailable %}
+            <div class="off" style="padding:8px">no firmware profiles found</div>
+            {% endif %}
           </div>
           <div class="footnote off" id="fw-nomatch" style="display:none">No firmware matches your search.</div>
           <div class="footnote">Variants load from each firmware&#8217;s own release. Leave on &#8220;Default&#8221; unless a board with a shared chip ID flashes a blank screen.</div>

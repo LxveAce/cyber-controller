@@ -839,14 +839,10 @@ def test_api_gps_returns_a_fed_fix():
 
 
 def test_flash_category_classifier_buckets_are_sane():
-    from src.ui.web.app import _flash_category, _flash_rows
+    from src.ui.web.app import _flash_category
 
     assert _flash_category("ESP32 Marauder") == "Wi-Fi / BLE multitools"
     assert _flash_category("ESP32 Dual-Band Wardriver") == "Wardriving"
     assert _flash_category("BW16 Deauther") == "Offensive / lab-only"
     assert _flash_category("Meshtastic") == "Mesh / LoRa"
     assert _flash_category("Custom / local `.bin`") == "Other"
-    # every row gets exactly one category, rows are grouped in category order
-    rows, cats = _flash_rows(["ESP32 Marauder", "BW16 Deauther", "Meshtastic"])
-    assert {r["cat"] for r in rows} <= set(cats)
-    assert len(rows) == 3

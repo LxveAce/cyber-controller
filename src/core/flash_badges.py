@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from src.core import profile_loader
 
@@ -56,8 +56,9 @@ BADGE_EMOJI: dict[Badge, str] = {
 HIL_PROVEN: frozenset[tuple[str, str]] = frozenset()
 
 #: on_error=source_only_empty profiles whose NOTES confirm real shipped release binaries (assets
-#: verified live) — the exception that keeps them ⚠️ instead of ⛔.
-CONFIRMED_BINARY_FALLBACK: frozenset[str] = frozenset({"m5gotchi", "porkchop"})
+#: verified live) — the exception that keeps them ⚠️ instead of ⛔. poseidon pins the SHA-256 of its
+#: release image, which only a shipped binary can have.
+CONFIRMED_BINARY_FALLBACK: frozenset[str] = frozenset({"m5gotchi", "porkchop", "poseidon"})
 
 #: Unpublished / placeholder-pinned profiles the flash core hard-aborts as STAGED (an unresolved
 #: "<commit>"/"<pinned-sha>" ref → the URL 404s). flash_core.py's staged guard names bluestress.
@@ -103,12 +104,12 @@ def _effective_backend(profile: dict[str, Any], board: dict[str, Any] | None) ->
 def _source_only_reason(pid: str, profile: dict[str, Any]) -> str | None:
     """A plain reason string if this profile has no prebuilt binary to flash, else None."""
     if pid in STAGED_UNPUBLISHED:
-        return "staged/unpublished — the pinned firmware ref is not finalized yet"
+        return "The firmware is not published yet, so there is nothing to download."
     if pid in NO_FLASHABLE_IMAGE:
         return "no flashable image — the source is a directory index / install-script overlay"
     on_error = (profile.get("resolver_params") or {}).get("on_error")
     if on_error == "source_only_empty" and pid not in CONFIRMED_BINARY_FALLBACK:
-        return "source-first build — releases publish no prebuilt binary"
+        return "The project publishes source code only, so there is no firmware file to flash."
     return None
 
 
@@ -138,6 +139,66 @@ def badge_for(profile: dict[str, Any], board: dict[str, Any] | None = None) -> B
 
     return BadgeResult(Badge.EXPERIMENTAL,
                        f"bundled backend ({be}) + a release binary, not yet HIL-confirmed")
+
+
+#: Backends the workspace flash route drives end to end -> the label a flashable row shows. Every
+#: other backend has no working path from the workspace, whatever is installed.
+WORKSPACE_BACKENDS: dict[str, str] = {
+    "esptool": "esptool bundled",
+    "qflipper": "qFlipper",
+    "rtl8720": "Realtek ImageTool",
+}
+
+_MISSING_TOOL: dict[str, str] = {
+    "qflipper": "Needs qFlipper, which is not installed. "
+                "Get it from the Flipper Zero card on the Dashboard.",
+    "rtl8720": "Needs the Realtek AmebaD ImageTool, which was not found on this computer.",
+}
+
+_NOT_IN_WORKSPACE: dict[str, str] = {
+    "sd": "Writing SD card images is not available in the workspace yet.",
+    "adb": "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard.",
+}
+
+
+def tool_installed(backend: str) -> bool:
+    """Whether the external tool a workspace backend needs is on this machine.
+
+    Looks at files and PATH only. It runs on every page render, so it must never start a process.
+    """
+    if backend == "qflipper":
+        from src.core import qflipper_tool
+
+        return qflipper_tool.find_qflipper().cli is not None
+    if backend == "rtl8720":
+        from src.core.backends import rtl8720_backend
+
+        return rtl8720_backend.ambd_tool_available()
+    return True
+
+
+def workspace_flash_reason(profile: dict[str, Any], installed: Callable[[str], bool]) -> str:
+    """Why the workspace cannot flash *profile* on this machine, in plain words. Empty when it can.
+
+    This is the one capability check behind the firmware list. *installed* answers whether a
+    backend's external tool is present (:func:`tool_installed` for the real machine).
+    """
+    backend = _effective_backend(profile, None)
+    if backend not in WORKSPACE_BACKENDS:
+        if backend in _NOT_IN_WORKSPACE:
+            return _NOT_IN_WORKSPACE[backend]
+        method = BACKEND_TOOL.get(backend, f"the {backend} method")
+        return f"Flashing with {method} is not available in the workspace yet."
+    pid = str(profile.get("id") or "").replace("-", "_").lower()
+    reason = _source_only_reason(pid, profile)
+    if reason is not None:
+        return reason
+    if profile.get("resolver") == "local":
+        return ("Needs a firmware file from this computer. "
+                "The workspace cannot take a local file yet.")
+    if backend in _MISSING_TOOL and not installed(backend):
+        return _MISSING_TOOL[backend]
+    return ""
 
 
 def _profiles_dir() -> Path:

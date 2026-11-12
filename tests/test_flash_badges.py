@@ -12,9 +12,11 @@ from conftest import PROFILES_DIR
 from src.core import profile_loader
 from src.core.flash_badges import (
     BADGE_EMOJI,
+    WORKSPACE_BACKENDS,
     Badge,
     badge_for,
     build_board_index,
+    workspace_flash_reason,
 )
 
 
@@ -128,3 +130,48 @@ def test_build_board_index_shape_and_multi_firmware_board():
 
 def test_badge_emoji_are_distinct():
     assert len(set(BADGE_EMOJI.values())) == len(Badge)
+
+
+# ── what the workspace can flash on this machine ──────────────────────────────────────────────────
+
+def _reason(pid: str, installed=()) -> str:
+    return workspace_flash_reason(_prof(pid), lambda backend: backend in installed)
+
+
+def test_bundled_esptool_firmware_needs_nothing():
+    assert _reason("marauder") == ""
+    assert _reason("rnode") == ""            # lists no boards, still an ordinary esptool profile
+
+
+def test_a_pinned_release_binary_is_not_called_source_only():
+    # poseidon carries the source-only fallback flag, and also pins the SHA-256 of a release binary.
+    assert _badge("poseidon") is Badge.EXPERIMENTAL
+    assert _reason("poseidon") == ""
+
+
+def test_a_missing_tool_is_named_and_an_installed_one_clears_the_reason():
+    assert "qFlipper" in _reason("flipper_momentum")
+    assert _reason("flipper_momentum", installed=("qflipper",)) == ""
+    assert "Realtek" in _reason("rtl8720")
+    assert _reason("rtl8720", installed=("rtl8720",)) == ""
+
+
+def test_backends_the_workspace_cannot_drive_stay_unavailable_with_every_tool_installed():
+    everything = tuple(WORKSPACE_BACKENDS) + ("adb", "sd", "cc2538_bsl", "nrf_dfu", "hackrf_spiflash")
+    for pid in ("rayhunter", "pwnagotchi", "sniffle", "zstack_coordinator", "whad_butterfly",
+                "rnode_nrf", "mayhem"):
+        assert _reason(pid, installed=everything), pid
+
+
+def test_source_only_and_local_file_profiles_are_unavailable():
+    assert "source code" in _reason("flock_you")
+    assert "not published" in _reason("bluestress")
+    assert "file" in _reason("custom") and "file" in _reason("esp_at")
+
+
+def test_every_reason_is_a_plain_sentence():
+    for path in sorted(PROFILES_DIR.glob("*.json")):
+        reason = workspace_flash_reason(profile_loader.load_rich(path), lambda backend: False)
+        if reason:
+            assert reason[0].isupper() and reason.endswith("."), (path.name, reason)
+            assert chr(0x2014) not in reason and "_" not in reason, (path.name, reason)

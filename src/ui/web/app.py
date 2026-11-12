@@ -139,13 +139,37 @@ def _flash_category(name: str) -> str:
     return "Other"
 
 
-def _flash_rows(names: list[str]) -> tuple[list[dict[str, str]], list[str]]:
-    """Return (rows, categories-in-order) for the flasher picker. Rows sorted by category then name."""
+def _flash_rows(profiles: dict[str, Path], installed=None) -> dict[str, list]:
+    """The firmware list for the workspace: what this build can flash here, and what it cannot.
+
+    Returns ``flashable`` and ``unavailable`` rows, each sorted by category then name, and ``cats``,
+    the categories either group uses, in display order. A row is ``{name, cat, backend, label,
+    danger, reason}``. ``reason`` is empty for a flashable row and says why for an unavailable one.
+    Which group a profile lands in is decided by ``flash_badges.workspace_flash_reason`` alone.
+    *installed* states which external tools are present. It defaults to the real machine.
+    """
+    from src.core import flash_badges, profile_loader
+
+    installed = installed or flash_badges.tool_installed
     order = [c for c, _ in _FLASH_CATEGORY_RULES] + ["Other"]
-    rows = [{"name": n, "cat": _flash_category(n)} for n in names]
+    rows = []
+    for name, path in profiles.items():
+        profile = profile_loader.load_rich(path)
+        backend = str(profile.get("backend") or "esptool").lower()
+        rows.append({
+            "name": name,
+            "cat": _flash_category(name),
+            "backend": backend,
+            "label": flash_badges.WORKSPACE_BACKENDS.get(backend, ""),
+            "danger": str(profile.get("danger") or ""),
+            "reason": flash_badges.workspace_flash_reason(profile, installed),
+        })
     rows.sort(key=lambda r: (order.index(r["cat"]), r["name"].lower()))
-    present = [c for c in order if any(r["cat"] == c for r in rows)]
-    return rows, present
+    return {
+        "flashable": [r for r in rows if not r["reason"]],
+        "unavailable": [r for r in rows if r["reason"]],
+        "cats": [c for c in order if any(r["cat"] == c for r in rows)],
+    }
 
 
 def _resolve_client_ip(remote_addr: str | None, forwarded_for: str,
@@ -799,9 +823,7 @@ def create_app(
             targets=[t.to_dict() for t in target_pool.all()],
             target_count=target_pool.count,
             sys=_gauge_ctx(),
-            flash_profiles=list(profiles.keys()),
-            flash_rows=_flash_rows(list(profiles.keys()))[0],
-            flash_cats=_flash_rows(list(profiles.keys()))[1],
+            flash=_flash_rows(profiles),
         )
 
     @app.route("/api/system-health")
