@@ -188,9 +188,18 @@ def test_a_late_echo_of_the_password_does_not_lift_the_gate():
 
     assert watch.unlock("hunter2", lambda line: None, timeout=0) is None
     assert watch.gated is True
-    for echo in ("hunter2", "> hunter2", "unlock hunter2"):
+    assert "hunter2" not in repr(vars(watch)), "the watch kept the password"
+    for echo in ("hunter2", "> hunter2", "unlock hunter2", "hunter2\r"):
         watch.feed(echo)
         assert watch.gated is True, echo
+
+
+def test_text_that_only_resembles_the_password_is_not_its_echo():
+    watch = _gated()
+    assert watch.unlock("hunter2", lambda line: None, timeout=0) is None
+
+    watch.feed("hunter 2 ready")          # ordinary output: the firmware booted
+    assert watch.gated is False
 
 
 def test_a_late_boot_still_lifts_the_gate_and_the_password_is_dropped():

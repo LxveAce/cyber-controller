@@ -4,7 +4,10 @@ Detects when a connected device prompts for a DMS password and coordinates
 the auth challenge across headed/headless modes.
 """
 
+import hashlib
+import hmac
 import logging
+import os
 import re
 import threading
 import time
@@ -61,6 +64,29 @@ class GateNotShowing(Exception):
     """An unlock found the gate already lifted. Nothing was written."""
 
 
+class _Echo:
+    """Recognises a password in a later line without keeping the password.
+
+    A board, or a cable, that repeats what was typed has not booted, so the watch has to tell
+    that echo from boot text for as long as the unlock is unanswered. That can be long after the
+    call that sent it returned. What is kept is the password's length and a fingerprint under a
+    key made for this one unlock."""
+
+    def __init__(self, password: str) -> None:
+        self._key = os.urandom(16)
+        self._length = len(password)
+        self._print = self._of(password)
+
+    def _of(self, text: str) -> bytes:
+        return hashlib.blake2b(
+            text.encode("utf-8", "surrogatepass"), key=self._key, digest_size=16).digest()
+
+    def in_line(self, line: str) -> bool:
+        size = self._length
+        return any(hmac.compare_digest(self._of(line[start:start + size]), self._print)
+                   for start in range(len(line) - size + 1))
+
+
 def gate_line(line: str) -> Optional[str]:
     """Classify a serial line: :data:`PROMPT`, :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when
     the line is not the gate asking for or answering a password.
@@ -109,7 +135,7 @@ class GateWatch:
         self.attempts_left: Optional[int] = None
         self.lifted_at = 0.0  # time.monotonic() of the last lift, for the caller's settle window
         self._unlock_sent = False
-        self._in_flight: Optional[str] = None
+        self._echo: Optional[_Echo] = None
         self._answer: Optional[str] = None
 
     def feed(self, line: str) -> None:
@@ -147,22 +173,22 @@ class GateWatch:
             answer = UNLOCKED
         else:
             return
-        # The board has answered the unlock that was sent, so its password is no longer needed.
-        self._unlock_sent, self._in_flight = False, None
+        # The board has answered the unlock that was sent, so its echo no longer matters.
+        self._unlock_sent, self._echo = False, None
         self._answer = answer
         self._changed.notify_all()
 
     def forget(self) -> None:
-        """Drop the password of an unlock the board never answered. For a closed connection."""
+        """Forget an unlock the board never answered. For a closed connection."""
         with self._changed:
-            self._unlock_sent, self._in_flight = False, None
+            self._unlock_sent, self._echo = False, None
 
     def _moved_on(self, line: str) -> bool:
         """Ordinary output after an unlock: the firmware booted. Not the gate's own chatter and
         not an echo of the line just sent."""
         if not line.strip() or _GATE_CHATTER.search(line):
             return False
-        return self._in_flight is None or self._in_flight not in line
+        return self._echo is None or not self._echo.in_line(line)
 
     def wait_for_prompt(self, timeout: float) -> bool:
         """Wait up to *timeout* seconds for the gate to show. True as soon as the port is gated."""
@@ -174,9 +200,10 @@ class GateWatch:
         """Answer the prompt with *password* in exactly one write and report what the device said:
         :data:`UNLOCKED`, :data:`REFUSED`, or ``None`` when it said nothing within *timeout*.
 
-        A late answer still moves the gate. Until the board answers, the password is kept to tell
-        its echo from a boot: a board, or a cable, that repeats what was typed has not booted.
-        It is dropped when the board answers and when the connection closes (:meth:`forget`).
+        A late answer still moves the gate, and a late echo of the password does not: a board,
+        or a cable, that repeats what was typed has not booted. The watch keeps no copy of the
+        password for that, only a keyed fingerprint, until the board answers or the connection
+        closes (:meth:`forget`).
 
         A board that restarts after a wrong password prints boot text too, then the prompt again.
         So an unlock is reported only if the prompt stays away for *settle* seconds.
@@ -191,7 +218,7 @@ class GateWatch:
             with self._changed:
                 if not self.gated:
                     raise GateNotShowing
-                self._answer, self._in_flight, self._unlock_sent = None, password, True
+                self._answer, self._echo, self._unlock_sent = None, _Echo(password), True
             sent = False
             try:
                 auth._handle_auth(send)
