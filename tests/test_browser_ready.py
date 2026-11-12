@@ -215,6 +215,7 @@ def web_app(monkeypatch):
     module.launch_web = launch_web
     monkeypatch.setitem(sys.modules, "src.ui.web.app", module)
     monkeypatch.setattr(app, "_BROWSER_READY_SECONDS", 2.0)
+    monkeypatch.setattr(app, "has_display", lambda: True)
     return seen
 
 

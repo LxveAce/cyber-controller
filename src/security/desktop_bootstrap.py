@@ -1,10 +1,14 @@
-"""Single-use credentials shared only by the local desktop shell and its server."""
+"""Single-use credentials shared only by a local shell (the desktop window, or the browser this
+app opens) and its server."""
 
 from __future__ import annotations
 
 import secrets
 import threading
 from enum import Enum
+
+#: Bind hosts only this computer can reach. A sign-in token is issued for these and no others.
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
 class BootstrapResult(Enum):

@@ -63,7 +63,7 @@ from src.core.target_freshness import summarize_freshness
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.security import physical_key
-from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
+from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
     RateLimiter,
     csrf_valid,
@@ -3617,7 +3617,7 @@ def launch_web(
     It is duck-typed and never imported, so there is no dependency on the caller module. ``ready=None``
     keeps the original ``socketio.run`` behaviour unchanged.
     """
-    is_local = host in ("127.0.0.1", "localhost", "::1")
+    is_local = host in LOOPBACK_HOSTS
     if desktop_token is not None and not is_local:
         log.error("Desktop bootstrap credentials require a loopback-only bind.")
         return 2

@@ -20,8 +20,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
-from src.core.display import can_show_windows
+from src.core.display import can_show_windows, has_display
 
 log = logging.getLogger("cyber-controller")
 
@@ -266,13 +267,26 @@ def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
                 host="127.0.0.1", port=5000, audit=None) -> int:
     log.info("Launching Flask web remote UI")
     try:
+        from src.security.desktop_bootstrap import LOOPBACK_HOSTS, DesktopBootstrap
         from src.ui.web.app import launch_web
         # The web UI has no window of its own — it serves a browser. In a packaged --windowed build
         # there's no console to show the URL, so a user who picked "Web Remote" from the launcher would
         # see nothing. Open the default browser once the server we start reports that it is serving.
         ready = LaunchReady()
-        _open_browser_when_ready(ready, host, port)
-        return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit, ready=ready)
+        bootstrap = None
+        if not has_display():
+            log.info("No display in this session, so no browser is opened.")
+        else:
+            sign_in = ""
+            if host in LOOPBACK_HOSTS:
+                # The browser on this computer is signed in the way the desktop window is: by a
+                # token that works once. Without it a fresh install asks for a password that was
+                # only ever printed to a console the packaged build does not have.
+                bootstrap = DesktopBootstrap()
+                sign_in = f"/desktop-auth?token={quote(bootstrap.rotate(), safe='')}"
+            _open_browser_when_ready(ready, host, port, sign_in)
+        return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
+                          desktop_token=bootstrap, ready=ready)
     except ImportError as exc:
         log.exception("Browser UI startup import failed (module: %s)",
                       exc.name or "unspecified; see traceback")
@@ -364,14 +378,18 @@ class LaunchReady:
         self.event.set()
 
 
-def _open_browser_when_ready(ready: LaunchReady, host: str, port: int, *, opener=None,
-                             wait: float = _BROWSER_READY_SECONDS, clock=time.monotonic):
+def _open_browser_when_ready(ready: LaunchReady, host: str, port: int, path: str = "", *,
+                             opener=None, wait: float = _BROWSER_READY_SECONDS,
+                             clock=time.monotonic):
     """Open the default browser once the server reports serving, in a daemon thread so it never
     blocks the server. Opens nothing when no report arrives within the deadline or arrives late.
     Returns the helper thread, or None when the helper itself could not start; the server still
     runs. Readiness means the owned serving loop was reached, not that a page rendered. Before
     readiness only the bind configuration is logged; the usable URL is the one the server
-    reports, never a guess from host and port (a guess is wrong for TLS and IPv6 binds)."""
+    reports, never a guess from host and port (a guess is wrong for TLS and IPv6 binds).
+
+    ``path`` is appended to the reported URL for the browser only. It carries the one-time
+    sign-in token, so it is never logged."""
 
     def _go() -> None:
         import webbrowser
@@ -383,7 +401,7 @@ def _open_browser_when_ready(ready: LaunchReady, host: str, port: int, *, opener
                         "Check the server log above.", wait)
             return
         try:
-            (opener or webbrowser.open)(ready.url)
+            (opener or webbrowser.open)(ready.url + path)
         except Exception as exc:  # noqa: BLE001 — no usable browser is not a server failure
             log.warning("Browser did not open (%s); open %s yourself.", exc, ready.url)
 
