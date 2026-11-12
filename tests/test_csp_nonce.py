@@ -65,13 +65,13 @@ def test_csp_nonce_is_per_request(monkeypatch, tmp_path):
 def test_rendered_scripts_carry_the_matching_nonce(monkeypatch, tmp_path):
     client = _make_client(monkeypatch, tmp_path)
     auth = base64.b64encode(b"admin:test-pass-123").decode()
-    resp = client.get("/", headers={"Authorization": "Basic " + auth})
+    resp = client.get("/reform", headers={"Authorization": "Basic " + auth})
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     m = re.search(r"'nonce-([A-Za-z0-9_-]+)'", resp.headers["Content-Security-Policy"])
     assert m, "CSP header should carry a nonce"
     nonce = m.group(1)
     scripts = re.findall(r"<script\b[^>]*>", html)
-    assert scripts, "dashboard should render at least one <script>"
+    assert scripts, "the workspace should render at least one <script>"
     for tag in scripts:
         assert f'nonce="{nonce}"' in tag, f"un-nonced script tag would be blocked: {tag}"

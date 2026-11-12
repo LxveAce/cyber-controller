@@ -68,5 +68,5 @@ def test_web_login_success_resets_counter_when_not_locked(tmp_path, monkeypatch)
 
     # ...and a correct login (still under the cooldown threshold) clears it, like the console path.
     r = client.get("/", headers=_basic("admin", "test-pass-123"))
-    assert r.status_code == 200
+    assert r.status_code == 302 and r.headers["Location"] == "/reform"
     assert pk.lockout_status()["failed_attempts"] == 0

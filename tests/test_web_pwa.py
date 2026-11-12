@@ -71,7 +71,7 @@ def test_sw_route_public_root_scope_headers():
 
 
 def test_base_template_wires_pwa_head_and_registration():
-    body = _authed_client().get("/").get_data(as_text=True)
+    body = _authed_client().get("/devices").get_data(as_text=True)
     assert 'rel="manifest"' in body and 'href="/manifest.webmanifest"' in body
     assert 'name="theme-color"' in body and "#a371f7" in body
     assert "serviceWorker" in body and "/sw.js" in body

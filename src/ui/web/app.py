@@ -688,21 +688,8 @@ def create_app(
 
     @app.route("/")
     @requires_auth
-    def dashboard():
-        # Merged live scan, not the raw registry: a board plugged in BEFORE the server started is seeded
-        # into the hotplug monitor's _known_ports without an add_device, so list_devices() alone reports
-        # "0 devices" on the landing page while /devices (which already uses this helper) shows it. Count
-        # what's actually attached. connected_count still keys off d.connected, so a scanned-but-unconnected
-        # port correctly reads present-not-connected.
-        devices = _devices_for_display()
-        n_connected = len([d for d in devices if d.connected])
-        return render_template(
-            "dashboard.html",
-            devices=devices,
-            device_count=len(devices),
-            connected_count=n_connected,
-            target_count=target_pool.count,
-        )
+    def index():
+        return redirect("/reform")
 
     def _gauge_ctx() -> dict[str, Any]:
         """Server-render seed for the reform Dashboard's System Health gauges. The reform.js poller

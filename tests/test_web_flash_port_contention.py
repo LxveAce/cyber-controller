@@ -66,8 +66,8 @@ def test_api_devices_and_health_count_startup_present_port(monkeypatch):
     assert health["device_count"] == 1  # was 0 before the fix
     assert health["connected_count"] == 0  # scanned-but-unconnected reads present-not-connected
 
-    dash = client.get("/")
-    assert dash.status_code == 200
+    workspace = client.get("/reform")
+    assert workspace.status_code == 200
 
 
 # ── flash releases a held UART, and connect/command 409 while a flash is running ──────────────────
