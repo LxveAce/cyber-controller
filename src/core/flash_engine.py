@@ -76,6 +76,9 @@ class FlashOutcome:
     chip: str = ""
     #: The builds there are for that chip, as ``{"name", "label"}``, when one has to be named.
     choose_from: tuple = ()
+    #: The port was taken by another flash, backup or erase, so this flash did not start. The
+    #: other one goes on, and this answer says nothing about how it ends.
+    busy: bool = False
 
 
 def _as_outcome(result) -> FlashOutcome:
@@ -462,7 +465,7 @@ class FlashEngine:
             if progress:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")
-            return FlashOutcome(False, wrote=False)
+            return FlashOutcome(False, wrote=False, busy=True)
 
     @staticmethod
     def _uf2_family_backend(profile: FirmwareProfile) -> str | None:
@@ -966,15 +969,24 @@ class FlashEngine:
         """Return the selectable firmware variants (``{name, label, chip, url}``) for *profile*'s
         firmware on *chip*, so a UI can offer a board picker. Empty list if not a download profile
         or the release can't be fetched (offline). Never raises."""
+        return self.builds_of(profile, chip)[0]
+
+    def builds_of(self, profile: "FirmwareProfile",
+                  chip: str | None = None) -> tuple[list[dict], str]:
+        """The builds of ``list_variants``, and why there are none when the list could not be had.
+
+        The second value is empty when the release was read. An empty list with an empty reason
+        is a firmware that has no builds to choose from. Never raises.
+        """
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if core_id == "custom":
-            return []
+            return [], ""
         core = flash_core.get_profile(core_id)
         try:
             _tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
-            return []
+            return [], f"The list of builds could not be fetched ({exc})."
         # A pinned chip (explicit arg or single-chip profile) lists that chip's builds. A multi-chip /
         # auto profile lists EVERY board's builds (union) so the user can pick, say, the M5Stick-S3
         # image even though the profile's first board is an esp32 — the old "else esp32" fallback hid
@@ -997,7 +1009,7 @@ class FlashEngine:
                         out.append(v)
             except Exception as exc:  # noqa: BLE001
                 log.debug("list_variants(%s,%s) failed: %s", core_id, c, exc)
-        return out
+        return out, ""
 
     def detect_chip(self, port: str, on_line: Optional[Callable[[str], None]] = None) -> Optional[str]:
         """Read the real esptool chip id ('esp32', 'esp32s3', 'esp32c3', ...) via a NON-destructive

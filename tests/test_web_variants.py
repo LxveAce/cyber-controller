@@ -54,10 +54,11 @@ def test_variants_lists_engine_resolved_builds(monkeypatch):
         {"name": "Bruce-m5stack-core4mb.bin", "label": "M5Stack Core (4MB)", "chip": "esp32"},
         {"name": "Bruce-cyd-2432S028.bin", "label": "CYD 2432S028", "chip": "esp32", "url": "x"},
     ]
-    monkeypatch.setattr(FlashEngine, "list_variants", lambda self, profile, chip=None: fake)
+    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: (fake, ""))
 
     resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
     assert resp.status_code == 200
+    assert (resp.get_json()["fetched"], resp.get_json()["problem"]) == (True, "")
     variants = resp.get_json()["variants"]
     assert [v["name"] for v in variants] == [f["name"] for f in fake]
     # Only name/label/chip are surfaced (no internal url), exactly what the dropdown needs.
@@ -81,10 +82,19 @@ def test_variants_unknown_profile_is_404():
 def test_variants_offline_release_yields_empty_list(monkeypatch):
     # The real list_variants() returns [] when the release can't be fetched (offline). The endpoint
     # must pass that through as a clean empty list, NOT a 500 — the picker then shows only "Default".
-    monkeypatch.setattr(FlashEngine, "list_variants", lambda self, profile, chip=None: [])
+    why = "The list of builds could not be fetched (offline)."
+    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: ([], why))
     resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
     assert resp.status_code == 200
-    assert resp.get_json()["variants"] == []
+    assert resp.get_json() == {"variants": [], "fetched": False, "problem": why}
+
+
+def test_a_firmware_with_no_builds_to_choose_from_is_not_a_list_that_could_not_be_fetched(
+        monkeypatch):
+    """An empty list has two meanings, and a page has to be able to tell them apart."""
+    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: ([], ""))
+    resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
+    assert resp.get_json() == {"variants": [], "fetched": True, "problem": ""}
 
 
 def test_variants_requires_auth():

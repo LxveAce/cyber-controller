@@ -1,6 +1,8 @@
 """The flash route reports the engine's verdict, and the reason, in its final event."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("flask")
@@ -52,7 +54,8 @@ class _EndsWith(FlashEngine):
         return self._outcome
 
 
-def _final_flash_event(engine, variant=None):
+def _flash_events(engine, variant=None):
+    """Post one flash to the route and give every event it sent, and what the POST answered."""
     dm = DeviceManager()
     dm.add_device(Device(port=PORT, name="fake board"))
     app, sio = create_app(dm, engine, EventBus(), TargetPool())
@@ -72,8 +75,21 @@ def _final_flash_event(engine, variant=None):
     finally:
         app.extensions["cc_begin_close"]()
         app.extensions["cc_finish_close"]()
-    done = [payload for name, payload in events if name == "flash_progress" and payload.get("done")]
+    return [payload for name, payload in events if name == "flash_progress"], response.get_json()
+
+
+def _final_flash_event(engine, variant=None):
+    """The one final event of a flash, without the two fields that say which flash it is. They
+    are checked here: every event of the flash carries the id the POST answered with."""
+    events, answered = _flash_events(engine, variant)
+    assert re.fullmatch(r"[0-9a-f]{8}", answered["flash"])
+    assert answered == {"status": "flashing", "port": PORT, "profile": "Bruce",
+                        "flash": answered["flash"]}
+    assert all((event["port"], event["profile"], event["flash"])
+               == (PORT, "Bruce", answered["flash"]) for event in events)
+    done = [dict(event) for event in events if event.get("done")]
     assert len(done) == 1
+    del done[0]["profile"], done[0]["flash"]
     return done[0]
 
 
@@ -146,6 +162,30 @@ def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
 
     assert done["success"] is False and done["message"] == "Flash failed"
     assert done["wrote"] is None, "not known is neither written nor not written"
+
+
+def test_two_flashes_do_not_share_an_id():
+    first = _flash_events(_EndsWith(FlashOutcome(True, wrote=True)))[1]["flash"]
+    second = _flash_events(_EndsWith(FlashOutcome(True, wrote=True)))[1]["flash"]
+
+    assert first != second
+
+
+def test_a_flash_refused_for_a_busy_port_does_not_end_the_flash_that_is_running():
+    """Two requests can pass the route's own look at the port before either has taken it. The
+    engine refuses the second. A final event for it would reach every listener on the port,
+    and they would take it for the end of the flash that is still writing."""
+
+    class PortIsTaken(FlashEngine):
+        def _do_flash(self, port, profile, progress):
+            progress(0, f"Port {port} is busy with another flash/backup/erase")
+            return FlashOutcome(False, wrote=False, busy=True)
+
+    events, _answered = _flash_events(PortIsTaken())
+
+    assert [event["message"] for event in events] == [
+        f"Port {PORT} is busy with another flash/backup/erase"]
+    assert not any(event.get("done") for event in events)
 
 
 def test_a_failure_with_no_word_of_its_own_reads_flash_failed():

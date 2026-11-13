@@ -628,7 +628,43 @@ def test_a_port_that_is_busy_is_a_flash_that_did_not_happen(rig):
     with r.engine._port_guard(PORT):
         outcome = r.flash(variant="fw_old_hardware.bin")
 
-    assert outcome == FlashOutcome(False, wrote=False) and r.nothing_happened()
+    assert outcome == FlashOutcome(False, wrote=False, busy=True) and r.nothing_happened()
+    assert "is busy with another flash/backup/erase" in r.lines[-1]
+
+
+def test_no_other_refusal_says_the_port_is_busy(rig):
+    assert rig(board=(None, None)).flash().busy is False
+    assert rig().flash().busy is False
+    assert rig().flash(variant="fw_old_hardware.bin").busy is False
+
+
+# -- the builds a page can offer ----------------------------------------------------------------
+
+def test_the_builds_of_a_firmware_come_with_no_reason_when_the_release_was_read(rig):
+    r = rig()
+    profile = FirmwareProfile(chip="esp32", core_id="marauder")
+
+    builds, problem = r.engine.builds_of(profile)
+
+    assert [build["name"] for build in builds] == [
+        "fw_old_hardware.bin", "fw_cyd_2432S028.bin", "fw_cyd_2432S028_2usb.bin"]
+    assert problem == "" and r.engine.list_variants(profile) == builds
+
+
+def test_a_list_that_could_not_be_fetched_says_so(rig, monkeypatch):
+    r = rig()
+    monkeypatch.setattr(r.core, "latest_release", no_network)
+    profile = FirmwareProfile(chip="esp32", core_id="marauder")
+
+    assert r.engine.builds_of(profile) == (
+        [], "The list of builds could not be fetched (no network).")
+    assert r.engine.list_variants(profile) == []
+
+
+def test_a_firmware_that_has_no_release_has_no_builds_and_no_reason(rig):
+    r = rig()
+
+    assert r.engine.builds_of(FirmwareProfile(core_id="no-such-core")) == ([], "")
 
 
 def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):
