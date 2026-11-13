@@ -155,14 +155,9 @@ def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
     _finish("password", secret, authority)
 
 
-def scanned_folders(drives: Optional[list[Path]] = None) -> list[Path]:
-    """Where the app looks for a key."""
-    return list(drives) if drives is not None else pk.list_removable_drives()
-
-
 def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
     try:
-        return any(os.path.samefile(target, folder) for folder in scanned_folders(drives))
+        return any(os.path.samefile(target, folder) for folder in pk.key_folders(drives))
     except OSError:
         return False
 
@@ -182,10 +177,11 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
     if not target.is_dir():
         raise Refused(f"{target} is not a folder. Nothing was changed.")
     if not _is_scanned(target, drives):
-        looked = ", ".join(str(folder) for folder in scanned_folders(drives)) or "none found now"
+        looked = ", ".join(str(folder) for folder in pk.key_folders(drives)) or "none found now"
         raise Refused(
-            f"A key in {target} would never be found: the app looks for a key only on removable "
-            f"drives ({looked}). Nothing was changed.")
+            f"A key in {target} would never be found. The app looks for a key in the top folder "
+            "of a removable drive, and on Windows of any other drive that neither Windows nor "
+            f"the app's own data is on ({looked}). Nothing was changed.")
     if pk.foreign_key_on(target):
         raise Refused(
             f"{target / pk.KEY_FILENAME} is a key file that does not belong to this gate. It is "

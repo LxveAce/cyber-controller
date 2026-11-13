@@ -849,7 +849,7 @@ def present_key_files(drives: Optional[list[Path]] = None) -> list[tuple[str, by
     For recovery, when the gate file cannot say which key is its own: the vault decides.
     """
     found = []
-    for drive in (drives if drives is not None else list_removable_drives()):
+    for drive in key_folders(drives):
         for name in (KEY_FILENAME, STAGED_KEY_FILENAME):
             path = Path(drive) / name
             secret = _read_key_secret(path)
@@ -888,42 +888,105 @@ def rebuild_config(*, password: Optional[str] = None, key: Optional[tuple[str, b
     _locked_config_update(replace)
 
 
+_DRIVE_REMOVABLE, _DRIVE_FIXED = 2, 3    # as GetDriveTypeW names them
+
+#: What the owner is told about a drive that reports as fixed, wherever such a drive is listed.
+FIXED_MARK = "reports as built in"
+FIXED_NOTE = ("A drive that reports as built in is fine for a key when it is an external one. On "
+              "a drive that stays in this computer the key is always there and proves nothing.")
+
+
+def _windows_drives() -> list[tuple[Path, int]]:
+    """Every drive letter with the type Windows gives it. Empty on any other system."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        bitmask = k32.GetLogicalDrives()
+        return [(Path(f"{letter}:\\"), k32.GetDriveTypeW(ctypes.c_wchar_p(f"{letter}:\\")))
+                for i, letter in enumerate(string.ascii_uppercase) if bitmask & (1 << i)]
+    except Exception as exc:  # pragma: no cover - platform/driver dependent
+        log.debug("Windows drive scan failed: %s", exc)
+        return []
+
+
+def _mounted_media() -> list[Path]:
+    """The volumes under the media folders of a system that is not Windows, whatever they
+    report as."""
+    if os.name == "nt":
+        return []
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    found: list[Path] = []
+    for base in (Path("/run/media") / user, Path(f"/media/{user}"), Path("/media"),
+                 Path("/Volumes")):
+        try:
+            if base.is_dir():
+                found.extend(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            continue
+    return found
+
+
 def list_removable_drives() -> list[Path]:
     """Best-effort cross-platform list of mounted REMOVABLE volumes."""
-    out: list[Path] = []
-    if os.name == "nt":
+    found = [top for top, kind in _windows_drives() if kind == _DRIVE_REMOVABLE]
+    return list(dict.fromkeys(found + _mounted_media()))
+
+
+def _device(folder: Path) -> Optional[int]:
+    """The device a folder is on, read from the nearest folder at or above it that is there.
+    None when nothing can be read, as for a drive with no medium in it."""
+    for there in (folder, *folder.parents):
         try:
-            import ctypes
-            k32 = ctypes.windll.kernel32
-            bitmask = k32.GetLogicalDrives()
-            for i, letter in enumerate(string.ascii_uppercase):
-                if bitmask & (1 << i):
-                    root = f"{letter}:\\"
-                    if k32.GetDriveTypeW(ctypes.c_wchar_p(root)) == 2:  # DRIVE_REMOVABLE
-                        out.append(Path(root))
-        except Exception as exc:  # pragma: no cover - platform/driver dependent
-            log.debug("Windows removable-drive scan failed: %s", exc)
-    else:
-        user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
-        roots = [Path("/run/media") / user, Path(f"/media/{user}"), Path("/media"), Path("/Volumes")]
-        for base in roots:
-            try:
-                if base.is_dir():
-                    out.extend(p for p in base.iterdir() if p.is_dir())
-            except OSError:
-                continue
-    # de-dup preserving order
-    seen, uniq = set(), []
-    for p in out:
-        if str(p) not in seen:
-            seen.add(str(p)); uniq.append(p)
-    return uniq
+            return os.stat(there).st_dev
+        except OSError:
+            continue
+    return None
+
+
+def _data_folders() -> list[Path]:
+    """Where a key is never looked for beside: Windows, the gate file and the vault."""
+    from src.security import vault
+    system = os.environ.get("SystemRoot")
+    return [*([Path(system)] if system else []), _config_path().parent, vault._dir()]
+
+
+def list_fixed_key_drives() -> list[Path]:
+    """The drives Windows calls fixed that can still hold a key.
+
+    "Fixed" does not mean built in: an external SSD says it, and so do many large sticks. A
+    drive on the same volume as Windows, the gate file or the vault is left out, because a key
+    beside the data it protects proves nothing. So is a drive that cannot be read.
+    """
+    beside = {_device(folder) for folder in _data_folders()} | {None}
+    return [top for top, kind in _windows_drives()
+            if kind == _DRIVE_FIXED and _device(top) not in beside]
+
+
+class KeyDrive(NamedTuple):
+    """A place the app looks for a key in."""
+    top: Path
+    removable: bool     # False for a drive that reports as fixed
+
+
+def key_drives() -> list[KeyDrive]:
+    """Everywhere the app looks for a key, going by what the system says now. Nothing is
+    remembered, so a drive that comes back under another letter is still found."""
+    return ([KeyDrive(top, True) for top in list_removable_drives()]
+            + [KeyDrive(top, False) for top in list_fixed_key_drives()])
+
+
+def key_folders(drives: Optional[list[Path]] = None) -> list[Path]:
+    """The folders a key is looked for in: *drives* when a caller names them, and every key
+    drive when it does not."""
+    return list(drives) if drives is not None else [drive.top for drive in key_drives()]
 
 
 def _present_keys(drives: Optional[list[Path]]) -> list[tuple[Path, bytes]]:
     """Every readable key on the drives, the key file and a staged one, with where it was read."""
     found = []
-    for drive in (drives if drives is not None else list_removable_drives()):
+    for drive in key_folders(drives):
         for name in (KEY_FILENAME, STAGED_KEY_FILENAME):
             secret = _read_key_secret(Path(drive) / name)
             if secret is not None:
@@ -932,12 +995,12 @@ def _present_keys(drives: Optional[list[Path]]) -> list[tuple[Path, bytes]]:
 
 
 def key_present(drives: Optional[list[Path]] = None) -> bool:
-    """True if any *drives* (default: removable drives) hold a key of this gate."""
-    return present_key_secret(drives) is not None
+    """True if any *drives* (default: every key drive) hold a key of this gate."""
+    return _present_key(drives) is not None
 
 
-def present_key_secret(drives: Optional[list[Path]] = None) -> Optional[bytes]:
-    """The secret of a present key of this gate (for the vault), or None.
+def _present_key(drives: Optional[list[Path]]) -> Optional[tuple[Path, bytes]]:
+    """The file a present key of this gate was read from, and its secret. None with no such key.
 
     While a key is being replaced the gate accepts the new key and the old one, whichever the
     stick holds. The new one is preferred when both are there.
@@ -947,10 +1010,25 @@ def present_key_secret(drives: Optional[list[Path]] = None) -> Optional[bytes]:
         return None
     present = _present_keys(drives)
     for ver in filter(None, (cfg.get("key_next"), cfg["key"])):
-        for _where, secret in present:
+        for where, secret in present:
             if _check_verifier(secret, ver):
-                return secret
+                return where, secret
     return None
+
+
+def present_key_secret(drives: Optional[list[Path]] = None) -> Optional[bytes]:
+    """The secret of a present key of this gate (for the vault), or None."""
+    found = _present_key(drives)
+    return found[1] if found else None
+
+
+def present_key_drive(drives: Optional[list[Path]] = None) -> Optional[KeyDrive]:
+    """The drive the present key of this gate is on, or None when no key is present."""
+    found = _present_key(drives)
+    if found is None:
+        return None
+    top = found[0].parent
+    return KeyDrive(top, top not in list_fixed_key_drives())
 
 
 def settle_key(drives: Optional[list[Path]] = None) -> Optional[bytes]:

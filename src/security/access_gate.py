@@ -465,7 +465,11 @@ def status_cli() -> int:
     print(f"  password   : {'set' if state['has_password'] else 'not set'}")
     print(f"  physical   : {'set (' + state['key_id'] + ')' if state['has_key'] else 'not set'}")
     if state["has_key"]:
-        print(f"  key present now: {pk.key_present()}")
+        found = pk.present_key_drive()
+        print(f"  key present now: {found is not None}" + ("" if found is None else
+              f", on {found.top}" + ("" if found.removable else f" ({pk.FIXED_MARK})")))
+        if found is not None and not found.removable:
+            print(f"               {pk.FIXED_NOTE}")
     print(f"  recovery   : {_recovery_words(state)}")
     if state["has_recovery"] and state["vault"] == "ok" \
             and "recovery" not in state["vault_factors"] + vault.staged():
@@ -714,17 +718,19 @@ def create_key_cli(key_drive: str | None = None) -> int:
     print("Provisions a USB stick as an unlock key. Owner-only defensive use on hardware you own.\n")
     target = key_drive
     if not target:
-        drives = pk.list_removable_drives()
+        drives = pk.key_drives()
         if not drives:
-            print("No removable drives detected. Insert a USB stick and retry, or pass "
-                  "--key-drive <path>.", file=sys.stderr)
+            print("No drive that can hold a key was found. Insert a USB stick and retry, or "
+                  "pass --key-drive <path>.", file=sys.stderr)
             return 1
-        print("  Detected removable drives:")
+        print("  Drives that can hold a key:")
         for i, d in enumerate(drives, 1):
-            print(f"    {i}) {d}")
+            print(f"    {i}) {d.top}" + ("" if d.removable else f"  ({pk.FIXED_MARK})"))
+        if not all(d.removable for d in drives):
+            print(f"  {pk.FIXED_NOTE}")
         raw = input("  Pick a drive number (or type a path): ").strip()
         if raw.isdigit() and 1 <= int(raw) <= len(drives):
-            target = str(drives[int(raw) - 1])
+            target = str(drives[int(raw) - 1].top)
         elif raw:
             target = raw
         else:
