@@ -1,0 +1,213 @@
+"""What a firmware file is, read from its own bytes (``src/core/firmware_file.py``).
+
+Every file here is made by the test, from the layout of an image: the builders of
+``tests/esp_image_vectors.py`` write the header, the segments and the partition table byte by
+byte and know nothing of the code they are held against. No firmware is downloaded, no tool is
+started and no board is asked.
+"""
+from __future__ import annotations
+
+import struct
+
+import pytest
+
+from src.core import firmware_file, flash_core
+from src.core.firmware_file import APP, PARTITIONS, UNKNOWN, WHOLE, FirmwareFile
+from tests.esp_image_vectors import (
+    MIB,
+    PARTITION_TABLE_OFFSET,
+    app_descriptor,
+    binary_partition_table,
+    esp_image_bytes,
+    merged_image_bytes,
+)
+
+FAMILY = sorted(firmware_file.CHIP_BY_NUMBER.items())
+
+
+def app(number: int, **said) -> bytes:
+    return esp_image_bytes(kind="app", chip_id=number, flash_size_code=2,
+                           first_segment=app_descriptor(**said) if said else None)
+
+
+def whole(number: int, bootloader_at: int) -> bytes:
+    """A bootloader for the chip with *number* at *bootloader_at*, a partition table 0x8000 in,
+    and an app after it."""
+    bootloader = esp_image_bytes(kind="bootloader", chip_id=number, flash_size_code=2)
+    image = bytearray(b"\xff" * 0x10000)
+    image[bootloader_at:bootloader_at + len(bootloader)] = bootloader
+    table = binary_partition_table(4 * MIB)
+    image[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
+    return bytes(image) + app(number)
+
+
+def read(file: bytes) -> FirmwareFile:
+    return firmware_file.read(file[:firmware_file.HEAD])
+
+
+# -- a whole image --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("number, chip", FAMILY)
+def test_a_whole_image_is_known_by_its_table_and_by_where_its_bootloader_lies(number, chip):
+    at = int(flash_core._bootloader_offset(chip), 16)
+
+    assert read(whole(number, at)) == FirmwareFile(WHOLE, chip)
+
+
+@pytest.mark.parametrize("chip", ["esp32", "esp32s3"])
+def test_a_whole_image_as_the_other_builders_make_it(chip):
+    merged, _csv, _args = merged_image_bytes(chip=chip, flash_size_bytes=4 * MIB)
+
+    assert read(merged) == FirmwareFile(WHOLE, chip)
+
+
+@pytest.mark.parametrize("number, chip", FAMILY)
+def test_a_bootloader_at_another_chips_place_makes_no_whole_image(number, chip):
+    right = int(flash_core._bootloader_offset(chip), 16)
+    wrong = next(at for at in (0x0, 0x1000, 0x2000) if at != right)
+
+    answer = read(whole(number, wrong))
+
+    assert answer.kind == UNKNOWN and "no bootloader where" in answer.found
+
+
+def test_a_table_with_no_bootloader_before_it_is_not_known():
+    image = bytearray(b"\xff" * 0x10000)
+    table = binary_partition_table(4 * MIB)
+    image[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
+
+    assert read(bytes(image)).kind == UNKNOWN
+
+
+# -- an app ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("number, chip", FAMILY)
+def test_an_app_is_known_by_its_mark_and_says_its_chip(number, chip):
+    assert read(app(number, project=b"marauder", version=b"v1.4.6")) == FirmwareFile(
+        APP, chip, "marauder", "v1.4.6")
+
+
+def test_an_app_for_a_chip_this_app_does_not_know_is_still_an_app():
+    answer = read(app(77))
+
+    assert (answer.kind, answer.chip) == (APP, "")
+    assert answer.found == ("an app for a chip with the number 77, which this app does not know")
+
+
+def test_an_app_is_an_app_whatever_lies_0x8000_into_it():
+    """An app is larger than that, and what lies there is its own code. A table there by
+    chance must not turn an app into a whole image, which is written over the bootloader."""
+    image = bytearray(app(9) + b"\x00" * 0x10000)
+    table = binary_partition_table(4 * MIB)
+    image[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
+
+    assert read(bytes(image)).kind == APP
+
+
+def test_what_an_app_says_of_itself_is_shown_as_plain_text_and_nothing_else():
+    image = bytearray(app(0))
+    image[80:112] = b"evil\x1b[2J\x07name".ljust(32, b"\x00")
+    image[48:80] = b"\xff\xfe v2 ".ljust(32, b"\x00")
+
+    answer = read(bytes(image))
+
+    assert (answer.project, answer.version) == ("evil[2Jname", "v2")
+
+
+def test_a_name_that_fills_its_field_is_read_to_the_end_of_the_field():
+    image = bytearray(app(0))
+    image[80:112] = b"p" * 32
+    image[112:116] = b"next"
+
+    assert read(bytes(image)).project == "p" * 32
+
+
+# -- what is not an image -------------------------------------------------------------------------
+
+def test_a_partition_table_by_itself_is_named():
+    assert read(binary_partition_table(4 * MIB)) == FirmwareFile(
+        PARTITIONS, found="a partition table by itself")
+
+
+def test_a_bootloader_alone_is_not_known_and_says_its_chip():
+    answer = read(esp_image_bytes(kind="bootloader", chip_id=9, flash_size_code=2))
+
+    assert (answer.kind, answer.chip) == (UNKNOWN, "esp32s3")
+    assert answer.found.startswith("an image with no app in it and no partition table after it")
+
+
+def test_an_esp8266_image_is_not_known():
+    """It begins with the same byte and has no header of the ESP32 family after its first eight
+    bytes: what lies there is its first segment."""
+    image = struct.pack("<BBBBI", 0xE9, 1, 2, 0x20, 0x40100000) + struct.pack(
+        "<II", 0x40100000, 0x750) + b"\x12\x34\x56\x78" * 0x1D4
+
+    answer = read(image)
+
+    assert (answer.kind, answer.chip) == (UNKNOWN, "")
+    assert answer.found.startswith("no image of the ESP32 family at its start")
+
+
+@pytest.mark.parametrize("header", [
+    {1: 0}, {1: 17}, {23: 2}, {23: 0xFF}, {0: 0xEA},
+], ids=["no segments", "seventeen segments", "a hash byte of 2", "a hash byte of 255",
+        "another first byte"])
+def test_a_header_esptool_would_not_take_is_no_header(header):
+    image = bytearray(app(0))
+    for at, value in header.items():
+        image[at] = value
+
+    assert read(bytes(image)).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("header", [{1: 1}, {1: 16}, {23: 0}, {23: 1}],
+                         ids=["one segment", "sixteen segments", "no hash", "a hash"])
+def test_a_header_at_the_edge_of_what_esptool_takes_is_one(header):
+    image = bytearray(app(0))
+    for at, value in header.items():
+        image[at] = value
+
+    assert read(bytes(image)).kind == APP
+
+
+@pytest.mark.parametrize("file", [b"", b"\xe9", b"\xaa", b"\x00" * 64, b"\xff" * 0x9000,
+                                  bytes(range(256)) * 200],
+                         ids=["empty", "one byte", "half a mark", "zeros", "erased flash",
+                              "noise"])
+def test_what_is_no_image_is_not_known(file):
+    assert read(file) == FirmwareFile(
+        UNKNOWN, found="no image of the ESP32 family at its start, and no partition table")
+
+
+@pytest.mark.parametrize("length", [1, 8, 23, 24, 31, 35, 36, 47, 80, 111])
+def test_a_file_that_is_cut_short_is_read_as_far_as_it_goes(length):
+    answer = read(app(0, project=b"marauder", version=b"v1.4.6")[:length])
+
+    assert answer.kind == (APP if length >= 36 else UNKNOWN)
+    assert answer.version == ("v1.4.6" if length >= 54 else "")
+    assert answer.project == ("marauder" if length >= 88 else "")
+
+
+def test_a_whole_image_cut_before_its_table_is_not_a_whole_image():
+    assert read(whole(9, 0)[:PARTITION_TABLE_OFFSET]).kind == UNKNOWN
+
+
+def test_the_reader_takes_any_bytes_like_thing():
+    assert firmware_file.read(bytearray(app(0))).kind == APP
+    assert firmware_file.read(memoryview(app(0))).kind == APP
+
+
+# -- held against esptool -------------------------------------------------------------------------
+
+def test_every_chip_number_is_the_one_esptool_has():
+    targets = pytest.importorskip("esptool.targets")
+    theirs = {loader.IMAGE_CHIP_ID: loader.CHIP_NAME.replace("-", "").lower()
+              for loader in vars(targets).values()
+              if isinstance(loader, type) and getattr(loader, "IMAGE_CHIP_ID", None) is not None}
+
+    assert len(theirs) >= 14, "esptool's families were not found"
+    assert firmware_file.CHIP_BY_NUMBER == theirs
+
+
+def test_every_chip_with_a_number_is_one_the_flash_core_reads():
+    assert set(firmware_file.CHIP_BY_NUMBER.values()) <= set(flash_core.CHIP_IDS)
