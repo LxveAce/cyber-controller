@@ -577,6 +577,69 @@ def _no_dialog_on_the_screen(monkeypatch):
     monkeypatch.setattr(win32_dialog, "run", only_off_screen)
 
 
+#: How long the end of a test waits for a thread of Qt's that is still running, in milliseconds.
+THREAD_WAIT_MS = 5000
+
+
+def _qt_threads() -> dict:
+    """The thread objects of Qt that were started in this run: ``fresh`` since the last test
+    ended, and ``stuck``, which were still running after the end of a test had waited for them.
+
+    Qt ends the process when a thread object is destroyed before its thread has ended, with no
+    traceback. A test that drops the widget that owns a worker destroys the worker with it, in
+    the line that made the widget or on leaving the function, and whether the thread had ended
+    by then is a matter of timing. A thread that has only just been started is held by nothing
+    else at all: it has not been given the interpreter yet, so not even its own ``run`` holds
+    it. So every thread object is held here from its start, where no test can drop it.
+    ``reap_qt_workers`` waits for it when the test has ended, and lets it go once its thread
+    has.
+
+    A thread object that has a parent in Qt is destroyed with that parent, whatever holds it
+    here.
+
+    This file is imported twice in one run (see ``_isolate_home``), so the record is kept on
+    ``sys``, where the second import finds what the first one made.
+    """
+    record = getattr(sys, "_cc_qt_threads", None)
+    if record is None:
+        record = sys._cc_qt_threads = {"fresh": [], "stuck": []}
+        try:
+            from PyQt5.QtCore import QThread
+        except Exception:  # noqa: BLE001 - no PyQt5, so no thread of Qt's to hold
+            return record
+        start = QThread.start
+
+        def start_and_hold(thread, *args, **kwargs):
+            record["fresh"].append(thread)
+            return start(thread, *args, **kwargs)
+
+        QThread.start = start_and_hold
+    return record
+
+
+_qt_threads()
+
+
+def _thread_runs(thread) -> bool:
+    try:
+        return thread.isRunning()
+    except RuntimeError:  # Qt destroyed it with its parent
+        return False
+
+
+def _wait_for_started_threads() -> None:
+    """Wait for every thread that was started since the last test ended, and let go of those
+    that have ended. One that is still running after ``THREAD_WAIT_MS`` stays held, so that it
+    is never destroyed while it runs, and is not waited for a second time."""
+    threads = _qt_threads()
+    for thread in threads["fresh"]:
+        if _thread_runs(thread):
+            thread.wait(THREAD_WAIT_MS)
+    threads["stuck"][:] = [thread for thread in threads["stuck"] + threads["fresh"]
+                           if _thread_runs(thread)]
+    threads["fresh"][:] = []
+
+
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 
@@ -596,22 +659,27 @@ def reap_qt_workers() -> None:
     then delivers already-queued signals to still-alive widgets; ``removePostedEvents`` clears what
     is left so a later test's pump can't hit a GC-freed target. Never "fix" this by rewiring a
     worker's ``finished`` to a ``self``-touching lambda — the safe lever is joining at teardown.
+
+    A worker whose widget is gone by now, or is no top-level widget, or has no ``shutdown``, is
+    answered for by nobody here. Those are waited for next: every thread object is held from
+    its start (``_qt_threads``), so none was destroyed with the widget that owned it.
     """
     try:
         from PyQt5.QtWidgets import QApplication
     except Exception:  # noqa: BLE001 — PyQt5 not installed: no Qt test ran, nothing to reap
         return
     app = QApplication.instance()
-    if app is None:
-        return
     # 1) Join workers first (no new cross-thread emissions after this).
-    for w in list(app.topLevelWidgets()):
+    for w in list(app.topLevelWidgets()) if app is not None else ():
         shut = getattr(w, "shutdown", None)
         if callable(shut):
             try:
                 shut()
             except Exception:  # noqa: BLE001 — a reaper must never fail an otherwise-green test
                 pass
+    _wait_for_started_threads()
+    if app is None:
+        return
     # 2) Deliver any already-queued signals to the (still-alive) widgets, then 3) drop the rest so a
     #    later test's processEvents can't hit a GC-freed target.
     app.processEvents()
@@ -660,6 +728,16 @@ def pytest_testnodedown(node, error):
     _device_guards()["workers"].extend(getattr(node, "workeroutput", {}).get("cc_left", ()))
 
 
+def threads_still_running() -> str:
+    """The line for a run that ended with threads of Qt still running that a test had started
+    and never ended, or "". Such a thread is held, so it takes nothing down. It is said
+    because the widget that owns it was not shut down."""
+    names = sorted(type(thread).__name__ for thread in _qt_threads()["stuck"]
+                   if _thread_runs(thread))
+    return ("threads of Qt that a test started were still running when the run ended: "
+            + ", ".join(names)) if names else ""
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Stash the real exit code so :func:`pytest_unconfigure` can force a clean Qt exit with it.
 
@@ -670,14 +748,17 @@ def pytest_sessionfinish(session, exitstatus):
     """
     left = left_when_the_run_ended()
     to_main = getattr(session.config, "workeroutput", None)
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     if left and to_main is not None:
         to_main["cc_left"] = left
     elif left:
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
         for line in left:
             reporter.write_line(line, red=True) if reporter else print(line)
         if not exitstatus:
             session.exitstatus = exitstatus = pytest.ExitCode.TESTS_FAILED
+    still = threads_still_running()
+    if still and reporter:
+        reporter.write_line(still, yellow=True)
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
     shutil.rmtree(TEST_HOME, ignore_errors=True)
 
