@@ -124,6 +124,10 @@ test('a firmware file that is taken in or deleted has its words', () => {
     'Took the firmware file marauder.bin into the app.');
   assert.equal(says('firmware_file_delete', { name: 'marauder.bin' }),
     'Deleted the firmware file marauder.bin.');
+  assert.equal(says('flash_file', { name: 'marauder.bin', port: 'COM7', place: '' }),
+    'Started flashing the file marauder.bin to COM7.');
+  assert.equal(says('flash_file', { name: 'nvs.bin', port: 'COM7', place: '0x9000' }),
+    'Started flashing the file nvs.bin to COM7, as it is, from 0x9000 on.');
 });
 
 test('a record with no words of its own is shown with its name and what it holds', () => {
