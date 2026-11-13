@@ -731,19 +731,18 @@ class FlashEngine:
 
     @staticmethod
     def _is_a_build_for_another_chip(core, assets, chip: str, requested: str) -> bool:
-        """True when *requested* is the name of a build this release has for a chip other than
-        *chip*. A name the release does not have at all is another matter: the list a picker
-        was filled from can be older than the release."""
-        wanted = requested.strip().lower()
+        """True when *requested* names a build this release has for a chip other than *chip*,
+        the way :meth:`_named_build` finds one for the board's own chip. A name the release
+        does not have at all is another matter: the list a picker was filled from can be
+        older than the release."""
         for other in flash_core.CHIP_IDS:
             if other == chip:
                 continue
             try:
-                names = [str(build.get("name", "")).lower()
-                         for build in core.variants_for_chip(assets, other)]
+                builds = core.variants_for_chip(assets, other)
             except Exception:  # a firmware that knows nothing of that chip has no build for it
                 continue
-            if wanted in names:
+            if FlashEngine._named_build(builds, requested, lambda _line: None):
                 return True
         return False
 

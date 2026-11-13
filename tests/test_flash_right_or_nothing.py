@@ -632,6 +632,40 @@ def test_a_port_that_is_busy_is_a_flash_that_did_not_happen(rig):
     assert "is busy with another flash/backup/erase" in r.lines[-1]
 
 
+def test_a_build_of_another_chip_is_known_for_one_by_a_part_of_its_name_too(rig):
+    """A build can be named by a part of its name, and is found that way among the builds for
+    the board's chip. One that the release has for another chip is found the same way, so
+    that it is not said to be missing from the release."""
+    r = rig()
+
+    outcome = r.flash(variant="multiboardS3")
+
+    assert outcome.message == (
+        "Nothing was written. multiboardS3 is not a build for an ESP32, which is what this "
+        "board is. Choose a build for it and press Flash again.")
+    assert outcome.wrote is False and r.nothing_happened()
+    assert "[variant] multiboardS3 is not for esp32, which has 3 builds" in r.lines
+    assert not any("matched" in line for line in r.lines), (
+        "the look at the other chips' builds does not write into the log")
+
+
+def test_a_firmware_that_knows_nothing_of_another_chip_has_no_build_for_it(rig):
+    class OneChip(Core):
+        def variants_for_chip(self, assets, chip):
+            if chip != "esp32":
+                raise KeyError(chip)
+            return super().variants_for_chip(assets, chip)
+
+    r = rig(core=OneChip())
+
+    outcome = r.flash(variant="fw_gone.bin")
+
+    assert outcome.message == (
+        "Nothing was written. fw_gone.bin is not in the latest release of this firmware. "
+        "Choose one of its builds for an ESP32 and press Flash again.")
+    assert outcome.wrote is False and r.nothing_happened()
+
+
 def test_no_other_refusal_says_the_port_is_busy(rig):
     assert rig(board=(None, None)).flash().busy is False
     assert rig().flash().busy is False
@@ -649,6 +683,16 @@ def test_the_builds_of_a_firmware_come_with_no_reason_when_the_release_was_read(
     assert [build["name"] for build in builds] == [
         "fw_old_hardware.bin", "fw_cyd_2432S028.bin", "fw_cyd_2432S028_2usb.bin"]
     assert problem == "" and r.engine.list_variants(profile) == builds
+
+
+def test_the_builds_for_one_chip_can_be_asked_for_by_both_names(rig):
+    """A chip that is named in the question goes before the one the profile names."""
+    r = rig()
+    profile = FirmwareProfile(chip="esp32", core_id="marauder")
+
+    for builds in (r.engine.list_variants(profile, "esp32s3"),
+                   r.engine.builds_of(profile, "esp32s3")[0]):
+        assert [build["name"] for build in builds] == ["fw_multiboardS3.bin"]
 
 
 def test_a_list_that_could_not_be_fetched_says_so(rig, monkeypatch):
