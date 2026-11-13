@@ -198,15 +198,21 @@ class _TwoBoards:
         return 0
 
 
-def test_through_the_route_the_app_asks_and_then_writes_the_build_that_was_chosen(monkeypatch):
+def test_through_the_route_the_app_asks_and_then_writes_the_build_that_was_chosen(
+        monkeypatch, tmp_path):
     """The real engine behind the real route. The board, the release and esptool are stood in
     for: the first flash names no build, the second names one of those that came back."""
     firmware = _TwoBoards()
     monkeypatch.setattr(flash_core, "read_board",
                         lambda port, on_line: flash_core.Board("esp32", 4))
     monkeypatch.setattr(flash_core, "get_profile", lambda core_id: firmware)
-    monkeypatch.setattr(flash_core, "download_variant_image",
-                        lambda variant, cache, on_line: "downloaded/" + variant["name"])
+
+    def download(variant, cache, on_line):
+        path = tmp_path / variant["name"]
+        path.write_bytes(b"\xE9" + bytes(63))
+        return str(path)
+
+    monkeypatch.setattr(flash_core, "download_variant_image", download)
 
     asked = _final_flash_event(FlashEngine())
 
@@ -219,4 +225,4 @@ def test_through_the_route_the_app_asks_and_then_writes_the_build_that_was_chose
     done = _final_flash_event(FlashEngine(), variant=asked["choose_from"][1]["name"])
 
     assert done["success"] is True and done["verified"] is True and done["choose_from"] == []
-    assert firmware.written == [(PORT, "esp32", "downloaded/fw_b.bin")]
+    assert firmware.written == [(PORT, "esp32", str(tmp_path / "fw_b.bin"))]

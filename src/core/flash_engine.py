@@ -110,6 +110,27 @@ def _choose_a_build(chip: str, count: int) -> str:
             f"{flash_core.chip_label(chip)}. Choose the one for your board and press Flash again.")
 
 
+def _nothing_in(files) -> str:
+    """The name of the first of *files* that holds nothing or cannot be read, or "".
+
+    esptool skips a file of no bytes with a warning and ends well. So a flash of an empty file
+    read "Flash complete", and a full flash with an empty app wrote the boot files, verified
+    them, and read "verified" for a board with no app on it.
+    """
+    for path in files:
+        try:
+            if os.path.getsize(path) == 0:
+                return os.path.basename(path)
+        except OSError:
+            return os.path.basename(path)
+    return ""
+
+
+def _nothing_to_write(name: str) -> str:
+    return (f"Nothing was written. {name} is empty or cannot be read, so there is nothing in "
+            "it to write.")
+
+
 def _too_large(needs_mb: int, has_mb: int) -> str:
     return (f"Nothing was written. This build needs {needs_mb}MB of flash and the board has "
             f"{has_mb}MB, so it would not boot. Choose a build made for a {has_mb}MB board.")
@@ -520,7 +541,7 @@ class FlashEngine:
                 lambda capture: custom.flash_local(
                     port, chip, profile.local_path, capture, baud=profile.baud,
                     extra_args=options or None),
-                flash_mb=flash_mb, chip=chip,
+                flash_mb=flash_mb, chip=chip, files=(profile.local_path,),
             )
 
         # Download-and-flash via the proven per-profile logic in flash_core.
@@ -643,7 +664,7 @@ class FlashEngine:
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
                 support=support, app_offset=app_offset, extra_args=options or None,
             ),
-            flash_mb=flash_mb, chip=chip,
+            flash_mb=flash_mb, chip=chip, files=(app_path, *(support or {}).values()),
         )
 
     @staticmethod
@@ -748,6 +769,7 @@ class FlashEngine:
         *,
         flash_mb: int | None = None,
         chip: str = "",
+        files: tuple = (),
     ) -> FlashOutcome:
         """FLASH-MERGED-4MB: run a flash (`run(capture) -> rc`) and hold what a merged image asks
         of the flash against what the board has. A merged build for a 16MB board writes and
@@ -762,7 +784,14 @@ class FlashEngine:
         (Auto-patching the header to the real size is a separate owner-gated change; we never
         alter what bytes get written.)
 
+        *files* are the files esptool is about to be handed. One that is empty or cannot be
+        read ends the flash here, because esptool would skip it and end well.
+
         The outcome also says whether esptool verified every region it wrote."""
+        empty = _nothing_in(files)
+        if empty:
+            on_line(f"[error] {empty} is empty or cannot be read")
+            return self._refused(progress, _nothing_to_write(empty), chip=chip)
         needs_mb = flash_core.flash_needed_mb(image)
         if needs_mb and flash_mb and needs_mb > flash_mb:
             on_line(f"[error] the image needs {needs_mb}MB of flash, the board has {flash_mb}MB")
@@ -830,6 +859,7 @@ class FlashEngine:
                 port, chip, path, capture, baud=profile.baud,
                 extra_args=self._write_options(profile, on_line) or None),
             ok_msg="Flash complete (offline vault)", flash_mb=flash_mb, chip=chip,
+            files=(path,),
         )
 
     @staticmethod

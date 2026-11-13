@@ -495,6 +495,65 @@ def test_a_copy_kept_for_offline_use_is_held_against_the_board_before_it_is_writ
     assert r.core.written == []
 
 
+# -- a file with nothing in it -------------------------------------------------------------------
+
+def test_a_build_that_came_down_empty_is_not_handed_to_esptool(rig):
+    """esptool skips a file of no bytes with a warning and ends well, and that read "Flash
+    complete" with nothing written."""
+    r = rig(image=b"")
+
+    outcome = r.flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", message=(
+        "Nothing was written. fw_old_hardware.bin is empty or cannot be read, so there is "
+        "nothing in it to write."))
+    assert r.downloaded == ["fw_old_hardware.bin"] and r.core.written == []
+    assert "[error] fw_old_hardware.bin is empty or cannot be read" in r.lines
+
+
+def test_a_full_flash_with_an_empty_boot_file_is_not_started(rig, tmp_path):
+    """With an empty app or boot file esptool wrote the others, verified them, and the board
+    read "verified" with a part of its firmware missing."""
+    partitions = tmp_path / "partitions.bin"
+    partitions.write_bytes(b"")
+    bootloader = tmp_path / "bootloader.bin"
+    bootloader.write_bytes(b"\xE9" + bytes(31))
+
+    class WithBootFiles(Core):
+        def support_files(self, chip, cache, on_line):
+            return {"0x1000": str(bootloader), "0x8000": str(partitions)}
+
+    r = rig(core=WithBootFiles())
+
+    outcome = r.flash(variant="fw_old_hardware.bin", flash_mode="full")
+
+    assert outcome.wrote is False and r.core.written == []
+    assert outcome.message.startswith("Nothing was written. partitions.bin is empty or cannot")
+
+
+def test_a_file_of_ones_own_that_is_not_there_is_said_to_be_unreadable(rig, tmp_path):
+    r = rig()
+
+    outcome = r.flash(local_path=str(tmp_path / "gone.bin"))
+
+    assert outcome.wrote is False and r.core.written == []
+    assert outcome.message.startswith("Nothing was written. gone.bin is empty or cannot be read")
+
+
+def test_boot_files_with_something_in_them_are_written_with_the_build(rig, tmp_path):
+    boot = tmp_path / "bootloader.bin"
+    boot.write_bytes(b"\xE9" + bytes(31))
+
+    class WithBootFiles(Core):
+        def support_files(self, chip, cache, on_line):
+            return {"0x1000": str(boot)}
+
+    r = rig(core=WithBootFiles())
+
+    assert r.flash(variant="fw_old_hardware.bin", flash_mode="full").ok
+    assert r.core.options[0]["support"] == {"0x1000": str(boot)}
+
+
 # -- what esptool said of what it wrote ---------------------------------------------------------
 
 @pytest.mark.parametrize("says, verified", [
