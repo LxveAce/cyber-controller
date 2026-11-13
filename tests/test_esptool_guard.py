@@ -12,6 +12,8 @@ import pytest
 from conftest import esptool_on_a_port
 
 flash_core = pytest.importorskip("src.core.flash_core")
+#: The only port a command of these tests names when it is handed to a real start. Should the
+#: guard ever fail, esptool finds no such port and ends. No name a real port can have is used.
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
 
 
@@ -54,9 +56,9 @@ def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
     with pytest.raises(FileNotFoundError):
         subprocess.run(flash_core.esptool_argv("--port", PORT, "flash_id"), capture_output=True)
     with pytest.raises(FileNotFoundError):
-        subprocess.Popen("python -m esptool --port COM5 flash_id")
-    assert len(refused) == 3
-    assert PORT in refused[0] and PORT in refused[1] and "COM5" in refused[2]
+        subprocess.Popen(f"python -m esptool --port {PORT} flash_id")
+    assert len(refused) == 3 and all(PORT in command for command in refused)
+    assert refused[2] == f"python -m esptool --port {PORT} flash_id"
     refused.clear()
 
 
