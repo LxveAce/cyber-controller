@@ -136,15 +136,28 @@ def _no_native_message_boxes(monkeypatch):
 _REAL_POPEN = subprocess.Popen
 
 
+#: What esptool can be asked that opens no port.
+_OPENS_NOTHING = ("version", "--help", "-h")
+
+
 def esptool_on_a_port(args) -> bool:
-    """True for a command that starts esptool and names a serial port."""
+    """True for a command that starts esptool in a way that can open a serial port.
+
+    That is every command but its version and its help. One that names no port is among them:
+    esptool then tries every serial port of the machine, one after the other.
+    """
     words = args.split() if isinstance(args, str) else [str(word) for word in args]
     if not words:
         return False
-    starts_it = ("--_run-esptool" in words
-                 or any(pair == ("-m", "esptool") for pair in zip(words, words[1:]))
-                 or Path(words[0]).stem.lower() == "esptool")
-    return starts_it and ("--port" in words or "-p" in words)
+    if "--_run-esptool" in words:
+        asked = words[words.index("--_run-esptool") + 1:]
+    elif ("-m", "esptool") in zip(words, words[1:]):
+        asked = words[list(zip(words, words[1:])).index(("-m", "esptool")) + 2:]
+    elif Path(words[0]).stem.lower() == "esptool":
+        asked = words[1:]
+    else:
+        return False
+    return not asked or asked[0] not in _OPENS_NOTHING
 
 
 def refusing_esptool(monkeypatch):
@@ -155,7 +168,7 @@ def refusing_esptool(monkeypatch):
     tool by mistake, because the stand-in it relied on is no longer what the code calls, would
     do that to one of them. Here such a start fails the way a missing program does, and the
     test fails when it ends. A test of the code that runs a tool puts a process of its own in
-    the place of ``subprocess.Popen``, and ``esptool version``, which names no port, is let
+    the place of ``subprocess.Popen``, and ``esptool version``, which opens nothing, is let
     through.
 
     Gives the list of what it refused, for the one test that is meant to try. The guard below
@@ -167,7 +180,7 @@ def refusing_esptool(monkeypatch):
         def __new__(cls, args, *_more, **_options):
             if esptool_on_a_port(args):
                 refused.append(args if isinstance(args, str) else " ".join(map(str, args)))
-                raise FileNotFoundError(2, "the test suite does not start esptool on a port")
+                raise FileNotFoundError(2, "the test suite does not start esptool near a port")
             return super().__new__(cls)
 
     monkeypatch.setattr(subprocess, "Popen", NoEsptoolOnAPort)

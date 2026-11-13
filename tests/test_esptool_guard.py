@@ -1,7 +1,8 @@
 """The suite's guard against esptool on a real serial port (``tests/conftest.py``).
 
-esptool resets the board on the port it is given and writes to it when told to. No test may
-start it there. These tests start no esptool: the guard refuses before a process exists.
+esptool resets the board on the port it is given and writes to it when told to, and with no
+port given it tries every port there is. No test may start it so. These tests start no esptool:
+the guard refuses before a process exists.
 """
 from __future__ import annotations
 
@@ -25,14 +26,26 @@ PORT = "NO-SUCH-PORT-FOR-A-TEST"
     (["esptool.py", "--port", "/dev/ttyUSB0", "flash_id"], True),
     (["C:/tools/esptool.exe", "--port", "COM7", "read_mac"], True),
     ("python -m esptool --port COM5 flash_id", True),
+    ([sys.executable, "-m", "esptool", "chip_id"], True),
+    ([sys.executable, "-m", "esptool"], True),
+    (["esptool", "--chip", "esp32", "erase_flash"], True),
+    (["CyberController.exe", "--_run-esptool", "flash_id"], True),
     ([sys.executable, "-m", "esptool", "version"], False),
+    ([sys.executable, "-m", "esptool", "--help"], False),
+    (["esptool.exe", "-h"], False),
+    (["CyberController.exe", "--_run-esptool", "version"], False),
     ([sys.executable, "-m", "pip", "--port", "x"], False),
     ([sys.executable, "-c", "print('esptool --port COM5')"], False),
     (["git", "status"], False),
     ([], False),
 ])
-def test_which_commands_are_esptool_on_a_port(command, is_one):
+def test_which_commands_start_esptool_where_it_can_open_a_port(command, is_one):
     assert esptool_on_a_port(command) is is_one
+
+
+def test_the_one_esptool_command_the_app_runs_without_a_board_is_let_through():
+    """``esptool_available`` asks for the version, to see whether the tool is there."""
+    assert not esptool_on_a_port(flash_core.esptool_argv("version"))
 
 
 def test_the_app_builds_the_commands_the_guard_knows(monkeypatch):
@@ -52,7 +65,7 @@ def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
     code = flash_core._run_stream(flash_core.esptool_argv("--port", PORT, "chip_id"), lines.append)
 
     assert code == 127, "the start is refused the way a missing program is"
-    assert any("does not start esptool on a port" in line for line in lines)
+    assert any("does not start esptool near a port" in line for line in lines)
     with pytest.raises(FileNotFoundError):
         subprocess.run(flash_core.esptool_argv("--port", PORT, "flash_id"), capture_output=True)
     with pytest.raises(FileNotFoundError):
