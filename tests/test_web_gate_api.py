@@ -21,6 +21,7 @@ CHANGES = {
     "/api/gate/password": {"new": "p-new"},
     "/api/gate/key": {"drive": "<the stick>"},
     "/api/gate/policy": {"policy": "either"},
+    "/api/gate/duress": {"threshold": "5", "again": "5"},
     "/api/gate/recovery-code": {},
     "/api/gate/recovery-code/confirm": {"code": "0000-0000-0000-0000-0000-0000-0000"},
     "/api/gate/recovery-code/drop": {},
@@ -382,3 +383,85 @@ def test_a_stick_that_cannot_be_written_is_reported_and_changes_nothing(home, ri
 
     assert answer.status_code == 500 and "Nothing was changed" in answer.get_json()["message"]
     assert not pk.is_configured() and not vault.exists()
+
+
+# -- the duress wipe ----------------------------------------------------------------------------
+
+def test_the_card_is_given_what_the_wipe_destroys_and_leaves_in_the_wipe_s_own_words(home, rig):
+    from src.security import duress_wipe
+
+    shown = rig.client.get("/api/gate/duress")
+
+    assert shown.status_code == 200
+    assert shown.get_json() == {
+        "threshold": 0, "floor": 3, "limit": 100,
+        "destroys": [item.words for item in duress_wipe.WIPED],
+        "keeps": [item.words for item in duress_wipe.KEPT]}
+    assert rig.app.test_client().get("/api/gate/duress").status_code == 401
+
+
+def test_the_duress_wipe_is_armed_changed_and_turned_off(home, rig):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+
+    armed = rig.post("/api/gate/duress", {"threshold": "5", "again": "5", "current": "p0"})
+    assert armed.status_code == 200
+    assert armed.get_json()["state"]["duress_threshold"] == 5
+    assert armed.get_json()["duress"]["threshold"] == 5 and pk.wipe_threshold() == 5
+
+    changed = rig.post("/api/gate/duress", {"threshold": "9", "again": "9", "current": "p0"})
+    assert changed.status_code == 200 and pk.wipe_threshold() == 9
+
+    off = rig.post("/api/gate/duress", {"threshold": "0", "current": "p0"})
+    assert off.status_code == 200 and pk.wipe_threshold() == 0, "off asks for no second number"
+    assert rig.audited() == ["access_gate_duress_wipe_set"] * 3
+    assert [details for _action, details in home.recorded()] == [
+        {"after_failures": 5}, {"after_failures": 9}, {"after_failures": 0}]
+
+
+@pytest.mark.parametrize("body, said", [
+    ({"threshold": "5"}, "second time"),
+    ({"threshold": "5", "again": "6"}, "second time"),
+    ({"threshold": "5", "again": "05"}, "second time"),
+    ({"threshold": "1", "again": "1"}, "3 or more"),
+    ({"threshold": "2", "again": "2"}, "3 or more"),
+    ({"threshold": "101", "again": "101"}, "whole number from 0 to 100"),
+    ({"threshold": "five", "again": "five"}, "whole number"),
+    ({"threshold": "-3", "again": "-3"}, "whole number"),
+    ({"threshold": "3.0", "again": "3.0"}, "whole number"),
+    ({"threshold": " 5", "again": " 5"}, "whole number"),
+    ({"threshold": "\u0665", "again": "\u0665"}, "whole number"),
+    ({"threshold": "1000", "again": "1000"}, "whole number"),
+    ({"threshold": "0000"}, "whole number"),
+    ({"threshold": "9" * 5000, "again": "9" * 5000}, "whole number"),
+    ({}, "whole number"),
+], ids=["not typed twice", "two numbers", "the same number written another way", "one", "two",
+        "beyond the limit", "a word", "below nought", "a fraction", "a space",
+        "a digit of another script", "four digits", "nought in four digits",
+        "more digits than can be read", "nothing"])
+def test_a_number_the_wipe_does_not_take_arms_nothing(home, rig, body, said):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+
+    answer = rig.post("/api/gate/duress", {**body, "current": "p0"})
+
+    assert answer.status_code == 400 and answer.get_json()["error"] == "invalid"
+    assert said in answer.get_json()["message"]
+    assert pk.wipe_threshold() == 0 and rig.audited() == []
+
+
+def test_a_number_that_is_not_text_is_refused(home, rig):
+    opened = home.with_password("p0")
+    unlocked(home, opened)
+
+    answer = rig.post("/api/gate/duress", {"threshold": 5, "again": 5, "current": "p0"})
+
+    assert answer.status_code == 400 and pk.wipe_threshold() == 0
+
+
+def test_no_wipe_is_armed_on_a_copy_with_no_gate(home, rig):
+    answer = rig.post("/api/gate/duress", {"threshold": "5", "again": "5"})
+
+    assert answer.status_code == 409 and answer.get_json()["error"] == "refused"
+    assert "Set a password or make a key first" in answer.get_json()["message"]
+    assert not home.gate_file.exists()

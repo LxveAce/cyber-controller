@@ -15,16 +15,19 @@ const withPassword = (extra = {}) => ({ ...NONE, state: 'configured', has_passwo
   vault_factors: ['password'], ...extra });
 const withBoth = (extra = {}) => withPassword({ has_key: true, key_id: 'CCK-AB12CD34', ...extra });
 const CODE = '7KQ2-M9XA-04TZ-HC3D-V8NP-6YRW-B1EF';
+const DURESS = { threshold: 0, floor: 3, limit: 100,
+  destroys: ['The encrypted vault.', "The access gate's settings.", 'The secure container.'],
+  keeps: ['Macros that are not encrypted.', "The app's log and the activity log."] };
 
 async function settle() { for (let n = 0; n < 30; n++) await Promise.resolve(); }
 
 /* The card on a page, with an app behind it that answers from `world` and from `answers`
    (a reply, or a function of what was sent). */
-async function page({ state = NONE, drives = ['E:\\'], answers = {}, copy } = {}) {
+async function page({ state = NONE, drives = ['E:\\'], duress = DURESS, answers = {}, copy } = {}) {
   const doc = fakeDocument();
   const root = doc.createElement('div');
   const calls = [], copied = [];
-  const world = { state, drives };
+  const world = { state, drives, duress };
   const reply = (status, body) => ({ status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
   const fetch = async (url, options = {}) => {
     const sent = options.body ? JSON.parse(options.body) : undefined;
@@ -36,6 +39,7 @@ async function page({ state = NONE, drives = ['E:\\'], answers = {}, copy } = {}
     }
     if (url === '/api/gate-status') return world.state === null ? reply(503, { error: 'unreadable' }) : reply(200, world.state);
     if (url === '/api/gate/drives') return reply(200, { drives: world.drives });
+    if (url === '/api/gate/duress') return world.duress === null ? reply(500, undefined) : reply(200, world.duress);
     throw new Error('the test has no answer for ' + url);
   };
   const card = gate.mount(doc, root, { fetch, csrf: 'tok',
@@ -135,7 +139,8 @@ test('what is offered follows the state, in one table', () => {
     current: { label: 'Current admin password, or the recovery code',
       note: 'With the key in its drive this can stay empty.' },
     password: 'Change the password', key: 'Make a new key', policy: true,
-    code: 'Make a new recovery code', dropCode: true, removeCode: true, removeGate: true });
+    code: 'Make a new recovery code', dropCode: true, removeCode: true, removeGate: true, duress: true });
+  assert.equal(gate.offers(NONE).duress, false, 'a wipe is offered with no gate for a wrong secret to be given to');
   assert.deepEqual(gate.offers(withPassword()).current, { label: 'Current admin password', note: '' });
 });
 
@@ -227,6 +232,7 @@ test('one change at a time: the buttons are off until the answer is in', async (
   const fetch = async (url, options = {}) => {
     if (url === '/api/gate-status') return { status: 200, json: async () => NONE };
     if (url === '/api/gate/drives') return { status: 200, json: async () => ({ drives: ['E:\\'] }) };
+    if (url === '/api/gate/duress') return { status: 200, json: async () => DURESS };
     posts.push(url);
     await waiting;
     return { status: 200, json: async () => ({ ok: true, state: withPassword() }) };
@@ -430,6 +436,106 @@ test('a gate with no vault behind it is removed without a word about a vault', a
   await p.press('Remove the access gate…');
   await p.press('Remove the gate');
   assert.equal(p.said(), 'The access gate is removed. The app starts without asking.');
+});
+
+// -- the duress wipe ------------------------------------------------------------------------------
+
+const listed = (p, label) => all(p.root, node => node.tagName === 'UL' && node.getAttribute('aria-label') === label)[0]
+  .children.map(item => item.textContent);
+const wipeNow = p => all(p.root, node => node.className.includes('gate-duress-now'))[0];
+const armed = (threshold, state = withPassword()) => ({ status: 200,
+  body: { ok: true, state: { ...state, duress_threshold: threshold }, duress: { ...DURESS, threshold } } });
+
+test('the wipe is shown with what it destroys and what it leaves, in the app\'s own words', async () => {
+  const p = await page({ state: withPassword() });
+
+  assert.ok(wipeNow(p).shown);
+  assert.equal(wipeNow(p).textContent, 'Duress wipe: off.');
+  assert.deepEqual(listed(p, 'What the wipe destroys'), DURESS.destroys);
+  assert.deepEqual(listed(p, 'What the wipe leaves'), DURESS.keeps);
+  assert.ok(p.texts().includes(gate.WIPE_CAVEAT));
+  assert.match(gate.WIPE_CAVEAT, /cannot be undone/);
+  assert.match(gate.WIPE_CAVEAT, /A stick that is not in does not/);
+  assert.match(gate.WIPE_CAVEAT, /solid-state drive/);
+});
+
+test('a wipe that is armed says after how many', async () => {
+  const p = await page({ state: withPassword({ duress_threshold: 7 }), duress: { ...DURESS, threshold: 7 } });
+
+  assert.equal(wipeNow(p).textContent, 'Duress wipe: on, after 7 wrong secrets in a row.');
+});
+
+test('no wipe is offered with no gate, or when the app\'s account of it cannot be read', async () => {
+  for (const world of [{ state: NONE }, { state: withPassword(), duress: null },
+    { state: withPassword(), duress: { ...DURESS, destroys: [] } },
+    { state: withPassword(), duress: { ...DURESS, threshold: '3' } }]) {
+    const p = await page(world);
+    assert.ok(!wipeNow(p).shown && !p.shown('Set the wipe'), JSON.stringify(world.duress));
+  }
+});
+
+test('the wipe is armed with the number typed twice, and the answer to the gate', async () => {
+  const p = await page({ state: withPassword(), answers: { '/api/gate/duress': (sent) => (sent ? armed(5) : { status: 200, body: DURESS }) } });
+  p.type('gate-current', 'p0');
+  p.type('gate-duress', '5');
+  p.type('gate-duress-again', '5');
+
+  await p.press('Set the wipe');
+
+  assert.deepEqual(p.posts().map(call => [call.url, call.body]), [['/api/gate/duress', { threshold: '5', again: '5', current: 'p0' }]]);
+  assert.equal(p.said(), 'The duress wipe is set: after 5 wrong secrets in a row the app destroys its keys.');
+  assert.equal(wipeNow(p).textContent, 'Duress wipe: on, after 5 wrong secrets in a row.');
+  assert.equal(p.field('gate-duress').value + p.field('gate-duress-again').value + p.field('gate-current').value, '');
+});
+
+test('a number that was not typed twice, or that the wipe does not take, is not sent', async () => {
+  const p = await page({ state: withPassword() });
+  for (const [typed, again, said] of [
+    ['5', '', 'Type the number a second time to turn the wipe on.'],
+    ['5', '6', 'Type the number a second time to turn the wipe on.'],
+    ['2', '2', 'Type a whole number: 0 for off, or 3 to 100.'],
+    ['101', '101', 'Type a whole number: 0 for off, or 3 to 100.'],
+    ['five', 'five', 'Type a whole number: 0 for off, or 3 to 100.'],
+    ['', '', 'Type a whole number: 0 for off, or 3 to 100.'],
+    ['-5', '-5', 'Type a whole number: 0 for off, or 3 to 100.']]) {
+    p.type('gate-duress', typed);
+    p.type('gate-duress-again', again);
+    await p.press('Set the wipe');
+    assert.equal(p.said(), said, typed + ' and ' + again);
+  }
+  assert.deepEqual(p.posts(), []);
+});
+
+test('turning the wipe off asks for no second number', async () => {
+  const p = await page({ state: withPassword({ duress_threshold: 7 }), duress: { ...DURESS, threshold: 7 },
+    answers: { '/api/gate/duress': (sent) => (sent ? armed(0) : { status: 200, body: { ...DURESS, threshold: 7 } }) } });
+  p.type('gate-current', 'p0');
+  p.type('gate-duress', '0');
+
+  await p.press('Set the wipe');
+
+  assert.deepEqual(p.posts()[0].body, { threshold: '0', current: 'p0' });
+  assert.equal(p.said(), 'The duress wipe is off.');
+  assert.equal(wipeNow(p).textContent, 'Duress wipe: off.');
+});
+
+test('what the app says when it refuses a number is shown, and the wipe stays as it was', async () => {
+  const refused = { status: 400, body: { error: 'invalid', message: 'The wipe threshold is 0 for off, or 3 or more.' } };
+  const p = await page({ state: withPassword(), answers: { '/api/gate/duress': (sent) => (sent ? refused : { status: 200, body: DURESS }) } });
+  p.type('gate-duress', '5');
+  p.type('gate-duress-again', '5');
+
+  await p.press('Set the wipe');
+
+  assert.equal(p.said(), refused.body.message);
+  assert.equal(wipeNow(p).textContent, 'Duress wipe: off.');
+});
+
+test('a copy that was wiped offers nothing', async () => {
+  const p = await page({ state: { ...NONE, state: 'wiped', wiped_after: 3, wiped_at: 1763000000, left_after_wipe: 0 } });
+
+  assert.match(p.words(), /^This copy destroyed its keys after 3 failed unlocks\./);
+  assert.deepEqual(all(p.root, node => node.tagName === 'BUTTON' && node.shown), []);
 });
 
 // -- the page -------------------------------------------------------------------------------------

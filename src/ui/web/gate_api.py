@@ -16,15 +16,27 @@ where the gate is asked.
 """
 from __future__ import annotations
 
+import re
 from ipaddress import ip_address
 from typing import Any, Callable
 
 from flask import jsonify, request
 
-from src.security import access_gate, gate_admin
+from src.security import access_gate, duress_wipe, gate_admin
 from src.security import physical_key as pk
 
 _FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
+_NOT_A_NUMBER = (f"The number of wrong secrets is a whole number: 0 for off, or "
+                 f"{duress_wipe.FLOOR} to {duress_wipe.LIMIT}.")
+
+
+def duress() -> dict:
+    """The duress wipe as the card shows it: the number it is set to, the numbers it takes, and
+    what it destroys and leaves, in the wipe's own words."""
+    return {"threshold": pk.wipe_threshold(), "floor": duress_wipe.FLOOR,
+            "limit": duress_wipe.LIMIT,
+            "destroys": [item.words for item in duress_wipe.WIPED],
+            "keeps": [item.words for item in duress_wipe.KEPT]}
 
 
 class _Refused(Exception):
@@ -159,6 +171,35 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         except ValueError as unusable:
             raise _Refused(400, "invalid", str(unusable)) from None
         return done()
+
+    @app.route("/api/gate/duress")
+    @requires_auth
+    def gate_duress():
+        return jsonify(duress())
+
+    @app.route("/api/gate/duress", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def gate_duress_set():
+        # The number is typed twice to turn the wipe on: one request sent by mistake must not
+        # arm something that destroys the vault.
+        here()
+        data = sent("threshold", "again", "current")
+        typed = data.get("threshold")
+        if type(typed) is not str or not re.fullmatch("[0-9]{1,3}", typed):
+            raise _Refused(400, "invalid", _NOT_A_NUMBER)
+        threshold = int(typed)
+        if threshold and data.get("again") != typed:
+            raise _Refused(400, "invalid", "Type the number a second time to turn the wipe on. "
+                           "The two were not the same.")
+        proved(data)
+        try:
+            change(lambda: gate_admin.set_duress_wipe(threshold))
+        except ValueError as unusable:
+            said = str(unusable)
+            raise _Refused(400, "invalid", said[:1].upper() + said[1:] + ".") from None
+        return done(duress=duress())
 
     @app.route("/api/gate/recovery-code", methods=["POST"])
     @requires_auth

@@ -46,6 +46,30 @@
   const POLICIES = [
     ["both", "the password and the key"], ["either", "the password or the key"],
     ["password", "the password alone"], ["key", "the key alone"]];
+  const WIPE_CAVEAT = "A wipe cannot be undone. With the keys gone nobody can read what they " +
+    "protected, you included. Only a wrong password, a wrong recovery code or another gate's key " +
+    "counts toward it. A stick that is not in does not. On a solid-state drive, laboratory tools " +
+    "may still recover what was overwritten.";
+
+  /* The wipe as the app sent it, or null when it is not something this card can show. */
+  function readDuress(data) {
+    const words = list => Array.isArray(list) && list.length > 0 && list.every(item => typeof item === "string" && item);
+    if (!data || typeof data !== "object") return null;
+    const whole = value => Number.isInteger(value) && value >= 0;
+    if (!whole(data.threshold) || !whole(data.floor) || !whole(data.limit)) return null;
+    if (!words(data.destroys) || !words(data.keeps)) return null;
+    return { threshold: data.threshold, floor: data.floor, limit: data.limit,
+      destroys: data.destroys.slice(), keeps: data.keeps.slice() };
+  }
+
+  /* What is said before a number goes to the app, or "" when it may go. */
+  function duressRefusal(duress, typed, again) {
+    if (!/^[0-9]{1,3}$/.test(typed) || (Number(typed) !== 0 && (Number(typed) < duress.floor || Number(typed) > duress.limit))) {
+      return "Type a whole number: 0 for off, or " + duress.floor + " to " + duress.limit + ".";
+    }
+    if (Number(typed) !== 0 && again !== typed) return "Type the number a second time to turn the wipe on.";
+    return "";
+  }
 
   function asked(state) {
     const password = "the admin password";
@@ -61,6 +85,16 @@
   function summary(state) {
     if (!state || typeof state !== "object") return UNREADABLE;
     if (state.state === "corrupt") return CORRUPT;
+    if (state.state === "wiped") {
+      const after = Number.isInteger(state.wiped_after) ? " after " + state.wiped_after + " failed unlocks" : "";
+      const left = Number.isInteger(state.left_after_wipe) && state.left_after_wipe > 0 ? state.left_after_wipe : 0;
+      return left ?
+        "This copy began to destroy its keys" + after + " and did not finish: " + left + " protected file" +
+          (left === 1 ? " is" : "s are") + " still there. It will not start again until it is started fresh " +
+          "with --reset-after-wipe, or a gate is put back with --recover-gate." :
+        "This copy destroyed its keys" + after + ". Nothing that was protected can be recovered. It will " +
+          "not start again until it is started fresh with --reset-after-wipe.";
+    }
     const notes = [];
     if (state.state === "unconfigured") {
       notes.push("No access gate is set. Cyber Controller starts without asking.");
@@ -91,7 +125,7 @@
     if (state.vault === "absent") notes.push("There is no encrypted vault yet. One is made at the next unlock.");
     if (state.change_pending) notes.push("A change was cut short. It is finished or dropped at the next unlock.");
     if (Number.isInteger(state.duress_threshold) && state.duress_threshold > 0) {
-      notes.push("Duress wipe after " + state.duress_threshold + " failed attempts in a row.");
+      notes.push("Duress wipe after " + state.duress_threshold + " wrong secrets in a row.");
     }
     return notes.join(" ");
   }
@@ -100,7 +134,7 @@
      corrupt, and for a vault with no gate in front of it: those are for --recover-gate. */
   function offers(state) {
     const none = { any: false, current: null, password: null, key: null, policy: false,
-      code: null, dropCode: false, removeCode: false, removeGate: false };
+      code: null, dropCode: false, removeCode: false, removeGate: false, duress: false };
     if (!state || typeof state !== "object") return none;
     const set = state.state === "configured" && !!asked(state);
     const stranded = state.vault !== "absent" && state.vault_kept_open !== true;
@@ -121,6 +155,7 @@
       dropCode: state.recovery_unconfirmed === true,
       removeCode: state.has_recovery === true,
       removeGate: true,
+      duress: true,
     };
   }
 
@@ -161,6 +196,7 @@
 
     let state = null, read = false, elsewhere = false, busy = false;
     let shownCode = null;       // a recovery code, from the answer that made it until its box is closed
+    let duress = null;          // the wipe as the app describes it, or null when that could not be read
     let removing = false;       // the warning before the gate is removed is open
 
     const words = el("div", "kv gate-summary");
@@ -244,10 +280,44 @@
     removeBox.appendChild(row(removeGate));
     removeBox.appendChild(warning);
 
+    // The duress wipe: what it is set to, the number typed twice to turn it on, and what it
+    // destroys and leaves, in the words the app sent.
+    const duressNow = el("div", "kv gate-duress-now");
+    const duressLabel = el("label", "dim", "Wrong secrets in a row before the app destroys its keys");
+    duressLabel.htmlFor = "gate-duress";
+    const duressAgainLabel = el("label", "dim", "The same number again, to turn it on");
+    duressAgainLabel.htmlFor = "gate-duress-again";
+    const number = id => {
+      const input = el("input", "field mono");
+      input.id = id;
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.maxLength = 3;
+      input.autocomplete = "off";
+      return input;
+    };
+    const duressNumber = number("gate-duress"), duressAgain = number("gate-duress-again");
+    const setDuress = button("Set the wipe", "btn sm warn");
+    const destroys = el("ul", "footnote gate-duress-list"), keeps = el("ul", "footnote gate-duress-list");
+    destroys.setAttribute("aria-label", "What the wipe destroys");
+    keeps.setAttribute("aria-label", "What the wipe leaves");
+    const duressBox = el("div", "gate-part gate-duress");
+    duressBox.appendChild(duressNow);
+    duressBox.appendChild(row(duressLabel, duressNumber, duressAgainLabel, duressAgain, setDuress));
+    duressBox.appendChild(el("div", "footnote", "It destroys:"));
+    duressBox.appendChild(destroys);
+    duressBox.appendChild(el("div", "footnote", "It leaves:"));
+    duressBox.appendChild(keeps);
+    duressBox.appendChild(el("div", "footnote", WIPE_CAVEAT));
+    const listed = (list, words) => {
+      list.textContent = "";
+      words.forEach(item => list.appendChild(el("li", "", item)));
+    };
+
     const said = el("div", "footnote gate-said");
     said.setAttribute("role", "status");
 
-    [currentBox, passwordBox, keyBox, policyBox, codeBox, shown, removeBox].forEach(part => forms.appendChild(part));
+    [currentBox, passwordBox, keyBox, policyBox, codeBox, shown, duressBox, removeBox].forEach(part => forms.appendChild(part));
     root.textContent = "";
     [words, elsewhereNote, forms, said].forEach(part => root.appendChild(part));
 
@@ -275,10 +345,19 @@
       shown.hidden = shownCode === null;
       codeText.textContent = shownCode || "";
       removeBox.hidden = !offered.removeGate;
+      duressBox.hidden = !offered.duress || duress === null;
+      if (duress !== null) {
+        duressNow.textContent = duress.threshold > 0 ?
+          "Duress wipe: on, after " + duress.threshold + " wrong secrets in a row." : "Duress wipe: off.";
+        duressLabel.textContent = "Wrong secrets in a row before the app destroys its keys (0 is off, or " +
+          duress.floor + " to " + duress.limit + ")";
+        listed(destroys, duress.destroys);
+        listed(keeps, duress.keeps);
+      }
       warning.hidden = !removing;
       removeGate.hidden = removing;
       [setPassword, makeKey, lookAgain, applyPolicy, makeCode, dropCode, removeCode, confirmCode,
-        reallyRemove, removeGate].forEach(control => { control.disabled = busy; });
+        reallyRemove, removeGate, setDuress].forEach(control => { control.disabled = busy; });
     }
 
     async function ask(path, body) {
@@ -325,12 +404,19 @@
       });
     }
 
+    function loadDuress() {
+      return ask("/api/gate/duress").then(answer => {
+        duress = answer.ok ? readDuress(answer.data) : null;
+        render();
+      });
+    }
+
     function refresh() {
       return ask("/api/gate-status").then(answer => {
         state = answer.ok ? answer.data : null;
         read = true;
         render();
-        return loadDrives();
+        return loadDrives().then(loadDuress);
       });
     }
 
@@ -410,6 +496,19 @@
         return "The gate accepts no recovery code any more.";
       });
     });
+    setDuress.addEventListener("click", () => {
+      if (duress === null) return;
+      const typed = duressNumber.value.trim(), again = duressAgain.value.trim();
+      const refusal = duressRefusal(duress, typed, again);
+      if (refusal) { say(refusal); return; }
+      const on = Number(typed) !== 0;
+      change("/api/gate/duress", { threshold: typed, ...(on ? { again } : {}), ...typedCurrent() }, data => {
+        duress = readDuress(data.duress) || duress;
+        duressNumber.value = duressAgain.value = "";
+        return on ? "The duress wipe is set: after " + Number(typed) + " wrong secrets in a row the app destroys its keys." :
+          "The duress wipe is off.";
+      });
+    });
     removeGate.addEventListener("click", () => { removing = true; say(""); render(); });
     keepGate.addEventListener("click", () => { removing = false; render(); });
     reallyRemove.addEventListener("click", () => {
@@ -426,5 +525,6 @@
     return { refresh };
   }
 
-  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, summary, offers, endsAs, mount };
+  return { UNREADABLE, CORRUPT, ELSEWHERE, REMOVE_WARNING, CODE_ADVICE, WIPE_CAVEAT, summary, offers, endsAs,
+    readDuress, duressRefusal, mount };
 });

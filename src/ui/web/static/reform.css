@@ -437,6 +437,10 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .gate-code-text{font-size:16px;letter-spacing:.04em;overflow-wrap:anywhere;user-select:all;margin-bottom:6px}
 .gate-warning .kv{color:var(--amber);margin-bottom:8px}
 .gate-said{min-height:14px;margin-top:8px;overflow-wrap:anywhere}
+.gate-duress-now{margin-bottom:8px}
+.gate-duress .gate-row .field{flex:0 1 90px}
+.gate-duress-list{margin:2px 0 6px;padding-left:18px}
+.gate-duress-list li{margin:2px 0}
 .switch-spaced{margin-bottom:6px}
 
 /* SETTINGS: the activity log card (activity_log.js) */
