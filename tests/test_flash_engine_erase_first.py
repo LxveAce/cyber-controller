@@ -1,11 +1,13 @@
-"""FlashEngine single-flash path must HONOR profile.erase_first — never silently skip it.
+"""A flash through the engine honours ``erase_first``, and never skips it without a word.
 
-Regression: FirmwareProfile.from_file parses ``erase_first`` from the profile JSON, but no
-FlashEngine backend ever read it (only BatchFlasher honored its own independent FlashJob.erase_first).
-So a single flash via ``FlashEngine.flash(port, profile)`` — the UI single-flash path — reflashed the
-board WITHOUT the requested wipe, leaving stale NVS/SPIFFS/credential data behind while still reporting
-"Flash complete". This mirrors the guard BatchFlasher._flash_one already enforces: a requested wipe that
-FAILS must abort the flash, not be masked by a later successful write. Network + esptool fully mocked."""
+``FirmwareProfile.from_file`` reads ``erase_first`` from the profile, and for a long time no
+backend of the engine looked at it: a single flash wrote over the old NVS, SPIFFS and user data
+and said "Flash complete". The erase is part of esptool's own write now (``--erase-all``): one
+call, in which esptool makes its checks, erases the whole flash and writes. An erase of its own
+before the write left an erased board behind whenever the write then did not happen.
+
+The network and esptool are stood in for.
+"""
 
 from __future__ import annotations
 
@@ -17,8 +19,8 @@ from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
 
 def _local_profile(tmp_path, **over) -> FirmwareProfile:
-    """A minimal esptool profile that flashes an explicit local .bin (the simplest esptool
-    sub-path — no release fetch/download needed). Chip is pinned so no chip-detect runs."""
+    """A profile that flashes a file of its own, the shortest way through the esptool path. The
+    chip is named, and the board is stood in for."""
     p = tmp_path / "app.bin"
     p.write_bytes(b"\x00" * 16)
     kw = dict(backend="esptool", chip="esp32", local_path=str(p), erase_first=True)
@@ -26,67 +28,53 @@ def _local_profile(tmp_path, **over) -> FirmwareProfile:
     return FirmwareProfile(**kw)
 
 
-def test_erase_first_runs_before_the_flash(monkeypatch, tmp_path):
-    """erase_first=True must run a full erase BEFORE the write, then flash (order matters)."""
-    order: list[str] = []
+class _Custom:
+    """Stands in for flash_core's profile of a local file. Notes the options of each write."""
 
-    def fake_erase(port, chip, on_line):
-        order.append("erase")
-        return 0
+    def __init__(self, code: int = 0):
+        self.code, self.writes = code, []
 
-    class FakeCustom:
-        def flash_local(self, port, chip, app_path, on_line, app_offset="0x0", baud=921600,
-                        support=None, flash_freq=None, extra_args=None):
-            order.append("flash")
-            return 0
+    def flash_local(self, port, chip, app_path, on_line, app_offset="0x0", baud=921600,
+                    support=None, flash_freq=None, extra_args=None):
+        self.writes.append(extra_args)
+        return self.code
 
-    monkeypatch.setattr(flash_core, "erase", fake_erase)
-    monkeypatch.setattr(flash_core, "get_profile", lambda pid: FakeCustom())
+
+@pytest.fixture
+def custom(monkeypatch):
+    def install(code: int = 0) -> _Custom:
+        stand_in = _Custom(code)
+        monkeypatch.setattr(flash_core, "get_profile", lambda pid: stand_in)
+        monkeypatch.setattr(flash_core, "erase", lambda port, chip, on_line: pytest.fail(
+            "the engine started an erase of its own before the write"))
+        return stand_in
+
+    return install
+
+
+def test_the_erase_is_part_of_the_one_write(custom, tmp_path):
+    stand_in = custom()
 
     ok = FlashEngine().flash("COM5", _local_profile(tmp_path, erase_first=True))
 
     assert ok is True
-    assert order == ["erase", "flash"], "erase must run, and BEFORE the flash write"
+    assert stand_in.writes == [["--erase-all"]], "one write, with the erase in it"
 
 
-def test_failed_erase_aborts_flash_and_reports_failure(monkeypatch, tmp_path):
-    """A requested wipe that FAILS (rc != 0) must abort — the flash must NOT run and the op
-    must report failure (never a masked 'Flash complete' over stale flash)."""
-    flash_ran: list[bool] = []
-
-    def fake_erase(port, chip, on_line):
-        return 1  # transient reset-into-bootloader failure
-
-    class FakeCustom:
-        def flash_local(self, *a, **k):
-            flash_ran.append(True)
-            return 0
-
-    monkeypatch.setattr(flash_core, "erase", fake_erase)
-    monkeypatch.setattr(flash_core, "get_profile", lambda pid: FakeCustom())
+def test_a_write_that_fails_with_the_erase_in_it_is_reported_as_failed(custom, tmp_path):
+    """esptool ends the call when its erase fails, so nothing is written over stale flash and
+    nothing reads "Flash complete"."""
+    stand_in = custom(code=2)
 
     ok = FlashEngine().flash("COM5", _local_profile(tmp_path, erase_first=True))
 
-    assert ok is False, "a failed erase must fail the flash, not report success"
-    assert not flash_ran, "the flash must NOT run after a failed erase"
+    assert ok is False and len(stand_in.writes) == 1
 
 
-def test_no_erase_when_flag_is_false(monkeypatch, tmp_path):
-    """Control: erase_first=False must NOT erase (the flag gates the wipe, nothing else does)."""
-    erased: list[bool] = []
-
-    def fake_erase(port, chip, on_line):
-        erased.append(True)
-        return 0
-
-    class FakeCustom:
-        def flash_local(self, *a, **k):
-            return 0
-
-    monkeypatch.setattr(flash_core, "erase", fake_erase)
-    monkeypatch.setattr(flash_core, "get_profile", lambda pid: FakeCustom())
+def test_no_erase_when_the_profile_does_not_ask_for_one(custom, tmp_path):
+    stand_in = custom()
 
     ok = FlashEngine().flash("COM5", _local_profile(tmp_path, erase_first=False))
 
     assert ok is True
-    assert not erased, "erase must NOT run when erase_first is False"
+    assert stand_in.writes == [None], "the flag gates the erase, and nothing else adds one"

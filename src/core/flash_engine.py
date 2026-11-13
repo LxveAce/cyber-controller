@@ -493,10 +493,9 @@ class FlashEngine:
         #: What every exit before the write answers with: the flash failed, nothing was written.
         unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
-        # The full wipe a profile asks for (erase_first) is made at the last moment, when the
-        # write is about to follow it. A flash that is refused, or that cannot get its file,
-        # has erased nothing.
-        wipe = self._wipe_asked_for(port, chip, profile, on_line)
+        # The full erase a profile asks for (erase_first) is part of the write. A flash that is
+        # refused here, or that esptool refuses, has erased nothing.
+        options = self._write_options(profile, on_line)
 
         # Local-file flash (explicit .bin) — merged image at 0x0 by default, so it hits the same
         # FLASH-MERGED-4MB trap as a downloaded merged image (a .bin built for a 16MB board boot-loops
@@ -509,8 +508,8 @@ class FlashEngine:
                 image, on_line, progress,
                 lambda capture: custom.flash_local(
                     port, chip, profile.local_path, capture, baud=profile.baud,
-                    extra_args=profile.extra_args or None),
-                flash_mb=flash_mb, chip=chip, wipe=wipe,
+                    extra_args=options or None),
+                flash_mb=flash_mb, chip=chip,
             )
 
         # Download-and-flash via the proven per-profile logic in flash_core.
@@ -631,33 +630,26 @@ class FlashEngine:
             image, on_line, progress,
             lambda capture: core.flash_assets(
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
-                support=support, app_offset=app_offset, extra_args=profile.extra_args or None,
+                support=support, app_offset=app_offset, extra_args=options or None,
             ),
-            flash_mb=flash_mb, chip=chip, wipe=wipe,
+            flash_mb=flash_mb, chip=chip,
         )
 
     @staticmethod
-    def _wipe_asked_for(port: str, chip: str, profile: FirmwareProfile,
-                        on_line: Callable[[str], None]) -> Callable[[], int] | None:
-        """The full erase *profile* asks for, as something to run just before the write.
+    def _write_options(profile: FirmwareProfile, on_line: Callable[[str], None]) -> list[str]:
+        """The options *profile* adds to esptool's write, with the full erase when it asks for one.
 
         erase_first clears what a merged or app reflash does not overwrite: NVS, SPIFFS, user
-        data. Returns None when the profile does not ask for it. The wipe gives esptool's exit
-        code, and one that failed ends the flash, so that stale data is not left behind under
-        a "Flash complete".
+        data. It goes to the write as ``--erase-all``, so that there is one esptool call:
+        esptool checks the images and the board, then erases the whole flash, then writes. An
+        erase of its own before the write left an erased board behind whenever the write then
+        did not happen.
         """
-        if not getattr(profile, "erase_first", False):
-            return None
-
-        def wipe() -> int:
-            on_line(f"[erase] erasing flash on {port} before flashing...")
-            code = flash_core.erase(port, chip, on_line)
-            if code != 0:
-                on_line(f"[error] erase failed (exit {code}) — "
-                        "refusing to reflash over stale flash")
-            return code
-
-        return wipe
+        options = list(getattr(profile, "extra_args", None) or [])
+        if getattr(profile, "erase_first", False) and not {"--erase-all", "-e"} & set(options):
+            on_line("[erase] the whole flash is erased before the write, in the same esptool call")
+            options.append("--erase-all")
+        return options
 
     @staticmethod
     def _refused(progress: ProgressCallback | None, message: str, *, chip: str = "",
@@ -723,7 +715,6 @@ class FlashEngine:
         *,
         flash_mb: int | None = None,
         chip: str = "",
-        wipe: Callable[[], int] | None = None,
     ) -> FlashOutcome:
         """FLASH-MERGED-4MB: run a flash (`run(capture) -> rc`) and hold what a merged image asks
         of the flash against what the board has. A merged build for a 16MB board writes and
@@ -737,9 +728,6 @@ class FlashEngine:
         does the verdict on a header that esptool said it left as it was.
         (Auto-patching the header to the real size is a separate owner-gated change; we never
         alter what bytes get written.)
-
-        *wipe* is the full erase a profile asks for. It is made here, after the refusal and
-        just before the write, and a wipe that fails ends the flash.
 
         The outcome also says whether esptool verified every region it wrote."""
         needs_mb = flash_core.flash_needed_mb(image)
@@ -759,9 +747,7 @@ class FlashEngine:
             regions.line(line)
             on_line(line)
 
-        rc = wipe() if wipe else 0
-        if rc == 0:
-            rc = run(capture)
+        rc = run(capture)
         needs_mb = flash_core.flash_needed_mb(image, header_kept=header_kept[0])
         warn = flash_core.flash_size_mismatch_warning(needs_mb, detected_mb[0]) if rc == 0 else None
         if warn:
@@ -807,9 +793,10 @@ class FlashEngine:
         image = self._merged_image(getattr(custom, "image_model", None), path, chip)
         return self._flash_with_size_warning(
             image, on_line, progress,
-            lambda capture: custom.flash_local(port, chip, path, capture, baud=profile.baud),
+            lambda capture: custom.flash_local(
+                port, chip, path, capture, baud=profile.baud,
+                extra_args=self._write_options(profile, on_line) or None),
             ok_msg="Flash complete (offline vault)", flash_mb=flash_mb, chip=chip,
-            wipe=self._wipe_asked_for(port, chip, profile, on_line),
         )
 
     @staticmethod

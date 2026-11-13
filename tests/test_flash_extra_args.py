@@ -63,6 +63,17 @@ def test_esp32div_override_forwards_extra_args():
     assert "--flash_freq" in argv, "the override's own flash_freq must still be applied"
 
 
+def test_the_full_erase_is_an_option_of_the_write_itself():
+    """What the engine hands over for a profile's erase_first. esptool takes --erase-all before
+    the first address of write_flash, in 4.7 and in 5, and no erase of its own is started."""
+    prof = flash_core.get_profile("marauder")
+    argv = _capture_argv(prof, mode="app", extra_args=["--erase-all"])
+
+    at = argv.index("--erase-all")
+    assert argv.index("write_flash") < at < argv.index("APP.bin") - 1
+    assert argv.count("--erase-all") == 1 and "erase_flash" not in argv
+
+
 def test_no_extra_args_leaves_argv_unchanged():
     """Control: with no extra_args the write_flash argv carries no stray tokens (default None)."""
     prof = flash_core.get_profile("marauder")

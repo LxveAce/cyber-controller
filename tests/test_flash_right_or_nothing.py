@@ -45,7 +45,7 @@ class Core:
 
     def __init__(self, builds=BUILDS, says=VERIFIED, code=0):
         self.builds, self.says, self.code = list(builds), list(says), code
-        self.fetched, self.written = 0, []
+        self.fetched, self.written, self.options = 0, [], []
 
     def latest_release(self):
         self.fetched += 1
@@ -65,6 +65,7 @@ class Core:
 
     def flash_assets(self, port, chip, app_path, on_line, **options):
         self.written.append((port, chip, Path(app_path).name))
+        self.options.append(options)
         for line in self.says:
             on_line(line)
         return self.code
@@ -519,118 +520,100 @@ def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):
     assert engine._resolve_variant(WithDefault(), BUILDS, "esp32", "", lines.append) == BUILDS[0]
 
 
-# -- the wipe a profile asks for ------------------------------------------------------------------
+# -- the erase a profile asks for ---------------------------------------------------------------
+# The rig fails a test in which the engine starts an erase of its own (``flash_core.erase``).
 
-def wipes(monkeypatch, code=0) -> list:
-    """Stand in for the full erase, after the rig is made. Gives the list of the wipes made."""
-    made: list = []
-
-    def erase(port, chip, on_line):
-        made.append((port, chip))
-        return code
-
-    monkeypatch.setattr(flash_core, "erase", erase)
-    return made
-
-
-def test_the_wipe_comes_after_the_download_and_just_before_the_write(rig, monkeypatch):
+def test_the_erase_a_profile_asks_for_is_part_of_the_write(rig):
     r = rig()
-    order: list[str] = []
-
-    def noting(what, then):
-        def step(*args, **options):
-            order.append(what)
-            return then(*args, **options)
-        return step
-
-    monkeypatch.setattr(flash_core, "download_variant_image",
-                        noting("download", flash_core.download_variant_image))
-    monkeypatch.setattr(flash_core, "erase", noting("wipe", lambda port, chip, on_line: 0))
-    monkeypatch.setattr(r.core, "flash_assets", noting("write", r.core.flash_assets))
 
     outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 
-    assert outcome.ok and order == ["download", "wipe", "write"]
-    assert "[erase] erasing flash on PORT-OF-A-TEST before flashing..." in r.lines
+    assert outcome.ok and len(r.core.written) == 1
+    assert r.core.options[0]["extra_args"] == ["--erase-all"]
+    assert "[erase] the whole flash is erased before the write, in the same esptool call" in r.lines
 
 
-def test_the_wipe_names_the_chip_the_board_said_it_is(rig, monkeypatch):
-    r = rig(board=("esp32s3", 8))
-    made = wipes(monkeypatch)
-
-    assert r.flash(erase_first=True).ok
-    assert made == [(PORT, "esp32s3")]
-
-
-def test_a_flash_that_has_to_ask_has_erased_nothing(rig, monkeypatch):
+def test_no_erase_is_made_that_the_profile_did_not_ask_for(rig):
     r = rig()
-    made = wipes(monkeypatch)
 
-    outcome = r.flash(erase_first=True)
-
-    assert outcome.choose_from and outcome.wrote is False
-    assert made == [] and r.nothing_happened()
+    assert r.flash(variant="fw_old_hardware.bin").ok
+    assert r.core.options[0]["extra_args"] is None
+    assert not any(line.startswith("[erase]") for line in r.lines)
 
 
-def test_a_build_for_another_chip_is_refused_before_the_wipe(rig, monkeypatch):
-    r = rig(board=("esp32s3", 8))
-    made = wipes(monkeypatch)
+def test_the_options_of_a_profile_stay_with_the_erase(rig):
+    r = rig()
 
-    outcome = r.flash(erase_first=True, variant="fw_cyd_2432S028.bin")
+    r.flash(erase_first=True, variant="fw_old_hardware.bin", extra_args=["--flash_mode", "dio"])
+    r.flash(variant="fw_old_hardware.bin", extra_args=["--flash_mode", "dio"])
 
-    assert outcome.ok is False and outcome.wrote is False and made == []
+    assert r.core.options[0]["extra_args"] == ["--flash_mode", "dio", "--erase-all"]
+    assert r.core.options[1]["extra_args"] == ["--flash_mode", "dio"]
 
 
-def test_an_image_too_large_is_refused_before_the_wipe(rig, monkeypatch, tmp_path):
-    mine = tmp_path / "mine.bin"
-    mine.write_bytes(merged(4))
-    r = rig(board=("esp32", 4), image=merged(4))
-    made = wipes(monkeypatch)
+@pytest.mark.parametrize("given", ["--erase-all", "-e"])
+def test_an_erase_the_profile_already_asks_esptool_for_is_not_asked_for_twice(rig, given):
+    r = rig()
 
-    downloaded = r.flash(erase_first=True, variant="fw_old_hardware.bin")
-    own = r.flash(erase_first=True, local_path=str(mine))
+    r.flash(erase_first=True, variant="fw_old_hardware.bin", extra_args=[given])
 
-    assert downloaded.wrote is False and own.wrote is False
-    assert made == [] and r.core.written == []
+    assert r.core.options[0]["extra_args"] == [given]
+
+
+@pytest.mark.parametrize("board, image, asked", [
+    (("esp32", 4), merged(2), {}),
+    (("esp32s3", 8), merged(2), {"variant": "fw_cyd_2432S028.bin"}),
+    (("esp32", 4), merged(4), {"variant": "fw_old_hardware.bin"}),
+    (("esp32", 4), merged(2, partitions_end=0x800000), {"variant": "fw_old_hardware.bin"}),
+    ((None, None), merged(2), {"variant": "fw_old_hardware.bin"}),
+], ids=["it has to ask", "a build for another chip", "a header too large", "partitions too large",
+        "a board that does not answer"])
+def test_a_flash_that_is_refused_has_erased_nothing(rig, board, image, asked):
+    """The erase is in the write, and a flash that is refused never gets to a write."""
+    r = rig(board=board, image=image)
+
+    outcome = r.flash(erase_first=True, **asked)
+
+    assert outcome.ok is False and outcome.wrote is False
+    assert r.core.written == [] and r.core.options == []
 
 
 def test_a_download_that_fails_has_erased_nothing(rig, monkeypatch):
     r = rig()
-    made = wipes(monkeypatch)
     monkeypatch.setattr(flash_core, "download_variant_image", no_network)
 
     outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 
-    assert outcome.ok is False and outcome.wrote is False and made == []
+    assert outcome.ok is False and outcome.wrote is False and r.core.written == []
 
 
-def test_a_copy_kept_for_offline_use_is_written_after_the_wipe_too(rig, monkeypatch, tmp_path):
+def test_a_file_of_ones_own_is_erased_for_in_its_write(rig, tmp_path):
+    mine = tmp_path / "mine.bin"
+    mine.write_bytes(merged(2))
+    r = rig()
+
+    outcome = r.flash(erase_first=True, local_path=str(mine))
+
+    assert outcome.ok and r.core.written == [(PORT, "esp32", "mine.bin")]
+    assert r.core.options[0]["extra_args"] == ["--erase-all"]
+
+
+def test_a_copy_kept_for_offline_use_is_erased_for_in_its_write(rig, monkeypatch, tmp_path):
     kept = tmp_path / "kept.bin"
     kept.write_bytes(merged(2))
     r = rig()
-    made = wipes(monkeypatch)
     monkeypatch.setattr(r.core, "latest_release", no_network)
 
     outcome = r.flash(erase_first=True, offline_fallback_path=str(kept))
 
-    assert outcome.ok and made == [(PORT, "esp32")]
-    assert r.core.written == [(PORT, "esp32", "kept.bin")]
+    assert outcome.ok and r.core.written == [(PORT, "esp32", "kept.bin")]
+    assert r.core.options[0]["extra_args"] == ["--erase-all"]
 
 
-def test_a_wipe_that_failed_ends_the_flash_and_is_not_nothing_written(rig, monkeypatch):
-    r = rig()
-    made = wipes(monkeypatch, code=2)
+def test_a_write_that_fails_with_the_erase_in_it_is_a_flash_that_failed(rig):
+    r = rig(core=Core(says=["A fatal error occurred: Failed to enter flash download mode"], code=2))
 
     outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 
     assert outcome == FlashOutcome(False, wrote=True, chip="esp32")
-    assert made == [(PORT, "esp32")] and r.core.written == []
-    assert "[error] erase failed (exit 2) — refusing to reflash over stale flash" in r.lines
     assert r.progress[-1] == (0, "Flash failed")
-
-
-def test_no_wipe_is_made_that_was_not_asked_for(rig, monkeypatch):
-    r = rig()
-    made = wipes(monkeypatch)
-
-    assert r.flash(variant="fw_old_hardware.bin").ok and made == []

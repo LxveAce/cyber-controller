@@ -51,7 +51,7 @@ class _RecordingCustom:
         self.flashed_chip = None
 
     def flash_local(self, port, chip, app_path, on_line, app_offset="0x0",
-                    baud=921600, support=None, flash_freq=None):
+                    baud=921600, support=None, flash_freq=None, extra_args=None):
         self.flashed_path = app_path
         self.flashed_chip = chip
         on_line(f"[custom] flashing {app_path}")
