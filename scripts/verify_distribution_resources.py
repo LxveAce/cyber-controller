@@ -51,7 +51,7 @@ REQUIRED_SUFFIXES = (
 MINIMUM_PREFIX_COUNTS = {
     "src/config/profiles/": 52,
     "src/core/default_macros/": 13,
-    "src/ui/web/templates/": 10,
+    "src/ui/web/templates/": 9,
 }
 
 # Python distributions deliberately do not carry encrypted executable packs.

@@ -6,7 +6,7 @@ silent-Windows-startup-crash class (the QSS theme was declared by the code but
 never bundled), and the mirror problem where ``build.py`` *declares* a data
 source that no longer exists on disk (the stale ``src/config/missions`` entry).
 
-Three independent checks, all purely static (no PyInstaller / no build needed):
+Four independent checks, all purely static (no PyInstaller / no build needed):
 
 (a) Every literal-argument ``resource_path("a", "b", ...)`` call under ``src/``
     resolves to a path that EXISTS in the repo. Dynamic/variable-argument forms
@@ -23,6 +23,10 @@ Three independent checks, all purely static (no PyInstaller / no build needed):
     generator's ``DECLARED_FILES`` and the wheel verifier's
     ``REQUIRED_SUFFIXES``) EXISTS in the repo. Check (b) lets a guarded source
     go missing, so a deleted file could stay listed in a checker unnoticed.
+
+(d) The wheel verifier asks of no folder for more files than the repo has in
+    it. It asked for ten page templates for as long as the repo had nine, and
+    would have failed every wheel, had any job run it on one.
 
 The first two checks resolve every path against the repo root, exactly the way
 ``src.core.resources.resource_path`` does in a dev checkout (``_MEIPASS`` mirrors
@@ -258,3 +262,14 @@ def test_release_checker_files_exist():
     assert not missing, "release checkers name files that do not exist in the repo:\n" + "\n".join(
         f"  {rel}" for rel in missing
     )
+
+
+# ── (d) the wheel verifier's counts ──────────────────────────────────
+
+def test_the_wheel_verifier_asks_for_no_more_files_than_the_repo_has():
+    assert verify_distribution_resources.MINIMUM_PREFIX_COUNTS, "no folder is counted any more"
+    for prefix, minimum in verify_distribution_resources.MINIMUM_PREFIX_COUNTS.items():
+        folder = _REPO_ROOT / prefix
+        have = sum(1 for path in folder.iterdir() if path.is_file()) if folder.is_dir() else 0
+        assert 0 < minimum <= have, (
+            f"the wheel verifier asks for {minimum} files under {prefix} and the repo has {have}")
