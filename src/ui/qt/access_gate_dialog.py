@@ -115,6 +115,10 @@ class _GateDialog(QDialog):
             self.accept()
             return
         self._tries += 1
+        if pk.wiped() is not None:
+            # That attempt set the duress wipe off. The start that follows says what happened.
+            self.reject()
+            return
         if self._pw_edit is not None:
             self._pw_edit.clear()
         if self._has_key:

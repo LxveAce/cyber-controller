@@ -323,3 +323,64 @@ def test_settings_tab_has_gate_button(qapp, monkeypatch, tmp_path):
     t = SettingsTab()
     assert t._gate_setup_btn is not None
     assert "Status:" in t._gate_status_lbl.text()
+
+
+def test_the_wipe_is_turned_on_after_a_question_that_names_what_goes_and_what_stays(
+        qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import duress_wipe
+    from src.security import physical_key as pk
+
+    questions = []
+    monkeypatch.setattr(gsd.QMessageBox, "warning",
+                        lambda *a, **k: questions.append(a[2]) or gsd.QMessageBox.Yes)
+    d._wipe_spin.setValue(5)
+    d._apply_wipe()
+
+    assert pk.wipe_threshold() == 5 and "after 5 wrong secrets in a row" in told[-1]
+    assert len(questions) == 1 and "This cannot be undone" in questions[0]
+    for item in (*duress_wipe.WIPED, *duress_wipe.KEPT):
+        assert item.words in questions[0]
+
+    d._wipe_spin.setValue(0)
+    d._apply_wipe()
+    assert pk.wipe_threshold() == 0 and told[-1].startswith("The duress wipe is off.")
+    assert len(questions) == 1, "turning it off asks nothing"
+
+
+def test_a_no_to_the_question_arms_nothing(qapp, monkeypatch, tmp_path):
+    gsd, d, _asked, _told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    monkeypatch.setattr(gsd.QMessageBox, "warning", lambda *a, **k: gsd.QMessageBox.Cancel)
+    d._wipe_spin.setValue(5)
+    d._apply_wipe()
+
+    assert pk.wipe_threshold() == 0 and d._wipe_spin.value() == 0
+
+
+@pytest.mark.parametrize("threshold", [1, 2])
+def test_one_slip_or_two_cannot_be_made_the_threshold(qapp, monkeypatch, tmp_path, threshold):
+    gsd, d, _asked, told = _dialog_on_a_gate_with_a_password(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    d._wipe_spin.setValue(threshold)
+    d._apply_wipe()
+
+    assert pk.wipe_threshold() == 0
+    assert "3 or more" in told[-1] and "Nothing was changed" in told[-1]
+    assert d._wipe_spin.value() == 0, "the number that was refused is still shown"
+
+
+def test_a_wipe_that_the_gate_refuses_is_said_in_the_dialog(qapp, monkeypatch, tmp_path):
+    gsd, _asked, told = _quiet_dialog(monkeypatch, tmp_path)
+    from src.security import physical_key as pk
+
+    d = gsd.GateSetupDialog()
+    monkeypatch.setattr(gsd.QMessageBox, "warning",
+                        lambda *a, **k: told.append(a[2]) or gsd.QMessageBox.Yes)
+    d._wipe_spin.setValue(5)
+    d._apply_wipe()
+
+    assert "Set a password or make a key first" in told[-1]
+    assert pk.wipe_threshold() == 0 and d._wipe_spin.value() == 0

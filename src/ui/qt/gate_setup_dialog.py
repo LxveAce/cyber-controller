@@ -29,10 +29,19 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
-from src.security import access_gate, gate_admin, vault
+from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
 
 log = logging.getLogger(__name__)
+
+
+def wipe_question(after: int) -> str:
+    """What is asked before the wipe is turned on: what it destroys and what it leaves, in the
+    wipe's own words, so that the dialog and the Settings card cannot say different things."""
+    return (f"Turn the duress wipe on, after {after} wrong secrets in a row?\n\n"
+            "It destroys:\n" + "\n".join("  " + item.words for item in duress_wipe.WIPED)
+            + "\n\nIt leaves:\n" + "\n".join("  " + item.words for item in duress_wipe.KEPT)
+            + "\n\nThis cannot be undone. Continue?")
 
 
 class GateSetupDialog(QDialog):
@@ -122,14 +131,17 @@ class GateSetupDialog(QDialog):
         # Brute-force / duress self-wipe (opt-in, destructive)
         root.addWidget(self._label("Duress self-wipe (advanced — destructive)"))
         wrow = QHBoxLayout()
-        wrow.addWidget(QLabel("Wipe app secrets after N failed unlocks (0 = off):"))
+        wrow.addWidget(QLabel(
+            f"Destroy the app's keys after N wrong secrets in a row (0 = off, or "
+            f"{duress_wipe.FLOOR} to {duress_wipe.LIMIT}):"))
         self._wipe_spin = QSpinBox()
-        self._wipe_spin.setRange(0, 100)
+        self._wipe_spin.setRange(0, duress_wipe.LIMIT)
         self._wipe_spin.setSpecialValueText("off")
         self._wipe_spin.setToolTip(
-            "After this many CONSECUTIVE wrong unlocks the app securely wipes its OWN secrets (gate "
-            "config + encrypted vault). Off by default. Set it high enough that ordinary typos won't "
-            "trip it. A persistent counter + cooldown also throttles brute force regardless of this.")
+            "After this many wrong secrets in a row the app destroys its own keys: the encrypted "
+            "vault, the gate's settings and the secure container. Off by default. Only a wrong "
+            "password, a wrong recovery code or another gate's key counts. A stick that is not in "
+            "does not. A cooldown slows guessing whatever this is set to.")
         wrow.addWidget(self._wipe_spin, 1)
         btn_wipe = QPushButton("Apply")
         btn_wipe.clicked.connect(self._apply_wipe)
@@ -193,18 +205,30 @@ class GateSetupDialog(QDialog):
 
     def _apply_wipe(self) -> None:
         n = self._wipe_spin.value()
-        if n > 0 and QMessageBox.warning(
+        if 0 < n < duress_wipe.FLOOR:
+            QMessageBox.warning(
                 self, "Duress self-wipe",
-                f"Enable duress self-wipe after {n} consecutive failed unlocks?\n\n"
-                "When triggered this SECURELY DESTROYS this app's secrets (gate config + encrypted "
-                "vault) and CANNOT be undone. Continue?",
-                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+                f"The wipe is off at 0, or set to {duress_wipe.FLOOR} or more: one slip at the "
+                "prompt, or two, must not destroy everything. Nothing was changed.")
+            self._refresh()
             return
-        gate_admin.set_duress_wipe(n)
+        if n > 0 and QMessageBox.warning(
+                self, "Duress self-wipe", wipe_question(n),
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            self._refresh()
+            return
+        try:
+            gate_admin.set_duress_wipe(n)
+        except (ValueError, gate_admin.Refused) as refused:
+            said = str(refused)
+            QMessageBox.warning(self, "Duress self-wipe",
+                                said[:1].upper() + said[1:] + ("" if said.endswith(".") else "."))
+            self._refresh()
+            return
         QMessageBox.information(
             self, "Access gate",
-            (f"Duress wipe enabled at {n} failed attempts." if n else "Duress wipe disabled.")
-            + " Applies immediately.")
+            (f"The duress wipe is on, after {n} wrong secrets in a row." if n
+             else "The duress wipe is off.") + " Applies immediately.")
         self._refresh()
 
     def _set_password(self) -> None:
