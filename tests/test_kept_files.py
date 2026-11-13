@@ -1,0 +1,210 @@
+"""A folder of the app's own that keeps files for the person's account (``src/core/kept_files.py``).
+
+The folder of these tests is one of the suite's throwaway home, made for them and looked at
+before it is emptied. No name here reaches a device: the names of devices that the tests hand
+in are refused before the system is asked anything, and a test fails if it is asked.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import kept_files
+from src.security import win_acl
+
+KEPT = kept_files.Kept("kept-files-of-a-test")
+DEVICES = ["COM3.bin", "com3.bin", "Com9.bin", "COM0.bin", "LPT1.bin", "NUL.bin", "nul.bin",
+           "CON.bin", "PRN.bin", "AUX.bin", "AUX.tar.bin", "NUL .bin", "COM\u00b9.bin",
+           "LPT\u00b3.bin", "CONIN$.bin", "CONOUT$.bin"]
+NO_DEVICES = ["COM10.bin", "COMX.bin", "COM.bin", "NULL.bin", "CONSOLE.bin",
+              "LPT.bin", "xCOM3.bin", "COM3_.bin", "_NUL.bin", "my.COM3.bin"]
+
+
+@pytest.fixture(autouse=True)
+def an_empty_folder():
+    folder = Path(KEPT.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
+@pytest.fixture
+def secured(monkeypatch):
+    seen = {"folders": [], "files": []}
+    monkeypatch.setattr(win_acl, "secure_dir",
+                        lambda path: seen["folders"].append(str(path)) or True)
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda path, **_how: seen["files"].append(str(path)) or True)
+    return seen
+
+
+def kept(name: str, content: bytes = b"x") -> str:
+    path = os.path.join(KEPT.folder(), name)
+    Path(path).write_bytes(content)
+    return path
+
+
+@pytest.fixture
+def system_not_asked(monkeypatch):
+    """Fail if the system is asked about a path at all."""
+    def asked(path, *_more):
+        pytest.fail(f"the system was asked about {path!r}")
+
+    for question in ("isfile", "islink", "exists"):
+        monkeypatch.setattr(kept_files.os.path, question, asked)
+
+
+# -- the folder -----------------------------------------------------------------------------------
+
+def test_the_folder_is_in_the_apps_own_and_for_the_persons_account(secured):
+    folder = KEPT.folder()
+
+    assert Path(folder) == Path.home() / ".cyber-controller" / "kept-files-of-a-test"
+    assert os.path.isdir(folder) and secured["folders"] == [folder]
+
+
+def test_a_file_is_kept_to_the_persons_account(secured):
+    path = kept("mine.bin")
+
+    kept_files.secure_file(path)
+
+    assert secured["files"] == [path]
+
+
+@pytest.mark.parametrize("text, name", [
+    ("esp32s3", "esp32s3"), ("my firmware (v2)", "my_firmware__v2_"), ("../../up", ".._.._up"),
+    ("a\\b/c:d", "a_b_c_d"), ("v1.4-rc_2", "v1.4-rc_2"), ("", ""), ("caf\u00e9", "caf\u00e9"),
+])
+def test_a_part_of_a_name_cannot_lead_out_of_a_folder(text, name):
+    assert kept_files.safe_name(text) == name
+
+
+# -- a new file -----------------------------------------------------------------------------------
+
+def test_a_new_file_gets_a_path_in_the_folder_and_nothing_is_made():
+    path = KEPT.free_path("mine")
+
+    assert path == os.path.join(KEPT.folder(), "mine.bin") and not os.path.exists(path)
+
+
+def test_a_name_that_is_taken_gets_a_number():
+    kept("mine.bin")
+    second = KEPT.free_path("mine")
+    Path(second).write_bytes(b"x")
+
+    assert os.path.basename(second) == "mine_2.bin"
+    assert os.path.basename(KEPT.free_path("mine")) == "mine_3.bin"
+
+
+@pytest.mark.parametrize("stem", ["COM3", "nul", "LPT1", "CON", "COM3.old"])
+def test_a_new_file_is_never_named_as_a_device_is(stem):
+    name = os.path.basename(KEPT.free_path(stem))
+
+    assert name == "_" + stem + ".bin" and not kept_files.is_device_name(name)
+
+
+def test_a_folder_can_keep_files_of_another_ending():
+    notes = kept_files.Kept("kept-files-of-a-test", ".txt")
+    path = notes.free_path("a")
+    Path(path).write_bytes(b"x")
+
+    assert os.path.basename(path) == "a.txt"
+    assert notes.path_of("a.txt") == path and notes.path_of("a.bin") is None
+    assert KEPT.path_of("a.txt") is None
+
+
+# -- a file by its name ---------------------------------------------------------------------------
+
+def test_a_file_is_found_by_its_name():
+    path = kept("mine.bin")
+
+    assert KEPT.path_of("mine.bin") == path
+
+
+@pytest.mark.parametrize("name", [
+    "../mine.bin", "..\\mine.bin", "sub/mine.bin", "sub\\mine.bin", "/mine.bin", "\\mine.bin",
+    "C:mine.bin", "C:\\mine.bin", "mine.bin.meta", "mine", "mine.BIN", "mine.bin.", "mine.bin ",
+    "", None, 7, "mine.bin\x00", "mi\x00ne.bin", "no-such.bin", "a-folder.bin",
+])
+def test_a_name_is_the_name_of_a_file_in_the_folder_and_nothing_else(name):
+    kept("mine.bin")
+    outside = Path(KEPT.folder()).parent / "mine.bin"
+    outside.write_bytes(b"not a file of the folder")
+    os.mkdir(os.path.join(KEPT.folder(), "a-folder.bin"))
+    os.mkdir(os.path.join(KEPT.folder(), "sub"))
+    Path(KEPT.folder(), "sub", "mine.bin").write_bytes(b"x")
+
+    assert KEPT.path_of(name) is None
+    assert KEPT.delete(name) is False
+    assert outside.exists() and Path(KEPT.folder(), "sub", "mine.bin").exists()
+
+
+def test_a_file_the_system_calls_a_link_is_no_file_of_the_folder(monkeypatch):
+    path = kept("mine.bin")
+    monkeypatch.setattr(kept_files.os.path, "islink", lambda asked: asked == path)
+
+    assert KEPT.path_of("mine.bin") is None
+    assert KEPT.delete("mine.bin") is False and os.path.isfile(path)
+
+
+# -- the names of devices -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", DEVICES)
+def test_a_name_a_device_has_names_no_file_and_the_system_is_not_asked(name, system_not_asked):
+    """On Windows 10 and before, to ask whether such a file is there is to open the device."""
+    assert kept_files.is_device_name(name)
+    assert KEPT.path_of(name) is None
+    assert KEPT.delete(name) is False
+
+
+@pytest.mark.parametrize("name", NO_DEVICES)
+def test_a_name_that_only_looks_like_a_devices_is_a_file(name):
+    path = kept(name)
+
+    assert not kept_files.is_device_name(name)
+    assert KEPT.path_of(name) == path
+
+
+@pytest.mark.parametrize("name", ["ab:mine.bin", "mine:stream.bin", ":mine.bin", "COM3:.bin",
+                                  "mine.bin::$DATA.bin"])
+def test_a_name_with_a_colon_names_no_file_and_the_system_is_not_asked(name, system_not_asked):
+    """On Windows a colon in a name is where the name of a stream of another file begins."""
+    assert KEPT.path_of(name) is None
+
+
+@pytest.mark.parametrize("name", ["COM3", "NUL", "con", "COM3.bin.meta", "nul.tar.gz"])
+def test_a_devices_name_is_known_with_any_ending_and_with_none(name):
+    assert kept_files.is_device_name(name)
+
+
+# -- deleting -------------------------------------------------------------------------------------
+
+def test_deleting_a_file_takes_what_lies_beside_it():
+    path = kept("mine.bin")
+    for ending in (".meta", ".note"):
+        Path(path + ending).write_bytes(b"x")
+    other = kept("other.bin")
+    Path(other + ".meta").write_bytes(b"x")
+
+    assert KEPT.delete("mine.bin", ".meta") is True
+
+    assert sorted(os.listdir(KEPT.folder())) == ["mine.bin.note", "other.bin", "other.bin.meta"]
+    assert KEPT.delete("mine.bin", ".meta") is False, "it is gone"
+
+
+def test_a_file_with_nothing_beside_it_is_deleted_too():
+    path = kept("bare.bin")
+
+    assert KEPT.delete("bare.bin", ".meta") is True and not os.path.exists(path)
+
+
+def test_deleting_with_nothing_named_beside_it_leaves_what_lies_there():
+    path = kept("mine.bin")
+    Path(path + ".meta").write_bytes(b"x")
+
+    assert KEPT.delete("mine.bin") is True
+
+    assert os.listdir(KEPT.folder()) == ["mine.bin.meta"]
