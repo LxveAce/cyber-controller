@@ -362,6 +362,59 @@ test("a kept sweep can be compared with another scan, and is not a survey", asyn
   assert.ok(says(r, recon.BOARD_NOTE));
 });
 
+test("a board's hosts are counted as answered beside the table, with no word of hosts that are down", async () => {
+  const r = await started("ping", SWEEP, [reply(SWEEP, [answered("192.168.1.7"), answered("192.168.1.9")])]);
+  button(r.root, "Hosts").click();
+
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "2 answered");
+  assert.equal(byId(r.root, "recon-show-down-field").shown, false, "a board reports no host as down");
+  assert.equal(all(r.root, node => node.shown && /\bdown\b/.test(node.textContent)
+    && node.textContent !== recon.BOARD_NOTE && !node.children.length).length, 0,
+  "nothing on the page of a board's scan speaks of a host that is down");
+});
+
+test("a scan of another engine still counts hosts that are up and down, and can show the down ones", async () => {
+  const kept = summary({ id: OLD, state: "done" });
+  const r = rig({ scans: [kept] });
+  r.server.routes["GET /api/recon/scans/" + OLD] = () => [200, { scan: { ...kept,
+    hosts: [host("10.0.0.5"), host("10.0.0.6", { status: "down", reason: "no-response" })] }, progress: null }];
+  r.server.routes["GET /api/recon/scans/" + OLD + "/output"] = () => [200, { text: "", next: 0, done: true }];
+  await r.open();
+  listed(r)[0].click();
+  await r.settle();
+
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 1 down");
+  assert.equal(byId(r.root, "recon-show-down-field").shown, true);
+});
+
+test("the checkbox for hosts that are down comes back when a scan of another engine is opened", async () => {
+  const sweep = { ...SWEEP, state: "done", targets: ["192.168.1.0/24"] };
+  const kept = summary({ id: OLD, state: "done" });
+  const r = rig({ boards: [BOARD], scans: [summary(sweep), kept] });
+  const output = () => [200, { text: "", next: 0, done: true }];
+  Object.assign(r.server.routes, {
+    ["GET /api/recon/scans/" + ID]: () => [200, reply(sweep, [answered("192.168.1.7")])],
+    ["GET /api/recon/scans/" + ID + "/output"]: output,
+    ["GET /api/recon/scans/" + OLD]: () => [200, { scan: { ...kept, hosts: [host("10.0.0.5")] }, progress: null }],
+    ["GET /api/recon/scans/" + OLD + "/output"]: output,
+  });
+  await r.open();
+
+  listed(r)[0].click();
+  await r.settle();
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 answered");
+  assert.equal(byId(r.root, "recon-show-down-field").shown, false);
+
+  listed(r)[1].click();
+  await r.settle();
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 0 down");
+  assert.equal(byId(r.root, "recon-show-down-field").shown, true);
+
+  listed(r)[0].click();
+  await r.settle();
+  assert.equal(byId(r.root, "recon-show-down-field").shown, false, "and goes again with the board's scan");
+});
+
 test("a scan of the built-in engine says nothing about what a board can say", async () => {
   const r = rig({ scans: [summary({ id: OLD, state: "done" })] });
   r.server.routes["GET /api/recon/scans/" + OLD] = () => [200, { scan: { ...summary({ id: OLD, state: "done" }),

@@ -726,10 +726,10 @@
       oninput: () => { ui.filter = filter.value; renderPanel(); } });
     const showDown = el("input", { id: "recon-show-down", type: "checkbox",
       onchange: () => { ui.showDown = showDown.checked; renderPanel(); } });
-    const counts = el("span", { class: "dim" });
-    const hostsBar = el("div", { class: "recon-row" }, filter,
-      el("label", { class: "recon-check" }, showDown, el("span", { text: "Show hosts that are down" })),
-      counts);
+    const showDownField = el("label", { class: "recon-check", id: "recon-show-down-field" },
+      showDown, el("span", { text: "Show hosts that are down" }));
+    const counts = el("span", { class: "dim", id: "recon-host-counts" });
+    const hostsBar = el("div", { class: "recon-row" }, filter, showDownField, counts);
     const body = el("div", { class: "recon-panel", role: "tabpanel", id: "recon-panel" });
     const output = el("pre", { class: "term recon-output", tabindex: "0", role: "region",
       "aria-label": "Scanner output" });
@@ -1224,7 +1224,12 @@
     function hostsPanel() {
       const all = state.scan.hosts;
       const up = all.filter(host => host.status === "up");
-      counts.textContent = up.length + " up, " + (all.length - up.length) + " down";
+      // A board lists what answered and reports no host as down. So none is counted as down,
+      // and the checkbox would have nothing to show.
+      const ofBoard = state.scan.engine === "radio";
+      showDownField.hidden = ofBoard;
+      counts.textContent = ofBoard ? up.length + " answered"
+        : up.length + " up, " + (all.length - up.length) + " down";
       const shown = sortHosts(filterHosts(ui.showDown ? all : up, ui.filter), ui.sort, ui.descending);
       if (!shown.length) {
         const filtering = !!ui.filter.trim() && (ui.showDown ? all : up).length > 0;
