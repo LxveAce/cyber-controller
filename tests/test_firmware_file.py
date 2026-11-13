@@ -130,11 +130,24 @@ def test_a_partition_table_by_itself_is_named():
         PARTITIONS, found="a partition table by itself")
 
 
-def test_a_bootloader_alone_is_not_known_and_says_its_chip():
+def test_a_bootloader_alone_is_not_known_and_names_no_chip():
+    """One sign is not enough to take a chip from a header: see the ESP8266 below."""
     answer = read(esp_image_bytes(kind="bootloader", chip_id=9, flash_size_code=2))
 
-    assert (answer.kind, answer.chip) == (UNKNOWN, "esp32s3")
+    assert (answer.kind, answer.chip) == (UNKNOWN, "")
     assert answer.found.startswith("an image with no app in it and no partition table after it")
+
+
+@pytest.mark.parametrize("length", [0x10000, 0x20005, 0x30009, 0x4000D])
+def test_an_esp8266_image_names_no_chip_whatever_the_length_of_its_first_segment(length):
+    """Its first segment's length lies where the ESP32 family has the chip's number, and the
+    low half of these lengths is the number of an ESP32, a C3, an S3 and a C6."""
+    image = struct.pack("<BBBBI", 0xE9, 1, 2, 0x20, 0x40100000) + struct.pack(
+        "<II", 0x40100000, length) + b"\x00" * 64
+
+    assert read(image) == FirmwareFile(UNKNOWN, found=(
+        "an image with no app in it and no partition table after it: a bootloader alone, or "
+        "an image that was not made with ESP-IDF"))
 
 
 def test_an_esp8266_image_is_not_known():

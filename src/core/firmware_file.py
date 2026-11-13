@@ -70,7 +70,10 @@ class FirmwareFile(NamedTuple):
 
     kind: str
     #: The chip the image was built for, as esptool names it after ``--chip``. Empty when the
-    #: file names none, or names one by a number this app does not know.
+    #: file names none, or names one by a number this app does not know. A chip is taken
+    #: from a header only where a second sign says the file is an image of the ESP32 family:
+    #: the mark of an app, or a partition table behind a bootloader. An image for an ESP8266
+    #: begins with the same byte, and has the length of its first segment where the number is.
     chip: str = ""
     #: What an app says of itself, where it does.
     project: str = ""
@@ -125,7 +128,7 @@ def read(head: bytes) -> FirmwareFile:
         return FirmwareFile(UNKNOWN, found="a partition table, and no bootloader where the "
                                            "bootloader of any chip this app knows lies")
     if number is not None:
-        return FirmwareFile(UNKNOWN, CHIP_BY_NUMBER.get(number, ""),
+        return FirmwareFile(UNKNOWN,
                             found="an image with no app in it and no partition table after it: "
                                   "a bootloader alone, or an image that was not made with ESP-IDF")
     return FirmwareFile(UNKNOWN, found="no image of the ESP32 family at its start, and no "
