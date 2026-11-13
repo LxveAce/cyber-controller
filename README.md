@@ -66,6 +66,7 @@ CC groups its work by the job you want to do. Support depends on the board, firm
 |----------|--------------|-----------------|
 | **Flash firmware** | Choose a profile, resolve its download, and flash over the matching backend | esptool, qFlipper, ADB, SD-image writing, and the Realtek RTL8720 loader are in use; other backends have source/test coverage not yet validated on real silicon — check the [hardware test matrix](docs/HARDWARE-FIRMWARE-MATRIX.md) |
 | **Serial & device tools** | Protocol-aware serial monitor, per-device firmware selection, firmware-specific controls | Parser support does not mean every control is qualified on every board; use the current dashboard rather than the older Qt screens |
+| **Recon** | Scan networks you own or are authorized to test and keep the results: hosts, ports, services, a comparison of two scans, and an inventory | With your own Nmap installed, Recon runs it with the options you type, apart from three that clash with how results are kept. Without it, a built-in TCP connect scanner. A Marauder board can listen and scan a network it has joined; that part is tested with a simulated board and not yet confirmed on hardware. Nmap is not included. See the [Recon guide](docs/RECON.md) |
 | **Observe connected devices** | Devices share scan observations in the dashboard | An observation is not a completed device operation or a remote acknowledgement; durable BLE history and Mesh integration are still in progress |
 | **Mesh status card** | Read-only decoded status of your own Meshtastic node — identity, battery/power, link SNR, and how fresh the reading is | Presentation only: no production transport provider is wired, so it reports unavailable until one is. Not Mesh chat or device qualification |
 | **Incidents workspace** | Import a locally selected `incidents.jsonl` report (the AntiHunter SD log format) and read a redacted, source-order summary | Local import only — no acquisition or network fetch; a redacted summary, never raw identifiers |
@@ -236,6 +237,7 @@ The browser flasher already exists on [cybercontroller.org](https://cybercontrol
 | Security posture + reporting | **[SECURITY.md](SECURITY.md)** |
 | Windows download trust / verification | [`docs/WINDOWS-SECURITY.md`](docs/WINDOWS-SECURITY.md) |
 | Which UI for which machine | [`docs/RECOMMENDED-SPECS.md`](docs/RECOMMENDED-SPECS.md) |
+| Network scans with Recon, and what it does beside Nmap | [`docs/RECON.md`](docs/RECON.md) |
 | Questions, help, or just to talk it through | **[discord.gg/lxvelabs](https://discord.gg/lxvelabs)** |
 
 ## 🌐 Ecosystem
