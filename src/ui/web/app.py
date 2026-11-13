@@ -578,7 +578,7 @@ def create_app(
         patch_settings=lambda changes: app_settings.patch_settings(changes))
 
     gate_api.register(
-        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     # ── async "Get tools" job service (owner-bound, polling) ──────────────────────────────────────────

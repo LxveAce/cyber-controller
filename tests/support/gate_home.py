@@ -1,8 +1,9 @@
 """A scratch access gate for tests: its state folder, a folder standing in for the stick, and
 what a launch does with them.
 
-``GateHome.make`` points the gate and the vault at a temporary folder and makes key derivation
-cheap, so a test can make hundreds. Nothing here touches a real home or a real drive.
+``GateHome.make`` points the gate, the vault and the activity log at a temporary folder and
+makes key derivation cheap, so a test can make hundreds. Nothing here touches a real home or a
+real drive.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import contextlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.security import access_gate, gate_admin, recovery_code, vault, win_acl
+from src.security import access_gate, audit_trail, gate_admin, recovery_code, vault, win_acl
 from src.security import physical_key as pk
 
 NOTE = "the node keys"
@@ -50,6 +51,7 @@ class GateHome:
     root: Path
     state: Path
     stick: Path
+    logged_at_setup: int = 0
 
     @classmethod
     def make(cls, tmp_path: Path, monkeypatch) -> "GateHome":
@@ -58,6 +60,7 @@ class GateHome:
         stick.mkdir()
         monkeypatch.setenv("CC_GATE_CONFIG", str(state / "access_gate.json"))
         monkeypatch.setenv("CC_VAULT_DIR", str(state))
+        monkeypatch.setattr(audit_trail, "default_path", lambda: tmp_path / "audit-trail.jsonl")
         # The real cost of a derivation is a tenth of a second.
         monkeypatch.setattr(pk, "_N", 2 ** 4)
         monkeypatch.setattr(vault, "_N", 2 ** 4)
@@ -96,6 +99,7 @@ class GateHome:
         granted, opened = self.unlock(password)
         assert granted and opened is not None
         opened.set("note", NOTE)
+        self.logged_at_setup = audit_trail.app_trail().length
         return opened
 
     def with_key(self):
@@ -104,7 +108,14 @@ class GateHome:
         granted, opened = self.unlock()
         assert granted and opened is not None
         opened.set("note", NOTE)
+        self.logged_at_setup = audit_trail.app_trail().length
         return opened
+
+    def recorded(self) -> list[tuple[str, dict]]:
+        """What went into the activity log since ``with_password`` or ``with_key`` set the
+        home up, oldest first."""
+        entries = audit_trail.app_trail().entries[self.logged_at_setup:]
+        return [(entry.action, entry.details) for entry in entries]
 
     def everything(self) -> dict:
         """Every byte the gate file, the vault and the stick hold."""

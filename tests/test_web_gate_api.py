@@ -29,17 +29,9 @@ CHANGES = {
 }
 
 
-class Audit:
-    def __init__(self):
-        self.records = []
-
-    def record(self, action, details):
-        self.records.append((action, dict(details)))
-
-
 class Rig:
-    def __init__(self, home, app, client, audit):
-        self.home, self.app, self.client, self.audit = home, app, client, audit
+    def __init__(self, home, app, client):
+        self.home, self.app, self.client = home, app, client
 
     def post(self, path, body=None, **how):
         body = dict(body or {})
@@ -51,23 +43,21 @@ class Rig:
         return self.client.get("/api/gate-status").get_json()
 
     def audited(self):
-        return [action for action, _details in self.audit.records if action.startswith("gate_")]
+        return [action for action, _details in self.home.recorded()]
 
 
 def app_for(home, monkeypatch, **how):
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    audit = Audit()
     bus = EventBus()
     how.setdefault("host_shell_loopback", True)
-    app, _sio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                                  audit=audit, **how)
+    app, _sio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus), **how)
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
-    return Rig(home, app, client, audit)
+    return Rig(home, app, client)
 
 
 @pytest.fixture
@@ -160,7 +150,7 @@ def test_a_first_password_is_set_with_nothing_asked_and_the_app_holds_the_vault(
     assert access_gate.get_current_vault() is not None, "encrypted data needs a restart"
     access_gate.get_current_vault().set("note", NOTE)
     assert holds_the_note({"password": b"p0"})
-    assert rig.audited() == ["gate_password_set"]
+    assert rig.audited() == ["access_gate_password_set"]
 
 
 def test_a_first_key_is_made_on_a_drive_from_the_list(home, rig):
@@ -173,7 +163,7 @@ def test_a_first_key_is_made_on_a_drive_from_the_list(home, rig):
     reply = answer.get_json()
     assert reply["state"]["has_key"] and reply["key_id"] == reply["state"]["key_id"]
     assert pk.key_present(home.drives) and access_gate.get_current_vault() is not None
-    assert rig.audited() == ["gate_key_made"]
+    assert rig.audited() == ["access_gate_key_made"]
 
 
 @pytest.mark.parametrize("drive", ["C:\\", "", None, "..", 7])
@@ -219,7 +209,10 @@ def test_a_wrong_answer_changes_nothing_and_counts_toward_the_cooldown_only(home
 
     assert counters(home) == (4, 0), "a wrong answer in an open session armed the duress wipe"
     assert pk.verify_admin_password("p0") and holds_the_note({"password": b"p0"})
-    assert rig.audited() == []
+    assert rig.audited() == ["access_gate_attempt_failed"] * 4, "each wrong answer, and no change"
+    assert home.recorded()[-1][1] == {"why": "admin password required", "failed_attempts": 4,
+                                      "in_session": True}
+    assert "not the password" not in json.dumps(home.recorded())
 
 
 def test_a_locked_gate_takes_no_answer(home, rig, monkeypatch):
@@ -273,7 +266,7 @@ def test_the_policy_is_changed_and_one_the_gate_cannot_meet_is_refused(home, rig
     assert rig.post("/api/gate/policy", {"policy": "nonsense", "current": "p0"}).status_code == 400
 
     assert rig.post("/api/gate/policy", {"policy": "password", "current": "p0"}).status_code == 200
-    assert pk.get_policy() == "password" and rig.audited() == ["gate_policy_set"]
+    assert pk.get_policy() == "password" and rig.audited() == ["access_gate_policy_set"]
 
 
 # -- the recovery code ------------------------------------------------------------------------
@@ -288,14 +281,15 @@ def test_a_recovery_code_is_made_shown_once_and_confirmed(home, rig):
     code = made.get_json()["code"]
     assert recovery_code.secret(code) is not None
     assert made.get_json()["state"]["recovery_unconfirmed"] is True
-    assert code not in json.dumps(rig.state()) and code not in json.dumps(rig.audit.records)
+    assert code not in json.dumps(rig.state()) and code not in json.dumps(home.recorded())
 
     confirmed = rig.post("/api/gate/recovery-code/confirm", {"code": code})
 
     assert confirmed.status_code == 200
     assert confirmed.get_json()["state"]["recovery_unconfirmed"] is False
     assert pk.recovery_match(code) == ("recovery", recovery_code.secret(code))
-    assert rig.audited() == ["gate_recovery_code_made", "gate_recovery_code_confirmed"]
+    assert rig.audited() == ["access_gate_recovery_code_made",
+                             "access_gate_recovery_code_confirmed"]
 
 
 def test_only_the_code_that_was_shown_confirms_it(home, rig):
@@ -345,7 +339,7 @@ def test_the_gate_is_removed_and_the_vault_kept(home, rig):
     state = answer.get_json()["state"]
     assert state["state"] == "unconfigured" and state["vault_kept_open"] is True
     assert access_gate.get_current_vault().get("note") == NOTE
-    assert rig.audited() == ["gate_removed"]
+    assert rig.audited() == ["access_gate_removed"]
 
     again = rig.post("/api/gate/password", {"new": "p1"})
     assert again.status_code == 200 and again.get_json()["state"]["vault_kept_open"] is False

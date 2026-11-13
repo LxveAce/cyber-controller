@@ -52,6 +52,10 @@ The writes that drop a code keep to that too (the slot goes before the verifier)
 A change holds the store's lock from its first write to its last, and so does :func:`settle`, so
 an unlock in another process never settles a state that a change is passing through.
 
+Each change is put into the activity log here, at the write that makes it take effect, so the
+command line, the dialogs and the workspace all leave the same record. Never a secret, never a
+verifier.
+
 Nothing here asks the user anything or prints. The command line and the dialogs call these.
 """
 
@@ -65,8 +69,8 @@ import secrets
 from pathlib import Path
 from typing import Optional
 
+from src.security import audit_trail, recovery_code, vault
 from src.security import physical_key as pk
-from src.security import recovery_code, vault
 from src.security.macro_storage_owner import StorageBusy, StorageUnavailable, storage_fence
 
 log = logging.getLogger(__name__)
@@ -135,6 +139,7 @@ def change_password(new: str, authority: Optional["vault.Vault"]) -> None:
             with contextlib.suppress(Exception):
                 authority.discard("password")
         raise
+    audit_trail.note("access_gate_password_set")
     _finish("password", secret, authority)
 
 
@@ -190,6 +195,7 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
                 authority.discard("key")
         pk.discard_key_file(target)
         raise
+    audit_trail.note("access_gate_key_made", {"key_id": kid})
     try:
         pk.promote_key_verifier()
     except Exception:  # noqa: BLE001 (the key is in place and accepted: settle finishes this)
@@ -224,7 +230,10 @@ def remove_gate(authority: Optional["vault.Vault"]) -> bool:
     """
     _needs_the_vault_open(authority)
     if authority is None:
+        there = pk.is_configured()
         pk.remove_factors()
+        if there:
+            audit_trail.note("access_gate_removed", {"vault_kept": False})
         return False
     if pk.config_state() == "unconfigured" and pk.open_secret() is not None:
         return True
@@ -236,6 +245,7 @@ def remove_gate(authority: Optional["vault.Vault"]) -> bool:
         with contextlib.suppress(Exception):
             authority.drop("open")
         raise
+    audit_trail.note("access_gate_removed", {"vault_kept": True})
     try:
         _follow_the_gate(authority)
     except Exception:  # noqa: BLE001 (the gate is removed and the vault opens: settle finishes this)
@@ -291,6 +301,7 @@ def make_recovery_code(authority: Optional["vault.Vault"]) -> str:
         with contextlib.suppress(Exception):
             _drop_unconfirmed(opened)
         raise
+    audit_trail.note("access_gate_recovery_code_made")
     return code
 
 
@@ -306,7 +317,8 @@ def confirm_recovery_code(code, authority: Optional["vault.Vault"] = None) -> No
     if match is None or (match[0] == "recovery" and pk.recovery_pending()):
         raise Refused("That is not the recovery code that is waiting to be confirmed. Nothing "
                       "was changed.")
-    pk.promote_recovery()
+    if pk.promote_recovery():
+        audit_trail.note("access_gate_recovery_code_confirmed")
     if authority is not None:
         try:
             authority.promote("recovery")
@@ -322,6 +334,8 @@ def drop_unconfirmed_recovery_code(authority: Optional["vault.Vault"]) -> bool:
     opened = _in_hand(authority)
     waiting = pk.recovery_pending()
     _drop_unconfirmed(opened)
+    if waiting:
+        audit_trail.note("access_gate_recovery_code_dropped")
     return waiting
 
 
@@ -329,6 +343,8 @@ def drop_unconfirmed_recovery_code(authority: Optional["vault.Vault"]) -> bool:
 def remove_recovery_code(authority: Optional["vault.Vault"] = None) -> bool:
     """The gate accepts no recovery code any more, confirmed or not. False when it had none."""
     had = pk.clear_recovery()
+    if had:
+        audit_trail.note("access_gate_recovery_code_removed")
     if authority is not None:
         try:
             authority.drop("recovery")
@@ -336,6 +352,28 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None) -> bool:
             log.warning("The recovery code is removed. The vault will be tidied at the next "
                         "unlock.", exc_info=True)
     return had
+
+
+# ── what the gate asks for ───────────────────────────────────────────
+
+def set_policy(policy: str) -> None:
+    """Which of the factors the gate asks for.
+
+    Raises:
+        ValueError: no such policy, or one that asks for a factor the gate does not have.
+    """
+    pk.set_policy(policy)
+    audit_trail.note("access_gate_policy_set", {"policy": policy})
+
+
+def set_duress_wipe(threshold: int) -> None:
+    """After how many failed unlocks in a row the app's secrets are destroyed. 0 turns it off.
+
+    Raises:
+        ValueError: not a number the gate takes.
+    """
+    pk.set_wipe_on_failures(threshold)
+    audit_trail.note("access_gate_duress_wipe_set", {"after_failures": threshold})
 
 
 # ── at every unlock ──────────────────────────────────────────────────
@@ -374,8 +412,8 @@ def settle(password: Optional[str] = None,
         handle = vault.open_vault(presented) if presented else None
         if handle is None:
             return None
-        if code is not None and code[0] == "recovery_next":
-            pk.promote_recovery()
+        if code is not None and code[0] == "recovery_next" and pk.promote_recovery():
+            audit_trail.note("access_gate_recovery_code_confirmed", {"by": "use"})
         for name, secret in presented.items():
             opened = handle.slot_opened_by(name, secret)
             if opened == name + vault.STAGED:

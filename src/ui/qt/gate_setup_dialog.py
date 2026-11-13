@@ -185,7 +185,7 @@ class GateSetupDialog(QDialog):
 
     def _apply_policy(self) -> None:
         try:
-            pk.set_policy(self._policy.currentText())
+            gate_admin.set_policy(self._policy.currentText())
             QMessageBox.information(self, "Access gate", f"Policy set to '{self._policy.currentText()}'.")
         except ValueError as exc:
             QMessageBox.warning(self, "Access gate", str(exc))
@@ -200,7 +200,7 @@ class GateSetupDialog(QDialog):
                 "vault) and CANNOT be undone. Continue?",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
-        pk.set_wipe_on_failures(n)
+        gate_admin.set_duress_wipe(n)
         QMessageBox.information(
             self, "Access gate",
             (f"Duress wipe enabled at {n} failed attempts." if n else "Duress wipe disabled.")
