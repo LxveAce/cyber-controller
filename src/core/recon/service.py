@@ -15,11 +15,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import BinaryIO, Callable
 
-from . import builtin_scan, nmap_runner
+from . import builtin_scan, nmap_runner, radio
 from .builtin_scan import BuiltinOptions
 from .model import SCAN_ID_RE, Host, Scan, new_scan_id
 from .nmap_command import NmapCommand
 from .nmap_runner import NmapInfo
+from .radio import Boards, RadioRefused
+from .radio_model import MAX_SIGHTINGS, Sighting, SurveyLog
 from .scan_store import ScanStore
 from .targets import TargetSet
 
@@ -50,6 +52,10 @@ class _Live:
     saved_at: float        # the service's clock when the hosts were last written
     cancel: threading.Event = field(default_factory=threading.Event)
     progress: dict | None = None
+    #: For a radio job: the port of its board, which takes no second job while this one runs.
+    port: str = ""
+    #: For a survey: what it has seen so far.
+    survey: SurveyLog | None = None
 
 
 def _start_daemon_thread(run: Callable[[], None], label: str) -> None:
@@ -67,6 +73,7 @@ def _progress(value) -> dict:
 class ReconService:
     def __init__(self, store: ScanStore, *, find_nmap=nmap_runner.find_nmap,
                  run_nmap=nmap_runner.run_scan, run_builtin=builtin_scan.run_scan,
+                 boards: Boards | None = None, run_survey=radio.run_survey,
                  start_thread: Callable[[Callable[[], None], str], None] = _start_daemon_thread,
                  max_running: int = 2,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
@@ -75,6 +82,8 @@ class ReconService:
         self._find_nmap = find_nmap
         self._run_nmap = run_nmap
         self._run_builtin = run_builtin
+        self._boards = boards
+        self._run_survey = run_survey
         self._start_thread = start_thread
         self._max_running = max_running
         self._now = now
@@ -94,7 +103,19 @@ class ReconService:
             "nmap": {"available": info is not None, "path": info.path if info else "",
                      "version": info.version if info else ""},
             "builtin": {"available": True},
+            "radio": {"available": bool(self.boards()), "boards": [
+                {"port": board.port, "version": board.version}
+                for board in self.boards()]},
         }
+
+    def boards(self) -> list[radio.BoardInfo]:
+        """The connected boards a radio job can use."""
+        return self._boards.list() if self._boards is not None else []
+
+    def attach_boards(self, boards: Boards) -> None:
+        """Give the service its boards, unless whoever built it gave it some."""
+        if self._boards is None:
+            self._boards = boards
 
     # ── starting ─────────────────────────────────────────────────────
 
@@ -114,6 +135,28 @@ class ReconService:
         live, _folder = self._begin("builtin", label or "Built-in scan", "", targets.specs, "")
         return self._launch(live, lambda **hooks: self._run_builtin(
             targets, options, scan_id=live.scan.id, **hooks))
+
+    def start_radio_survey(self, port: str, mode: str, seconds: float | None) -> Scan:
+        """Listen with the board on *port* for access points and stations (``wifi``) or for
+        Bluetooth (``bluetooth``), until it is stopped or *seconds* have passed. Returns the
+        scan at once.
+
+        Raises:
+            RadioRefused: no such board is connected, or it already has a radio job.
+        """
+        chosen = radio.MODES[mode]
+        board = next((found for found in self.boards() if found.port == port), None)
+        if board is None:
+            raise RadioRefused(f"No board that runs Marauder is connected on {port}.")
+        with self._lock:
+            if any(live.port == port for live in self._live.values()):
+                raise RadioRefused(f"The board on {port} already has a Recon job. Wait for it "
+                                   "or stop it.")
+            live, _folder = self._begin("radio", chosen.label, chosen.command, [], board.scanner)
+            live.port, live.survey = port, SurveyLog()
+        return self._launch(live, lambda **hooks: self._run_survey(
+            self._boards, board, chosen, seconds,
+            take=lambda event_type, data: self._take(live, event_type, data), **hooks))
 
     def _begin(self, engine, label, command, targets, scanner):
         with self._lock:
@@ -195,6 +238,24 @@ class ReconService:
                 except OSError:
                     log.warning("scan %s: hosts so far could not be saved", live.scan.id)
 
+    def _take(self, live: _Live, event_type: str, data: dict) -> bool:
+        """One parsed line of a survey's board. True when it was a sighting that was kept.
+        What it adds is written to disk now and then."""
+        with self._lock:
+            if live.survey.take(event_type, data, self._now().isoformat()) is None:
+                return False
+            if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
+                live.saved_at = self._clock()
+                try:
+                    self._save_sightings(live)
+                except OSError:
+                    log.warning("scan %s: sightings so far could not be saved", live.scan.id)
+            return True
+
+    def _save_sightings(self, live: _Live) -> None:
+        if live.survey is not None:
+            self.store.save_sightings(live.scan.id, live.survey.sightings, live.survey.not_kept)
+
     def _on_progress(self, live: _Live, value) -> None:
         with self._lock:
             live.progress = _progress(value)
@@ -217,10 +278,15 @@ class ReconService:
             final.finished_at = self._now().isoformat()
             if final.elapsed_s is None:
                 final.elapsed_s = max(0.0, self._clock() - live.began)
+            if live.survey is not None and live.survey.not_kept:
+                final.warnings.append(
+                    f"The survey is full. It keeps {MAX_SIGHTINGS:,} sightings, and "
+                    f"{live.survey.not_kept:,} rows that would have been new ones were not kept.")
             live.output.close()
             try:
                 for attempt in range(FINAL_SAVE_TRIES):
                     try:
+                        self._save_sightings(live)
                         self.store.save(final)
                         break
                     except OSError:
@@ -253,6 +319,30 @@ class ReconService:
             if live is not None:
                 return self._copy(live), live.progress
             return self.store.load(scan_id), None
+
+    def sightings(self, scan_id: str) -> tuple[list[Sighting], int]:
+        """What a survey saw, so far or in all, and how many rows it could not keep. A scan
+        that is no survey has none."""
+        with self._lock:
+            live = self._live.get(scan_id)
+            if live is None:
+                return self.store.load_sightings(scan_id)
+            return (live.survey.sightings, live.survey.not_kept) if live.survey else ([], 0)
+
+    def kept(self) -> tuple[list[tuple[Scan, list[Sighting]]], list[str]]:
+        """Every scan that has ended, with its hosts and its sightings, and the IDs of the
+        scans whose files could not be read."""
+        with self._lock:
+            found, unreadable = [], []
+            for summary in self.store.list():
+                if summary.id in self._live:
+                    continue
+                try:
+                    found.append((self.store.load(summary.id),
+                                  self.store.load_sightings(summary.id)[0]))
+                except (OSError, ValueError):
+                    unreadable.append(summary.id)
+            return found, unreadable
 
     def list(self) -> list[Scan]:
         """Every kept scan, newest first, without hosts."""

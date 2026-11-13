@@ -288,7 +288,8 @@ def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):
     service = make(tmp_path, engine, find_nmap=find)
 
     assert service.engines("") == {"nmap": {"available": False, "path": "", "version": ""},
-                                   "builtin": {"available": True}}
+                                   "builtin": {"available": True},
+                                   "radio": {"available": False, "boards": []}}
     assert service.engines(NMAP.path)["nmap"] == {
         "available": True, "path": NMAP.path, "version": "7.95"}
     assert asked == [None, NMAP.path]

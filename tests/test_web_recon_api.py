@@ -19,11 +19,21 @@ from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.recon.model import Hostname, Scan, scan_from_json  # noqa: E402
 from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE  # noqa: E402
+from src.core.recon.radio_model import SurveyLog  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 from src.ui.web import recon_api  # noqa: E402
-from tests.recon_fakes import NMAP, ONE_HOST_XML, Engine, host  # noqa: E402
+from tests.recon_fakes import (  # noqa: E402
+    BOARD,
+    NMAP,
+    ONE_HOST_XML,
+    Engine,
+    FakeBoards,
+    ap_row,
+    host,
+    station_row,
+)
 
 HDR = {"X-CSRF-Token": "tok"}
 BUILTIN = {"engine": "builtin", "targets": "127.0.0.1"}
@@ -67,6 +77,8 @@ class Rig:
         self.engine = Engine()
         self.nmap = NMAP                      # what find_nmap answers. None: not installed
         self.audit = Audit()
+        self.boards = FakeBoards()
+        self.boards.boards = []               # no board is connected until a test plugs one in
         self.root = tmp_path / "scans"
         bus = EventBus()
         # host_shell_loopback is how the launcher says the app is open to this computer only.
@@ -79,7 +91,7 @@ class Rig:
     def _service(self, start_thread):
         self.service = ReconService(
             ScanStore(self.root), find_nmap=self._find, run_nmap=self.engine.nmap,
-            run_builtin=self.engine.builtin, start_thread=start_thread)
+            run_builtin=self.engine.builtin, boards=self.boards, start_thread=start_thread)
         return self.service
 
     def _find(self, configured):
@@ -140,6 +152,7 @@ ROUTES = [
     ("POST", "/api/recon/import"),
     ("GET", "/api/recon/scans/20260101-000000-abcd/export"),
     ("GET", "/api/recon/compare"),
+    ("GET", "/api/recon/inventory"),
 ]
 
 
@@ -162,7 +175,7 @@ def test_every_changing_route_refuses_a_request_without_the_csrf_token(rig, meth
 def test_engines_says_what_this_computer_has(rig):
     assert rig.get("/api/recon/engines").get_json() == {
         "nmap": {"available": True, "path": NMAP.path, "version": "7.95"},
-        "builtin": {"available": True}}
+        "builtin": {"available": True}, "radio": {"available": False, "boards": []}}
     rig.nmap = None
     assert rig.get("/api/recon/engines").get_json()["nmap"] == {
         "available": False, "path": "", "version": ""}
@@ -649,3 +662,278 @@ def test_a_scan_whose_folder_cannot_be_written_is_refused_cleanly(rig, monkeypat
     answer = rig.start(BUILTIN, expect=500)
     assert answer["error"] == "not_saved" and "No space" not in answer["message"]
     assert rig.engine.calls == []
+
+
+# ── a board that listens ───────────────────────────────────────
+
+WIFI = {"engine": "radio", "board": "SIM7", "mode": "wifi"}
+
+
+def plugged(rig):
+    rig.boards.boards = [BOARD]
+    return rig
+
+
+def wait_until(true, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if true():
+            return
+        time.sleep(0.01)
+    raise AssertionError("it did not happen in time")
+
+
+def listening(rig, body=WIFI):
+    """A started survey whose board is being watched and was sent its start command."""
+    scan = plugged(rig).start(body)["scan"]
+    wait_until(lambda: rig.boards.watched() == 1 and rig.boards.sent)
+    return scan
+
+
+def stopped(rig, scan_id):
+    assert rig.post(f"/api/recon/scans/{scan_id}/cancel").status_code == 200
+    wait_until(lambda: scan_id not in rig.service._live)
+    return rig.get(f"/api/recon/scans/{scan_id}").get_json()
+
+
+def test_the_engines_name_the_boards_that_can_listen(rig):
+    assert rig.get("/api/recon/engines").get_json()["radio"] == {"available": False, "boards": []}
+
+    plugged(rig)
+
+    assert rig.get("/api/recon/engines").get_json()["radio"] == {"available": True, "boards": [
+        {"port": "SIM7", "version": "v1.20.0"}]}
+
+
+def test_a_survey_is_started_on_a_board_and_recorded(rig):
+    scan = listening(rig)
+
+    assert (scan["engine"], scan["state"], scan["label"], scan["command"]) == (
+        "radio", "running", "Wi-Fi survey", "scanall")
+    assert scan["scanner"] == "ESP32 Marauder v1.20.0 on SIM7" and scan["targets"] == []
+    assert rig.boards.sent == [("SIM7", "scanall")]
+    assert rig.audit.records[-1] == ("recon_start", {
+        "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
+        "board": "SIM7", "mode": "wifi"})
+
+
+def test_a_survey_s_sightings_come_with_its_scan_while_it_runs_and_after(rig):
+    scan = listening(rig)
+    rig.boards.hear("SIM7", *ap_row())
+    rig.boards.hear("SIM7", *station_row())
+    wait_until(lambda: len(rig.get(f"/api/recon/scans/{scan['id']}").get_json()["sightings"]) == 2)
+
+    running = rig.get(f"/api/recon/scans/{scan['id']}").get_json()
+    assert running["scan"]["state"] == "running" and running["sightings_not_kept"] == 0
+    assert [(seen["kind"], seen["address"], seen["name"], seen["ap"])
+            for seen in running["sightings"]] == [
+        ("ap", "02:00:00:aa:bb:01", "HomeNet", ""),
+        ("station", "02:00:00:cc:dd:01", "", "02:00:00:aa:bb:01")]
+
+    done = stopped(rig, scan["id"])
+    assert done["scan"]["state"] == "done" and done["scan"]["hosts"] == []
+    assert done["sightings"] == running["sightings"] and done["sightings_unreadable"] is False
+    assert rig.boards.sent == [("SIM7", "scanall"), ("SIM7", "stopscan")]
+
+
+def test_a_scan_that_is_no_survey_has_an_empty_list_of_sightings(rig):
+    scan = rig.start(BUILTIN)["scan"]
+
+    answer = rig.get(f"/api/recon/scans/{scan['id']}").get_json()
+
+    assert (answer["sightings"], answer["sightings_not_kept"],
+            answer["sightings_unreadable"]) == ([], 0, False)
+    rig.finish(scan["id"])
+
+
+def test_a_bluetooth_survey_is_said_to_send_scan_requests(rig):
+    body = {"engine": "radio", "board": "SIM7", "mode": "bluetooth", "seconds": 60}
+
+    checked = rig.post("/api/recon/check", body).get_json()
+
+    assert checked == {"level": "routine", "reasons": [], "notes": [recon_api.BLUETOOTH_NOTE]}
+    assert rig.post("/api/recon/check", WIFI).get_json()["notes"] == []
+
+
+def test_a_survey_with_a_length_ends_by_itself(rig):
+    scan = listening(rig, {**WIFI, "seconds": 5})
+
+    rig.service._live[scan["id"]].cancel.set()      # the five seconds, without the wait
+    wait_until(lambda: scan["id"] not in rig.service._live)
+
+    assert rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]["state"] == "done"
+
+
+def test_the_length_of_a_survey_reaches_the_survey_as_a_number_of_seconds(rig, monkeypatch):
+    asked = []
+    start = rig.service.start_radio_survey
+
+    def noted(port, mode, seconds):
+        asked.append((port, mode, seconds))
+        return start(port, mode, seconds)
+
+    monkeypatch.setattr(rig.service, "start_radio_survey", noted)
+    plugged(rig)
+
+    for length in ({"seconds": 5}, {"seconds": 7.5}, {}):
+        stopped(rig, rig.start({**WIFI, **length})["scan"]["id"])
+
+    assert asked == [("SIM7", "wifi", 5.0), ("SIM7", "wifi", 7.5), ("SIM7", "wifi", None)]
+    assert [type(seconds) for _port, _mode, seconds in asked] == [float, float, type(None)]
+
+
+def test_an_answer_says_how_many_rows_a_full_survey_could_not_keep(rig):
+    scan = listening(rig)
+    rig.service._live[scan["id"]].survey = SurveyLog(limit=1)
+    for number, name in enumerate(("First", "Second", "Third"), 1):
+        rig.boards.hear("SIM7", *ap_row(bssid=f"02:00:00:aa:bb:0{number}", name=name))
+    wait_until(lambda: rig.get(
+        f"/api/recon/scans/{scan['id']}").get_json()["sightings_not_kept"] == 2)
+
+    done = stopped(rig, scan["id"])
+
+    assert [seen["name"] for seen in done["sightings"]] == ["First"]
+    assert done["sightings_not_kept"] == 2
+    assert "2 rows that would have been new ones were not kept" in done["scan"]["warnings"][0]
+
+
+@pytest.mark.parametrize("change, field", [
+    ({"board": ""}, "board"), ({"board": 7}, "board"), ({"board": "COM7\n"}, "board"),
+    ({"board": "x" * 129}, "board"),
+    ({"mode": "all"}, "mode"), ({"mode": None}, "mode"), ({"mode": ["wifi"]}, "mode"),
+    ({"seconds": 4}, "seconds"), ({"seconds": 86401}, "seconds"), ({"seconds": "60"}, "seconds"),
+    ({"seconds": True}, "seconds"), ({"seconds": -1}, "seconds"),
+    ({"targets": "10.0.0.0/24"}, "targets"), ({"command": "-sV"}, "command"),
+    ({"options": {}}, "options"), ({"label": "mine"}, "label"),
+], ids=["no board", "a board that is a number", "a board with a line break", "a board name too "
+        "long", "an unknown mode", "no mode", "a mode that is a list", "too short", "over a day",
+        "a length that is text", "a length that is a truth value", "a length below nought",
+        "targets", "an Nmap command", "options of the built-in engine", "a label"])
+def test_a_survey_request_that_is_wrong_starts_nothing_and_names_the_field(rig, change, field):
+    answer = plugged(rig).post("/api/recon/scans", {**WIFI, **change})
+
+    assert answer.status_code == 400, answer.get_json()
+    assert answer.get_json()["error"] == "invalid" and answer.get_json()["field"] == field
+    assert rig.service.list() == [] and rig.boards.sent == []
+
+
+def test_a_survey_takes_whole_seconds_and_fractions_at_the_ends_of_the_range(rig):
+    plugged(rig)
+
+    for seconds in (5, 5.5, 86400):
+        answer = rig.post("/api/recon/check", {**WIFI, "seconds": seconds})
+        assert answer.status_code == 200, (seconds, answer.get_json())
+
+
+def test_a_port_with_no_board_on_it_is_refused_with_the_reason(rig):
+    answer = plugged(rig).post("/api/recon/scans", {**WIFI, "board": "COM9"})
+
+    assert answer.status_code == 409 and answer.get_json()["error"] == "board"
+    assert "No board that runs Marauder is connected on COM9" in answer.get_json()["message"]
+    assert rig.service.list() == [] and rig.audit.actions() == []
+
+
+def test_a_board_that_is_listening_takes_no_second_survey(rig):
+    listening(rig)
+
+    answer = rig.post("/api/recon/scans", {**WIFI, "mode": "bluetooth"})
+
+    assert answer.status_code == 409 and answer.get_json()["error"] == "board"
+    assert "already has a Recon job" in answer.get_json()["message"]
+    assert len(rig.service.list()) == 1
+
+
+def test_a_survey_is_exported_with_its_sightings(rig):
+    scan = listening(rig)
+    rig.boards.hear("SIM7", *ap_row(name="=cmd|' /C calc'!A0"))
+    rig.boards.hear("SIM7", *station_row())
+    wait_until(lambda: len(rig.service.sightings(scan["id"])[0]) == 2)
+    stopped(rig, scan["id"])
+
+    as_json = rig.get(f"/api/recon/scans/{scan['id']}/export?format=json")
+    as_csv = rig.get(f"/api/recon/scans/{scan['id']}/export?format=csv")
+
+    exported = as_json.get_json()
+    assert exported["engine"] == "radio" and len(exported["sightings"]) == 2
+    assert "sightings_not_kept" not in exported
+    rows = as_csv.get_data(as_text=True).split("\r\n")
+    assert rows[0] == "kind,address,name,channel,rssi,rssi_best,ap,rows,first_seen,last_seen"
+    assert rows[1].startswith("ap,02:00:00:aa:bb:01,'=cmd|' /C calc'!A0,6,-52,-52,,1,"), rows[1]
+    assert rows[2].startswith("station,02:00:00:cc:dd:01,,,,,02:00:00:aa:bb:01,1,"), rows[2]
+    assert rig.get(f"/api/recon/scans/{scan['id']}/export?format=xml").status_code == 404
+
+
+def test_a_scan_of_hosts_is_exported_as_before(rig):
+    rig.engine.hosts = [host("10.0.0.5", 22)]
+    scan = rig.start(BUILTIN)["scan"]
+    rig.finish(scan["id"])
+
+    exported = rig.get(f"/api/recon/scans/{scan['id']}/export?format=json").get_json()
+    table = rig.get(f"/api/recon/scans/{scan['id']}/export?format=csv").get_data(as_text=True)
+
+    assert "sightings" not in exported and exported["hosts"][0]["ports"][0]["port"] == 22
+    assert table.startswith("address,hostname,mac,vendor,protocol,port,state,service")
+
+
+def test_sightings_that_cannot_be_read_do_not_take_the_scan_with_them(rig):
+    scan = listening(rig)
+    stopped(rig, scan["id"])
+    (rig.root / scan["id"] / "sightings.json").write_text("{ not json", encoding="utf-8")
+
+    answer = rig.get(f"/api/recon/scans/{scan['id']}")
+    export = rig.get(f"/api/recon/scans/{scan['id']}/export?format=json")
+
+    assert answer.status_code == 200 and answer.get_json()["scan"]["state"] == "done"
+    assert (answer.get_json()["sightings"], answer.get_json()["sightings_unreadable"]) == ([], True)
+    assert export.status_code == 500 and export.get_json()["error"] == "unreadable"
+
+
+# ── the inventory ──────────────────────────────────────────�
+
+def test_the_inventory_is_empty_when_nothing_is_kept(rig):
+    assert rig.get("/api/recon/inventory").get_json() == {
+        "hosts": [], "sightings": [], "links": [], "unreadable": []}
+
+
+def test_the_inventory_has_the_hosts_the_sightings_and_the_link_between_them(rig):
+    from src.core.recon.model import Address
+
+    linked = host("10.0.0.5", 22)
+    linked.addresses.append(Address("02:00:00:CC:DD:01", "mac"))
+    rig.engine.hosts = [linked, host("10.0.0.9")]
+    scanned = rig.start(BUILTIN)["scan"]
+    rig.finish(scanned["id"])
+    survey = listening(rig)
+    rig.boards.hear("SIM7", *ap_row())
+    rig.boards.hear("SIM7", *station_row())
+    wait_until(lambda: len(rig.service.sightings(survey["id"])[0]) == 2)
+
+    while_listening = rig.get("/api/recon/inventory").get_json()
+    stopped(rig, survey["id"])
+    built = rig.get("/api/recon/inventory").get_json()
+
+    assert while_listening["sightings"] == [], "a survey that is still running was counted"
+    assert [(known["key"], known["scans"], known["macs"]) for known in built["hosts"]] == [
+        ("10.0.0.5", [scanned["id"]], ["02:00:00:cc:dd:01"]), ("10.0.0.9", [scanned["id"]], [])]
+    assert built["hosts"][0]["host"]["ports"][0]["port"] == 22
+    assert [(known["sighting"]["kind"], known["scans"]) for known in built["sightings"]] == [
+        ("ap", [survey["id"]]), ("station", [survey["id"]])]
+    assert built["links"] == [{"host": "10.0.0.5", "kind": "station",
+                               "address": "02:00:00:cc:dd:01", "by": "mac"}]
+    assert built["unreadable"] == []
+
+
+def test_a_scan_whose_files_cannot_be_read_is_named_and_the_rest_is_given(rig):
+    rig.engine.hosts = [host("10.0.0.5")]
+    good = rig.start(BUILTIN)["scan"]
+    rig.finish(good["id"])
+    time.sleep(1.1)       # a scan's ID is its start time to the second, and two must differ
+    bad = rig.start(BUILTIN)["scan"]
+    rig.finish(bad["id"])
+    (rig.root / bad["id"] / "hosts.json").write_text("{ not json", encoding="utf-8")
+
+    built = rig.get("/api/recon/inventory").get_json()
+
+    assert built["unreadable"] == [bad["id"]]
+    assert [known["key"] for known in built["hosts"]] == ["10.0.0.5"]
+    assert built["hosts"][0]["scans"] == [good["id"]]

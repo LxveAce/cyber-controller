@@ -5,6 +5,7 @@ import threading
 
 from src.core.recon.model import Address, Host, Port, Scan
 from src.core.recon.nmap_runner import NmapInfo
+from src.core.recon.radio import BoardInfo, RadioRefused
 
 NMAP = NmapInfo(r"C:\Program Files (x86)\Nmap\nmap.exe", "7.95")
 
@@ -58,3 +59,72 @@ ONE_HOST_XML = (
     b'<address addr="10.0.0.5" addrtype="ipv4"/></host>'
     b'<runstats><finished time="1" elapsed="0.5" exit="success"/>'
     b'<hosts up="1" down="0" total="1"/></runstats></nmaprun>')
+
+
+# What a board prints in answer to a command, as the parser hands it on: (event type, data, line).
+SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"
+BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"
+STOP_LINE = "Stopping WiFi tran/recv"
+BOARD = BoardInfo("SIM7", "v1.20.0")
+
+
+def echo(command: str) -> tuple:
+    return ("info", {"message": "#" + command}, "#" + command)
+
+
+def ap_row(bssid="02:00:00:aa:bb:01", name="HomeNet", rssi=-52, channel=6) -> tuple:
+    return ("ap_found", {"bssid": bssid, "ssid": name, "rssi": rssi, "channel": channel},
+            f"{rssi} Ch: {channel} {bssid} ESSID: {name} 11 04")
+
+
+def station_row(mac="02:00:00:cc:dd:01", ap="02:00:00:aa:bb:01") -> tuple:
+    return ("client_found", {"client_mac": mac, "ap_mac": ap}, f"1: ap: {ap} -> sta: {mac}")
+
+
+class FakeBoards:
+    """Boards for the radio tests. A command the app sends is answered at once with the lines
+    the test gave for it, and the test can make a board print more with :meth:`hear`."""
+
+    def __init__(self, *boards: BoardInfo) -> None:
+        self.boards = list(boards) or [BOARD]
+        self.sent: list[tuple[str, str]] = []
+        self.answers = {
+            "scanall": [echo("scanall"),
+                        ("ap_list_restarted", {"cause": "scanall"}, SCANALL_START)],
+            "sniffbt": [echo("sniffbt"), ("scan_started", {"scan": "bluetooth"}, BLUETOOTH_START)],
+            "stopscan": [echo("stopscan"), ("scan_stopped", {}, STOP_LINE)],
+        }
+        #: Commands the app's gated send refuses, each with the reason it gives.
+        self.refuse: dict[str, str] = {}
+        self.is_connected = True
+        self.asked = 0
+        self.watchers: dict[str, list] = {}
+
+    def list(self) -> list[BoardInfo]:
+        return list(self.boards)
+
+    def send(self, port: str, command: str) -> None:
+        if command in self.refuse:
+            raise RadioRefused(self.refuse[command])
+        self.sent.append((port, command))
+        for parsed in self.answers.get(command, []):
+            self.hear(port, *parsed)
+
+    def watch(self, port: str, heard):
+        self.watchers.setdefault(port, []).append(heard)
+        return lambda: self.watchers[port].remove(heard)
+
+    def connected(self, port: str) -> bool:
+        # A survey asks this at each look at its board, so the count is how long it has gone
+        # on. One that never ends fails here and does not leave its test waiting for ever.
+        self.asked += 1
+        assert self.asked < 200_000, "the survey went on listening and did not end"
+        return self.is_connected
+
+    def hear(self, port: str, event_type: str, data, line: str) -> None:
+        """The board on *port* prints *line*, which the parser read as *event_type*."""
+        for heard in list(self.watchers.get(port, [])):
+            heard(event_type, data, line)
+
+    def watched(self) -> int:
+        return sum(len(heard) for heard in self.watchers.values())
