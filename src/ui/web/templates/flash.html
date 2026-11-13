@@ -30,11 +30,11 @@
     <div class="form-group">
         <label for="variant-select">Board / Variant</label>
         <select id="variant-select" class="form-control">
-            <option value="">Default (per-chip default, set when you flash)</option>
+            <option value="">No build chosen</option>
         </select>
-        <div id="variant-hint" class="form-hint">Pick a profile to list its board builds. Leave on
-            "Default" unless your board's screen stays blank after flashing — some boards share one
-            chip ID (CYD / M5 / etc.) so the auto-pick can guess the wrong display driver.</div>
+        <div id="variant-hint" class="form-hint">Pick a profile to list its board builds. With no
+            build chosen, the app uses the only build for the board's chip, and asks you to choose
+            when there are several.</div>
     </div>
 
     <button id="btn-flash" class="btn btn-accent btn-block">Flash</button>
@@ -56,15 +56,15 @@
     // Populate the Board/Variant picker for the chosen profile. Variants come from the firmware's
     // latest GitHub release (resolved server-side via the same engine the flash uses), so the page
     // loads fast and only pays the network fetch when a profile is actually picked. On any failure
-    // (offline, profile has no download release) we quietly leave just "Default" — the flash then
-    // uses the per-chip default, exactly as before this picker existed.
+    // (offline, profile has no download release) the picker stays at "No build chosen". The flash
+    // then takes the only build for the board's chip, or asks when there are several.
     let variantReqSeq = 0;  // guards against a slow response for an older profile clobbering a newer one
     function loadVariants() {
         const profile = document.getElementById('profile-select').value;
         const sel = document.getElementById('variant-select');
         const hint = document.getElementById('variant-hint');
-        const DEFAULT_OPT = '<option value="">Default (per-chip default, set when you flash)</option>';
-        sel.innerHTML = DEFAULT_OPT;
+        const NO_BUILD = '<option value="">No build chosen</option>';
+        sel.innerHTML = NO_BUILD;
         if (!profile) return;
         const seq = ++variantReqSeq;
         sel.disabled = true;
@@ -76,7 +76,7 @@
                 sel.disabled = false;
                 const variants = (data && data.variants) || [];
                 if (!variants.length) {
-                    hint.textContent = 'No selectable variants (uses the per-chip default).';
+                    hint.textContent = 'This firmware lists no builds to choose from.';
                     return;
                 }
                 for (const v of variants) {
@@ -85,13 +85,13 @@
                     opt.textContent = v.label ? (v.name + ' — ' + v.label) : v.name;
                     sel.appendChild(opt);
                 }
-                hint.textContent = 'Leave on "Default" unless your board\'s screen stays blank — '
-                    + 'boards sharing one chip ID can get the wrong display driver auto-picked.';
+                hint.textContent = 'Choose the build for your board. With none chosen, the app asks '
+                    + 'when there are several for the board\'s chip.';
             })
             .catch(() => {
                 if (seq !== variantReqSeq) return;
                 sel.disabled = false;
-                hint.textContent = 'Could not list variants (offline?); the per-chip default will be used.';
+                hint.textContent = 'Could not list the builds (offline?).';
             });
     }
 
