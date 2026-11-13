@@ -15,28 +15,8 @@ so the archive checker covers them. Reject extras even without a gitlink or a re
 checkout. build.py includes present directories based on is_dir() alone. An empty or
 absent optional checkout needs no files. Report an absent checkout as not materialized.
 
-Coverage (FRC-4/FR-5): the declared scope is complete over build.py's --add-data directories;
-``.pack`` payloads are opaque (inventoried/hashed only, never decrypted). The conditional Dead Man's
-Switch submodule data (``deadmans-switch/host`` + ``firmware/partitions``) is, when the submodule is
-checked out, taken from the submodule PIN's inventory: each expected file must exist and equal
-``git show <pin>:<subrel>`` (per-file blobs, not just a HEAD match), and its row is appended to the
-MAIN ``resources`` list -- so the checker verifies it against the archive (a report list is not
-coverage). Extra working files under the selected conditional directories are rejected by the same
-rule as the main scope (any file not in the pin's expected set), and the comparison runs regardless
-of whether the commit records a submodule gitlink -- because build.py selects those directories by
-``is_dir()`` independent of Git submodule state, so a present unpinned file there (materialized-but-
-unpinned, unresolvable checkout, or no gitlink at all) cannot slip through. When not checked out the
-gate is not-materialized, never silently ignored, and an absent/empty optional checkout has no
-present files, so the optional checkout is never made mandatory. The historical baseline is QA's
-inventory v2 (``80964ae6``, 147 --add-data data resources; the two qt/theme .py are
---collect-submodules code, not data members).
-
-Git failures capture stderr and surface as finite diagnostics; process-control exceptions are left
-alone (no BaseException catch).
-
-Usage:  gen_frozen_resource_manifest.py --source-root <git-checkout> --commit <40hex>
-            [--tree <40hex>] --out <path>
-Exit: 0 = manifest written; 2 = bad commit/tree, a missing/modified/extra resource, or a Git error.
+Exit 0 after writing, or 2 for bad refs, resource mismatches or Git errors. Report Git
+stderr and let process-control exceptions propagate.
 """
 from __future__ import annotations
 
@@ -60,8 +40,8 @@ RECON_RESOURCE_FILES = (
     "data/recon/PROVENANCE.md",
 )
 DECLARED_FILES = [
-    "src/config/os_catalog.json", "src/config/oui_table.tsv.gz",
-    "src/config/ble_company_ids.tsv.gz", "docs/HOWTO.md",
+    "src/config/os_catalog.json", "src/config/oui_table.tsv.gz", "src/config/oui_table.SOURCE.md",
+    "src/config/ble_company_ids.tsv.gz", "src/config/ble_company_ids.SOURCE.md", "docs/HOWTO.md",
     *RECON_RESOURCE_FILES,
 ]
 CONDITIONAL_DIRS = ["deadmans-switch/host", "deadmans-switch/firmware/partitions"]

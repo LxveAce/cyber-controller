@@ -254,11 +254,11 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if os_catalog.is_file():
         cmd.extend(["--add-data", f"{os_catalog}{sep}src/config"])
 
-    # Bundled lookup tables (gzipped): the IEEE OUI MAC-vendor table (src/core/oui.py) and the Bluetooth-SIG
-    # company-id table (src/core/ble_numbers.py). Both resolve via resource_path("src","config",...), so they
-    # MUST be added here or the vendor/company enrichment silently returns "" in the frozen .exe (C-8 class —
-    # previously the OUI table was never bundled at all).
-    for _tbl in ("oui_table.tsv.gz", "ble_company_ids.tsv.gz"):
+    # Without the IEEE OUI and Bluetooth SIG tables, vendor and company lookups return empty
+    # strings in frozen builds. Keep each source note with its table. The Bluetooth note
+    # includes the required licence.
+    for _tbl in ("oui_table.tsv.gz", "oui_table.SOURCE.md",
+                 "ble_company_ids.tsv.gz", "ble_company_ids.SOURCE.md"):
         _tbl_path = _ROOT / "src" / "config" / _tbl
         if _tbl_path.is_file():
             cmd.extend(["--add-data", f"{_tbl_path}{sep}src/config"])

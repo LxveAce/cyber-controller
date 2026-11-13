@@ -15,9 +15,11 @@ from pathlib import Path
 
 # Directory counts catch partial matches that a single sample file would miss.
 REQUIRED_SUFFIXES = (
+    "src/config/ble_company_ids.SOURCE.md",
     "src/config/ble_company_ids.tsv.gz",
     "src/config/maps/world_110m.geojson",
     "src/config/os_catalog.json",
+    "src/config/oui_table.SOURCE.md",
     "src/config/oui_table.tsv.gz",
     "src/config/probes/cyd_probe.bin",
     "src/config/profiles/lxveos.json",

@@ -106,6 +106,9 @@ include = ["src", "src.*"]
 src = [
     "config/*.json",
     "config/*.tsv.gz",
+    # Where each table comes from. The Bluetooth one holds the licence its source asks to be
+    # passed on with the table.
+    "config/*.SOURCE.md",
     "config/dms_partitions/*.csv",
     "config/maps/*.geojson",
     "config/probes/*.bin",

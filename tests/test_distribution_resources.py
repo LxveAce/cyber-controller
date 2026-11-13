@@ -5,8 +5,49 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+from scripts import gen_frozen_resource_manifest
 from scripts import verify_distribution_resources as verify
 from src.core import resources
+
+ROOT = Path(__file__).resolve().parent.parent
+TABLE_NOTES = ("src/config/ble_company_ids.SOURCE.md", "src/config/oui_table.SOURCE.md")
+
+
+def test_each_lookup_table_has_a_note_that_every_way_of_shipping_takes():
+    """The wheel through package data, the builds through build.py (tested with the build), and
+    both checkers ask for it."""
+    import tomllib
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "config/*.SOURCE.md" in project["tool"]["setuptools"]["package-data"]["src"]
+    for note in TABLE_NOTES:
+        table = ROOT / note.replace(".SOURCE.md", ".tsv.gz")
+        assert (ROOT / note).is_file() and table.is_file(), note
+        assert note in verify.REQUIRED_SUFFIXES, "the wheel checker does not ask for " + note
+        assert note in gen_frozen_resource_manifest.DECLARED_FILES, (
+            "the frozen-resource inventory does not declare " + note)
+    assert sorted(path.name for path in (ROOT / "src" / "config").glob("*.tsv.gz")) == sorted(
+        Path(note).name.replace(".SOURCE.md", ".tsv.gz") for note in TABLE_NOTES), (
+        "a table with no note, or a note with no table")
+
+
+def test_the_bluetooth_table_note_holds_the_licence_of_its_source():
+    """Upstream's LICENSE file is BSD 3-Clause text, whose second condition asks a redistribution
+    in binary form to reproduce the notice, the conditions and the disclaimer."""
+    note = (ROOT / TABLE_NOTES[0]).read_text(encoding="utf-8")
+    licence = note.split("## Upstream licence", 1)[1]
+
+    for line in ("Copyright (c) 2019 - 2020, Nordic Semiconductor ASA",
+                 "1. Redistributions of source code must retain the above copyright notice, this "
+                 "list of conditions and the following disclaimer.",
+                 "2. Redistributions in binary form must reproduce the above copyright notice, "
+                 "this list of conditions and the following disclaimer in the documentation "
+                 "and/or other materials provided with the distribution.",
+                 "3. Neither the name of Nordic Semiconductor ASA nor the names of its "
+                 "contributors may be used to endorse or promote products derived from this "
+                 "software without specific prior written permission.",
+                 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"'):
+        assert line in licence, line
+    assert "**License:** BSD 3-Clause" in note and "**License:** MIT" not in note
 
 
 def test_resource_path_falls_back_to_installed_share(monkeypatch, tmp_path):
