@@ -35,6 +35,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 
 ### Changed
+- On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
+- The unlock prompt of a gate with only a password, or only a key, asks for that one thing. It used to say "Enter the admin password AND insert the physical key" either way.
 - After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
 - Only a wrong secret counts toward the duress wipe. The right password with the USB key not in no longer counts, so forgetting the stick cannot destroy your data. It still counts toward the lockout.
 - The duress wipe is set to 3 wrong secrets or more. 1 and 2 are refused, and a 1 or 2 that an older version stored is read as 3.
@@ -75,6 +77,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A USB key can be on a drive that reports as fixed. An external SSD says it is fixed, and so do many large sticks. The app looked for a key on removable drives only, so such a drive could hold no key. On Windows it now also looks in the top folder of every other drive, except the one that Windows or the app's own data is on. The lists of drives mark such a drive as one that reports as built in, and `--gate-status` says where the key is.
 
 ### Fixed
+- A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
 - Wrong web passwords no longer lock the access gate. Five failed sign-ins to the web interface, from any device on the network, used to lock the unlock at the computer for up to an hour, and a web sign-in cleared the gate's count of failures. The web sign-in now keeps its own count, which survives a restart, and the gate keeps its own.
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
 - Marauder: a probe request or a deauth frame seen during a sniff is no longer listed as an access point. The wardrive log does not record them as access points either.

@@ -16,14 +16,16 @@ machine," not as guaranteed minimums.
 | **Web Remote** (Flask + SocketIO) | `--ui web` | `flask`, `flask-socketio` | A headless Pi you drive from a browser or phone on your network. |
 
 Run with no `--ui` flag and a graphical picker lets you choose. Pass `--ui <name>` to go straight in, which
-also means the web frontend never touches PyQt5, so it starts on a machine that has no Qt at all.
+also means the web frontend never touches PyQt5, so it starts on a machine that has no Qt at all. On
+Windows nothing touches it: the picker and the unlock prompt are dialogs of Windows itself.
 
 ## Software floor
 
 - **Python 3.12.**
-- **Base dependencies** (installed for every frontend): PyQt5, pyserial, esptool, requests, psutil, and
-  cryptography. `cryptography` is mandatory — secure storage uses authenticated AES-256-GCM and fails
-  closed, there is no fallback.
+- **Base dependencies** (installed for every frontend): pyserial, esptool, requests, psutil, and
+  cryptography, and on Linux and macOS PyQt5, which draws the interface picker and the unlock prompt
+  there. Windows draws those two itself and needs no Qt. `cryptography` is mandatory — secure storage
+  uses authenticated AES-256-GCM and fails closed, there is no fallback.
 - **Frontend extras** (install only what you'll use):
 
   ```
