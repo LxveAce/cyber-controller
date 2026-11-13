@@ -1,0 +1,142 @@
+"""What a board says of itself before a flash, and what esptool says of what it wrote.
+
+The lines are esptool's own. Those marked 5.3.0 are from the source of the version installed
+with the app, those marked 4.7.0 from its repository at that tag: the two ends of the range
+``pyproject.toml`` allows. No esptool is started and no port is opened.
+"""
+from __future__ import annotations
+
+import pytest
+
+flash_core = pytest.importorskip("src.core.flash_core")
+PORT = "PORT-OF-A-TEST"
+
+# esptool 5.3.0, flash_id: the chip in the lines every command prints, then the flash.
+ID_5 = ["esptool v5.3.0", "Connected to ESP32-S3 on " + PORT + ":",
+        "Chip type:          ESP32-S3 (QFN56) (revision v0.2)", "Stub flasher running.",
+        "Manufacturer: c8", "Device: 4017", "Detected flash size: 8MB",
+        "Hard resetting via RTS pin..."]
+# esptool 4.7.0, flash_id.
+ID_4 = ["esptool.py v4.7.0", "Serial port " + PORT, "Connecting....",
+        "Detecting chip type... ESP32", "Chip is ESP32-D0WD-V3 (revision v3.1)",
+        "Manufacturer: 5e", "Device: 4016", "Detected flash size: 4MB",
+        "Hard resetting via RTS pin..."]
+NO_ANSWER = ["esptool v5.3.0", "Serial port " + PORT + ":", "Connecting......................",
+             "A fatal error occurred: Failed to connect to Espressif device: No serial data "
+             "received."]
+# esptool 5.3.0, write_flash: one region, verified.
+WROTE_5 = ["Wrote 1052672 bytes (642318 compressed) at 0x00010000 in 9.6 seconds (877.2 kbit/s).",
+           "Verifying written data...", "Hash of data verified."]
+# esptool 4.7.0, write_flash: one region, verified.
+WROTE_4 = ["Wrote 26720 bytes (16370 compressed) at 0x00001000 in 0.6 seconds "
+           "(effective 336.2 kbit/s)...", "Hash of data verified."]
+CANNOT_VERIFY = "Cannot verify written data if encrypted or in secure download mode."
+
+
+@pytest.fixture
+def esptool(monkeypatch):
+    """Stand in for the tool. ``say`` sets what it prints; ``ran`` is what it was started with."""
+    state = {"lines": [], "ran": []}
+
+    def run_stream(argv, on_line):
+        state["ran"].append(argv)
+        on_line("$ " + " ".join(argv))
+        for line in state["lines"]:
+            on_line(line)
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+    return state
+
+
+@pytest.mark.parametrize("lines, board", [
+    (ID_5, ("esp32s3", 8)),
+    (ID_4, ("esp32", 4)),
+    (NO_ANSWER, (None, None)),
+    ([], (None, None)),
+    (["Chip is ESP32-C3 (QFN32) (revision v0.4)", "Detected flash size: Unknown"],
+     ("esp32c3", None)),
+    (["Chip type:          ESP8266EX", "Detected flash size: 512KB"], ("esp8266", None)),
+    (["Chip is ESP32-C5 (revision v1.0)", "Detected flash size: 16MB"], ("esp32c5", 16)),
+], ids=["5.3.0", "4.7.0", "no answer", "silence", "size not known", "less than 1MB", "a C5"])
+def test_a_board_is_read_for_its_chip_and_its_flash_in_one_call(esptool, lines, board):
+    esptool["lines"] = lines
+    heard = []
+
+    assert flash_core.read_board(PORT, heard.append) == flash_core.Board(*board)
+    assert esptool["ran"] == [flash_core.esptool_argv("--port", PORT, "flash_id")], (
+        "one call, with no chip named, and one that writes nothing")
+    assert heard[1:] == lines and heard[0].startswith("$ "), "every line goes on to the log"
+
+
+def test_a_port_named_after_a_chip_is_not_a_board_that_answered(esptool):
+    """The command is echoed into the log before esptool says anything, and a port can carry the
+    name of what is plugged into it."""
+    esptool["lines"] = NO_ANSWER
+    port = "/dev/serial/by-id/usb-Espressif_ESP32-S3_DevKit-if00"
+
+    assert flash_core.read_board(port, lambda line: None) == flash_core.Board(None, None)
+
+
+def test_reading_a_board_leaves_the_older_chip_question_as_it_was(esptool):
+    esptool["lines"] = ID_5
+
+    assert flash_core.detect_chip(PORT, lambda line: None) == "esp32s3"
+    assert esptool["ran"] == [flash_core.esptool_argv("--port", PORT, "chip_id")]
+
+
+def _regions(lines) -> flash_core.WrittenRegions:
+    regions = flash_core.WrittenRegions()
+    for line in lines:
+        regions.line(line)
+    return regions
+
+
+@pytest.mark.parametrize("lines, count, verified", [
+    (WROTE_5, 1, True),
+    (WROTE_4, 1, True),
+    (WROTE_4 + WROTE_5, 2, True),
+    (WROTE_5[:2], 1, False),
+    (WROTE_4 + WROTE_5[:2], 2, False),
+    (WROTE_5[:1] + WROTE_4, 2, False),
+    ([], 0, False),
+    (["Hash of data verified."], 0, False),
+    (WROTE_5[:2] + [CANNOT_VERIFY], 1, False),
+    (["Wrote 3072 bytes at 0x00008000 in 0.1 seconds (245.0 kbit/s).", "Hash of data verified."],
+     1, True),
+    (["Erasing flash...", "Compressed 1052672 bytes to 642318...",
+      "Writing at 0x00010000 [=>] 3.0%"], 0, False),
+], ids=["5.3.0 verified", "4.7.0 verified", "two regions", "written and not verified",
+        "the second not verified", "the first not verified", "nothing written",
+        "a verdict on nothing", "cannot be verified", "not compressed", "progress only"])
+def test_what_esptool_said_of_the_regions_it_wrote(lines, count, verified):
+    regions = _regions(lines)
+    assert (regions.count, regions.verified) == (count, verified)
+
+
+def test_the_last_word_on_a_region_counts():
+    """esptool 5 can write a region a second time, when a fast rewrite fails its check."""
+    again = [WROTE_5[0], "Verifying written data...",
+             "Verification failed after fast reflash (flash content did not match the expected "
+             "data). Reflashing the whole image...", WROTE_5[0], "Verifying written data..."]
+
+    assert _regions(again).verified is False
+    assert _regions(again + ["Hash of data verified."]).verified is True
+    assert _regions(again + ["Hash of data verified."]).count == 1
+
+
+def test_one_address_written_in_two_ways_is_one_region():
+    lines = ["Wrote 10 bytes at 0x10000 in 0.1 seconds.",
+             "Wrote 10 bytes at 0x00010000 in 0.1 seconds.", "Hash of data verified."]
+    regions = _regions(lines)
+    assert (regions.count, regions.verified) == (1, True)
+
+
+@pytest.mark.parametrize("chip, label", [
+    ("esp32", "ESP32"), ("esp32s3", "ESP32-S3"), ("esp32s2", "ESP32-S2"), ("esp32c3", "ESP32-C3"),
+    ("esp32c5", "ESP32-C5"), ("esp32c6", "ESP32-C6"), ("esp32c61", "ESP32-C61"),
+    ("esp32h2", "ESP32-H2"), ("esp8266", "ESP8266"), ("ESP32-S3", "ESP32-S3"), ("", ""),
+    (None, ""),
+])
+def test_a_chip_is_named_the_way_it_is_printed_on_it(chip, label):
+    assert flash_core.chip_label(chip) == label

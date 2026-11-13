@@ -60,7 +60,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -422,6 +422,19 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     return proc.returncode
 
 
+def _chip_named_in(text: str) -> Optional[str]:
+    """The esptool chip id ('esp32', 'esp32s3', ...) of the chip esptool's output names, or None."""
+    for token, chip in (("ESP32-S3", "esp32s3"), ("ESP32-S2", "esp32s2"),
+                        ("ESP32-C6", "esp32c6"), ("ESP32-C5", "esp32c5"),
+                        ("ESP32-C3", "esp32c3"), ("ESP32-C2", "esp32c2"),
+                        ("ESP32-H2", "esp32h2"), ("ESP8266", "esp8266")):
+        if token in text:
+            return chip
+    if re.search(r"\bESP32\b", text):
+        return "esp32"
+    return None
+
+
 def _detect_chip(port: str, on_line: Line) -> Optional[str]:
     """Return an esptool chip id ('esp32', 'esp32s3', ...) or None. (chip detection is
     firmware-agnostic, so every profile shares this implementation.)"""
@@ -433,16 +446,83 @@ def _detect_chip(port: str, on_line: Line) -> Optional[str]:
         on_line(s)
 
     _run_stream(argv, cap)
-    text = "\n".join(out_lines)
-    for token, chip in (("ESP32-S3", "esp32s3"), ("ESP32-S2", "esp32s2"),
-                        ("ESP32-C6", "esp32c6"), ("ESP32-C5", "esp32c5"),
-                        ("ESP32-C3", "esp32c3"), ("ESP32-C2", "esp32c2"),
-                        ("ESP32-H2", "esp32h2"), ("ESP8266", "esp8266")):
-        if token in text:
-            return chip
-    if re.search(r"\bESP32\b", text):
-        return "esp32"
-    return None
+    return _chip_named_in("\n".join(out_lines))
+
+
+class Board(NamedTuple):
+    """What a board said of itself: its chip as esptool names it, and the size of its flash."""
+
+    chip: Optional[str]
+    flash_mb: Optional[int]
+
+
+def read_board(port: str, on_line: Line) -> Board:
+    """Ask the board on *port* for its chip and its flash size, in one esptool call.
+
+    ``flash_id`` connects as every command does, so esptool names the chip, and then prints
+    ``Detected flash size: 4MB``. Nothing is written. A board that does not answer gives
+    ``Board(None, None)``. A flash whose size esptool does not know gives the chip and no size.
+
+    Only what esptool printed is read. The command line that is echoed first names the port,
+    and a port can be called after the chip that is plugged into it.
+    """
+    argv = esptool_argv("--port", port, "flash_id")
+    said: List[str] = []
+
+    def cap(s: str):
+        if not s.startswith("$ "):
+            said.append(s)
+        on_line(s)
+
+    _run_stream(argv, cap)
+    sizes = [size for size in map(parse_detected_flash_mb, said) if size]
+    return Board(_chip_named_in("\n".join(said)), sizes[0] if sizes else None)
+
+
+_WROTE_RE = re.compile(r"\bWrote \d+ bytes\b.*\bat (0x[0-9a-fA-F]+)")
+_VERIFIED = "Hash of data verified"
+
+
+class WrittenRegions:
+    """What esptool said of each region it wrote. The last word on a region counts.
+
+    ``write_flash`` prints ``Wrote N bytes ... at 0x...`` for a region and then, once the MD5 of
+    that region in flash matched the image's, ``Hash of data verified.``. A mismatch is a fatal
+    error. Two cases print no such line and still end well: a loader that cannot hash, and an
+    encrypted write or secure download mode. And esptool 5 can write a region a second time.
+    So ``verified`` is: something was written, and the last write of every region was followed
+    by esptool's own word that its hash matched.
+    """
+
+    def __init__(self) -> None:
+        self._verified: Dict[int, bool] = {}
+        self._last: Optional[int] = None
+
+    def line(self, text: str) -> None:
+        """Take one line of esptool's output."""
+        wrote = _WROTE_RE.search(text or "")
+        if wrote:
+            self._last = int(wrote.group(1), 16)
+            self._verified[self._last] = False
+        elif _VERIFIED in (text or "") and self._last is not None:
+            self._verified[self._last] = True
+
+    @property
+    def count(self) -> int:
+        """How many regions esptool said it wrote."""
+        return len(self._verified)
+
+    @property
+    def verified(self) -> bool:
+        return bool(self._verified) and all(self._verified.values())
+
+
+def chip_label(chip: str) -> str:
+    """An esptool chip id as it is printed on the chip: ``esp32s3`` is ``ESP32-S3``."""
+    name = str(chip or "").strip().upper()
+    if name.startswith("ESP32") and len(name) > 5 and name[5] != "-":
+        return "ESP32-" + name[5:]
+    return name
 
 
 def _http_get(url: str) -> bytes:
