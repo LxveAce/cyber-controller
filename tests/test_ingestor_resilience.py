@@ -57,6 +57,47 @@ def test_downstream_add_exception_is_swallowed_not_propagated():
     assert pool.calls == 2, "routing stopped after a swallowed downstream exception"
 
 
+def test_a_line_its_protocol_could_not_cut_is_still_read_as_one_line():
+    added = []
+
+    class _OkPool:
+        def add(self, t) -> None:
+            added.append(t)
+
+    class _CutFails(_ApProto):
+        def frames(self, line):
+            raise RuntimeError("framing boom")
+
+    ing = TargetIngestor(pool=_OkPool())
+    conn = _Conn()
+    ing.attach(conn, _CutFails())
+
+    conn.cb("scanap-1")
+    conn.cb("scanap-2")
+
+    assert len(added) == 2, "a line was lost with the error that cut it"
+
+
+def test_a_protocol_that_cuts_a_line_has_each_part_read():
+    read = []
+
+    class _TwoRows(_ApProto):
+        def frames(self, line):
+            return line.split("|")
+
+        def parse_line(self, line):
+            read.append(line)
+            return super().parse_line(line)
+
+    ing = TargetIngestor(pool=_BoomPool())
+    conn = _Conn()
+    ing.attach(conn, _TwoRows())
+
+    conn.cb("one|two")
+
+    assert read == ["one", "two"]
+
+
 def test_bad_event_does_not_stop_the_next_good_event():
     added = []
 

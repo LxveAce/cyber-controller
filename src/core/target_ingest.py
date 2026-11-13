@@ -139,6 +139,17 @@ class TargetIngestor:
                     and current[2] is conn and (is_current is None or is_current()))
 
         def on_line(line: str) -> None:
+            # A firmware that prints some records with no line end hands several over in one
+            # line. Its protocol tells them apart, and each is then read as a line of its own.
+            try:
+                records = protocol.frames(line) if hasattr(protocol, "frames") else [line]
+            except Exception:
+                log.exception("TargetIngestor: framing error on %s", port)
+                records = [line]
+            for record in records:
+                on_record(record)
+
+        def on_record(line: str) -> None:
             # A publisher may have copied a callback before removal. Check before parsing,
             # and again before routing if a replacement arrived while parsing was in flight.
             with self._attachment_lock:

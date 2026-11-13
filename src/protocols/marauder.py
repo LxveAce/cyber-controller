@@ -66,6 +66,10 @@ _MAX_BLE_ENVELOPE_CHARS = 1024  # Bounds separator whitespace as well as the nam
 # MAC-shaped label may be an advertised name, so it cannot identify a target.
 _RE_BLE_LIVE_LABEL = re.compile(r"^(-?[0-9]{1,3})[ \t]+Device:[ \t]*")
 _RE_BLE_LIST_LABEL = re.compile(r"^\[([0-9]{1,9})\]\[RSSI:(-?[0-9]{1,3})\][ \t]*")
+# Where one live Bluetooth row ends and the next begins, in rows printed with no line end.
+# Only a signal below nought marks it: without the minus sign, digits at the end of a name
+# and the signal of the next row cannot be told apart.
+_RE_BLE_NEXT_ROW = re.compile(r"(?=-[0-9]{1,3} Device: )")
 _RE_KARMA = re.compile(r"Karma\s+(?:AP|attack)", re.IGNORECASE)
 _RE_CHANNEL = re.compile(r"(?:Set|Changed)\s+channel\s+(\d+)", re.IGNORECASE)
 _RE_STATUS = re.compile(r"^>\s*(.+)", re.MULTILINE)
@@ -86,6 +90,12 @@ _RE_EAPOL_ROW = re.compile(rf"Received EAPOL: ({_MAC})")                  # WiFi
 _RE_ECHO = re.compile(r"#(.+)")                                           # CommandLine.cpp:270
 _SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"      # CommandLine.cpp:985-986
 _BEACON_START = "StartingBeacon sniff. Stop with stopscan"                # CommandLine.cpp:252-255
+_BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"           # :252-255, 1391
+_STOP_LINE = "Stopping WiFi tran/recv"                                    # CommandLine.cpp:392
+# The stop line does not come directly behind the echo of stopscan: a build with a screen
+# prints the size of its display buffer first (WiFiScan.cpp:3352), and rows that were on the
+# way come in between.
+_STOP_WITHIN_LINES = 8
 _RE_STATION_HEADING = re.compile(r"\[(\d{1,5})\] (.*) (-?\d{1,3}):")      # CommandLine.cpp:1743
 _RE_STATION_ENTRY = re.compile(rf"\[(\d{{1,5}})\] ({_MAC})( \(selected\))?")   # :1748-1754
 # Rows that carry a name from the air and nothing this parser gives a type: list rows,
@@ -133,6 +143,8 @@ class MarauderProtocol(BaseProtocol):
         # True after a sniffbeacon start: its rows have no capability bytes and are not in
         # the list. Otherwise a row is read as scanall prints it.
         self._beacon_rows = False
+        # Lines left in which the board may say that it stopped, after the echo of a stopscan.
+        self._stop_lines = 0
         # A `list -c` listing is being read, and the heading it is under: (number, name).
         self._listing = False
         self._station_list: tuple[int, str] | None = None
@@ -225,6 +237,43 @@ class MarauderProtocol(BaseProtocol):
         event.raw = line
         return event
 
+    def frames(self, line: str) -> list[str]:
+        """The records in one line from the reader.
+
+        A build with no screen prints a live Bluetooth row with no line end
+        (WiFiScan.cpp:1455-1469). Its rows arrive run together, in front of whatever the board
+        ends a line with next, which is the echo of a command when the host has just sent one.
+        They are cut where a signal and ``Device: `` begin. A name that holds such text is cut
+        there too. That costs a wrong label and no more: these rows name no device.
+        """
+        body = line.strip()
+        prompt = body.startswith(">")
+        rows = body[1:].lstrip() if prompt else body
+        if not _RE_BLE_LIVE_LABEL.match(rows):
+            return [line]
+        parts = [part for part in _RE_BLE_NEXT_ROW.split(rows) if part]
+        echo = self._echo_behind(parts[-1], len(parts))
+        if echo:
+            parts[-1:] = [parts[-1][:-len(echo)], echo]
+        if len(parts) == 1:
+            return [line]
+        if prompt:
+            parts[0] = "> " + parts[0]
+        return parts
+
+    def _echo_behind(self, row: str, rows: int) -> str:
+        """The echo of a command the host sent and has not seen echoed, when *row* ends with
+        it. The *rows* in front of it were printed before it, however many they are, so they
+        do not count against how soon an echo has to come."""
+        with self._sent_lock:
+            for at in (found for found, char in enumerate(row) if char == "#"):
+                norm = " ".join(row[at + 1:].strip().lower().split())
+                for index, (sent, _when) in enumerate(self._sent):
+                    if sent == norm and at > 0:
+                        self._sent[index] = (sent, self._lines + rows)
+                        return row[at:]
+        return ""
+
     def _echoed(self, command: str) -> bool:
         """Take the echo of *command*, if the host sent it a moment ago."""
         norm = " ".join(command.strip().lower().split())
@@ -246,6 +295,7 @@ class MarauderProtocol(BaseProtocol):
             self._listing = self._echo == "list -c"
             self._station_list = None
             words = self._echo.split()
+            self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
             # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
                 return self._restart("clearlist", line, numbering=False)
@@ -253,6 +303,10 @@ class MarauderProtocol(BaseProtocol):
                 return self._restart("reboot", line, numbering=False)
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
+        stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
+        if line == _STOP_LINE and stopping:
+            self._stop_lines = 0
+            return ParsedEvent(event_type="scan_stopped", data={}, raw=line)
         if line == _SCANALL_START and confirmed == "scanall":
             # RunAPScan deletes the list and starts a new one (WiFiScan.cpp:4410). The
             # firmware prints this line only when it does start: while another scan runs it
@@ -267,6 +321,10 @@ class MarauderProtocol(BaseProtocol):
             return self._restart("recon", line, numbering=False)
         if line == _BEACON_START and confirmed == "sniffbeacon":
             self._beacon_rows = True
+        if line == _BLUETOOTH_START and confirmed == "sniffbt":
+            # Printed only when the scan does start. While another one runs the board echoes
+            # the command and does nothing (CommandLine.cpp:759).
+            return ParsedEvent(event_type="scan_started", data={"scan": "bluetooth"}, raw=line)
         return None
 
     def _station_list_line(self, line: str) -> ParsedEvent | None:
@@ -338,6 +396,12 @@ class MarauderProtocol(BaseProtocol):
         builds printed follow. AP discovery in the older multi-line form is STATEFUL: each AP
         came as separate ESSID / BSSID / RSSI lines (with an optional Ch line), gathered in
         ``self._ap_record`` and emitted once complete."""
+        # First, because it also uses an echo up: only the line directly behind the echo of a
+        # command may be that command's start line. A Bluetooth row is such a line in between.
+        state = self._state_line(line)
+        if state is not None:
+            return state
+
         # Recognize the outer record before searching its untrusted label for AP,
         # client or capture text. These observations carry no actionable address.
         live = _RE_BLE_LIVE_LABEL.match(line)
@@ -380,7 +444,7 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        for read in (self._state_line, self._station_list_line, self._firmware_row):
+        for read in (self._station_list_line, self._firmware_row):
             event = read(line)
             if event is not None:
                 return event

@@ -28,6 +28,7 @@ from src.models.device import Device
 from src.protocols.marauder import MarauderProtocol
 from tests.support.sim_devices import SimConnection, plug
 from tests.support.sim_gate import PROMPT, BootLog, Gate, Silent, wrong_line
+from tests.support.sim_marauder import BLUETOOTH_START
 from tests.support.sim_marauder import (
     HELP,
     QUIET_STREET,
@@ -720,3 +721,58 @@ def test_the_app_unlocks_a_gate_and_reaches_the_marauder_behind_it(workspace):
     assert gate.attempts_spent == 1, "one wrong password was typed"
     assert not gate.erased and len(behind.access_points) == 3
     assert len([t for t in client.get("/api/targets").get_json() if t["target_type"] == "ap"]) == 3
+
+
+# ── the Marauder model's Bluetooth scan ───────────────────────────────
+
+def test_a_bluetooth_scan_on_a_build_with_a_screen_prints_a_row_to_a_line():
+    """CL:1391 start line. WS:1437-1463 rows: one for each device, by its name or else its
+    address. A device heard again prints nothing (WS:1404-1414)."""
+    board = Marauder(row_seconds=1.0, screen=True)
+
+    out = session(board, (10.0, b"sniffbt\n"), (99.0, None))
+
+    assert out == ["#sniffbt", BLUETOOTH_START, "> -60 Device: Tracker",
+                   "-72 Device: 02:00:00:ee:ff:02"]
+    assert [device.address for device in board.ble_devices] == [
+        "02:00:00:ee:ff:01", "02:00:00:ee:ff:02"]
+    assert board.access_points == [], "a Bluetooth scan heard the Wi-Fi air"
+
+
+def test_a_build_with_no_screen_prints_bluetooth_rows_with_no_line_end():
+    """WS:1455-1469: the line end is inside #ifdef HAS_SCREEN. The rows reach a reader in
+    front of the next line the board ends, which here is the echo of the stop."""
+    board = Marauder(row_seconds=1.0)
+
+    assert session(board, (10.0, b"sniffbt\n"), (99.0, None)) == ["#sniffbt", BLUETOOTH_START]
+    assert session(board, (100.0, b"stopscan\n")) == [
+        "> -60 Device: Tracker-72 Device: 02:00:00:ee:ff:02#stopscan", STOP_LINE]
+    assert board.scanning is False
+
+
+def test_a_stop_on_a_build_with_a_screen_prints_the_size_of_its_buffer_first():
+    """WS:3352, in front of CL:392."""
+    board = Marauder(row_seconds=1.0, screen=True)
+    session(board, (10.0, b"scanall\n"))
+
+    assert session(board, (10.5, b"stopscan\n")) == ["> #stopscan", "0", STOP_LINE]
+
+
+def test_a_bluetooth_scan_does_not_start_while_a_scan_runs_and_a_typed_one_is_not_modelled():
+    """CL:759 holds for sniffbt too. The forms with -t are other scans with other rows."""
+    board = Marauder(row_seconds=1.0, screen=True)
+    session(board, (10.0, b"scanall\n"))
+
+    out = session(board, (10.1, b"sniffbt\n"), (10.2, b"sniffbt -t airtag\n"), (10.9, None))
+
+    assert out == ["> #sniffbt", "> #sniffbt -t airtag"]
+    assert board.unmodelled == ["sniffbt -t airtag"] and board.ble_devices == []
+
+
+def test_a_wifi_scan_after_a_bluetooth_scan_hears_the_wifi_air_again():
+    board = Marauder(row_seconds=1.0, screen=True)
+    session(board, (10.0, b"sniffbt\n"), (20.0, None), (20.1, b"stopscan\n"))
+
+    out = session(board, (30.0, b"scanall\n"), (99.0, None))
+
+    assert len([row for row in out if "ESSID:" in row]) == 3 and "Device:" not in "".join(out)

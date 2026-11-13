@@ -3,11 +3,14 @@ watch a scan. It transmits nothing and listens to nothing. The air is a list a t
 
 Written from the firmware source at v1.20.0 (511bb3694d0c4dc064888e762bde44fcc9b7f48a):
 ``CommandLine.cpp`` (called CL below) and ``WiFiScan.cpp`` (WS). The build modelled has
-Bluetooth and no SD card, no GPS and no CSI motion, which decides the lines of ``help``.
+Bluetooth and no SD card, no GPS and no CSI motion, which decides the lines of ``help``. It
+has no screen unless a test asks for one, and a screen changes what reaches the serial port:
+a build without one prints a Bluetooth row with no line end (WS:1455-1469).
 
 What it knows: the banner, the echo of each command, the prompt, ``help``, ``scanall``,
-``stopscan``, and the rows a ``scanall`` prints. Every other command is echoed and kept in
-``unmodelled``, so a test that leaned on one can see that the model did nothing with it.
+``sniffbt`` with no type, ``stopscan``, and the rows those two scans print. Every other
+command is echoed and kept in ``unmodelled``, so a test that leaned on one can see that the
+model did nothing with it.
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ BANNER = ("", "", "--------------------------------", "",
           "       By: justcallmekoko", "",
           "--------------------------------", "", "")
 SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"      # CL:985-986
+BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"           # CL:252-255, 1391
 STOP_LINE = "Stopping WiFi tran/recv"                                    # CL:392
 READ_SECONDS = 1.0     # Stream's default timeout: readStringUntil gives up on a line with no LF
 
@@ -126,6 +130,15 @@ class Station:
     from_ap: bool = True
 
 
+@dataclass(frozen=True)
+class Advert:
+    """A Bluetooth advertisement. One with no *name* is printed by its address (WS:1443-1452)."""
+
+    address: str
+    rssi: int
+    name: str = ""
+
+
 #: What a scan hears when a test gives no air of its own. The addresses are made up.
 QUIET_STREET = (
     AccessPoint("02:00:00:aa:bb:01", "HomeNet", 6, -52),
@@ -134,19 +147,33 @@ QUIET_STREET = (
     AccessPoint("02:00:00:aa:bb:04", "", 3, -80),
     Station("02:00:00:cc:dd:02", ap="02:00:00:aa:bb:02", from_ap=False),
 )
+#: What a Bluetooth scan hears when a test gives it nothing of its own. The second one has no
+#: name, and the third is the first heard again.
+NEARBY = (
+    Advert("02:00:00:ee:ff:01", -60, "Tracker"),
+    Advert("02:00:00:ee:ff:02", -72),
+    Advert("02:00:00:ee:ff:01", -58, "Tracker"),
+)
 
 
 class Marauder:
     """The command line, and a scan that hears *air* in order, one sighting every
-    *row_seconds*. ``access_points`` is the board's list: a position in it is the number the
-    board's own commands take."""
+    *row_seconds*. A Bluetooth scan hears *adverts* instead. ``access_points`` is the board's
+    list: a position in it is the number the board's own commands take. *screen* is whether
+    the build has one."""
 
-    def __init__(self, air=QUIET_STREET, *, row_seconds: float = 0.4) -> None:
+    def __init__(self, air=QUIET_STREET, *, adverts=NEARBY, row_seconds: float = 0.4,
+                 screen: bool = False) -> None:
         self.air = tuple(air)
+        self.adverts = tuple(adverts)
         self.row_seconds = row_seconds
+        self.screen = screen
         self.access_points: list[AccessPoint] = []
         self.stations: list[Station] = []
+        self.ble_devices: list[Advert] = []
         self.scanning = False
+        self._bluetooth = False       # the scan that runs is the Bluetooth one
+        self._held = ""               # printed with no line end, in front of the next line
         #: Commands that were echoed and otherwise ignored, because the model does not know them.
         self.unmodelled: list[str] = []
         self._line = bytearray()
@@ -157,8 +184,8 @@ class Marauder:
 
     def power_on(self, now: float) -> list[Printed]:
         """Boot. Both lists are in memory only, so they start empty (CL:62-68)."""
-        self.access_points, self.stations = [], []
-        self.scanning, self._heard, self._prompt = False, 0, False
+        self.access_points, self.stations, self.ble_devices = [], [], []
+        self.scanning, self._heard, self._prompt, self._held = False, 0, False, ""
         self._line.clear()
         out = [self._print(now, text) for text in BANNER]
         self._prompt = True
@@ -181,11 +208,12 @@ class Marauder:
         if self._line and now - self._line_since >= READ_SECONDS:
             line, self._line = bytes(self._line), bytearray()
             out += self._run(line, self._line_since + READ_SECONDS)
-        while self.scanning and self._heard < len(self.air):
+        air = self.adverts if self._bluetooth else self.air
+        while self.scanning and self._heard < len(air):
             at = self._scan_started + (self._heard + 1) * self.row_seconds
             if at > now:
                 break
-            seen = self.air[self._heard]
+            seen = air[self._heard]
             self._heard += 1
             out += self._hear(seen, at)
         return out
@@ -202,12 +230,20 @@ class Marauder:
             out += [self._print(at, line) for line in HELP]
         elif command == "stopscan":
             self.scanning = False
+            if self.screen:
+                out.append(self._print(at, "0"))                     # WS:3352: its buffer's size
             out.append(self._print(at, STOP_LINE))                   # CL:374-392
         elif command == "scanall":
             if not self.scanning:                                    # CL:759: not while one runs
                 out.append(self._print(at, SCANALL_START))
                 self.access_points = []                              # WS:4410: a new list
                 self.scanning, self._scan_started, self._heard = True, at, 0
+                self._bluetooth = False
+        elif text == "sniffbt":                                      # CL:1363-1391, no -t
+            if not self.scanning:
+                out.append(self._print(at, BLUETOOTH_START))
+                self.scanning, self._scan_started, self._heard = True, at, 0
+                self._bluetooth = True
         else:
             self.unmodelled.append(text)
         self._prompt = True                                          # CL:85-86: "> ", no line end
@@ -218,11 +254,27 @@ class Marauder:
         that follows it."""
         if self._prompt:
             self._prompt, text = False, "> " + text
+        self._held, text = "", self._held + text
         return Printed(at, text)
+
+    def _print_open(self, text: str) -> None:
+        """Print with no line end. It reaches the reader in front of the next line."""
+        if self._prompt:
+            self._prompt, text = False, "> " + text
+        self._held += text
 
     # ── one sighting ──────────────────────────────────────────────────
 
-    def _hear(self, seen: AccessPoint | Station, at: float) -> list[Printed]:
+    def _hear(self, seen: AccessPoint | Station | Advert, at: float) -> list[Printed]:
+        if isinstance(seen, Advert):
+            if any(known.address == seen.address for known in self.ble_devices):
+                return []                                            # WS:1404-1414: known, no row
+            self.ble_devices.append(seen)
+            row = f"{seen.rssi} Device: {seen.name or seen.address}"  # WS:1437-1452
+            if self.screen:
+                return [self._print(at, row)]                        # WS:1455-1463
+            self._print_open(row)
+            return []
         if isinstance(seen, AccessPoint):
             if any(ap.bssid == seen.bssid for ap in self.access_points):
                 return []                                            # WS:7567-7578: known, no row

@@ -161,6 +161,15 @@ class BaseProtocol(ABC):
         """
         ...
 
+    def frames(self, line: str) -> list[str]:
+        """The records in one line the serial reader handed over, each to be parsed by itself.
+
+        The reader ends a line where the board ended one. A firmware that prints some records
+        with no line end hands over several at once, and its protocol tells them apart here.
+        For every other firmware a line is one record.
+        """
+        return [line]
+
     @abstractmethod
     def get_commands(self) -> list[CommandInfo]:
         """Return the full list of supported commands."""
