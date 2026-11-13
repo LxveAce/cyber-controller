@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .model import SCAN_ID_RE, Scan, new_scan_id, scan_from_json, scan_to_json
 from .nmap_xml import parse_nmap_xml
+from .radio_model import Sighting, sightings_from_json, sightings_to_json
 
 
 def _resolved(path: Path) -> Path:
@@ -121,6 +122,19 @@ class ScanStore:
         metadata = self._metadata(scan_id)
         metadata["hosts"] = _read_json(self._file(scan_id, "hosts.json"))
         return scan_from_json(metadata)
+
+    def save_sightings(self, scan_id: str, sightings: list[Sighting], not_kept: int = 0) -> None:
+        """What a radio survey saw, in its scan's folder."""
+        data = json.dumps(sightings_to_json(sightings, not_kept), ensure_ascii=False)
+        _atomic_write(self._file(scan_id, "sightings.json"), data.encode("utf-8"))
+
+    def load_sightings(self, scan_id: str) -> tuple[list[Sighting], int]:
+        """A survey's sightings and how many it could not keep. A scan that is no survey has
+        no such file, and has none."""
+        path = self._file(scan_id, "sightings.json")
+        if not path.is_file():
+            return [], 0
+        return sightings_from_json(_read_json(path))
 
     def read_output(self, scan_id: str, offset: int = 0) -> tuple[str, int]:
         path = self._file(scan_id, "output.txt")

@@ -178,3 +178,88 @@ def test_json_parser_depth_failure_becomes_invalid_saved_data(tmp_path, depth):
     (tmp_path / ID / "hosts.json").write_text('[{"scripts":[{"data":' + nested + '}]}]')
     with pytest.raises(ValueError, match="nested"):
         store.load(ID)
+
+
+# -- a survey's sightings -----------------------------------------------------------------------
+
+SEEN_AT = "2026-11-12T20:00:00+00:00"
+
+
+def a_survey():
+    from src.core.recon.radio_model import SurveyLog
+
+    log = SurveyLog()
+    log.take("ap_found", {"bssid": "02:00:00:aa:bb:01", "ssid": "Caf\u00e9", "rssi": -52,
+                          "channel": 6}, SEEN_AT)
+    log.take("client_found", {"client_mac": "02:00:00:cc:dd:01",
+                              "ap_mac": "02:00:00:aa:bb:01"}, SEEN_AT)
+    return log.sightings
+
+
+def test_a_survey_s_sightings_are_kept_in_its_folder_and_read_back(tmp_path):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path / "scans")
+    folder = store.create(Scan(id=ID, engine="radio", state="done"))
+
+    store.save_sightings(ID, a_survey(), not_kept=2)
+
+    assert store.load_sightings(ID) == (a_survey(), 2)
+    saved = json.loads((folder / "sightings.json").read_text(encoding="utf-8"))
+    assert saved["sightings"][0]["name"] == "Caf\u00e9"
+    assert not list(folder.glob("*.tmp"))
+    assert store.load(ID) == Scan(id=ID, engine="radio", state="done"), "the scan reads as before"
+    store.save_sightings(ID, a_survey()[:1])
+    assert store.load_sightings(ID) == (a_survey()[:1], 0), "a later save did not replace the file"
+    store.delete(ID)
+    assert not folder.exists()
+
+
+def test_a_scan_that_is_no_survey_has_no_sightings_and_no_file_for_them(tmp_path):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path)
+    folder = store.create(Scan(id=ID))
+
+    assert store.load_sightings(ID) == ([], 0)
+    assert sorted(path.name for path in folder.iterdir()) == ["hosts.json", "scan.json"]
+
+
+def test_damaged_sightings_are_refused_and_the_scan_still_opens(tmp_path):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path)
+    folder = store.create(Scan(id=ID, engine="radio"))
+    (folder / "sightings.json").write_text(
+        '{"format": 1, "not_kept": 0, "sightings": [{"kind": "ap"}]}', encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        store.load_sightings(ID)
+    assert store.load(ID).engine == "radio"
+
+    (folder / "sightings.json").write_text("{ not json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        store.load_sightings(ID)
+
+
+@pytest.mark.parametrize("bad_id", ["../x", "", "20261111-123456-abcd/..", 7])
+def test_sightings_are_never_written_or_read_outside_a_scan_folder(tmp_path, bad_id):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path / "scans")
+
+    with pytest.raises(ValueError):
+        store.save_sightings(bad_id, a_survey())
+    with pytest.raises(ValueError):
+        store.load_sightings(bad_id)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sightings_of_a_scan_that_is_not_there_are_not_saved(tmp_path):
+    from src.core.recon.scan_store import ScanStore
+
+    store = ScanStore(tmp_path / "scans")
+
+    with pytest.raises(OSError):
+        store.save_sightings(ID, a_survey())
+    assert list(tmp_path.iterdir()) == [], "a folder was made for a scan that does not exist"
