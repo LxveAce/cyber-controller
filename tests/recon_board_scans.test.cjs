@@ -66,7 +66,8 @@ test("the services a board can sweep for are read with the engines, each with it
 });
 
 for (const [name, services] of [["that are a list", ["ssh"]], ["with a port that is text", { ssh: "22" }],
-  ["with a port that is nothing", { ssh: null }], ["that are a text", "ssh"]]) {
+  ["with a port that is nothing", { ssh: null }], ["that are a text", "ssh"],
+  ["that are a list of numbers", [22, 80]]]) {
   test("services " + name + " are refused", () => {
     assert.throws(() => recon.parseEngines({ ...NMAP, radio: { boards: [], services } }),
       { message: recon.UNREADABLE });
@@ -249,6 +250,63 @@ test("the page asks what a board's scan would do and shows what the server says"
   assert.equal(byId(r.root, "recon-check").textContent, notes.join(""));
 });
 
+test("choosing another service asks the check again, and does not wait for the next change", async () => {
+  const r = rig({ boards: [BOARD] });
+  r.server.routes["POST /api/recon/check"] = () => [200, { level: "routine", reasons: [], notes: [] }];
+  await r.open();
+  await r.choose("recon-engine", "radio:COM7");
+  await r.choose("recon-radio-mode", "service");
+  await r.runTimers();
+  const asked = () => r.sent("POST", "/api/recon/check").map(call => call.body)
+    .filter(body => body.mode === "service").map(body => body.service);
+  assert.deepEqual(asked(), ["ssh"]);
+
+  await r.choose("recon-radio-service", "http");
+  await r.runTimers();
+  assert.deepEqual(asked(), ["ssh", "http"]);
+});
+
+test("the service chosen is kept when the engines are read again, and dropped when it is no longer offered", async () => {
+  const r = await onBoard("service");
+  const offered = services => { r.server.routes["GET /api/recon/engines"] = () => [200, { ...NMAP,
+    radio: { available: true, boards: [BOARD], services } }]; };
+  const sent = [];
+  r.server.routes["POST /api/recon/scans"] = call => { sent.push(call.body.service); return [400, {
+    error: "invalid", field: "mode", message: "Not started: this is a test of what is sent." }]; };
+  const send = async () => { button(r.root, "Scan").click(); await r.settle(); };
+  await r.choose("recon-radio-service", "http");
+
+  await r.open();                       // the view is shown again, so the engines are read again
+  assert.equal(byId(r.root, "recon-radio-service").value, "http", "the first service took its place");
+  await send();
+
+  offered({ ssh: 22 });
+  await r.open();
+  assert.equal(byId(r.root, "recon-radio-service").value, "ssh");
+  await send();
+
+  offered({});
+  await r.open();
+  await send();
+
+  assert.deepEqual(sent, ["http", "ssh", ""], "a service that is not offered is not sent");
+});
+
+test("a length that is no number, left from another job, does not keep every port of one address from starting", async () => {
+  const r = await onBoard("ping");
+  await r.type("recon-radio-seconds", "soon");
+  await r.choose("recon-radio-mode", "ports");
+  await r.type("recon-radio-address", "192.168.1.20");
+  r.server.routes["POST /api/recon/scans"] = () => [400, {
+    error: "invalid", field: "mode", message: "Not started: this is a test of what is sent." }];
+
+  button(r.root, "Scan").click();
+  await r.settle();
+
+  assert.deepEqual(r.sent("POST", "/api/recon/scans").map(call => call.body),
+    [{ engine: "radio", board: "COM7", mode: "ports", address: "192.168.1.20" }]);
+});
+
 test("what the check said of one job is not left under the form when another is chosen", async () => {
   const r = rig({ boards: [BOARD] });
   r.server.routes["POST /api/recon/check"] = call => [200, { level: "routine", reasons: [],
@@ -413,6 +471,27 @@ test("the checkbox for hosts that are down comes back when a scan of another eng
   listed(r)[0].click();
   await r.settle();
   assert.equal(byId(r.root, "recon-show-down-field").shown, false, "and goes again with the board's scan");
+});
+
+test("a board's scan that has no command yet names the board alone", async () => {
+  const r = await started("ports", PORTS, [reply(PORTS, [])]);
+
+  assert.ok(says(r, SCANNER));
+  assert.equal(says(r, SCANNER + " · "), false, "a dot with nothing behind it");
+});
+
+test("a survey is told nothing about addresses and ports that did not answer", async () => {
+  const survey = { engine: "radio", label: "Wi-Fi survey", command: "scanall", targets: [],
+    scanner: SCANNER, state: "done" };
+  const r = rig({ boards: [BOARD], scans: [summary(survey)] });
+  r.server.routes["GET /api/recon/scans/" + ID] = () => [200, reply(survey, [])];
+  r.server.routes["GET /api/recon/scans/" + ID + "/output"] = () => [200, { text: "", next: 0, done: true }];
+  await r.open();
+  listed(r)[0].click();
+  await r.settle();
+
+  assert.deepEqual(shownTabs(r), ["Sightings", "Output"], "it is shown as a survey");
+  assert.equal(says(r, recon.BOARD_NOTE), false);
 });
 
 test("a scan of the built-in engine says nothing about what a board can say", async () => {
