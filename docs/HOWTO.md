@@ -87,6 +87,8 @@ Scans of hosts and ports, and what a board hears over the air. Each one is kept 
 - **Inventory**: the hosts of every kept scan and what every survey heard, in one view. A host and a
   sighting with the same hardware address are shown as linked. The link is marked as inferred: an
   address can be random, shared or copied.
+- **More**: the Recon guide (`docs/RECON.md` in the repository) goes through each engine, says how
+  to read what a board reports, and has a table of what each engine does beside Nmap.
 
 ## Targets / Broadcast / Cross-Comm
 - **Targets**: the shared, de-duplicated list of everything discovered; run actions against a target.
