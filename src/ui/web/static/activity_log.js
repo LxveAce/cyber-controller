@@ -142,6 +142,9 @@
     backup_delete: d => "Deleted the backup" + named(d.name) + ".",
     restore: d => "Started writing the backup" + named(d.name) + " back to the board" + on(d) + ".",
     erase: d => "Started erasing the board" + on(d) + ".",
+    firmware_file_add: d => "Took the firmware file" + named(d.name) + " into the app" +
+      (count(d.size) === null ? "" : ", " + many(d.size, "byte")) + ".",
+    firmware_file_delete: d => "Deleted the firmware file" + named(d.name) + ".",
     serial_command: d => sent(d, ""),
     serial_command_ws: d => sent(d, ""),
     serial_broadcast: d => sent(d, ", as one of several boards"),
