@@ -84,7 +84,7 @@ def test_offline_flash_uses_vaulted_binary(monkeypatch, tmp_path):
     msgs: list[str] = []
     ok = eng._flash_esptool("COM5", prof, lambda pct, msg: msgs.append(msg))
 
-    assert ok is True                              # offline flash succeeds via the vault
+    assert ok.ok is True                              # offline flash succeeds via the vault
     assert custom.flashed_path == str(cached)      # the vaulted binary is what got flashed
     assert custom.flashed_chip == "esp32"
     assert any("offline vault" in m.lower() for m in msgs)
@@ -110,7 +110,7 @@ def test_download_failure_falls_back_to_vaulted_binary(monkeypatch, tmp_path):
     )
     ok = eng._flash_esptool("COM5", prof, None)
 
-    assert ok is True
+    assert ok.ok is True
     assert custom.flashed_path == str(cached)
 
 
@@ -126,7 +126,7 @@ def test_offline_flash_without_vault_still_fails(monkeypatch, tmp_path):
     )
     ok = eng._flash_esptool("COM5", prof, None)
 
-    assert ok is False
+    assert ok.ok is False
     assert custom.flashed_path is None  # nothing flashed
 
 
@@ -143,5 +143,5 @@ def test_missing_cached_file_is_not_flashed(monkeypatch, tmp_path):
     )
     ok = eng._flash_esptool("COM5", prof, None)
 
-    assert ok is False
+    assert ok.ok is False
     assert custom.flashed_path is None
