@@ -80,10 +80,32 @@ is appreciated.
   vault held while the gate was off as readable by anyone who could read the disk in that time. A vault
   with no settings file beside it, or with one whose secret does not open it, still refuses to start,
   so writing a settings file is no way round a gate.
-- **Opt-in duress self-wipe:** after a configurable number of consecutive failed unlocks, the app can
-  securely wipe its own footprint (vault, keys, config, secure container). Off by default, set knowingly
-  from the setup UI. Scope: best-effort secure-overwrite-then-delete of *the app's own data*.
-  It defeats casual/seizure access, **not** a forensic lab on modern wear-leveled SSDs.
+- **Opt-in duress wipe:** after a number of wrong secrets in a row that the owner chose, the app
+  destroys its own keys. Off by default. It is set in Settings, Access Gate, at this computer and
+  after the gate's question, with the number typed twice. The number is 3 or more: one slip at the
+  prompt, or two, must not destroy everything.
+  - **What goes:** the encrypted vault (the node keys, and the key that opens encrypted macros and
+    saved sessions), the access gate's settings, and the secure container. Each file is overwritten
+    and then deleted.
+  - **What stays:** macros that are not encrypted, captures and wardrive logs, Recon scans and
+    saved Flock data, the settings with the WiGLE token in them, the web sign-in, the app's log and
+    the activity log, and downloaded firmware, tools, wordlists and map tiles. The activity log
+    holds the failed attempts that led to the wipe and every command that was sent to a board.
+  - **Only a wrong secret counts.** A password that does not match, a recovery code that is
+    well-formed and is not the gate's, a key file on the stick that belongs to another gate. A
+    stick that is not in, or nothing typed, counts toward the lockout and not toward the wipe, so
+    an owner who left the stick at home cannot destroy their own data. A wrong answer inside an
+    open session does not count, and neither does a failed web sign-in.
+  - **The app stays shut afterwards.** The wipe puts a mark in the place of the gate's settings, as
+    its first step and in one step, so a wipe that is cut off still leaves a copy that does not
+    open. A start then says what happened and what is left. `--reset-after-wipe` destroys what
+    is left, removes the mark and starts fresh. A packaged build asks the same in a box. Whoever
+    still holds a password, a key or a recovery code that opens a vault the wipe did not reach can
+    put a gate back with `--recover-gate`. A backup of the data folder that is restored over a
+    wiped copy brings its own gate back.
+  - It defeats casual access and a seizure of the machine. It does **not** defeat a forensic lab
+    on a solid-state drive, where an overwritten block may live on. The mark of the wipe, and the
+    files that stay, show that a wipe ran.
 - **Secure container (opt-in):** when enabled, app-internal saves (e.g. recorded command sessions) are
   encrypted at rest under `~/.cyber-controller/secure` with a key held only inside the unlocked vault,
   so the container is **sealed and unreadable while the gate is locked**. Ciphertext is written directly

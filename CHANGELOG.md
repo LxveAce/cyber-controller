@@ -26,9 +26,15 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A recovery code for the access gate, for a forgotten password or a lost key. `--new-recovery-code` makes one and shows it once. Typed where the password is asked for, it opens the app whatever the policy, and `--recover-gate` takes it too. A new code works beside the one before it until it is confirmed or used. `--remove-recovery-code` removes it. Before, a forgotten password or a lost key meant deleting the vault and everything in it.
 
 - Settings, Activity Log. The app has always kept a log of what was done with it, and now shows it: where the file is, how large it is, that it is not encrypted, and its last 200 records in plain words. Check walks the log's hash chain and says whether it is whole. Clear empties the log, at this computer only and after the access gate has been asked again, and leaves one record that says so.
+- Settings, Access Gate sets the duress wipe: after how many wrong secrets in a row the app destroys its keys. The card lists what goes and what stays, and the number is typed twice to turn it on. Before, it could be set only from a dialog that nothing opens.
+- `--reset-after-wipe` starts a copy fresh after its duress wipe ran. A packaged build asks the same in a box at the next start.
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 
 ### Changed
+- After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
+- Only a wrong secret counts toward the duress wipe. The right password with the USB key not in no longer counts, so forgetting the stick cannot destroy your data. It still counts toward the lockout.
+- The duress wipe is set to 3 wrong secrets or more. 1 and 2 are refused, and a 1 or 2 that an older version stored is read as 3.
+- A duress wipe is recorded in the activity log, with the start it refuses and the fresh start.
 - A password in a command is left out of the activity log. `join -a 3 -p <password>` is recorded as `join -a 3 -p [removed]`. Which commands carry a password is read from the app's command lists for each firmware, and what follows `--password`, `psk=` and the like is left out on any firmware. The board still gets the command as typed. Records that an earlier version wrote are not changed: the Activity Log card says when the log still holds some, and clearing the log removes them.
 - The activity log is limited to about 16 MB. At 4 MB the file is set aside and a new one is started, and three older files are kept. Before, it grew without limit and was read whole at every start.
 - A client that is not signed in can no longer add a line to the activity log with every request. The first refusal is written and the ones that follow within a minute are counted. Keys typed into the host terminal are counted the same way.

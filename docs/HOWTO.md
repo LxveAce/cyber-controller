@@ -97,6 +97,17 @@ the key or the recovery code.
 the vault's data is protected only by the file permissions of your account until you set a password or
 make a key again.
 
+### Duress wipe
+In Settings, Access Gate you can set a number of wrong secrets in a row after which the app destroys
+its own keys: the encrypted vault, the gate's settings and the secure container. It is off unless you
+turn it on, the number is 3 or more, and you type it twice. The card lists what goes and what stays.
+Only a wrong password, a wrong recovery code or another gate's key counts. A stick that is not in
+does not.
+
+After a wipe the app does not start. It says what happened, and `--reset-after-wipe` starts it fresh
+with no gate and no vault. The packaged app asks the same in a box. Nothing that was protected can be
+recovered, so keep a backup of the data folder somewhere else if you turn this on.
+
 ## Command-line quick reference
 - `--list-os` / `--flash-os <id>` — list/flash OSes to USB (`--os-image`, `--os-sig`, `--target`, `--offline`, `--yes`).
 - `--flash-tails` — flash Tails specifically (`--tails-image`, `--tails-sha256`, `--tails-sig`).
