@@ -132,9 +132,16 @@ def _no_native_message_boxes(monkeypatch):
     monkeypatch.setattr(app, "_ask_box", lambda text: False)
 
 
-#: The class that starts a process, as it was before any test put something in its place.
-_REAL_POPEN = subprocess.Popen
-
+# -- no test near a device ------------------------------------------------------------------------
+#
+# The machine the tests run on can have boards plugged in. Two things reach a board: opening its
+# serial port, and starting a tool that does. Opening a port is not harmless. It moves the lines
+# that reset a board, and the firmware on the other end takes whatever is written for input. What
+# keeps a test away from both is a stand-in, and a stand-in stops standing in the day the code
+# calls something else. So both are refused here, for every test.
+#
+# They are refused for the whole run and not for one test at a time, because a thread that a test
+# left behind runs on after the test has ended, and what it opens or starts then is as real.
 
 #: What esptool can be asked that opens no port.
 _OPENS_NOTHING = ("version", "--help", "-h")
@@ -160,38 +167,117 @@ def esptool_on_a_port(args) -> bool:
     return not asked or asked[0] not in _OPENS_NOTHING
 
 
-def refusing_esptool(monkeypatch):
-    """Keep esptool off every serial port until this is resumed, and then fail if one was tried.
+def _guard_process_starts(record: dict) -> None:
+    """Refuse the start of esptool near a port, for every process the run starts from here on.
+
+    The check sits in ``subprocess.Popen`` itself and not in a class put in its place, so that a
+    class somebody made of it earlier goes through the check too. A refused start fails the way
+    a missing program does, before a process exists.
+    """
+    record["start"] = subprocess.Popen.__init__
+
+    def start(process, args, *more, **options):
+        if esptool_on_a_port(args):
+            record["started"].append(args if isinstance(args, str) else " ".join(map(str, args)))
+            raise FileNotFoundError(2, "the test suite does not start esptool near a port")
+        return record["start"](process, args, *more, **options)
+
+    subprocess.Popen.__init__ = start
+
+
+def _guard_serial_ports(record: dict) -> None:
+    """Refuse the open of pyserial's own port class, whatever the port is called.
+
+    The open fails the way a missing port does. Ports that are not of the machine are other
+    classes and open as always: ``loop://``, and the simulated boards of ``tests/support``. The
+    one port that is let through is the one the run was started with in ``CC_LIVE_PORT``, which
+    is how a developer asks for the tests on a real board. It is read once, when the run starts:
+    a test that sets the variable opens nothing by it.
+    """
+    try:
+        import serial
+    except ImportError:  # the suite runs without pyserial too
+        return
+    record["open"] = serial.Serial.open
+
+    def open_port(port, *args, **kwargs):
+        name = str(getattr(port, "port", None))
+        if record["live_port"] and name.casefold() == record["live_port"].casefold():
+            return record["open"](port, *args, **kwargs)
+        record["opened"].append(name)
+        raise serial.SerialException(
+            f"could not open port {name!r}: the test suite opens no serial port of this machine")
+
+    serial.Serial.open = open_port
+
+
+def _device_guards() -> dict:
+    """The record of the two guards, which are put in place once for the whole run.
+
+    This file is imported twice in one run (see ``_isolate_home``), so the record is kept on
+    ``sys``, where the second import finds what the first one made.
+    """
+    record = getattr(sys, "_cc_device_guards", None)
+    if record is None:
+        record = {"started": [], "opened": [],
+                  "live_port": os.environ.get("CC_LIVE_PORT", "").strip()}
+        _guard_process_starts(record)
+        _guard_serial_ports(record)
+        sys._cc_device_guards = record
+    return record
+
+
+_device_guards()
+
+
+def _watching(kind: str, said: str):
+    """Give the list of what was tried from here on, and fail at the end if anything was."""
+    record = _device_guards()
+    before, tried = record[kind], []
+    record[kind] = tried
+    try:
+        yield tried
+        assert not tried, said + ": " + " | ".join(tried)
+    finally:
+        record[kind] = before
+
+
+def refusing_esptool():
+    """Fail at the end if esptool was started near a serial port since this began.
 
     esptool opens the port it is given, resets the board on it, and writes to it when it is told
-    to. The machine the tests run on can have boards plugged in. A test that reaches the real
-    tool by mistake, because the stand-in it relied on is no longer what the code calls, would
-    do that to one of them. Here such a start fails the way a missing program does, and the
-    test fails when it ends. A test of the code that runs a tool puts a process of its own in
-    the place of ``subprocess.Popen``, and ``esptool version``, which opens nothing, is let
-    through.
+    to. With no port it tries every serial port of the machine. A test that reaches the real
+    tool by mistake would do that to a board that is plugged in. Such a start is refused for the
+    whole run (``_guard_process_starts``). This is the part that makes the test fail: what was
+    refused while it ran, by the test itself or by a thread an earlier test left running.
 
-    Gives the list of what it refused, for the one test that is meant to try. The guard below
-    is this, for every test.
+    A test of the code that runs a tool puts a process of its own in the place of
+    ``subprocess.Popen``, and ``esptool version``, which opens nothing, is let through. Gives
+    the list of what was refused, for the one test that is meant to try.
     """
-    refused: list[str] = []
+    yield from _watching("started", "the test started esptool on a serial port")
 
-    class NoEsptoolOnAPort(_REAL_POPEN):
-        def __new__(cls, args, *_more, **_options):
-            if esptool_on_a_port(args):
-                refused.append(args if isinstance(args, str) else " ".join(map(str, args)))
-                raise FileNotFoundError(2, "the test suite does not start esptool near a port")
-            return super().__new__(cls)
 
-    monkeypatch.setattr(subprocess, "Popen", NoEsptoolOnAPort)
-    yield refused
-    assert not refused, "the test started esptool on a serial port: " + " | ".join(refused)
+def refusing_serial_ports():
+    """Fail at the end if a serial port of this machine was tried since this began.
+
+    The open is refused for the whole run (``_guard_serial_ports``). This is the part that makes
+    the test fail: the ports that were tried while it ran, by the test itself or by a thread an
+    earlier test left running. Gives the list of them, for the one test that is meant to try.
+    """
+    yield from _watching("opened", "the test opened a serial port of this machine")
 
 
 @pytest.fixture(autouse=True)
-def _no_esptool_on_a_real_port(monkeypatch):
+def _no_esptool_on_a_real_port():
     """No test starts esptool on a serial port: see ``refusing_esptool``."""
-    yield from refusing_esptool(monkeypatch)
+    yield from refusing_esptool()
+
+
+@pytest.fixture(autouse=True)
+def _no_serial_port_of_this_machine():
+    """No test opens a serial port of this machine: see ``refusing_serial_ports``."""
+    yield from refusing_serial_ports()
 
 
 @pytest.fixture(autouse=True)

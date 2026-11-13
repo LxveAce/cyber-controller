@@ -75,9 +75,9 @@ def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
     refused.clear()
 
 
-def test_a_test_that_tried_fails_when_it_ends(monkeypatch):
+def test_a_test_that_tried_fails_when_it_ends():
     """The guard, driven by hand: what it noted makes its end an assertion that fails."""
-    guard = refusing_esptool(monkeypatch)
+    guard = refusing_esptool()
     refused = next(guard)
     with pytest.raises(FileNotFoundError):
         subprocess.Popen(flash_core.esptool_argv("--port", PORT, "erase_flash"))
@@ -90,8 +90,8 @@ def test_a_test_that_tried_fails_when_it_ends(monkeypatch):
     assert len(refused) == 1
 
 
-def test_a_test_that_did_not_try_ends_well(monkeypatch):
-    guard = refusing_esptool(monkeypatch)
+def test_a_test_that_did_not_try_ends_well():
+    guard = refusing_esptool()
     assert next(guard) == []
     subprocess.run([sys.executable, "-c", "pass"], check=True)
 
