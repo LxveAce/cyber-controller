@@ -362,6 +362,26 @@ _DOWNLOAD_MODE_FAIL = (
 )
 
 
+#: The cursor and colour codes a tool writes for a terminal.
+_TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _plain(line: str) -> str:
+    """*line* without the cursor and colour codes of a terminal."""
+    return _TERMINAL_CODES.sub("", line)
+
+
+def _tool_environment() -> Dict[str, str]:
+    """The environment a tool is started in: this one, and a word that nobody is watching a
+    terminal.
+
+    esptool 5 writes for a terminal whenever TERM names one, also into a pipe: it takes back
+    lines it printed, and draws the progress of a write on one line that ends when the write
+    does. With NO_COLOR set it prints plain lines, one for each step of the progress.
+    """
+    return {**os.environ, "NO_COLOR": "1"}
+
+
 def _run_stream(argv: List[str], on_line: Line) -> int:
     """Run a command, stream combined stdout/stderr line-by-line, return exit code.
 
@@ -380,13 +400,15 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     saw_download_mode_fail = False
     try:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, bufsize=1)
+                                stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                                env=_tool_environment())
     except FileNotFoundError as e:
         on_line(f"[error] {e}")
         return 127
     try:
         for line in proc.stdout:                   # type: ignore[union-attr]
-            text = line.rstrip("\n")
+            # A tool that writes for a terminal all the same is read without its codes.
+            text = _plain(line.rstrip("\n"))
             if not saw_download_mode_fail:
                 low = text.lower()
                 if any(sig in low for sig in _DOWNLOAD_MODE_FAIL):
@@ -446,7 +468,7 @@ _CHIP_LINE = re.compile(r"^\s*(?:Detecting chip type\.\.\.|Chip type:|Chip is)\s
 def _chip_said(lines) -> Optional[str]:
     """The esptool chip id of the chip esptool said it found in *lines*, or None."""
     for line in lines:
-        stated = _CHIP_LINE.match(line or "")
+        stated = _CHIP_LINE.match(_plain(line or ""))
         chip = _chip_named_in(stated.group(1)) if stated else None
         if chip:
             return chip
@@ -518,11 +540,12 @@ class WrittenRegions:
 
     def line(self, text: str) -> None:
         """Take one line of esptool's output."""
-        wrote = _WROTE_RE.search(text or "")
+        text = _plain(text or "")
+        wrote = _WROTE_RE.search(text)
         if wrote:
             self._last = int(wrote.group(1), 16)
             self._verified[self._last] = False
-        elif _VERIFIED in (text or "") and self._last is not None:
+        elif _VERIFIED in text and self._last is not None:
             self._verified[self._last] = True
 
     @property
