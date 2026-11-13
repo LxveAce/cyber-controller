@@ -374,7 +374,64 @@ def _variant_label(name: str) -> str:
 # esptool plumbing  (shared by every profile)
 # --------------------------------------------------------------------------- #
 
+#: What esptool 5 calls the things the app asks it for. Until 5 a command, an option and a way
+#: to reset were written with an underscore. 5 still takes those and prints a warning for
+#: each one (``esptool/cli_util.py`` of 5.3.0: ``Group.get_command``, ``DEPRECATED_OPTIONS``
+#: and ``ResetModeType``). 4.7 knows only the old names.
+_COMMANDS_OF_5 = {"chip_id": "chip-id", "flash_id": "flash-id", "erase_flash": "erase-flash",
+                  "write_flash": "write-flash", "read_flash": "read-flash",
+                  "verify_flash": "verify-flash"}
+_OPTIONS_OF_5 = {"--flash_size": "--flash-size", "--flash_freq": "--flash-freq",
+                 "--flash_mode": "--flash-mode"}
+#: The options that are followed by a way to reset, and those followed by a word that is kept
+#: as it is, whatever it looks like: a port can be called anything.
+_RESET_OPTIONS = ("--before", "--after", "-a")
+_OPTIONS_WITH_A_WORD = ("--chip", "-c", "--port", "-p", "--baud", "-b")
+
+
+def esptool_major() -> Optional[int]:
+    """The first number of the installed esptool's version, or None when it cannot be learned."""
+    try:
+        return int((esptool_version() or "").split(".")[0])
+    except ValueError:
+        return None
+
+
+def _in_the_names_of_5(args) -> List[str]:
+    """*args* as esptool 5 names them: the command, the three options and the ways to reset.
+
+    A way to reset is turned the way esptool turns it itself, every underscore into a dash.
+    Only the first word that is a command is one. A word after ``--port``, ``--chip`` or
+    ``--baud`` is left as it is.
+    """
+    words, named, at = [], False, 0
+    while at < len(args):
+        word = str(args[at])
+        option, equals, value = word.partition("=")
+        if option in _OPTIONS_OF_5:
+            word = _OPTIONS_OF_5[option] + equals + value
+        elif word in _RESET_OPTIONS + _OPTIONS_WITH_A_WORD and at + 1 < len(args):
+            words.append(word)
+            at += 1
+            follows = str(args[at])
+            word = follows.replace("_", "-") if word in _RESET_OPTIONS else follows
+        elif not named and word in _COMMANDS_OF_5:
+            word, named = _COMMANDS_OF_5[word], True
+        words.append(word)
+        at += 1
+    return words
+
+
 def esptool_argv(*args: str) -> List[str]:
+    """The command that runs esptool with *args*. Every esptool command of the app is built
+    here.
+
+    The words are written the old way everywhere in the app, which every esptool from 4.7 to 5
+    takes. An esptool of 5 or later is handed its own names for them, so that it has nothing
+    to warn about. Where the version cannot be learned, the old names are kept.
+    """
+    if (esptool_major() or 0) >= 5:
+        args = tuple(_in_the_names_of_5(args))
     # In a PyInstaller build sys.executable is CyberController.exe, NOT python — so `-m esptool` would
     # re-launch the GUI, which the single-instance mutex then aborts (GetLastError 183 -> exit 0). That
     # looked like a SILENT successful flash while no board was ever written. Route esptool through the

@@ -727,6 +727,21 @@ def profiles_dir() -> Path:
     return PROFILES_DIR
 
 
+@pytest.fixture(autouse=True)
+def _esptool_of_the_old_names(monkeypatch):
+    """Every test sees an esptool 4, whatever is installed on the machine it runs on.
+
+    The app hands esptool 5 other names for its commands than esptool 4. A test that looks
+    at a command would otherwise pass or fail by what the machine has. The tests of the
+    names themselves ask for this fixture, which gives the real question back.
+    """
+    from src.core import flash_core
+
+    installed = flash_core.esptool_major
+    monkeypatch.setattr(flash_core, "esptool_major", lambda: 4)
+    return installed
+
+
 @pytest.fixture
 def an_esp32_on_the_port(monkeypatch):
     """Stand in for the reading of the board: a classic ESP32 with 4MB of flash answers.

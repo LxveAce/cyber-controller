@@ -146,3 +146,35 @@ def test_flash_argv_golden() -> None:
             f"  expected={json.dumps(expected[pid], sort_keys=True)}\n"
             f"  current ={json.dumps(current[pid], sort_keys=True)}"
         )
+
+
+#: What esptool 5 calls the words of the golden file that it renamed (``esptool/cli_util.py`` of
+#: 5.3.0). The golden file has them the way the app writes them, which esptool 4 is handed.
+RENAMED_IN_5 = {"write_flash": "write-flash", "--flash_size": "--flash-size",
+                "--flash_freq": "--flash-freq", "--flash_mode": "--flash-mode",
+                "default_reset": "default-reset", "hard_reset": "hard-reset"}
+
+
+def _as_esptool_5_names_it(node):
+    if isinstance(node, dict):
+        return {key: _as_esptool_5_names_it(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [RENAMED_IN_5.get(item, item) if isinstance(item, str)
+                else _as_esptool_5_names_it(item) for item in node]
+    return node
+
+
+def test_esptool_5_is_handed_the_same_commands_in_its_own_names(monkeypatch) -> None:
+    """For every profile and every chip. No second golden file: the one there is, read with
+    esptool 5's spelling of the six words it renamed."""
+    expected = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    monkeypatch.setattr(flash_core, "esptool_major", lambda: 5)
+
+    current = _build_snapshot()
+
+    assert current == _as_esptool_5_names_it(expected)
+    handed = {word for profile in current.values() for cell in profile["chips"].values()
+              for mode in ("app", "full") for word in cell[mode].get("argv", [])}
+    assert not handed & set(RENAMED_IN_5), "an old name went to esptool 5"
+    assert {"write-flash", "--flash-size", "default-reset", "hard-reset"} <= handed
+    assert current != expected, "and esptool 4 is handed something else"
