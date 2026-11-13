@@ -57,8 +57,6 @@ _APP_MARK = 0xABCD5432
 _APP_MARK_AT = _HEADER_BYTES + 8
 _VERSION_AT, _PROJECT_AT, _NAME_BYTES = _APP_MARK_AT + 16, _APP_MARK_AT + 48, 32
 
-#: Where a board's partition table lies in its flash, and how much of the flash holds it.
-TABLE_AT, TABLE_BYTES = 0x8000, 0xC00
 _RECORD_BYTES = 32
 _APP, _DATA = 0x00, 0x01
 _FACTORY, _FIRST_SLOT, _LAST_SLOT = 0x00, 0x10, 0x1F
@@ -191,3 +189,14 @@ def app_place(table: bytes) -> Optional[AppPlace]:
                   if record.type == _DATA and record.subtype == _WHICH_SLOT), None)
     return AppPlace(place.name, place.offset, place.size,
                     (which.offset, which.size) if which else None)
+
+
+def begins_as_an_image(path: str) -> bool:
+    """Whether the file at *path* begins the way an image of an ESP8266 does: with 0xE9, or
+    with 0xEA, which begins the second layout of its images (esptool, ``ESP8266V2FirmwareImage``,
+    ``IMAGE_V2_MAGIC``). Such an image carries no chip's number."""
+    try:
+        with open(path, "rb") as file:
+            return file.read(1) in (b"\xe9", b"\xea")
+    except OSError:
+        return False

@@ -1,0 +1,500 @@
+"""The engine writes a firmware file of the store to a board (``FlashEngine.flash_file_outcome``).
+
+The board and esptool are stood in for. The lines the stand-in prints are esptool's own, from
+the source of the installed 5.3.0 (``cmds.py``, ``write_flash``). Every file is made by the
+test from the layout of an image, and the store is the one of the suite's throwaway home. No
+esptool is started, no port is opened and no board is asked.
+"""
+from __future__ import annotations
+
+import io
+import os
+import shutil
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import firmware_files, flash_core
+from src.core.flash_engine import FlashEngine, FlashOutcome, FlashStatus
+from tests.esp_image_vectors import (
+    MIB,
+    VectorPartition,
+    binary_partition_table,
+    esp_image_bytes,
+    merged_image_bytes,
+)
+
+PORT = "PORT-OF-A-TEST"
+READING = "Detecting chip type... ESP32"
+NO_ANSWER = "A fatal error occurred: Failed to connect to ESP32: No serial data received."
+FACTORY_ONLY = binary_partition_table(4 * MIB)
+TWO_SLOTS = binary_partition_table(8 * MIB)
+BEFORE_THE_FILES = ["--before", "default_reset", "--after", "hard_reset", "write_flash", "-z",
+                    "--flash_size", "detect"]
+REASONS = (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL, flash_core.UNKNOWN_CHIP,
+           flash_core.NOT_READ)
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(firmware_files.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
+def kept(content: bytes, name: str = "mine.bin") -> str:
+    """Put a file into the store and give its path."""
+    return firmware_files.path_of(firmware_files.take(name, len(content), io.BytesIO(content).read))
+
+
+def app(number: int = 0, more: int = 0) -> bytes:
+    return esp_image_bytes(kind="app", chip_id=number, flash_size_code=2) + b"\x00" * more
+
+
+def whole(chip: str = "esp32s3", flash: int = 4 * MIB) -> bytes:
+    return merged_image_bytes(chip=chip, flash_size_bytes=flash)[0]
+
+
+class Bench:
+    """A board and an esptool that are stood in for, and what was asked of each."""
+
+    def __init__(self, monkeypatch, board, table=FACTORY_ONLY, code=0, table_code=0, verified=True):
+        self.engine, self.asked, self.ran, self.said, self.written = FlashEngine(), [], [], [], {}
+        self.busy_while_asked = []
+
+        def read_board(port, on_line):
+            self.asked.append(port)
+            self.busy_while_asked.append(self.engine.is_port_busy(port))
+            if board is None:
+                pytest.fail("the board was asked, and it was not to be")
+            on_line(READING)
+            return flash_core.Board(*board)
+
+        def run_stream(argv, on_line):
+            words = list(argv[3:])
+            self.ran.append(words)
+            if "read_flash" in words:
+                if table is not None and table_code == 0:
+                    Path(words[-1]).write_bytes(table)
+                return table_code
+            files = words[words.index("detect") + 1:]
+            for place, path in zip(files[::2], files[1::2]):
+                self.written[place] = Path(path).read_bytes()
+                size = len(self.written[place])
+                on_line(f"Wrote {size} bytes ({size // 2} compressed) at {int(place, 16):#010x} "
+                        "in 1.0 seconds (800.0 kbit/s).")
+                if verified and code == 0:
+                    on_line("Verifying written data...")
+                    on_line("Hash of data verified.")
+            if code != 0:
+                on_line(NO_ANSWER)
+            return code
+
+        monkeypatch.setattr(flash_core, "read_board", read_board)
+        monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    def progress(self, percent, message):
+        self.said.append((percent, message))
+
+    def flash(self, name="mine.bin", **how) -> FlashOutcome:
+        return self.engine.flash_file_outcome(PORT, name, self.progress, **how)
+
+    @property
+    def lines(self) -> list:
+        return [message for _percent, message in self.said]
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    def make(board=("esp32s3", 4), **how):
+        return Bench(monkeypatch, board, **how)
+
+    return make
+
+
+def written(path: str, *before) -> list:
+    """The words esptool is handed for a write of the file at *path* to an ESP32-S3."""
+    return ["--chip", "esp32s3", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES, *before,
+            path]
+
+
+# -- a whole image --------------------------------------------------------------------------------
+
+def test_a_whole_image_goes_to_the_start_of_the_flash(bench):
+    path = kept(whole("esp32s3"))
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(baud=460800)
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.ran == [["--chip", "esp32s3", "--port", PORT, "--baud", "460800", *BEFORE_THE_FILES,
+                      "0x0", path]]
+    assert b.written == {"0x0": Path(path).read_bytes()}
+    assert b.said[0] == (0, READING) and b.said[-1] == (100, "Flash complete")
+    assert b.engine.status == FlashStatus.DONE and b.busy_while_asked == [True]
+
+
+def test_a_whole_image_that_was_not_verified_says_so(bench):
+    kept(whole("esp32s3"))
+
+    outcome = bench(verified=False).flash()
+
+    assert (outcome.ok, outcome.wrote, outcome.verified) == (True, True, False)
+
+
+def test_a_whole_image_for_another_chip_is_not_written(bench):
+    kept(whole("esp32"))
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. mine.bin was built for an ESP32, and the board on {PORT} is an "
+        "ESP32-S3."))
+    assert b.ran == [] and b.said[-1] == (0, outcome.message)
+    assert b.engine.status == FlashStatus.ERROR
+
+
+def test_a_whole_image_whose_partitions_end_past_the_boards_flash_is_not_written(bench):
+    kept(whole("esp32s3", 4 * MIB))
+    b = bench(board=("esp32s3", 2))
+
+    outcome = b.flash()
+
+    assert (outcome.ok, outcome.wrote, b.ran) == (False, False, [])
+    assert outcome.message.startswith("Nothing was written. This build needs 4MB of flash and "
+                                      "the board has 2MB")
+
+
+def test_a_whole_image_for_a_classic_esp32_is_held_to_the_size_its_bootloader_declares(bench):
+    """esptool does not set that size in a bootloader that lies 0x1000 into the file."""
+    image = bytearray(whole("esp32", 4 * MIB))
+    image[0x1000 + 3] = (4 << 4) | (image[0x1000 + 3] & 0x0F)
+    kept(bytes(image))
+    b = bench(board=("esp32", 4))
+
+    outcome = b.flash()
+
+    assert (outcome.wrote, b.ran) == (False, [])
+    assert "needs 16MB of flash and the board has 4MB" in outcome.message
+
+
+def test_a_file_that_is_longer_than_the_boards_flash_is_not_written(bench):
+    kept(whole("esp32s3") + b"\xff" * (3 * MIB))
+    b = bench(board=("esp32s3", 2), table=None)
+
+    outcome = b.flash(place="0")
+
+    size = len(whole("esp32s3")) + 3 * MIB
+    assert outcome.message == (f"Nothing was written. mine.bin holds {size} bytes, and the "
+                               f"board has 2MB of flash, which is {2 * MIB}.")
+    assert b.ran == []
+
+
+def test_a_board_that_gave_no_size_is_written_and_esptool_is_left_to_judge(bench):
+    path = kept(whole("esp32s3"))
+    b = bench(board=("esp32s3", None))
+
+    assert b.flash().ok is True and b.ran == [written(path, "0x0")]
+
+
+# -- an app ---------------------------------------------------------------------------------------
+
+def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
+    path = kept(app(9))
+    b = bench(board=("esp32s3", 4), table=FACTORY_ONLY)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    table_read, write = b.ran
+    assert table_read[:6] == ["--chip", "esp32s3", "--port", PORT, "read_flash", "0x8000"]
+    assert table_read[6] == "0xc00" and len(table_read) == 8
+    assert write == written(path, "0x10000")
+    assert "[file] mine.bin is an app, and goes into the partition factory at 0x10000" in b.lines
+    assert not os.path.exists(table_read[7]), "what was read of the board is not left lying"
+
+
+def test_an_app_goes_into_the_first_slot_and_the_data_that_says_which_slot_is_emptied(bench):
+    """A board that was last updated over the air starts its second slot. Written into the
+    first with that data left as it was, the app would lie there and the old one would start."""
+    path = kept(app(9))
+    b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    write = b.ran[1]
+    assert write[:-4] == written(path)[:-1] and write[-4] == "0xf000"
+    assert write[-2:] == ["0x20000", path], "the app is the last thing in the one write"
+    assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": Path(path).read_bytes()}
+    assert not os.path.exists(write[-3]), "the emptied data is not left lying"
+    assert "[file] mine.bin is an app, and goes into the partition ota_0 at 0x20000" in b.lines
+
+
+def test_an_app_for_another_chip_is_not_written_and_the_board_is_asked_for_nothing_more(bench):
+    kept(app(0))
+    b = bench(board=("esp32c3", 4))
+
+    outcome = b.flash()
+
+    assert outcome.message == (f"Nothing was written. mine.bin was built for an ESP32, and the "
+                               f"board on {PORT} is an ESP32-C3.")
+    assert b.ran == [], "the table is not read for a file that is refused"
+
+
+@pytest.mark.parametrize("table", [b"\xff" * 0xC00, b"\x00" * 0xC00, binary_partition_table(
+    4 * MIB, entries=(VectorPartition("nvs", 1, 2, 0x9000, 0x6000),))],
+    ids=["an erased board", "zeros", "a table with no app in it"])
+def test_an_app_is_not_written_to_a_board_with_no_place_for_one(bench, table):
+    kept(app(9))
+    b = bench(table=table)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. The board on {PORT} has no partition table with a place for an "
+        "app in it, so an app alone would not start there. Flash a whole image to it first."))
+    assert len(b.ran) == 1 and "read_flash" in b.ran[0]
+
+
+@pytest.mark.parametrize("how", [{"table_code": 2}, {"table": None}],
+                         ids=["esptool failed", "esptool left no file"])
+def test_an_app_is_not_written_when_the_boards_table_cannot_be_read(bench, how):
+    kept(app(9))
+    b = bench(**how)
+
+    outcome = b.flash()
+
+    assert outcome.message == (f"Nothing was written. The partition table of the board on {PORT} "
+                               "could not be read, and an app goes to the place that table gives.")
+    assert (outcome.wrote, len(b.ran)) == (False, 1)
+
+
+def test_an_app_that_does_not_fit_its_partition_is_not_written(bench):
+    small = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("factory", 0, 0, 0x10000, 0x1000),))
+    kept(app(9, more=0x1000))
+    b = bench(table=small)
+
+    outcome = b.flash()
+
+    assert outcome.message == (f"Nothing was written. mine.bin holds {len(app(9)) + 0x1000} bytes, "
+                               "and the partition factory of the board holds 4096.")
+    assert len(b.ran) == 1
+
+
+def test_an_app_that_fills_its_partition_is_written(bench):
+    size = len(app(9)) + 0x1000
+    exact = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("factory", 0, 0, 0x10000, size),))
+    kept(app(9, more=0x1000))
+
+    assert bench(table=exact).flash().wrote is True
+
+
+def test_an_app_for_a_chip_this_app_does_not_know_is_not_written(bench):
+    kept(app(77))
+    b = bench()
+
+    outcome = b.flash()
+
+    assert outcome.message == (
+        "Nothing was written. mine.bin is not known for what it is: an app for a chip with the "
+        "number 77, which this app does not know. It can be written as it is, at a place you "
+        "name.")
+    assert b.ran == []
+
+
+# -- what is not known for what it is -------------------------------------------------------------
+
+@pytest.mark.parametrize("content, found", [
+    (b"\x00" * 4096, "no image of the ESP32 family at its start, and no partition table"),
+    (FACTORY_ONLY, "a partition table by itself"),
+    (esp_image_bytes(kind="bootloader", chip_id=9, flash_size_code=2),
+     "an image with no app in it and no partition table after it: a bootloader alone, or an "
+     "image that was not made with ESP-IDF"),
+], ids=["noise", "a partition table", "a bootloader alone"])
+def test_a_file_that_is_not_known_for_what_it_is_is_not_written(bench, content, found):
+    kept(content)
+    b = bench()
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. mine.bin is not known for what it is: {found}. It can be written "
+        "as it is, at a place you name."))
+    assert b.ran == []
+
+
+@pytest.mark.parametrize("place, at", [("0x8000", "0x8000"), ("32768", "0x8000"), ("0", "0x0"),
+                                       ("0X10000", "0x10000"), (" 0x1000 ", "0x1000")])
+def test_with_a_place_a_file_is_written_as_it_is_where_the_place_says(bench, place, at):
+    path = kept(FACTORY_ONLY)
+    b = bench(table=None)
+
+    outcome = b.flash(place=place)
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.ran == [written(path, at)], "one write, and the board's table is not read"
+    assert f"[file] mine.bin is written as it is, from {at} on" in b.lines
+
+
+def test_with_a_place_an_app_is_written_there_and_not_where_the_table_says(bench):
+    path = kept(app(9))
+    b = bench(table=TWO_SLOTS)
+
+    assert b.flash(place="0x110000").ok is True
+    assert b.ran == [written(path, "0x110000")]
+
+
+def test_a_file_for_another_chip_is_not_written_at_a_place_either(bench):
+    kept(app(0))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash(place="0x10000").message.startswith(
+        "Nothing was written. mine.bin was built for an ESP32, and the board")
+    assert b.ran == []
+
+
+@pytest.mark.parametrize("place", ["up", "0x", "-1", "-0x10", "1.5", "0x1g", "ten"])
+def test_what_is_no_place_in_a_flash_is_refused_and_the_board_is_not_asked(bench, place):
+    kept(app(9))
+    b = bench(board=None)
+
+    outcome = b.flash(place=place)
+
+    assert outcome == FlashOutcome(False, wrote=False, message=(
+        f"Nothing was written. {place} is no place in a flash. A place is a number, as in "
+        "0x10000."))
+    assert b.ran == []
+
+
+def test_a_file_that_would_end_past_the_flash_from_its_place_is_not_written(bench):
+    kept(b"\x00" * 4096)
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(place=hex(4 * MIB - 4095))
+
+    assert outcome.message == ("Nothing was written. mine.bin holds 4096 bytes from 0x3ff001 on, "
+                               f"and the board has 4MB of flash, which is {4 * MIB}.")
+    assert b.ran == []
+    assert bench(board=("esp32s3", 4)).flash(place=hex(4 * MIB - 4096)).ok is True, (
+        "one that ends with the flash fits")
+
+
+# -- an ESP8266 -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("first", [0xE9, 0xEA])
+def test_an_image_for_an_esp8266_goes_to_the_start_of_its_flash(bench, first):
+    """It carries no chip's number. The board said what it is."""
+    path = kept(bytes([first]) + b"\x01\x02\x20" + b"\x00" * 2000)
+    b = bench(board=("esp8266", 4))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp8266")
+    assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
+                      "0x0", path]]
+
+
+def test_what_is_no_image_is_not_written_to_an_esp8266(bench):
+    kept(b"\x00" * 2000)
+    b = bench(board=("esp8266", 4))
+
+    assert b.flash().message.startswith("Nothing was written. mine.bin is not known for what")
+    assert b.ran == []
+
+
+def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
+    kept(app(0))
+    b = bench(board=("esp8266", 4))
+
+    assert b.flash().message == (f"Nothing was written. mine.bin was built for an ESP32, and the "
+                                 f"board on {PORT} is an ESP8266.")
+    assert b.ran == []
+
+
+def test_an_esp8266_image_is_not_written_to_a_board_of_the_esp32_family(bench):
+    kept(b"\xe9\x01\x02\x20" + b"\x00" * 2000)
+    b = bench(board=("esp32", 4))
+
+    assert b.flash().message.startswith("Nothing was written. mine.bin is not known for what")
+    assert b.ran == []
+
+
+# -- what ends it before the board is asked, and the board itself ---------------------------------
+
+@pytest.mark.parametrize("name", ["no-such.bin", "../mine.bin", "mine", "", "COM3.bin"])
+def test_a_file_the_store_does_not_have_is_not_flashed(bench, name):
+    kept(app(9))
+    b = bench(board=None)
+
+    outcome = b.flash(name)
+
+    assert outcome == FlashOutcome(False, wrote=False, message=(
+        f"Nothing was written. There is no firmware file called {name}."))
+    assert b.ran == [] and b.said == [(0, outcome.message)]
+
+
+def test_a_file_with_nothing_in_it_is_not_flashed(bench):
+    Path(kept(app(9))).write_bytes(b"")
+    b = bench(board=None)
+
+    assert b.flash().message == ("Nothing was written. mine.bin is empty or cannot be read, so "
+                                 "there is nothing in it to write.")
+
+
+@pytest.mark.parametrize("why", REASONS)
+def test_nothing_is_written_to_a_board_that_cannot_be_read(bench, why):
+    kept(whole("esp32s3"))
+    b = bench(board=(None, None, why, "its own word"))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, message=b.said[-1][1], not_read=why)
+    assert outcome.message.startswith("Nothing was written. ") and b.ran == []
+
+
+def test_a_write_that_esptool_could_not_do_is_a_flash_that_failed(bench):
+    kept(whole("esp32s3"))
+    b = bench(code=2)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=True, verified=False, chip="esp32s3", message=(
+        "Flash failed. esptool said: Failed to connect to ESP32: No serial data received."))
+    assert b.said[-1] == (0, "Flash failed") and (0, NO_ANSWER) in b.said
+    assert b.engine.status == FlashStatus.ERROR
+
+
+def test_a_write_that_failed_with_no_word_says_that_it_failed(bench, monkeypatch):
+    kept(whole("esp32s3"))
+    b = bench(code=2)
+    monkeypatch.setattr("tests.test_flash_own_file.NO_ANSWER", "esptool ended and said nothing")
+
+    assert b.flash().message == "Flash failed."
+
+
+def test_a_flash_on_a_busy_port_does_not_start(bench):
+    kept(whole("esp32s3"))
+    b = bench(board=None)
+
+    with b.engine._port_guard(PORT):
+        outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, busy=True, message=(
+        f"Port {PORT} is busy with another flash/backup/erase. Nothing was written."))
+    assert b.ran == [] and b.said == [(0, outcome.message)]
+
+
+def test_a_flash_that_raises_does_not_say_that_nothing_was_written(bench, monkeypatch):
+    kept(whole("esp32s3"))
+    b = bench()
+    monkeypatch.setattr(flash_core, "get_profile", lambda name: 1 / 0)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=None, message="Flash failed. division by zero")
+    assert b.engine.is_port_busy(PORT) is False, "the port is let go"

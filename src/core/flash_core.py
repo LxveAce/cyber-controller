@@ -1092,6 +1092,20 @@ def erase(port: str, chip: str, on_line: Line) -> int:
     return _run_stream(esptool_argv("--chip", chip, "--port", port, "erase_flash"), on_line)
 
 
+def read_partition_table(port: str, chip: str, on_line: Line) -> Optional[bytes]:
+    """The partition table of the board on *port* as it lies in the board's flash: the 0xC00
+    bytes that begin 0x8000 in. None when esptool could not read them. Nothing is written."""
+    with tempfile.TemporaryDirectory(prefix="cc-table-") as scratch:
+        path = os.path.join(scratch, "partition-table.bin")
+        code = _run_stream(esptool_argv(
+            "--chip", chip, "--port", port, "read_flash", hex(_PARTITION_TABLE_AT),
+            hex(_PARTITION_TABLE_BYTES), path), on_line)
+        if code != 0 or not os.path.isfile(path):
+            return None
+        with open(path, "rb") as file:
+            return file.read()
+
+
 def _github_latest(api_url: str) -> Tuple[str, List[Dict]]:
     """GET a GitHub /releases/latest API URL and return (tag, raw_assets_list)."""
     data = json.loads(_http_get(api_url).decode("utf-8"))

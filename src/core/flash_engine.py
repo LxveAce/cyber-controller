@@ -29,13 +29,13 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
 from src.core import backup as flash_backups
-from src.core import flash_core, kept_files, profile_loader
+from src.core import firmware_file, firmware_files, flash_core, kept_files, profile_loader
 
 log = logging.getLogger(__name__)
 
@@ -259,6 +259,47 @@ def _esptool_said(first: str, lines) -> str:
 def _too_large(needs_mb: int, has_mb: int) -> str:
     return (f"Nothing was written. This build needs {needs_mb}MB of flash and the board has "
             f"{has_mb}MB, so it would not boot. Choose a build made for a {has_mb}MB board.")
+
+
+def _no_such_file(name: str) -> str:
+    return f"Nothing was written. There is no firmware file called {name}."
+
+
+def _file_for_another_chip(name: str, built_for: str, port: str, chip: str) -> str:
+    return (f"Nothing was written. {name} was built for an {flash_core.chip_label(built_for)}, "
+            f"and the board on {port} is an {flash_core.chip_label(chip)}.")
+
+
+def _file_not_known(name: str, found: str) -> str:
+    return (f"Nothing was written. {name} is not known for what it is: {found}. It can be "
+            "written as it is, at a place you name.")
+
+
+def _file_past_the_end(name: str, size: int, at: int, flash_mb: int) -> str:
+    where = "" if at == 0 else f" from {hex(at)} on"
+    return (f"Nothing was written. {name} holds {size} bytes{where}, and the board has "
+            f"{flash_mb}MB of flash, which is {flash_mb * 1024 * 1024}.")
+
+
+def _no_place(place: str) -> str:
+    return (f"Nothing was written. {place} is no place in a flash. A place is a number, as in "
+            "0x10000.")
+
+
+def _table_not_read(port: str) -> str:
+    return (f"Nothing was written. The partition table of the board on {port} could not be "
+            "read, and an app goes to the place that table gives.")
+
+
+def _no_place_for_an_app(port: str) -> str:
+    return (f"Nothing was written. The board on {port} has no partition table with a place for "
+            "an app in it, so an app alone would not start there. Flash a whole image to it "
+            "first.")
+
+
+def _app_too_large(name: str, size: int, partition: str, room: int) -> str:
+    return (f"Nothing was written. {name} holds {size} bytes, and the partition {partition} of "
+            f"the board holds {room}.")
 
 
 @dataclass
@@ -1894,6 +1935,105 @@ class FlashEngine:
         if progress:
             progress(100 if code == 0 else 0, message or "Erase complete")
         return EraseOutcome(code == 0, message=message, started=True, chip=chip)
+
+    # ── A firmware file of the person's own ──────────────────────────
+
+    def flash_file_outcome(self, port: str, name: str,
+                           progress_callback: ProgressCallback | None = None, *,
+                           baud: int = 921600, place: str = "") -> FlashOutcome:
+        """Write the firmware file kept as *name* to the board on *port*, and say what it came
+        to.
+
+        The file says what it is (``firmware_file``), and that decides where it goes. A whole
+        image goes to the start of the flash, held against the board's flash as a downloaded
+        one is. An app goes into the partition the board's own table gives for one, with the
+        data emptied that says which slot the board starts, so that it starts what was just
+        written. An ESP8266 has one image, from the start of its flash.
+
+        Nothing is written when the store has no such file, when the file is empty, when the
+        board cannot be read, when the file was built for another chip than the board is, when
+        it does not fit, and when it is not known for what it is. With *place*, the file is
+        written as it is where *place* says, whatever it is. A caller asks the person first.
+        """
+        return self._on_the_port(
+            port, progress_callback, FlashStatus.FLASHING,
+            lambda: self._flash_a_file(port, name, progress_callback, baud, place),
+            FlashOutcome(False, wrote=False, busy=True, message=(
+                f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
+            lambda why: FlashOutcome(False, wrote=None, message=f"Flash failed. {why}"))
+
+    def _flash_a_file(self, port: str, name: str, progress: ProgressCallback | None,
+                      baud: int, place: str) -> FlashOutcome:
+        on_line = _percent_adapter(progress)
+
+        def refused(message: str, **what) -> FlashOutcome:
+            return self._refused(progress, message, **what)
+
+        path = firmware_files.path_of(name)
+        if path is None:
+            return refused(_no_such_file(name))
+        if _nothing_in((path,)):
+            return refused(_nothing_to_write(name))
+        at = None
+        if place:
+            try:
+                at = int(str(place), 0)
+            except ValueError:
+                return refused(_no_place(place))
+            if at < 0:
+                return refused(_no_place(place))
+        board = flash_core.read_board(port, on_line)
+        if not board.chip:
+            return refused(_board_not_read(port, board), not_read=board.why)
+        chip, size = board.chip, os.path.getsize(path)
+        what = firmware_files.what_is(name)
+        if what.chip and what.chip != chip:
+            return refused(_file_for_another_chip(name, what.chip, port, chip), chip=chip)
+        custom = flash_core.get_profile("custom")
+        said: list[str] = []
+
+        def heard(line: str) -> None:
+            said.append(line)
+            on_line(line)
+
+        def write(image, files_at: dict, app_at: int) -> FlashOutcome:
+            if board.flash_mb and app_at + size > board.flash_mb * 1024 * 1024:
+                return refused(_file_past_the_end(name, size, app_at, board.flash_mb), chip=chip)
+            outcome = self._flash_with_size_warning(
+                image, heard, progress,
+                lambda capture: custom.flash_local(
+                    port, chip, path, capture, app_offset=hex(app_at), baud=baud,
+                    support=files_at or None),
+                flash_mb=board.flash_mb, chip=chip, files=(path,))
+            if outcome.wrote and not outcome.ok and not outcome.message:
+                return replace(outcome, message=_esptool_said("Flash failed.", said))
+            return outcome
+
+        if at is not None:
+            on_line(f"[file] {name} is written as it is, from {hex(at)} on")
+            return write(None, {}, at)
+        if what.kind == firmware_file.WHOLE or (
+                chip == "esp8266" and firmware_file.begins_as_an_image(path)):
+            return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
+        if what.kind != firmware_file.APP or not what.chip:
+            return refused(_file_not_known(name, what.found), chip=chip)
+        table = flash_core.read_partition_table(port, chip, on_line)
+        if table is None:
+            return refused(_table_not_read(port), chip=chip)
+        room = firmware_file.app_place(table)
+        if room is None:
+            return refused(_no_place_for_an_app(port), chip=chip)
+        if size > room.size:
+            return refused(_app_too_large(name, size, room.name, room.size), chip=chip)
+        on_line(f"[file] {name} is an app, and goes into the partition {room.name} "
+                f"at {hex(room.offset)}")
+        if room.which_slot is None:
+            return write(None, {}, room.offset)
+        with tempfile.TemporaryDirectory(prefix="cc-slot-") as scratch:
+            empty = os.path.join(scratch, "which-slot-emptied.bin")
+            with open(empty, "wb") as f:
+                f.write(b"\xff" * room.which_slot[1])
+            return write(None, {hex(room.which_slot[0]): empty}, room.offset)
 
     # ── Backup ───────────────────────────────────────────────────────
 
