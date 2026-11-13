@@ -24,6 +24,8 @@ import pytest
 from src.core import flash_core
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 
+pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
+
 _PIN = "a" * 64
 _VARIANT = {"name": "app.bin", "url": "https://example/app.bin", "chip": "esp32",
             "sha256": _PIN, "offset": "0x10000"}

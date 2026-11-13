@@ -20,7 +20,7 @@ from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
 def _local_profile(tmp_path, **over) -> FirmwareProfile:
     """A profile that flashes a file of its own, the shortest way through the esptool path. The
-    chip is named, and the board is stood in for."""
+    board is stood in for and says it is a classic ESP32."""
     p = tmp_path / "app.bin"
     p.write_bytes(b"\x00" * 16)
     kw = dict(backend="esptool", chip="esp32", local_path=str(p), erase_first=True)
@@ -45,6 +45,8 @@ def custom(monkeypatch):
     def install(code: int = 0) -> _Custom:
         stand_in = _Custom(code)
         monkeypatch.setattr(flash_core, "get_profile", lambda pid: stand_in)
+        monkeypatch.setattr(flash_core, "read_board",
+                            lambda port, on_line: flash_core.Board("esp32", 4))
         monkeypatch.setattr(flash_core, "erase", lambda port, chip, on_line: pytest.fail(
             "the engine started an erase of its own before the write"))
         return stand_in

@@ -94,6 +94,17 @@ def _not_for_chip(requested: str, chip: str) -> str:
             "it and press Flash again.")
 
 
+def _not_in_the_release(requested: str, chip: str) -> str:
+    return (f"Nothing was written. {requested} is not in the latest release of this firmware. "
+            f"Choose one of its builds for an {flash_core.chip_label(chip)} and press Flash "
+            "again.")
+
+
+def _no_build_for(chip: str) -> str:
+    return (f"Nothing was written. This firmware has no build for an "
+            f"{flash_core.chip_label(chip)}, which is what this board is.")
+
+
 def _choose_a_build(chip: str, count: int) -> str:
     return (f"Nothing was written yet. This firmware has {count} builds for an "
             f"{flash_core.chip_label(chip)}. Choose the one for your board and press Flash again.")
@@ -477,19 +488,19 @@ class FlashEngine:
     ) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
-        # The chip is the one the profile names, or the one the board says it is. A board that does
-        # not answer is not taken for anything: nothing is downloaded for it and nothing is written.
-        # The same call reads the size of the board's flash, which a merged image is held against
-        # before it is written.
-        chip = profile.chip
-        flash_mb: int | None = None
-        if not chip or chip == "auto":
-            on_line("[chip] detecting...")
-            board = flash_core.read_board(port, on_line)
-            if not board.chip:
-                return self._refused(progress, NO_CHIP)
-            chip, flash_mb = board.chip, board.flash_mb
-            on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
+        # The board says what it is before anything is fetched for it, whatever chip the profile
+        # names. A profile cannot know what is plugged in, and a firmware can have builds for
+        # chips its profile does not list. A board that does not answer is not taken for
+        # anything: nothing is downloaded for it and nothing is written. The same call reads the
+        # size of the board's flash, which a merged image is held against before it is written.
+        on_line("[chip] detecting...")
+        board = flash_core.read_board(port, on_line)
+        if not board.chip:
+            return self._refused(progress, NO_CHIP)
+        chip, flash_mb = board.chip, board.flash_mb
+        on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
+        if profile.chip not in ("", "auto", chip):
+            on_line(f"[chip] the profile names {profile.chip}, and the board says it is {chip}")
         #: What every exit before the write answers with: the flash failed, nothing was written.
         unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
@@ -544,9 +555,9 @@ class FlashEngine:
             if not assets and rp.get("on_error") == "source_only_empty":
                 on_line(f"[error] {core_id} publishes no prebuilt firmware binaries (source-only) "
                         "— build it from source; there is nothing for the flasher to download")
-            else:
-                on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
-            return unwritten
+                return unwritten
+            on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
+            return self._refused(progress, _no_build_for(chip), chip=chip)
 
         cache = flash_core.cache_dir()
         try:
@@ -675,10 +686,14 @@ class FlashEngine:
             if named or not cands:
                 return named
             count = len(cands)
-            on_line(f"[variant] {requested} is not for {chip}, which has {count} "
-                    f"build{'' if count == 1 else 's'}")
-            return self._refused(progress, _not_for_chip(requested, chip), chip=chip,
-                                 choose_from=cands)
+            builds = f"{count} build{'' if count == 1 else 's'}"
+            if self._is_a_build_for_another_chip(core, assets, chip, requested):
+                on_line(f"[variant] {requested} is not for {chip}, which has {builds}")
+                reason = _not_for_chip(requested, chip)
+            else:
+                on_line(f"[variant] {requested} is not in this release; {chip} has {builds}")
+                reason = _not_in_the_release(requested, chip)
+            return self._refused(progress, reason, chip=chip, choose_from=cands)
         if len(cands) > 1:
             on_line(f"[variant] {len(cands)} builds for {chip} and none chosen")
             return self._refused(progress, _choose_a_build(chip, len(cands)), chip=chip,
@@ -688,6 +703,24 @@ class FlashEngine:
                     f"(the only build for {chip})")
             return cands[0]
         return None
+
+    @staticmethod
+    def _is_a_build_for_another_chip(core, assets, chip: str, requested: str) -> bool:
+        """True when *requested* is the name of a build this release has for a chip other than
+        *chip*. A name the release does not have at all is another matter: the list a picker
+        was filled from can be older than the release."""
+        wanted = requested.strip().lower()
+        for other in flash_core.CHIP_IDS:
+            if other == chip:
+                continue
+            try:
+                names = [str(build.get("name", "")).lower()
+                         for build in core.variants_for_chip(assets, other)]
+            except Exception:  # a firmware that knows nothing of that chip has no build for it
+                continue
+            if wanted in names:
+                return True
+        return False
 
     def _merged_image(self, image_model: str | None, image_path: str,
                       chip: str) -> flash_core.MergedImage | None:

@@ -19,6 +19,8 @@ flash_engine = pytest.importorskip("src.core.flash_engine")
 from src.core import flash_core  # noqa: E402
 from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
+
 
 class _FakeCore:
     """Stand-in flash_core profile whose release fetch yields the given ``assets``."""

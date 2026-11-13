@@ -430,6 +430,19 @@ def profiles_dir() -> Path:
     return PROFILES_DIR
 
 
+@pytest.fixture
+def an_esp32_on_the_port(monkeypatch):
+    """Stand in for the reading of the board: a classic ESP32 with 4MB of flash answers.
+
+    The flash engine asks the board what it is before every flash through esptool. A test of
+    what comes after that asks for this fixture.
+    """
+    from src.core import flash_core
+
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", 4))
+
+
 def shipped_profile_paths() -> list[Path]:
     """Return every shipped ``src/config/profiles/*.json`` path (sorted, stable order)."""
     return sorted(PROFILES_DIR.glob("*.json"))

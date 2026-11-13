@@ -545,6 +545,8 @@ _FAMILY = re.compile(r"ESP8266|ESP32(?:-[A-Z]\d+)?")
 _FAMILIES = ("ESP32-C61", "ESP32-H21", "ESP32-S31", "ESP32-C2", "ESP32-C3", "ESP32-C5",
              "ESP32-C6", "ESP32-E22", "ESP32-H2", "ESP32-H4", "ESP32-P4", "ESP32-S2", "ESP32-S3",
              "ESP8266", "ESP32")
+#: The id esptool takes after ``--chip`` for each of them.
+CHIP_IDS = tuple(family.replace("-", "").lower() for family in _FAMILIES)
 #: The two lines in which esptool says what chip it found, and the first word after the marker.
 _FAMILY_LINE = re.compile(r"^\s*Detecting chip type\.\.\.\s*(\S+)")
 _PART_LINE = re.compile(r"^\s*(?:Chip type:|Chip is)\s*(\S+)")

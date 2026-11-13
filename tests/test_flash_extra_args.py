@@ -82,6 +82,7 @@ def test_no_extra_args_leaves_argv_unchanged():
     assert "--no-stub" not in argv
 
 
+@pytest.mark.usefixtures("an_esp32_on_the_port")
 def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tmp_path):
     """End-to-end: FlashEngine._flash_esptool (download path) must hand profile.extra_args to
     core.flash_assets. Before the fix nothing passed it, so the core saw None."""

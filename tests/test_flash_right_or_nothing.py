@@ -142,14 +142,35 @@ def test_the_words_for_a_board_that_does_not_answer():
         "while you press Flash, and check the cable and the port.")
 
 
-def test_a_profile_that_names_its_chip_does_not_ask_the_board(rig):
-    """A second connection needs a second BOOT on a board with no reset circuit."""
-    r = rig()
+def test_the_board_is_asked_also_when_the_profile_names_a_chip(rig):
+    """A profile cannot know what is plugged in. Twenty of the esptool profiles name one chip,
+    and for those a board that did not answer used to have its build downloaded all the same."""
+    r = rig(board=(None, None))
 
     outcome = r.flash(chip="esp32s3")
 
-    assert outcome.ok and outcome.chip == "esp32s3" and r.read == []
-    assert r.core.written == [(PORT, "esp32s3", "fw_multiboardS3.bin")]
+    assert outcome == FlashOutcome(False, message=flash_engine.NO_CHIP, wrote=False)
+    assert r.read == [PORT] and r.core.fetched == 0 and r.nothing_happened()
+
+
+def test_what_the_board_says_goes_before_the_chip_the_profile_names(rig):
+    """Meshtastic's profile lists S3 boards only, and its release has builds for a classic
+    ESP32 too. With a T-Beam on the port those are the builds to choose from."""
+    r = rig(board=("esp32", 4))
+
+    asks = r.flash(chip="esp32s3")
+    written = r.flash(chip="esp32s3", variant="fw_cyd_2432S028.bin")
+
+    assert asks.chip == "esp32" and len(asks.choose_from) == 3
+    assert written.ok and r.core.written == [(PORT, "esp32", "fw_cyd_2432S028.bin")]
+    assert "[chip] the profile names esp32s3, and the board says it is esp32" in r.lines
+
+
+def test_a_profile_and_a_board_that_agree_are_not_remarked_on(rig):
+    r = rig(board=("esp32s3", 8))
+
+    assert r.flash(chip="esp32s3").ok and r.flash(chip="auto").ok and r.flash(chip="").ok
+    assert not any("the profile names" in line for line in r.lines)
 
 
 def test_the_chip_and_the_flash_size_the_board_gave_are_in_the_log(rig):
@@ -213,9 +234,11 @@ def test_a_chosen_build_for_a_chip_the_firmware_has_nothing_for_says_so(rig):
 
     outcome = r.flash(variant="fw_cyd_2432S028.bin")
 
-    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", message=(
+        "Nothing was written. This firmware has no build for an ESP32-C5, which is what this "
+        "board is."))
     assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
-    assert r.nothing_happened()
+    assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
 
 
 # -- no build chosen ----------------------------------------------------------------------------
@@ -273,8 +296,52 @@ def test_a_firmware_with_no_build_for_the_chip_says_so(rig):
 
     outcome = r.flash()
 
-    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5")
+    assert outcome.ok is False and outcome.wrote is False and outcome.chip == "esp32c5"
+    assert outcome.message.startswith("Nothing was written. This firmware has no build for an ")
     assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
+
+
+def test_a_firmware_that_publishes_no_builds_at_all_says_that_in_its_own_words(rig):
+    """Nine firmwares are source only. That is not a board the firmware has no build for."""
+    r = rig(core=Core([]))
+
+    outcome = r.flash(raw={"resolver_params": {"on_error": "source_only_empty"}})
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32")
+    assert any("publishes no prebuilt firmware binaries" in line for line in r.lines)
+
+
+def test_a_name_the_release_does_not_have_is_said_to_be_missing_from_it(rig):
+    """A picker is filled once, and the release is fetched again at the flash. A build of the
+    release before is not "a build for another chip"."""
+    r = rig()
+
+    outcome = r.flash(variant="fw_v1_12_3_cyd_2432S028.bin")
+
+    assert outcome.wrote is False and r.nothing_happened()
+    assert outcome.message == (
+        "Nothing was written. fw_v1_12_3_cyd_2432S028.bin is not in the latest release of this "
+        "firmware. Choose one of its builds for an ESP32 and press Flash again.")
+    assert len(outcome.choose_from) == 3
+    assert "[variant] fw_v1_12_3_cyd_2432S028.bin is not in this release; esp32 has 3 builds" in (
+        r.lines)
+
+
+def test_a_firmware_that_cannot_list_another_chips_builds_is_not_asked_twice(rig):
+    """Whether a name is another chip's build is asked of the firmware chip by chip. One that
+    raises for a chip it does not know has no build for it."""
+
+    class KnowsTwoChips(Core):
+        def variants_for_chip(self, assets, chip):
+            if chip not in ("esp32", "esp32s3"):
+                raise KeyError(chip)
+            return super().variants_for_chip(assets, chip)
+
+    r = rig(board=("esp32s3", 8), core=KnowsTwoChips())
+
+    outcome = r.flash(variant="fw_cyd_2432S028.bin")
+
+    assert "is not a build for an ESP32-S3, which is what this board is" in outcome.message
 
 
 def test_a_build_without_a_name_is_not_offered(rig):
@@ -320,14 +387,14 @@ def test_where_the_board_gave_no_size_the_verdict_still_comes_after_the_write(ri
     assert len(core.written) == 1
 
 
-def test_where_the_profile_names_the_chip_the_verdict_comes_after_the_write(rig):
-    core = Core(says=["Detected flash size: 4MB", *VERIFIED])
-    r = rig(core=core, image=merged(4))
+def test_where_the_profile_names_the_chip_the_image_is_held_against_the_board_too(rig):
+    """It used to be written first there, and reported as failed afterwards."""
+    r = rig(board=("esp32", 4), image=merged(4))
 
     outcome = r.flash(chip="esp32", variant="fw_old_hardware.bin")
 
-    assert r.read == [] and len(core.written) == 1
-    assert outcome.ok is False and outcome.wrote is True and "will not boot" in outcome.message
+    assert r.read == [PORT] and r.core.written == []
+    assert outcome.wrote is False and "needs 16MB of flash" in outcome.message
 
 
 def test_a_file_of_ones_own_is_held_against_the_board_too(rig, tmp_path):

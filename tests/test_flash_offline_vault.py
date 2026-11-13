@@ -16,6 +16,8 @@ import pytest
 flash_engine = pytest.importorskip("src.core.flash_engine")
 from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
+
 
 class _OfflineCore:
     """A core profile whose release fetch fails — simulates being offline."""
@@ -77,7 +79,7 @@ def test_offline_flash_uses_vaulted_binary(monkeypatch, tmp_path):
         name="Marauder",
         id="marauder",
         backend="esptool",
-        chip="esp32",          # explicit -> no serial chip detection
+        chip="esp32",
         core_id="marauder",    # present in flash_core.PROFILES
         offline_fallback_path=str(cached),
     )
