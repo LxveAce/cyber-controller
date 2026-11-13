@@ -97,6 +97,10 @@ def test_hosts_come_while_the_sweep_runs_and_a_port_adds_to_the_host_it_belongs_
     wait_until(lambda: hosts(service, started.id)[0][1] == [22])
 
     assert hosts(service, started.id) == [("192.168.1.7", [22]), ("192.168.1.9", [])]
+    # A host that is not the first takes the place of its own record, and of no other.
+    boards.hear("SIM7", *port_open("192.168.1.9", 22))
+    wait_until(lambda: hosts(service, started.id)[1][1] == [22])
+    assert hosts(service, started.id) == [("192.168.1.7", [22]), ("192.168.1.9", [22])]
     scan, progress = service.get(started.id)
     assert scan.state == "running" and progress is None
 

@@ -225,6 +225,21 @@ def test_a_board_that_is_disconnected_ends_the_scan_as_interrupted_with_what_it_
     assert boards.sent == [("SIM7", "pingscan")], "a board that is gone is sent nothing"
 
 
+def test_what_a_board_had_found_before_it_was_disconnected_is_in_the_result():
+    boards = joined()
+
+    class Unplugged(Job):
+        def _stop(self) -> bool:
+            if self.told:               # the host was handed on, and now the board is gone
+                self.boards.is_connected = False
+            return super()._stop()
+
+    ran = Unplugged(boards, PING, during=[host_up("192.168.1.7")])
+
+    assert ran.result.state == "interrupted"
+    assert ran.hosts == [("192.168.1.7", "up", "marauder-ping-success", [])]
+
+
 def test_a_stop_from_outside_ends_a_sweep_as_done_and_no_second_stop_is_sent():
     boards = joined()
 
@@ -382,7 +397,9 @@ def test_a_sweep_with_no_length_reports_no_progress():
 
 
 @pytest.mark.parametrize("seconds, said", [(0.4, "0 s"), (59.4, "59 s"), (59.6, "1 min 0 s"),
-                                           (125, "2 min 5 s"), (3725, "1 h 2 min")])
+                                           (60, "1 min 0 s"), (125, "2 min 5 s"),
+                                           (3599.4, "59 min 59 s"), (3600, "1 h 0 min"),
+                                           (3725, "1 h 2 min")])
 def test_a_length_is_said_in_seconds_minutes_or_hours(seconds, said):
     assert radio_net._span(seconds) == said
 

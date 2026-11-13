@@ -201,6 +201,16 @@ def test_an_nmap_scan_records_what_the_user_asked_for(tmp_path, engine):
     assert call["nmap"] is NMAP and call["scan_dir"] == tmp_path / "scans" / started.id
 
 
+def test_what_was_asked_for_stays_when_the_engine_s_record_names_other_targets(tmp_path, engine):
+    # An engine's record can name its targets in its own way. The scan keeps what was typed.
+    engine.result = Scan(state="done", targets=["10.0.0.0/24"], scanner="Engine 1.0")
+    service = make(tmp_path, engine)
+    started = service.start_nmap(parse_command("-sn"), ["10.0.0.5"], "", NMAP)
+    engine.release.set()
+
+    assert wait_for(service, started.id, "done").targets == ["10.0.0.5"]
+
+
 def test_a_built_in_scan_is_labelled_and_described(tmp_path, engine):
     service = make(tmp_path, engine)
     plain, named = start_builtin(service), start_builtin(service, "10.0.0.0/30", "Lab bench")

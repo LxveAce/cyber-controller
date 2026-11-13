@@ -18,6 +18,8 @@ SELF = ["IP address: 192.168.1.50", "Gateway: 192.168.1.1", "Netmask: 255.255.25
         "MAC: 02:00:00:11:22:33"]                                      # WiFiScan.cpp:2372-2379
 STOP_LINE = "Stopping WiFi tran/recv"                                 # CommandLine.cpp:392
 SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"
+BEACON_START = "StartingBeacon sniff. Stop with stopscan"             # CommandLine.cpp:252-255
+BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"        # :252-255, 1391
 
 
 def answers(parser, command, *printed):
@@ -213,6 +215,29 @@ def test_a_progress_line_outside_such_a_scan_is_plain_output():
         "Checking IP: 192.168.1.20 Port: 1000").event_type == "info"
 
 
+@pytest.mark.parametrize("line", ["Checking IP: 192.168.1.20 Port: 0",
+                                  "Checking IP: 192.168.1.20 Port: 65536",
+                                  "Checking IP: 192.168.1.20 Port: 70000"])
+def test_progress_at_a_port_that_is_none_is_plain_output(line):
+    parser = scanning("portscan -a -t 3", PORTS_CLI, PORT_BANNER)
+
+    assert parser.parse_line(line).event_type == "info"
+
+
+# Each scan prints its own kind of line. One that belongs to another scan than the one the board
+# runs did not come from that scan, whatever it looks like.
+@pytest.mark.parametrize("command, cli, banner, line", [
+    ("portscan -a -t 3", PORTS_CLI, PORT_BANNER, "192.168.1.7"),
+    ("pingscan", PING_CLI, PING_BANNER, "192.168.1.7: 22"),
+    ("arpscan", ARP_CLI, ARP_BANNER, "192.168.1.7: 22"),
+    ("pingscan", PING_CLI, PING_BANNER, "Checking IP: 192.168.1.7 Port: 1000"),
+    ("arpscan", ARP_CLI, ARP_BANNER, "Checking IP: 192.168.1.7 Port: 1000"),
+    ("portscan -s ssh", SERVICE_CLI, PORT_BANNER, "Checking IP: 192.168.1.7 Port: 1000"),
+])
+def test_a_line_of_another_scan_than_the_one_that_runs_is_plain_output(command, cli, banner, line):
+    assert scanning(command, cli, banner).parse_line(line).event_type == "info"
+
+
 # -- the end --------------------------------------------------------------------------------------
 
 def test_after_the_board_said_it_stopped_an_address_is_plain_output_again():
@@ -249,9 +274,14 @@ def test_a_list_row_is_not_a_host_that_answered():
     assert row.event_type != "net_host_up"
 
 
+# A sweep ends on the board with no line. The board takes another scan only when none runs, so
+# the start of any other scan says that the sweep is over.
 @pytest.mark.parametrize("command, printed", [
     ("reboot", ["#reboot"]),
     ("scanall", ["#scanall", SCANALL_START]),
+    ("sniffbeacon", ["#sniffbeacon", BEACON_START]),
+    ("sniffbt", ["#sniffbt", BLUETOOTH_START]),
+    ("recon", ["#recon", "active"]),
 ])
 def test_a_reboot_or_another_scan_ends_the_scan_of_the_network(command, printed):
     parser = scanning()
