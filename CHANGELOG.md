@@ -81,6 +81,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Flashing asks which build is for your board. With no build chosen the app wrote the firmware's default for the chip, and for a firmware with many boards that is one board's build, which leaves a blank screen on another. It now takes the only build there is for the board's chip, and where there are several it stops before any download and offers them in the firmware's picker.
 - A build that was chosen and is not for the board's chip is refused, and the builds for that chip are offered. It used to be replaced by the default, with one warning line in the log.
 - A board that does not answer is not flashed. It used to be taken for a classic ESP32, and a build for that chip was downloaded.
+- The chip is read only from the lines in which esptool states it. A port whose name holds the name of a chip no longer counts as a board that answered.
 - Where the app reads the chip from the board it reads the size of the flash in the same call. A merged image that needs more flash than the board has is refused before it is written. It used to be written first and reported as failed afterwards.
 
 ### Fixed
