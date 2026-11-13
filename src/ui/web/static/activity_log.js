@@ -137,6 +137,11 @@
       (d.gated === true ? " It is waiting at its Dead Man's Switch prompt." :
         d.identified === true ? " It answered." : d.identified === false ? " It did not say." : ""),
     flash: d => "Started flashing" + named(d.profile) + named(d.port, " to ") + ".",
+    board_read: d => "Asked esptool what chip the board" + on(d) + " has.",
+    backup: d => "Started a backup of the board" + on(d) + ".",
+    backup_delete: d => "Deleted the backup" + named(d.name) + ".",
+    restore: d => "Started writing the backup" + named(d.name) + " back to the board" + on(d) + ".",
+    erase: d => "Started erasing the board" + on(d) + ".",
     serial_command: d => sent(d, ""),
     serial_command_ws: d => sent(d, ""),
     serial_broadcast: d => sent(d, ", as one of several boards"),

@@ -60,6 +60,7 @@ from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.ui.web import activity_api
+from src.ui.web import board_api
 from src.ui.web import gate_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
@@ -531,6 +532,17 @@ def create_app(
     gate_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    board_api.register(
+        app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
+        requires_auth=requires_auth, requires_csrf=requires_csrf, body=lambda: _json_body(),
+        audit=_audit, load_settings=lambda: app_settings.load_settings(),
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
+        known_port=lambda port: _known_port(port),
+        release_port=lambda port: device_manager.close_connection(port),
+        dispatch=lambda run, label: work.dispatch(
+            lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
+            must_finish=True))
 
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
