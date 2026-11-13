@@ -317,6 +317,31 @@ def test_a_status_line_is_empty_until_it_is_set_and_keeps_room_for_a_long_reason
     assert status.bottom - status.top == 3 * (line.bottom - line.top), "room for three lines"
 
 
+def test_the_status_line_is_in_the_warning_colour_and_other_words_are_not(desk):
+    shown = Shown(desk, [Text("Plain words."), Status("why"), *OK_CANCEL])
+
+    plain, status = shown.control("Plain words."), shown.control(kind="Static", at=1)
+    colours = shown.do(lambda: (drive.colour_of_words(shown.window, plain),
+                                drive.colour_of_words(shown.window, status)))
+    shown.press("Cancel")
+    shown.result()
+
+    assert colours[1] == win32_dialog._WARNING == 0x001C2BC4
+    assert colours[0] != colours[1]
+
+
+def test_the_default_button_is_drawn_as_the_default_and_no_other_is(desk):
+    shown = Shown(desk, [Text("Words."), Button("more", "Recheck", left=True), *OK_CANCEL])
+
+    kinds = {control.words: control.style & 0xF for control in shown.controls()
+             if control.kind == "Button"}
+    shown.press("Cancel")
+    shown.result()
+
+    assert kinds == {"Recheck": win32_dialog.BS_PUSHBUTTON, "OK": win32_dialog.BS_DEFPUSHBUTTON,
+                     "Cancel": win32_dialog.BS_PUSHBUTTON}
+
+
 def test_a_long_text_wraps_inside_the_dialog_and_pushes_the_next_row_down(desk):
     long = ("Cyber Controller in a native desktop window: the single-window workspace. Choose the "
             "download for your operating system and processor, and check its system requirements.")

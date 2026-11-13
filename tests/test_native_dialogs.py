@@ -216,6 +216,21 @@ def test_the_prompt_closes_when_an_attempt_sets_the_wipe_off(desk, home, monkeyp
     assert pk.config_state() == "wiped"
 
 
+def test_the_key_s_line_is_looked_at_again_when_an_attempt_is_refused(desk, home):
+    home.with_key()
+
+    shown = prompt(desk)
+    assert shown.has("Physical key: detected ✓")
+    (home.stick / pk.KEY_FILENAME).unlink()                 # pulled out before Unlock is pressed
+    shown.press("Unlock")
+    drive.wait_until(lambda: "4 attempt(s) left" in status_of(shown))
+    said = shown.has("Physical key: not detected")
+    shown.press("Cancel")
+    shown.result()
+
+    assert said, "the prompt went on saying that the key is in"
+
+
 def test_a_gate_whose_key_is_out_refuses_and_says_so_in_the_prompt(desk, home):
     home.with_key()
     (home.stick / pk.KEY_FILENAME).unlink()
@@ -288,8 +303,15 @@ def test_the_whole_of_what_an_interface_is_fits_in_the_chooser(desk):
 # -- who draws a dialog ---------------------------------------------------------------------------
 
 def test_on_windows_the_app_s_two_dialogs_are_the_native_ones(monkeypatch):
+    import types
+
     monkeypatch.setattr(chooser_dialog, "select_native", lambda options: ("chosen", options))
     monkeypatch.setattr(gate_dialog, "unlock_native", lambda: (True, "from the native prompt"))
+    # Stood in for too: were the Qt ones asked, this test would say so and open no window.
+    monkeypatch.setitem(sys.modules, "src.ui.launcher",
+                        types.SimpleNamespace(select_ui=lambda: "from the Qt chooser"))
+    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
+                        types.SimpleNamespace(unlock_gui=lambda: (True, "from the Qt prompt")))
 
     assert dialogs.select_ui() == ("chosen", dialogs.OPTIONS)
     assert dialogs.unlock_gui() == (True, "from the native prompt")
