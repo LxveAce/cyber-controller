@@ -38,9 +38,10 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from src.security import recovery_code
+from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
+from src.security.file_lock import advisory_lock
 from src.security.win_acl import restrict_to_current_user, secure_dir
 
 log = logging.getLogger(__name__)
@@ -262,47 +263,10 @@ def save_config(cfg: dict) -> None:
 _STATE_LOCK = threading.Lock()
 
 
-@contextlib.contextmanager
 def _config_file_lock():
-    """Best-effort cross-process advisory lock on the gate config. If the platform primitive is
-    unavailable, degrade to no cross-process lock (the in-process _STATE_LOCK still holds) rather
-    than break the security path. Only ever entered by one thread at a time (under _STATE_LOCK),
-    so there is no intra-process re-lock contention."""
-    lock_path = _config_path().with_suffix(".lock")
-    try:
-        secure_dir(lock_path.parent)
-    except Exception:
-        pass
-    fh = None
-    try:
-        try:
-            fh = open(lock_path, "a+b")
-            if os.name == "nt":
-                import msvcrt
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        except (OSError, ImportError):
-            pass  # advisory only — the in-process lock still serializes threads here
-        yield
-    finally:
-        if fh is not None:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    fh.seek(0)
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-            except (OSError, ImportError):
-                pass
-            try:
-                fh.close()
-            except OSError:
-                pass
+    """The lock on the gate's settings that separate processes share. Only ever entered by one
+    thread at a time (under _STATE_LOCK), so there is no re-lock inside a process."""
+    return advisory_lock(_config_path().with_suffix(".lock"))
 
 
 def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
@@ -1133,6 +1097,8 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
         return True, "no gate configured"
     rem = _lockout_remaining(cfg)
     if rem > 0:
+        # Asking again while locked costs nothing, so these are counted and not written one by one.
+        audit_trail.note("access_gate_locked", {"remaining_secs": rem}, counted_for="gate")
         return False, f"locked: too many failed attempts — try again in {rem}s"
     granted, reason = _evaluate_policy(cfg, password, drives)
     slip = False
@@ -1154,7 +1120,12 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     if slip:
         reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):
+        # Nothing is written after a wipe: what it leaves behind is not decided here.
         return False, "access denied — failed-attempt threshold reached; secure wipe triggered"
+    audit_trail.note("access_gate_attempt_failed", {
+        "why": reason, "failed_attempts": st["failed_attempts"],
+        **({"locked_for": st["remaining_secs"]} if st["locked"] else {}),
+        **({} if allow_wipe else {"in_session": True})})
     extra = f" (failed: {st['failed_attempts']})"
     if st["locked"]:
         extra += f"; locked for {st['remaining_secs']}s"

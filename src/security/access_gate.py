@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from typing import Optional, Tuple
 
 from src.core.display import can_show_windows
-from src.security import gate_admin, recovery_code, vault
+from src.security import audit_trail, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.security.macro_storage_owner import storage_fence
 
@@ -41,12 +41,29 @@ def why_refused() -> str:
     return _REFUSED
 
 
-def _refuse(why: str) -> bool:
+def _refuse(reason: str, why: str) -> bool:
+    """Refuse the start. *reason* is for the activity log, in a few words. *why* is for the
+    person, with the way out."""
     global _REFUSED
     _REFUSED = why
     log.error("The app is not starting: %s", why)
     print(why, file=sys.stderr)
+    audit_trail.note("access_gate_refused", {"why": reason})
     return False
+
+
+def _opened_by(typed: Optional[str]) -> str:
+    """What the gate was passed with, in words for the activity log: what the policy asks for,
+    of what was presented. Never the thing itself."""
+    if _UNLOCKED_WITH_RECOVERY:
+        return "recovery code"
+    cfg, policy = pk.load_config(), pk.get_policy()
+    password = typed is not None and cfg.get("password") is not None and policy != "key"
+    if password and policy == "either" and pk.key_present():
+        # Either was enough and the key is in, so what was typed may have been wrong.
+        password = pk.verify_admin_password(typed)
+    key = cfg.get("key") is not None and (policy in ("key", "both") or not password)
+    return " and ".join(name for name, used in (("password", password), ("key", key)) if used)
 
 
 def get_current_vault() -> Optional["vault.Vault"]:
@@ -129,6 +146,7 @@ def enforce(ui: str | None) -> bool:
         # A gate file that is there and cannot be read is a gate that is set and cannot be
         # passed. It is never taken for no gate: that would open the app to whoever damages it.
         return _refuse(
+            "settings unreadable",
             "Locked: the access gate's settings cannot be read. Run cyber-controller "
             "--recover-gate to rebuild them from a password, a key or a recovery code that "
             "opens the encrypted vault.")
@@ -142,6 +160,7 @@ def enforce(ui: str | None) -> bool:
         # secret that opens it.
         if pk.open_secret() is None:
             return _refuse(
+                "vault with no gate",
                 "Locked: there is an encrypted vault and no access gate in front of it. Run "
                 "cyber-controller --recover-gate to put a gate back, with a password, a key or "
                 "a recovery code that opens the vault.")
@@ -153,9 +172,11 @@ def enforce(ui: str | None) -> bool:
             revoke_current_vault()
         if _CURRENT_VAULT is None:
             return _refuse(
+                "vault not opened by the gate's settings",
                 "Locked: the access gate is off, and what its settings hold for the encrypted "
                 "vault does not open it. If another Cyber Controller is running, close it and "
                 "start again. Otherwise run cyber-controller --recover-gate.")
+        audit_trail.note("access_gate_unlocked", {"by": "gate off"})
         return True
 
     log.info("Access gate active (policy=%s) — authentication required.", pk.get_policy())
@@ -180,6 +201,8 @@ def enforce(ui: str | None) -> bool:
             _REFUSED = ("Locked after too many failed attempts. Try again in "
                         f"{_as_time(locked['remaining_secs'])}."
                         + (" A recovery code is taken then too." if pk.has_recovery() else ""))
+        audit_trail.note("access_gate_refused",
+                         {"why": "locked" if locked["locked"] else "not unlocked"})
         return False
     if pw is not None and pk.recovery_match(pw) is not None:
         _UNLOCKED_WITH_RECOVERY = True
@@ -201,6 +224,9 @@ def enforce(ui: str | None) -> bool:
         print("The access gate is passed, but the encrypted vault could not be opened with "
               "what was presented. Encrypted macros and node keys stay locked in this session.",
               file=sys.stderr)
+    audit_trail.note("access_gate_unlocked", {
+        "by": _opened_by(pw),
+        **({"vault_locked": True} if _CURRENT_VAULT is None and vault.exists() else {})})
     return True
 
 
@@ -375,6 +401,7 @@ def recover_cli() -> int:
                   file=sys.stderr)
             return 2
         pk.remove_factors(opening)
+        audit_trail.note("access_gate_recovered", {"by": "gate off"})
         print("The gate's settings were damaged, and what they held for the encrypted vault "
               "could still be read. They are rebuilt as they were: no access gate, and the "
               "vault kept and opened by the app itself.")
@@ -428,6 +455,10 @@ def recover_cli() -> int:
                 opened.ensure("password", pk.password_bytes(new_password))
                 opened.discard("password")
         pk.rebuild_config(password=new_password or password, key=key, recovery=code)
+    audit_trail.note("access_gate_recovered", {
+        "by": " and ".join(name for name, used in (
+            ("password", password), ("key", key), ("recovery code", code)) if used),
+        **({"new_password": True} if new_password else {})})
     print("The access gate is rebuilt from what opened the vault: " + " and ".join(filter(None, [
         "the admin password" if password else "",
         f"the physical key {key[0]}" if key else "",
@@ -532,7 +563,7 @@ def set_password_cli() -> int:
 
 def set_policy_cli(policy: str) -> int:
     try:
-        pk.set_policy(policy)
+        gate_admin.set_policy(policy)
     except ValueError as exc:
         print(f"Cannot set policy: {exc}", file=sys.stderr)
         return 2

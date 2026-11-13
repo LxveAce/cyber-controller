@@ -10,15 +10,16 @@ A gate that is set is asked again before it is changed: the current admin passwo
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
 does not count toward the duress wipe, because the session is already open.
 
-No secret is logged, audited or put into an address. The audit trail records that a change was
-made and by which route.
+No secret is logged or put into an address. The activity log gets its record of a change where
+the change is made (``src/security/gate_admin.py``), and of a wrong answer to the gate's question
+where the gate is asked.
 """
 from __future__ import annotations
 
 from ipaddress import ip_address
 from typing import Any, Callable
 
-from flask import jsonify, request, session
+from flask import jsonify, request
 
 from src.security import access_gate, gate_admin
 from src.security import physical_key as pk
@@ -32,62 +33,70 @@ class _Refused(Exception):
         self.status, self.body = status, {"error": error, "message": message}
 
 
-def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
-             local_only: bool, behind_proxy: bool) -> None:
-    """Add the ``/api/gate`` routes to *app*.
+def refusals(view):
+    """Answer a refusal raised in *view* with its status and its words."""
+    def wrapped(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except _Refused as refused:
+            return jsonify(refused.body), refused.status
+    wrapped.__name__ = view.__name__
+    return wrapped
+
+
+def asked_here(local_only: bool, behind_proxy: bool,
+               what: str = "The access gate is changed") -> None:
+    """Refuse unless the request was made at this computer. It comes before everything else in
+    a route: a device on the network must not reach the gate's failure count.
 
     *local_only* says the app is open to this computer alone. *behind_proxy* says a proxy is
     trusted to speak for other addresses. Behind one, every request arrives from this computer,
     so none can be told to have been made at it.
     """
+    try:
+        at_this_computer = ip_address(request.remote_addr or "").is_loopback
+    except ValueError:
+        at_this_computer = False
+    forwarded = any(name in request.headers for name in _FORWARDED)
+    if not (local_only and at_this_computer and not behind_proxy and not forwarded):
+        raise _Refused(403, "not_here", f"{what} only at this computer: in the app's own window, "
+                       "or in a browser on it while the app is open to this computer alone.")
 
-    def refusals(view):
-        def wrapped(*args, **kwargs):
-            try:
-                return view(*args, **kwargs)
-            except _Refused as refused:
-                return jsonify(refused.body), refused.status
-        wrapped.__name__ = view.__name__
-        return wrapped
+
+def sent(*fields: str) -> dict:
+    """The request's body, which may hold these fields and no others, each as text."""
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict) or set(data) - {*fields, "_csrf"}:
+        raise _Refused(400, "invalid", "Send only: " + ", ".join(fields) + ".")
+    for name in fields:
+        if name in data and data[name] is not None and type(data[name]) is not str:
+            raise _Refused(400, "invalid", f"{name} is text.")
+    return data
+
+
+def proved(data: dict) -> str | None:
+    """The answer to the gate's question, once the gate has taken it."""
+    if pk.config_is_corrupt():
+        raise _Refused(409, "corrupt", "The access gate's settings cannot be read. Close "
+                       "the app and start it with --recover-gate.")
+    current = data.get("current") or None
+    granted, why = access_gate.prove(current)
+    if not granted:
+        raise _Refused(403, "not_proved", why)
+    return current
+
+
+def register(app, *, requires_auth, requires_csrf, local_only: bool,
+             behind_proxy: bool) -> None:
+    """Add the ``/api/gate`` routes to *app*. :func:`asked_here` says what the two flags mean."""
 
     def here() -> None:
-        """Refuse unless the request was made at this computer. It comes before everything
-        else in a route: a device on the network must not reach the gate's failure count."""
-        try:
-            at_this_computer = ip_address(request.remote_addr or "").is_loopback
-        except ValueError:
-            at_this_computer = False
-        forwarded = any(name in request.headers for name in _FORWARDED)
-        if not (local_only and at_this_computer and not behind_proxy and not forwarded):
-            raise _Refused(403, "not_here", "The access gate is changed only at this computer: "
-                           "in the app's own window, or in a browser on it while the app is "
-                           "open to this computer alone.")
-
-    def sent(*fields: str) -> dict:
-        data = request.get_json(force=True, silent=True)
-        if not isinstance(data, dict) or set(data) - {*fields, "_csrf"}:
-            raise _Refused(400, "invalid", "Send only: " + ", ".join(fields) + ".")
-        for name in fields:
-            if name in data and data[name] is not None and type(data[name]) is not str:
-                raise _Refused(400, "invalid", f"{name} is text.")
-        return data
-
-    def proved(data: dict) -> str | None:
-        """The answer to the gate's question, once the gate has taken it."""
-        if pk.config_is_corrupt():
-            raise _Refused(409, "corrupt", "The access gate's settings cannot be read. Close "
-                           "the app and start it with --recover-gate.")
-        current = data.get("current") or None
-        granted, why = access_gate.prove(current)
-        if not granted:
-            raise _Refused(403, "not_proved", why)
-        return current
+        asked_here(local_only, behind_proxy)
 
     def vault_for(current: str | None):
         return access_gate.open_vault_for_change((lambda: current) if current else None)
 
-    def done(action: str, **also: Any):
-        audit(action, user=session.get("user"))
+    def done(**also: Any):
         return jsonify({"ok": True, "state": access_gate.gate_state(), **also})
 
     def change(make: Callable[[], Any]) -> Any:
@@ -116,7 +125,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         current = proved(data)
         change(lambda: gate_admin.change_password(new, vault_for(current)))
         access_gate.adopt_vault(new)
-        return done("gate_password_set")
+        return done()
 
     @app.route("/api/gate/key", methods=["POST"])
     @requires_auth
@@ -135,7 +144,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             raise _Refused(500, "not_written", f"The key could not be written to {drive} "
                            f"({failed}). Nothing was changed.") from None
         access_gate.adopt_vault()
-        return done("gate_key_made", key_id=key_id)
+        return done(key_id=key_id)
 
     @app.route("/api/gate/policy", methods=["POST"])
     @requires_auth
@@ -146,10 +155,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         data = sent("policy", "current")
         proved(data)
         try:
-            pk.set_policy(data.get("policy"))
+            gate_admin.set_policy(data.get("policy"))
         except ValueError as unusable:
             raise _Refused(400, "invalid", str(unusable)) from None
-        return done("gate_policy_set")
+        return done()
 
     @app.route("/api/gate/recovery-code", methods=["POST"])
     @requires_auth
@@ -159,7 +168,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         here()
         current = proved(sent("current"))
         code = change(lambda: gate_admin.make_recovery_code(vault_for(current)))
-        return done("gate_recovery_code_made", code=code)
+        return done(code=code)
 
     @app.route("/api/gate/recovery-code/confirm", methods=["POST"])
     @requires_auth
@@ -170,7 +179,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         here()
         code = sent("code").get("code")
         change(lambda: gate_admin.confirm_recovery_code(code, access_gate.get_current_vault()))
-        return done("gate_recovery_code_confirmed")
+        return done()
 
     @app.route("/api/gate/recovery-code/drop", methods=["POST"])
     @requires_auth
@@ -180,7 +189,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         here()
         current = proved(sent("current"))
         change(lambda: gate_admin.drop_unconfirmed_recovery_code(vault_for(current)))
-        return done("gate_recovery_code_dropped")
+        return done()
 
     @app.route("/api/gate/recovery-code/remove", methods=["POST"])
     @requires_auth
@@ -190,7 +199,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         here()
         current = proved(sent("current"))
         change(lambda: gate_admin.remove_recovery_code(vault_for(current)))
-        return done("gate_recovery_code_removed")
+        return done()
 
     @app.route("/api/gate/remove", methods=["POST"])
     @requires_auth
@@ -200,4 +209,4 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         here()
         current = proved(sent("current"))
         kept = change(lambda: gate_admin.remove_gate(vault_for(current)))
-        return done("gate_removed", vault_kept=kept)
+        return done(vault_kept=kept)
