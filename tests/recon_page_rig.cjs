@@ -20,7 +20,10 @@ function host(addr, over = {}) {
 const port = number => ({ protocol: "tcp", port: number, state: "open", reason: "syn-ack", service: null, scripts: [] });
 
 /* The panel on a fake document, with a server the test scripts and timers the test runs. */
-function rig({ nmap = false, scans = [], boards = [] } = {}) {
+// The services the firmware knows by name (WiFiScan.cpp:11744-11757), as the server sends them.
+const SERVICES = { ssh: 22, telnet: 23, smtp: 25, dns: 53, http: 80, https: 443, rdp: 3389 };
+
+function rig({ nmap = false, scans = [], boards = [], services = SERVICES } = {}) {
   const doc = fakeDocument();
   const root = doc.createElement("div");
   const calls = [], pending = [];
@@ -28,7 +31,7 @@ function rig({ nmap = false, scans = [], boards = [] } = {}) {
   server.routes["GET /api/recon/engines"] = () => [200, {
     nmap: { available: nmap, path: nmap ? "/usr/bin/nmap" : "", version: nmap ? "7.95" : "" },
     builtin: { available: true },
-    radio: { available: server.boards.length > 0, boards: server.boards } }];
+    radio: { available: server.boards.length > 0, boards: server.boards, services } }];
   server.routes["GET /api/recon/profiles"] = () => [200, { profiles: [
     { id: "quick", label: "Common ports", args: ["-F"], description: "" }] }];
   server.routes["GET /api/recon/scans"] = () => [200, { scans: server.scans }];
@@ -58,4 +61,4 @@ function rig({ nmap = false, scans = [], boards = [] } = {}) {
   };
 }
 
-module.exports = { ID, OLD, summary, host, port, rig };
+module.exports = { ID, OLD, SERVICES, summary, host, port, rig };

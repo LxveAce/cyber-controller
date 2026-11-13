@@ -73,7 +73,8 @@ test("a connected board is an engine, and choosing it turns the form into one fo
   await r.choose("recon-engine", "radio:COM7");
   assert.deepEqual(shown(r, ...FORM), [false, false, true, true]);
   assert.equal(byId(r.root, "recon-scan").textContent, "Listen");
-  assert.deepEqual(byId(r.root, "recon-radio-mode").children.map(option => option.value), ["wifi", "bluetooth"]);
+  assert.deepEqual(tagged(byId(r.root, "recon-radio-mode"), "option").map(option => option.value),
+    ["wifi", "bluetooth", "ping", "arp", "service", "ports"]);
   assert.equal(byId(r.root, "recon-radio-mode").value, "wifi");
 
   await r.choose("recon-engine", "builtin");
@@ -147,7 +148,7 @@ test("a length is sent as a number, and one that is no whole number is refused i
     button(r.root, "Listen").click();
     await r.settle();
     assert.equal(byId(r.root, "recon-error").textContent,
-      "Type a whole number of seconds. Leave it empty to listen until you stop it.");
+      "Type a whole number of seconds. Leave it empty to go on until you stop it.");
     assert.equal(seconds.getAttribute("aria-invalid"), "true");
     assert.equal(r.doc.activeElement, seconds);
   }

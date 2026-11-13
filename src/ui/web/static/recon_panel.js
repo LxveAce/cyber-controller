@@ -58,8 +58,15 @@
         need(isRecord(board) && text(board.port) !== "");
         return { port: board.port, version: text(board.version) };
       }));
+    // The services a board can sweep its network for, by the firmware's names, each with its
+    // port. An answer that names none has none.
+    // They come as an object, whose keys the server may send in any order, so they are put in
+    // the order of their ports.
+    const services = value.radio === undefined || value.radio.services === undefined ? []
+      : (need(isRecord(value.radio.services)), Object.keys(value.radio.services).map(name =>
+        ({ name, port: number(value.radio.services[name]) })).sort((a, b) => a.port - b.port));
     return { nmap: { available: value.nmap.available, path: text(value.nmap.path),
-      version: text(value.nmap.version) }, boards };
+      version: text(value.nmap.version) }, boards, services };
   }
 
   function parseProfiles(value) {
@@ -335,12 +342,26 @@
     const up = scan.hostsUp !== null ? scan.hostsUp
       : scan.hosts ? scan.hosts.filter(h => h.status === "up").length : null;
     if (up === null) return "";
+    // A board reports no totals. A count of its hosts is this page's own, and says what was
+    // counted: the addresses that answered.
+    if (scan.engine === "radio") return up + (up === 1 ? " host answered" : " hosts answered");
     return up + (up === 1 ? " host up" : " hosts up");
   }
 
   /* A survey listens through a board and finds sightings, not hosts. */
   function isSurvey(scan) {
     return scan.engine === "radio" && SURVEY_COMMANDS.includes(scan.command);
+  }
+
+  /* A sweep is a board working through the network it has joined. It has no end of its own,
+     so being stopped is how it finishes. */
+  function isSweep(scan) {
+    return scan.engine === "radio" && /^(pingscan|arpscan)$|^portscan -s /.test(scan.command);
+  }
+
+  /* What the button that ends a running scan says. */
+  function stopWords(scan) {
+    return isSurvey(scan) ? "Stop listening" : isSweep(scan) ? "Stop sweep" : "Cancel scan";
   }
 
   function sightingCount(scan) {
@@ -416,7 +437,11 @@
   }
 
   /* What a scan was pointed at: its targets, or for a survey the board that listened. */
-  function subject(scan) { return isSurvey(scan) ? scan.scanner : scan.targets.join(" "); }
+  function subject(scan) {
+    const targets = scan.targets.join(" ");
+    // A board has no targets until it has printed its own subnet, and a survey never has.
+    return scan.engine === "radio" ? targets || scan.scanner : targets;
+  }
 
   /* The files a scan can be saved as. Only Nmap writes Nmap XML, and an import is one. */
   function exportsOf(scan) {
@@ -478,6 +503,9 @@
   /* Why the host table is empty. */
   function noHosts(scan, down, filtering) {
     if (filtering) return "No host matches the filter.";
+    if (scan.engine === "radio") {
+      return scan.state === "running" ? "Nothing has answered yet." : "Nothing answered.";
+    }
     if (scan.state === "running") return "No hosts yet.";
     const rest = !down ? "" : " " + down + (down === 1 ? " host" : " hosts") +
       " did not answer: tick “Show hosts that are down” to list " + (down === 1 ? "it." : "them.");
@@ -559,7 +587,11 @@
   const RADIO = "radio:";          // an engine choice that is a board: this, then its port
   const LINK_NOTE = "A host and a sighting are linked when they carry the same hardware " +
     "address. That is an inference: an address can be random, shared or copied.";
-  const SECONDS_HELP = "Leave it empty to listen until you stop it.";
+  const SECONDS_HELP = "Leave it empty to go on until you stop it.";
+  const ADDRESS_HELP = "An address the board found in a ping sweep or an ARP sweep.";
+  const LISTENS = ["wifi", "bluetooth"];       // the jobs of a board that are surveys
+  const BOARD_NOTE = "A board says what answered and nothing else. An address or a port that " +
+    "is not listed was not found, which is not the same as down or closed.";
   const HOST_COLUMNS = [["address", "Address"], ["name", "Name"], ["hardware", "Hardware"],
     ["os", "OS"], ["open", "Open ports"]];
   const SCAN_POLL_MS = 2000, OUTPUT_POLL_MS = 1000, CHECK_PAUSE_MS = 500;
@@ -569,7 +601,7 @@
     let state = initial();
     const ui = { engines: null, engine: "builtin", tab: "hosts", filter: "", sort: "address",
       descending: false, showDown: false, loaded: false, check: null, profiles: false,
-      inventory: null, mode: "wifi" };
+      inventory: null, mode: "wifi", service: "" };
     const timers = { scan: null, output: null, check: null };
     const busy = { scan: false, output: false };
     let checkAsked = 0;
@@ -631,8 +663,18 @@
       autocomplete: "off", spellcheck: "false", value: "common",
       "aria-describedby": "recon-check recon-ports-help" });
     const radioMode = el("select", { class: "field", id: "recon-radio-mode" },
-      el("option", { value: "wifi", text: "Wi-Fi: access points and stations" }),
-      el("option", { value: "bluetooth", text: "Bluetooth" }));
+      el("optgroup", { label: "Listen" },
+        el("option", { value: "wifi", text: "Wi-Fi: access points and stations" }),
+        el("option", { value: "bluetooth", text: "Bluetooth" })),
+      el("optgroup", { label: "Scan the network the board has joined" },
+        el("option", { value: "ping", text: "Ping sweep" }),
+        el("option", { value: "arp", text: "ARP sweep" }),
+        el("option", { value: "service", text: "One service on every address" }),
+        el("option", { value: "ports", text: "Every port of one address" })));
+    const radioService = el("select", { class: "field", id: "recon-radio-service" });
+    const radioAddress = el("input", { class: "field mono", id: "recon-radio-address", type: "text",
+      autocomplete: "off", spellcheck: "false", placeholder: "192.168.1.20",
+      "aria-describedby": "recon-check recon-address-help" });
     const radioSeconds = el("input", { class: "field mono", id: "recon-radio-seconds", type: "text",
       inputmode: "numeric", autocomplete: "off", "aria-describedby": "recon-check recon-seconds-help" });
     const discovery = el("input", { id: "recon-discovery", type: "checkbox", checked: true });
@@ -661,10 +703,13 @@
         text: "common, or a list such as 22,80,8000-8100" })),
       el("label", { class: "recon-check" }, discovery, el("span", { text: "Find live hosts first" })),
       el("label", { class: "recon-check" }, identify, el("span", { text: "Identify services" })));
+    const radioServiceField = field("Service", radioService);
+    const radioAddressField = field("Address", radioAddress, el("div", { class: "footnote",
+      id: "recon-address-help", text: ADDRESS_HELP }));
+    const radioSecondsField = field("Stop after (seconds)", radioSeconds, el("div", {
+      class: "footnote", id: "recon-seconds-help", text: SECONDS_HELP }));
     const radioFields = el("div", { class: "recon-fields recon-top", hidden: true },
-      field("Listen for", radioMode),
-      field("Stop after (seconds)", radioSeconds, el("div", { class: "footnote",
-        id: "recon-seconds-help", text: SECONDS_HELP })));
+      field("Job", radioMode), radioServiceField, radioAddressField, radioSecondsField);
     const targetsField = field("Targets", targets);
     const scanList = el("div", { class: "recon-scan-list" });
     const inventoryButton = el("button", { class: "btn sm", type: "button", id: "recon-inventory",
@@ -719,18 +764,25 @@
           fileInput, importStatus, scanList),
         el("div", { class: "card recon-result" }, header, tabList, hostsBar, body)));
 
-    engine.addEventListener("change", () => { ui.engine = engine.value; renderForm(); askCheck(); });
+    // What the check said belongs to the engine and the job it was asked about. Another one
+    // gets its own answer after the pause, and until then nothing is said.
+    const anotherJob = () => { checkLines.replaceChildren(); renderForm(); askCheck(); };
+    engine.addEventListener("change", () => { ui.engine = engine.value; anotherJob(); });
     profile.addEventListener("change", () => { command.value = profile.value; askCheck(); });
-    for (const input of [targets, command, ports, radioSeconds]) input.addEventListener("input", askCheck);
+    for (const input of [targets, command, ports, radioSeconds, radioAddress]) {
+      input.addEventListener("input", askCheck);
+    }
     for (const input of [discovery, identify]) input.addEventListener("change", askCheck);
-    radioMode.addEventListener("change", () => { ui.mode = radioMode.value; askCheck(); });
+    radioMode.addEventListener("change", () => { ui.mode = radioMode.value; anotherJob(); });
+    radioService.addEventListener("change", () => { ui.service = radioService.value; askCheck(); });
     targets.addEventListener("keydown", event => { if (event.key === "Enter") start(false); });
 
     function dispatch(action) { state = reduce(state, action); }
     function announce(sentence) { live.textContent = sentence; }
     function fieldError(sentence, input) {
       error.textContent = sentence;
-      for (const control of [targets, command, ports, engine, radioMode, radioSeconds]) {
+      for (const control of [targets, command, ports, engine, radioMode, radioSeconds,
+        radioService, radioAddress]) {
         if (control === input) control.setAttribute("aria-invalid", "true");
         else control.removeAttribute("aria-invalid");
       }
@@ -739,7 +791,8 @@
     // ── the form ──
     const onBoard = () => ui.engine.startsWith(RADIO);
     const inputFor = refusal => ({ targets, command, options: ports, board: engine, mode: radioMode,
-      seconds: radioSeconds })[refusal.field] || (refusal.error === "board" ? engine : null);
+      seconds: radioSeconds, service: radioService, address: radioAddress })[refusal.field] ||
+      (refusal.error === "board" ? engine : null);
 
     function renderForm() {
       const nmap = ui.engines && ui.engines.nmap.available;
@@ -747,8 +800,12 @@
       builtinFields.hidden = ui.engine !== "builtin";
       radioFields.hidden = !onBoard();
       radioMode.value = ui.mode;
-      targetsField.hidden = onBoard();          // a board listens to what is there, not to targets
-      scanButton.textContent = onBoard() ? "Listen" : "Scan";
+      radioService.value = ui.service;
+      radioServiceField.hidden = ui.mode !== "service";
+      radioAddressField.hidden = ui.mode !== "ports";
+      radioSecondsField.hidden = ui.mode === "ports";    // the board's own progress ends that one
+      targetsField.hidden = onBoard();          // a board works on what is around it, not on targets
+      scanButton.textContent = onBoard() && LISTENS.includes(ui.mode) ? "Listen" : "Scan";
       nmapMissing.hidden = !ui.engines || nmap;
     }
 
@@ -756,7 +813,9 @@
       if (onBoard()) {
         const seconds = radioSeconds.value.trim();
         return { engine: "radio", board: ui.engine.slice(RADIO.length), mode: ui.mode,
-          ...(seconds ? { seconds: Number(seconds) } : {}) };
+          ...(ui.mode === "service" ? { service: ui.service } : {}),
+          ...(ui.mode === "ports" ? { address: radioAddress.value.trim() } : {}),
+          ...(seconds && ui.mode !== "ports" ? { seconds: Number(seconds) } : {}) };
       }
       const base = { engine: ui.engine, targets: targets.value.trim() };
       if (ui.engine === "nmap") return { ...base, command: command.value.trim() };
@@ -767,6 +826,10 @@
     /* What is wrong with the form before anything is sent, as [sentence, field], or null. */
     function unsendable() {
       if (!onBoard()) return targets.value.trim() ? null : ["Enter the targets.", targets];
+      if (ui.mode === "ports") {
+        return /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(radioAddress.value.trim()) ? null
+          : ["Enter the address whose ports the board is to try. " + ADDRESS_HELP, radioAddress];
+      }
       const seconds = radioSeconds.value.trim();
       return !seconds || /^[0-9]{1,5}$/.test(seconds) ? null
         : ["Type a whole number of seconds. " + SECONDS_HELP, radioSeconds];
@@ -875,6 +938,11 @@
           text: "Marauder board on " + board.port + (board.version ? " (" + board.version + ")" : "") }));
       }
       engine.replaceChildren(...options);
+      radioService.replaceChildren(...engines.services.map(known => el("option", {
+        value: known.name, text: known.name + " (port " + known.port + ")" })));
+      if (!engines.services.some(known => known.name === ui.service)) {
+        ui.service = engines.services.length ? engines.services[0].name : "";
+      }
       const gone = !options.some(option => option.value === ui.engine);    // Nmap, or a board
       if (first || gone) ui.engine = engines.nmap.available ? "nmap" : "builtin";
       if (gone) engine.removeAttribute("aria-invalid");       // the choice it was said of is gone
@@ -904,7 +972,7 @@
         onclick: () => select(scan.id) },
       el("span", { class: "recon-scan-title", text: [startedTime(scan), scan.label].filter(Boolean).join(" ") }),
       el("span", { class: "dim mono", text: subject(scan) }),
-      el("span", { class: "dim", text: describeState(scan) }))));
+      el("span", { class: "dim recon-scan-state", text: describeState(scan) }))));
     }
 
     function select(id) {
@@ -1067,19 +1135,21 @@
         el("div", { class: "recon-row" },
           el("h3", {}, el("span", { class: "t", text: scan.label || "Scan" })),
           el("span", { class: "dim mono",
-            text: isSurvey(scan) ? scan.scanner + " · " + scan.command : scan.command })),
+            text: scan.engine === "radio"
+              ? [scan.scanner, scan.command].filter(Boolean).join(" · ") : scan.command })),
         line("recon-state", describeState(scan))];
       if (running) {
         parts.push(el("div", { class: "recon-row" }, bar,
           el("span", { class: "dim", text: describeProgress(state.progress) }),
           el("button", { class: "btn danger sm", type: "button",
-            text: isSurvey(scan) ? "Stop listening" : "Cancel scan", onclick: cancelScan })));
+            text: stopWords(scan), onclick: cancelScan })));
       }
       if (scan.sightingsUnreadable) {
         parts.push(line("recon-error", "This survey's saved sightings could not be read."));
       }
       // While it runs. Once it has ended the scan carries a warning that says the same.
       if (scan.notKept && running) parts.push(line("footnote", notKeptLine(scan.notKept)));
+      if (scan.engine === "radio" && !isSurvey(scan)) parts.push(line("footnote", BOARD_NOTE));
       parts.push(...scan.warnings.map(text => line("footnote", text)),
         el("div", { class: "recon-row" },
           el("span", { class: "dim", text: "Export" }),
@@ -1411,7 +1481,8 @@
     parseOutput, parseCompare, parseRefusal, parseSighting, parseInventory, address, hardware,
     bestOs, openPorts, addressOrder, sortHosts, filterHosts, services, duration, describeState,
     describeProgress, describeCheck, startedTime, localTime, noHosts, hostCount, isSurvey,
-    sightingCount, sortSightings, groupSightings, signal, heard, tabsFor, linksOf, subject,
+    isSweep, stopWords, sightingCount, sortSightings, groupSightings, signal, heard, tabsFor,
+    linksOf, subject, BOARD_NOTE,
     exportsOf, notKeptLine, countOf, initial, reduce, mount, LINK_NOTE, REPORT_NOTE, UNREADABLE,
     NO_ANSWER, NMAP_MISSING,
   };

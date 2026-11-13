@@ -27,6 +27,7 @@
 #view-recon .recon-scan{display:flex;flex-direction:column;gap:2px;text-align:left;width:100%;min-width:0;background:var(--bg);border:1px solid var(--bd);border-left:3px solid transparent;border-radius:6px;padding:7px 9px;color:var(--tx);font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere}
 #view-recon .recon-scan.on{border-left-color:var(--acc);background:var(--card2)}
 #view-recon .recon-scan-title{color:var(--tx2);font-weight:600}
+#view-recon .recon-scan-state{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 #view-recon .recon-result{min-width:0}
 #view-recon .recon-state{color:var(--tx2);margin-bottom:8px}
 
