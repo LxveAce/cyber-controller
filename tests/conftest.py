@@ -13,8 +13,10 @@ so a missing dep SKIPS rather than errors. ``cryptography`` / ``requests`` /
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib.util
+import logging
 import os
 import shutil
 import sys
@@ -180,6 +182,38 @@ def _nothing_left_by_the_gate():
 
     access_gate.revoke_current_vault()
     access_gate._REFUSED = ""
+
+
+@contextlib.contextmanager
+def nothing_left_on_the_root_logger():
+    """Run a block, then take off the root logger what the block attached and set its level back.
+
+    A file handler the block attached is closed as well: its file is in a folder that is about
+    to be deleted. A handler that was there before the block is left as it is.
+    """
+    root = logging.getLogger()
+    level, found = root.level, list(root.handlers)
+    try:
+        yield
+    finally:
+        for handler in [handler for handler in root.handlers if handler not in found]:
+            root.removeHandler(handler)
+            if isinstance(handler, logging.FileHandler):
+                handler.close()
+        root.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
+def _no_logging_left_behind():
+    """Keep the logging one test sets up from reaching the next.
+
+    A test that starts the app for real attaches the app's handlers to the root logger and sets
+    its level to INFO. Left there, every later test in the process logs through them. A test
+    that looks at what was logged then passes or fails by which test ran before it, and each
+    start adds one more handler that prints every line again.
+    """
+    with nothing_left_on_the_root_logger():
+        yield
 
 
 def reap_qt_workers() -> None:
