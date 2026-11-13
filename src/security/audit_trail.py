@@ -1,12 +1,27 @@
-"""Audit trail — integrity-chained logging (SHA-256 hash chain).
+"""The activity log: what was done with the app, one record to a line, in a chain of hashes.
 
-Honest guarantee: the chain detects ACCIDENTAL corruption, truncation, and reordering, plus a naive
-partial edit that doesn't recompute the downstream hashes. It is NOT tamper-proof against a determined
-LOCAL writer — the chain is an UNKEYED, public SHA-256 over public content, so anyone who can edit the
-file can recompute every following entry_hash and forge a fully-consistent chain. Real tamper-EVIDENCE
-would need a keyed HMAC (a secret the writer can't read) plus an off-box anchor of the head hash; that
-redesign is owner-gated (SEC-C1). So a passing verify_integrity() means "not corrupted/truncated", not
-"authentic".
+Honest guarantee: the chain detects ACCIDENTAL corruption, truncation, and reordering, plus a
+naive partial edit that doesn't recompute the downstream hashes. It is NOT tamper-proof against a
+determined LOCAL writer — the chain is an UNKEYED, public SHA-256 over public content, so anyone
+who can edit the file can recompute every following entry_hash and forge a fully-consistent chain.
+Real tamper-EVIDENCE would need a keyed HMAC (a secret the writer can't read) plus an off-box
+anchor of the head hash; that redesign is owner-gated (SEC-C1). So a passing verify_integrity()
+means "not corrupted/truncated", not "authentic".
+
+Nothing of the file is kept in memory. A record is appended under a lock that other processes
+share, after the last hash has been read from the end of the file. So the app, a gate command in
+a terminal and the gate itself, which decides before the app is built, all write one chain.
+
+The file has a limit. At ``MAX_BYTES`` it is set aside as ``<name>.1.jsonl`` and a new one is
+started, whose first record continues the chain from the last hash of the file before it.
+``KEPT_FILES`` old files are kept and the oldest is deleted.
+
+A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
+first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
+
+Versions before this one recorded a command as it was typed, password and all, and a file they
+wrote is continued, not rewritten. ``<name>.since`` holds the time this version first opened the
+trail, so :meth:`AuditTrail.holds_older_records` can say whether such records are still kept.
 """
 
 from __future__ import annotations
@@ -16,25 +31,41 @@ import json
 import logging
 import os
 import threading
+import time
+from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+from src.security.file_lock import advisory_lock
 
 log = logging.getLogger(__name__)
 
 _GENESIS_HASH = "0" * 64  # Seed hash for the first entry
+MAX_BYTES = 4 * 1024 * 1024
+KEPT_FILES = 3
+REPEAT_SECONDS = 60.0
+#: The first record of a file that continues the chain of the file before it.
+CONTINUED = "log_continued"
+CLEARED = "log_cleared"
+_TAIL_BYTES = 64 * 1024
+_MAX_TEXT = 2000        # a recorded text is cut at this length: a record is a line, not a store
+_MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
+_MEMORY_ENTRIES = 5000  # a trail with no file keeps this many
 
 
-def _atomic_write_text(path: Path, data: str) -> None:
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """Write *data* to *path* atomically (temp sibling -> fsync -> os.replace), so a crash mid-write
     can never truncate/lose the durable chain (the discipline the sibling secret files use). O_CREAT
     0o600 keeps the temp owner-only; it is removed on any failure, and the existing file is left
     untouched until the atomic replace."""
     tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
     try:
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
+                     0o600)
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -88,176 +119,392 @@ class AuditEntry:
         return self.entry_hash == self._compute_hash()
 
 
+def _entry(line: bytes) -> AuditEntry:
+    """The record on this line.
+
+    Raises:
+        ValueError: the line is not a record.
+    """
+    try:
+        return AuditEntry(**json.loads(line))
+    except TypeError as wrong:
+        raise ValueError(str(wrong)) from wrong
+
+
+def _fit(details: dict[str, Any]) -> dict[str, Any]:
+    return {name: value[:_MAX_TEXT] + " [cut]" if type(value) is str and len(value) > _MAX_TEXT
+            else value for name, value in details.items()}
+
+
+def _lines_from_the_end(path: Path) -> Iterator[bytes]:
+    """The lines of the file that are not empty, last first, read in pieces from its end. A long
+    file is not read whole for its last line or its last page."""
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        at, rest = fh.tell(), b""
+        while at > 0:
+            step = min(_TAIL_BYTES, at)
+            at -= step
+            fh.seek(at)
+            # The first piece of what was read began before this point, or is the file's first.
+            rest, *whole = (fh.read(step) + rest).split(b"\n")
+            for line in reversed(whole):
+                if line.strip():
+                    yield line
+        if rest.strip():
+            yield rest
+
+
 class AuditTrail:
-    """Append-only (by API), hash-chained audit log.
+    """Append-only (by API), hash-chained activity log.
 
-    Every entry includes the SHA-256 of the previous entry, forming an integrity chain. A broken link
-    (via :meth:`verify_integrity`) reliably flags ACCIDENTAL corruption, truncation, reordering, or a
-    naive edit that didn't recompute the downstream hashes. It does NOT prove authenticity: the chain
-    is UNKEYED, so a local writer with the code can edit an entry and recompute every subsequent
-    entry_hash into a consistent chain (see the module docstring — a keyed HMAC + off-box anchor is the
-    owner-gated fix). A passing verify_integrity() means "not accidentally corrupted/truncated", not
-    "not tampered with".
+    Every entry includes the SHA-256 of the previous entry, forming an integrity chain. A broken
+    link (via :meth:`verify_integrity`) reliably flags ACCIDENTAL corruption, truncation,
+    reordering, or a naive edit that didn't recompute the downstream hashes. It does NOT prove
+    authenticity: the chain is UNKEYED, so a local writer with the code can edit an entry and
+    recompute every subsequent entry_hash into a consistent chain (see the module docstring — a
+    keyed HMAC + off-box anchor is the owner-gated fix). A passing verify_integrity() means "not
+    accidentally corrupted/truncated", not "not tampered with".
 
-    Durability (audit L-2): pass ``persist_path`` to make the trail survive process exit. The
-    existing chain is loaded + verified on construction, and every :meth:`record` append is
-    flushed to an owner-only JSONL file as it happens — so the auth-fail / flash / serial-command
-    records this tool produces aren't lost on a crash or the documented Windows single-instance
-    exit. Persistence failures are logged, never raised (auditing must never break the app).
+    With ``persist_path`` every :meth:`record` is appended to an owner-only JSONL file and flushed
+    as it happens, so the records are not lost on a crash. Without it the trail is a short list in
+    memory, for a tool or a test that wants no file. A failure to write is logged, never raised:
+    recording must never break the app.
     """
 
-    def __init__(self, persist_path: str | Path | None = None) -> None:
-        self._entries: list[AuditEntry] = []
-        # One AuditTrail is shared by the Qt UI and the threaded web remote (SocketIO
-        # async_mode="threading" + the flash worker thread), so record() must be serialized:
-        # concurrent appends would otherwise read the SAME last entry and mint two entries with an
-        # identical prev_hash, breaking the chain that verify_integrity() promises. Reentrant so the
-        # construction-time _load_jsonl → verify_integrity path can nest safely.
+    def __init__(self, persist_path: str | Path | None = None, *, max_bytes: int = MAX_BYTES,
+                 kept_files: int = KEPT_FILES) -> None:
+        # One trail is shared by the threads of the web app, so an append is one step under this
+        # lock, inside the lock that other processes share.
         self._lock = threading.RLock()
         self._persist_path: Path | None = Path(persist_path) if persist_path else None
+        self._max_bytes, self._kept_files = max_bytes, kept_files
+        self._memory: deque[AuditEntry] = deque(maxlen=_MEMORY_ENTRIES)
+        self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
 
-    # ── Durable persistence (append-only JSONL) ──────────────────────
+    # ── the files ────────────────────────────────────────────────────
 
     @staticmethod
     def _harden_perms(path: Path) -> None:
-        """POSIX 0600 fallback for the owner-only guarantee (a no-op on Windows).
+        """POSIX 0600 for the owner-only promise (a no-op on Windows, where the ACL does it).
 
-        The owner-only promise in the class docstring is enforced two ways, mirroring every sibling
-        secret file (encrypted_storage.save, vault._save_hdr, web_auth): restrict_to_current_user()
-        sets the explicit NTFS ACL on Windows, and this chmod is the POSIX side. win_acl is a
-        documented no-op off Windows (win_acl.py:143), so WITHOUT this the persisted trail — which
-        holds web auth-fail/ok usernames plus flash/connect/serial-command records — is created
-        world-readable (umask 022 → 0644) and any second local account can read it.
-        """
+        Without it the file, which holds sign-in names and every recorded command, is made
+        world-readable under the usual umask and any second local account can read it."""
         try:
             os.chmod(path, 0o600)
         except OSError:
             pass  # best-effort on platforms without POSIX perms (Windows)
 
+    def _older(self, number: int) -> Path:
+        path = self._persist_path
+        assert path is not None
+        return path.with_name(f"{path.stem}.{number}{path.suffix}")
+
+    @property
+    def path(self) -> Path | None:
+        """The file records are appended to. None for a trail that is kept in memory."""
+        return self._persist_path
+
+    @property
+    def limit_bytes(self) -> int:
+        """The most the trail's files take on disk, give or take a record."""
+        return self._max_bytes * (self._kept_files + 1)
+
+    def _since_path(self) -> Path:
+        assert self._persist_path is not None
+        return self._persist_path.with_name(self._persist_path.name + ".since")
+
+    def holds_older_records(self) -> bool:
+        """Whether the oldest kept record was written before this version first opened the
+        trail. Such a record may hold a password that was typed in a command. False when that
+        cannot be told."""
+        if self._persist_path is None:
+            return False
+        try:
+            since = datetime.fromisoformat(self._since_path().read_text(encoding="utf-8").strip())
+            with self._lock:
+                lines = self._lines()
+                first = next(lines, None)
+                lines.close()   # the file is not left open: it may be set aside next
+            return first is not None and datetime.fromisoformat(_entry(first).timestamp) < since
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def files(self) -> list[Path]:
+        """The trail's files that exist, oldest first."""
+        if self._persist_path is None:
+            return []
+        older = [self._older(number) for number in range(self._kept_files, 0, -1)]
+        return [path for path in (*older, self._persist_path) if path.exists()]
+
+    def size(self) -> int:
+        """Bytes on disk, over all the files."""
+        total = 0
+        for path in self.files():
+            try:
+                total += path.stat().st_size
+            except OSError:
+                pass
+        return total
+
+    def _locked(self):
+        assert self._persist_path is not None
+        return advisory_lock(self._persist_path.with_name(self._persist_path.name + ".lock"))
+
     def _init_persistence(self) -> None:
-        """Load + verify any existing chain, then ensure the file is owner-only."""
+        """Make the file if it is not there, owner-only, and mend a torn last line. The file is
+        not read: a long trail must not make the start slow."""
         path = self._persist_path
         assert path is not None
         try:
             from src.security.win_acl import restrict_to_current_user, secure_dir
 
             secure_dir(path.parent)
-            if path.exists():
-                self._load_jsonl(path)
-                ok, bad = self.verify_integrity()
-                if not ok:
-                    log.warning(
-                        "Audit chain failed verification at index %d on load from %s — "
-                        "the on-disk trail is corrupted, truncated, or was edited without "
-                        "recomputing the chain.",
-                        bad, path,
-                    )
+            with self._lock, self._locked():
+                since = self._since_path()
+                if not since.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    since.write_text(self._now(), encoding="utf-8")
+                if path.exists():
+                    self._mend_torn_tail(path)
                 else:
-                    log.info("Audit trail loaded + verified: %s (%d entries)", path, len(self._entries))
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
-            self._harden_perms(path)        # POSIX 0600 (also fixes a legacy 0644 file on reload)
+                    path.touch()
+            self._harden_perms(path)        # POSIX 0600 (also fixes a legacy 0644 file)
             restrict_to_current_user(path)  # Windows owner-only NTFS ACL
         except Exception:
             # Never let a persistence problem prevent the app from running.
             log.exception("Audit persistence init failed for %s; continuing in-memory only", path)
             self._persist_path = None
 
-    def _load_jsonl(self, path: Path) -> None:
-        """Load entries from an append-only JSONL file (one entry per line).
+    def _mend_torn_tail(self, path: Path) -> None:
+        """Drop a last line that is not a whole record: what an append cut off by a crash or a
+        power loss leaves. The next append then lands on a line boundary.
 
-        Parses DEFENSIVELY: a torn/malformed line (e.g. the partial trailing line left by an unclean
-        exit or power loss mid-append) is skipped with a warning instead of aborting the whole load.
-        A single bad line must never abort the load — that would bubble to _init_persistence's broad
-        except, set persist_path=None, and silently disable ALL durable auditing for the session
-        (defeating the exact L-2 crash-durability guarantee this file exists for).
-        """
-        entries: list[AuditEntry] = []
-        torn = False
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entries.append(AuditEntry(**json.loads(line)))
-            except (json.JSONDecodeError, TypeError, ValueError) as exc:
-                torn = True
-                log.warning("Skipping unparseable audit line in %s: %s", path, exc)
-        with self._lock:
-            self._entries = entries
-        if torn:
-            # Rewrite the file from the clean in-memory chain so the next append lands on a well-formed
-            # boundary (drops the torn tail) instead of gluing onto a newline-less partial line.
-            data = "".join(json.dumps(asdict(e), separators=(",", ":")) + "\n" for e in entries)
-            _atomic_write_text(path, data)  # atomic: a crash mid-repair can't truncate the chain
-            self._harden_perms(path)  # re-assert 0600 after rewriting the sensitive chain
-
-    def _append_jsonl(self, entry: AuditEntry) -> None:
-        if self._persist_path is None:
+        Only the end of the file is looked at. It is read whole when the end is torn, and then
+        rewritten atomically (temp -> fsync -> replace), never truncated in place: a second crash
+        in the middle of the mending must not cost the records before the tear."""
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - _TAIL_BYTES))
+            end = fh.read()
+        if not end:
             return
-        try:
-            line = json.dumps(asdict(entry), separators=(",", ":"))
-            # O_CREAT with mode 0o600 so if the file is (re)created here it is owner-only from the
-            # first byte on POSIX; the mode is ignored when the file already exists. Mirrors
-            # encrypted_storage.save's os.open(...,0o600) — win_acl is a no-op off Windows.
-            fd = os.open(str(self._persist_path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())  # shrink the torn-write window on a crash/power-loss
-        except Exception:
-            log.exception("Failed to append audit entry to %s", self._persist_path)
+        if end.endswith(b"\n"):
+            try:
+                _entry(end.rstrip(b"\n").rsplit(b"\n", 1)[-1])
+                return
+            except ValueError:
+                pass
+        data = path.read_bytes()
+        whole = data if data.endswith(b"\n") else data[:data.rfind(b"\n") + 1]
+        lines = whole.split(b"\n")[:-1]
+        while lines:
+            try:
+                _entry(lines[-1])
+                break
+            except ValueError as torn:
+                log.warning("Dropping an unreadable last line of %s: %s", path, torn)
+                lines.pop()
+        mended = b"".join(line + b"\n" for line in lines)
+        if mended != data:
+            _atomic_write_bytes(path, mended)
+            self._harden_perms(path)  # re-assert 0600 after rewriting the chain
 
-    # ── Public API ───────────────────────────────────────────────────
+    def _head_hash(self) -> str:
+        """The hash the next record continues from: the last record's, in this file or in the
+        one set aside before it."""
+        assert self._persist_path is not None
+        for path in (self._persist_path, self._older(1)):
+            try:
+                line = next(_lines_from_the_end(path), None) if path.exists() else None
+                if line is not None:
+                    return _entry(line).entry_hash
+            except (OSError, ValueError):
+                log.warning("The last record of %s could not be read", path)
+        return _GENESIS_HASH
+
+    def _set_aside_if_full(self) -> None:
+        """At the limit, the file becomes ``.1`` and the older ones move up. The new file's first
+        record continues the chain."""
+        path = self._persist_path
+        assert path is not None
+        if path.stat().st_size < self._max_bytes:
+            return
+        last = self._head_hash()
+        for number in range(self._kept_files - 1, 0, -1):   # the oldest is replaced, and so gone
+            if self._older(number).exists():
+                os.replace(self._older(number), self._older(number + 1))
+        os.replace(path, self._older(1))
+        self._write(path, AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name},
+                                     last))
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    def _write(self, path: Path, entry: AuditEntry) -> None:
+        line = json.dumps(asdict(entry), separators=(",", ":")).encode("utf-8") + b"\n"
+        # O_CREAT with 0o600 so a file made here is owner-only from its first byte on POSIX.
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0),
+                     0o600)
+        with os.fdopen(fd, "ab") as fh:
+            fh.write(line)
+            fh.flush()
+            os.fsync(fh.fileno())  # shrink the torn-write window on a crash/power-loss
+
+    # ── recording ────────────────────────────────────────────────────
+
+    def record(self, action: str, details: dict[str, Any] | None = None) -> AuditEntry:
+        """Append a record and return it."""
+        details = _fit(details or {})
+        with self._lock:
+            if self._persist_path is None:
+                prev = self._memory[-1].entry_hash if self._memory else _GENESIS_HASH
+                entry = AuditEntry(self._now(), action, details, prev)
+                self._memory.append(entry)
+                return entry
+            try:
+                with self._locked():
+                    if self._persist_path.exists() and self._persist_path.stat().st_size:
+                        with open(self._persist_path, "rb") as fh:
+                            fh.seek(-1, os.SEEK_END)
+                            torn = fh.read(1) != b"\n"
+                        if torn:    # another process died in the middle of its append
+                            self._mend_torn_tail(self._persist_path)
+                        self._set_aside_if_full()
+                    entry = AuditEntry(self._now(), action, details, self._head_hash())
+                    self._write(self._persist_path, entry)
+                    return entry
+            except Exception:
+                log.exception("Failed to append audit entry to %s", self._persist_path)
+                return AuditEntry(self._now(), action, details, _GENESIS_HASH)
+
+    def record_repeat(self, action: str, details: dict[str, Any] | None = None, *,
+                      source: str = "") -> AuditEntry | None:
+        """Record something a client with no session can cause as often as it likes.
+
+        The first from *source* is written at once. The ones that follow within
+        ``REPEAT_SECONDS`` are counted. The count goes out with the next one from that source
+        that is written (``repeats``), or in a record of its own once the minute is over and
+        anything else is recorded this way, or at :meth:`flush`. None when this one was only
+        counted.
+        """
+        now = time.monotonic()
+        with self._lock:
+            key = (action, source)
+            self._settle(now - REPEAT_SECONDS, keep=key)
+            if key not in self._repeats and len(self._repeats) >= _MAX_REPEAT_KEYS:
+                key = (action, "")      # a flood from many addresses shares one count
+            seen = self._repeats.get(key)
+            if seen is not None and now - seen[0] < REPEAT_SECONDS:
+                seen[1] += 1
+                return None
+            counted = seen[1] if seen is not None else 0
+            self._repeats[key] = [now, 0]
+            return self.record(action, {**(details or {}), **({"repeats": counted} if counted
+                                                             else {})})
+
+    def _settle(self, before: float, keep: tuple[str, str] | None = None) -> None:
+        """Write, and forget, the counts of the sources whose minute began before *before*. A
+        source that went quiet must not hold a place for good: when the places are all taken,
+        new sources share one count."""
+        for key in [key for key, (since, _counted) in self._repeats.items()
+                    if since < before and key != keep]:
+            (action, source), (_since, counted) = key, self._repeats.pop(key)
+            if counted:
+                self.record(action, {"repeats": counted, "source": source, "summary": True})
+
+    def flush(self) -> None:
+        """Write the counts that :meth:`record_repeat` still holds. Called when the app closes."""
+        with self._lock:
+            self._settle(float("inf"))
+
+    # ── reading ──────────────────────────────────────────────────────
+
+    def _lines(self) -> Iterator[bytes]:
+        for path in self.files():
+            with open(path, "rb") as fh:
+                for line in fh:
+                    if line.strip():
+                        yield line
 
     @property
     def entries(self) -> list[AuditEntry]:
+        """Every record that can be read, oldest first. A line that is not a record is left out
+        here and is what :meth:`verify_integrity` reports."""
         with self._lock:
-            return list(self._entries)
+            if self._persist_path is None:
+                return list(self._memory)
+            found = []
+            for line in self._lines():
+                try:
+                    found.append(_entry(line))
+                except ValueError:
+                    continue
+            return found
 
     @property
     def length(self) -> int:
-        return len(self._entries)
-
-    def record(self, action: str, details: dict[str, Any] | None = None) -> AuditEntry:
-        """Append a new audit entry and return it.
-
-        Args:
-            action: Action category string.
-            details: Optional metadata dict.
-        """
-        # Hold the lock across read-last → build → append → flush so two threads can never read the
-        # same predecessor (identical prev_hash) and so the JSONL line order matches memory order.
         with self._lock:
-            prev_hash = self._entries[-1].entry_hash if self._entries else _GENESIS_HASH
-            entry = AuditEntry(
-                timestamp=datetime.now(timezone.utc).isoformat(),
-                action=action,
-                details=details or {},
-                prev_hash=prev_hash,
-            )
-            self._entries.append(entry)
-            self._append_jsonl(entry)  # L-2: durably flush as the event happens
-            log.debug("Audit: %s — %s", action, entry.entry_hash[:16])
-            return entry
+            if self._persist_path is None:
+                return len(self._memory)
+            return sum(1 for _ in self._lines())
+
+    def tail(self, count: int = 10) -> list[AuditEntry]:
+        """The last *count* records that can be read, oldest first. They are read from the end
+        of the files, so a long trail costs no more than a short one."""
+        if count <= 0:
+            return []
+        with self._lock:
+            if self._persist_path is None:
+                return list(self._memory)[-count:]
+            found: list[AuditEntry] = []
+            for path in reversed(self.files()):
+                for line in _lines_from_the_end(path):
+                    try:
+                        found.append(_entry(line))
+                    except ValueError:
+                        continue
+                    if len(found) == count:
+                        return found[::-1]
+            return found[::-1]
 
     def verify_integrity(self) -> tuple[bool, int]:
-        """Walk the full chain and verify every hash link.
+        """Walk the chain over every kept file and check each link.
 
-        A False result reliably flags a broken chain (accidental corruption, truncation, reordering,
-        or a naive edit that didn't recompute downstream hashes). A True result does NOT prove
-        authenticity — the chain is unkeyed, so a local writer with the code could have recomputed it
-        into a consistent chain (see the module docstring for the owner-gated keyed-HMAC redesign).
+        A False result reliably flags a broken chain (accidental corruption, truncation,
+        reordering, or a naive edit that didn't recompute downstream hashes). A True result does
+        NOT prove authenticity — the chain is unkeyed, so a local writer with the code could have
+        recomputed it into a consistent chain (see the module docstring for the owner-gated
+        keyed-HMAC redesign).
+
+        The oldest kept file may begin with a record that continues a file since deleted. That
+        record is taken as the start: what came before it cannot be checked any more.
 
         Returns:
             (is_valid, first_bad_index) — if valid, index is -1.
         """
         with self._lock:
-            expected_prev = _GENESIS_HASH
-            for idx, entry in enumerate(self._entries):
+            records: Iterator[AuditEntry | None]
+            if self._persist_path is None:
+                records = iter(list(self._memory))
+            else:
+                def read() -> Iterator[AuditEntry | None]:
+                    for line in self._lines():
+                        try:
+                            yield _entry(line)
+                        except ValueError:
+                            yield None
+                records = read()
+            expected_prev: str | None = _GENESIS_HASH
+            for idx, entry in enumerate(records):
+                if entry is None:
+                    log.warning("Audit chain broken at index %d (the line is not a record)", idx)
+                    return False, idx
+                if idx == 0 and entry.action == CONTINUED:
+                    expected_prev = entry.prev_hash
                 if entry.prev_hash != expected_prev:
                     log.warning("Audit chain broken at index %d (prev_hash mismatch)", idx)
                     return False, idx
@@ -267,34 +514,55 @@ class AuditTrail:
                 expected_prev = entry.entry_hash
             return True, -1
 
-    # ── Persistence ──────────────────────────────────────────────────
+    def clear(self) -> int:
+        """Delete every record and start again. Returns how many there were. One record is left,
+        which says that the log was cleared and how many records went."""
+        with self._lock:
+            if self._persist_path is None:
+                gone = len(self._memory)
+                self._memory.clear()
+            else:
+                with self._locked():
+                    gone = sum(1 for _ in self._lines())
+                    for path in self.files():
+                        if path != self._persist_path:
+                            path.unlink(missing_ok=True)
+                    _atomic_write_bytes(self._persist_path, b"")
+                    self._harden_perms(self._persist_path)
+            self._repeats.clear()
+            self.record(CLEARED, {"records_removed": gone})
+            log.info("Audit trail cleared (%d records)", gone)
+            return gone
 
-    def save_to_file(self, path: str | Path) -> None:
-        """Serialize the full trail to a JSON file."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = [asdict(e) for e in self._entries]
-        _atomic_write_text(path, json.dumps(data, indent=2))
-        log.info("Audit trail saved: %s (%d entries)", path, len(data))
 
-    def load_from_file(self, path: str | Path) -> None:
-        """Deserialize a trail from a JSON file (replaces current entries)."""
-        path = Path(path)
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        self._entries = [AuditEntry(**e) for e in raw]
-        log.info("Audit trail loaded: %s (%d entries)", path, len(self._entries))
+def default_path() -> Path:
+    """Where the app keeps its activity log."""
+    return Path.home() / ".cyber-controller" / "audit-trail.jsonl"
 
-    # ── Utilities ────────────────────────────────────────────────────
 
-    def filter_by_action(self, action: str) -> list[AuditEntry]:
-        """Return entries matching a specific action type."""
-        return [e for e in self._entries if e.action == action]
+@lru_cache(maxsize=1)
+def _trail_at(path: Path) -> AuditTrail:
+    return AuditTrail(path)
 
-    def tail(self, count: int = 10) -> list[AuditEntry]:
-        """Return the last *count* entries."""
-        return self._entries[-count:]
 
-    def clear(self) -> None:
-        """Remove all entries (destructive)."""
-        self._entries.clear()
-        log.info("Audit trail cleared")
+def app_trail() -> AuditTrail:
+    """The app's own activity log. There is one object for it in a process, so the counts of
+    :meth:`AuditTrail.record_repeat` are kept in one place."""
+    return _trail_at(default_path())
+
+
+def note(action: str, details: dict[str, Any] | None = None, *,
+         counted_for: str | None = None) -> None:
+    """Record in the app's activity log from wherever this is called: the app, the access gate
+    before the app is built, a gate command in a terminal. Never raises.
+
+    *counted_for* names the source of something that can be caused as often as one likes. It
+    is then counted as :meth:`AuditTrail.record_repeat` counts.
+    """
+    try:
+        if counted_for is None:
+            app_trail().record(action, details)
+        else:
+            app_trail().record_repeat(action, details, source=counted_for)
+    except Exception:
+        log.exception("The activity log could not be written")
