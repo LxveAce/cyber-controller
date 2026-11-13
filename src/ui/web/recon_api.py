@@ -1,4 +1,5 @@
-"""HTTP routes of the Recon view: engines, checks, scans, output, import, export and compare.
+"""HTTP routes of the Recon view: engines, checks, scans, output, import, export, compare and
+the inventory.
 
 Everything a request sends is checked here and nowhere else. The service below it runs the
 scans and keeps them, and is handed values that are already valid.
@@ -14,11 +15,12 @@ from typing import Any, Callable, ContextManager
 from flask import Response, jsonify, request, send_file, session
 
 from src.core import safety
-from src.core.recon import builtin_scan, nmap_command
+from src.core.recon import builtin_scan, inventory, nmap_command, radio
 from src.core.recon import targets as target_parser
 from src.core.recon.compare import compare_scans
 from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_xml import NmapXmlError
+from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
@@ -26,13 +28,21 @@ _READ_CHUNK = 256 * 1024
 _MAX_TEXT = 4096
 _MAX_LABEL = 80
 _LARGE_SCAN = 1_000_000
+_MAX_PORT_NAME = 128
+#: A survey with a length runs for at least this long and at most a day.
+_SURVEY_SECONDS = (5, 24 * 60 * 60)
 
 PUBLIC_NOTE = ("These addresses are on the public internet. "
                "Scan only what you are authorized to test.")
 UNKNOWN_NOTE = "Cyber Controller could not tell whether these targets are on the public internet."
+# WiFiScan.cpp:7356 at v1.20.0 sets an active scan for the general Bluetooth scan.
+BLUETOOTH_NOTE = ("A Bluetooth scan on this firmware is an active one: the board sends scan "
+                  "requests to the devices it hears.")
 
 _CSV_COLUMNS = ("address", "hostname", "mac", "vendor", "protocol", "port", "state", "service",
                 "product", "version")
+_SIGHTING_COLUMNS = ("kind", "address", "name", "channel", "rssi", "rssi_best", "ap", "rows",
+                     "first_seen", "last_seen")
 
 
 class _Refused(Exception):
@@ -66,6 +76,9 @@ class _Plan:
     target_set: target_parser.TargetSet | None = None
     options: builtin_scan.BuiltinOptions | None = None
     estimate: int | None = None
+    board: str = ""
+    mode: str = ""
+    seconds: float | None = None
 
     def answer(self) -> dict:
         body: dict[str, Any] = {"level": self.level, "reasons": self.reasons, "notes": self.notes}
@@ -142,18 +155,39 @@ def _builtin_options(raw: object) -> builtin_scan.BuiltinOptions:
         raise _invalid("options", str(error)) from None
 
 
+def _radio_plan(data: dict) -> _Plan:
+    """A survey with a board: which board, what to listen for, and for how long."""
+    unknown = sorted(set(data) - {"engine", "board", "mode", "seconds", "confirm", "_csrf"})
+    if unknown:
+        raise _invalid(unknown[0], f"Unknown field for a board: {unknown[0]}.")
+    board = _text(data, "board", limit=_MAX_PORT_NAME, required=True)
+    mode = data.get("mode")
+    if not isinstance(mode, str) or mode not in radio.MODES:
+        raise _invalid("mode", "The mode must be wifi or bluetooth.")
+    seconds = data.get("seconds")
+    low, high = _SURVEY_SECONDS
+    if seconds is not None and (type(seconds) not in (int, float) or not low <= seconds <= high):
+        raise _invalid("seconds", f"The length must be from {low} seconds to a day, or left out "
+                       "to listen until it is stopped.")
+    return _Plan("radio", radio.MODES[mode].label, "", "routine", [],
+                 [BLUETOOTH_NOTE] if mode == "bluetooth" else [], board=board, mode=mode,
+                 seconds=None if seconds is None else float(seconds))
+
+
 def _plan(data: object, *, starting: bool) -> _Plan:
     if not isinstance(data, dict):
         raise _invalid("body", "The request must be a JSON object.")
+    engine = data.get("engine")
+    if engine == "radio":
+        return _radio_plan(data)
     allowed = {"engine", "targets", "command", "options", "_csrf"}
     if starting:
         allowed |= {"label", "confirm"}
     unknown = sorted(set(data) - allowed)
     if unknown:
         raise _invalid(unknown[0], f"Unknown field: {unknown[0]}.")
-    engine = data.get("engine")
     if engine not in ("nmap", "builtin"):
-        raise _invalid("engine", "The engine must be nmap or builtin.")
+        raise _invalid("engine", "The engine must be nmap, builtin or radio.")
     targets_text = _text(data, "targets", limit=_MAX_TEXT, required=True)
     label = _text(data, "label", limit=_MAX_LABEL, required=False).strip() if starting else ""
     notes = _reach_notes(targets_text)
@@ -237,6 +271,18 @@ def _csv(scan: Scan) -> str:
     return out.getvalue()
 
 
+def _sightings_csv(sightings: list[Sighting]) -> str:
+    """A survey as a table. A name comes from the air and can be anything, a formula included."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(_SIGHTING_COLUMNS)
+    for seen in sightings:
+        row = dataclasses.asdict(seen)
+        # A field the board did not print is None, which csv writes as an empty one.
+        writer.writerow([_csv_cell(row[column]) for column in _SIGHTING_COLUMNS])
+    return out.getvalue()
+
+
 def _summary(scan: Scan) -> dict:
     data = scan_to_json(scan)
     data.pop("hosts", None)
@@ -295,6 +341,16 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         except (OSError, ValueError):
             raise _Refused(500, {"error": "unreadable", "message":
                                  "This scan's saved files could not be read."}) from None
+
+    def seen_by(scan_id: str) -> dict:
+        """A survey's sightings for an answer. A file of them that cannot be read does not
+        take the scan with it: the scan is given, and the answer says what is missing."""
+        try:
+            sightings, not_kept = service.sightings(scan_id)
+        except (OSError, ValueError):
+            return {"sightings": [], "sightings_not_kept": 0, "sightings_unreadable": True}
+        return {"sightings": [dataclasses.asdict(seen) for seen in sightings],
+                "sightings_not_kept": not_kept, "sightings_unreadable": False}
 
     @app.route("/api/recon/engines")
     @requires_auth
@@ -366,15 +422,22 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                                     "Cyber Controller is closing, so this was not started."}), 503
                 if plan.engine == "nmap":
                     scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap)
+                elif plan.engine == "radio":
+                    scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds)
                 else:
                     scan = service.start_builtin(plan.target_set, plan.options, plan.label)
         except ReconBusy as busy:
             return jsonify({"error": "busy", "message": str(busy)}), 409
+        except radio.RadioRefused as refused:
+            return jsonify({"error": "board", "message": str(refused)}), 409
         except OSError:
             return jsonify({"error": "not_saved", "message":
                             "The scan could not be started: its folder could not be written."}), 500
-        record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
-               level=plan.level)
+        if plan.engine == "radio":
+            record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode)
+        else:
+            record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
+                   level=plan.level)
         return jsonify({"scan": _summary(scan)}), 202
 
     @app.route("/api/recon/scans")
@@ -387,7 +450,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @refusals
     def recon_get(scan_id):
         scan, progress = load(scan_id)
-        return jsonify({"scan": scan_to_json(scan), "progress": progress})
+        return jsonify({"scan": scan_to_json(scan), "progress": progress, **seen_by(scan_id)})
 
     @app.route("/api/recon/scans/<scan_id>/output")
     @requires_auth
@@ -459,15 +522,32 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             return send_file(path, mimetype="application/xml", as_attachment=True,
                              download_name=f"{scan_id}.xml", max_age=0)
         scan, _progress = load(scan_id)
+        seen = seen_by(scan_id)
+        if seen["sightings_unreadable"]:
+            raise _Refused(500, {"error": "unreadable", "message":
+                                 "This survey's saved sightings could not be read."})
         if kind == "json":
-            answer = jsonify(scan_to_json(scan))
+            answer = jsonify({**scan_to_json(scan), "sightings": seen["sightings"]}
+                             if scan.engine == "radio" else scan_to_json(scan))
         elif kind == "csv":
-            answer = Response(_csv(scan), mimetype="text/csv")
+            # A survey has no hosts. Its table is its sightings.
+            table = (_sightings_csv(service.sightings(scan_id)[0]) if seen["sightings"]
+                     else _csv(scan))
+            answer = Response(table, mimetype="text/csv")
         else:
             raise _invalid("format", "The format must be xml, json or csv.")
         answer.headers["Content-Disposition"] = f'attachment; filename="{scan_id}.{kind}"'
         answer.headers["Cache-Control"] = "no-store"
         return answer
+
+    @app.route("/api/recon/inventory")
+    @requires_auth
+    def recon_inventory():
+        """The hosts of every scan that has ended and the sightings of every survey, with the
+        links between them. Scans whose files cannot be read are named, not skipped in
+        silence."""
+        kept, unreadable = service.kept()
+        return jsonify({**dataclasses.asdict(inventory.build(kept)), "unreadable": unreadable})
 
     @app.route("/api/recon/compare")
     @requires_auth

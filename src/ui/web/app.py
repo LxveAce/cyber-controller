@@ -65,6 +65,7 @@ from src.ui.web import macro_api
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
+from src.ui.web import recon_boards
 from src.ui.web import ruview_api
 from src.security import web_lockout
 from src.security.audit_trail import AuditTrail
@@ -504,6 +505,10 @@ def create_app(
             return ReconService(ScanStore(install.recon_dir() / "scans"), start_thread=start_thread)
 
     recon_service = recon(_start_scan_thread)
+    # Radio jobs use the same send checks as interactive commands.
+    recon_service.attach_boards(recon_boards.AppBoards(
+        device_manager, lambda port, command: _send(port, command, False),
+        lambda: app.config.get("cc_hub")))
 
     @contextlib.contextmanager
     def _starting_stoppable_work():
