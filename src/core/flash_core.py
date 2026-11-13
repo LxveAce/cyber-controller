@@ -747,7 +747,7 @@ def _why_no_chip(code: int, lines) -> Tuple[str, str]:
         errors = [line[len("[error] "):] for line in text if line.startswith("[error] ")]
         return NO_TOOL, (missing or errors or [""])[0]
     for at, line in enumerate(text):
-        if "Could not open " in line and "the port is busy or doesn't exist" in line:
+        if "the port is busy or doesn't exist" in line:
             system = text[at + 1] if at + 1 < len(text) else ""
             if system.startswith("(") and system.endswith(")"):
                 return NO_PORT, system[1:-1]
@@ -755,7 +755,7 @@ def _why_no_chip(code: int, lines) -> Tuple[str, str]:
     if any("Failed to autodetect chip type" in line for line in text):
         return UNKNOWN_CHIP, fatal
     if any(sign in line.lower() for line in text for sign in _DOWNLOAD_MODE_FAIL):
-        return NO_ANSWER, fatal.partition(": ")[2] or fatal
+        return NO_ANSWER, fatal.partition(": ")[2]
     named = [line for line in text if _FAMILY_LINE.match(line) or _PART_LINE.match(line)]
     if named:
         return UNKNOWN_CHIP, named[0]
