@@ -96,8 +96,36 @@ is appreciated.
 - `AutoRouter` substitutes only fixed `{mac}`/`{ssid}`/`{channel}` placeholders (no `str.format` on
   untrusted data) and sanitizes/validates over-the-air values before they reach the serial port.
 
-### Auditing
-- A tamper-evident SHA-256 hash-chain **audit trail** records flash, serial-command, and auth events.
+### The activity log
+- The app keeps a log of what was done with it: starts and unlocks, sign-ins and the ones that were
+  refused, connections, flashes, every command sent to a board, and changes to the settings and to
+  the access gate. It is `audit-trail.jsonl` in the user data folder, readable by the owner of the
+  account only.
+- **It is not encrypted.** It is not part of the encrypted vault or of the secure container, and the
+  duress wipe does not remove it. Whoever can read the account's files can read it.
+- **A password in a command is left out.** `join -a 3 -p <password>` is recorded as
+  `join -a 3 -p [removed]`, and the record says that something was left out. Which commands carry a
+  password is read from the app's command lists for each firmware. On any firmware, what follows a
+  word that names a secret (`--password`, `ap_psk`, `token=`) is left out too. A command that is in no
+  list and names nothing is recorded as typed. A card key, a Sub-GHz code, the data of an RFID tag and
+  text typed through BadUSB are recorded as typed.
+- **A log from an earlier version keeps what it holds.** Versions up to 2.0.1 recorded every command
+  as typed, and this version continues their file and does not rewrite it. Until those records are
+  cleared, or pushed out by the limit, they are still there with any password that was typed in a
+  command. The Activity Log card says so while such records are kept. Clear the log to remove them.
+- A failed web sign-in records the user name only when it is the right one. Anything else may be a
+  password typed into the wrong box.
+- The access gate records an unlock and what it was made with, each wrong attempt, a start that was
+  refused, and each change of the gate. It never records what was typed, and never a verifier.
+- The log takes about 16 MB at most. At 4 MB the file is set aside and a new one is started, and three
+  older files are kept. A refusal that a client with no session can cause is written once and then
+  counted, so a flood of them costs a line a minute.
+- Each record carries the SHA-256 hash of the one before it. Checking that chain finds a record that
+  was damaged, cut off, moved, or edited by hand. It does **not** prove that nobody rewrote the file:
+  the chain has no secret key, so someone who can write to the file can rebuild it.
+- Settings, Activity Log shows the last 200 records in words, checks the chain and clears the log.
+  Clearing is taken only at this computer and after the access gate has been asked again, and it
+  leaves one record that says the log was cleared and how many records went.
 
 ## Download & distribution trust
 

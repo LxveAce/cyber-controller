@@ -71,6 +71,15 @@ beacon metadata + your GPS position — it does **not** deauth or capture traffi
 - **Macros** (Operate, Macros): write, record, edit and replay command sequences. A step can wait before it is sent and can check the board's reply. Write `{{NAME}}` in a command to be asked for a value each time the macro runs.
 - **Settings**: persisted preferences.
 
+## Activity log
+The app keeps a log of what was done with it: sign-ins, connections, flashes, the commands sent to
+boards, and changes to the settings and the access gate. Settings, Activity Log shows where the file
+is, how large it is and its last 200 records, newest first. A password in a command is left out of it.
+A log that an earlier version wrote still holds what that version recorded, and the card says so.
+The log is not encrypted. Check the chain says whether a record was damaged or removed. Clear the log
+empties it and leaves one record that says so. Clearing works only at this computer, and a gate that
+is set asks for its password, its key or its recovery code first.
+
 ## Access gate & encrypted vault
 If you set an admin password and/or a physical USB key, Cyber Controller is gated at launch: it stays
 locked (and its vault data stays encrypted at rest) until the password and/or key is provided. There is
