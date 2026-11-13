@@ -150,17 +150,21 @@ def _no_real_input_dialogs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_vault_left_open():
-    """Keep an unlocked vault from outliving the test that unlocked it.
+def _nothing_left_by_the_gate():
+    """Keep what a start leaves in the gate's module from outliving the test.
 
     A test that passes the access gate leaves the session's vault open in a module global. The
     next test, in whatever file, would then run as an unlocked app, over a vault whose folder
     is already gone.
+
+    A start that is refused leaves its reason there too. A later test that stands in for the
+    gate and asks the real module why it refused would be told about another test's refusal.
     """
     yield
     from src.security import access_gate
 
     access_gate.revoke_current_vault()
+    access_gate._REFUSED = ""
 
 
 def reap_qt_workers() -> None:
