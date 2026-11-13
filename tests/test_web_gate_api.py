@@ -465,3 +465,53 @@ def test_no_wipe_is_armed_on_a_copy_with_no_gate(home, rig):
     assert answer.status_code == 409 and answer.get_json()["error"] == "refused"
     assert "Set a password or make a key first" in answer.get_json()["message"]
     assert not home.gate_file.exists()
+
+
+# -- a key on a drive that reports as fixed -----------------------------------------------------
+
+def fixed_drive(home, monkeypatch):
+    """A folder that stands for an external drive that Windows calls fixed."""
+    ssd = home.root / "ssd"
+    ssd.mkdir()
+    monkeypatch.setattr(pk, "list_fixed_key_drives", lambda: [ssd])
+    return ssd
+
+
+def test_the_card_is_given_every_drive_a_key_can_be_on_and_which_report_as_built_in(
+        home, rig, monkeypatch):
+    ssd = fixed_drive(home, monkeypatch)
+
+    listed = rig.client.get("/api/gate/drives")
+
+    assert listed.status_code == 200
+    assert listed.get_json() == {
+        "drives": [str(home.stick), str(ssd)], "fixed": [str(ssd)],
+        "fixed_mark": pk.FIXED_MARK, "fixed_note": pk.FIXED_NOTE}
+
+
+def test_with_removable_drives_only_none_is_said_to_be_built_in(home, rig):
+    listed = rig.client.get("/api/gate/drives").get_json()
+
+    assert listed["drives"] == [str(home.stick)] and listed["fixed"] == []
+
+
+def test_a_key_is_made_on_a_drive_that_reports_as_fixed(home, rig, monkeypatch):
+    ssd = fixed_drive(home, monkeypatch)
+
+    made = rig.post("/api/gate/key", {"drive": str(ssd)})
+
+    assert made.status_code == 200 and made.get_json()["state"]["has_key"] is True
+    assert (ssd / pk.KEY_FILENAME).exists() and list(home.stick.iterdir()) == []
+    assert pk.present_key_drive() == pk.KeyDrive(ssd, False)
+    assert rig.audited() == ["access_gate_key_made"]
+
+
+def test_a_drive_that_is_not_listed_takes_no_key(home, rig):
+    elsewhere = home.root / "elsewhere"
+    elsewhere.mkdir()
+
+    refused = rig.post("/api/gate/key", {"drive": str(elsewhere)})
+
+    assert refused.status_code == 400 and refused.get_json()["error"] == "invalid"
+    assert "drives that are listed now" in refused.get_json()["message"]
+    assert list(elsewhere.iterdir()) == [] and not pk.is_configured()

@@ -18,16 +18,17 @@ const CODE = '7KQ2-M9XA-04TZ-HC3D-V8NP-6YRW-B1EF';
 const DURESS = { threshold: 0, floor: 3, limit: 100,
   destroys: ['The encrypted vault.', "The access gate's settings.", 'The secure container.'],
   keeps: ['Macros that are not encrypted.', "The app's log and the activity log."] };
+const FIXED_NOTE = 'A drive that reports as built in is fine when it is an external one.';
 
 async function settle() { for (let n = 0; n < 30; n++) await Promise.resolve(); }
 
 /* The card on a page, with an app behind it that answers from `world` and from `answers`
    (a reply, or a function of what was sent). */
-async function page({ state = NONE, drives = ['E:\\'], duress = DURESS, answers = {}, copy } = {}) {
+async function page({ state = NONE, drives = ['E:\\'], fixed = [], duress = DURESS, answers = {}, copy } = {}) {
   const doc = fakeDocument();
   const root = doc.createElement('div');
   const calls = [], copied = [];
-  const world = { state, drives, duress };
+  const world = { state, drives, fixed, duress };
   const reply = (status, body) => ({ status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
   const fetch = async (url, options = {}) => {
     const sent = options.body ? JSON.parse(options.body) : undefined;
@@ -38,7 +39,9 @@ async function page({ state = NONE, drives = ['E:\\'], duress = DURESS, answers 
       return reply(made.status, made.body);
     }
     if (url === '/api/gate-status') return world.state === null ? reply(503, { error: 'unreadable' }) : reply(200, world.state);
-    if (url === '/api/gate/drives') return reply(200, { drives: world.drives });
+    if (url === '/api/gate/drives') {
+      return reply(200, { drives: world.drives, fixed: world.fixed, fixed_mark: 'reports as built in', fixed_note: FIXED_NOTE });
+    }
     if (url === '/api/gate/duress') return world.duress === null ? reply(500, undefined) : reply(200, world.duress);
     throw new Error('the test has no answer for ' + url);
   };
@@ -61,6 +64,7 @@ async function page({ state = NONE, drives = ['E:\\'], duress = DURESS, answers 
     shown: label => !!button(root, label), field: id => byId(root, id) };
 }
 const ok = state => ({ status: 200, body: { ok: true, state } });
+const fixedNote = p => all(p.root, node => node.className.includes('gate-fixed-note'))[0];
 
 // -- what is offered ----------------------------------------------------------------------------
 
@@ -268,16 +272,67 @@ test('a key is made on the drive that is chosen from the app\'s own list', async
   assert.match(p.words(), /the admin password and the USB key CCK-NEW00001/);
 });
 
-test('with no removable drive in, the card says so, sends nothing, and looks again when asked', async () => {
+test('with no drive for a key in, the card says so, sends nothing, and looks again when asked', async () => {
   const p = await page({ drives: [] });
-  assert.deepEqual(p.field('gate-drive').children.map(option => option.textContent), ['no removable drive is in']);
+  assert.deepEqual(p.field('gate-drive').children.map(option => option.textContent), ['no drive that can hold a key is in']);
   await p.press('Make a key');
-  assert.equal(p.said(), 'Put a removable drive in, then press Look again.');
+  assert.equal(p.said(), 'Put the drive for the key in, then press Look again.');
   assert.deepEqual(p.posts(), []);
   p.world.drives = ['G:\\'];
   await p.press('Look again');
   assert.deepEqual(p.field('gate-drive').children.map(option => option.value), ['G:\\']);
   assert.equal(p.field('gate-drive').value, 'G:\\');
+});
+
+test('a drive that reports as fixed is marked in the list, and one sentence says what that means', async () => {
+  const p = await page({ drives: ['E:\\', 'F:\\'], fixed: ['F:\\'] });
+  assert.deepEqual(p.field('gate-drive').children.map(option => [option.value, option.textContent]),
+    [['E:\\', 'E:\\'], ['F:\\', 'F:\\ (reports as built in)']]);
+  assert.ok(p.texts().includes(FIXED_NOTE));
+  assert.equal(fixedNote(p).shown, true);
+  assert.match(p.texts().join('\n'), /Drive for the key/);
+});
+
+test('with removable drives only, nothing is said about a drive that is built in', async () => {
+  const p = await page({ drives: ['E:\\', 'F:\\'] });
+  assert.deepEqual(p.field('gate-drive').children.map(option => option.textContent), ['E:\\', 'F:\\']);
+  assert.doesNotMatch(p.texts().join('\n'), /built in/);
+  assert.equal(fixedNote(p).shown, false, 'an empty line is left under the list');
+});
+
+test('the sentence goes when the fixed drive is no longer there at the next look', async () => {
+  const p = await page({ drives: ['F:\\'], fixed: ['F:\\'] });
+  assert.ok(p.texts().includes(FIXED_NOTE));
+  p.world.drives = ['E:\\'];
+  p.world.fixed = [];
+  await p.press('Look again');
+  assert.doesNotMatch(p.texts().join('\n'), /built in/);
+  assert.equal(fixedNote(p).shown, false);
+});
+
+test('a key on a fixed drive is asked for by the drive, not by what the list shows for it', async () => {
+  const made = { status: 200, body: { ok: true, key_id: 'CCK-NEW00001', state: withBoth({ key_id: 'CCK-NEW00001' }) } };
+  const p = await page({ state: withPassword(), drives: ['F:\\'], fixed: ['F:\\'], answers: { '/api/gate/key': made } });
+  p.type('gate-current', 'p0');
+  await p.press('Make a key');
+  assert.deepEqual(p.posts()[0].body, { drive: 'F:\\', current: 'p0' });
+  assert.equal(p.said(), 'Key CCK-NEW00001 is on F:\\. Keep it safe.');
+});
+
+test('a mark for a drive that is not listed, and marks that are no text, show nothing', async () => {
+  const odd = { status: 200, body: { drives: ['E:\\'], fixed: ['Q:\\', 7], fixed_mark: 'reports as built in', fixed_note: FIXED_NOTE } };
+  const p = await page({ answers: { '/api/gate/drives': odd } });
+  assert.deepEqual(p.field('gate-drive').children.map(option => option.textContent), ['E:\\']);
+  assert.doesNotMatch(p.texts().join('\n'), /built in/);
+
+  const wordless = { status: 200, body: { drives: ['E:\\'], fixed: ['E:\\'], fixed_mark: 7, fixed_note: { a: 1 } } };
+  const q = await page({ answers: { '/api/gate/drives': wordless } });
+  assert.deepEqual(q.field('gate-drive').children.map(option => option.textContent), ['E:\\']);
+  assert.doesNotMatch(q.texts().join('\n'), /built in|object/);
+
+  const unlisted = { status: 200, body: { drives: ['E:\\'], fixed: 'E:\\' } };
+  const r = await page({ answers: { '/api/gate/drives': unlisted } });
+  assert.deepEqual(r.field('gate-drive').children.map(option => option.textContent), ['E:\\']);
 });
 
 // -- the policy -----------------------------------------------------------------------------------

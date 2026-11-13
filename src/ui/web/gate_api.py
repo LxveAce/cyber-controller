@@ -122,7 +122,10 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     @refusals
     def gate_drives():
         here()
-        return jsonify({"drives": [str(drive) for drive in pk.list_removable_drives()]})
+        found = pk.key_drives()
+        return jsonify({"drives": [str(drive.top) for drive in found],
+                        "fixed": [str(drive.top) for drive in found if not drive.removable],
+                        "fixed_mark": pk.FIXED_MARK, "fixed_note": pk.FIXED_NOTE})
 
     @app.route("/api/gate/password", methods=["POST"])
     @requires_auth
@@ -147,8 +150,8 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         here()
         data = sent("drive", "current")
         drive = data.get("drive")
-        if drive not in [str(found) for found in pk.list_removable_drives()]:
-            raise _Refused(400, "invalid", "Pick one of the removable drives that are in now.")
+        if drive not in [str(found.top) for found in pk.key_drives()]:
+            raise _Refused(400, "invalid", "Pick one of the drives that are listed now.")
         current = proved(data)
         try:
             key_id = change(lambda: gate_admin.enroll_key(drive, vault_for(current)))

@@ -219,7 +219,7 @@
     const passwordBox = el("div", "gate-part");
     passwordBox.appendChild(row(newPassword.label, newPassword.input, again.label, again.input, setPassword));
 
-    const driveLabel = el("label", "dim", "Removable drive");
+    const driveLabel = el("label", "dim", "Drive for the key");
     driveLabel.htmlFor = "gate-drive";
     const drive = el("select", "field mono");
     drive.id = "gate-drive";
@@ -227,9 +227,12 @@
     const makeKey = button("Make a key", "btn sm acc");
     const keyNote = el("div", "footnote",
       "Writes a key file to the drive. Whoever has that file, or a copy of it, has the key.");
+    const fixedNote = el("div", "footnote gate-fixed-note");
+    fixedNote.hidden = true;
     const keyBox = el("div", "gate-part");
     keyBox.appendChild(row(driveLabel, drive, lookAgain, makeKey));
     keyBox.appendChild(keyNote);
+    keyBox.appendChild(fixedNote);
 
     const policyLabel = el("label", "dim", "A start asks for");
     policyLabel.htmlFor = "gate-policy";
@@ -385,21 +388,27 @@
 
     function loadDrives() {
       return ask("/api/gate/drives").then(answer => {
-        const drives = answer.ok && Array.isArray(answer.data.drives) ?
-          answer.data.drives.filter(name => typeof name === "string") : [];
+        const names = list => Array.isArray(list) ? list.filter(name => typeof name === "string") : [];
+        const text = value => typeof value === "string" ? value : "";
+        const drives = answer.ok ? names(answer.data.drives) : [];
+        // A drive that reports as fixed may be an external one, or one that never leaves.
+        const fixed = answer.ok ? names(answer.data.fixed).filter(name => drives.includes(name)) : [];
+        const mark = answer.ok ? text(answer.data.fixed_mark) : "";
         if (!answer.ok) refused(answer);
         drive.textContent = "";
         drives.forEach(name => {
-          const option = el("option", "", name);
+          const option = el("option", "", fixed.includes(name) && mark ? name + " (" + mark + ")" : name);
           option.value = name;
           drive.appendChild(option);
         });
         if (!drives.length) {
-          const option = el("option", "", "no removable drive is in");
+          const option = el("option", "", "no drive that can hold a key is in");
           option.value = "";
           drive.appendChild(option);
         }
         drive.value = drives.length ? drives[0] : "";
+        fixedNote.textContent = fixed.length ? text(answer.data.fixed_note) : "";
+        fixedNote.hidden = !fixedNote.textContent;
         render();
       });
     }
@@ -448,7 +457,7 @@
     });
     lookAgain.addEventListener("click", () => { loadDrives(); });
     makeKey.addEventListener("click", () => {
-      if (!drive.value) { say("Put a removable drive in, then press Look again."); return; }
+      if (!drive.value) { say("Put the drive for the key in, then press Look again."); return; }
       const where = drive.value;
       change("/api/gate/key", { drive: where, ...typedCurrent() }, data =>
         "Key " + (typeof data.key_id === "string" ? data.key_id + " " : "") + "is on " + where + ". Keep it safe.");
