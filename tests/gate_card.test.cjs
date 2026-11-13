@@ -57,13 +57,45 @@ test('each policy names what a start asks for', () => {
     'On. A start asks for the USB key CCK-AB12CD34.');
 });
 
+test('a copy that was wiped says what happened, what is left, and the way on', () => {
+  const wiped = { ...NONE, state: 'wiped', wiped_after: 3, wiped_at: 1763000000, left_after_wipe: 0 };
+  assert.equal(card.summary(wiped), 'This copy destroyed its keys after 3 failed unlocks. Nothing that was ' +
+    'protected can be recovered. It will not start again until it is started fresh with --reset-after-wipe.');
+  const cut = card.summary({ ...wiped, left_after_wipe: 4 });
+  assert.match(cut, /^This copy began to destroy its keys after 3 failed unlocks and did not finish: 4 protected files are still there\./);
+  assert.match(cut, /--reset-after-wipe, or a gate is put back with --recover-gate\.$/);
+  assert.match(card.summary({ ...wiped, left_after_wipe: 1 }), /1 protected file is still there/);
+  assert.doesNotMatch(card.summary(wiped), /No access gate is set/);
+  assert.equal(card.offers(wiped).any, false);
+});
+
+test('the account of the wipe is read only when it is whole', () => {
+  const whole = { threshold: 0, floor: 3, limit: 100, destroys: ['a.'], keeps: ['b.'] };
+  assert.deepEqual(card.readDuress(whole), whole);
+  for (const broken of [null, 'text', {}, { ...whole, threshold: -1 }, { ...whole, threshold: '3' }, { ...whole, floor: 2.5 },
+    { ...whole, destroys: [] }, { ...whole, keeps: [''] }, { ...whole, keeps: [7] }, { ...whole, destroys: 'all' }]) {
+    assert.equal(card.readDuress(broken), null, JSON.stringify(broken));
+  }
+});
+
+test('a number for the wipe is checked before it is sent', () => {
+  const duress = { threshold: 0, floor: 3, limit: 100, destroys: ['a.'], keeps: ['b.'] };
+  assert.equal(card.duressRefusal(duress, '0', ''), '');
+  assert.equal(card.duressRefusal(duress, '3', '3'), '');
+  assert.equal(card.duressRefusal(duress, '100', '100'), '');
+  assert.equal(card.duressRefusal(duress, '5', '6'), 'Type the number a second time to turn the wipe on.');
+  for (const typed of ['1', '2', '101', '999', '1000', '3.0', ' 5', 'five', '', '-5']) {
+    assert.equal(card.duressRefusal(duress, typed, typed), 'Type a whole number: 0 for off, or 3 to 100.', typed);
+  }
+});
+
 test('a lockout, an unreadable vault, an unfinished change and the duress wipe are each said', () => {
   assert.match(card.summary(set({ locked: true, remaining_secs: 28 })), /Locked for 28 more seconds after failed attempts\./);
   assert.match(card.summary(set({ locked: true, remaining_secs: 0 })), /Locked after failed attempts\./);
   assert.match(card.summary(set({ vault: 'corrupt' })), /The encrypted vault cannot be read\./);
   assert.match(card.summary(set({ vault: 'absent' })), /no encrypted vault yet\. One is made at the next unlock\./);
   assert.match(card.summary(set({ change_pending: true })), /A change was cut short\./);
-  assert.match(card.summary(set({ duress_threshold: 10 })), /Duress wipe after 10 failed attempts in a row\./);
+  assert.match(card.summary(set({ duress_threshold: 10 })), /Duress wipe after 10 wrong secrets in a row\./);
   assert.doesNotMatch(card.summary(set()), /Locked|vault|change|Duress/);
 });
 
