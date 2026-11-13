@@ -40,7 +40,8 @@ const parsedHosts = (...raw) => recon.parseScan(scanReply(raw)).scan.hosts;
 
 test("the shapes the server documents are accepted", () => {
   assert.deepEqual(recon.parseEngines({ nmap: { available: false, path: "", version: "" },
-    builtin: { available: true } }), { nmap: { available: false, path: "", version: "" }, boards: [] });
+    builtin: { available: true } }),
+  { nmap: { available: false, path: "", version: "" }, boards: [], services: [] });
   assert.equal(recon.parseProfiles({ profiles: [{ id: "quick", label: "Common ports", args: ["-F"],
     description: "d" }] })[0].label, "Common ports");
   const check = recon.parseCheck({ level: "intrusive", reasons: ["r"], notes: ["n"], argv: ["nmap"] });
