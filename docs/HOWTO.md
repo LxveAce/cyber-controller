@@ -72,6 +72,15 @@ Scans of hosts and ports, and what a board hears over the air. Each one is kept 
   number of seconds you set. The Wi-Fi survey only receives. The Bluetooth scan on this firmware
   sends scan requests to the devices it hears, and the page says so before it starts. A Marauder
   build with no screen prints its Bluetooth rows only when the scan stops, so they all appear then.
+- **Scan with the board**: a board that has joined a network (`join -a <number> -p <password>` in
+  the Console) can scan that network. Pick the board, then the job: a ping sweep, an ARP sweep, one
+  service's port on every address, or every port of one address the board has found. What answers
+  is listed as hosts and open ports. A board says what answered and nothing else: an address or a
+  port that is not listed was not found, which is not the same as down or closed. The board does
+  not say when a sweep is finished. A sweep runs until you press **Stop sweep** or for the seconds
+  you set. An ARP sweep with no length is the one the app stops by itself, after twice the time the
+  firmware's own waits take for the subnet. Every port of one address can take hours and shows how
+  far the board is.
 - **Results**: a scan has Hosts, Services, Host, Output and Compare. A survey has Sightings and
   Output. Export as JSON or CSV, and an Nmap scan also as its XML. **Import Nmap XML** keeps a file
   from another machine beside your own scans.
