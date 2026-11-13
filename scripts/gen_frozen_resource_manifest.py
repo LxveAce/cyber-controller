@@ -32,7 +32,8 @@ unpinned, unresolvable checkout, or no gitlink at all) cannot slip through. When
 gate is not-materialized, never silently ignored, and an absent/empty optional checkout has no
 present files, so the optional checkout is never made mandatory. The historical baseline is QA's
 inventory v2 (``80964ae6``, 147 --add-data data resources; the two qt/theme .py are
---collect-submodules code, not data members).
+--collect-submodules code, not data members). The two lookup tables' ``*.SOURCE.md`` notes were
+declared after that inventory, when build.py began to add them beside the tables.
 
 Git failures capture stderr and surface as finite diagnostics; process-control exceptions are left
 alone (no BaseException catch).
@@ -63,8 +64,8 @@ RECON_RESOURCE_FILES = (
     "data/recon/PROVENANCE.md",
 )
 DECLARED_FILES = [
-    "src/config/os_catalog.json", "src/config/oui_table.tsv.gz",
-    "src/config/ble_company_ids.tsv.gz", "docs/HOWTO.md",
+    "src/config/os_catalog.json", "src/config/oui_table.tsv.gz", "src/config/oui_table.SOURCE.md",
+    "src/config/ble_company_ids.tsv.gz", "src/config/ble_company_ids.SOURCE.md", "docs/HOWTO.md",
     *RECON_RESOURCE_FILES,
 ]
 CONDITIONAL_DIRS = ["deadmans-switch/host", "deadmans-switch/firmware/partitions"]

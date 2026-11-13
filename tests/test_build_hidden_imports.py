@@ -163,6 +163,19 @@ def test_a_tool_pack_is_added_only_for_the_system_it_was_made_for(build_script, 
     assert packs("Linux") == [] and packs("Darwin") == []
 
 
+@pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
+def test_each_lookup_table_is_added_with_the_note_on_where_it_comes_from(
+        build_script, monkeypatch, system):
+    """The Bluetooth table's source asks that its licence go with every copy of the table."""
+    cmd = assemble(build_script, monkeypatch, system)
+    pairs = [item.rsplit(";" if system == "Windows" else ":", 1)
+             for item in values_after(cmd, "--add-data")]
+
+    assert sorted(Path(source).name for source, to in pairs if to == "src/config") == [
+        "ble_company_ids.SOURCE.md", "ble_company_ids.tsv.gz", "os_catalog.json",
+        "oui_table.SOURCE.md", "oui_table.tsv.gz"]
+
+
 def test_tool_pack_files_follow_the_manifest(build_script, tmp_path):
     for name, system in (("one-win", "windows"), ("two-linux", "linux"), ("three-win", "windows")):
         (tmp_path / f"{name}.manifest.json").write_text(

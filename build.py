@@ -280,7 +280,10 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     # company-id table (src/core/ble_numbers.py). Both resolve via resource_path("src","config",...), so they
     # MUST be added here or the vendor/company enrichment silently returns "" in the frozen .exe (C-8 class —
     # previously the OUI table was never bundled at all).
-    for _tbl in ("oui_table.tsv.gz", "ble_company_ids.tsv.gz"):
+    # Each table goes with the note on where it comes from. The Bluetooth one holds the licence its
+    # source asks to be passed on with the table.
+    for _tbl in ("oui_table.tsv.gz", "oui_table.SOURCE.md",
+                 "ble_company_ids.tsv.gz", "ble_company_ids.SOURCE.md"):
         _tbl_path = _ROOT / "src" / "config" / _tbl
         if _tbl_path.is_file():
             cmd.extend(["--add-data", f"{_tbl_path}{sep}src/config"])

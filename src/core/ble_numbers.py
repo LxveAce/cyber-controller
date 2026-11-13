@@ -9,8 +9,9 @@ Passive enrichment that turns the raw numbers a BLE advertiser carries into huma
 An unknown/unparseable value always resolves to "" — we never fabricate a name.
 
 Mirrors :mod:`src.core.oui`: the bundled gzipped table (``src/config/ble_company_ids.tsv.gz``, ``HEX4<TAB>name``)
-is generated from the public Bluetooth SIG Assigned Numbers (via NordicSemiconductor/bluetooth-numbers-database,
-MIT — see ``ble_company_ids.SOURCE.md``) and is lazy-loaded on first lookup. An unknown/unparseable id resolves
+is generated from the public Bluetooth SIG Assigned Numbers, by way of
+NordicSemiconductor/bluetooth-numbers-database, whose licence is in ``ble_company_ids.SOURCE.md``
+beside the table. It is lazy-loaded on first lookup. An unknown/unparseable id resolves
 to "" — we never fabricate a vendor.
 """
 from __future__ import annotations
