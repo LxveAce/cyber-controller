@@ -134,8 +134,10 @@ Line = Callable[[str], None]
 IMAGE_MERGED = "merged-single-bin"      # one .bin holds bootloader+partitions+app, flash at its offset
 IMAGE_MULTI = "multi-file-offsets"      # app .bin only; needs separate bootloader/partitions/boot_app0
 
-# bootloader sits at 0x0 on S3 and the RISC-V parts (incl. C61), 0x1000 on classic ESP32 / S2
-_BOOTLOADER_0 = {"esp32s3", "esp32c2", "esp32c3", "esp32c6", "esp32c61", "esp32h2"}
+# bootloader sits at 0x0 on S3 and the RISC-V parts (incl. C61), 0x1000 on classic ESP32 / S2.
+# An ESP8266 has no second-stage bootloader of this kind: its image begins at 0x0.
+_BOOTLOADER_0 = {"esp32s3", "esp32c2", "esp32c3", "esp32c6", "esp32c61", "esp32h2", "esp32h21",
+                 "esp32e22", "esp8266"}
 
 # Per-chip bootloader flash offset override. The ESP32-C5 / P4 / H4 ROMs expect the second-stage
 # bootloader at 0x2000 — NOT 0x0 (S3 / most RISC-V parts) and NOT 0x1000 (classic ESP32 / S2).
@@ -143,7 +145,8 @@ _BOOTLOADER_0 = {"esp32s3", "esp32c2", "esp32c3", "esp32c6", "esp32c61", "esp32h
 # this map first, then falls back to the _BOOTLOADER_0 (0x0 vs 0x1000) rule, so the fix lives in
 # exactly one place and every profile's support_files() routes through it. (C5/P4/H4 offsets +
 # the golden test are ported from universal-flasher's verified table.)
-_BOOTLOADER_OFFSET = {"esp32c5": "0x2000", "esp32p4": "0x2000", "esp32h4": "0x2000"}
+_BOOTLOADER_OFFSET = {"esp32c5": "0x2000", "esp32p4": "0x2000", "esp32h4": "0x2000",
+                      "esp32s31": "0x2000"}
 
 
 def _bootloader_offset(chip: str) -> str:
