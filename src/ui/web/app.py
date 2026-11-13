@@ -54,6 +54,7 @@ from flask_socketio import SocketIO, emit
 from src.config import settings as app_settings
 from src.core import host_shell, node_provision
 from src.core.channel_survey import survey_channels
+from src.core.command_secrets import without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FirmwareProfile, FlashEngine
@@ -410,6 +411,25 @@ def create_app(
             except Exception:
                 log.exception("audit record failed")
 
+    def _audit_counted(action: str, **details: Any) -> None:
+        """Record something that can happen many times a minute: a refusal that a client with
+        no session can cause as often as it likes, a key typed into the host terminal. After
+        the first from an address, the ones that follow within a minute are counted and not
+        written, so a flood cannot fill the log."""
+        if audit is not None:
+            try:
+                ip = _client_ip()
+                audit.record_repeat(action, {"ip": ip, **details}, source=ip)
+            except Exception:
+                log.exception("audit record failed")
+
+    def _audit_command(action: str, command: str, **details: Any) -> None:
+        """Record a command that went to a board, without a password that is in it."""
+        recorded, removed = without_secrets(command)
+        if removed:
+            details["secret_removed"] = True
+        _audit(action, command=recorded, **details)
+
     def _ensure_csrf() -> str:
         token = session.get("csrf")
         if not token:
@@ -441,7 +461,7 @@ def create_app(
                 session.clear()
             ip = _client_ip()
             if not login_limiter.allow(ip):
-                _audit("web_auth_ratelimited")
+                _audit_counted("web_auth_ratelimited")
                 return Response("Too many attempts. Try again later.\n", 429)
             # The per-IP limiter above is kept in memory and starts again with the server, so
             # on its own it lets a program that restarts the server go on guessing. The count
@@ -449,7 +469,7 @@ def create_app(
             # lock the unlock at the machine, and the access gate's failures do not lock this.
             lockout = web_lockout.status()
             if lockout["locked"]:
-                _audit("web_auth_locked", remaining=lockout["remaining_secs"])
+                _audit_counted("web_auth_locked", remaining=lockout["remaining_secs"])
                 return Response(
                     f"Locked: too many failed attempts. Try again in {lockout['remaining_secs']}s.\n",
                     429,
@@ -477,7 +497,12 @@ def create_app(
             # single guess.
             if auth:
                 web_lockout.record_failure()
-            _audit("web_auth_fail", user=(auth.username if auth else None))
+            # What was typed as the name is recorded only when it is the name. Anything else may
+            # be a password typed into the wrong box.
+            named = bool(auth) and hmac.compare_digest(
+                (auth.username or "").encode("utf-8"), creds.username.encode("utf-8"))
+            _audit_counted("web_auth_fail", user=(creds.username if named else None),
+                           presented=bool(auth))
             return Response(
                 "Authentication required.\n",
                 401,
@@ -495,7 +520,7 @@ def create_app(
                 # None -> a clean 403, instead of AttributeError -> an ungraceful 500.
                 token = _json_body().get("_csrf")
             if not csrf_valid(session.get("csrf"), token):
-                _audit("web_csrf_fail", path=request.path)
+                _audit_counted("web_csrf_fail", path=request.path)
                 abort(403)
             return f(*args, **kwargs)
 
@@ -509,7 +534,7 @@ def create_app(
         @functools.wraps(f)
         def decorated(*args, **kwargs):
             if not csrf_valid(session.get("csrf"), request.headers.get("X-CSRF-Token")):
-                _audit("web_csrf_fail", path=request.path)
+                _audit_counted("web_csrf_fail", path=request.path)
                 abort(403)
             return f(*args, **kwargs)
 
@@ -834,7 +859,7 @@ def create_app(
         if result is BootstrapResult.ABSENT:
             abort(404)  # inert for the LAN web server — never a network auth bypass
         if result is not BootstrapResult.CONSUMED:
-            _audit("desktop_auth_fail")
+            _audit_counted("desktop_auth_fail")
             abort(403)
         session.clear()
         session["authenticated"] = True
@@ -2785,7 +2810,7 @@ def create_app(
 
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
-            _audit("serial_command", user=session.get("user"), port=port, command=command)
+            _audit_command("serial_command", command, user=session.get("user"), port=port)
         return jsonify(body), status
 
     @app.route("/api/device/gate-unlock", methods=["POST"])
@@ -2899,8 +2924,8 @@ def create_app(
             # The batch was gated above on its worst danger, so each board's send is confirmed.
             status, body = _send(port, command, True)
             if status == 200:
-                _audit("serial_broadcast", user=session.get("user"), port=port,
-                       command=command, offensive=offensive)
+                _audit_command("serial_broadcast", command, user=session.get("user"),
+                               port=port, offensive=offensive)
                 results.append({"port": port, "status": "sent"})
                 sent += 1
             else:
@@ -3482,7 +3507,7 @@ def create_app(
         CSRF/connection token. Returning False refuses the connection."""
         if not _socket_authed():
             log.warning("Rejected unauthenticated WebSocket from %s", _client_ip())
-            _audit("ws_reject_unauth")
+            _audit_counted("ws_reject_unauth")
             return False
         # Coerce a non-dict handshake `auth` (client-controlled: could be a JSON string/array/number) to {}
         # so the CSRF read below can't AttributeError past the clean refuse-and-audit path — mirrors the
@@ -3491,7 +3516,7 @@ def create_app(
             auth = {}
         if not csrf_valid(session.get("csrf"), auth.get("csrf")):
             log.warning("Rejected WebSocket with bad CSRF from %s", _client_ip())
-            _audit("ws_reject_csrf")
+            _audit_counted("ws_reject_csrf")
             return False
         # Register this sid so a later rotation can actively disconnect it. Re-check the generation UNDER
         # the same lock the revoke sweep uses, against the CURRENT live value: if a rotation raced ahead of
@@ -3501,7 +3526,7 @@ def create_app(
         with _sids_lock:
             if not csrf_valid(creds.generation, sess_gen):
                 log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)", _client_ip())
-                _audit("ws_reject_stale_gen")
+                _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
         log.info("WebSocket client authenticated (%s)", session.get("user"))
@@ -3642,7 +3667,7 @@ def create_app(
         # command comes back as its own event for the page to confirm and resend.
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
-            _audit("serial_command_ws", user=session.get("user"), port=port, command=command)
+            _audit_command("serial_command_ws", command, user=session.get("user"), port=port)
             emit("serial_output", {"port": port, "line": f"> {command}"})
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
@@ -3735,7 +3760,7 @@ def create_app(
             if sess is None:
                 emit("host_shell_output", {"text": "[host shell not open]\r\n"})
                 return
-            _audit("host_shell_input", user=session.get("user"))
+            _audit_counted("host_shell_input", user=session.get("user"))
             sess.write(text)
 
         @socketio.on("host_shell_resize")

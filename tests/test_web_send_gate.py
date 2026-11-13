@@ -1243,3 +1243,48 @@ def test_a_rule_does_not_fire_into_a_gated_port(rig, monkeypatch):
     _see_ap(rig)
     assert conn.wire == []
     hub.close()
+
+
+# ── what the activity log keeps of a command ──────────────────────────
+
+SENT_BY = ["serial_command", "serial_command_ws", "serial_broadcast"]
+
+
+def _send_every_way(rig, socket_handlers, monkeypatch, command):
+    assert rig.post("/api/command",
+                    {"port": "COM7", "command": command, "confirm": True}).status_code == 200
+    rig.socket(socket_handlers["send_command"],
+               {"port": "COM7", "command": command, "confirm": True}, monkeypatch)
+    assert rig.post("/api/broadcast",
+                    {"ports": ["COM7"], "command": command, "confirm": True}).status_code == 200
+    return [(action, details) for action, details in rig.audit.records if "command" in details]
+
+
+@pytest.mark.parametrize("command, recorded", [
+    ("join -a 3 -p hunter2", "join -a 3 -p [removed]"),
+    ("unlock hunter2", "unlock [removed]"),
+    ("settings set ap_password hunter2", "settings set ap_password [removed]"),
+])
+def test_a_command_is_recorded_without_its_password_whichever_way_it_was_sent(
+        rig, socket_handlers, monkeypatch, command, recorded):
+    conn = rig.open()
+    rig.start()
+
+    kept = _send_every_way(rig, socket_handlers, monkeypatch, command)
+
+    assert conn.wire == [command + "\n"] * 3, "the board gets the command as it was typed"
+    assert [action for action, _details in kept] == SENT_BY
+    assert all(details["command"] == recorded and details["secret_removed"] is True
+               and details["port"] == "COM7" for _action, details in kept)
+    assert "hunter2" not in str(rig.audit.records)
+
+
+def test_a_command_with_no_password_is_recorded_as_it_was_typed(rig, socket_handlers, monkeypatch):
+    rig.open()
+    rig.start()
+
+    kept = _send_every_way(rig, socket_handlers, monkeypatch, "led -p rainbow")
+
+    assert [action for action, _details in kept] == SENT_BY
+    assert all(details["command"] == "led -p rainbow" and "secret_removed" not in details
+               for _action, details in kept)

@@ -135,3 +135,35 @@ def test_input_before_open_is_reported(monkeypatch):
                     for ev in sio.get_received() if ev["name"] == "host_shell_output" and ev["args"])
     assert "not open" in texts
     sio.disconnect()
+
+
+def test_typing_in_the_host_terminal_is_counted_in_the_activity_log_not_written_key_by_key(
+        monkeypatch, tmp_path):
+    from src.security import win_acl
+    from src.security.audit_trail import AuditTrail
+
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+    trail = AuditTrail(tmp_path / "audit-trail.jsonl")
+    app, socketio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                               host_shell_loopback=True, audit=trail)
+    c, token = _http(app)
+    sio = _sio(app, socketio, token, c)
+
+    sio.emit("host_shell_open")
+    deadline = time.time() + 12
+    opened = False
+    while time.time() < deadline and not opened:
+        opened = any(ev["name"] == "host_shell_status" and ev["args"] and ev["args"][0].get("open")
+                     for ev in sio.get_received())
+        time.sleep(0.1)
+    assert opened, "never got host_shell_status open"
+    for letter in "echo ":
+        sio.emit("host_shell_input", {"data": letter})
+    sio.emit("host_shell_close")
+    sio.disconnect()
+
+    typed = [entry for entry in trail.entries if entry.action == "host_shell_input"]
+    assert len(typed) == 1, "a line for every key"
+    trail.flush()
+    assert trail.entries[-1].details["repeats"] == 4
