@@ -40,6 +40,45 @@ def test_no_hint_on_success():
     assert not _has_hint(lines)
 
 
+# What esptool says when it cannot restart an ESP32-S2 or S3 over the chip's own USB. 4.7.0
+# prints it and ends with 1 (targets/esp32s2.py:269-277). 4.8.1 ends with it as the word of
+# its SystemExit, which goes to the error stream (the same function of the same file).
+WORDS = ("ESP32-S2FH4 chip was placed into download mode using GPIO0.\\n"
+         "esptool.py can not exit the download mode over USB. To run the app, reset the chip "
+         "manually.\\nTo suppress this note, set --after option to 'no_reset'.")
+PRINTS = 'print("WARNING: ' + WORDS + '")'
+ENDS_WITH = 'raise SystemExit("Error: ' + WORDS + '")'
+NOTE = ("[note] The work is done. esptool could not restart the board over its USB port. "
+        "Press the board's reset button to start it.")
+
+
+@pytest.mark.parametrize("ending", [PRINTS + "; raise SystemExit(1)", ENDS_WITH],
+                         ids=["as esptool 4.7 says it", "as esptool 4.8 says it"])
+def test_a_flash_that_esptool_could_not_restart_the_board_after_is_a_flash_that_was_done(ending):
+    """esptool 4.7 and 4.8 end with 1 here, after "Hash of data verified." The app read a
+    complete flash of an S2 or S3 over the chip's own USB as one that failed."""
+    rc, lines = _run([sys.executable, "-c", "print('Hash of data verified.'); " + ending])
+
+    assert rc == 0
+    assert lines[-2:] == ["[exit 1]", NOTE]
+    assert "Hash of data verified." in lines
+    assert ("esptool.py can not exit the download mode over USB. To run the app, reset the chip "
+            "manually.") in lines
+    assert not _has_hint(lines)
+
+
+@pytest.mark.parametrize("code, said", [
+    ("import sys; print('A fatal error occurred: no such thing'); sys.exit(1)", 1),
+    (PRINTS + "; raise SystemExit(2)", 2),
+    (PRINTS, 0),
+], ids=["an exit of 1 for another reason", "the same words and another exit",
+        "the same words and a good exit"])
+def test_no_other_exit_is_taken_for_work_that_was_done(code, said):
+    rc, lines = _run([sys.executable, "-c", code])
+
+    assert rc == said and NOTE not in lines
+
+
 def test_no_hint_on_unrelated_failure():
     # A verify/flash-size failure is NOT a download-mode problem — the hint would be misleading noise.
     argv = [sys.executable, "-c",

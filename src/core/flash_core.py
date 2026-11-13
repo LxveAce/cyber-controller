@@ -456,6 +456,12 @@ _DOWNLOAD_MODE_FAIL = (
 )
 
 
+#: What esptool 4.7 and 4.8 say as they end with 1 although the command is done. They cannot
+#: restart an ESP32-S2 or S3 that was put into download mode with its BOOT button and is
+#: reached over the chip's own USB. 4.7 prints the words and 4.8 ends with them. From 4.9
+#: esptool restarts such a chip with its watchdog and ends with 0.
+_STAYS_IN_DOWNLOAD_MODE = "can not exit the download mode over USB"
+
 #: The cursor and colour codes a tool writes for a terminal.
 _TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -496,6 +502,7 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
         _warn_esptool_version_once(on_line)
     on_line("$ " + " ".join(argv))
     saw_download_mode_fail = False
+    stays_in_download_mode = False
     try:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, text=True, bufsize=1,
@@ -512,6 +519,8 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
                 low = text.lower()
                 if any(sig in low for sig in _DOWNLOAD_MODE_FAIL):
                     saw_download_mode_fail = True
+            if _STAYS_IN_DOWNLOAD_MODE in text:
+                stays_in_download_mode = True
             on_line(text)
         proc.wait()
     except Exception as e:
@@ -534,6 +543,12 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
         except Exception:
             pass
     on_line(f"[exit {proc.returncode}]")
+    if proc.returncode == 1 and stays_in_download_mode:
+        # esptool comes to these words only when the command it was given has been done. A
+        # command that fails ends with 2 before esptool tries to restart the board.
+        on_line("[note] The work is done. esptool could not restart the board over its USB "
+                "port. Press the board's reset button to start it.")
+        return 0
     if proc.returncode not in (0, None) and saw_download_mode_fail:
         on_line("[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 "
                 "USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) "
