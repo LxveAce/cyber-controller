@@ -48,9 +48,6 @@ pycryptodomex==3.24.2
 Pygments==2.21.0
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
-PyQt5==5.15.11
-PyQt5-Qt5==5.15.2
-PyQt5_sip==12.20.1
 pyserial==3.5
 python-engineio==4.15.1
 python-socketio==5.18.1

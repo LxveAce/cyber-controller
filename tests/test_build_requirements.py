@@ -55,5 +55,21 @@ def test_what_the_project_asks_for_is_pinned_at_a_version_it_accepts(wanted):
 def test_the_windows_only_and_linux_only_packages_are_told_apart():
     names = {canonicalize_name(found.name) for found in asked_for()}
 
-    assert {"pywebview", "pythonnet", "flask", "pyqt5"} <= names
+    assert {"pywebview", "pythonnet", "flask"} <= names
     assert "pyqtwebengine" not in names and "qtpy" not in names
+
+
+def test_a_windows_build_is_made_from_no_qt_package():
+    # Windows draws the chooser and the unlock prompt itself (src/ui/native), and the window is
+    # WebView2. A Qt package on the list would be 85 MB in the download that nothing there uses.
+    assert "pyqt5" not in {canonicalize_name(found.name) for found in asked_for()}
+    assert [name for name in pinned() if "qt" in name] == []
+
+
+def test_off_windows_the_project_still_asks_for_qt():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    linux = {**WINDOWS, "sys_platform": "linux", "platform_system": "Linux", "os_name": "posix"}
+    asked = [found for found in map(Requirement, project["dependencies"])
+             if found.marker is None or found.marker.evaluate(linux)]
+
+    assert "pyqt5" in {canonicalize_name(found.name) for found in asked}
