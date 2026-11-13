@@ -6,6 +6,10 @@ options to produce a single-file executable.
 Usage:
     python build.py            # default: --onefile (single self-extracting .exe)
     python build.py --onedir   # folder build (instant startup) — what the Windows installer packages
+
+It does not build a wheel. ``python -m build`` is the Python packaging tool of the same name, and
+from this folder that command finds this file first: it is told so and nothing is built. A wheel
+is built and checked with ``python scripts/check_wheel.py``.
 """
 
 from __future__ import annotations
@@ -466,5 +470,33 @@ def _build() -> int:
     return result.returncode
 
 
+NOT_THE_WHEEL_TOOL = """\
+This is Cyber Controller's own build script. It freezes the app with PyInstaller:
+
+    python build.py [--onedir]
+
+"python -m build" is the Python packaging tool of the same name. Started in this folder,
+that command found this file in its place, and nothing was built. To build a wheel:
+
+    python -m pip wheel . --no-deps --wheel-dir wheelhouse
+
+To build one, check what it holds, install it and start it:
+
+    python scripts/check_wheel.py
+"""
+
+
+def _main(spec=None) -> int:
+    """Build, unless this file was started as a module.
+
+    *spec* is this module's ``__spec__``: None for ``python build.py``, and set for
+    ``python -m build``, which somebody types who wants a wheel.
+    """
+    if spec is not None:
+        print(NOT_THE_WHEEL_TOOL, file=sys.stderr)
+        return 2
+    return _build()
+
+
 if __name__ == "__main__":
-    sys.exit(_build())
+    sys.exit(_main(__spec__))

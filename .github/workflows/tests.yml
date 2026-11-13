@@ -37,6 +37,35 @@ jobs:
           path: pytest-report.xml
           if-no-files-found: warn
 
+  # The package pyproject.toml describes, as somebody who installs it gets it: the wheel is built
+  # from a clean copy of the checkout, looked into for its data files, installed with what it
+  # depends on into a new environment, and started in browser mode with a home of its own.
+  # Nothing is uploaded but the report. It runs on the push of a tag too, so the source of a
+  # release has had its wheel checked.
+  wheel:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout (minimal scope, no credential persistence)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the wheel, check what it holds, install it and start it
+        run: python scripts/check_wheel.py --out wheel-check.json
+      - name: Upload the wheel check's report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: wheel-check
+          path: wheel-check.json
+          if-no-files-found: warn
+          retention-days: 7
+
   node-tests:
     runs-on: windows-latest
     timeout-minutes: 10
