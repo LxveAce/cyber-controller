@@ -72,3 +72,23 @@ def test_a_mistyped_code_is_named_and_stays_in_its_field_to_be_corrected(qapp, h
     assert shown.result() != QDialog.Accepted
     assert "a character mistyped" in shown._status.text()
     assert shown._code_edit.text() == slip
+
+
+def test_the_dialog_closes_when_an_attempt_sets_the_wipe_off(qapp, home, monkeypatch):
+    from src.security import secure_store
+
+    monkeypatch.setattr(secure_store, "_DIR", home.state / "secure")
+    home.with_password("p0")
+    gate_admin.set_duress_wipe(3)
+    shown = dialog._GateDialog()
+    closed = []
+    shown.rejected.connect(lambda: closed.append(True))
+
+    for _ in range(3):
+        assert closed == [], "the dialog closed before the wipe ran"
+        shown._pw_edit.setText("not the password")
+        shown._attempt()
+
+    assert pk.config_state() == "wiped"
+    assert closed == [True], "the dialog went on asking after the wipe"
+    assert shown.result() == QDialog.Rejected and shown._accepted_pw is None
