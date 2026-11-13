@@ -69,6 +69,7 @@ def test_no_extra_args_leaves_argv_unchanged():
     assert "--no-stub" not in argv
 
 
+@pytest.mark.usefixtures("an_esp32_on_the_port")
 def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tmp_path):
     captured: dict = {}
 
