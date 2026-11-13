@@ -434,11 +434,110 @@ def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):
     assert engine._resolve_variant(WithDefault(), BUILDS, "esp32", "", lines.append) == BUILDS[0]
 
 
-def test_an_erase_that_failed_is_not_a_board_nothing_was_written_to(rig, monkeypatch):
+# -- the wipe a profile asks for ------------------------------------------------------------------
+
+def wipes(monkeypatch, code=0) -> list:
+    """Stand in for the full erase, after the rig is made. Gives the list of the wipes made."""
+    made: list = []
+
+    def erase(port, chip, on_line):
+        made.append((port, chip))
+        return code
+
+    monkeypatch.setattr(flash_core, "erase", erase)
+    return made
+
+
+def test_the_wipe_comes_after_the_download_and_just_before_the_write(rig, monkeypatch):
     r = rig()
-    monkeypatch.setattr(flash_core, "erase", lambda port, chip, on_line: 2)
+    order: list[str] = []
+
+    def noting(what, then):
+        def step(*args, **options):
+            order.append(what)
+            return then(*args, **options)
+        return step
+
+    monkeypatch.setattr(flash_core, "download_variant_image",
+                        noting("download", flash_core.download_variant_image))
+    monkeypatch.setattr(flash_core, "erase", noting("wipe", lambda port, chip, on_line: 0))
+    monkeypatch.setattr(r.core, "flash_assets", noting("write", r.core.flash_assets))
+
+    outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
+
+    assert outcome.ok and order == ["download", "wipe", "write"]
+    assert "[erase] erasing flash on PORT-OF-A-TEST before flashing..." in r.lines
+
+
+def test_a_flash_that_has_to_ask_has_erased_nothing(rig, monkeypatch):
+    r = rig()
+    made = wipes(monkeypatch)
+
+    outcome = r.flash(erase_first=True)
+
+    assert outcome.choose_from and outcome.wrote is False
+    assert made == [] and r.nothing_happened()
+
+
+def test_a_build_for_another_chip_is_refused_before_the_wipe(rig, monkeypatch):
+    r = rig(board=("esp32s3", 8))
+    made = wipes(monkeypatch)
+
+    outcome = r.flash(erase_first=True, variant="fw_cyd_2432S028.bin")
+
+    assert outcome.ok is False and outcome.wrote is False and made == []
+
+
+def test_an_image_too_large_is_refused_before_the_wipe(rig, monkeypatch, tmp_path):
+    mine = tmp_path / "mine.bin"
+    mine.write_bytes(merged(4))
+    r = rig(board=("esp32", 4), image=merged(4))
+    made = wipes(monkeypatch)
+
+    downloaded = r.flash(erase_first=True, variant="fw_old_hardware.bin")
+    own = r.flash(erase_first=True, local_path=str(mine))
+
+    assert downloaded.wrote is False and own.wrote is False
+    assert made == [] and r.core.written == []
+
+
+def test_a_download_that_fails_has_erased_nothing(rig, monkeypatch):
+    r = rig()
+    made = wipes(monkeypatch)
+    monkeypatch.setattr(flash_core, "download_variant_image", no_network)
+
+    outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
+
+    assert outcome.ok is False and outcome.wrote is False and made == []
+
+
+def test_a_copy_kept_for_offline_use_is_written_after_the_wipe_too(rig, monkeypatch, tmp_path):
+    kept = tmp_path / "kept.bin"
+    kept.write_bytes(merged(2))
+    r = rig()
+    made = wipes(monkeypatch)
+    monkeypatch.setattr(r.core, "latest_release", no_network)
+
+    outcome = r.flash(erase_first=True, offline_fallback_path=str(kept))
+
+    assert outcome.ok and made == [(PORT, "esp32")]
+    assert r.core.written == [(PORT, "esp32", "kept.bin")]
+
+
+def test_a_wipe_that_failed_ends_the_flash_and_is_not_nothing_written(rig, monkeypatch):
+    r = rig()
+    made = wipes(monkeypatch, code=2)
 
     outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 
     assert outcome == FlashOutcome(False, wrote=True, chip="esp32")
-    assert r.nothing_happened()
+    assert made == [(PORT, "esp32")] and r.core.written == []
+    assert "[error] erase failed (exit 2) — refusing to reflash over stale flash" in r.lines
+    assert r.progress[-1] == (0, "Flash failed")
+
+
+def test_no_wipe_is_made_that_was_not_asked_for(rig, monkeypatch):
+    r = rig()
+    made = wipes(monkeypatch)
+
+    assert r.flash(variant="fw_old_hardware.bin").ok and made == []

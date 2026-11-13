@@ -157,6 +157,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `python -m build` in a checkout started `build.py`, the PyInstaller script, in place of the packaging tool of the same name. It now says what the script is and how the package is built, and builds nothing.
 - The firmware card read "Flashed + verified" after every flash that ended well. It says "Flashed and verified" when esptool verified everything it wrote, and "Flashed" otherwise. A flash that was refused before anything was written reads "Nothing was written", not "Flash failed".
 - A copy of a firmware kept for offline use is held against the board's flash size before it is written, like a download.
+- A profile that asks for a full erase gets it just before the write, after the build is chosen and downloaded. A flash that cannot download its file, or that is refused, no longer leaves the board erased.
 - The flash log ends with its last line once, in green or red by how the flash ended. It used to print that line twice. The older page at `/flash` no longer tells you to leave the build on "Default".
 
 ## [2.0.1] — 2026-09-04
