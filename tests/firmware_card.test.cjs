@@ -1,0 +1,260 @@
+// The firmware card: the last line of a flash, and the picker it fills when the app had to ask
+// which build is for the board. The card's own code runs here, on a page of stand-ins. Nothing is
+// flashed: the server's answers are given by the test.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+const start = source.indexOf('  // ── firmware card: how a flash ended ──');
+const end = source.indexOf('  initFirmware();', start);
+assert(start >= 0 && end > start);
+const template = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+
+async function settle() { for (let n = 0; n < 16; n++) await Promise.resolve(); }
+// What the card made inside its sandbox, as an object of this side, so that it can be compared.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+class El {
+  constructor(fields = {}) {
+    this.style = {}; this.dataset = {}; this.textContent = ''; this.value = '';
+    this.children = []; this.listeners = {}; this.html = ''; this.focused = 0;
+    Object.assign(this, fields);
+  }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  fire(type, event = {}) { for (const fn of this.listeners[type] || []) fn(event); }
+  appendChild(child) { this.children.push(child); return child; }
+  set innerHTML(value) { this.html = value; if (value === '') this.children = []; }
+  get innerHTML() { return this.html; }
+  querySelectorAll() { return []; }
+  focus() { this.focused += 1; }
+  get options() { return this.children.map(child => [child.value, child.textContent]); }
+}
+
+const ESP32_BUILDS = [{ name: 'fw_old_hardware.bin', label: 'ESP32 with an ILI9341' },
+                      { name: 'fw_cyd_2432S028.bin', label: '' }];
+const EVERY_BUILD = [...ESP32_BUILDS, { name: 'fw_multiboardS3.bin', label: 'ESP32-S3 boards' }];
+const ASKS = { port: 'COM9', percent: 0, done: true, success: false, wrote: false, verified: false,
+  chip: 'esp32', choose_from: ESP32_BUILDS,
+  message: 'Nothing was written yet. This firmware has 2 builds for an ESP32. Choose the one for '
+    + 'your board and press Flash again.' };
+const NO_ANSWER = { port: 'COM9', percent: 0, done: true, success: false, wrote: false, verified: false,
+  chip: '', choose_from: [],
+  message: 'Nothing was written. The board did not answer, so its chip is not known. Hold BOOT '
+    + 'while you press Flash, and check the cable and the port.' };
+
+function page() {
+  const byId = {};
+  for (const id of ['fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
+    byId[id] = new El();
+  }
+  byId['fw-bootcallout'].style.display = 'none';
+  const picker = new El({ dataset: { profile: 'Marauder' } });
+  picker.appendChild(new El({ value: '', textContent: 'No build chosen' }));
+  const other = new El({ dataset: { profile: 'Bruce' } });
+  const button = new El({ dataset: { profile: 'Marauder' } });
+  const orphan = new El({ dataset: { profile: 'No Picker' } });
+  const gets = [], posts = [], notes = [], log = [], handlers = {};
+  const context = vm.createContext({
+    Array, String, Promise, encodeURIComponent,
+    document: {
+      getElementById: id => byId[id] || null,
+      createElement: () => new El(),
+      querySelectorAll: selector => ({ '.fw-variant': [picker, other], '.fw-flash': [button, orphan] }[selector] || []),
+      querySelector: selector => ({ '.fw-variant[data-profile="Marauder"]': picker,
+        '.fw-variant[data-profile="Bruce"]': other }[selector] || null),
+    },
+    window: { confirm: () => true },
+    getJSON: url => { gets.push(url); return Promise.resolve({ variants: EVERY_BUILD }); },
+    postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve({}); },
+    appendLine: (_el, kind, text) => log.push([kind, text]),
+    ensureSocket: () => {},
+    socket: { on: (name, handler) => { handlers[name] = handler; } },
+    notifyDesktop: (title, body) => notes.push([title, body]),
+    replacePickerRows: () => {}, devicePickerRow: () => '',
+    setTimeout: () => 1, clearTimeout: () => {},
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.initFirmware();
+  byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'COM9' } }) } });
+  return { context, byId, picker, other, button, orphan, gets, posts, notes, log,
+    status: () => [byId['fw-status'].textContent, byId['fw-status'].style.color],
+    ends: event => handlers.flash_progress(event) };
+}
+
+// -- the last line ----------------------------------------------------------------------------
+
+test('a flash ends in words that say what happened', () => {
+  const { context } = page();
+  const ending = event => { const e = context.flashEnding(event); return [e.text, e.cls, e.note, !!e.choose]; };
+
+  assert.deepEqual(ending({ success: true, wrote: true, verified: true }),
+    ['✔ Flashed and verified', 'ok', 'Flash complete', false]);
+  assert.deepEqual(ending({ success: true, wrote: true, verified: false }),
+    ['✔ Flashed', 'ok', 'Flash complete', false]);
+  assert.deepEqual(ending(ASKS),
+    ['Choose the build for your board, then press Flash', '', 'Choose a build', true]);
+  assert.deepEqual(ending(NO_ANSWER), ['✖ Nothing was written', 'er', 'Nothing was written', false]);
+  assert.deepEqual(ending({ success: false, wrote: true, choose_from: [] }),
+    ['✖ Flash failed', 'er', 'Flash failed', false]);
+});
+
+test('builds that come with a flash that did write are not a question', () => {
+  const { context } = page();
+  const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });
+  assert.equal(ending.text, '✖ Flash failed');
+  assert.equal(ending.choose, undefined);
+});
+
+test('an answer from a server that says nothing of writing or verifying reads as before, less the claim', () => {
+  const { context } = page();
+  assert.equal(context.flashEnding({ success: true }).text, '✔ Flashed');
+  assert.equal(context.flashEnding({ success: false }).text, '✖ Flash failed');
+  assert.equal(context.flashEnding({ success: false, choose_from: ESP32_BUILDS }).text, '✖ Flash failed');
+});
+
+test('no ending claims a verification that was not reported', () => {
+  assert.equal(source.includes('Flashed + verified'), false);
+  assert.equal((source.match(/Flashed and verified/g) || []).length, 1);
+});
+
+// -- the picker -------------------------------------------------------------------------------
+
+test('the builds for the chip take the place of what the picker held, and the keyboard goes there', () => {
+  const { context, picker } = page();
+  picker.appendChild(new El({ value: 'stale.bin', textContent: 'stale.bin' }));
+  picker.value = 'stale.bin';
+
+  context.offerBuilds(picker, ESP32_BUILDS);
+
+  assert.deepEqual(picker.options, [['', 'Choose a build…'],
+    ['fw_old_hardware.bin', 'fw_old_hardware.bin — ESP32 with an ILI9341'],
+    ['fw_cyd_2432S028.bin', 'fw_cyd_2432S028.bin']]);
+  assert.equal(picker.value, '');
+  assert.equal(picker.dataset.loaded, '1');
+  assert.equal(picker.focused, 1);
+});
+
+test('the picker is filled with every build once, when it is first opened', async () => {
+  const p = page();
+
+  p.picker.fire('focus');
+  await settle();
+  p.picker.fire('focus');
+  await settle();
+
+  assert.deepEqual(p.gets, ['/api/variants?profile=Marauder']);
+  assert.deepEqual(p.picker.options.map(option => option[0]),
+    ['', 'fw_old_hardware.bin', 'fw_cyd_2432S028.bin', 'fw_multiboardS3.bin']);
+});
+
+// -- a flash that has to ask --------------------------------------------------------------------
+
+test('with no build chosen the card flashes, is asked, offers the builds and flashes the one chosen', async () => {
+  const p = page();
+
+  p.button.fire('click');
+  await settle();
+  assert.deepEqual(plain(p.posts),
+    [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder', variant: '' } }]);
+
+  p.ends(ASKS);
+  assert.deepEqual(p.status(), ['Choose the build for your board, then press Flash', 'var(--tx)']);
+  assert.deepEqual(p.picker.options.map(option => option[0]), ['', 'fw_old_hardware.bin', 'fw_cyd_2432S028.bin']);
+  assert.equal(p.picker.focused, 1);
+  assert.equal(p.byId['fw-pct'].textContent, '');
+  assert.deepEqual(p.notes, [['Choose a build', 'COM9 — ' + ASKS.message]]);
+  assert.deepEqual(p.log.at(-1), ['er', ASKS.message]);
+  assert.deepEqual(p.other.options, [], 'another firmware\'s picker was filled');
+
+  p.picker.fire('focus');
+  await settle();
+  assert.deepEqual(p.gets, [], 'the builds for the chip were replaced by the list of every build');
+
+  p.picker.value = 'fw_cyd_2432S028.bin';
+  p.button.fire('click');
+  await settle();
+  assert.deepEqual(plain(p.posts[1].body),
+    { port: 'COM9', profile_id: 'Marauder', variant: 'fw_cyd_2432S028.bin' });
+  assert.equal(p.posts.length, 2);
+
+  p.ends({ port: 'COM9', percent: 100, done: true, success: true, wrote: true, verified: true,
+    chip: 'esp32', choose_from: [], message: 'Flash complete' });
+  assert.deepEqual(p.status(), ['✔ Flashed and verified', 'var(--green)']);
+  assert.equal(p.byId['fw-pct'].textContent, '100%');
+  assert.deepEqual(p.notes[1], ['Flash complete', 'COM9 — Flash complete']);
+});
+
+test('a flash that was written and not verified says only that it was flashed', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+
+  p.ends({ port: 'COM9', percent: 100, done: true, success: true, wrote: true, verified: false,
+    chip: 'esp32', choose_from: [], message: 'Flash complete' });
+
+  assert.deepEqual(p.status(), ['✔ Flashed', 'var(--green)']);
+});
+
+test('a board that did not answer: nothing was written, the BOOT hint shows, the picker is left alone', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+
+  p.ends(NO_ANSWER);
+
+  assert.deepEqual(p.status(), ['✖ Nothing was written', 'var(--red)']);
+  assert.equal(p.byId['fw-bootcallout'].style.display, '');
+  assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+  assert.equal(p.picker.focused, 0);
+  assert.deepEqual(p.notes, [['Nothing was written', 'COM9 — ' + NO_ANSWER.message]]);
+});
+
+test('a failed write still reads as a failed flash, with no hint it has no reason for', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+
+  p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: true, verified: false,
+    chip: 'esp32', choose_from: [], message: 'Flash failed' });
+
+  assert.deepEqual(p.status(), ['✖ Flash failed', 'var(--red)']);
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+});
+
+test('the builds of a flash on another port are not offered here', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+
+  p.ends({ ...ASKS, port: 'COM3' });
+
+  assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+  assert.deepEqual(p.status(), ['Starting…', 'var(--tx)']);
+});
+
+test('a firmware with no picker on the page is asked about without an error', async () => {
+  const p = page();
+  p.orphan.fire('click');
+  await settle();
+
+  p.ends(ASKS);
+
+  assert.deepEqual(p.status(), ['Choose the build for your board, then press Flash', 'var(--tx)']);
+  assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+});
+
+test('builds offered before any flash was started here go nowhere', () => {
+  const p = page();
+  p.ends(ASKS);
+  assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
+});
+
+// -- the page ---------------------------------------------------------------------------------
+
+test('the picker starts with no build chosen, and says what it is for', () => {
+  assert.match(template, /class="field fw-variant" data-profile="\{\{ row\.name \}\}" aria-label="Build of \{\{ row\.name \}\} for your board"><option value="">No build chosen<\/option><\/select>/);
+  assert.equal(template.includes('Default (auto)'), false);
+});

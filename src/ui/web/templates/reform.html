@@ -278,7 +278,7 @@
                 {% for row in group %}
                 <div class="fwrow" data-name="{{ row.name|lower }}" data-cat="{{ row.cat }}">
                   {{ fw_what(row) }}
-                  <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Variant for {{ row.name }}"><option value="">Default (auto)</option></select>
+                  <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
                   <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
                 </div>
                 {% endfor %}

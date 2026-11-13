@@ -1577,6 +1577,40 @@
   }
   initOperate();
 
+  // ── firmware card: how a flash ended ──
+  // The last line of a flash, from its final event. A flash that was refused before anything was
+  // written is not a flash that failed, and "verified" is said only when esptool said it of every
+  // region it wrote. `note` is the title of the desktop notification.
+  function flashEnding(d) {
+    if (d.success) {
+      return { text: d.verified ? "✔ Flashed and verified" : "✔ Flashed", cls: "ok", note: "Flash complete" };
+    }
+    if (d.wrote === false && d.choose_from && d.choose_from.length) {
+      return { text: "Choose the build for your board, then press Flash", cls: "", note: "Choose a build",
+               choose: true };
+    }
+    if (d.wrote === false) return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
+    return { text: "✖ Flash failed", cls: "er", note: "Flash failed" };
+  }
+  // Put the builds the server sent back into a firmware's picker, in the place of what it held, and
+  // put the keyboard there. They are the builds for the chip the board said it is.
+  function offerBuilds(select, builds) {
+    select.innerHTML = "";
+    var first = document.createElement("option");
+    first.value = "";
+    first.textContent = "Choose a build…";
+    select.appendChild(first);
+    builds.forEach(function (b) {
+      var o = document.createElement("option");
+      o.value = b.name;
+      o.textContent = b.label ? b.name + " — " + b.label : b.name;
+      select.appendChild(o);
+    });
+    select.value = "";
+    select.dataset.loaded = "1";
+    select.focus();
+  }
+
   // ── DEVICE ▸ Firmware (flash, wired to /api/flash + /api/variants) ──
   function initFirmware() {
     var portsBody = document.getElementById("fw-ports");
@@ -1651,12 +1685,12 @@
       if (portMsg) portMsg.textContent = "target: " + fwPort;
     });
 
-    // lazy-load each profile's variants on first interaction
+    // lazy-load each profile's variants on first interaction. A picker that was filled with the
+    // builds for the board's chip, after a flash had to ask, is left as it is.
     document.querySelectorAll(".fw-variant").forEach(function (sel) {
-      var loaded = false;
       sel.addEventListener("focus", function () {
-        if (loaded) return;
-        loaded = true;
+        if (sel.dataset.loaded) return;
+        sel.dataset.loaded = "1";
         getJSON("/api/variants?profile=" + encodeURIComponent(sel.dataset.profile)).then(function (data) {
           (data.variants || []).forEach(function (v) {
             var o = document.createElement("option");
@@ -1673,10 +1707,12 @@
     var bootCallout = document.getElementById("fw-bootcallout");
     var flashWatchdog = null;   // fires if the progress stream stays silent after a flash starts
     var sawProgress = false;
+    var fwFlashing = null;      // the firmware of the flash that is running, or ran last
 
     // esptool markers that mean "the board never entered the ROM bootloader" — the hold-BOOT case.
     var DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
-                      "invalid head of packet", "a fatal error occurred", "could not open"];
+                      "invalid head of packet", "a fatal error occurred", "could not open",
+                      "the board did not answer"];
     function isDownloadModeFail(msg) {
       var m = (msg || "").toLowerCase();
       return DL_MARKERS.some(function (k) { return m.indexOf(k) !== -1; });
@@ -1711,6 +1747,7 @@
         if (logEl) { logEl.innerHTML = ""; appendLine(logEl, "p", "[Flashing " + profile + " → " + fwPort + "]"); }
         setStatusLine("Starting…", "");
         sawProgress = false;
+        fwFlashing = profile;
         ensureSocket();
         postJSON("/api/flash", { port: fwPort, profile_id: profile, variant: variant })
           .then(function () {
@@ -1744,11 +1781,15 @@
         if (!d.done && isDownloadModeFail(d.message) && bootCallout) bootCallout.style.display = "";
       }
       if (d.done) {
+        var ending = flashEnding(d);
         if (pctEl) pctEl.textContent = d.success ? "100%" : "";
-        setStatusLine(d.success ? "✔ Flashed + verified" : "✖ Flash failed", d.success ? "ok" : "er");
+        setStatusLine(ending.text, ending.cls);
+        if (ending.choose && fwFlashing) {
+          var picker = document.querySelector('.fw-variant[data-profile="' + fwFlashing + '"]');
+          if (picker) offerBuilds(picker, d.choose_from);
+        }
         if (!d.success && bootCallout && isDownloadModeFail(d.message)) bootCallout.style.display = "";
-        notifyDesktop(d.success ? "Flash complete" : "Flash failed",
-          (d.port || "device") + (d.message ? " — " + d.message : ""));
+        notifyDesktop(ending.note, (d.port || "device") + (d.message ? " — " + d.message : ""));
       }
     });
   }
