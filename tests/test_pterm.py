@@ -334,12 +334,17 @@ def test_scan_and_flash_tabs_tee_to_activity_bus(qapp, isolated_settings):
         seen.append((source, text))
 
     activity_log().line.connect(collector)
+    # Keep each tab alive through shutdown. The software tab starts a drive scan on
+    # construction, and Qt aborts if the thread is destroyed while running.
+    tabs = WardriveTab(), SoftwareTab(), FlockHeatmapTab()
     try:
-        WardriveTab()._logmsg("scanning channel 6")
-        SoftwareTab()._log("writing image 50%")
-        FlockHeatmapTab()._on_live_line("COM7 busy, scan not started")
+        tabs[0]._logmsg("scanning channel 6")
+        tabs[1]._log("writing image 50%")
+        tabs[2]._on_live_line("COM7 busy, scan not started")
     finally:
         activity_log().line.disconnect(collector)
+        for tab in tabs:
+            tab.shutdown()
 
     assert ("wardrive", "scanning channel 6") in seen
     assert ("os-flash", "writing image 50%") in seen
