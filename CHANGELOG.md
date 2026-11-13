@@ -6,6 +6,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
+- A firmware file of your own can be handed to the app, through `/api/firmware-files`. The app says what the file is: a whole image or an app, and for which chip. The files are kept in `firmware-files` in the app's own folder, for your account only, and can be listed and deleted. A file can have 64 MB at most.
+- A file of your own can be flashed, through `/api/flash-file`. The board is read first, and a file built for another chip is not written. A whole image goes to the start of the flash. An app goes into the partition the board's own table gives for one, and a board that was last updated over the air starts it afterwards. A file that is not known for what it is can be written as it is, at a place you name, after the app has asked. The pages of the workspace do not offer any of this yet.
 - The app can be asked what is on a port, to back a board up, to write a backup back and to erase a board, through `/api/board`, `/api/backup`, `/api/backups`, `/api/restore` and `/api/erase`. A restore and an erase ask whether they are meant. The pages of the workspace do not offer them yet.
 - A restore of a board. A backup is held against the board before anything is written: it has to match the SHA-256 that was recorded when it was taken, to come from the same chip, and to fit the board's flash. It is written back byte for byte, and esptool checks the hash of what it wrote.
 - A RuView view. Enter the address of a RuView Wi-Fi sensing server that you run, on this computer or your network, and the workspace shows whether it answers, what it reads from, how fresh the data is, the latest reading, the nodes, vital signs and the recordings, and starts and stops a recording. Nothing is shown as live that the server did not call live, a value the server did not report is shown as unknown, and values the page could not renew are marked stale.
@@ -91,6 +93,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
 
 ### Fixed
+- The bootloader of an ESP32-H21, an ESP32-E22 and an ESP32-S31 has its place in the flash from esptool now. The app had another place for the three, and a board flashed that way would not have started. No firmware in the list has a build for one of them yet.
 - A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
 - Wrong web passwords no longer lock the access gate. Five failed sign-ins to the web interface, from any device on the network, used to lock the unlock at the computer for up to an hour, and a web sign-in cleared the gate's count of failures. The web sign-in now keeps its own count, which survives a restart, and the gate keeps its own.
 - Marauder: stations are listed, each with the access point it belongs to. The app knew only an older line format, so with current firmware no station was recognised.
