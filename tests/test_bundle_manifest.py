@@ -2,34 +2,8 @@
 builds mirror its relative layout. Dynamic arguments cannot be resolved statically, and
 guarded inputs can be absent.
 
-Ties the two ends of the frozen-app resource contract together so the packaged
-``.exe`` can't silently ship without a file it reads at runtime — the original
-silent-Windows-startup-crash class (the QSS theme was declared by the code but
-never bundled), and the mirror problem where ``build.py`` *declares* a data
-source that no longer exists on disk (the stale ``src/config/missions`` entry).
-
-Three independent checks, all purely static (no PyInstaller / no build needed):
-
-(a) Every literal-argument ``resource_path("a", "b", ...)`` call under ``src/``
-    resolves to a path that EXISTS in the repo. Dynamic/variable-argument forms
-    (e.g. ``resource_path(*_CATALOG_PARTS)``) are skipped — we can't statically
-    know their target.
-
-(b) Every static data source that ``build.py`` bundles (its ``--add-data``
-    manifest) EXISTS in the repo. This is what catches a re-introduced stale
-    ``src/config/missions``-style reference: build.py guards each entry with an
-    ``.is_dir()``/``.is_file()`` check, so a bad path fails silently at build
-    time — here it fails loudly instead.
-
-(c) Every single file the release checkers name (the frozen-manifest
-    generator's ``DECLARED_FILES`` and the wheel verifier's
-    ``REQUIRED_SUFFIXES``) EXISTS in the repo. Check (b) lets a guarded source
-    go missing, so a deleted file could stay listed in a checker unnoticed.
-
-The first two checks resolve every path against the repo root, exactly the way
-``src.core.resources.resource_path`` does in a dev checkout (``_MEIPASS`` mirrors
-the same repo-relative layout in a frozen build), so a green test here means the
-same relative paths will resolve inside the bundle.
+Check the release manifests separately. They can require files the build skips or demand
+more files than a directory contains. No build runs here.
 """
 from __future__ import annotations
 
@@ -228,3 +202,12 @@ def test_release_checker_files_exist():
     assert not missing, "release checkers name files that do not exist in the repo:\n" + "\n".join(
         f"  {rel}" for rel in missing
     )
+
+
+def test_the_wheel_verifier_asks_for_no_more_files_than_the_repo_has():
+    assert verify_distribution_resources.MINIMUM_PREFIX_COUNTS, "no folder is counted any more"
+    for prefix, minimum in verify_distribution_resources.MINIMUM_PREFIX_COUNTS.items():
+        folder = _REPO_ROOT / prefix
+        have = sum(1 for path in folder.iterdir() if path.is_file()) if folder.is_dir() else 0
+        assert 0 < minimum <= have, (
+            f"the wheel verifier asks for {minimum} files under {prefix} and the repo has {have}")
