@@ -19,6 +19,7 @@ import importlib.util
 import logging
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -129,6 +130,45 @@ def _no_native_message_boxes(monkeypatch):
     monkeypatch.setattr(app, "_message_box", lambda text: None)
     # The box that asks whether a wiped copy is to be started fresh. Nobody answers: no.
     monkeypatch.setattr(app, "_ask_box", lambda text: False)
+
+
+def esptool_on_a_port(args) -> bool:
+    """True for a command that starts esptool and names a serial port."""
+    words = args.split() if isinstance(args, str) else [str(word) for word in args]
+    if not words:
+        return False
+    starts_it = ("--_run-esptool" in words
+                 or any(pair == ("-m", "esptool") for pair in zip(words, words[1:]))
+                 or Path(words[0]).stem.lower() == "esptool")
+    return starts_it and ("--port" in words or "-p" in words)
+
+
+@pytest.fixture(autouse=True)
+def _no_esptool_on_a_real_port(monkeypatch):
+    """Keep every test from starting esptool on a serial port.
+
+    esptool opens the port it is given, resets the board on it, and writes to it when it is told
+    to. The machine the tests run on can have boards plugged in. A test that reaches the real
+    tool by mistake, because the stand-in it relied on is no longer what the code calls, would
+    do that to one of them. Here such a start fails the way a missing program does, and the
+    test fails when it ends. A test of the code that runs a tool puts a process of its own in
+    the place of ``subprocess.Popen``, and ``esptool version``, which names no port, is let
+    through.
+
+    Gives the list of what it refused, for the one test that is meant to try.
+    """
+    refused: list[str] = []
+
+    class NoEsptoolOnAPort(subprocess.Popen):
+        def __new__(cls, args, *_more, **_options):
+            if esptool_on_a_port(args):
+                refused.append(args if isinstance(args, str) else " ".join(map(str, args)))
+                raise FileNotFoundError(2, "the test suite does not start esptool on a port")
+            return super().__new__(cls)
+
+    monkeypatch.setattr(subprocess, "Popen", NoEsptoolOnAPort)
+    yield refused
+    assert not refused, "the test started esptool on a serial port: " + " | ".join(refused)
 
 
 @pytest.fixture(autouse=True)
