@@ -100,6 +100,7 @@ def test_a_command_that_reaches_a_device_is_known_for_one(command, tool):
 @pytest.mark.parametrize("command", [
     # What reaches nothing, of a tool that can.
     [sys.executable, "-m", "esptool", "version"], ["esptool.exe", "--help"], ["esptool", "-h"],
+    [sys.executable, "-mesptool", "version"], [sys.executable, "-mesptool", "--help"],
     ["CyberController.exe", "--_run-esptool", "version"],
     ["diskutil", "list", "-plist", "external"], ["diskutil", "info", "-plist", "disk9"],
     ["nmap", "--version"], ["nmap", "-V"], ["ip", "neigh"], ["arp", "-a"],
