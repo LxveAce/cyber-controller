@@ -84,6 +84,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The chip is read only from the lines in which esptool states it. A port whose name holds the name of a chip no longer counts as a board that answered.
 - The size of the board's flash is read in the same call as its chip, and a merged image is held against it before it is written. Its partition table has to end inside the board's flash. The size in its header counts on the chips where esptool does not set it to the board's size during the write, a classic ESP32 and an S2 among them. An image that does not fit used to be written first and reported as failed afterwards. An ESP8266 image is not checked.
 - Every `flash_progress` event names the firmware and carries an id of the flash, and the answer to `POST /api/flash` carries the same two. A flash that is refused because the port is busy sends no final event, so it cannot be taken for the end of the flash that is running. `GET /api/variants` says whether the list of builds could be fetched, and why not.
+- esptool 5 is handed the names it gave its commands and options. The app wrote the older names, which esptool 5 still takes with a warning for each, so every flash log opened with several lines about deprecated names. An older esptool is handed the names it knows.
+- The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
 
 ### Fixed
 - A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
@@ -166,6 +168,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Started from a terminal on Linux or macOS, esptool 5 wrote its output for a terminal. The flash log carried cursor codes, and the progress of a write came as one line when the write was over. esptool is now told to print plain lines, and codes that come all the same are left out.
 - Every chip family esptool names is read by its own name. An ESP32-C61 used to be read as an ESP32-C6 and an ESP32-P4 as a classic ESP32, and such a board was offered another chip's builds.
 - With esptool 4.7 or 4.8, a flash, an erase or a backup of an ESP32-S2 or S3 over the chip's own USB read as failed after it was done. That is how a Flipper WiFi dev board is flashed. Those versions cannot restart such a board and end with an error. It now counts as done, and the log says to press the board's reset button.
+- A board that could not be read says why. A port that could not be opened, an esptool that could not be started and a chip esptool does not know all read "The board did not answer", with the advice to hold BOOT. Each has its own words now, with what esptool or the system said about it, and holding BOOT is said only for a board that did not answer.
+- A backup and an erase no longer take a board that did not say what it is for an ESP32. They start nothing and say why. A backup reads the size of the flash in the same call as the chip, and a flash larger than 32 MB is read in full. It used to be cut to 4 MB.
 
 ## [2.0.1] — 2026-09-04
 
