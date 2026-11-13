@@ -206,8 +206,11 @@ def test_the_token_is_looked_for_in_the_header_and_the_body_is_not_read_to_find_
 
     answer = r.client.post(f"{FILES}?name=fw.bin", data=b'{"_csrf": "tok"}', headers=BYTES,
                            environ_overrides={"wsgi.input": NotToBeRead(b"x")})
+    as_json = r.client.post(f"{FILES}?name=fw.bin", json={"_csrf": "tok"})
 
     assert answer.status_code == 403 and in_the_store() == []
+    assert as_json.status_code == 403, (
+        "a token in the body lets a request through elsewhere in the app, and not here")
 
 
 def test_a_stranger_can_neither_hand_a_file_over_nor_list_nor_delete(rig):
@@ -269,7 +272,8 @@ def test_deleting_needs_the_token(rig):
 # -- the length a request declares ----------------------------------------------------------------
 
 @pytest.mark.parametrize("raw, length", [
-    ("0", 0), ("1", 1), ("000012", 12), ("100", 100), ("101", 101), ("99999", 101),
+    ("0", 0), ("1", 1), ("000012", 12), ("100", 100), ("101", 101), ("150", 101),
+    ("999", 101), ("99999", 101),
     ("9" * 5000, 101), ("0" * 5000 + "7", 7),
     ("", None), (None, None), (12, None), ("12 ", None), ("-1", None), ("1e3", None),
     ("١٢", None),

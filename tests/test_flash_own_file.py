@@ -75,7 +75,7 @@ class Bench:
             words = list(argv[3:])
             self.ran.append(words)
             if "read_flash" in words:
-                if table is not None and table_code == 0:
+                if table is not None:
                     Path(words[-1]).write_bytes(table)
                 return table_code
             files = words[words.index("detect") + 1:]
@@ -260,7 +260,7 @@ def test_an_app_is_not_written_to_a_board_with_no_place_for_one(bench, table):
 
 
 @pytest.mark.parametrize("how", [{"table_code": 2}, {"table": None}],
-                         ids=["esptool failed", "esptool left no file"])
+                         ids=["esptool failed and left a file", "esptool left no file"])
 def test_an_app_is_not_written_when_the_boards_table_cannot_be_read(bench, how):
     kept(app(9))
     b = bench(**how)

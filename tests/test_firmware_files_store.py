@@ -35,6 +35,12 @@ def in_the_store() -> list:
     return sorted(os.listdir(firmware_files.folder()))
 
 
+# -- the folder -----------------------------------------------------------------------------------
+
+def test_the_store_is_a_folder_of_the_apps_own():
+    assert Path(firmware_files.folder()) == Path.home() / ".cyber-controller" / "firmware-files"
+
+
 # -- a file comes in ------------------------------------------------------------------------------
 
 def test_a_file_is_written_as_it_arrives_and_kept_under_its_name(monkeypatch):
@@ -158,15 +164,17 @@ def test_a_file_that_is_arriving_is_no_file_of_the_store():
 
 def test_what_an_interrupted_arrival_left_is_removed_by_the_next_one_after_an_hour():
     folder = firmware_files.folder()
-    old, fresh = os.path.join(folder, "aaaa.part"), os.path.join(folder, "bbbb.part")
-    for path in (old, fresh):
+    aged = {"aaaa.part": 3700, "bbbb.part": 0, "cccc.part": 3500, "kept.bin": 7200}
+    for name, seconds in aged.items():
+        path = os.path.join(folder, name)
         Path(path).write_bytes(b"half a file")
-    an_hour_ago = os.path.getmtime(old) - 3601
-    os.utime(old, (an_hour_ago, an_hour_ago))
+        then = os.path.getmtime(path) - seconds
+        os.utime(path, (then, then))
 
     take("fw.bin", b"x")
 
-    assert in_the_store() == ["bbbb.part", "fw.bin"], "another arrival may still be going on"
+    assert in_the_store() == ["bbbb.part", "cccc.part", "fw.bin", "kept.bin"], (
+        "another arrival may still be going on, and a file of the store is no arrival")
 
 
 # -- what is known of the files -------------------------------------------------------------------

@@ -115,6 +115,13 @@ def test_what_an_app_says_of_itself_is_shown_as_plain_text_and_nothing_else():
     assert (answer.project, answer.version) == ("evil[2Jname", "v2")
 
 
+def test_a_name_ends_at_its_first_zero_byte_whatever_stands_after_it():
+    image = bytearray(app(0))
+    image[80:112] = b"one\x00two".ljust(32, b"\x00")
+
+    assert read(bytes(image)).project == "one"
+
+
 def test_a_name_that_fills_its_field_is_read_to_the_end_of_the_field():
     image = bytearray(app(0))
     image[80:112] = b"p" * 32
@@ -262,6 +269,17 @@ def test_a_table_is_read_up_to_its_first_record_that_is_none():
     assert [record.name for record in firmware_file.partitions(cut)] == ["nvs", "phy_init"]
 
 
+def test_a_table_that_ends_with_its_last_record_is_read_whole():
+    assert [record.name for record in firmware_file.partitions(FACTORY_ONLY[:4 * 32])] == [
+        "nvs", "phy_init", "factory", "storage"]
+
+
+def test_a_name_that_fills_its_sixteen_bytes_is_read_whole():
+    full = table(VectorPartition("abcdefghijklmnop", 0, 0, 0x10000, 0x100000))
+
+    assert firmware_file.partitions(full)[0].name == "abcdefghijklmnop"
+
+
 def test_a_name_in_a_table_is_shown_as_plain_text():
     raw = bytearray(FACTORY_ONLY)
     raw[12:28] = b"n\x1b[2Jvs\xff".ljust(16, b"\x00")
@@ -311,3 +329,22 @@ def test_a_table_with_no_partition_for_an_app_has_no_place_for_one(entries):
 def test_a_slot_at_the_edge_of_the_numbers_is_a_slot():
     assert firmware_file.app_place(table(VectorPartition("ota_15", 0, 0x1F, 0x10000, 0x1000))
                                    ).name == "ota_15"
+
+
+# -- an image for an ESP8266 ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("content, is_one", [
+    (b"\xe9\x01\x02\x20", True), (b"\xea\x04\x00\x01", True), (b"\xe9", True),
+    (b"\xeb\x01", False), (b"\x00\xe9", False), (b"\xff" * 16, False), (b"", False),
+], ids=["the first layout", "the second layout", "one byte", "another byte", "a byte too late",
+        "erased flash", "empty"])
+def test_what_begins_as_an_image_for_an_esp8266_does(tmp_path, content, is_one):
+    path = tmp_path / "image.bin"
+    path.write_bytes(content)
+
+    assert firmware_file.begins_as_an_image(str(path)) is is_one
+
+
+def test_a_file_that_cannot_be_read_begins_as_nothing(tmp_path):
+    assert firmware_file.begins_as_an_image(str(tmp_path / "no-such.bin")) is False
+    assert firmware_file.begins_as_an_image(str(tmp_path)) is False
