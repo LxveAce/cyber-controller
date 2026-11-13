@@ -94,7 +94,10 @@ def test_a_parser_that_only_parses_is_not_reported_as_failing_to_cut_lines(caplo
     with caplog.at_level(logging.ERROR, logger="src.core.target_ingest"):
         conn.cb("scanap-1")
 
-    assert len(added) == 1 and caplog.records == []
+    # A report is an error. Whether the attaching above was logged depends on the level the run
+    # has, so the other records are not looked at.
+    reported = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert len(added) == 1 and reported == []
 
 
 def test_a_protocol_that_cuts_a_line_has_each_part_read():
