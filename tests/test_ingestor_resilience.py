@@ -10,6 +10,8 @@ serial ingestion" invariant and its actual enforcement.
 """
 from __future__ import annotations
 
+import logging
+
 from src.core.target_ingest import TargetIngestor
 from src.protocols.base import ParsedEvent
 
@@ -76,6 +78,23 @@ def test_a_line_its_protocol_could_not_cut_is_still_read_as_one_line():
     conn.cb("scanap-2")
 
     assert len(added) == 2, "a line was lost with the error that cut it"
+
+
+def test_a_parser_that_only_parses_is_not_reported_as_failing_to_cut_lines(caplog):
+    added = []
+
+    class _OkPool:
+        def add(self, t) -> None:
+            added.append(t)
+
+    ing = TargetIngestor(pool=_OkPool())
+    conn = _Conn()
+    ing.attach(conn, _ApProto())            # it has parse_line and nothing else
+
+    with caplog.at_level(logging.ERROR, logger="src.core.target_ingest"):
+        conn.cb("scanap-1")
+
+    assert len(added) == 1 and caplog.records == []
 
 
 def test_a_protocol_that_cuts_a_line_has_each_part_read():

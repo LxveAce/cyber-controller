@@ -37,7 +37,7 @@ class Survey:
     def __init__(self, boards: FakeBoards, mode="wifi", seconds=None, stop_after=None,
                  clock=None, during=()) -> None:
         self.boards, self.taken, self.output = boards, [], []
-        self._stop_after = stop_after
+        self._stop_after, self._asked = stop_after, 0
         self._during = list(during)
         self.result = radio.run_survey(
             boards, BOARD, MODES[mode], seconds, take=self._take, on_output=self.output.append,
@@ -49,6 +49,9 @@ class Survey:
         return event_type != "info"
 
     def _stop(self) -> bool:
+        # A survey asks this at each look, so the count is how long it has gone on.
+        self._asked += 1
+        assert self._asked < 200_000, "the survey went on listening and did not end"
         # The board prints what the test queued for the time the survey is listening.
         while self._during:
             step = self._during.pop(0)
