@@ -228,7 +228,8 @@ def test_a_port_with_no_marauder_board_on_it_starts_nothing(service, boards):
 def test_a_service_that_was_given_no_boards_has_none(tmp_path):
     bare = ReconService(ScanStore(tmp_path / "scans"))
 
-    assert bare.engines("")["radio"] == {"available": False, "boards": []}
+    assert bare.engines("")["radio"] == {"available": False, "boards": [],
+                                         "services": service_module.radio_net.SERVICES}
     with pytest.raises(RadioRefused):
         bare.start_radio_survey("SIM7", "wifi", None)
 
@@ -238,7 +239,9 @@ def test_the_engines_name_each_board_a_job_can_use(tmp_path):
     service = ReconService(ScanStore(tmp_path / "scans"), boards=two)
 
     assert service.engines("")["radio"] == {"available": True, "boards": [
-        {"port": "SIM7", "version": "v1.20.0"}, {"port": "SIM8", "version": ""}]}
+        {"port": "SIM7", "version": "v1.20.0"}, {"port": "SIM8", "version": ""}],
+        "services": {"ssh": 22, "telnet": 23, "smtp": 25, "dns": 53, "http": 80, "https": 443,
+                     "rdp": 3389}}
 
 
 def test_a_board_has_one_job_at_a_time_and_another_board_has_its_own(tmp_path):

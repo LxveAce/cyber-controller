@@ -11,24 +11,12 @@ from tests.recon_fakes import (
     BOARD,
     SCANALL_START,
     STOP_LINE,
+    Clock,
     FakeBoards,
     ap_row,
     echo,
     station_row,
 )
-
-
-class Clock:
-    """Time that passes a little at each look, so that no wait takes a wait's time."""
-
-    def __init__(self, step: float = 0.01) -> None:
-        self.now, self.step, self.looks = 0.0, step, 0
-
-    def __call__(self) -> float:
-        self.now += self.step
-        self.looks += 1
-        assert self.looks < 200_000, "the survey went on waiting and did not end"
-        return self.now
 
 
 class Survey:

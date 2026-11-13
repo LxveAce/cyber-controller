@@ -15,12 +15,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import BinaryIO, Callable
 
-from . import builtin_scan, nmap_runner, radio
+from . import builtin_scan, nmap_runner, radio, radio_net
 from .builtin_scan import BuiltinOptions
 from .model import SCAN_ID_RE, Host, Scan, new_scan_id
 from .nmap_command import NmapCommand
 from .nmap_runner import NmapInfo
-from .radio import Boards, RadioRefused
+from .radio import BoardInfo, Boards, RadioRefused
+from .radio_net import NetScan
 from .radio_model import MAX_SIGHTINGS, Sighting, SurveyLog
 from .scan_store import ScanStore
 from .targets import TargetSet
@@ -74,6 +75,7 @@ class ReconService:
     def __init__(self, store: ScanStore, *, find_nmap=nmap_runner.find_nmap,
                  run_nmap=nmap_runner.run_scan, run_builtin=builtin_scan.run_scan,
                  boards: Boards | None = None, run_survey=radio.run_survey,
+                 run_net=radio_net.run_net_scan,
                  start_thread: Callable[[Callable[[], None], str], None] = _start_daemon_thread,
                  max_running: int = 2,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
@@ -84,6 +86,7 @@ class ReconService:
         self._run_builtin = run_builtin
         self._boards = boards
         self._run_survey = run_survey
+        self._run_net = run_net
         self._start_thread = start_thread
         self._max_running = max_running
         self._now = now
@@ -105,7 +108,7 @@ class ReconService:
             "builtin": {"available": True},
             "radio": {"available": bool(self.boards()), "boards": [
                 {"port": board.port, "version": board.version}
-                for board in self.boards()]},
+                for board in self.boards()], "services": dict(radio_net.SERVICES)},
         }
 
     def boards(self) -> list[radio.BoardInfo]:
@@ -145,6 +148,31 @@ class ReconService:
             RadioRefused: no such board is connected, or it already has a radio job.
         """
         chosen = radio.MODES[mode]
+        board, live = self._begin_on_board(port, chosen.label, chosen.command)
+        live.survey = SurveyLog()
+        return self._launch(live, lambda **hooks: self._run_survey(
+            self._boards, board, chosen, seconds,
+            take=lambda event_type, data: self._take(live, event_type, data), **hooks))
+
+    def start_radio_net(self, port: str, plan: NetScan, seconds: float | None) -> Scan:
+        """Have the board on *port* scan the network it has joined: a sweep, or every port of
+        one address. Returns the scan at once.
+
+        Raises:
+            RadioRefused: no such board is connected, or it already has a radio job.
+        """
+        board, live = self._begin_on_board(port, plan.label, plan.command, plan.targets)
+        # The board reports an address first and its open ports later, so a host comes more
+        # than once. The service's own hook for hosts only adds.
+        return self._launch(live, lambda on_host, **hooks: self._run_net(
+            self._boards, board, plan, seconds,
+            on_host=lambda host: self._put_host(live, host), **hooks))
+
+    def _begin_on_board(self, port: str, label: str, command: str,
+                        targets: list[str] | None = None) -> tuple[BoardInfo, _Live]:
+        """A new scan of the radio engine that holds the board on *port*. One board takes one
+        job at a time. *targets* is what the scan is pointed at, when that is known before the
+        board has said anything."""
         board = next((found for found in self.boards() if found.port == port), None)
         if board is None:
             raise RadioRefused(f"No board that runs Marauder is connected on {port}.")
@@ -152,11 +180,10 @@ class ReconService:
             if any(live.port == port for live in self._live.values()):
                 raise RadioRefused(f"The board on {port} already has a Recon job. Wait for it "
                                    "or stop it.")
-            live, _folder = self._begin("radio", chosen.label, chosen.command, [], board.scanner)
-            live.port, live.survey = port, SurveyLog()
-        return self._launch(live, lambda **hooks: self._run_survey(
-            self._boards, board, chosen, seconds,
-            take=lambda event_type, data: self._take(live, event_type, data), **hooks))
+            live, _folder = self._begin("radio", label, command, list(targets or []),
+                                        board.scanner)
+            live.port = port
+        return board, live
 
     def _begin(self, engine, label, command, targets, scanner):
         with self._lock:
@@ -231,12 +258,26 @@ class ReconService:
     def _on_host(self, live: _Live, host: Host) -> None:
         with self._lock:
             live.scan.hosts.append(host)
-            if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
-                live.saved_at = self._clock()
-                try:
-                    self.store.save(live.scan)
-                except OSError:
-                    log.warning("scan %s: hosts so far could not be saved", live.scan.id)
+            self._save_hosts_now_and_then(live)
+
+    def _put_host(self, live: _Live, host: Host) -> None:
+        """A host that is new, or one that is known and has changed. It takes the place of the
+        record with the same address."""
+        with self._lock:
+            known = [at for at, old in enumerate(live.scan.hosts) if old.key == host.key]
+            if known:
+                live.scan.hosts[known[0]] = host
+            else:
+                live.scan.hosts.append(host)
+            self._save_hosts_now_and_then(live)
+
+    def _save_hosts_now_and_then(self, live: _Live) -> None:
+        if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
+            live.saved_at = self._clock()
+            try:
+                self.store.save(live.scan)
+            except OSError:
+                log.warning("scan %s: hosts so far could not be saved", live.scan.id)
 
     def _take(self, live: _Live, event_type: str, data: dict) -> bool:
         """One parsed line of a survey's board. True when it was a sighting that was kept.
@@ -267,10 +308,12 @@ class ReconService:
                 final = replace(started, state="failed", message=message)
             else:
                 # The engine's record holds what only it knows: counts, warnings, script
-                # results. What the user asked for stays as it was recorded at the start.
+                # results. What the user asked for stays as it was recorded at the start. A
+                # board's scan has no targets until the board has printed its own subnet.
                 final = replace(
                     result, id=started.id, engine=started.engine, label=started.label,
-                    command=started.command or result.command, targets=started.targets,
+                    command=started.command or result.command,
+                    targets=started.targets or result.targets,
                     started_at=started.started_at, scanner=result.scanner or started.scanner,
                     hosts=result.hosts or started.hosts)
                 if final.state not in _ENDED:

@@ -68,6 +68,19 @@ STOP_LINE = "Stopping WiFi tran/recv"
 BOARD = BoardInfo("SIM7", "v1.20.0")
 
 
+class Clock:
+    """Time that passes a little at each look, so that no wait takes a wait's time."""
+
+    def __init__(self, step: float = 0.01) -> None:
+        self.now, self.step, self.looks = 0.0, step, 0
+
+    def __call__(self) -> float:
+        self.now += self.step
+        self.looks += 1
+        assert self.looks < 200_000, "the job went on waiting and did not end"
+        return self.now
+
+
 def echo(command: str) -> tuple:
     return ("info", {"message": "#" + command}, "#" + command)
 
@@ -79,6 +92,39 @@ def ap_row(bssid="02:00:00:aa:bb:01", name="HomeNet", rssi=-52, channel=6) -> tu
 
 def station_row(mac="02:00:00:cc:dd:01", ap="02:00:00:aa:bb:01") -> tuple:
     return ("client_found", {"client_mac": mac, "ap_mac": ap}, f"1: ap: {ap} -> sta: {mac}")
+
+
+# A scan of the joined network, as the parser hands its lines on.
+OWN_LEASE = [("net_self", {"ip": "192.168.1.50"}, "IP address: 192.168.1.50"),
+             ("net_self", {"gateway": "192.168.1.1"}, "Gateway: 192.168.1.1"),
+             ("net_self", {"netmask": "255.255.255.0"}, "Netmask: 255.255.255.0"),
+             ("net_self", {"mac": "02:00:00:11:22:33"}, "MAC: 02:00:00:11:22:33")]
+NET_START_LINES = {"ping": "StartingPing Scan. Stop with stopscan",
+                   "arp": "StartingARP Scan. Stop with stopscan",
+                   "service": "Startingport scan. Stop with stopscan",
+                   "ports": "StartingSelected: {address}. Stop with stopscan"}
+
+
+def net_started(command: str, scan: str, lease=OWN_LEASE, **more) -> list[tuple]:
+    """What a joined board prints when it takes *command* and starts *scan*."""
+    line = NET_START_LINES[scan].format(**more)
+    return [echo(command), ("net_scan_started", {"scan": scan, **more}, line), *lease]
+
+
+def host_up(ip: str, by: str = "ping") -> tuple:
+    return ("net_host_up", {"ip": ip, "by": by}, ip)
+
+
+def port_open(ip: str, port: int) -> tuple:
+    return ("net_port_open", {"ip": ip, "port": port}, f"{ip}: {port}")
+
+
+def port_progress(ip: str, port: int) -> tuple:
+    return ("net_progress", {"ip": ip, "port": port}, f"Checking IP: {ip} Port: {port}")
+
+
+def listed(index: int, ip: str) -> tuple:
+    return ("net_list_row", {"index": index, "ip": ip}, f"[{index}] {ip}")
 
 
 class FakeBoards:
@@ -118,7 +164,7 @@ class FakeBoards:
         # A survey asks this at each look at its board, so the count is how long it has gone
         # on. One that never ends fails here and does not leave its test waiting for ever.
         self.asked += 1
-        assert self.asked < 200_000, "the survey went on listening and did not end"
+        assert self.asked < 200_000, "the job went on and did not end"
         return self.is_connected
 
     def hear(self, port: str, event_type: str, data, line: str) -> None:

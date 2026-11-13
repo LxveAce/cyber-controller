@@ -9,13 +9,14 @@ from __future__ import annotations
 import csv
 import dataclasses
 import io
+import ipaddress
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, ContextManager
 
 from flask import Response, jsonify, request, send_file, session
 
 from src.core import safety
-from src.core.recon import builtin_scan, inventory, nmap_command, radio
+from src.core.recon import builtin_scan, inventory, nmap_command, radio, radio_net
 from src.core.recon import targets as target_parser
 from src.core.recon.compare import compare_scans
 from src.core.recon.model import Scan, scan_to_json
@@ -38,6 +39,16 @@ UNKNOWN_NOTE = "Cyber Controller could not tell whether these targets are on the
 # WiFiScan.cpp:7356 at v1.20.0 sets an active scan for the general Bluetooth scan.
 BLUETOOTH_NOTE = ("A Bluetooth scan on this firmware is an active one: the board sends scan "
                   "requests to the devices it hears.")
+JOINED_NOTE = ("The board scans the network it has joined, and prints its own address and "
+               "subnet when it starts.")
+SWEEP_NOTE = ("The board does not say when a sweep is finished. It runs until you stop it, or "
+              "for the length you set. A board with a screen shows Done there.")
+ARP_NOTE = ("The board does not say when a sweep is finished. With no length set, this one is "
+            "stopped after twice the time the firmware's own waits take for the subnet.")
+PORTS_NOTE = ("The board tries all 65,535 TCP ports of the address, one after the other. That "
+              "can take hours. The address has to be in the board's own list, which a ping "
+              "sweep or an ARP sweep fills.")
+_NET_NOTES = {"ping": SWEEP_NOTE, "arp": ARP_NOTE, "service": SWEEP_NOTE, "ports": PORTS_NOTE}
 
 _CSV_COLUMNS = ("address", "hostname", "mac", "vendor", "protocol", "port", "state", "service",
                 "product", "version")
@@ -79,6 +90,7 @@ class _Plan:
     board: str = ""
     mode: str = ""
     seconds: float | None = None
+    net: radio_net.NetScan | None = None
 
     def answer(self) -> dict:
         body: dict[str, Any] = {"level": self.level, "reasons": self.reasons, "notes": self.notes}
@@ -156,22 +168,51 @@ def _builtin_options(raw: object) -> builtin_scan.BuiltinOptions:
 
 
 def _radio_plan(data: dict) -> _Plan:
-    """A survey with a board: which board, what to listen for, and for how long."""
-    unknown = sorted(set(data) - {"engine", "board", "mode", "seconds", "confirm", "_csrf"})
-    if unknown:
-        raise _invalid(unknown[0], f"Unknown field for a board: {unknown[0]}.")
-    board = _text(data, "board", limit=_MAX_PORT_NAME, required=True)
+    """A job for a board: which board, what it listens for or scans, and for how long."""
     mode = data.get("mode")
-    if not isinstance(mode, str) or mode not in radio.MODES:
-        raise _invalid("mode", "The mode must be wifi or bluetooth.")
+    if not isinstance(mode, str) or mode not in (*radio.MODES, *radio_net.KINDS):
+        raise _invalid("mode", "The mode must be wifi, bluetooth, ping, arp, service or ports.")
+    # A field that belongs to another mode is refused, not passed over.
+    takes = {"service": {"service"}, "ports": {"address"}}.get(mode, set())
+    takes |= set() if mode == "ports" else {"seconds"}
+    unknown = sorted(set(data) - {"engine", "board", "mode", "confirm", "_csrf"} - takes)
+    if unknown:
+        raise _invalid(unknown[0], f"Unknown field for this mode: {unknown[0]}.")
+    board = _text(data, "board", limit=_MAX_PORT_NAME, required=True)
     seconds = data.get("seconds")
     low, high = _SURVEY_SECONDS
     if seconds is not None and (type(seconds) not in (int, float) or not low <= seconds <= high):
         raise _invalid("seconds", f"The length must be from {low} seconds to a day, or left out "
-                       "to listen until it is stopped.")
-    return _Plan("radio", radio.MODES[mode].label, "", "routine", [],
-                 [BLUETOOTH_NOTE] if mode == "bluetooth" else [], board=board, mode=mode,
-                 seconds=None if seconds is None else float(seconds))
+                       "to go on until it is stopped.")
+    length = None if seconds is None else float(seconds)
+    if mode in radio.MODES:
+        return _Plan("radio", radio.MODES[mode].label, "", "routine", [],
+                     [BLUETOOTH_NOTE] if mode == "bluetooth" else [], board=board, mode=mode,
+                     seconds=length)
+    net = radio_net.NetScan(mode, service=_net_service(data) if mode == "service" else "",
+                            address=_net_address(data) if mode == "ports" else "")
+    return _Plan("radio", net.label, "", "routine", [], [JOINED_NOTE, _NET_NOTES[mode]],
+                 board=board, mode=mode, seconds=length, net=net)
+
+
+def _net_service(data: dict) -> str:
+    service = data.get("service")
+    if not isinstance(service, str) or service not in radio_net.SERVICES:
+        raise _invalid("service", "The service must be one of "
+                       + ", ".join(sorted(radio_net.SERVICES)) + ".")
+    return service
+
+
+def _net_address(data: dict) -> str:
+    """The one address whose ports are tried, as the board prints it."""
+    address = data.get("address")
+    if isinstance(address, str):
+        try:
+            return str(ipaddress.IPv4Address(address.strip()))
+        except ValueError:
+            pass
+    raise _invalid("address", "Enter one IPv4 address that the board has found, such as "
+                   "192.168.1.20.")
 
 
 def _plan(data: object, *, starting: bool) -> _Plan:
@@ -422,6 +463,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                                     "Cyber Controller is closing, so this was not started."}), 503
                 if plan.engine == "nmap":
                     scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap)
+                elif plan.net is not None:
+                    scan = service.start_radio_net(plan.board, plan.net, plan.seconds)
                 elif plan.engine == "radio":
                     scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds)
                 else:
@@ -434,7 +477,11 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             return jsonify({"error": "not_saved", "message":
                             "The scan could not be started: its folder could not be written."}), 500
         if plan.engine == "radio":
-            record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode)
+            what = {key: value for key, value in (("service", plan.net and plan.net.service),
+                                                  ("address", plan.net and plan.net.address))
+                    if value}
+            record("recon_start", scan=scan.id, engine="radio", board=plan.board, mode=plan.mode,
+                   **what)
         else:
             record("recon_start", scan=scan.id, engine=plan.engine, targets=plan.targets_text,
                    level=plan.level)

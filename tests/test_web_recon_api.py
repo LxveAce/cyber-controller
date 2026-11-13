@@ -19,6 +19,7 @@ from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.recon.model import Hostname, Scan, scan_from_json  # noqa: E402
 from src.core.recon.nmap_command import SCRIPT_NAMES_NOTE  # noqa: E402
+from src.core.recon.radio_net import SERVICES  # noqa: E402
 from src.core.recon.radio_model import SurveyLog  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
@@ -31,7 +32,12 @@ from tests.recon_fakes import (  # noqa: E402
     Engine,
     FakeBoards,
     ap_row,
+    echo,
     host,
+    host_up,
+    listed,
+    net_started,
+    port_open,
     station_row,
 )
 
@@ -175,7 +181,8 @@ def test_every_changing_route_refuses_a_request_without_the_csrf_token(rig, meth
 def test_engines_says_what_this_computer_has(rig):
     assert rig.get("/api/recon/engines").get_json() == {
         "nmap": {"available": True, "path": NMAP.path, "version": "7.95"},
-        "builtin": {"available": True}, "radio": {"available": False, "boards": []}}
+        "builtin": {"available": True},
+        "radio": {"available": False, "boards": [], "services": SERVICES}}
     rig.nmap = None
     assert rig.get("/api/recon/engines").get_json()["nmap"] == {
         "available": False, "path": "", "version": ""}
@@ -697,12 +704,15 @@ def stopped(rig, scan_id):
 
 
 def test_the_engines_name_the_boards_that_can_listen(rig):
-    assert rig.get("/api/recon/engines").get_json()["radio"] == {"available": False, "boards": []}
+    assert rig.get("/api/recon/engines").get_json()["radio"] == {
+        "available": False, "boards": [], "services": SERVICES}
 
     plugged(rig)
 
     assert rig.get("/api/recon/engines").get_json()["radio"] == {"available": True, "boards": [
-        {"port": "SIM7", "version": "v1.20.0"}]}
+        {"port": "SIM7", "version": "v1.20.0"}], "services": SERVICES}
+    assert list(SERVICES.items()) == [("ssh", 22), ("telnet", 23), ("smtp", 25), ("dns", 53),
+                                      ("http", 80), ("https", 443), ("rdp", 3389)]
 
 
 def test_a_survey_is_started_on_a_board_and_recorded(rig):
@@ -937,3 +947,184 @@ def test_a_scan_whose_files_cannot_be_read_is_named_and_the_rest_is_given(rig):
     assert built["unreadable"] == [bad["id"]]
     assert [known["key"] for known in built["hosts"]] == ["10.0.0.5"]
     assert built["hosts"][0]["scans"] == [good["id"]]
+
+
+# ── a board that scans the network it has joined ───────────────────────
+
+PING = {"engine": "radio", "board": "SIM7", "mode": "ping"}
+SSH = {"engine": "radio", "board": "SIM7", "mode": "service", "service": "ssh"}
+PORTS = {"engine": "radio", "board": "SIM7", "mode": "ports", "address": "192.168.1.20"}
+
+
+def joined(rig):
+    """A plugged-in board that is on a network and starts each scan it is sent."""
+    plugged(rig)
+    for command, scan in (("pingscan", "ping"), ("arpscan", "arp"), ("portscan -s ssh", "service")):
+        rig.boards.answers[command] = net_started(command, scan)
+    rig.boards.answers["list -i"] = [echo("list -i"), listed(0, "192.168.1.7"),
+                                     listed(1, "192.168.1.20")]
+    rig.boards.answers["portscan -a -t 1"] = net_started("portscan -a -t 1", "ports",
+                                                         address="192.168.1.20")
+    return rig
+
+
+def sweeping(rig, body=PING, sent=1):
+    scan = joined(rig).start(body)["scan"]
+    wait_until(lambda: rig.boards.watched() == 1 and len(rig.boards.sent) >= sent)
+    return scan
+
+
+def test_a_sweep_is_started_on_a_board_and_recorded(rig):
+    scan = sweeping(rig)
+
+    assert (scan["engine"], scan["state"], scan["label"], scan["command"], scan["targets"]) == (
+        "radio", "running", "Ping sweep", "pingscan", [])
+    assert rig.boards.sent == [("SIM7", "pingscan")]
+    assert rig.audit.records[-1] == ("recon_start", {
+        "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
+        "board": "SIM7", "mode": "ping"})
+
+
+def test_the_hosts_of_a_sweep_come_with_its_scan_while_it_runs_and_after(rig):
+    scan = sweeping(rig, SSH)
+    rig.boards.hear("SIM7", *host_up("192.168.1.7", "arp"))
+    rig.boards.hear("SIM7", *port_open("192.168.1.7", 22))
+    wait_until(lambda: [len(found["ports"]) for found in rig.get(
+        f"/api/recon/scans/{scan['id']}").get_json()["scan"]["hosts"]] == [1])
+
+    done = stopped(rig, scan["id"])["scan"]
+
+    assert (done["state"], done["label"], done["command"]) == (
+        "done", "Service sweep (ssh)", "portscan -s ssh")
+    assert done["targets"] == ["192.168.1.0/24"]
+    (found,) = done["hosts"]
+    assert (found["status"], found["reason"], found["addresses"][0]["addr"]) == (
+        "up", "marauder-arp-cache-hit", "192.168.1.7")
+    (port,) = found["ports"]
+    assert (port["port"], port["state"], port["reason"], port["service"]["name"],
+            port["service"]["method"]) == (22, "open", "connect-success", "ssh", "table")
+    (warning,) = done["warnings"]
+    assert "does not say when a sweep is finished" in warning
+    assert rig.audit.records[-2][1]["service"] == "ssh"
+    assert rig.boards.sent == [("SIM7", "portscan -s ssh"), ("SIM7", "stopscan")]
+
+
+def test_every_port_of_an_address_is_started_from_the_board_s_list(rig):
+    scan = sweeping(rig, PORTS, sent=2)
+
+    assert (scan["label"], scan["command"]) == ("All ports of 192.168.1.20", "")
+    assert rig.boards.sent == [("SIM7", "list -i"), ("SIM7", "portscan -a -t 1")]
+    assert rig.audit.records[-1][1] == {
+        "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "radio",
+        "board": "SIM7", "mode": "ports", "address": "192.168.1.20"}
+    done = stopped(rig, scan["id"])["scan"]
+    assert (done["state"], done["command"]) == ("cancelled", "portscan -a -t 1")
+
+
+def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
+    joined(rig)
+    scan = rig.start({**PORTS, "address": "192.168.1.99"})["scan"]
+    wait_until(lambda: scan["id"] not in rig.service._live, seconds=10)
+
+    done = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
+
+    assert done["state"] == "failed" and "Run a sweep first." in done["message"]
+    assert rig.boards.sent == [("SIM7", "list -i")]
+
+
+@pytest.mark.parametrize("body, notes", [
+    (PING, [recon_api.JOINED_NOTE, recon_api.SWEEP_NOTE]),
+    ({**PING, "mode": "arp"}, [recon_api.JOINED_NOTE, recon_api.ARP_NOTE]),
+    (SSH, [recon_api.JOINED_NOTE, recon_api.SWEEP_NOTE]),
+    (PORTS, [recon_api.JOINED_NOTE, recon_api.PORTS_NOTE]),
+], ids=["ping", "arp", "service", "ports"])
+def test_the_check_of_a_scan_by_a_board_says_what_the_board_will_do(rig, body, notes):
+    assert rig.post("/api/recon/check", body).get_json() == {
+        "level": "routine", "reasons": [], "notes": notes}
+
+
+@pytest.mark.parametrize("change, field", [
+    ({"mode": "service"}, "service"), ({"mode": "service", "service": "gopher"}, "service"),
+    ({"mode": "service", "service": "SSH"}, "service"),
+    ({"mode": "service", "service": 22}, "service"),
+    ({"mode": "ports"}, "address"), ({"mode": "ports", "address": "192.168.1"}, "address"),
+    ({"mode": "ports", "address": "192.168.1.0/24"}, "address"),
+    ({"mode": "ports", "address": "router.lan"}, "address"),
+    ({"mode": "ports", "address": "192.168.01.20"}, "address"),
+    ({"mode": "ports", "address": ["192.168.1.20"]}, "address"),
+    ({"mode": "ports", "address": "192.168.1.20", "seconds": 60}, "seconds"),
+    ({"mode": "ports", "address": "192.168.1.20", "service": "ssh"}, "service"),
+    ({"mode": "ping", "service": "ssh"}, "service"),
+    ({"mode": "ping", "address": "192.168.1.20"}, "address"),
+    ({"mode": "arp", "seconds": 4}, "seconds"),
+    ({"mode": "service", "service": "ssh", "address": "192.168.1.20"}, "address"),
+    ({"mode": "wifi", "service": "ssh"}, "service"), ({"mode": "sweep"}, "mode"),
+    ({"mode": "ping", "targets": "192.168.1.0/24"}, "targets"),
+], ids=["no service", "a service the firmware does not know", "a service in capitals",
+        "a service that is a number", "no address", "an address cut short", "a subnet",
+        "a name", "an address with a leading nought", "an address in a list",
+        "a length for every port", "a service for every port", "a service for a ping sweep",
+        "an address for a ping sweep", "a length too short", "an address for a service sweep",
+        "a service for a survey", "an unknown mode", "targets for a board"])
+def test_a_request_for_a_board_s_scan_that_is_wrong_starts_nothing_and_names_the_field(
+        rig, change, field):
+    joined(rig)
+    for path in ("/api/recon/check", "/api/recon/scans"):
+        refused = rig.post(path, {"engine": "radio", "board": "SIM7", **change})
+
+        assert refused.status_code == 400, refused.get_json()
+        assert (refused.get_json()["error"], refused.get_json()["field"]) == ("invalid", field)
+    assert rig.boards.sent == [] and rig.service.list() == []
+
+
+def test_an_address_is_taken_with_spaces_round_it_and_a_sweep_takes_a_length(rig, monkeypatch):
+    asked = []
+    start = rig.service.start_radio_net
+
+    def noted(port, plan, seconds):
+        asked.append((port, plan.kind, plan.service, plan.address, seconds))
+        return start(port, plan, seconds)
+
+    monkeypatch.setattr(rig.service, "start_radio_net", noted)
+    joined(rig)
+
+    for body in ({**PORTS, "address": " 192.168.1.20 "}, {**PING, "seconds": 30},
+                 {**SSH, "seconds": 7.5}, {**PING, "mode": "arp"}):
+        scan = rig.start(body)["scan"]
+        stopped(rig, scan["id"])
+
+    assert asked == [("SIM7", "ports", "", "192.168.1.20", None), ("SIM7", "ping", "", "", 30.0),
+                     ("SIM7", "service", "ssh", "", 7.5), ("SIM7", "arp", "", "", None)]
+
+
+def test_a_board_that_listens_takes_no_scan_of_its_network_and_the_other_way(rig):
+    survey = listening(rig)
+    joined(rig)
+
+    refused = rig.post("/api/recon/scans", PING)
+
+    assert refused.status_code == 409 and refused.get_json()["error"] == "board"
+    stopped(rig, survey["id"])
+    sweep = sweeping(rig)
+    again = rig.post("/api/recon/scans", WIFI)
+    assert again.status_code == 409 and "already has a Recon job" in again.get_json()["message"]
+    stopped(rig, sweep["id"])
+
+
+def test_a_sweep_s_hosts_are_in_the_inventory_and_in_its_exports(rig):
+    scan = sweeping(rig)
+    rig.boards.hear("SIM7", *host_up("192.168.1.7"))
+    wait_until(lambda: rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]["hosts"])
+    stopped(rig, scan["id"])
+
+    built = rig.get("/api/recon/inventory").get_json()
+    as_json = rig.get(f"/api/recon/scans/{scan['id']}/export?format=json").get_json()
+    as_csv = rig.get(f"/api/recon/scans/{scan['id']}/export?format=csv").get_data(as_text=True)
+    as_xml = rig.get(f"/api/recon/scans/{scan['id']}/export?format=xml")
+
+    assert [(known["key"], known["scans"]) for known in built["hosts"]] == [
+        ("192.168.1.7", [scan["id"]])]
+    assert as_json["hosts"][0]["addresses"][0]["addr"] == "192.168.1.7"
+    assert as_json["sightings"] == []
+    assert as_csv.split("\r\n")[0].startswith("address,hostname") and "192.168.1.7" in as_csv
+    assert as_xml.status_code == 404 and as_xml.get_json()["error"] == "no_xml"
