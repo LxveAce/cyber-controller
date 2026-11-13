@@ -16,6 +16,10 @@ _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u0
                      re.IGNORECASE)
 
 
+#: The folders this run of the app has kept to the person's account already.
+_KEPT_TO_THE_ACCOUNT: set = set()
+
+
 def is_device_name(name: str) -> bool:
     """True for a file name that Windows can take for a device: one of its device names, by
     itself or with anything after a dot.
@@ -74,10 +78,16 @@ class Kept(NamedTuple):
     ending: str = ".bin"
 
     def folder(self) -> str:
-        """The folder's path. It is made on first use, for the person's account only."""
+        """The folder's path. It is made on first use, for the person's account only.
+
+        Keeping a path to one account starts a program on Windows, and this is asked with
+        every name that is looked up. So it is done when this run of the app first asks for
+        the folder, and again whenever the folder has to be made."""
         d = os.path.join(os.path.expanduser("~"), ".cyber-controller", self.name)
-        os.makedirs(d, exist_ok=True)
-        secure_dir(d)
+        if d not in _KEPT_TO_THE_ACCOUNT or not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+            secure_dir(d)
+            _KEPT_TO_THE_ACCOUNT.add(d)
         return d
 
     def free_path(self, stem: str) -> str:
