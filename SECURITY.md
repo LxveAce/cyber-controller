@@ -59,6 +59,16 @@ is appreciated.
   A gate that is set is asked again before a change: the password, the key in its drive or the recovery
   code. A wrong answer there counts toward the lockout and not toward the duress wipe, because the
   session is already open.
+- **Where a key is looked for:** in the top folder of every removable drive. On Windows also of
+  every drive that reports as fixed and is not on the same volume as Windows, the gate's settings or
+  the vault. An external SSD reports as fixed, and so do many large sticks, so the app cannot tell
+  such a drive from one that stays in the computer. A key on a drive that stays in is always
+  present: under the policies `key` and `either` the app then opens for whoever starts it, and under
+  `both` the password is all that is asked. Every list of drives marks a drive that reports as
+  fixed, and `--gate-status` says where the present key is. Nothing is remembered about where a key
+  was made, so a drive that comes back under another letter is still found. The key file is read by
+  its fixed name and checked against the gate's verifier, so a file that someone else puts on a
+  drive is not a key. Nothing else on a drive is read.
 - **Brute-force hardening:** failed unlocks increment a counter persisted in the ACL'd gate state
   (survives restart) with an exponential-backoff lockout window; password comparison is constant-time.
   The web sign-in keeps a count of its own in a file beside it, with the same back-off, so failed web
