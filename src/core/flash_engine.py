@@ -1,17 +1,13 @@
 """Route firmware profiles to flash_core and the device backends. The core checks
 download hosts and paths and stages verified bundle files before flashing.
 
-This is a thin, UI-facing orchestrator over the hardware-validated
-:mod:`src.core.flash_core` (esptool plumbing, 15 firmware profiles, SSRF + path-
-traversal hardening, TOCTOU-safe suicide-bundle flashing) and the real backend
-modules under :mod:`src.core.backends` (ADB, SD-image). It keeps the stable public
-surface the UIs call — ``FlashEngine.flash/backup/status`` and
-``FirmwareProfile.from_file`` — but routes the actual work to the proven code.
+For esptool writes the engine relies on these rules.
 
     * esptool ``write_flash -z --flash_size detect --before default_reset
       --after hard_reset`` (the ``--flash_size detect`` patch prevents a 4MB board
       boot-looping on a 16MB-header image — the single most important reliability flag);
-    * chip auto-detection via ``esptool chip_id`` (never hardcoded);
+    * the board is asked for its chip and flash size with ``esptool flash_id`` before every
+      flash, and what it says counts over the chip a profile names;
     * correct per-chip bootloader offsets (0x1000 / 0x0 / **0x2000 for C5**);
     * child-process kill+reap on error so the serial port is released.
 """
