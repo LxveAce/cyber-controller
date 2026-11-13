@@ -1,0 +1,128 @@
+"""What of a device command may be written into the activity log.
+
+A command is recorded as typed, except for a password in it. Which commands carry one is read from
+the firmware command tables (``src/protocols``). The entry ``join -a <idx> -p <pwd>`` says that
+for ``join`` the word after ``-p`` is a password, and ``apcred <ssid> <pwd>`` that the second word
+after ``apcred`` is one. ``ALSO`` holds the commands that carry one and are in no table.
+
+Whatever the firmware, what follows a word that names a secret is taken out too: ``--password x``,
+``ap_psk x``, ``token=x``.
+
+The command is cut at the password and ``[removed]`` is put in its place. Everything from there to
+the end goes with it, because a password may hold spaces and where it ends cannot be told.
+
+A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
+A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
+at the start of the password or before it and never after.
+
+Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
+command that is in no table and names no secret is recorded as typed.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from itertools import takewhile
+
+from src.protocols import get_protocol, list_protocols
+
+REMOVED = "[removed]"
+#: A placeholder of a command table with one of these names stands for a password.
+SECRET_NAMES = frozenset({"password", "pwd", "pass", "passphrase", "psk", "token"})
+#: Commands that carry a password and are in no table: the answer to a Dead Man's Switch gate,
+#: and the ESP-AT command that joins a network.
+ALSO = ("unlock <password>", 'AT+CWJAP="<ssid>","<pwd>"')
+#: The words a command starts with, the flag its password follows (None when the password is
+#: counted from the start), and how many fields after that the password comes.
+Rule = tuple[tuple[str, ...], str | None, int]
+
+_SAID = SECRET_NAMES | {"passwd", "secret", "key"}
+_PLACEHOLDER = re.compile(r"[<\[]([^<>\[\]]*)[>\]]")
+_NAME = re.compile(r"-{0,2}[A-Za-z][A-Za-z0-9_-]*")
+_WORD = re.compile(r"\S+")
+_AT = re.compile(r"\s*AT\+", re.IGNORECASE)
+
+
+def _fields(line: str) -> list[tuple[int, str]]:
+    """*line* as its fields, each with where it starts. An AT command is its name and the
+    arguments between its commas. Any other line is its words."""
+    if not _AT.match(line):
+        return [(found.start(), found.group()) for found in _WORD.finditer(line)]
+    name, equals, arguments = line.partition("=")
+    fields = [(len(name) - len(name.lstrip()), name.strip())]
+    start = len(name) + 1
+    for argument in arguments.split(",") if equals else ():
+        fields.append((start, argument))
+        start += len(argument) + 1
+    return fields
+
+
+def _holds_password(field: str) -> bool:
+    return any(name.lower() in SECRET_NAMES for name in _PLACEHOLDER.findall(field))
+
+
+def _names_a_secret(word: str) -> bool:
+    """Whether *word* is a flag or the name of a setting that says a secret follows it."""
+    return bool(_NAME.fullmatch(word)) and not _SAID.isdisjoint(re.split("[_-]+", word.lower()))
+
+
+def rule_for(template: str) -> Rule | None:
+    """Where the password is in a command of this table entry. None for an entry with none.
+
+    Raises:
+        ValueError: the entry starts with no word a command could be told by, so its rule would
+            take the end off every command there is.
+    """
+    fields = [text for _start, text in _fields(template)]
+    at = next((i for i, field in enumerate(fields) if _holds_password(field)), None)
+    if at is None:
+        return None
+    head = tuple(field.lower() for field in takewhile(
+        lambda field: not field.startswith("-") and not _PLACEHOLDER.search(field), fields))
+    if not head:
+        raise ValueError(f"{template!r} starts with no word of its own")
+    flag = next((i for i in range(at - 1, len(head) - 1, -1) if fields[i].startswith("-")), None)
+    if flag is None:
+        return head, None, at
+    return head, fields[flag].lower(), at - flag
+
+
+@lru_cache(maxsize=1)
+def _rules() -> frozenset[Rule]:
+    templates = [info.name for name in list_protocols()
+                 for info in get_protocol(name).get_commands()]
+    return frozenset(filter(None, map(rule_for, (*templates, *ALSO))))
+
+
+def _cut(command: str) -> int | None:
+    """Where the first password in *command* starts, or None."""
+    fields = _fields(command)
+    words = [text.lower() for _start, text in fields]
+    starts = []
+    for head, flag, offset in _rules():
+        if tuple(words[:len(head)]) != head:
+            continue
+        if flag is None:
+            at = offset
+        elif flag in words:
+            at = words.index(flag) + offset
+        else:
+            continue
+        if at < len(fields):
+            starts.append(fields[at][0])
+    for index, (start, text) in enumerate(fields):
+        name, equals, value = text.partition("=")
+        if not _names_a_secret(name):
+            continue
+        if equals and value:
+            starts.append(start + len(name) + 1)
+        elif index + 1 < len(fields):
+            starts.append(fields[index + 1][0])
+    return min(starts, default=None)
+
+
+def without_secrets(command: str) -> tuple[str, bool]:
+    """*command* as it may be recorded, and whether a password was taken out of it."""
+    cut = _cut(command)
+    return (command, False) if cut is None else (command[:cut] + REMOVED, True)
