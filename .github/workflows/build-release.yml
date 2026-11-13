@@ -182,10 +182,13 @@ jobs:
           sudo apt-get install -y libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 \
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 xvfb xauth
+      # PyInstaller and its hooks at the versions requirements-build-windows.txt pins, here and
+      # in the two jobs below, so every platform is frozen by the same tool. The rest of what
+      # these jobs install has no pinned list: one has to be made on the system it is for.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller pyelftools
+          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools
           pip install ".[desktop]"
       - name: Build executable
         run: python build.py
@@ -236,7 +239,8 @@ jobs:
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 xvfb xauth
           /usr/bin/python3 -m venv --system-site-packages .linux-build-venv
           .linux-build-venv/bin/python -m pip install --upgrade pip
-          .linux-build-venv/bin/python -m pip install pyinstaller pyelftools ".[desktop]"
+          .linux-build-venv/bin/python -m pip install \
+            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools ".[desktop]"
       - name: Build and verify native ARM executable
         run: |
           .linux-build-venv/bin/python build.py
@@ -278,7 +282,7 @@ jobs:
         # macos-latest image no longer ships it preinstalled.
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller pillow
+          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pillow
           pip install ".[desktop]"
       - name: Build executable
         run: python build.py

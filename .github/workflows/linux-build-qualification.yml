@@ -118,7 +118,8 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip 2>&1 | tee evidence/pip-x64.log
-          pip install pyinstaller pyelftools 2>&1 | tee -a evidence/pip-x64.log
+          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools 2>&1 \
+            | tee -a evidence/pip-x64.log
           pip install ".[desktop]" 2>&1 | tee -a evidence/pip-x64.log
           pip freeze > evidence/pip-freeze-x64.txt
       - name: Build the frozen binary (build.py; no app launch)
@@ -207,7 +208,8 @@ jobs:
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
           /usr/bin/python3 -m venv --system-site-packages .linux-build-venv
           .linux-build-venv/bin/python -m pip install --upgrade pip 2>&1 | tee evidence/pip-arm64.log
-          .linux-build-venv/bin/python -m pip install pyinstaller pyelftools ".[desktop]" 2>&1 \
+          .linux-build-venv/bin/python -m pip install \
+            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools ".[desktop]" 2>&1 \
             | tee -a evidence/pip-arm64.log
           .linux-build-venv/bin/python -m pip freeze > evidence/pip-freeze-arm64.txt
       - name: Build the frozen binary (build.py; no app launch)

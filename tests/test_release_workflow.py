@@ -3,8 +3,10 @@ staged build from ever mutating a published release or building the wrong source
 the YAML, no GitHub calls. If one of these fails, the release pipeline lost a safety property."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -246,6 +248,116 @@ def test_windows_job_pins_the_installer_compiler_and_checks_it_before_running_it
     assert "$Env:ISCC" in _windows("Build installer")
     assert "Inno Setup 6" not in "\n".join(_run_blocks("build-windows")), \
         "no path that assumes where some version installs itself"
+
+
+# -- PyInstaller: one version in every job that freezes the app ------------------------------
+
+WORKFLOWS = sorted((_ROOT / ".github" / "workflows").glob("*.yml"))
+PINNED_LIST = _ROOT / "requirements-build-windows.txt"
+FREEZERS = ("pyinstaller", "pyinstaller-hooks-contrib")
+#: The jobs that install PyInstaller by name. The Windows release job installs the pinned list.
+NAMES_PYINSTALLER = {
+    ("build-release.yml", "build-linux"),
+    ("build-release.yml", "build-linux-arm"),
+    ("build-release.yml", "build-macos"),
+    ("linux-build-qualification.yml", "build-linux-x64"),
+    ("linux-build-qualification.yml", "build-linux-arm64"),
+}
+
+
+def _pinned(name):
+    """The version requirements-build-windows.txt pins *name* at."""
+    lines = [line.strip().lower() for line in PINNED_LIST.read_text(encoding="utf-8").splitlines()]
+    found = [line.partition("==")[2] for line in lines if line.startswith(name + "==")]
+    assert len(found) == 1 and found[0], f"{name} is pinned {len(found)} times in the build list"
+    return found[0]
+
+
+def _pip_installs(run):
+    """What each ``pip install`` of a run block asks for: one list of words per command.
+
+    A command ends at the end of its line, a backslash carries it on to the next, and what
+    follows a pipe or a redirection is not part of it. A ``>`` ends the command only after a
+    space, because ``pyinstaller>=6`` is one word.
+    """
+    commands = []
+    for line in run.replace("\\\n", " ").splitlines():
+        found, rest = line.partition("pip install ")[1:]
+        if found:
+            asked = re.split(r"\s(?:\||2>&1|&&|;|>)", " " + rest, maxsplit=1)[0]
+            commands.append([word.strip("\"'") for word in asked.split()])
+    return commands
+
+
+def _freezer(word):
+    """*word* in the form the build list writes it, when it asks for PyInstaller or its hooks."""
+    word = word.lower().replace("_", "-")
+    return word if re.match(r"pyinstaller(-hooks-contrib)?(?![a-z0-9-])", word) else None
+
+
+def _freezers_asked_for():
+    """{(workflow, job): what its ``pip install`` commands say of PyInstaller and its hooks}."""
+    asked = {}
+    for path in WORKFLOWS:
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for job, body in jobs.items():
+            words = {_freezer(word) for step in body["steps"] if "run" in step
+                     for command in _pip_installs(step["run"]) for word in command}
+            if words - {None}:
+                asked[(path.name, job)] = words - {None}
+    return asked
+
+
+def test_how_a_run_block_is_read_for_its_pip_installs():
+    run = ("python -m pip install --upgrade pip 2>&1 | tee log\n"
+           ".venv/bin/python -m pip install \\\n"
+           "  PyInstaller==1 'pkg[extra]' \".[desktop]\" 2>&1 \\\n"
+           "  | tee -a log\n"
+           "pip install one two && pip freeze > out.txt\n"
+           "pip install \"three>=3\" four>4 > out.txt\n"
+           "pip freeze\n")
+
+    assert _pip_installs(run) == [["--upgrade", "pip"],
+                                  ["PyInstaller==1", "pkg[extra]", ".[desktop]"],
+                                  ["one", "two"],
+                                  ["three>=3", "four>4"]]
+
+
+@pytest.mark.parametrize("word, read_as", [
+    ("pyinstaller", "pyinstaller"),
+    ("PyInstaller==6.0", "pyinstaller==6.0"),
+    ("pyinstaller>=6", "pyinstaller>=6"),
+    ("pyinstaller[completion]", "pyinstaller[completion]"),
+    ("pyinstaller_hooks_contrib==2026.1", "pyinstaller-hooks-contrib==2026.1"),
+    ("pyinstaller-hooks-contrib", "pyinstaller-hooks-contrib"),
+    ("pyinstaller-versionfile", None),
+    ("pyinstallerx", None),
+    ("pyelftools", None),
+    (".[desktop]", None),
+])
+def test_which_words_ask_for_pyinstaller(word, read_as):
+    assert _freezer(word) == read_as
+
+
+def test_the_jobs_that_name_pyinstaller_are_the_ones_known_here():
+    """A job that starts to install PyInstaller, or stops, is looked at before this passes."""
+    assert set(_freezers_asked_for()) == NAMES_PYINSTALLER
+
+
+@pytest.mark.parametrize("where", sorted(NAMES_PYINSTALLER), ids="/".join)
+def test_pyinstaller_is_at_the_version_of_the_build_list_in_every_job(where):
+    """One tool freezes every platform. With no version a job takes whatever is newest on the
+    day, and PyInstaller 7 refuses the one-file windowed build that build.py asks for on macOS."""
+    pinned = {f"{name}=={_pinned(name)}" for name in FREEZERS}
+
+    assert _freezers_asked_for()[where] == pinned, (
+        f"{where[1]} in {where[0]} does not install PyInstaller as "
+        f"requirements-build-windows.txt pins it: {sorted(pinned)}")
+
+
+def test_the_build_list_pins_pyinstaller_and_its_hooks_at_a_version():
+    for name in FREEZERS:
+        assert re.fullmatch(r"\d+(\.\d+)+", _pinned(name)), f"{name} is not at one version"
 
 
 def test_the_tag_has_to_be_the_source_version_and_has_no_default():

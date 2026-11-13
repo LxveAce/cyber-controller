@@ -14,6 +14,10 @@
 # scripts/smoke_web.py). To move a version, make the list again the same way, build, run both
 # checks on the result and commit the new list with it. tests/test_build_requirements.py fails
 # when pyproject.toml asks for something this list does not pin.
+#
+# The Linux and macOS jobs install pyinstaller and pyinstaller-hooks-contrib at the versions
+# pinned here, by name. tests/test_release_workflow.py fails when a job and this list differ,
+# so a new version goes into both in one commit.
 altgraph==0.17.5
 bidict==0.24.1
 blinker==1.9.0
