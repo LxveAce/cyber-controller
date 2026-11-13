@@ -57,5 +57,5 @@ def test_default_backup_and_tool_locations_stay_inside_the_throwaway_home(monkey
     from src.core import backup, tool_installer
 
     monkeypatch.delenv("CC_TOOLS_DIR", raising=False)
-    assert _inside_test_home(backup._data_dir())
+    assert _inside_test_home(backup.folder())
     assert _inside_test_home(tool_installer.default_tools_dir())
