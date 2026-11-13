@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core import backup as flash_backups
-from src.core import flash_core, profile_loader
+from src.core import flash_core, kept_files, profile_loader
 
 log = logging.getLogger(__name__)
 
@@ -1768,7 +1768,7 @@ class FlashEngine:
                 return ended(_esptool_said("Backup failed.", said), chip=board.chip)
             return ended(f"Backup failed. The file came out {got} bytes long, and the flash has "
                          f"{int(size, 16)}. It was removed.", chip=board.chip)
-        flash_backups._secure_file(path)
+        kept_files.secure_file(path)
         try:
             sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
                                            size_detected=detected, label=label)

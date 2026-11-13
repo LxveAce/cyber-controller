@@ -7,7 +7,8 @@ that was on the board, Wi-Fi passwords and keys among it, so the folder and both
 read by the person's own account and by no other.
 
 Reading a board into a backup and writing one back are the flash engine's
-(``FlashEngine.backup_outcome`` and ``restore_outcome``). This module is the store.
+(``FlashEngine.backup_outcome`` and ``restore_outcome``). This module is the store. What it
+does as a folder of the app's own is ``kept_files``.
 """
 
 from __future__ import annotations
@@ -16,68 +17,27 @@ import os
 import time
 from typing import Optional
 
+from src.core import kept_files
 from src.core.flash_core import _sha256_file
+
+_STORE = kept_files.Kept("backups")
 
 
 def folder() -> str:
     """The folder backups are kept in: ``backups`` in the app's own folder. It is made on first
     use, for the person's account only."""
-    d = os.path.join(os.path.expanduser("~"), ".cyber-controller", "backups")
-    os.makedirs(d, exist_ok=True)
-    _secure_dir(d)
-    return d
-
-
-def _safe_filename(text: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in text)
-
-
-def _secure_dir(path: str) -> None:
-    """Make the backups dir owner-only — 0o700 on POSIX, an owner-only NTFS ACL on Windows.
-
-    A full flash dump includes the NVS partition (Wi-Fi SSIDs/PSKs and other device secrets), so the
-    folder must not stay world-readable: under the usual umask 022 os.makedirs yields 0755, and any
-    second local account on a shared *nix host could read the dumps. Mirrors the sibling secret
-    stores (audit_trail/vault). Best-effort: a perms failure never blocks a backup."""
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass  # no POSIX perms (Windows) — the ACL below is the enforcement there
-    try:
-        from src.security.win_acl import secure_dir
-        secure_dir(path)
-    except Exception:
-        pass
-
-
-def _secure_file(path: str) -> None:
-    """Restrict a backup artifact (the .bin dump or .meta sidecar) to the current user — 0o600 on
-    POSIX, an owner-only NTFS ACL on Windows. The dump carries NVS secrets and the sidecar discloses
-    port/chip; without this both land 0644 (world-readable) under the usual umask. Best-effort."""
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
-    try:
-        from src.security.win_acl import restrict_to_current_user
-        restrict_to_current_user(path)
-    except Exception:
-        pass
+    return _STORE.folder()
 
 
 def new_path(chip: str, label: str = "", *, now: Optional[float] = None) -> str:
     """The path of a backup that is about to be taken: the chip, the time to the second, and the
     label when one is given. A label is kept to letters, digits, dash, underscore and dot. A
     name that is taken gets a number after it."""
-    parts = [_safe_filename(chip) or "board", time.strftime("%Y%m%d_%H%M%S", time.localtime(now))]
+    parts = [kept_files.safe_name(chip) or "board",
+             time.strftime("%Y%m%d_%H%M%S", time.localtime(now))]
     if label.strip():
-        parts.append(_safe_filename(label.strip())[:40])
-    stem, count = "_".join(parts), 1
-    path = os.path.join(folder(), stem + ".bin")
-    while os.path.exists(path):
-        count += 1
-        path = os.path.join(folder(), f"{stem}_{count}.bin")
-    return path
+        parts.append(kept_files.safe_name(label.strip())[:40])
+    return _STORE.free_path("_".join(parts))
 
 
 def write_meta(path: str, *, chip: str, port: str, flash_size: str, size_detected: bool,
@@ -96,7 +56,7 @@ def write_meta(path: str, *, chip: str, port: str, flash_size: str, size_detecte
         lines.append("label=" + " ".join(label.split()))
     with open(path + ".meta", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    _secure_file(path + ".meta")
+    kept_files.secure_file(path + ".meta")
     return sha
 
 
@@ -106,25 +66,13 @@ def path_of(name: str) -> Optional[str]:
     A name is the name of a file in the store and nothing else. One with a folder or a drive in
     it, one that does not end in ``.bin``, and one that is a link name no backup.
     """
-    name = str(name)
-    if not name.endswith(".bin") or name != os.path.basename(name):
-        return None
-    path = os.path.join(folder(), name)
-    return path if os.path.isfile(path) and not os.path.islink(path) else None
+    return _STORE.path_of(name)
 
 
 def delete(name: str) -> bool:
     """Remove the backup called *name* from the store, and its sidecar. False when the store has
     no such backup."""
-    path = path_of(name)
-    if path is None:
-        return False
-    os.remove(path)
-    try:
-        os.remove(path + ".meta")
-    except OSError:
-        pass
-    return True
+    return _STORE.delete(name, ".meta")
 
 
 def list_backups(backup_dir: Optional[str] = None):
