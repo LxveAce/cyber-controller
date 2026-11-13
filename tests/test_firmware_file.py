@@ -16,6 +16,7 @@ from src.core.firmware_file import APP, PARTITIONS, UNKNOWN, WHOLE, FirmwareFile
 from tests.esp_image_vectors import (
     MIB,
     PARTITION_TABLE_OFFSET,
+    VectorPartition,
     app_descriptor,
     binary_partition_table,
     esp_image_bytes,
@@ -211,3 +212,89 @@ def test_every_chip_number_is_the_one_esptool_has():
 
 def test_every_chip_with_a_number_is_one_the_flash_core_reads():
     assert set(firmware_file.CHIP_BY_NUMBER.values()) <= set(flash_core.CHIP_IDS)
+
+
+# -- a board's own partition table ----------------------------------------------------------------
+
+FACTORY_ONLY = binary_partition_table(4 * MIB)
+TWO_SLOTS = binary_partition_table(8 * MIB)
+
+
+def table(*entries: VectorPartition) -> bytes:
+    return binary_partition_table(4 * MIB, entries=entries)
+
+
+def test_the_records_of_a_table_are_read_as_they_stand():
+    assert firmware_file.partitions(FACTORY_ONLY) == [
+        firmware_file.Partition("nvs", 1, 2, 0x9000, 0x6000),
+        firmware_file.Partition("phy_init", 1, 1, 0xF000, 0x1000),
+        firmware_file.Partition("factory", 0, 0, 0x10000, 0x2D0000),
+        firmware_file.Partition("storage", 1, 0x81, 0x2E0000, 0x110000)]
+    assert [record.name for record in firmware_file.partitions(TWO_SLOTS)] == [
+        "nvs", "otadata", "phy_init", "ota_0", "ota_1", "storage"]
+
+
+@pytest.mark.parametrize("no_table", [b"", b"\xaa", b"\xff" * 0xC00, b"\x00" * 0xC00,
+                                      b"\xaa\x50" + b"\x00" * 29, bytes(range(256)) * 12],
+                         ids=["empty", "one byte", "erased flash", "zeros", "a record cut short",
+                              "noise"])
+def test_what_is_no_table_has_no_records_and_no_place_for_an_app(no_table):
+    assert firmware_file.partitions(no_table) == []
+    assert firmware_file.app_place(no_table) is None
+
+
+def test_a_table_is_read_up_to_its_first_record_that_is_none():
+    cut = FACTORY_ONLY[:64] + b"\xff" * 32 + FACTORY_ONLY[64:]
+
+    assert [record.name for record in firmware_file.partitions(cut)] == ["nvs", "phy_init"]
+
+
+def test_a_name_in_a_table_is_shown_as_plain_text():
+    raw = bytearray(FACTORY_ONLY)
+    raw[12:28] = b"n\x1b[2Jvs\xff".ljust(16, b"\x00")
+
+    assert firmware_file.partitions(bytes(raw))[0].name == "n[2Jvs"
+
+
+def test_an_app_goes_into_the_factory_partition_where_the_table_has_one():
+    assert firmware_file.app_place(FACTORY_ONLY) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x2D0000, None)
+
+
+def test_an_app_goes_into_the_first_slot_where_the_table_has_no_factory_partition():
+    """And the answer says where the data lies that says which slot is started."""
+    assert firmware_file.app_place(TWO_SLOTS) == firmware_file.AppPlace(
+        "ota_0", 0x20000, 0x2A0000, (0xF000, 0x2000))
+
+
+def test_the_factory_partition_is_the_place_also_where_the_table_has_slots():
+    both = table(VectorPartition("otadata", 1, 0, 0xD000, 0x2000),
+                 VectorPartition("ota_1", 0, 0x11, 0x210000, 0x100000),
+                 VectorPartition("ota_0", 0, 0x10, 0x110000, 0x100000),
+                 VectorPartition("factory", 0, 0, 0x10000, 0x100000))
+
+    assert firmware_file.app_place(both) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x100000, (0xD000, 0x2000))
+
+
+def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_the_table():
+    slots = table(VectorPartition("ota_3", 0, 0x13, 0x310000, 0x100000),
+                  VectorPartition("ota_1", 0, 0x11, 0x110000, 0x100000),
+                  VectorPartition("ota_15", 0, 0x1F, 0x210000, 0x100000))
+
+    assert firmware_file.app_place(slots).name == "ota_1"
+
+
+@pytest.mark.parametrize("entries", [
+    (VectorPartition("nvs", 1, 2, 0x9000, 0x6000),),
+    (VectorPartition("test", 0, 0x20, 0x10000, 0x100000),),
+    (VectorPartition("odd", 0, 0x0F, 0x10000, 0x100000),),
+    (VectorPartition("data", 1, 0, 0x9000, 0x2000),),
+], ids=["data alone", "a test app", "an app of no known kind", "the slot data alone"])
+def test_a_table_with_no_partition_for_an_app_has_no_place_for_one(entries):
+    assert firmware_file.app_place(table(*entries)) is None
+
+
+def test_a_slot_at_the_edge_of_the_numbers_is_a_slot():
+    assert firmware_file.app_place(table(VectorPartition("ota_15", 0, 0x1F, 0x10000, 0x1000))
+                                   ).name == "ota_15"

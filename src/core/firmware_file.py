@@ -27,7 +27,7 @@ The layout is esptool's and ESP-IDF's:
 from __future__ import annotations
 
 import struct
-from typing import NamedTuple, Optional
+from typing import List, NamedTuple, Optional
 
 from src.core import flash_core
 
@@ -57,6 +57,13 @@ _APP_MARK = 0xABCD5432
 _APP_MARK_AT = _HEADER_BYTES + 8
 _VERSION_AT, _PROJECT_AT, _NAME_BYTES = _APP_MARK_AT + 16, _APP_MARK_AT + 48, 32
 
+#: Where a board's partition table lies in its flash, and how much of the flash holds it.
+TABLE_AT, TABLE_BYTES = 0x8000, 0xC00
+_RECORD_BYTES = 32
+_APP, _DATA = 0x00, 0x01
+_FACTORY, _FIRST_SLOT, _LAST_SLOT = 0x00, 0x10, 0x1F
+_WHICH_SLOT = 0x00
+
 
 class FirmwareFile(NamedTuple):
     """What a file says it is."""
@@ -83,11 +90,17 @@ def _chip_number_at(head: bytes, at: int) -> Optional[int]:
     return struct.unpack_from("<H", header, 12)[0]
 
 
-def _said(head: bytes, at: int) -> str:
-    """A name an app gives of itself: what stands before the first zero byte, as far as it is
+def _text(field: bytes) -> str:
+    """A name as a file holds it: what stands before the first zero byte, as far as it is
     plain text. It is shown to a person, so nothing else is let through."""
-    text = head[at:at + _NAME_BYTES].split(b"\x00", 1)[0].decode("ascii", "replace")
-    return "".join(letter for letter in text if letter.isprintable() and letter != "�").strip()
+    text = field.split(b"\x00", 1)[0].decode("ascii", "replace")
+    return "".join(letter for letter in text
+                   if letter.isprintable() and letter != "\ufffd").strip()
+
+
+def _said(head: bytes, at: int) -> str:
+    """A name an app gives of itself, in the 32 bytes that begin *at*."""
+    return _text(head[at:at + _NAME_BYTES])
 
 
 def read(head: bytes) -> FirmwareFile:
@@ -117,3 +130,61 @@ def read(head: bytes) -> FirmwareFile:
                                   "a bootloader alone, or an image that was not made with ESP-IDF")
     return FirmwareFile(UNKNOWN, found="no image of the ESP32 family at its start, and no "
                                        "partition table")
+
+
+class Partition(NamedTuple):
+    """One record of a partition table."""
+
+    name: str
+    type: int
+    subtype: int
+    offset: int
+    size: int
+
+
+def partitions(table: bytes) -> List[Partition]:
+    """The records of the partition table that begins at the start of *table*, up to the first
+    that is none. Nothing in the bytes makes this fail: what is no table has no records."""
+    table, found = bytes(table), []
+    for at in range(0, len(table) - _RECORD_BYTES + 1, _RECORD_BYTES):
+        record = table[at:at + _RECORD_BYTES]
+        if record[:2] != b"\xaa\x50":
+            break
+        offset, size = struct.unpack_from("<II", record, 4)
+        found.append(Partition(_text(record[12:28]), record[2], record[3], offset, size))
+    return found
+
+
+class AppPlace(NamedTuple):
+    """Where an app that is written alone goes on a board, by the board's own table."""
+
+    #: The partition the app is written into.
+    name: str
+    offset: int
+    size: int
+    #: Where the data lies that says which slot the board starts, and how large it is, or None
+    #: when the table has no such partition.
+    which_slot: Optional[tuple]
+
+
+def app_place(table: bytes) -> Optional[AppPlace]:
+    """Where an app goes by a board's partition table, or None when the table has no partition
+    for one, or is no table.
+
+    It is the factory app where the table has one, and the lowest slot where it has none. That
+    is what the bootloader starts when the data that says which slot to start is empty
+    (ESP-IDF, "OTA Data Partition": "the factory app if it is present in the partition table",
+    and else "the first available OTA slot"). A board that was last updated over the air starts
+    another slot. So an app that is written here is written together with that data emptied,
+    and ``which_slot`` says where it lies.
+    """
+    records = partitions(table)
+    apps = [record for record in records if record.type == _APP and (
+        record.subtype == _FACTORY or _FIRST_SLOT <= record.subtype <= _LAST_SLOT)]
+    if not apps:
+        return None
+    place = min(apps, key=lambda record: record.subtype)
+    which = next((record for record in records
+                  if record.type == _DATA and record.subtype == _WHICH_SLOT), None)
+    return AppPlace(place.name, place.offset, place.size,
+                    (which.offset, which.size) if which else None)
