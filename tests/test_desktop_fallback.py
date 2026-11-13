@@ -83,8 +83,17 @@ def test_with_no_webview2_and_no_qt_the_user_is_told_why_before_the_browser_open
 
     assert _launch() == 0
     assert calls == ["server closed", ("told", app.NO_WEBVIEW2), "browser mode"]
-    assert "WebView2 runtime" in app.NO_WEBVIEW2 and "in your browser instead" in app.NO_WEBVIEW2
-    assert "https://developer.microsoft.com/microsoft-edge/webview2/" in app.NO_WEBVIEW2
+
+
+def test_the_words_about_a_missing_webview2_say_what_why_and_where():
+    """What could not be done, what is missing, what happens instead, and where the missing
+    part is to be had. Nothing is offered that the app would have to download."""
+    assert app.NO_WEBVIEW2 == (
+        "Cyber Controller could not open its own window, because this computer does not have "
+        "Microsoft's WebView2 runtime. The workspace opens in your browser instead.\n\n"
+        "To get the window, install the WebView2 runtime from "
+        "https://developer.microsoft.com/microsoft-edge/webview2/ and start Cyber Controller "
+        "again.")
 
 
 def test_no_traceback_is_logged_for_a_qt_window_that_was_never_there(shells, monkeypatch, caplog):

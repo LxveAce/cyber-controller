@@ -124,11 +124,13 @@ class Stage:
     """pip, venv and the environment's Python, stood in for. git is passed on to the real one.
 
     *wrong* names the one thing that goes wrong. Every command is kept with its options, and
-    with what the environment said of ``check_wheel.ELSEWHERE`` when it ran.
+    with what the environment said of ``check_wheel.ELSEWHERE`` when it ran. Nothing is written
+    outside *work*: a check that names another folder is a failed test, not a file somewhere.
     """
 
-    def __init__(self, source: Path, wrong: str = "") -> None:
+    def __init__(self, source: Path, work: Path, wrong: str = "") -> None:
         self.source = source
+        self.work = work
         self.wrong = wrong
         self.ran: list[tuple[str, list[str], dict]] = []
         self.elsewhere: list[dict] = []
@@ -168,7 +170,7 @@ class Stage:
     def wheel(self, command):
         if self.wrong == "the build fails":
             return 1, "\n".join(f"line {number}" for number in range(100)) + "\nerror: no src\n"
-        house = Path(command[command.index("--wheel-dir") + 1])
+        house = self._inside(Path(command[command.index("--wheel-dir") + 1]))
         house.mkdir(parents=True, exist_ok=True)
         names = [] if self.wrong == "no wheel" else [WHEEL]
         if self.wrong == "two wheels":
@@ -180,12 +182,18 @@ class Stage:
     def venv(self, command):
         if self.wrong == "no environment":
             return 1, "Error: the environment could not be made\n"
-        _write(Path(command[3]), check_wheel.env_program(Path("."), "python").as_posix(), "")
+        _write(self._inside(Path(command[3])),
+               check_wheel.env_program(Path("."), "python").as_posix(), "")
         return 0, ""
 
-    @staticmethod
-    def _env(command) -> Path:
-        return Path(command[0]).parent.parent
+    def _inside(self, folder: Path) -> Path:
+        assert self.work in folder.resolve().parents, (
+            f"the check named {folder}, which is not in the folder it was given to work in")
+        return folder
+
+    def _env(self, command) -> Path:
+        """The environment whose Python runs *command*."""
+        return self._inside(Path(command[0]).parent.parent)
 
     def _place(self, env: Path, parts: list[str]) -> Path:
         """Where the stand-in install puts a file: the package's own under ``site``, the rest
@@ -250,9 +258,9 @@ class Smoke:
 
 
 def run_check(checkout, tmp_path, wrong="", smoke=None, **options):
-    stage, smoke = Stage(checkout, wrong), smoke or Smoke()
     work = tmp_path / "work"
     work.mkdir()
+    stage, smoke = Stage(checkout, work.resolve(), wrong), smoke or Smoke()
     report = check_wheel.check(checkout, work, python="the-python", run=stage, smoke=smoke,
                                **options)
     return report, stage, smoke, work
