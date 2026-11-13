@@ -79,7 +79,7 @@ Offline Vault caching is still being connected to the single-window interface: i
 
 52 firmware profiles ship in `src/config/profiles/`. These are download and board definitions, not a bundled image library. Depending on the profile, the source is the latest upstream release, a named or pinned build, or a local file. Some entries have no downloadable image yet.
 
-Check the exact board variant before flashing, especially for display, pinout and flash-size differences. Automatic selection starts from the chip family; it cannot identify every board that uses that chip.
+Check the exact board variant before flashing, especially for display, pinout and flash-size differences. The app reads the chip from the board and cannot tell which board that chip is on. Where a firmware has several builds for the chip, it stops before writing and asks which one.
 
 > [Hardware Guides](https://github.com/LxveAce/cyber-controller-guides) contains selected firmware, operating-system, and detector guides with PDF copies. Coverage is incomplete; check the guide repository for the hardware you need.
 

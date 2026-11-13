@@ -78,6 +78,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A USB key can be on a drive that reports as fixed. An external SSD says it is fixed, and so do many large sticks. The app looked for a key on removable drives only, so such a drive could hold no key. On Windows it now also looks in the top folder of every other drive, except the one that Windows or the app's own data is on. The lists of drives mark such a drive as one that reports as built in, and `--gate-status` says where the key is.
 - The Linux and macOS builds are made with the PyInstaller version the Windows build is made with. Before, each took the newest version there was on the day.
 - Each bundled lookup table, MAC vendors and Bluetooth company names, ships with the note on where it comes from, in every build and in the Python package. The Bluetooth table's note holds the licence of its source in full. That licence is BSD 3-Clause, and the note had called it MIT.
+- Flashing asks which build is for your board. With no build chosen the app wrote the firmware's default for the chip, and for a firmware with many boards that is one board's build, which leaves a blank screen on another. It now takes the only build there is for the board's chip, and where there are several it stops before any download and offers them in the firmware's picker.
+- A build that was chosen and is not for the board's chip is refused, and the builds for that chip are offered. It used to be replaced by the default, with one warning line in the log.
+- A board that does not answer is not flashed. It used to be taken for a classic ESP32, and a build for that chip was downloaded.
+- Where the app reads the chip from the board it reads the size of the flash in the same call. A merged image that needs more flash than the board has is refused before it is written. It used to be written first and reported as failed afterwards.
 
 ### Fixed
 - A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
@@ -151,6 +155,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Access gate: a key file or a vault header that is not what the app writes is refused. It used to be used as far as it parsed.
 - Access gate: after the computer's clock was set back, a lockout lasts one cooldown. It used to last until the clock caught up, which could be years.
 - `python -m build` in a checkout started `build.py`, the PyInstaller script, in place of the packaging tool of the same name. It now says what the script is and how the package is built, and builds nothing.
+- The firmware card read "Flashed + verified" after every flash that ended well. It says "Flashed and verified" when esptool verified everything it wrote, and "Flashed" otherwise. A flash that was refused before anything was written reads "Nothing was written", not "Flash failed".
 
 ## [2.0.1] — 2026-09-04
 

@@ -6,8 +6,8 @@ release variants the engine would resolve, WITHOUT touching hardware or a live G
 test (``list_variants`` is monkeypatched — the real one is network-backed and non-fatal on failure).
 
 Covers: a valid profile lists its variants (name/label/chip mapped), missing ``profile`` -> 400,
-unknown profile -> 404, an offline/empty release -> 200 with an empty list (so the UI falls back to
-"Default (auto-detect)" and the flash uses the per-chip default, i.e. unchanged pre-picker behavior),
+unknown profile -> 404, an offline/empty release -> 200 with an empty list (so the picker stays at
+"No build chosen", and the flash takes the only build for the board's chip or asks),
 and that the route is auth-gated.
 """
 from __future__ import annotations
