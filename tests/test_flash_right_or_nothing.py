@@ -164,10 +164,24 @@ def test_a_chosen_build_that_is_not_for_the_boards_chip_is_refused(rig):
     assert outcome.ok is False and outcome.wrote is False and outcome.chip == "esp32s3"
     assert outcome.message == (
         "Nothing was written. fw_cyd_2432S028.bin is not a build for an ESP32-S3, which is "
-        "what this board is. Choose one of the builds for it.")
+        "what this board is. Choose a build for it and press Flash again.")
     assert outcome.choose_from == ({"name": "fw_multiboardS3.bin", "label": "ESP32-S3 boards"},)
     assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
     assert not any("using default" in line for line in r.lines)
+
+
+@pytest.mark.parametrize("board, asked, said", [
+    (("esp32s3", 8), "fw_cyd_2432S028.bin",
+     "[variant] fw_cyd_2432S028.bin is not for esp32s3, which has 1 build"),
+    (("esp32", 4), "fw_multiboardS3.bin",
+     "[variant] fw_multiboardS3.bin is not for esp32, which has 3 builds"),
+], ids=["one build", "several builds"])
+def test_the_log_says_how_many_builds_there_are_for_the_chip(rig, board, asked, said):
+    r = rig(board=board)
+
+    r.flash(variant=asked)
+
+    assert said in r.lines
 
 
 @pytest.mark.parametrize("asked, written", [

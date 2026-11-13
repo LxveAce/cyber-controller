@@ -87,8 +87,8 @@ NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not kn
 
 def _not_for_chip(requested: str, chip: str) -> str:
     return (f"Nothing was written. {requested} is not a build for an "
-            f"{flash_core.chip_label(chip)}, which is what this board is. Choose one of the "
-            "builds for it.")
+            f"{flash_core.chip_label(chip)}, which is what this board is. Choose a build for "
+            "it and press Flash again.")
 
 
 def _choose_a_build(chip: str, count: int) -> str:
@@ -662,7 +662,9 @@ class FlashEngine:
             named = self._named_build(cands, requested, on_line)
             if named or not cands:
                 return named
-            on_line(f"[variant] {requested} is not among the {len(cands)} builds for {chip}")
+            count = len(cands)
+            on_line(f"[variant] {requested} is not for {chip}, which has {count} "
+                    f"build{'' if count == 1 else 's'}")
             return self._refused(progress, _not_for_chip(requested, chip), chip=chip,
                                  choose_from=cands)
         if len(cands) > 1:
