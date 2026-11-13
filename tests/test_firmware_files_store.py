@@ -1,0 +1,238 @@
+"""The store of firmware files a person brings (``src/core/firmware_files.py``).
+
+The store is the one of the suite's throwaway home, looked at before it is emptied. Every
+file is made by the test. Nothing is fetched, no tool is started and no board is asked.
+"""
+from __future__ import annotations
+
+import io
+import os
+import shutil
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import firmware_file, firmware_files
+from src.core.firmware_files import NotTaken
+from src.security import win_acl
+from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(firmware_files.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
+def take(name, content: bytes, length=None) -> str:
+    source = io.BytesIO(content)
+    return firmware_files.take(name, len(content) if length is None else length, source.read)
+
+
+def in_the_store() -> list:
+    return sorted(os.listdir(firmware_files.folder()))
+
+
+# -- a file comes in ------------------------------------------------------------------------------
+
+def test_a_file_is_written_as_it_arrives_and_kept_under_its_name(monkeypatch):
+    secured: list = []
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
+    content = bytes(range(256)) * 1000
+    asked: list = []
+
+    def read(most: int) -> bytes:
+        asked.append(most)
+        return source.read(most)
+
+    source = io.BytesIO(content)
+    name = firmware_files.take("marauder.bin", len(content), read)
+
+    assert name == "marauder.bin" and in_the_store() == ["marauder.bin"]
+    assert Path(firmware_files.path_of(name)).read_bytes() == content
+    assert max(asked) == 64 * 1024 and sum(asked) == len(content), (
+        "it is asked for in pieces, and for no more than it was said to have")
+    (arriving,) = [name for name in secured if name != "firmware-files"]
+    assert arriving.endswith(".part"), (
+        "it is kept to this account from its first byte, under the name it arrives as")
+
+
+def test_a_reader_that_gives_less_than_it_is_asked_for_is_asked_again():
+    content = b"0123456789" * 50
+    source = io.BytesIO(content)
+
+    name = firmware_files.take("slow.bin", len(content), lambda most: source.read(min(most, 7)))
+
+    assert Path(firmware_files.path_of(name)).read_bytes() == content
+
+
+def test_a_name_that_is_taken_gets_a_number():
+    assert [take("fw.bin", b"a"), take("fw.bin", b"b"), take("fw.bin", b"c")] == [
+        "fw.bin", "fw_2.bin", "fw_3.bin"]
+    assert Path(firmware_files.path_of("fw_2.bin")).read_bytes() == b"b"
+
+
+@pytest.mark.parametrize("came_as, kept_as", [
+    ("marauder.bin", "marauder.bin"), ("Marauder v1.4.6 (CYD).BIN", "Marauder_v1.4.6__CYD_.bin"),
+    ("sketch.ino.bin", "sketch.ino.bin"), ("image.img", "image.img.bin"),
+    ("C:\\fakepath\\fw.bin", "fw.bin"), ("../../etc/fw.bin", "fw.bin"), ("a/b\\c.bin", "c.bin"),
+    ("..", "firmware.bin"), ("", "firmware.bin"), (None, "firmware.bin"), (".bin", "firmware.bin"),
+    ("...hidden.bin", "hidden.bin"), ("fw.bin.", "fw.bin"), ("COM3.bin", "_COM3.bin"),
+    ("nul", "_nul.bin"), ("x" * 200 + ".bin", "x" * 80 + ".bin"),
+    ("stream:name.bin", "stream_name.bin"),
+])
+def test_a_file_is_kept_under_a_name_made_of_the_one_it_came_with(came_as, kept_as):
+    assert take(came_as, b"x") == kept_as
+    assert in_the_store() == [kept_as] and firmware_files.path_of(kept_as)
+
+
+# -- a file that is not taken ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("length, words", [
+    (0, "The file is empty."), (-1, "The file is empty."), (None, "The file is empty."),
+    (True, "The file is empty."), ("12", "The file is empty."),
+    (firmware_files.MOST_BYTES + 1, "The file has 67108865 bytes. The largest that is taken has "
+                                    "67108864, which is 64 MB."),
+])
+def test_a_file_of_no_size_or_too_large_is_refused_before_anything_is_read(length, words):
+    def read(_most):
+        pytest.fail("the file was read")
+
+    with pytest.raises(NotTaken) as refused:
+        firmware_files.take("fw.bin", length, read)
+
+    assert str(refused.value) == words and in_the_store() == []
+
+
+def test_the_largest_file_that_is_taken_is_taken(monkeypatch):
+    monkeypatch.setattr(firmware_files, "MOST_BYTES", 1000)
+
+    assert take("fw.bin", b"x" * 1000) == "fw.bin"
+    with pytest.raises(NotTaken):
+        take("fw.bin", b"x" * 1001)
+
+
+def test_a_file_that_stops_before_its_end_leaves_nothing():
+    with pytest.raises(NotTaken) as refused:
+        take("fw.bin", b"x" * 100_000, length=250_000)
+
+    assert str(refused.value) == "The file stopped arriving after 100000 of 250000 bytes."
+    assert in_the_store() == []
+
+
+@pytest.mark.parametrize("gives", [lambda most: b"x" * (most + 1), lambda most: "text",
+                                   lambda most: None, lambda most: 5])
+def test_a_reader_that_gives_what_it_was_not_asked_for_leaves_nothing(gives):
+    with pytest.raises(NotTaken) as refused:
+        firmware_files.take("fw.bin", 10, gives)
+
+    assert str(refused.value) == "The file did not arrive as bytes." and in_the_store() == []
+
+
+def test_a_reader_that_fails_leaves_nothing_and_its_failure_is_handed_on():
+    def read(_most):
+        raise ConnectionResetError("the connection went away")
+
+    with pytest.raises(ConnectionResetError):
+        firmware_files.take("fw.bin", 10, read)
+
+    assert in_the_store() == []
+
+
+def test_a_file_that_is_arriving_is_no_file_of_the_store():
+    seen: list = []
+
+    def read(most: int) -> bytes:
+        seen.append((in_the_store(), firmware_files.known()))
+        return b"x" * most
+
+    firmware_files.take("fw.bin", 10, read)
+
+    (arriving,), known = seen[0]
+    assert arriving.endswith(".part") and known == []
+    assert firmware_files.path_of(arriving) is None
+
+
+def test_what_an_interrupted_arrival_left_is_removed_by_the_next_one_after_an_hour():
+    folder = firmware_files.folder()
+    old, fresh = os.path.join(folder, "aaaa.part"), os.path.join(folder, "bbbb.part")
+    for path in (old, fresh):
+        Path(path).write_bytes(b"half a file")
+    an_hour_ago = os.path.getmtime(old) - 3601
+    os.utime(old, (an_hour_ago, an_hour_ago))
+
+    take("fw.bin", b"x")
+
+    assert in_the_store() == ["bbbb.part", "fw.bin"], "another arrival may still be going on"
+
+
+# -- what is known of the files -------------------------------------------------------------------
+
+def test_what_a_page_is_told_of_the_files_the_newest_first():
+    whole, _csv, _args = merged_image_bytes(chip="esp32s3", flash_size_bytes=4 * MIB)
+    names = [take("whole.bin", whole),
+             take("app.bin", esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)),
+             take("noise.bin", b"\x00" * 100)]
+    for age, name in enumerate(reversed(names)):
+        path = firmware_files.path_of(name)
+        os.utime(path, (1_800_000_000 - age * 60, 1_800_000_000 - age * 60))
+
+    known = firmware_files.known()
+
+    assert [row["name"] for row in known] == ["noise.bin", "app.bin", "whole.bin"]
+    assert known[2] == {"name": "whole.bin", "size": len(whole), "arrived": 1_800_000_000 - 120,
+                        "kind": "whole image", "chip": "esp32s3", "project": "", "version": "",
+                        "found": ""}
+    assert (known[1]["kind"], known[1]["chip"], known[1]["project"], known[1]["version"]) == (
+        "app", "esp32", "lxveos", "test-vector")
+    assert (known[0]["kind"], known[0]["found"]) == (
+        "unknown", "no image of the ESP32 family at its start, and no partition table")
+    assert not any("path" in row for row in known), "a file is asked for by its name"
+
+
+def test_two_files_of_one_second_are_told_by_their_names():
+    for name in ("fw.bin", "fw.bin"):
+        os.utime(firmware_files.path_of(take(name, b"x")), (1_800_000_000, 1_800_000_000))
+
+    assert [row["name"] for row in firmware_files.known()] == ["fw_2.bin", "fw.bin"]
+
+
+def test_an_empty_store_has_nothing_to_tell():
+    assert firmware_files.known() == []
+
+
+def test_what_a_file_is_can_be_asked_by_its_name():
+    name = take("app.bin", esp_image_bytes(kind="app", chip_id=9, flash_size_code=2))
+
+    assert firmware_files.what_is(name) == firmware_file.FirmwareFile(
+        "app", "esp32s3", "lxveos", "test-vector")
+    assert firmware_files.what_is("no-such.bin") is None
+    assert firmware_files.what_is("../app.bin") is None
+
+
+def test_a_file_that_cannot_be_read_is_not_known_for_what_it_is(monkeypatch):
+    name = take("app.bin", esp_image_bytes(kind="app", chip_id=9, flash_size_code=2))
+
+    def cannot(*_args, **_how):
+        raise PermissionError("no")
+
+    monkeypatch.setattr("builtins.open", cannot)
+
+    assert firmware_files.what_is(name) == firmware_file.FirmwareFile(
+        "unknown", found="a file that cannot be read")
+
+
+# -- deleting -------------------------------------------------------------------------------------
+
+def test_a_file_is_deleted_by_its_name():
+    take("fw.bin", b"a")
+    take("other.bin", b"b")
+
+    assert firmware_files.delete("fw.bin") is True
+
+    assert in_the_store() == ["other.bin"]
+    assert firmware_files.delete("fw.bin") is False, "it is gone"
+    assert firmware_files.delete("../other.bin") is False
