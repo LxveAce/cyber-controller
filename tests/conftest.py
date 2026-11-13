@@ -18,6 +18,7 @@ import gc
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -134,17 +135,141 @@ def _no_native_message_boxes(monkeypatch):
 
 # -- no test near a device ------------------------------------------------------------------------
 #
-# The machine the tests run on can have boards plugged in. Two things reach a board: opening its
-# serial port, and starting a tool that does. Opening a port is not harmless. It moves the lines
-# that reset a board, and the firmware on the other end takes whatever is written for input. What
-# keeps a test away from both is a stand-in, and a stand-in stops standing in the day the code
-# calls something else. So both are refused here, for every test.
+# The machine the tests run on can have boards plugged in and drives in it, and it is on a
+# network. Four things reach them: opening a serial port, starting a tool that does, writing to
+# a drive, and sending on the network or the air. Opening a port is not harmless. It moves the
+# lines that reset a board, and the firmware on the other end takes whatever is written for
+# input. What keeps a test away from all of this is a stand-in, and a stand-in stops standing in
+# the day the code calls something else. So it is refused here, for every test.
 #
-# They are refused for the whole run and not for one test at a time, because a thread that a test
+# It is refused for the whole run and not for one test at a time, because a thread that a test
 # left behind runs on after the test has ended, and what it opens or starts then is as real.
+#
+# Not covered: a Python that a test starts is a process of its own, and nothing here reaches
+# into it. The suite starts few, each with a short script of the test's own.
 
-#: What esptool can be asked that opens no port.
-_OPENS_NOTHING = ("version", "--help", "-h")
+#: The programs that reach a device, a drive, the network or the air, by the name each goes by,
+#: and the first words with which one of them reaches nothing all the same. Asked anything else,
+#: none of them is started by a test. ``tests/test_device_tool_guard.py`` reads the app's source
+#: for the programs it can start, and fails for one that is neither here nor on its own list of
+#: programs that reach nothing.
+_DEVICE_TOOLS = {
+    # A serial port. esptool opens the one it is given and, given none, every port there is.
+    # espefuse burns fuses, which cannot be undone.
+    "esptool": ("version", "--help", "-h"),
+    "espefuse": (),
+    "rtltool": (), "upload_image_tool_windows": (), "upload_image_tool_linux": (),
+    "upload_image_tool_macos": (), "cc2538-bsl": (), "adafruit-nrfutil": (), "nrfutil": (),
+    # A device on USB.
+    "dfu-util": (), "hackrf_spiflash": (), "qflipper-cli": (), "qflipper": (), "adb": (),
+    # A drive.
+    "dd": (), "umount": (), "diskutil": ("list", "info"),
+    # The network, and the table of who is on it.
+    "nmap": ("--version", "-V", "--help", "-h"),
+    "ip": ("neigh", "neighbour", "neighbor"), "arp": ("-a", "-an"),
+    # The air: the programs of the aircrack-ng suite that send, listen or serve one that does.
+    "aireplay-ng": (), "airbase-ng": (), "airodump-ng": (), "airserv-ng": (), "airtun-ng": (),
+    "airventriloquist-ng": (), "besside-ng": (), "easside-ng": (), "wesside-ng": (),
+    "tkiptun-ng": (), "buddy-ng": (),
+}
+#: What no test tells a PowerShell: to ask for administrator rights, which puts a prompt on the
+#: screen, and to change what Defender leaves alone.
+_POWERSHELL_REFUSED = ("-verb runas", "add-mppreference", "set-mppreference",
+                       "remove-mppreference")
+_PYTHON = re.compile(r"py|python[\d.]*w?")
+#: The options of Python that are followed by a word of their own.
+_PYTHON_OPTION_WITH_A_WORD = ("-W", "-X", "--check-hash-based-pycs")
+
+
+def _program(word: str) -> str:
+    """The name a program goes by: its file's name in small letters, without the folder and
+    without ``.exe``, ``.py``, ``.cmd`` or ``.bat``."""
+    name = re.split(r"[\\/]", word)[-1].lower()
+    for ending in (".exe", ".py", ".cmd", ".bat"):
+        if name.endswith(ending):
+            return name[:-len(ending)]
+    return name
+
+
+def _words(args, executable=None) -> list:
+    """The words of a command, in whatever shape it is handed to ``Popen``.
+
+    One text is a command line: it is split at its blanks, and what stands in quotes is kept
+    together. Bytes and paths are read as text. A program that is named apart from the words
+    (``executable=``) is the one that runs, whatever the first word says.
+    """
+    if isinstance(args, (bytes, os.PathLike)):
+        words = [os.fsdecode(args)]
+    elif isinstance(args, str):
+        words = [word.strip("\"'") for word in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', args)]
+    else:
+        words = [os.fsdecode(word) if isinstance(word, (bytes, os.PathLike)) else str(word)
+                 for word in args]
+    if executable is not None:
+        words = [os.fsdecode(executable), *words[1:]]
+    return words
+
+
+def _run_by_python(words: list):
+    """What a Python is told to run and the words that are for it, as (name, words), or None.
+
+    ``-m esptool`` and ``-mesptool`` name a module. The first word that is no option names a
+    script. After ``-c`` that word is code, which is the name of no tool.
+    """
+    at = 1
+    while at < len(words):
+        word = words[at]
+        if word == "-m":
+            return (words[at + 1], words[at + 2:]) if at + 1 < len(words) else None
+        if word.startswith("-m") and not word.startswith("--"):
+            return word[2:], words[at + 1:]
+        if not word.startswith("-"):
+            return word, words[at + 1:]
+        at += 2 if word in _PYTHON_OPTION_WITH_A_WORD else 1
+    return None
+
+
+def _device_tool_asked(words: list):
+    """The tool of ``_DEVICE_TOOLS`` that *words* start and what it is asked, or None."""
+    while words and _program(words[0]) == "sudo":
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            words = words[1:]
+    if not words:
+        return None
+    program = _program(words[0])
+    if program in _DEVICE_TOOLS:
+        return program, words[1:]
+    if "--_run-esptool" in words:  # the packaged app, told to run the esptool inside it
+        return "esptool", words[words.index("--_run-esptool") + 1:]
+    told = _run_by_python(words) if _PYTHON.fullmatch(program) else None
+    if told and _program(told[0]) in _DEVICE_TOOLS:
+        return _program(told[0]), told[1]
+    return None
+
+
+def device_tool(args, executable=None) -> str:
+    """The reason a test does not start a command, or "" when it may.
+
+    The reason is the name of the tool the command starts, where that is one of
+    ``_DEVICE_TOOLS`` and it is asked for more than the few things that reach nothing. A text
+    that is the path of a file is also read as that one program, since a path can hold a blank.
+    A PowerShell is read for what it is told.
+    """
+    words = _words(args, executable)
+    readings = [words]
+    if isinstance(args, str) and executable is None and os.path.isfile(args.strip("\"'")):
+        readings.append([args.strip("\"'")])
+    for reading in readings:
+        asked = _device_tool_asked(reading)
+        if asked and (not asked[1] or asked[1][0] not in _DEVICE_TOOLS[asked[0]]):
+            return asked[0]
+    if words and _program(words[0]) in ("powershell", "pwsh"):
+        told = " ".join(words[1:]).lower()
+        for phrase in _POWERSHELL_REFUSED:
+            if phrase in told:
+                return f"powershell with {phrase}"
+    return ""
 
 
 def esptool_on_a_port(args) -> bool:
@@ -153,22 +278,11 @@ def esptool_on_a_port(args) -> bool:
     That is every command but its version and its help. One that names no port is among them:
     esptool then tries every serial port of the machine, one after the other.
     """
-    words = args.split() if isinstance(args, str) else [str(word) for word in args]
-    if not words:
-        return False
-    if "--_run-esptool" in words:
-        asked = words[words.index("--_run-esptool") + 1:]
-    elif ("-m", "esptool") in zip(words, words[1:]):
-        asked = words[list(zip(words, words[1:])).index(("-m", "esptool")) + 2:]
-    elif Path(words[0]).stem.lower() == "esptool":
-        asked = words[1:]
-    else:
-        return False
-    return not asked or asked[0] not in _OPENS_NOTHING
+    return device_tool(args) == "esptool"
 
 
 def _guard_process_starts(record: dict) -> None:
-    """Refuse the start of esptool near a port, for every process the run starts from here on.
+    """Refuse the start of a tool that reaches a device, for every process from here on.
 
     The check sits in ``subprocess.Popen`` itself and not in a class put in its place, so that a
     class somebody made of it earlier goes through the check too. A refused start fails the way
@@ -177,9 +291,11 @@ def _guard_process_starts(record: dict) -> None:
     record["start"] = subprocess.Popen.__init__
 
     def start(process, args, *more, **options):
-        if esptool_on_a_port(args):
-            record["started"].append(args if isinstance(args, str) else " ".join(map(str, args)))
-            raise FileNotFoundError(2, "the test suite does not start esptool near a port")
+        executable = options.get("executable", more[1] if len(more) > 1 else None)
+        tool = device_tool(args, executable)
+        if tool:
+            record["started"].append(" ".join(_words(args, executable)))
+            raise FileNotFoundError(2, f"the test suite does not start {tool} near a device")
         return record["start"](process, args, *more, **options)
 
     subprocess.Popen.__init__ = start
@@ -193,12 +309,18 @@ def _guard_serial_ports(record: dict) -> None:
     one port that is let through is the one the run was started with in ``CC_LIVE_PORT``, which
     is how a developer asks for the tests on a real board. It is read once, when the run starts:
     a test that sets the variable opens nothing by it.
+
+    The machine also has no ports to list, but for that one. Listing touches no board. It makes
+    a test depend on what is plugged in, and code that goes on to open what it found is stopped
+    only at the open. A test that needs ports puts a list of its own in the place of
+    ``comports``.
     """
     try:
         import serial
+        from serial.tools import list_ports
     except ImportError:  # the suite runs without pyserial too
         return
-    record["open"] = serial.Serial.open
+    record["open"], record["ports"] = serial.Serial.open, list_ports.comports
 
     def open_port(port, *args, **kwargs):
         name = str(getattr(port, "port", None))
@@ -208,19 +330,37 @@ def _guard_serial_ports(record: dict) -> None:
         raise serial.SerialException(
             f"could not open port {name!r}: the test suite opens no serial port of this machine")
 
+    def comports(*args, **kwargs):
+        live = record["live_port"].casefold()
+        if not live:
+            return []
+        return [port for port in record["ports"](*args, **kwargs)
+                if str(port.device).casefold() == live]
+
     serial.Serial.open = open_port
+    list_ports.comports = comports
+
+
+#: What each guard holds against a test, by the list it notes it in.
+_GUARDED = {
+    "started": "started a tool that reaches a device",
+    "opened": "opened a serial port of this machine",
+    "raw": "wrote to a drive of this machine",
+}
 
 
 def _device_guards() -> dict:
-    """The record of the two guards, which are put in place once for the whole run.
+    """The record of the guards, which are put in place once for the whole run.
 
     This file is imported twice in one run (see ``_isolate_home``), so the record is kept on
     ``sys``, where the second import finds what the first one made.
     """
     record = getattr(sys, "_cc_device_guards", None)
     if record is None:
-        record = {"started": [], "opened": [],
-                  "live_port": os.environ.get("CC_LIVE_PORT", "").strip()}
+        record = {"live_port": os.environ.get("CC_LIVE_PORT", "").strip(), "workers": [],
+                  **{kind: [] for kind in _GUARDED}}
+        #: Where a thing is noted while no test is running.
+        record["unwatched"] = {kind: record[kind] for kind in _GUARDED}
         _guard_process_starts(record)
         _guard_serial_ports(record)
         sys._cc_device_guards = record
@@ -230,32 +370,41 @@ def _device_guards() -> dict:
 _device_guards()
 
 
-def _watching(kind: str, said: str):
-    """Give the list of what was tried from here on, and fail at the end if anything was."""
+def _watching(kind: str):
+    """Give the list of what was tried from here on, and fail at the end if anything was.
+
+    What was tried while no test was running, by a thread that an earlier test left behind, is
+    held against the test that begins next: it fails before it starts, and says so.
+    """
     record = _device_guards()
-    before, tried = record[kind], []
+    outer, tried, earlier = record[kind], [], []
+    if outer is record["unwatched"][kind]:
+        earlier, outer[:] = list(outer), []
     record[kind] = tried
     try:
+        assert not earlier, (f"something {_GUARDED[kind]} while no test was running: "
+                             + " | ".join(earlier))
         yield tried
-        assert not tried, said + ": " + " | ".join(tried)
+        assert not tried, f"the test {_GUARDED[kind]}: " + " | ".join(tried)
     finally:
-        record[kind] = before
+        record[kind] = outer
 
 
-def refusing_esptool():
-    """Fail at the end if esptool was started near a serial port since this began.
+def refusing_device_tools():
+    """Fail at the end if a tool that reaches a device was started since this began.
 
     esptool opens the port it is given, resets the board on it, and writes to it when it is told
     to. With no port it tries every serial port of the machine. A test that reaches the real
-    tool by mistake would do that to a board that is plugged in. Such a start is refused for the
-    whole run (``_guard_process_starts``). This is the part that makes the test fail: what was
-    refused while it ran, by the test itself or by a thread an earlier test left running.
+    tool by mistake would do that to a board that is plugged in, and the other tools of
+    ``_DEVICE_TOOLS`` do as much to what they are for. Such a start is refused for the whole run
+    (``_guard_process_starts``). This is the part that makes the test fail: what was refused
+    while it ran, by the test itself or by a thread an earlier test left running.
 
     A test of the code that runs a tool puts a process of its own in the place of
     ``subprocess.Popen``, and ``esptool version``, which opens nothing, is let through. Gives
     the list of what was refused, for the one test that is meant to try.
     """
-    yield from _watching("started", "the test started esptool on a serial port")
+    yield from _watching("started")
 
 
 def refusing_serial_ports():
@@ -265,19 +414,54 @@ def refusing_serial_ports():
     the test fail: the ports that were tried while it ran, by the test itself or by a thread an
     earlier test left running. Gives the list of them, for the one test that is meant to try.
     """
-    yield from _watching("opened", "the test opened a serial port of this machine")
+    yield from _watching("opened")
+
+
+def refusing_raw_writes():
+    """Fail at the end if a write to a drive of this machine was tried since this began.
+
+    Gives the list of the drives that were tried, for the one test that is meant to try.
+    """
+    yield from _watching("raw")
 
 
 @pytest.fixture(autouse=True)
-def _no_esptool_on_a_real_port():
-    """No test starts esptool on a serial port: see ``refusing_esptool``."""
-    yield from refusing_esptool()
+def _no_tool_near_a_device():
+    """No test starts a tool that reaches a device: see ``refusing_device_tools``."""
+    yield from refusing_device_tools()
 
 
 @pytest.fixture(autouse=True)
 def _no_serial_port_of_this_machine():
     """No test opens a serial port of this machine: see ``refusing_serial_ports``."""
     yield from refusing_serial_ports()
+
+
+@pytest.fixture(autouse=True)
+def _no_card_of_this_machine(monkeypatch):
+    """Keep every test off the removable drives of the machine it runs on.
+
+    The SD backend asks the system which drives are removable, and writes an image only to one
+    of those. Here the system has none. So nothing a test does can end in a write to a drive,
+    and no test depends on what is plugged in. A test that needs a card gives
+    ``detect_sd_cards`` one of its own.
+
+    On Windows the write goes to the drive from inside this process. Should a test get that far
+    all the same, the write is refused and the test fails when it ends. On Linux and macOS the
+    write is ``dd``, which no test starts.
+    """
+    from src.core.backends import sd_backend
+
+    record = _device_guards()
+
+    def no_write(_image, device, *_more, **_options):
+        record["raw"].append(str(device))
+        raise OSError(f"the test suite writes to no drive of this machine: {device}")
+
+    for lister in ("_detect_sd_windows", "_detect_sd_linux", "_detect_sd_macos"):
+        monkeypatch.setattr(sd_backend, lister, lambda on_line: [])
+    monkeypatch.setattr(sd_backend, "_write_windows", no_write)
+    yield from refusing_raw_writes()
 
 
 @pytest.fixture(autouse=True)
@@ -462,11 +646,38 @@ def _join_leaked_qt_workers():
         gc.freeze()
 
 
+def left_when_the_run_ended() -> list:
+    """What the guards against a device refused after the last test, when no test came after
+    to answer for it, in this process and in the workers of pytest-xdist."""
+    record = _device_guards()
+    return [f"something {_GUARDED[kind]} after the last test: {what}"
+            for kind in _GUARDED for what in record["unwatched"][kind]] + list(record["workers"])
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """Take what a worker of pytest-xdist had left when it ended."""
+    _device_guards()["workers"].extend(getattr(node, "workeroutput", {}).get("cc_left", ()))
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Stash the real exit code so :func:`pytest_unconfigure` can force a clean Qt exit with it.
 
     Also removes the throwaway home here, because the forced Qt exit skips ``atexit``.
+
+    A run in which something reached for a device after its last test does not end well. A
+    worker of pytest-xdist hands what it has to the main process, which says it.
     """
+    left = left_when_the_run_ended()
+    to_main = getattr(session.config, "workeroutput", None)
+    if left and to_main is not None:
+        to_main["cc_left"] = left
+    elif left:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        for line in left:
+            reporter.write_line(line, red=True) if reporter else print(line)
+        if not exitstatus:
+            session.exitstatus = exitstatus = pytest.ExitCode.TESTS_FAILED
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
     shutil.rmtree(TEST_HOME, ignore_errors=True)
 

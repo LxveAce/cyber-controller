@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import esptool_on_a_port, refusing_esptool
+from conftest import esptool_on_a_port, refusing_device_tools
 
 flash_core = pytest.importorskip("src.core.flash_core")
 #: The only port a command of these tests names when it is handed to a real start. Should the
@@ -57,15 +57,15 @@ def test_the_app_builds_the_commands_the_guard_knows(monkeypatch):
     assert "--_run-esptool" in packaged and esptool_on_a_port(packaged)
 
 
-def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
+def test_a_start_of_esptool_on_a_port_is_refused(_no_tool_near_a_device):
     """The one test that is meant to try. It takes back what the guard noted, or the guard
     would fail it."""
-    refused, lines = _no_esptool_on_a_real_port, []
+    refused, lines = _no_tool_near_a_device, []
 
     code = flash_core._run_stream(flash_core.esptool_argv("--port", PORT, "chip_id"), lines.append)
 
     assert code == 127, "the start is refused the way a missing program is"
-    assert any("does not start esptool near a port" in line for line in lines)
+    assert any("does not start esptool near a device" in line for line in lines)
     with pytest.raises(FileNotFoundError):
         subprocess.run(flash_core.esptool_argv("--port", PORT, "flash_id"), capture_output=True)
     with pytest.raises(FileNotFoundError):
@@ -77,7 +77,7 @@ def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
 
 def test_a_test_that_tried_fails_when_it_ends():
     """The guard, driven by hand: what it noted makes its end an assertion that fails."""
-    guard = refusing_esptool()
+    guard = refusing_device_tools()
     refused = next(guard)
     with pytest.raises(FileNotFoundError):
         subprocess.Popen(flash_core.esptool_argv("--port", PORT, "erase_flash"))
@@ -85,13 +85,13 @@ def test_a_test_that_tried_fails_when_it_ends():
     with pytest.raises(AssertionError) as failed:
         next(guard)
 
-    assert str(failed.value).startswith("the test started esptool on a serial port: ")
+    assert str(failed.value).startswith("the test started a tool that reaches a device: ")
     assert f"--port {PORT} erase_flash" in str(failed.value)
     assert len(refused) == 1
 
 
 def test_a_test_that_did_not_try_ends_well():
-    guard = refusing_esptool()
+    guard = refusing_device_tools()
     assert next(guard) == []
     subprocess.run([sys.executable, "-c", "pass"], check=True)
 

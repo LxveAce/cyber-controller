@@ -118,6 +118,71 @@ def test_a_port_stays_closed_when_no_test_is_watching(_no_serial_port_of_this_ma
     _no_serial_port_of_this_machine.clear()
 
 
+def test_the_machine_has_no_serial_ports_to_list():
+    """Whatever is plugged in. Listing touches no board, but a test that read the real list
+    would depend on the machine, and code that goes on to open what it found is stopped only
+    at the open."""
+    from serial.tools import list_ports
+
+    assert list_ports.comports is not sys._cc_device_guards["ports"], (
+        "the list of the machine is not what the app is handed")
+    assert list_ports.comports() == []
+    assert list_ports.comports(include_links=True) == []
+    assert list(list_ports.grep("USB")) == []
+
+
+def test_the_app_finds_no_port_either():
+    from src.core import device_detect
+    from src.core.device_manager import DeviceManager
+
+    assert DeviceManager.scan_ports() == []
+    assert DeviceManager.autodetect_esp_port() is None
+    assert device_detect.enumerate_ports() == []
+
+
+def test_a_list_a_test_puts_in_its_place_is_its_own_business(monkeypatch):
+    from serial.tools import list_ports
+
+    monkeypatch.setattr(list_ports, "comports", lambda: ["a port of the test"])
+
+    assert list_ports.comports() == ["a port of the test"]
+
+
+class _Listed:
+    def __init__(self, device):
+        self.device = device
+
+
+def test_the_port_the_run_was_started_with_is_the_one_port_in_the_list(monkeypatch):
+    """A developer who asks for the tests on a real board gets that board in the list, and
+    nothing else that is plugged in."""
+    from serial.tools import list_ports
+
+    record = sys._cc_device_guards
+    asked: list = []
+
+    def real_list(*args, **kwargs):
+        asked.append((args, kwargs))
+        return [_Listed("ANOTHER-PORT"), _Listed("live-port-of-a-test"), _Listed("COM-OTHER")]
+
+    monkeypatch.setitem(record, "ports", real_list)
+    monkeypatch.setitem(record, "live_port", "Live-Port-Of-A-Test")
+
+    assert [port.device for port in list_ports.comports(include_links=True)] == [
+        "live-port-of-a-test"]
+    assert asked == [((), {"include_links": True})]
+
+
+def test_with_no_port_asked_for_the_real_list_is_not_read(monkeypatch):
+    from serial.tools import list_ports
+
+    record = sys._cc_device_guards
+    monkeypatch.setitem(record, "live_port", "")
+    monkeypatch.setitem(record, "ports", lambda *a, **k: pytest.fail("the real list was read"))
+
+    assert list_ports.comports() == []
+
+
 def test_a_port_that_is_not_of_the_machine_opens_as_always():
     loop = serial.serial_for_url("loop://", timeout=1)
     try:
