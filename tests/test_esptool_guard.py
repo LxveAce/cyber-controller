@@ -37,6 +37,9 @@ PORT = "NO-SUCH-PORT-FOR-A-TEST"
     ([sys.executable, "-m", "pip", "--port", "x"], False),
     ([sys.executable, "-c", "print('esptool --port COM5')"], False),
     (["git", "status"], False),
+    # Tools the guard refuses too, and that are not esptool.
+    (["adb", "devices"], False),
+    (["dfu-util", "-D", "fw.bin"], False),
     ([], False),
 ])
 def test_which_commands_start_esptool_where_it_can_open_a_port(command, is_one):

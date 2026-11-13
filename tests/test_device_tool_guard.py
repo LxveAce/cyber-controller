@@ -39,6 +39,7 @@ def _said(failed) -> str:
     ([sys.executable, "-m", "esptool", "--port", PORT, "chip_id"], "esptool"),
     ([sys.executable, "-mesptool", "--port", PORT, "chip_id"], "esptool"),
     ([sys.executable, "-u", "-m", "esptool", "chip_id"], "esptool"),
+    ([sys.executable, "-u", "C:/tools/esptool.py", "--port", PORT, "flash_id"], "esptool"),
     ([sys.executable, "-X", "utf8", "-W", "ignore", "-m", "esptool"], "esptool"),
     (["python3", "C:/tools/esptool.py", "--port", PORT, "flash_id"], "esptool"),
     (["py", "-3.12", "-m", "esptool", "erase_flash"], "esptool"),

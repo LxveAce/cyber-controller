@@ -221,7 +221,7 @@ def _run_by_python(words: list):
         word = words[at]
         if word == "-m":
             return (words[at + 1], words[at + 2:]) if at + 1 < len(words) else None
-        if word.startswith("-m") and not word.startswith("--"):
+        if word.startswith("-m"):
             return word[2:], words[at + 1:]
         if not word.startswith("-"):
             return word, words[at + 1:]
@@ -265,7 +265,7 @@ def device_tool(args, executable=None) -> str:
         if asked and (not asked[1] or asked[1][0] not in _DEVICE_TOOLS[asked[0]]):
             return asked[0]
     if words and _program(words[0]) in ("powershell", "pwsh"):
-        told = " ".join(words[1:]).lower()
+        told = " ".join(words).lower()
         for phrase in _POWERSHELL_REFUSED:
             if phrase in told:
                 return f"powershell with {phrase}"

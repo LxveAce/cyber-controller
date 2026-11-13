@@ -163,13 +163,13 @@ def test_the_port_the_run_was_started_with_is_the_one_port_in_the_list(monkeypat
 
     def real_list(*args, **kwargs):
         asked.append((args, kwargs))
-        return [_Listed("ANOTHER-PORT"), _Listed("live-port-of-a-test"), _Listed("COM-OTHER")]
+        return [_Listed("ANOTHER-PORT"), _Listed("LIVE-port-OF-a-test"), _Listed("COM-OTHER")]
 
     monkeypatch.setitem(record, "ports", real_list)
     monkeypatch.setitem(record, "live_port", "Live-Port-Of-A-Test")
 
     assert [port.device for port in list_ports.comports(include_links=True)] == [
-        "live-port-of-a-test"]
+        "LIVE-port-OF-a-test"], "the name of a port is not held to its case"
     assert asked == [((), {"include_links": True})]
 
 
