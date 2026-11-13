@@ -8,7 +8,24 @@ and no page is handed one.
 from __future__ import annotations
 
 import os
+import re
 from typing import NamedTuple, Optional
+
+#: The names Windows keeps for its devices (Microsoft, "Naming Files, Paths, and Namespaces").
+_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]",
+                     re.IGNORECASE)
+
+
+def is_device_name(name: str) -> bool:
+    """True for a file name that Windows can take for a device: one of its device names, by
+    itself or with anything after a dot.
+
+    On Windows 10 and before such a name is the device, in any folder and with any ending:
+    ``COM3.bin`` is the serial port COM3, and to ask whether a file of that name is there is
+    to open the port. Windows 11 takes a name with an ending for a file. No name of this kind
+    names a kept file on any system, and none is asked of the system.
+    """
+    return bool(_DEVICE.fullmatch(str(name).split(".", 1)[0].rstrip(" ")))
 
 
 def safe_name(text: str) -> str:
@@ -65,7 +82,10 @@ class Kept(NamedTuple):
 
     def free_path(self, stem: str) -> str:
         """A path in the folder for a new file named for *stem*. A name that is taken gets a
-        number after it. Nothing is made."""
+        number after it, and one that a device has gets an underscore before it. Nothing is
+        made."""
+        if is_device_name(stem):
+            stem = "_" + stem
         count, path = 1, os.path.join(self.folder(), stem + self.ending)
         while os.path.exists(path):
             count += 1
@@ -77,10 +97,13 @@ class Kept(NamedTuple):
 
         A name is the name of a file in the folder and nothing else. One with a folder or a
         drive in it, one that does not end as the folder's files do, a folder and a link name
-        no file.
+        no file. Neither does a name a device has, nor one with a colon in it, which on
+        Windows names a stream of another file. For those two the system is not asked.
         """
         name = str(name)
         if not name.endswith(self.ending) or name != os.path.basename(name):
+            return None
+        if ":" in name or is_device_name(name):
             return None
         path = os.path.join(self.folder(), name)
         return path if os.path.isfile(path) and not os.path.islink(path) else None
