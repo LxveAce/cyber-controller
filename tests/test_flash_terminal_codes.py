@@ -77,6 +77,15 @@ def test_bytes_that_are_no_text_do_not_stop_the_reading():
     assert lines[2] == "Hash of data verified."
 
 
+@pytest.mark.parametrize("code", ["\x1b[?25l", "\x1b[?25h", "\x1b[?2004h", "\x1b[38;5;208m",
+                                  "\x1b[1;31m", "\x1b[0m", "\x1b[2K", "\x1b[1A", "\x1b[K",
+                                  "\x1b[10;20H", "\x1b[ q"])
+def test_every_shape_of_a_terminal_code_is_taken_out(code):
+    """A code is ESC, a bracket, numbers with ; and ? between them, and one letter. Hiding the
+    cursor while a bar is drawn is one with a question mark."""
+    assert flash_core._plain(code + WROTE + code) == WROTE
+
+
 def test_a_plain_line_is_left_as_it_is():
     assert flash_core._plain(WROTE) == WROTE
     assert flash_core._plain("Writing at 0x00010000 [=>      ]   3.0% 32768/1052672 bytes...") == (

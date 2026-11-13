@@ -116,6 +116,26 @@ def test_download_failure_falls_back_to_vaulted_binary(monkeypatch, tmp_path):
     assert custom.flashed_path == str(cached)
 
 
+def test_an_empty_kept_copy_is_not_handed_to_esptool(monkeypatch, tmp_path):
+    """esptool skips a file of no bytes and ends well. A kept copy that holds nothing is
+    refused like any other empty file."""
+    cached = tmp_path / "marauder.bin"
+    cached.write_bytes(b"")
+    custom = _RecordingCustom()
+    _patch_cores(monkeypatch, _OfflineCore(), custom)
+    prof = FirmwareProfile(
+        name="Marauder", id="marauder", backend="esptool", chip="esp32",
+        core_id="marauder", offline_fallback_path=str(cached),
+    )
+
+    outcome = FlashEngine()._flash_esptool("COM5", prof, None)
+
+    assert (outcome.ok, outcome.wrote) == (False, False)
+    assert custom.flashed_path is None
+    assert outcome.message == ("Nothing was written. marauder.bin is empty or cannot be read, "
+                               "so there is nothing in it to write.")
+
+
 def test_offline_flash_without_vault_still_fails(monkeypatch, tmp_path):
     """Negative guard: no cached binary => the offline flash fails (no fake success)."""
     custom = _RecordingCustom()
