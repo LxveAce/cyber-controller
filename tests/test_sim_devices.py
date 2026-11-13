@@ -30,11 +30,20 @@ from tests.support.sim_devices import SimConnection, plug
 from tests.support.sim_gate import PROMPT, BootLog, Gate, Silent, wrong_line
 from tests.support.sim_marauder import BLUETOOTH_START
 from tests.support.sim_marauder import (
+    ARP_BANNER,
+    ARP_START,
     HELP,
+    PING_BANNER,
+    PING_START,
+    PORT_BANNER,
+    PORTS_START,
     QUIET_STREET,
     SCANALL_START,
+    SERVICE_START,
     STOP_LINE,
     AccessPoint,
+    Lan,
+    LanHost,
     Marauder,
     Station,
 )
@@ -776,3 +785,182 @@ def test_a_wifi_scan_after_a_bluetooth_scan_hears_the_wifi_air_again():
     out = session(board, (30.0, b"scanall\n"), (99.0, None))
 
     assert len([row for row in out if "ESSID:" in row]) == 3 and "Device:" not in "".join(out)
+
+
+# ── a scan of the network the board has joined ────────────────────────
+
+# A /29: the addresses .17 to .22, of which .20 is the board's own.
+LAN = Lan(ip="192.168.1.20", netmask="255.255.255.248", hosts=(
+    LanHost("192.168.1.17", open_ports=(22, 80)),
+    LanHost("192.168.1.19", ping=False),
+    LanHost("192.168.1.22", open_ports=(2000,)),
+))
+OWN = ["IP address: 192.168.1.20", "Gateway: 192.168.1.1", "Netmask: 255.255.255.248",
+       "MAC: 02:00:00:11:22:33"]
+
+
+def results(lines):
+    """Lines without the prompt. The firmware prints it with no line end after each command
+    (CL:85-87), so the first line a scan prints by itself arrives behind it."""
+    return [line.removeprefix("> ") for line in lines]
+
+
+@pytest.mark.parametrize("command", ["pingscan", "arpscan", "portscan -s ssh", "portscan -a -t 0"])
+def test_a_board_that_has_joined_no_network_echoes_the_command_and_does_nothing(command):
+    """CL:1557: the whole block is inside `if (wifi_scan_obj.wifi_connected)`."""
+    board = Marauder()
+
+    out = session(board, (10.0, command.encode() + b"\n"), (99.0, None))
+
+    assert out == ["#" + command] and board.scanning is False and board.unmodelled == []
+
+
+def test_the_subnet_is_walked_in_order_without_the_board_s_own_address():
+    """utils.h:220-230 and WS:11541-11550."""
+    assert LAN.addresses() == ["192.168.1.17", "192.168.1.18", "192.168.1.19", "192.168.1.21",
+                               "192.168.1.22"]
+    assert len(Lan().addresses()) == 253 and "192.168.1.50" not in Lan().addresses()
+
+
+def test_a_ping_sweep_prints_its_start_its_own_lease_and_each_address_that_answers():
+    """CL:1560, WS:3906-3916, 11719-11740."""
+    board = Marauder(lan=LAN, ping_seconds=1.0)
+
+    at_once = session(board, (10.0, b"pingscan\n"))
+    first = session(board, (10.02, None))
+    not_yet = session(board, (13.0, None))
+    last = session(board, (13.1, None))
+    after = session(board, (999.0, None))
+
+    assert at_once == ["#pingscan", PING_START, PING_BANNER, *OWN]
+    assert first == ["> 192.168.1.17"], "an address that answers is printed at once"
+    assert not_yet == [], "three addresses that do not answer take a wait each"
+    assert last == ["192.168.1.22"]
+    assert after == [], "the firmware prints nothing when the sweep is finished"
+    assert board.ip_list == ["192.168.1.17", "192.168.1.22"]
+    assert board.scanning is True, "the scan stays the board's mode until it is stopped"
+
+
+def test_an_arp_sweep_prints_every_address_that_is_there_also_one_that_answers_no_ping():
+    """WS:11636-11710: with fewer than ten addresses they are all read at the end."""
+    board = Marauder(lan=LAN)
+
+    at_once = session(board, (10.0, b"arpscan\n"))
+    while_asking = session(board, (10.49, None))
+    rest = session(board, (99.0, None))
+
+    assert at_once == ["#arpscan", ARP_START, ARP_BANNER, *OWN]
+    assert while_asking == [], "five requests of 100 ms each"
+    assert rest == ["> 192.168.1.17", "192.168.1.19", "192.168.1.22"]
+    assert board.ip_list == ["192.168.1.17", "192.168.1.19", "192.168.1.22"]
+
+
+def test_an_arp_sweep_of_a_larger_subnet_prints_ten_addresses_at_a_time():
+    lan = Lan(ip="192.168.1.30", netmask="255.255.255.224", hosts=(
+        LanHost("192.168.1.2"), LanHost("192.168.1.9"), LanHost("192.168.1.11")))
+    board = Marauder(lan=lan)
+    session(board, (10.0, b"arpscan\n"))
+
+    before = session(board, (11.2, None))      # nine requests and most of the tenth
+    ten = session(board, (11.36, None))        # the tenth, and 250 ms more
+    more = session(board, (99.0, None))
+
+    assert (before, results(ten), more) == ([], ["192.168.1.2", "192.168.1.9"], ["192.168.1.11"])
+
+
+def test_a_service_sweep_prints_each_address_that_is_there_and_each_port_that_is_open():
+    """CL:1640-1660, WS:11760-11770."""
+    board = Marauder(lan=LAN)
+
+    at_once = session(board, (10.0, b"portscan -s ssh\n"))
+    rest = session(board, (99.0, None))
+
+    assert at_once == ["#portscan -s ssh", SERVICE_START, PORT_BANNER, *OWN]
+    assert results(rest) == ["192.168.1.17", "192.168.1.17: 22", "192.168.1.19", "192.168.1.22"]
+    assert board.ip_list == [], "this sweep does not fill the board's list"
+
+
+def test_the_service_is_read_in_any_case_and_an_unknown_one_starts_nothing():
+    board = Marauder(lan=LAN)
+
+    assert session(board, (10.0, b"portscan -s gopher\n"), (11.0, b"portscan -s\n"),
+                   (12.0, b"portscan\n"), (50.0, None)) == [
+        "#portscan -s gopher", "> #portscan -s", "> #portscan"]
+    assert board.scanning is False
+    assert session(board, (60.0, b"portscan -s HtTp\n"))[:2] == [
+        "> #portscan -s HtTp", SERVICE_START]
+
+
+def test_every_port_of_one_address_is_tried_with_a_line_at_each_thousandth():
+    """CL:1617-1633, WS:11780-11801."""
+    board = Marauder(lan=LAN, connect_seconds=0.001)
+    session(board, (10.0, b"pingscan\n"), (20.0, None), (20.1, b"stopscan\n"))
+
+    at_once = session(board, (30.0, b"portscan -a -t 0\n"))
+    rest = results(session(board, (999.0, None)))
+
+    assert at_once == ["> #portscan -a -t 0", PORTS_START.format("192.168.1.17"), PORT_BANNER, *OWN]
+    progress = [line for line in rest if line.startswith("Checking IP: ")]
+    assert len(progress) == 65 and progress[0] == "Checking IP: 192.168.1.17 Port: 1000"
+    assert progress[-1] == "Checking IP: 192.168.1.17 Port: 65000"
+    assert [line for line in rest if line not in progress] == ["192.168.1.17: 22",
+                                                              "192.168.1.17: 80"]
+    assert rest.index("192.168.1.17: 80") < rest.index(progress[0])
+
+
+@pytest.mark.parametrize("command", ["portscan -a -t 2", "portscan -t 0", "portscan -a -t"])
+def test_a_number_that_is_not_in_the_list_or_no_a_starts_nothing(command):
+    board = Marauder(lan=LAN)
+    session(board, (10.0, b"pingscan\n"), (20.0, None), (20.1, b"stopscan\n"))
+    assert len(board.ip_list) == 2
+
+    out = session(board, (30.0, command.encode() + b"\n"), (99.0, None))
+
+    # `portscan -a -t` with nothing behind it reads the number as 0, as toInt() does.
+    started = command == "portscan -a -t"
+    assert (out[1:2] == [PORTS_START.format("192.168.1.17")]) is started
+    assert board.scanning is started
+
+
+def test_the_address_list_is_printed_with_the_number_of_each_address():
+    """CL:1715-1718."""
+    board = Marauder(lan=LAN)
+    session(board, (10.0, b"arpscan\n"), (20.0, None))
+
+    assert session(board, (21.0, b"list -i\n")) == [
+        "#list -i", "[0] 192.168.1.17", "[1] 192.168.1.19", "[2] 192.168.1.22"]
+    assert Marauder().unmodelled == [] and session(Marauder(), (1.0, b"list -i\n")) == ["#list -i"]
+
+
+def test_a_stop_ends_a_scan_of_the_network_and_a_new_sweep_starts_its_list_again():
+    board = Marauder(lan=LAN, ping_seconds=1.0)
+    session(board, (10.0, b"pingscan\n"), (10.5, None))
+
+    stopped = session(board, (10.6, b"stopscan\n"), (99.0, None))
+    idle = board.scanning
+    again = session(board, (100.0, b"arpscan\n"), (199.0, None))
+
+    assert stopped == ["#stopscan", STOP_LINE] and idle is False
+    assert results(again)[-3:] == ["192.168.1.17", "192.168.1.19", "192.168.1.22"]
+    assert board.ip_list == ["192.168.1.17", "192.168.1.19", "192.168.1.22"]
+
+
+def test_a_finished_sweep_that_was_not_stopped_still_keeps_other_scans_from_starting():
+    """CL:759: the mode stays the scan's until stopscan, and scanall starts nothing meanwhile."""
+    board = Marauder(lan=LAN)
+    session(board, (10.0, b"arpscan\n"), (99.0, None))
+
+    assert session(board, (100.0, b"scanall\n"), (150.0, None)) == ["#scanall"]
+    assert session(board, (151.0, b"stopscan\n"), (152.0, b"scanall\n"))[-1] == SCANALL_START
+
+
+def test_a_scan_of_the_network_takes_the_place_of_a_wifi_scan_and_prints_no_rows_of_it():
+    board = Marauder(lan=LAN, row_seconds=1.0)
+    session(board, (10.0, b"scanall\n"), (11.5, None))
+
+    out = session(board, (12.0, b"arpscan\n"), (99.0, None))
+
+    # The rows the Wi-Fi scan heard before the command come in front of its echo.
+    after = results(out[out.index("#arpscan"):])
+    assert "ESSID:" in "".join(out) and "ESSID:" not in "".join(after)
+    assert after[-3:] == ["192.168.1.17", "192.168.1.19", "192.168.1.22"]

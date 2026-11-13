@@ -96,6 +96,26 @@ _STOP_LINE = "Stopping WiFi tran/recv"                                    # Comm
 # prints the size of its display buffer first (WiFiScan.cpp:3352), and rows that were on the
 # way come in between.
 _STOP_WITHIN_LINES = 8
+# A scan of the network the board has joined (CommandLine.cpp:1557-1660). startScanFromCLI
+# prints "Starting", the scan's name and ". Stop with stopscan" (:252-255), and only when the
+# scan does start: a board that has joined no network echoes the command and prints nothing.
+_PING_START = "StartingPing Scan. Stop with stopscan"                     # :1560
+_ARP_START = "StartingARP Scan. Stop with stopscan"                       # :1566
+_SERVICE_START = "Startingport scan. Stop with stopscan"                  # :1658
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IPV4 = rf"(?:{_OCTET}\.){{3}}{_OCTET}"
+_RE_PORTS_START = re.compile(rf"StartingSelected: ({_IPV4})\. Stop with stopscan")   # :1630-1631
+#: The services `portscan -s` takes and the TCP port each stands for (WiFiScan.cpp:11744-11757).
+NET_SERVICES = {"ssh": 22, "telnet": 23, "smtp": 25, "dns": 53, "http": 80, "https": 443,
+                "rdp": 3389}
+# The board's own lease, printed at the start of each such scan (WiFiScan.cpp:2372-2379).
+_RE_NET_SELF = re.compile(rf"(?:(IP address|Gateway|Netmask): ({_IPV4})|MAC: ({_MAC}))")
+_NET_SELF_FIELDS = {"IP address": "ip", "Gateway": "gateway", "Netmask": "netmask", None: "mac"}
+_RE_NET_HOST = re.compile(_IPV4)                                # WiFiScan.cpp:11677, 11732, 11766
+_RE_NET_PORT = re.compile(rf"({_IPV4}): (\d{{1,5}})")           # WiFiScan.cpp:11791, 11807
+_RE_NET_PROGRESS = re.compile(rf"Checking IP: ({_IPV4}) Port: (\d{{1,5}})")   # :11785-11788
+_RE_IP_LIST_ROW = re.compile(rf"\[(\d{{1,5}})\] ({_IPV4})")     # CommandLine.cpp:1717
+_MAX_PORT = 65535
 _RE_STATION_HEADING = re.compile(r"\[(\d{1,5})\] (.*) (-?\d{1,3}):")      # CommandLine.cpp:1743
 _RE_STATION_ENTRY = re.compile(rf"\[(\d{{1,5}})\] ({_MAC})( \(selected\))?")   # :1748-1754
 # Rows that carry a name from the air and nothing this parser gives a type: list rows,
@@ -145,6 +165,12 @@ class MarauderProtocol(BaseProtocol):
         self._beacon_rows = False
         # Lines left in which the board may say that it stopped, after the echo of a stopscan.
         self._stop_lines = 0
+        # The scan of its network the board was seen to start and not seen to stop: "ping",
+        # "arp", "service" or "ports". The firmware prints nothing when such a scan is
+        # finished, so this stays until the board says it stopped or started something else.
+        self._net = ""
+        # A `list -i` listing is being read.
+        self._ip_listing = False
         # A `list -c` listing is being read, and the heading it is under: (number, name).
         self._listing = False
         self._station_list: tuple[int, str] | None = None
@@ -293,6 +319,7 @@ class MarauderProtocol(BaseProtocol):
             command = " ".join(echo.group(1).strip().lower().split())
             self._echo = command if self._echoed(command) else ""
             self._listing = self._echo == "list -c"
+            self._ip_listing = self._echo == "list -i"
             self._station_list = None
             words = self._echo.split()
             self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
@@ -300,31 +327,102 @@ class MarauderProtocol(BaseProtocol):
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
                 return self._restart("clearlist", line, numbering=False)
             if words[:1] == ["reboot"]:
+                self._net = ""
                 return self._restart("reboot", line, numbering=False)
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
         if line == _STOP_LINE and stopping:
             self._stop_lines = 0
+            self._net = ""
             return ParsedEvent(event_type="scan_stopped", data={}, raw=line)
+        started = self._net_start(line, confirmed.split())
+        if started is not None:
+            self._net = started["scan"]
+            return ParsedEvent(event_type="net_scan_started", data=started, raw=line)
         if line == _SCANALL_START and confirmed == "scanall":
             # RunAPScan deletes the list and starts a new one (WiFiScan.cpp:4410). The
             # firmware prints this line only when it does start: while another scan runs it
             # echoes the command and does nothing (CommandLine.cpp:759).
             self._beacon_rows = False
+            self._net = ""
             return self._restart("scanall", line, numbering=True)
         if line == "active" and confirmed.split()[:1] == ["recon"]:
             # A Recon mission starts the list again and then drops stale entries, moving the
             # ones after them, with no line to follow (ReconMission.cpp:125, 238-266). So no
             # number can be trusted until the next scanall.
             self._beacon_rows = False
+            self._net = ""
             return self._restart("recon", line, numbering=False)
         if line == _BEACON_START and confirmed == "sniffbeacon":
             self._beacon_rows = True
+            self._net = ""
         if line == _BLUETOOTH_START and confirmed == "sniffbt":
             # Printed only when the scan does start. While another one runs the board echoes
             # the command and does nothing (CommandLine.cpp:759).
+            self._net = ""
             return ParsedEvent(event_type="scan_started", data={"scan": "bluetooth"}, raw=line)
+        return None
+
+    @staticmethod
+    def _net_start(line: str, words: list[str]) -> dict[str, Any] | None:
+        """The scan of its network the board says it started, when *line* is the start line
+        that answers the command *words*.
+
+        The firmware looks for each flag anywhere in the command. ``-t`` with ``-a`` is every
+        port of the address with that number in its list. Without ``-t``, ``-s`` and a service
+        it knows is that service's port across the subnet (CommandLine.cpp:1617-1660)."""
+        if words[:1] == ["pingscan"]:
+            return {"scan": "ping"} if line == _PING_START else None
+        if words[:1] == ["arpscan"]:
+            return {"scan": "arp"} if line == _ARP_START else None
+        if words[:1] != ["portscan"]:
+            return None
+        if "-t" in words:
+            selected = _RE_PORTS_START.fullmatch(line) if "-a" in words else None
+            return {"scan": "ports", "address": selected.group(1)} if selected else None
+        # The first -s is the one the firmware reads, and the word behind it is the service.
+        at = words.index("-s") if "-s" in words else len(words)
+        service = words[at + 1] if at + 1 < len(words) else ""
+        if line == _SERVICE_START and service in NET_SERVICES:
+            return {"scan": "service", "service": service, "port": NET_SERVICES[service]}
+        return None
+
+    def _ip_list_line(self, line: str) -> ParsedEvent | None:
+        """`list -i`: the addresses the board's last sweep found, each with its number in the
+        board's list (CommandLine.cpp:1715-1718). `portscan -a -t` takes that number."""
+        if not self._ip_listing:
+            return None
+        row = _RE_IP_LIST_ROW.fullmatch(line)
+        if row is None:
+            self._ip_listing = False        # the listing is over
+            return None
+        return ParsedEvent(event_type="net_list_row", raw=line,
+                           data={"index": int(row.group(1)), "ip": row.group(2)})
+
+    def _net_line(self, line: str) -> ParsedEvent | None:
+        """A line of a scan of the joined network, while the board is known to run one.
+
+        A bare address is a host that answered: a ping in a ping sweep, an ARP request in the
+        two others that print one. ``address: port`` is a TCP port that took a connection.
+        Outside such a scan these lines are plain output."""
+        if not self._net:
+            return None
+        own = _RE_NET_SELF.fullmatch(line)
+        if own:
+            return ParsedEvent(event_type="net_self", raw=line, data={
+                _NET_SELF_FIELDS[own.group(1)]: own.group(2) or own.group(3)})
+        if self._net != "ports" and _RE_NET_HOST.fullmatch(line):
+            return ParsedEvent(event_type="net_host_up", raw=line, data={
+                "ip": line, "by": "ping" if self._net == "ping" else "arp"})
+        port = _RE_NET_PORT.fullmatch(line) if self._net in ("service", "ports") else None
+        if port and 1 <= int(port.group(2)) <= _MAX_PORT:
+            return ParsedEvent(event_type="net_port_open", raw=line, data={
+                "ip": port.group(1), "port": int(port.group(2))})
+        progress = _RE_NET_PROGRESS.fullmatch(line) if self._net == "ports" else None
+        if progress and 1 <= int(progress.group(2)) <= _MAX_PORT:
+            return ParsedEvent(event_type="net_progress", raw=line, data={
+                "ip": progress.group(1), "port": int(progress.group(2))})
         return None
 
     def _station_list_line(self, line: str) -> ParsedEvent | None:
@@ -444,7 +542,8 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        for read in (self._station_list_line, self._firmware_row):
+        for read in (self._station_list_line, self._ip_list_line, self._net_line,
+                     self._firmware_row):
             event = read(line)
             if event is not None:
                 return event

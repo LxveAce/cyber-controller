@@ -8,12 +8,20 @@ has no screen unless a test asks for one, and a screen changes what reaches the 
 a build without one prints a Bluetooth row with no line end (WS:1455-1469).
 
 What it knows: the banner, the echo of each command, the prompt, ``help``, ``scanall``,
-``sniffbt`` with no type, ``stopscan``, and the rows those two scans print. Every other
-command is echoed and kept in ``unmodelled``, so a test that leaned on one can see that the
-model did nothing with it.
+``sniffbt`` with no type, ``stopscan``, and the rows those two scans print. On a network a test
+gives it (:class:`Lan`) it also knows ``pingscan``, ``arpscan``, ``portscan`` and ``list -i``.
+Every other command is echoed and kept in ``unmodelled``, so a test that leaned on one can see
+that the model did nothing with it. ``join`` is one of those: a board is on a network from the
+start or not at all.
+
+How long the board waits for an address that does not answer a ping, or for a port that takes
+no connection, is decided in libraries that are not in the firmware's repository. Here both are
+numbers a test gives.
 """
 from __future__ import annotations
 
+import ipaddress
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tests.support.sim_gate import Printed
@@ -28,6 +36,19 @@ BANNER = ("", "", "--------------------------------", "",
 SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"      # CL:985-986
 BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"           # CL:252-255, 1391
 STOP_LINE = "Stopping WiFi tran/recv"                                    # CL:392
+# CL:252-255 prints "Starting", the scan's name and ". Stop with stopscan". The names are at
+# CL:1560, 1566, 1630 and 1658.
+PING_START = "StartingPing Scan. Stop with stopscan"
+ARP_START = "StartingARP Scan. Stop with stopscan"
+SERVICE_START = "Startingport scan. Stop with stopscan"
+PORTS_START = "StartingSelected: {}. Stop with stopscan"
+PING_BANNER = "Starting Ping Scan with..."                               # WS:3911
+ARP_BANNER = "Starting ARP Scan with..."                                 # WS:3913
+PORT_BANNER = "Starting Port Scan with..."                               # WS:3997
+SERVICE_PORTS = {"SSH": 22, "TELNET": 23, "SMTP": 25, "DNS": 53, "HTTP": 80, "HTTPS": 443,
+                 "RDP": 3389}                                            # WS:11744-11757
+MAX_PORT = 65535                                                         # WiFiScan.h:206
+ANSWER_SECONDS = 0.01    # an address that answers, or a port that takes a connection
 READ_SECONDS = 1.0     # Stream's default timeout: readStringUntil gives up on a line with no LF
 
 # CL:277-369, with the texts of CommandLine.h:145-235.
@@ -156,18 +177,71 @@ NEARBY = (
 )
 
 
+@dataclass(frozen=True)
+class LanHost:
+    """An address on the network that is in use. It answers an ARP request. *ping* is whether
+    it answers a ping, and *open_ports* are the TCP ports that take a connection."""
+
+    ip: str
+    ping: bool = True
+    open_ports: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class Lan:
+    """The network the board has joined: its own lease, and the addresses in use on it."""
+
+    ip: str = "192.168.1.50"
+    gateway: str = "192.168.1.1"
+    netmask: str = "255.255.255.0"
+    mac: str = "02:00:00:11:22:33"
+    hosts: tuple[LanHost, ...] = ()
+
+    def addresses(self) -> list[str]:
+        """Every host address of the subnet in order, without the board's own
+        (utils.h:220-230, WS:11541-11550)."""
+        subnet = ipaddress.ip_network(f"{self.ip}/{self.netmask}", strict=False)
+        return [str(address) for address in subnet.hosts() if str(address) != self.ip]
+
+    def host(self, ip: str) -> LanHost | None:
+        return next((host for host in self.hosts if host.ip == ip), None)
+
+
+#: A small network for a test that gives none of its own. The addresses are made up.
+HOME_LAN = Lan(netmask="255.255.255.224", ip="192.168.1.20", hosts=(
+    LanHost("192.168.1.1", open_ports=(53, 80, 443)),
+    LanHost("192.168.1.7", open_ports=(22, 8080)),
+    LanHost("192.168.1.12", ping=False, open_ports=(80,)),      # answers ARP and no ping
+))
+
+
 class Marauder:
     """The command line, and a scan that hears *air* in order, one sighting every
     *row_seconds*. A Bluetooth scan hears *adverts* instead. ``access_points`` is the board's
     list: a position in it is the number the board's own commands take. *screen* is whether
-    the build has one."""
+    the build has one.
+
+    *lan* is the network the board has joined, or None when it has joined none. *ping_seconds*
+    is how long it waits for an address that does not answer a ping, and *connect_seconds* how
+    long for a port that takes no connection."""
 
     def __init__(self, air=QUIET_STREET, *, adverts=NEARBY, row_seconds: float = 0.4,
-                 screen: bool = False) -> None:
+                 screen: bool = False, lan: Lan | None = None, ping_seconds: float = 1.0,
+                 connect_seconds: float = 0.1) -> None:
         self.air = tuple(air)
         self.adverts = tuple(adverts)
         self.row_seconds = row_seconds
         self.screen = screen
+        self.lan = lan
+        self.ping_seconds = ping_seconds
+        self.connect_seconds = connect_seconds
+        #: The addresses the last ping or ARP sweep found. A position in it is the number
+        #: `portscan -a -t` takes.
+        self.ip_list: list[str] = []
+        self._on_network = False      # the scan that runs is one of the joined network
+        self._net: Iterator[tuple[float, list[str]]] | None = None   # its steps still to come
+        self._net_step: tuple[float, list[str]] | None = None
+        self._net_at = 0.0
         self.access_points: list[AccessPoint] = []
         self.stations: list[Station] = []
         self.ble_devices: list[Advert] = []
@@ -186,6 +260,7 @@ class Marauder:
         """Boot. Both lists are in memory only, so they start empty (CL:62-68)."""
         self.access_points, self.stations, self.ble_devices = [], [], []
         self.scanning, self._heard, self._prompt, self._held = False, 0, False, ""
+        self.ip_list, self._net, self._net_step, self._on_network = [], None, None, False
         self._line.clear()
         out = [self._print(now, text) for text in BANNER]
         self._prompt = True
@@ -208,7 +283,19 @@ class Marauder:
         if self._line and now - self._line_since >= READ_SECONDS:
             line, self._line = bytes(self._line), bytearray()
             out += self._run(line, self._line_since + READ_SECONDS)
-        air = self.adverts if self._bluetooth else self.air
+        while self._net is not None:
+            if self._net_step is None:
+                self._net_step = next(self._net, None)
+                if self._net_step is None:
+                    self._net = None        # finished. The firmware prints nothing for it
+                    break
+            seconds, lines = self._net_step
+            if self._net_at + seconds > now:
+                break
+            self._net_at += seconds
+            out += [self._print(self._net_at, line) for line in lines]
+            self._net_step = None
+        air = () if self._on_network else self.adverts if self._bluetooth else self.air
         while self.scanning and self._heard < len(air):
             at = self._scan_started + (self._heard + 1) * self.row_seconds
             if at > now:
@@ -229,7 +316,8 @@ class Marauder:
         if command == "help":
             out += [self._print(at, line) for line in HELP]
         elif command == "stopscan":
-            self.scanning = False
+            self.scanning = self._on_network = False
+            self._net = self._net_step = None
             if self.screen:
                 out.append(self._print(at, "0"))                     # WS:3352: its buffer's size
             out.append(self._print(at, STOP_LINE))                   # CL:374-392
@@ -244,10 +332,102 @@ class Marauder:
                 out.append(self._print(at, BLUETOOTH_START))
                 self.scanning, self._scan_started, self._heard = True, at, 0
                 self._bluetooth = True
+        elif text == "list -i":                                      # CL:1715-1718
+            out += [self._print(at, f"[{number}] {address}")
+                    for number, address in enumerate(self.ip_list)]
+        elif command in ("pingscan", "arpscan", "portscan"):
+            out += self._net_scan(command, text.split(" ")[1:], at)
         else:
             self.unmodelled.append(text)
         self._prompt = True                                          # CL:85-86: "> ", no line end
         return out
+
+    # ── a scan of the joined network ─────────────────────────────────────────
+
+    def _net_scan(self, command: str, words: list[str], at: float) -> list[Printed]:
+        """CL:1557-1660. A board that has joined no network does nothing with these. One that
+        has starts the scan whatever else it was doing."""
+        if self.lan is None:
+            return []
+        if command == "pingscan":
+            start, banner, steps = PING_START, PING_BANNER, self._ping_sweep()
+            self.ip_list = []                                        # WS:3909
+        elif command == "arpscan":
+            start, banner, steps = ARP_START, ARP_BANNER, self._arp_sweep()
+            self.ip_list = []
+        elif "-t" in words:                                          # CL:1622-1633
+            number = words[words.index("-t") + 1:][:1]
+            at_list = int(number[0]) if number and number[0].isdigit() else 0   # toInt()
+            if at_list >= len(self.ip_list) or "-a" not in words:
+                return []
+            address = self.ip_list[at_list]
+            start, banner = PORTS_START.format(address), PORT_BANNER
+            steps = self._all_ports(address)
+        else:                                                        # CL:1640-1660
+            name = (words[words.index("-s") + 1:][:1] or [""])[0].upper() if "-s" in words else ""
+            if name not in SERVICE_PORTS:
+                return []
+            start, banner = SERVICE_START, PORT_BANNER
+            steps = self._service_sweep(SERVICE_PORTS[name])
+        self.scanning, self._bluetooth, self._on_network = True, False, True
+        self._net, self._net_step, self._net_at = steps, None, at
+        own = (f"IP address: {self.lan.ip}", f"Gateway: {self.lan.gateway}",
+               f"Netmask: {self.lan.netmask}", f"MAC: {self.lan.mac.upper()}")    # WS:2372-2379
+        return [self._print(at, line) for line in (start, banner, *own)]
+
+    def _ping_sweep(self) -> Iterator[tuple[float, list[str]]]:
+        """WS:11719-11740. One ping for each address, and a line for each that answers."""
+        for address in self.lan.addresses():
+            host = self.lan.host(address)
+            if host is not None and host.ping:
+                self.ip_list.append(address)
+                yield ANSWER_SECONDS, [address]
+            else:
+                yield self.ping_seconds, []
+
+    def _arp_sweep(self) -> Iterator[tuple[float, list[str]]]:
+        """WS:11636-11710. A request and 100 ms for each address. After every tenth, 250 ms
+        more and a line for each of the ten that is there. What is left at the end gets
+        250 ms each."""
+        ten: list[str] = []
+        for address in self.lan.addresses():
+            ten.append(address)
+            if len(ten) < 10:
+                yield 0.1, []
+                continue
+            there = [one for one in ten if self.lan.host(one) is not None]
+            self.ip_list += there
+            yield 0.35, there
+            ten = []
+        for address in ten:
+            there = [address] if self.lan.host(address) is not None else []
+            self.ip_list += there
+            yield 0.25, there
+
+    def _service_sweep(self, port: int) -> Iterator[tuple[float, list[str]]]:
+        """WS:11760-11770, 11608-11622. An ARP request and 250 ms for each address. One that
+        is there is printed, and then its port is tried."""
+        for address in self.lan.addresses():
+            host = self.lan.host(address)
+            if host is None:
+                yield 0.25, []
+                continue
+            yield 0.25, [address]
+            if port in host.open_ports:
+                yield ANSWER_SECONDS, [f"{address}: {port}"]
+            else:
+                yield self.connect_seconds, []
+
+    def _all_ports(self, address: str) -> Iterator[tuple[float, list[str]]]:
+        """WS:11780-11801. Every port in order, a progress line at each thousandth, and a line
+        for each that takes a connection."""
+        host = self.lan.host(address)
+        for port in range(1, MAX_PORT + 1):
+            lines = [f"Checking IP: {address} Port: {port}"] if port % 1000 == 0 else []
+            if host is not None and port in host.open_ports:
+                yield ANSWER_SECONDS, [*lines, f"{address}: {port}"]
+            else:
+                yield self.connect_seconds, lines
 
     def _print(self, at: float, text: str) -> Printed:
         """One printed line. The prompt has no line end, so it arrives in front of the line
