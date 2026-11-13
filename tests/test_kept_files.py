@@ -66,6 +66,32 @@ def test_the_folder_is_in_the_apps_own_and_for_the_persons_account(secured):
     assert os.path.isdir(folder) and secured["folders"] == [folder]
 
 
+def test_the_folder_is_kept_to_the_account_when_it_is_made_and_not_each_time(secured):
+    """On Windows that is a start of icacls, and the folder is asked for with every name."""
+    folder = KEPT.folder()
+    for _ in range(5):
+        assert KEPT.folder() == folder
+    KEPT.path_of("mine.bin")
+    KEPT.free_path("mine")
+
+    assert secured["folders"] == [folder]
+
+    shutil.rmtree(folder)
+
+    assert KEPT.folder() == folder and os.path.isdir(folder)
+    assert secured["folders"] == [folder, folder], "it was made again, so it is kept again"
+
+
+def test_a_folder_that_was_there_is_kept_to_the_account_on_its_first_use(secured, monkeypatch):
+    """A folder an older version made, or one whose permissions were changed since."""
+    folder = KEPT.folder()
+    monkeypatch.setattr(kept_files, "_KEPT_TO_THE_ACCOUNT", set())
+
+    KEPT.folder()
+
+    assert secured["folders"] == [folder, folder]
+
+
 def test_a_file_is_kept_to_the_persons_account(secured):
     path = kept("mine.bin")
 
