@@ -214,6 +214,27 @@ def test_with_several_builds_and_none_chosen_the_app_asks(rig):
     assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
 
 
+def test_two_builds_are_enough_for_the_app_to_ask(rig):
+    r = rig(core=Core(BUILDS[:2] + BUILDS[3:]))
+
+    outcome = r.flash()
+
+    assert outcome.ok is False and r.nothing_happened()
+    assert "This firmware has 2 builds for an ESP32." in outcome.message
+    assert [build["name"] for build in outcome.choose_from] == [
+        "fw_old_hardware.bin", "fw_cyd_2432S028.bin"]
+
+
+def test_a_build_with_no_label_is_offered_under_its_name_alone(rig):
+    builds = [{"name": "plain_a.bin", "chip": "esp32", "url": "a"},
+              {"name": "plain_b.bin", "label": "Board B", "chip": "esp32", "url": "b"}]
+
+    outcome = rig(core=Core(builds)).flash()
+
+    assert outcome.choose_from == ({"name": "plain_a.bin", "label": ""},
+                                   {"name": "plain_b.bin", "label": "Board B"})
+
+
 def test_the_only_build_for_the_chip_is_written_without_a_question(rig):
     r = rig(board=("esp32s3", 8), image=merged(2, "esp32s3"))
 
