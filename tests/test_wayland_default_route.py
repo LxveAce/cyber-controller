@@ -146,7 +146,8 @@ def start(monkeypatch, *, platform, frozen, env, chooser=None, guard_imports=Tru
 
     def guarded_import(name, *args, **kwargs):
         if guard_imports:
-            assert name != "src.ui.launcher" and not name.startswith("PyQt"), name
+            assert name not in ("src.ui.dialogs", "src.ui.launcher") and not name.startswith(
+                "PyQt"), name
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)
@@ -160,7 +161,7 @@ def start(monkeypatch, *, platform, frozen, env, chooser=None, guard_imports=Tru
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     if chooser is not None:
-        monkeypatch.setitem(sys.modules, "src.ui.launcher", SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "src.ui.dialogs", SimpleNamespace(
             select_ui=lambda: events.append("chooser") or chooser))
     monkeypatch.setattr(entry, "_setup_logging", lambda *a: None)
     monkeypatch.setattr(install, "reconcile", lambda: None)

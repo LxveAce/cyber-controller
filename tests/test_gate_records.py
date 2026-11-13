@@ -138,7 +138,7 @@ def start_at_the_dialog(home, monkeypatch, typed) -> bool:
         return pk.check_access(password=typed)[0], typed
 
     monkeypatch.setattr(pk, "list_removable_drives", lambda: next(looks, home.drives))
-    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs",
                         types.SimpleNamespace(unlock_gui=dialog))
     monkeypatch.setattr(access_gate, "_uses_gui_unlock", lambda ui: True)
     access_gate.revoke_current_vault()

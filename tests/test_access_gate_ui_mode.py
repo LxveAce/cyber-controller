@@ -30,7 +30,7 @@ def prompts(monkeypatch):
     monkeypatch.setattr(access_gate.pk, "is_configured", lambda: True)
     monkeypatch.setattr(access_gate.pk, "get_policy", lambda: "password")
     monkeypatch.setattr(access_gate.vault, "is_provisioned", lambda: False)
-    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog", types.SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", types.SimpleNamespace(
         unlock_gui=lambda: asked.append("dialog") or (True, None)))
     monkeypatch.setattr(access_gate, "_unlock_console",
                         lambda: asked.append("console") or (True, None))

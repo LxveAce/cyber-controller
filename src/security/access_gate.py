@@ -220,7 +220,7 @@ def reset_after_wipe_cli() -> int:
 # ── enforcement (startup) ────────────────────────────────────────────
 
 def _uses_gui_unlock(ui: str | None) -> bool:
-    """Whether the Qt dialog is the unlock prompt.
+    """Whether a dialog is the unlock prompt.
 
     Anyone who can see a window gets the dialog, whichever interface was chosen: a windowed
     build has no console to prompt on. The console prompt is for a host with no display, and
@@ -284,10 +284,17 @@ def enforce(ui: str | None) -> bool:
         ok = True
     elif gui:
         try:
-            from src.ui.qt.access_gate_dialog import unlock_gui
+            from src.ui.dialogs import unlock_gui
             ok, pw = unlock_gui()
-        except Exception:  # pragma: no cover - Qt availability
-            log.warning("Qt gate dialog unavailable — falling back to console prompt.", exc_info=True)
+        except Exception:  # noqa: BLE001 (a dialog that cannot be made opens nothing)
+            log.warning("The unlock dialog could not be shown.", exc_info=True)
+            if not _has_console():
+                # A windowed build has no console. A prompt there would wait for ever for
+                # keys that cannot be typed.
+                return _refuse(
+                    "no prompt",
+                    "Locked: the unlock prompt could not be shown, and there is no console to "
+                    "ask on. The log file has the reason.")
             ok, pw = _unlock_console()
     else:
         ok, pw = _unlock_console()
@@ -333,6 +340,14 @@ def _as_time(seconds: int) -> str:
     if seconds < 90:
         return f"{seconds} seconds"
     return f"{round(seconds / 60)} minutes"
+
+
+def _has_console() -> bool:
+    """Whether someone can be asked on the console: there is one, and a person is at it."""
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
 
 
 def _unlock_console() -> Tuple[bool, Optional[str]]:

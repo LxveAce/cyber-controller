@@ -961,7 +961,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
             if why:
                 log.warning(why)
             try:
-                from src.ui.launcher import select_ui
+                from src.ui.dialogs import select_ui
                 args.ui = select_ui()
             except Exception:
                 log.warning("Launcher dialog unavailable; defaulting to --ui web")

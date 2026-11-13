@@ -22,7 +22,8 @@ def test_headless_default_never_imports_qt_and_preserves_gate(monkeypatch, allow
     original_import = builtins.__import__
 
     def guarded_import(name, *args, **kwargs):
-        assert name != "src.ui.launcher" and not name.startswith("PyQt"), name
+        assert name not in ("src.ui.dialogs", "src.ui.launcher") and not name.startswith(
+            "PyQt"), name
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)
@@ -57,7 +58,7 @@ def test_display_session_still_gets_chooser_and_gate(monkeypatch, display):
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setenv(display, "test-display")
-    monkeypatch.setitem(sys.modules, "src.ui.launcher", SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", SimpleNamespace(
         select_ui=lambda: events.append("chooser") or "desktop"))
     monkeypatch.setattr(entry, "_setup_logging", lambda *a: None)
     monkeypatch.setattr(install, "reconcile", lambda: None)

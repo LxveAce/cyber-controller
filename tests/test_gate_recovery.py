@@ -431,7 +431,7 @@ def test_a_gate_that_takes_either_starts_without_asking_when_the_key_is_in(home,
 def test_no_unlock_window_is_shown_when_the_key_that_is_in_suffices(home, monkeypatch):
     gate_with_a_password_and_a_key(home, "either")
     monkeypatch.setattr(access_gate, "can_show_windows", lambda: True)
-    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs",
                         types.SimpleNamespace(unlock_gui=nobody_is_there))
 
     assert access_gate.enforce("desktop") is True
