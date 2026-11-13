@@ -13,9 +13,10 @@ With ``--chooser`` the app is started with no interface named, as a double click
 check passes when the dialog that asks which interface to use is showing.
 
 ``smoke_web.py`` proves the build serves. This proves the two things it cannot: that the build
-holds a working Qt (the chooser) and a working bridge to WebView2 (the window). The app has a
-home of its own and runs on a desktop of its own, so nothing appears on screen, and it cannot
-fall back to opening a browser: the window either opens or the app ends.
+draws its chooser, which is a dialog of Windows itself, and that it holds a working bridge to
+WebView2 (the window). The app has a home of its own and runs on a desktop of its own, so
+nothing appears on screen, and it cannot fall back to opening a browser: the window either
+opens or the app ends.
 
 Windows only. Exit 0 when the window opened, 1 when it did not, and 2 when this computer cannot
 tell: it has no WebView2 runtime, so the window could not open for any build.
