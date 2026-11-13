@@ -2458,11 +2458,14 @@ def create_app(
                     "success": outcome.ok,
                     # For the card's last line: whether anything was written, whether esptool
                     # verified it, the chip that was found, and the builds for that chip when
-                    # one of them has to be chosen first.
+                    # one of them has to be chosen first. And why the board could not be
+                    # read, when that is what ended the flash: "no answer", "no port",
+                    # "no tool", "unknown chip" or "not read".
                     "wrote": outcome.wrote,
                     "verified": outcome.verified,
                     "chip": outcome.chip,
                     "choose_from": list(outcome.choose_from),
+                    "not_read": outcome.not_read,
                 },
             )
 

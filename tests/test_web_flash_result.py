@@ -106,7 +106,7 @@ def test_a_matching_image_is_still_reported_as_complete():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "Detected flash size: 4MB"))
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
                     "done": True, "success": True, "wrote": True, "verified": False,
-                    "chip": "", "choose_from": []}
+                    "chip": "", "choose_from": [], "not_read": ""}
 
 
 def test_a_failed_write_is_reported_as_failed():
@@ -128,7 +128,8 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
     assert done == {"port": PORT, "percent": 0, "message": "Nothing was written yet. Choose.",
                     "done": True, "success": False, "wrote": False, "verified": False,
                     "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
-                                                     {"name": "fw_b.bin", "label": ""}]}
+                                                     {"name": "fw_b.bin", "label": ""}],
+                    "not_read": ""}
 
 
 def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
@@ -139,6 +140,19 @@ def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
     assert done["wrote"] is False and done["choose_from"] == [] and done["chip"] == ""
 
 
+def test_a_board_that_could_not_be_read_sends_back_the_reason():
+    """The words are for the person. The reason is for the page, which can show what helps:
+    holding BOOT helps a board that did not answer, and not a port another program holds."""
+    words = "Nothing was written. The port could not be opened, so the board was not asked."
+
+    done = _final_flash_event(_EndsWith(
+        FlashOutcome(False, message=words, wrote=False, not_read="no port")))
+
+    assert done == {"port": PORT, "percent": 0, "message": words, "done": True,
+                    "success": False, "wrote": False, "verified": False, "chip": "",
+                    "choose_from": [], "not_read": "no port"}
+
+
 def test_a_flash_that_esptool_verified_says_so():
     verified = FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
 
@@ -146,7 +160,7 @@ def test_a_flash_that_esptool_verified_says_so():
 
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
-                    "choose_from": []}
+                    "choose_from": [], "not_read": ""}
 
 
 def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
