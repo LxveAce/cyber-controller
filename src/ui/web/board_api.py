@@ -1,4 +1,5 @@
-"""The routes for a board on a port: what it is, a backup of its flash, a restore, an erase.
+"""The routes for a board on a port: what it is, a backup of its flash, a restore, an erase,
+and a flash of a firmware file of the person's own.
 
 ``POST /api/board`` asks the board what it is and answers. The other three take time and go
 the way a flash goes: the request is answered at once with an id, the work runs on a thread of
@@ -9,7 +10,8 @@ ends with one, also work that found its port taken by other work, which says ``b
 Each route is held to what ``/api/flash`` is held to: a signed-in session, the request token,
 the limit on requests, a port the app knows, a port that is not busy, and a line in the
 activity log. A restore and an erase destroy what is on the board. They ask for the word that
-this is meant, as Recon's scans do, and go through when the request carries it.
+this is meant, as Recon's scans do, and go through when the request carries it. So does a
+flash of a file at a place the request names, which writes the file there whatever it is.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from typing import Any, Callable
 from flask import jsonify, session
 
 from src.core import backup as flash_backups
-from src.core import flash_engine, safety
+from src.core import firmware_files, flash_engine, safety
 
 #: What a request has to carry to be let through although it destroys what is on the board.
 CONFIRM = "confirm"
@@ -182,3 +184,37 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             "erase_progress", port, "erase",
             lambda progress: engine.erase_outcome(port, progress),
             lambda outcome: {"started": outcome.started})
+
+    @app.route("/api/flash-file", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_flash_file():
+        """Write a firmware file of the store to the board on a port. The file says what it is,
+        and that decides where it goes. With ``place`` it is written as it is where the place
+        says, and that is asked about first."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data)
+        if wrong:
+            return wrong
+        name = str(data.get("name", ""))
+        if firmware_files.path_of(name) is None:
+            return jsonify({"error": f"There is no firmware file called {name}."}), 404
+        place = data.get("place")
+        if isinstance(place, int) and not isinstance(place, bool):
+            place = str(place)
+        place = place.strip() if isinstance(place, str) else ""
+        if place:
+            wrong = not_meant(data, "flash-file", (
+                f"This writes {name} to the board on {port} as it is, from {place} on, whatever "
+                "it is."))
+            if wrong:
+                return wrong
+        audit("flash_file", user=session.get("user"), port=port, name=name, place=place)
+        speed = baud()
+        return started(
+            "flash_file_progress", port, "flash-file",
+            lambda progress: engine.flash_file_outcome(port, name, progress, baud=speed,
+                                                       place=place),
+            lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})

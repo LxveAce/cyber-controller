@@ -145,6 +145,8 @@
     firmware_file_add: d => "Took the firmware file" + named(d.name) + " into the app" +
       (count(d.size) === null ? "" : ", " + many(d.size, "byte")) + ".",
     firmware_file_delete: d => "Deleted the firmware file" + named(d.name) + ".",
+    flash_file: d => "Started flashing the file" + named(d.name) + named(d.port, " to ") +
+      (said(d.place) ? ", as it is, from " + said(d.place) + " on" : "") + ".",
     serial_command: d => sent(d, ""),
     serial_command_ws: d => sent(d, ""),
     serial_broadcast: d => sent(d, ", as one of several boards"),

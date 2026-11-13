@@ -6,6 +6,7 @@ no port is opened.
 """
 from __future__ import annotations
 
+import io
 import re
 import shutil
 import threading
@@ -16,10 +17,16 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core import backup, flash_core
+from src.core import backup, firmware_files, flash_core
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import BackupOutcome, EraseOutcome, FlashEngine, RestoreOutcome
+from src.core.flash_engine import (
+    BackupOutcome,
+    EraseOutcome,
+    FlashEngine,
+    FlashOutcome,
+    RestoreOutcome,
+)
 from src.models.device import Device
 from src.ui.web import app as web_app
 from src.ui.web import server_lifecycle
@@ -38,9 +45,10 @@ def _creds(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def an_empty_store():
-    folder = Path(backup.folder()).resolve()
-    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
-    shutil.rmtree(folder)
+    for store in (backup, firmware_files):
+        folder = Path(store.folder()).resolve()
+        assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+        shutil.rmtree(folder)
 
 
 class Engine(FlashEngine):
@@ -75,6 +83,9 @@ class Engine(FlashEngine):
 
     def erase_outcome(self, port, progress_callback=None, *, chip="auto"):
         return self._answer("erase", progress_callback, port, chip)
+
+    def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=""):
+        return self._answer("flash-file", progress_callback, port, name, baud, place)
 
 
 class Records:
@@ -136,6 +147,11 @@ def kept(name="kept.bin", chip="esp32"):
     return name
 
 
+def mine(name="mine.bin", content=b"\xe9" + b"\x00" * 63):
+    """Put a firmware file into the store, and give the name it is kept under."""
+    return firmware_files.take(name, len(content), io.BytesIO(content).read)
+
+
 def warnings_off(monkeypatch):
     """A person who has read the notice and turned the warnings off is not asked again."""
     real = web_app.app_settings.load_settings
@@ -189,12 +205,13 @@ def test_a_board_on_a_port_that_became_busy_is_not_answered_for(rig):
 # -- what every one of them refuses ---------------------------------------------------------------
 
 WORK = [("/api/board", {}), ("/api/backup", {}), ("/api/restore", {"name": "kept.bin"}),
-        ("/api/erase", {})]
+        ("/api/erase", {}), ("/api/flash-file", {"name": "mine.bin", "place": "0x0"})]
 
 
 @pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
 def test_a_request_with_no_port_or_one_the_app_does_not_know_is_refused(rig, path, more):
     kept()
+    mine()
     r = rig()
 
     missing = r.post(path, **more)
@@ -209,6 +226,7 @@ def test_a_request_with_no_port_or_one_the_app_does_not_know_is_refused(rig, pat
 @pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
 def test_a_port_that_is_busy_is_refused_before_anything_starts(rig, path, more):
     kept()
+    mine()
     r = rig()
 
     with r.engine._port_guard(PORT):
@@ -222,6 +240,7 @@ def test_a_port_that_is_busy_is_refused_before_anything_starts(rig, path, more):
 @pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
 def test_a_request_without_the_token_or_a_session_is_refused(path, more):
     kept()
+    mine()
     signed_in, stranger = Rig(Engine()), Rig(Engine(), signed_in=False)
     try:
         assert signed_in.post(path, headers={}, port=PORT, confirm=True, **more).status_code == 403
@@ -241,6 +260,7 @@ def test_the_limit_on_requests_holds_for_these_routes(rig):
     assert r.post("/api/erase", port=PORT, confirm=True).get_json() == {"error": "rate limited"}
     assert r.post("/api/backup", port=PORT).status_code == 429
     assert r.post("/api/restore", port=PORT, name="x.bin", confirm=True).status_code == 429
+    assert r.post("/api/flash-file", port=PORT, name="x.bin").status_code == 429
 
 
 # -- a backup -------------------------------------------------------------------------------------
@@ -529,3 +549,109 @@ def test_two_pieces_of_work_do_not_share_an_id(rig):
     second = r.post("/api/erase", port=PORT, confirm=True).get_json()["work"]
 
     assert first != second
+
+
+# -- a firmware file of one's own -----------------------------------------------------------------
+
+def test_a_flash_of_a_file_is_started_and_ends_with_the_engines_record(rig):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")})
+
+    answer = r.post("/api/flash-file", port=PORT, name="mine.bin")
+
+    which = answer.get_json()
+    assert answer.status_code == 200 and which == {"status": "flash-file", "port": PORT,
+                                                   "work": which["work"]}
+    assert events_of(r, "flash_file_progress")[-1] == {
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
+        "success": True, "busy": False, "not_read": "", "chip": "esp32s3", "wrote": True,
+        "verified": True}
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, "")]
+    assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
+                                              "place": ""})]
+    assert r.released == [PORT]
+
+
+def test_a_flash_of_a_file_that_wrote_nothing_ends_with_the_reason(rig):
+    mine()
+    words = "Nothing was written. mine.bin was built for an ESP32, and the board is an ESP32-S3."
+    r = rig(**{"flash-file": FlashOutcome(False, wrote=False, chip="esp32s3", message=words)})
+
+    r.post("/api/flash-file", port=PORT, name="mine.bin")
+
+    events = events_of(r, "flash_file_progress")
+    assert [event["message"] for event in events] == [words, words]
+    assert (events[-1]["success"], events[-1]["wrote"], events[-1]["percent"]) == (False, False, 0)
+
+
+@pytest.mark.parametrize("name", ["no-such.bin", "", "../mine.bin", "COM3.bin"])
+def test_a_file_the_store_does_not_have_is_not_flashed(rig, name):
+    mine()
+    r = rig()
+
+    answer = r.post("/api/flash-file", port=PORT, name=name, place="0x0", confirm=True)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": f"There is no firmware file called {name}."}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+def test_a_file_at_a_place_is_asked_about_before_it_is_written(rig):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x9000")
+
+    assert asked.status_code == 409
+    assert asked.get_json() == {
+        "error": "confirm_required", "what": "flash-file",
+        "message": (f"This writes mine.bin to the board on {PORT} as it is, from 0x9000 on, "
+                    "whatever it is.")}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+@pytest.mark.parametrize("place, handed_on", [("0x9000", "0x9000"), (" 0x9000 ", "0x9000"),
+                                              (36864, "36864"), (0, "0")])
+def test_a_file_at_a_place_that_is_meant_goes_through_with_the_place(rig, place, handed_on):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    assert r.post("/api/flash-file", port=PORT, name="mine.bin", place=place,
+                  confirm=True).status_code == 200
+    r.close()
+
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, handed_on)]
+    assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
+                                              "place": handed_on})]
+
+
+@pytest.mark.parametrize("place", ["", "   ", None, True, False, ["0x0"], {"at": 0}, 1.5])
+def test_what_is_no_place_is_no_place_and_nothing_is_asked_about(rig, place):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    assert r.post("/api/flash-file", port=PORT, name="mine.bin", place=place).status_code == 200
+    r.close()
+
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, "")]
+
+
+def test_a_person_who_turned_the_warnings_off_is_not_asked_about_a_place(rig, monkeypatch):
+    mine()
+    warnings_off(monkeypatch)
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    assert r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x0").status_code == 200
+
+
+def test_a_file_is_flashed_at_the_speed_the_person_set(rig, monkeypatch):
+    real = web_app.app_settings.load_settings
+    monkeypatch.setattr(web_app.app_settings, "load_settings",
+                        lambda: {**real(), "flash": {"flash_baud": 115200}})
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    r.post("/api/flash-file", port=PORT, name="mine.bin")
+    r.close()
+
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 115200, "")]
