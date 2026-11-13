@@ -10,9 +10,12 @@ Hover any button or field to see a tooltip explaining what it does. The tabs acr
 ## Flash (firmware)
 Write firmware to a connected board (ESP32 Marauder, GhostESP, Bruce, etc.).
 1. Plug in the board; pick its **Port** (Refresh re-scans).
-2. Pick a **Firmware Profile** and, if your board has a screen (CYD/M5/…), the matching **Board /
-   variant** (Auto guesses per-chip and can be wrong for display boards).
+2. Pick a **Firmware Profile**, and the build for your board where the firmware has more than one.
+   A board with a screen (CYD/M5/…) needs the build made for that screen. If you pick none, the app
+   reads the chip from the board and takes the only build there is for it. Where there are several
+   it stops before it writes anything and asks you to choose.
 3. **Flash**. The current dashboard resolves the configured upstream source and downloads the image.
+   The last line reads **Flashed and verified** when esptool confirmed everything it wrote.
 4. Optional **Dead Man's Switch**: enable it to weave the anti-forensic wipe into the flash (a setup
    dialog opens first).
 

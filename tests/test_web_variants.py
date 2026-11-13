@@ -1,15 +1,5 @@
-"""Web /api/variants — the read-only backend for the flash-page Board/Variant picker (task #37).
-
-The picker POSTs its chosen asset name straight back as /api/flash's ``variant`` field (added beat
-171, b02c70a). This endpoint feeds the dropdown: given a profile name it returns the selectable
-release variants the engine would resolve, WITHOUT touching hardware or a live GitHub fetch in the
-test (``list_variants`` is monkeypatched — the real one is network-backed and non-fatal on failure).
-
-Covers: a valid profile lists its variants (name/label/chip mapped), missing ``profile`` -> 400,
-unknown profile -> 404, an offline/empty release -> 200 with an empty list (so the UI falls back to
-"Default (auto-detect)" and the flash uses the per-chip default, i.e. unchanged pre-picker behavior),
-and that the route is auth-gated.
-"""
+"""The picker sends the selected asset name back as the flash variant. A fake resolver keeps
+these tests off GitHub and hardware."""
 from __future__ import annotations
 
 import pytest
