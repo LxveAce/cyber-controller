@@ -503,10 +503,10 @@ class FlashEngine:
         # a 4MB one). Route it through the shared size-mismatch warning.
         if profile.local_path:
             custom = flash_core.get_profile("custom")
-            declared_mb = self._declared_merged_size(
+            image = self._merged_image(
                 getattr(custom, "image_model", None), profile.local_path, chip)
             return self._flash_with_size_warning(
-                declared_mb, on_line, progress,
+                image, on_line, progress,
                 lambda capture: custom.flash_local(
                     port, chip, profile.local_path, capture, baud=profile.baud,
                     extra_args=profile.extra_args or None),
@@ -626,9 +626,9 @@ class FlashEngine:
         # FLASH-MERGED-4MB: a merged image that demands more flash than the board has writes and
         # verifies fine and then boot-loops. Where the board's flash size is known it is refused
         # before the write, and otherwise failed after it, instead of a clean "Flash complete".
-        declared_mb = self._declared_merged_size(getattr(core, "image_model", None), app_path, chip)
+        image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
         return self._flash_with_size_warning(
-            declared_mb, on_line, progress,
+            image, on_line, progress,
             lambda capture: core.flash_assets(
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
                 support=support, app_offset=app_offset, extra_args=profile.extra_args or None,
@@ -697,22 +697,25 @@ class FlashEngine:
             return cands[0]
         return None
 
-    def _declared_merged_size(self, image_model: str | None, image_path: str, chip: str) -> int | None:
-        """Flash size (MB) a MERGED image's bootloader header demands, or None (not merged / unreadable).
+    def _merged_image(self, image_model: str | None, image_path: str,
+                      chip: str) -> flash_core.MergedImage | None:
+        """What the merged image at *image_path* says about the flash it needs, or None when the
+        file is not a merged image or cannot be read.
 
-        Only merged-single-bin images carry the bootloader `--flash_size detect` can't reach; a multi-file
-        app image's own header is not the flash-size-governing one, so those return None and never warn."""
+        Only a merged image carries its bootloader and its partition table. An app image's own
+        header does not govern the flash size, so a multi-file firmware is never held against
+        a board here."""
         if image_model != flash_core.IMAGE_MERGED:
             return None
         try:
             with open(image_path, "rb") as fh:
-                return flash_core.declared_flash_size_mb(fh.read(0x2004), chip)
+                return flash_core.read_merged_image(fh.read(flash_core.MERGED_IMAGE_HEAD), chip)
         except OSError:
             return None
 
     def _flash_with_size_warning(
         self,
-        declared_mb: int | None,
+        image: flash_core.MergedImage | None,
         on_line: Callable[[str], None],
         progress: ProgressCallback | None,
         run: Callable[[Callable[[str], None]], int],
@@ -722,14 +725,16 @@ class FlashEngine:
         chip: str = "",
         wipe: Callable[[], int] | None = None,
     ) -> FlashOutcome:
-        """FLASH-MERGED-4MB: run a merged-image flash (`run(capture) -> rc`) and fail it when the
-        image's bootloader header demands MORE flash than the board has. A merged build for a 16MB
-        board writes+verifies fine but boot-loops a 4MB board — `--flash_size detect` can't patch a
-        bootloader buried at 0x1000-in-blob.
+        """FLASH-MERGED-4MB: run a flash (`run(capture) -> rc`) and hold what a merged image asks
+        of the flash against what the board has. A merged build for a 16MB board writes and
+        verifies fine on a 4MB board and then does not start. What an image asks is in
+        ``flash_core.MergedImage``: its partition table always, and its bootloader's header where
+        esptool does not set that to the board's size in the write.
 
         *flash_mb* is the size the board gave when its chip was read. With it the image is held
         against the board before anything is written. Without it the size is the one esptool
-        detects during the write, so the verdict arrives after the bytes are on the board.
+        detects during the write, so the verdict arrives after the bytes are on the board. So
+        does the verdict on a header that esptool said it left as it was.
         (Auto-patching the header to the real size is a separate owner-gated change; we never
         alter what bytes get written.)
 
@@ -737,26 +742,31 @@ class FlashEngine:
         just before the write, and a wipe that fails ends the flash.
 
         The outcome also says whether esptool verified every region it wrote."""
-        if declared_mb and flash_mb and declared_mb > flash_mb:
-            on_line(f"[error] the image needs {declared_mb}MB of flash, the board has {flash_mb}MB")
-            return self._refused(progress, _too_large(declared_mb, flash_mb), chip=chip)
+        needs_mb = flash_core.flash_needed_mb(image)
+        if needs_mb and flash_mb and needs_mb > flash_mb:
+            on_line(f"[error] the image needs {needs_mb}MB of flash, the board has {flash_mb}MB")
+            return self._refused(progress, _too_large(needs_mb, flash_mb), chip=chip)
         detected_mb: list[int | None] = [None]
+        header_kept = [False]
         regions = flash_core.WrittenRegions()
 
         def capture(line: str) -> None:
             mb = flash_core.parse_detected_flash_mb(line)
             if mb:
                 detected_mb[0] = mb
+            if flash_core.header_was_kept(line):
+                header_kept[0] = True
             regions.line(line)
             on_line(line)
 
         rc = wipe() if wipe else 0
         if rc == 0:
             rc = run(capture)
-        warn = flash_core.flash_size_mismatch_warning(declared_mb, detected_mb[0]) if rc == 0 else None
+        needs_mb = flash_core.flash_needed_mb(image, header_kept=header_kept[0])
+        warn = flash_core.flash_size_mismatch_warning(needs_mb, detected_mb[0]) if rc == 0 else None
         if warn:
             on_line(warn)
-            message = (f"Flash failed: the firmware was written, but it needs {declared_mb}MB "
+            message = (f"Flash failed: the firmware was written, but it needs {needs_mb}MB "
                        f"of flash and this board has {detected_mb[0]}MB, so it will not boot. "
                        f"Flash a build made for a {detected_mb[0]}MB board.")
             if progress:
@@ -794,9 +804,9 @@ class FlashEngine:
         # path is uniquely exposed to the size-mismatch bootloop. Route it through the same guard the
         # download + local_path branches use, so a too-big cached image warns instead of reporting a
         # clean "Flash complete (offline vault)" on a board it will bootloop.
-        declared_mb = self._declared_merged_size(getattr(custom, "image_model", None), path, chip)
+        image = self._merged_image(getattr(custom, "image_model", None), path, chip)
         return self._flash_with_size_warning(
-            declared_mb, on_line, progress,
+            image, on_line, progress,
             lambda capture: custom.flash_local(port, chip, path, capture, baud=profile.baud),
             ok_msg="Flash complete (offline vault)", flash_mb=flash_mb, chip=chip,
             wipe=self._wipe_asked_for(port, chip, profile, on_line),

@@ -7,6 +7,7 @@ opened and nothing is fetched.
 """
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import pytest
@@ -25,10 +26,16 @@ BUILDS = [
 ]
 
 
-def merged(size_code: int, chip: str = "esp32") -> bytes:
-    """A merged image whose bootloader header asks for 4MB (code 2) or 16MB (code 4) of flash."""
+def merged(size_code: int, chip: str = "esp32", partitions_end: int = 0) -> bytes:
+    """A merged image whose bootloader header asks for 4MB (code 2) or 16MB (code 4) of flash,
+    with a partition table whose one partition ends at *partitions_end* when that is given."""
     header = bytes([0xE9, 0x02, 0x02, (size_code << 4) | 0x0F])
-    return (b"" if chip == "esp32s3" else b"\xFF" * 0x1000) + header + b"\x00" * 64
+    image = (b"" if chip == "esp32s3" else b"\xFF" * 0x1000) + header + b"\x00" * 64
+    if partitions_end:
+        record = (b"\xaa\x50\x00\x10" + struct.pack("<II", 0x10000, partitions_end - 0x10000)
+                  + b"app".ljust(16, b"\x00") + bytes(4))
+        image = image.ljust(0x8000, b"\xFF") + record + b"\xeb\xeb" + b"\xFF" * 30
+    return image
 
 
 class Core:
@@ -331,6 +338,72 @@ def test_a_file_of_ones_own_is_held_against_the_board_too(rig, tmp_path):
 
     assert outcome.ok is False and outcome.wrote is False and "needs 16MB" in outcome.message
     assert r.core.written == [] and r.core.fetched == 0
+
+
+def test_a_header_that_esptool_sets_in_the_write_is_not_held_against_the_board(rig):
+    """On an S3 the bootloader lies where the image is written, and esptool sets the size in its
+    header to the board's. What the image declared never reaches the board."""
+    r = rig(board=("esp32s3", 4), image=merged(4, "esp32s3"))
+
+    outcome = r.flash()
+
+    assert outcome.ok and r.core.written == [(PORT, "esp32s3", "fw_multiboardS3.bin")]
+
+
+@pytest.mark.parametrize("board, image, needs", [
+    (("esp32s3", 4), merged(2, "esp32s3", partitions_end=0x600000), 6),
+    (("esp32s3", 4), merged(4, "esp32s3", partitions_end=0x800000), 8),
+    (("esp32", 4), merged(2, partitions_end=0x800000), 8),
+], ids=["an S3", "an S3 with a larger header too", "a classic ESP32 whose header fits"])
+def test_partitions_that_reach_past_the_flash_are_refused_on_every_chip(rig, board, image, needs):
+    """The bootloader refuses a table that reaches past the end of the flash, whatever the
+    header says and whoever set it."""
+    builds = [build for build in BUILDS if build["chip"] == board[0]][:1]
+    r = rig(board=board, core=Core(builds), image=image)
+
+    outcome = r.flash()
+
+    assert outcome.ok is False and outcome.wrote is False and r.core.written == []
+    assert outcome.message == (
+        f"Nothing was written. This build needs {needs}MB of flash and the board has 4MB, so it "
+        "would not boot. Choose a build made for a 4MB board.")
+
+
+def test_partitions_that_end_where_the_flash_ends_are_written(rig):
+    r = rig(board=("esp32s3", 8), image=merged(4, "esp32s3", partitions_end=0x800000))
+
+    assert r.flash().ok and len(r.core.written) == 1
+
+
+@pytest.mark.parametrize("said, ok", [
+    ("Warning: Image file at 0x0 is protected with a hash checksum, so not changing the flash "
+     "size setting.", False),
+    ("Flash parameters set to 0x0220.", True),
+], ids=["esptool left the header as it was", "esptool set the header"])
+def test_a_header_that_esptool_said_it_kept_is_held_against_the_board_after_the_write(
+        rig, said, ok):
+    """esptool 4 does not change a header whose image carries a hash of itself, and says so. The
+    board's size is not known before this write, so the verdict comes after it."""
+    core = Core(says=["Detected flash size: 4MB", said, *VERIFIED])
+    r = rig(board=("esp32s3", None), core=core, image=merged(4, "esp32s3"))
+
+    outcome = r.flash()
+
+    assert outcome.ok is ok and outcome.wrote is True and len(core.written) == 1
+    if not ok:
+        assert outcome.message.startswith(
+            "Flash failed: the firmware was written, but it needs 16MB of flash")
+
+
+def test_an_esp8266_build_is_not_refused_for_a_byte_read_at_the_wrong_place(rig):
+    """A build for an ESP8266 has a second header 0x1000 in, with the ESP8266's codes: 4 is 4MB
+    there, and it used to be read as 16MB."""
+    core = Core([{"name": "deauther_4mb.bin", "label": "", "chip": "esp8266", "url": "u"}])
+    r = rig(board=("esp8266", 4), core=core, image=merged(4))
+
+    outcome = r.flash()
+
+    assert outcome.ok and core.written == [(PORT, "esp8266", "deauther_4mb.bin")]
 
 
 def no_network(*_args, **_kwargs):

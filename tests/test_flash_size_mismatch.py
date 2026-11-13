@@ -91,6 +91,9 @@ def test_no_warning_when_either_size_unknown():
 # ── flash_engine glue (covers BOTH the download and local_path merged flash paths) ────────────
 from src.core.flash_engine import FlashEngine  # noqa: E402
 
+#: A merged image for a classic ESP32 whose bootloader declares 16MB: the header binds there.
+CLASSIC_16MB = flash_core.MergedImage(16, False, None)
+
 
 def test_engine_fails_a_flash_that_will_not_boot():
     """The shared glue used by both flash paths: a merged image demanding 16MB on a 4MB board
@@ -103,7 +106,8 @@ def test_engine_fails_a_flash_that_will_not_boot():
         capture("Detected flash size: 4MB")  # what esptool prints mid-write
         return 0
 
-    ret = eng._flash_with_size_warning(16, lines.append, lambda p, m: progress.append((p, m)), run)
+    ret = eng._flash_with_size_warning(CLASSIC_16MB, lines.append,
+                                       lambda p, m: progress.append((p, m)), run)
     assert ret.ok is False
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
     percent, message = progress[-1]
@@ -121,7 +125,8 @@ def test_engine_clean_complete_when_sizes_match():
         capture("Detected flash size: 16MB")
         return 0
 
-    ret = eng._flash_with_size_warning(16, lambda ln: None, lambda p, m: progress.append((p, m)), run)
+    ret = eng._flash_with_size_warning(CLASSIC_16MB, lambda ln: None,
+                                       lambda p, m: progress.append((p, m)), run)
     assert ret.ok is True
     assert progress[-1] == (100, "Flash complete")
 
@@ -142,8 +147,8 @@ def test_engine_no_warning_when_declared_unknown():
 def test_engine_reports_failure_when_flash_fails():
     eng = FlashEngine()
     progress: list[tuple[int, str]] = []
-    ret = eng._flash_with_size_warning(16, lambda ln: None, lambda p, m: progress.append((p, m)),
-                                       lambda capture: 2)
+    ret = eng._flash_with_size_warning(CLASSIC_16MB, lambda ln: None,
+                                       lambda p, m: progress.append((p, m)), lambda capture: 2)
     assert ret.ok is False
     assert progress[-1] == (0, "Flash failed")
 
@@ -153,13 +158,128 @@ def test_declared_merged_size_reads_a_local_merged_bin(tmp_path):
     p = tmp_path / "local.bin"
     p.write_bytes(b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x4F]) + b"\x00" * 64)
     eng = FlashEngine()
-    assert eng._declared_merged_size(flash_core.IMAGE_MERGED, str(p), "esp32") == 16
+    assert eng._merged_image(flash_core.IMAGE_MERGED, str(p), "esp32") == CLASSIC_16MB
 
 
 def test_declared_merged_size_none_for_multifile_and_missing():
     eng = FlashEngine()
-    assert eng._declared_merged_size(flash_core.IMAGE_MULTI, __file__, "esp32") is None
-    assert eng._declared_merged_size(flash_core.IMAGE_MERGED, "does_not_exist_xyz.bin", "esp32") is None
+    assert eng._merged_image(flash_core.IMAGE_MULTI, __file__, "esp32") is None
+    assert eng._merged_image(flash_core.IMAGE_MERGED, "does_not_exist_xyz.bin", "esp32") is None
+
+
+# ── what the partition table asks ────────────────────────────────────────────
+import struct  # noqa: E402
+
+
+def _table(*partitions, at=0x8000, length=None) -> bytes:
+    """A merged image that is nothing but a partition table. A partition is (offset, size)."""
+    blob = bytearray(b"\xFF" * (at + 0xC00))
+    for n, (offset, size) in enumerate(partitions):
+        record = (b"\xaa\x50\x01\x02" + struct.pack("<II", offset, size)
+                  + b"part".ljust(16, b"\x00") + bytes(4))
+        blob[at + 32 * n:at + 32 * (n + 1)] = record
+    marker = at + 32 * len(partitions)
+    blob[marker:marker + 2] = b"\xeb\xeb"
+    return bytes(blob if length is None else blob[:length])
+
+
+def test_the_table_asks_for_the_end_of_its_last_partition():
+    image = _table((0x9000, 0x6000), (0x10000, 0x300000), (0x310000, 0xF0000))
+    assert flash_core.partitions_end(image) == 0x400000
+
+
+def test_the_last_partition_is_the_one_that_ends_last_wherever_it_stands():
+    image = _table((0x310000, 0x2F0000), (0x9000, 0x6000), (0x10000, 0x300000))
+    assert flash_core.partitions_end(image) == 0x600000
+
+
+def test_what_stands_after_the_end_of_the_table_is_not_read():
+    image = bytearray(_table((0x9000, 0x6000)))
+    stray = 0x8000 + 32 * 2
+    image[stray:stray + 32] = (b"\xaa\x50\x01\x02" + struct.pack("<II", 0x10000, 0x7F0000)
+                               + b"stray".ljust(16, b"\x00") + bytes(4))
+    assert flash_core.partitions_end(bytes(image)) == 0xF000
+
+
+@pytest.mark.parametrize("image", [
+    b"\xFF" * 0x8C00,
+    b"",
+    _table((0x9000, 0x6000), length=0x8010),
+    _table((0x9000, 0)),
+    _table((0x8000, 0x1000)),
+    _table((0x9000, 0x6000), at=0x9000)[:0x9000] + b"\xFF" * 0xC00,
+], ids=["no table", "nothing", "cut off inside the first record", "a partition of no size",
+        "a partition inside the table's own sector", "a table at another place"])
+def test_what_is_not_a_table_asks_for_nothing(image):
+    assert flash_core.partitions_end(image) is None
+
+
+def _bootloader(size_code: int, at: int) -> bytes:
+    return b"\xFF" * at + bytes([0xE9, 0x02, 0x02, (size_code << 4) | 0x0F]) + bytes(64)
+
+
+def _with_table(head: bytes, *partitions) -> bytes:
+    return head.ljust(0x8000, b"\xFF") + _table(*partitions)[0x8000:]
+
+
+@pytest.mark.parametrize("chip, at, set_in_the_write", [
+    ("esp32", 0x1000, False), ("esp32s2", 0x1000, False), ("esp32c5", 0x2000, False),
+    ("esp32s3", 0x0, True), ("esp32c3", 0x0, True), ("esp32c6", 0x0, True),
+])
+def test_a_merged_image_is_read_for_its_header_and_its_table(chip, at, set_in_the_write):
+    image = _with_table(_bootloader(0x4, at), (0x10000, 0x3F0000))
+
+    assert flash_core.read_merged_image(image, chip) == flash_core.MergedImage(
+        16, set_in_the_write, 0x400000)
+
+
+def test_nothing_in_an_esp8266_image_is_held_against_a_board():
+    """Its header lies elsewhere and its size codes are others: 4 is 4MB there, and 16MB in the
+    table of the ESP32. esptool sets the size in it during the write."""
+    image = _with_table(_bootloader(0x4, 0x1000), (0x10000, 0x7F0000))
+
+    assert flash_core.declared_flash_size_mb(image, "esp8266") is None
+    read = flash_core.read_merged_image(image, "esp8266")
+    assert read == flash_core.MergedImage(None, True, None)
+    assert flash_core.flash_needed_mb(read) is None
+
+
+@pytest.mark.parametrize("image, kept, needs", [
+    (None, False, None),
+    (flash_core.MergedImage(None, False, None), False, None),
+    (flash_core.MergedImage(16, False, None), False, 16),
+    (flash_core.MergedImage(16, True, None), False, None),
+    (flash_core.MergedImage(16, True, None), True, 16),
+    (flash_core.MergedImage(16, True, 0x400000), False, 4),
+    (flash_core.MergedImage(4, False, 0x600000), False, 6),
+    (flash_core.MergedImage(None, True, 0x400001), False, 5),
+    (flash_core.MergedImage(8, False, 0x400000), False, 8),
+], ids=["no image", "an image that says nothing", "a header that binds",
+        "a header esptool sets", "a header esptool said it kept",
+        "the table where the header is set",
+        "a table that reaches further than the header", "a table that ends inside a megabyte",
+        "a header that asks for more than the table"])
+def test_the_flash_an_image_needs(image, kept, needs):
+    assert flash_core.flash_needed_mb(image, header_kept=kept) == needs
+
+
+@pytest.mark.parametrize("line, kept", [
+    ("Warning: Image file at 0x0 is protected with a hash checksum, so not changing the flash "
+     "size setting. Use the --flash_size=keep option instead of --flash_size=detect in order to "
+     "remove this warning", True),
+    ("Warning: Image file at 0x0 doesn't look like an image file, so not changing any flash "
+     "settings.", True),
+    ("Image file at 0x0 is not a valid ESP32-S3 image, so not changing any flash settings.", True),
+    ("Flash parameters set to 0x0220.", False),
+    ("Flash params set to 0x0220", False),
+    ("Wrote 1052672 bytes (642318 compressed) at 0x00000000 in 9.6 seconds", False),
+    ("", False),
+    (None, False),
+])
+def test_the_line_in_which_esptool_says_it_left_the_header_alone(line, kept):
+    """The first is esptool 4.7.0's, the next two are in 4.7.0 and 5.3.0, and "set to" is what
+    each prints when it did change the header."""
+    assert flash_core.header_was_kept(line) is kept
 
 
 import types  # noqa: E402

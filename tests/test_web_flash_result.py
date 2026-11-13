@@ -34,8 +34,9 @@ class _SizeCheckOnlyEngine(FlashEngine):
             capture(self._detected_line)
             return self._rc
 
+        image = flash_core.MergedImage(self._declared_mb, False, None)
         return self._flash_with_size_warning(
-            self._declared_mb, lambda line: progress(0, line), progress, run)
+            image, lambda line: progress(0, line), progress, run)
 
 
 class _EndsWith(FlashEngine):

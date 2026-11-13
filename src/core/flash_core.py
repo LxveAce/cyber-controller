@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -174,6 +175,10 @@ def declared_flash_size_mb(image: bytes, chip: str) -> Optional[int]:
     The bootloader sits at `_bootloader_offset(chip)` WITHIN the merged blob (0x1000 on classic
     ESP32/S2, 0x0 on S3 / most RISC-V parts, 0x2000 on the C5). A valid ESP image header there
     starts with magic byte 0xE9; the flash-size code is the high nibble of byte 3."""
+    if chip == "esp8266":
+        # Its images have another layout and another table of size codes, and esptool sets the
+        # size in them during the write. Nothing in one is held against a board here.
+        return None
     off = int(_bootloader_offset(chip), 16)
     if len(image) < off + 4 or image[off] != 0xE9:
         return None
@@ -195,6 +200,95 @@ def flash_size_mismatch_warning(declared_mb: Optional[int], detected_mb: Optiona
                 f"than the size in the binary image header({declared_mb * 1024}k)'. Reflash a build that "
                 f"matches your board's {detected_mb}MB flash.")
     return None
+
+
+_MB = 1024 * 1024
+_PARTITION_TABLE_AT = 0x8000
+_PARTITION_TABLE_BYTES = 0xC00
+_PARTITION_RECORD = 32
+#: Where the first partition can begin: after the sector that holds the table.
+_PARTITIONS_FROM = 0x9000
+#: How much of a merged image is read to know what it asks of a board's flash.
+MERGED_IMAGE_HEAD = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
+
+
+def partitions_end(image: bytes) -> Optional[int]:
+    """Where the last partition of a merged image ends, in bytes from the start of the flash.
+
+    A merged image carries its partition table 0x8000 in: records of 32 bytes that begin with
+    AA 50, with the partition's offset and its size as two little-endian numbers at bytes 4
+    and 8. The table ends at the first record that does not begin so. None when there is no
+    table at that place, or when what is there cannot be one: a partition of no size, or one
+    that begins inside the table's own sector.
+    """
+    end = None
+    last = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
+    for at in range(_PARTITION_TABLE_AT, last, _PARTITION_RECORD):
+        record = image[at:at + _PARTITION_RECORD]
+        if len(record) < _PARTITION_RECORD or record[:2] != b"\xaa\x50":
+            break
+        offset, size = struct.unpack_from("<II", record, 4)
+        if offset < _PARTITIONS_FROM or size == 0:
+            return None
+        end = max(end or 0, offset + size)
+    return end
+
+
+class MergedImage(NamedTuple):
+    """What a merged image says about the flash it was made for.
+
+    Two things in it can be held against a board. The second-stage bootloader's header
+    declares a flash size, and the firmware stops when it starts on a smaller chip ("Detected
+    size(4096k) smaller than the size in the binary image header(16384k)"). And the partition
+    table says where each partition lies, and the bootloader refuses a table that reaches
+    past the end of the flash.
+
+    The header does not always bind. Where the bootloader lies at the offset the image is
+    written to, esptool sets the header's size to the board's during the write
+    (``--flash_size detect``, its ``_update_image_flash_params``), and what the image declared
+    never reaches the board. That is so at 0x0: the S3 and most RISC-V parts. On a classic
+    ESP32 the bootloader lies 0x1000 into the image, esptool leaves it alone, and it binds.
+    esptool 4 also leaves a header alone when the image carries a hash of itself, and says so.
+    """
+
+    #: The flash size in MB that the bootloader's header declares, or None.
+    header_mb: Optional[int]
+    #: esptool sets that size to the board's in the write, unless it says it did not.
+    header_is_set_in_the_write: bool
+    #: Where the last partition ends, in bytes, or None when no table was found.
+    partitions_end: Optional[int]
+
+
+def read_merged_image(head: bytes, chip: str) -> MergedImage:
+    """Read the first ``MERGED_IMAGE_HEAD`` bytes of a merged image made for *chip*."""
+    if chip == "esp8266":
+        return MergedImage(None, True, None)
+    return MergedImage(declared_flash_size_mb(head, chip), _bootloader_offset(chip) == "0x0",
+                       partitions_end(head))
+
+
+def flash_needed_mb(image: Optional[MergedImage], *, header_kept: bool = False) -> Optional[int]:
+    """The flash in MB a board must have for *image*, as far as the image says, or None.
+
+    *header_kept* is for after a write: esptool said that it did not change the header.
+    """
+    if image is None:
+        return None
+    needs = []
+    if image.partitions_end:
+        needs.append(-(-image.partitions_end // _MB))
+    if image.header_mb and (header_kept or not image.header_is_set_in_the_write):
+        needs.append(image.header_mb)
+    return max(needs) if needs else None
+
+
+def header_was_kept(line: str) -> bool:
+    """True for the line in which esptool says it did not change an image's flash settings.
+
+    4.7.0: "... is protected with a hash checksum, so not changing the flash size setting."
+    Both: "... so not changing any flash settings.", for an image it cannot read as one.
+    """
+    return "so not changing" in (line or "") and "flash" in line
 
 
 # Engine-owned write_flash flags a profile's `extra_args` must NOT be able to override. `--flash_size`
