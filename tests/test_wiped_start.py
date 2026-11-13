@@ -195,3 +195,17 @@ def test_a_copy_that_was_not_wiped_is_asked_nothing(home, monkeypatch):
     told = launch(monkeypatch)
 
     assert told == ["Access denied. Cyber Controller did not start."]
+
+
+def test_a_refused_start_keeps_its_reason_for_the_rest_of_the_test(home, monkeypatch):
+    wiped(home, monkeypatch)
+
+    assert access_gate.enforce("console") is False
+
+    assert "destroyed its keys" in access_gate.why_refused()
+
+
+def test_and_the_test_after_it_is_told_of_no_refusal():
+    # A refusal reason left behind can leak into later tests that stub the gate but read the
+    # reason from the real module.
+    assert access_gate.why_refused() == ""
