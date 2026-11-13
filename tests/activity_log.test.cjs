@@ -115,6 +115,17 @@ test('reading a board, backing it up, writing a backup back and erasing each hav
   assert.equal(says('erase', { port: 'COM7' }), 'Started erasing the board on COM7.');
 });
 
+test('a firmware file that is taken in or deleted has its words', () => {
+  assert.equal(says('firmware_file_add', { name: 'marauder.bin', size: 1048576 }),
+    'Took the firmware file marauder.bin into the app, 1048576 bytes.');
+  assert.equal(says('firmware_file_add', { name: 'one.bin', size: 1 }),
+    'Took the firmware file one.bin into the app, 1 byte.');
+  assert.equal(says('firmware_file_add', { name: 'marauder.bin' }),
+    'Took the firmware file marauder.bin into the app.');
+  assert.equal(says('firmware_file_delete', { name: 'marauder.bin' }),
+    'Deleted the firmware file marauder.bin.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');

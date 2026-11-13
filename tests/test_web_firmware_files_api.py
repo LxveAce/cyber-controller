@@ -1,0 +1,278 @@
+"""The routes for the firmware files a person brings (``src/ui/web/firmware_files_api.py``).
+
+The real app is made, with the store of the suite's throwaway home, which is looked at before
+it is emptied. Every file is made by the test. Nothing is fetched, no tool is started, no port
+is opened and no board is asked.
+"""
+from __future__ import annotations
+
+import io
+import os
+import shutil
+from pathlib import Path
+
+import conftest
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core import firmware_files  # noqa: E402
+from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
+from src.core.device_manager import DeviceManager  # noqa: E402
+from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.ui.web import firmware_files_api  # noqa: E402
+from src.ui.web.app import create_app  # noqa: E402
+from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes  # noqa: E402
+
+FILES = "/api/firmware-files"
+TOKEN = {"X-CSRF-Token": "tok"}
+BYTES = {"Content-Type": "application/octet-stream"}
+KIB = 1024
+
+
+@pytest.fixture(autouse=True)
+def _creds(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(firmware_files.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
+class Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, {key: value for key, value in details.items() if key != "ip"}))
+
+
+class Rig:
+    def __init__(self, signed_in=True):
+        self.records = Records()
+        self.app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                                    audit=self.records)
+        self.client = self.app.test_client()
+        if signed_in:
+            with self.client.session_transaction() as sess:
+                sess["authenticated"] = True
+                sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+                sess["csrf"] = "tok"
+                sess["user"] = "admin"
+
+    def send(self, content: bytes, name="fw.bin", headers=None, **how):
+        return self.client.post(f"{FILES}?name={name}", data=content,
+                                headers={**TOKEN, **BYTES} if headers is None else headers, **how)
+
+    def close(self):
+        self.app.extensions["cc_begin_close"]()
+        self.app.extensions["cc_finish_close"]()
+
+
+@pytest.fixture
+def rig():
+    made = []
+
+    def make(**how):
+        made.append(Rig(**how))
+        return made[-1]
+
+    yield make
+    for one in made:
+        one.close()
+
+
+class NotToBeRead(io.BytesIO):
+    def read(self, *_how):
+        pytest.fail("the body was read")
+
+
+def in_the_store() -> list:
+    return sorted(os.listdir(firmware_files.folder()))
+
+
+# -- a file is handed over ------------------------------------------------------------------------
+
+def test_a_file_is_taken_and_the_answer_says_what_it_is(rig):
+    whole, _csv, _args = merged_image_bytes(chip="esp32s3", flash_size_bytes=4 * MIB)
+    r = rig()
+
+    answer = r.send(whole, name="LxveOS S3.bin")
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"name": "LxveOS_S3.bin", "size": len(whole),
+                                 "kind": "whole image", "chip": "esp32s3", "project": "",
+                                 "version": "", "found": ""}
+    assert Path(firmware_files.path_of("LxveOS_S3.bin")).read_bytes() == whole
+    assert r.records.made == [("firmware_file_add", {"user": "admin", "name": "LxveOS_S3.bin",
+                                                     "size": len(whole)})]
+
+
+def test_a_file_larger_than_every_other_request_may_be_is_taken(rig):
+    """Every other request is held to 256 KiB. A firmware image is megabytes."""
+    content = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2) + b"\x00" * (300 * KIB)
+    r = rig()
+
+    answer = r.send(content)
+
+    assert answer.status_code == 200 and answer.get_json()["kind"] == "app"
+    assert os.path.getsize(firmware_files.path_of("fw.bin")) == len(content) > 256 * KIB
+    assert r.client.post("/api/board", data=b"x" * (300 * KIB), headers={
+        **TOKEN, "Content-Type": "application/json"}).status_code == 413, (
+        "and the limit of the other requests is where it was")
+
+
+@pytest.mark.parametrize("name, kept", [("..%2F..%2Fup.bin", "up.bin"), ("", "firmware.bin"),
+                                        ("COM3.bin", "_COM3.bin"), ("a%5Cb.bin", "b.bin")])
+def test_the_name_in_the_address_is_made_into_a_name_of_the_store(rig, name, kept):
+    assert rig().send(b"x", name=name).get_json()["name"] == kept
+    assert in_the_store() == [kept]
+
+
+def test_a_file_that_is_not_known_for_what_it_is_is_taken_all_the_same(rig):
+    answer = rig().send(b"\x00" * 64).get_json()
+
+    assert (answer["kind"], answer["found"]) == (
+        "unknown", "no image of the ESP32 family at its start, and no partition table")
+
+
+# -- what is refused ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("media", ["application/json", "multipart/form-data", "text/plain", ""])
+def test_what_is_not_sent_as_bytes_is_not_read(rig, media):
+    answer = rig().send(b"x", headers={**TOKEN, "Content-Type": media},
+                        environ_overrides={"wsgi.input": NotToBeRead(b"x")})
+
+    assert answer.status_code == 415 and in_the_store() == []
+    assert answer.get_json() == {"error": "A file is sent as application/octet-stream."}
+
+
+def test_the_kind_of_content_may_come_with_more_after_it(rig):
+    answer = rig().send(b"x", headers={**TOKEN, "Content-Type": "Application/Octet-Stream; x=1"})
+
+    assert answer.status_code == 200
+
+
+@pytest.mark.parametrize("declared", ["", "abc", "-5", "+5", "1.5", "１２", " 12"])
+def test_a_request_that_does_not_say_how_long_the_file_is_is_not_read(rig, declared):
+    answer = rig().send(b"x" * 12, environ_overrides={
+        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead(b"x" * 12)})
+
+    assert answer.status_code == 411 and in_the_store() == []
+    assert answer.get_json() == {"error": "The request does not say how long the file is."}
+
+
+@pytest.mark.parametrize("declared", [str(firmware_files.MOST_BYTES + 1), "9" * 5000])
+def test_a_file_over_the_limit_is_refused_before_one_byte_is_read(rig, declared):
+    answer = rig().send(b"x", environ_overrides={
+        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead(b"x")})
+
+    assert answer.status_code == 413 and in_the_store() == []
+    assert answer.get_json() == {
+        "error": "The file is larger than 64 MB, the largest that is taken."}
+
+
+def test_a_file_of_no_bytes_is_not_taken(rig):
+    answer = rig().send(b"", environ_overrides={"CONTENT_LENGTH": "0"})
+
+    assert answer.status_code == 400 and answer.get_json() == {"error": "The file is empty."}
+    assert in_the_store() == []
+
+
+def test_a_file_that_stops_before_the_length_it_declared_leaves_nothing(rig):
+    r = rig()
+
+    answer = r.send(b"x" * 1000, environ_overrides={"CONTENT_LENGTH": "5000"})
+
+    assert answer.status_code == 400 and in_the_store() == [] and r.records.made == []
+    assert answer.get_json() == {
+        "error": "The file stopped arriving after 1000 of 5000 bytes."}
+
+
+def test_no_more_is_read_than_the_request_declared(rig):
+    answer = rig().send(b"x" * 1000, environ_overrides={"CONTENT_LENGTH": "10"})
+
+    assert answer.status_code == 200 and answer.get_json()["size"] == 10
+    assert os.path.getsize(firmware_files.path_of("fw.bin")) == 10
+
+
+def test_the_token_is_looked_for_in_the_header_and_the_body_is_not_read_to_find_one(rig):
+    r = rig()
+
+    answer = r.client.post(f"{FILES}?name=fw.bin", data=b'{"_csrf": "tok"}', headers=BYTES,
+                           environ_overrides={"wsgi.input": NotToBeRead(b"x")})
+
+    assert answer.status_code == 403 and in_the_store() == []
+
+
+def test_a_stranger_can_neither_hand_a_file_over_nor_list_nor_delete(rig):
+    signed_in, stranger = rig(), rig(signed_in=False)
+    signed_in.send(b"x")
+
+    assert stranger.send(b"y").status_code in (401, 302)
+    assert stranger.client.get(FILES).status_code in (401, 302)
+    assert stranger.client.delete(f"{FILES}/fw.bin", headers=TOKEN).status_code in (401, 302)
+    assert in_the_store() == ["fw.bin"]
+
+
+def test_the_limit_on_requests_holds_for_a_file(rig):
+    r = rig()
+
+    answers = [r.send(b"x").status_code for _ in range(61)]
+
+    assert answers[:60] == [200] * 60 and answers[60] == 429
+    assert len(in_the_store()) == 60
+
+
+# -- the list, and deleting -----------------------------------------------------------------------
+
+def test_the_files_are_listed_and_one_can_be_deleted(rig):
+    r = rig()
+    r.send(b"\x00" * 10, name="a.bin")
+    r.send(esp_image_bytes(kind="app", chip_id=5, flash_size_code=2), name="b.bin")
+
+    listed = r.client.get(FILES).get_json()["files"]
+    assert sorted((row["name"], row["kind"], row["chip"]) for row in listed) == [
+        ("a.bin", "unknown", ""), ("b.bin", "app", "esp32c3")]
+    assert "path" not in listed[0]
+
+    gone = r.client.delete(f"{FILES}/a.bin", headers=TOKEN)
+
+    assert gone.status_code == 200 and gone.get_json() == {"deleted": "a.bin"}
+    assert [row["name"] for row in r.client.get(FILES).get_json()["files"]] == ["b.bin"]
+    assert r.records.made[-1] == ("firmware_file_delete", {"user": "admin", "name": "a.bin"})
+
+
+@pytest.mark.parametrize("name", ["no-such.bin", "a", "..%5Ca.bin", "COM3.bin", "a.bin.part"])
+def test_a_file_the_store_does_not_have_cannot_be_deleted(rig, name):
+    r = rig()
+    r.send(b"x", name="a.bin")
+
+    answer = r.client.delete(f"{FILES}/{name}", headers=TOKEN)
+
+    assert answer.status_code == 404 and in_the_store() == ["a.bin"]
+    assert [action for action, _details in r.records.made] == ["firmware_file_add"]
+
+
+def test_deleting_needs_the_token(rig):
+    r = rig()
+    r.send(b"x", name="a.bin")
+
+    assert r.client.delete(f"{FILES}/a.bin").status_code == 403 and in_the_store() == ["a.bin"]
+
+
+# -- the length a request declares ----------------------------------------------------------------
+
+@pytest.mark.parametrize("raw, length", [
+    ("0", 0), ("1", 1), ("000012", 12), ("100", 100), ("101", 101), ("99999", 101),
+    ("9" * 5000, 101), ("0" * 5000 + "7", 7),
+    ("", None), (None, None), (12, None), ("12 ", None), ("-1", None), ("1e3", None),
+    ("١٢", None),
+])
+def test_the_length_a_request_declares_is_read_strictly(raw, length):
+    assert firmware_files_api.declared_length(raw, 100) == length

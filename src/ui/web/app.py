@@ -65,6 +65,7 @@ from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.ui.web import activity_api
 from src.ui.web import board_api
+from src.ui.web import firmware_files_api
 from src.ui.web import gate_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
@@ -589,6 +590,11 @@ def create_app(
     gate_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    firmware_files_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+        requires_csrf_header=requires_csrf_header, audit=_audit,
+        limited=lambda: not cmd_limiter.allow(_client_ip()))
 
     board_api.register(
         app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
