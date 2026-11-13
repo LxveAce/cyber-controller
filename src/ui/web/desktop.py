@@ -34,6 +34,11 @@ from src.security.desktop_bootstrap import DesktopBootstrap
 log = logging.getLogger(__name__)
 
 
+#: What ``launch_desktop`` returns when the system has no browser engine that can run the
+#: workspace. On Windows that is a missing WebView2 runtime.
+NO_ENGINE = 3
+
+
 def launch_desktop(
     device_manager: DeviceManager,
     flash_engine: FlashEngine,
@@ -104,8 +109,9 @@ def _preferred_backend(*, platform: str | None = None, frozen: bool | None = Non
 def _run_desktop_window(webview, port: int, token: str) -> int:
     """Open the window and block until it is closed.
 
-    A backend that cannot start raises, and a renderer that cannot run the workspace returns 1.
-    Either way the caller moves on to the next shell: this one opens no browser of its own.
+    A backend that cannot start raises, and a renderer that cannot run the workspace returns
+    ``NO_ENGINE``. Either way the caller moves on to the next shell: this one opens no browser of
+    its own.
     """
     backend = _preferred_backend()
     if backend:
@@ -119,7 +125,7 @@ def _run_desktop_window(webview, port: int, token: str) -> int:
         # engine, which cannot run the workspace.
         log.warning("The WebView2 runtime is not installed, so the system webview cannot show "
                     "the workspace.")
-        return 1
+        return NO_ENGINE
 
     from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size
     screen = gui.get_screens()[0]

@@ -102,6 +102,7 @@ def desktop_shells(monkeypatch):
     def install(webview_shell, qt_shell=lambda *a, **k: 0):
         module = types.ModuleType("src.ui.web.desktop")
         module.launch_desktop = webview_shell
+        module.NO_ENGINE = 3
         monkeypatch.setitem(sys.modules, "src.ui.web.desktop", module)
         monkeypatch.setattr(app, "_launch_desktop_qt", qt_shell)
         return app._launch_desktop(*ARGS)

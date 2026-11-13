@@ -367,6 +367,13 @@ def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
         return 1
 
 
+NO_WEBVIEW2 = (
+    "Cyber Controller could not open its own window, because this computer does not have "
+    "Microsoft's WebView2 runtime. The workspace opens in your browser instead.\n\n"
+    "To get the window, install the WebView2 runtime from "
+    "https://developer.microsoft.com/microsoft-edge/webview2/ and start Cyber Controller again.")
+
+
 def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audit=None) -> int:
     """The "Normal GUI": a native desktop window over the reform web UI. Loopback-only, no LAN listener.
 
@@ -385,15 +392,17 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
     # Prefer the system webview (pywebview). It can fail two ways that must BOTH fall through: it isn't
     # installed (desktop.launch_desktop returns 1, it doesn't raise), or its platform backend fails at
     # runtime (no WebKit2GTK / no $DISPLAY on Linux → an exception from webview.start()). Handle both.
+    no_engine = False
     if importlib.util.find_spec("webview") is not None:
         log.info("Launching the desktop window (system webview via pywebview) over the reform UI")
         try:
-            from src.ui.web.desktop import launch_desktop
+            from src.ui.web.desktop import NO_ENGINE, launch_desktop
             # A pywebview window answers SIGINT by closing, so the signals can be passed on.
             with _ctrl_c_handed_back(), _termination_as_interrupt():
                 rc = launch_desktop(dm, fe, bus, pool, audit=audit)
             if rc == 0:
                 return rc
+            no_engine = rc == NO_ENGINE
             log.warning("The system-webview shell did not start (rc=%s)", rc)
         except DesktopCleanupError:
             # A second backend would duplicate the old listener or callback owners.
@@ -409,23 +418,32 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
                   "Run --ui web to try the browser interface.")
         return 1
 
-    try:
-        with _ctrl_c_handed_back():
-            rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
-    except DesktopCleanupError:
-        # The Qt runtime did not stop. A browser runtime beside it would duplicate it.
-        raise
-    except Exception as exc:  # noqa: BLE001 -- the browser is still worth trying
-        # An ordinary error means the Qt shell cleaned up after itself before it raised.
-        log.warning("The Qt desktop window failed (%s): %s", type(exc).__name__, exc,
-                    exc_info=True)
+    if importlib.util.find_spec("PyQt5") is None:
+        # No Qt here, as in the Windows build. Its window is not tried, and nothing is logged as
+        # a failure of something that was never there.
+        log.info("Qt is not installed, so the Qt desktop window is not tried.")
         rc = 1
+    else:
+        try:
+            with _ctrl_c_handed_back():
+                rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+        except DesktopCleanupError:
+            # The Qt runtime did not stop. A browser runtime beside it would duplicate it.
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the browser is still worth trying
+            # An ordinary error means the Qt shell cleaned up after itself before it raised.
+            log.warning("The Qt desktop window failed (%s): %s", type(exc).__name__, exc,
+                        exc_info=True)
+            rc = 1
     if rc == 0:
         return rc
     # No native window shell could open at all (no system webview, and QtWebEngine isn't bundled). Never
     # leave a --windowed build dead with no window and no message — fall back to the browser UI so the
     # app always lands somewhere usable.
     log.warning("No native desktop window shell available; falling back to the browser UI.")
+    if no_engine:
+        # The app was started as a window and comes up as a tab. Say why, once, before it does.
+        _tell_user(NO_WEBVIEW2)
     return _launch_web(dm, fe, bus, pool, vault, health, macro, audit=audit)
 
 
@@ -580,10 +598,12 @@ def _offer_fresh_start(gate, ui: str) -> bool | None:
 
 
 def _tell_user(text: str, log_file: str | None = None) -> None:
-    """Say why the launch is not going ahead, where the person will see it.
+    """Say what the person has to know about this launch, where they will see it: why it is
+    not going ahead, or why it goes ahead in another form than the one asked for.
 
     The text always goes to stderr. A packaged build has no console, so when a window can be
-    shown it is also put in a message box, with the log file to look at.
+    shown it is also put in a message box, with the log file to look at when one is given. The
+    box is answered before this returns.
     """
     if log_file:
         text = f"{text}\n\nLog file: {log_file}"

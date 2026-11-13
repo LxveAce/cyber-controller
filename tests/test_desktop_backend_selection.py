@@ -137,6 +137,6 @@ def test_window_may_save_downloads(monkeypatch):
 @pytest.mark.parametrize("platform", ["win32", "linux"])
 def test_internet_explorer_engine_is_refused(monkeypatch, caplog, platform):
     webview, code = run_window(monkeypatch, platform=platform, frozen=False, renderer="mshtml")
-    assert code == 1
+    assert code == desktop.NO_ENGINE == 3, "its own code, so the launcher can say what is missing"
     assert webview.windows == [] and webview.starts == []
     assert "WebView2 runtime is not installed" in caplog.text
