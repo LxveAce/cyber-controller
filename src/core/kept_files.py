@@ -1,0 +1,100 @@
+"""A folder of the app's own that keeps files for the person's account alone.
+
+Backups of a board's flash are kept in one. A file in such a folder is asked for by its name,
+and a name is the name of a file in that folder and nothing else: no caller hands a path in,
+and no page is handed one.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import NamedTuple, Optional
+
+
+def safe_name(text: str) -> str:
+    """*text* as a part of a file's name: letters, digits, dash, underscore and dot stay, and
+    every other sign becomes an underscore. No part made this way leads out of a folder."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in text)
+
+
+def secure_dir(path: str) -> None:
+    """Keep a folder to the person's account: 0o700 on POSIX, an owner-only NTFS ACL on Windows.
+
+    What is kept in such a folder can hold secrets. A whole flash holds the NVS partition, with
+    Wi-Fi names and passwords in it. Under the usual umask a new folder is 0755, and a second
+    account on the same machine could read what is in it. Best effort: a machine where this
+    cannot be done still gets its folder."""
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass  # no POSIX permissions here (Windows): the ACL below is what holds there
+    try:
+        from src.security.win_acl import secure_dir
+        secure_dir(path)
+    except Exception:
+        pass
+
+
+def secure_file(path: str) -> None:
+    """Keep a file to the person's account: 0o600 on POSIX, an owner-only NTFS ACL on Windows.
+    Without it a new file is 0644 under the usual umask. Best effort, as for the folder."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    try:
+        from src.security.win_acl import restrict_to_current_user
+        restrict_to_current_user(path)
+    except Exception:
+        pass
+
+
+class Kept(NamedTuple):
+    """One such folder: its name inside the app's own folder, and what the name of a file in
+    it ends in."""
+
+    name: str
+    ending: str = ".bin"
+
+    def folder(self) -> str:
+        """The folder's path. It is made on first use, for the person's account only."""
+        d = os.path.join(os.path.expanduser("~"), ".cyber-controller", self.name)
+        os.makedirs(d, exist_ok=True)
+        secure_dir(d)
+        return d
+
+    def free_path(self, stem: str) -> str:
+        """A path in the folder for a new file named for *stem*. A name that is taken gets a
+        number after it. Nothing is made."""
+        count, path = 1, os.path.join(self.folder(), stem + self.ending)
+        while os.path.exists(path):
+            count += 1
+            path = os.path.join(self.folder(), f"{stem}_{count}{self.ending}")
+        return path
+
+    def path_of(self, name) -> Optional[str]:
+        """The path of the file called *name* in the folder, or None when it has none.
+
+        A name is the name of a file in the folder and nothing else. One with a folder or a
+        drive in it, one that does not end as the folder's files do, a folder and a link name
+        no file.
+        """
+        name = str(name)
+        if not name.endswith(self.ending) or name != os.path.basename(name):
+            return None
+        path = os.path.join(self.folder(), name)
+        return path if os.path.isfile(path) and not os.path.islink(path) else None
+
+    def delete(self, name, *beside: str) -> bool:
+        """Remove the file called *name*, and with it the files that lie beside it under its
+        own name with each of *beside* after it. False when the folder has no such file."""
+        path = self.path_of(name)
+        if path is None:
+            return False
+        os.remove(path)
+        for ending in beside:
+            try:
+                os.remove(path + ending)
+            except OSError:
+                pass
+        return True
