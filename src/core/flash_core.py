@@ -668,6 +668,10 @@ class WrittenRegions:
     encrypted write or secure download mode. And esptool 5 can write a region a second time.
     So ``verified`` is: something was written, and the last write of every region was followed
     by esptool's own word that its hash matched.
+
+    Not modelled: the fast reflash of esptool 5 (``--diff-with``), which this app never asks
+    for. It prints a ``Wrote`` line for each range of sectors that changed and one hash line
+    for the whole file, and is read here as not verified.
     """
 
     def __init__(self) -> None:

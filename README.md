@@ -171,7 +171,7 @@ The [hardware test matrix](docs/HARDWARE-FIRMWARE-MATRIX.md) records earlier ben
 | ESP32-S3, C2, C3, C6, H2 | `0x0` | `0x8000` | `0xE000` | `0x10000` |
 | **ESP32-C5, P4** | **`0x2000`** | `0x8000` | `0xE000` | `0x10000` |
 
-Merged single-image firmwares (Bruce, GhostESP `merged.bin`) flash at `0x0`. The engine never hardcodes the chip; it runs `esptool chip_id` first.
+Merged single-image firmwares (Bruce, GhostESP `merged.bin`) flash at `0x0`. The engine does not take the chip on trust. Before every flash it asks the board with `esptool flash_id`, which gives the chip and the size of its flash.
 </details>
 
 ## 🖥 Interfaces
