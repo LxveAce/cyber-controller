@@ -104,7 +104,7 @@ def test_engine_fails_a_flash_that_will_not_boot():
         return 0
 
     ret = eng._flash_with_size_warning(16, lines.append, lambda p, m: progress.append((p, m)), run)
-    assert ret is False
+    assert ret.ok is False
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
     percent, message = progress[-1]
     assert percent == 0
@@ -122,7 +122,7 @@ def test_engine_clean_complete_when_sizes_match():
         return 0
 
     ret = eng._flash_with_size_warning(16, lambda ln: None, lambda p, m: progress.append((p, m)), run)
-    assert ret is True
+    assert ret.ok is True
     assert progress[-1] == (100, "Flash complete")
 
 
@@ -135,7 +135,7 @@ def test_engine_no_warning_when_declared_unknown():
         return 0
 
     ret = eng._flash_with_size_warning(None, lambda ln: None, lambda p, m: progress.append((p, m)), run)
-    assert ret is True
+    assert ret.ok is True
     assert progress[-1] == (100, "Flash complete")
 
 
@@ -144,7 +144,7 @@ def test_engine_reports_failure_when_flash_fails():
     progress: list[tuple[int, str]] = []
     ret = eng._flash_with_size_warning(16, lambda ln: None, lambda p, m: progress.append((p, m)),
                                        lambda capture: 2)
-    assert ret is False
+    assert ret.ok is False
     assert progress[-1] == (0, "Flash failed")
 
 
@@ -186,7 +186,7 @@ def test_offline_vault_fallback_fails_on_size_mismatch(tmp_path, monkeypatch):
     progress: list[tuple[int, str]] = []
     ret = eng._flash_offline_fallback("COM_TEST", "esp32", prof,
                                       lines.append, lambda p, m: progress.append((p, m)), "offline")
-    assert ret is False
+    assert ret.ok is False
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
     # must NOT claim a clean offline-vault success on a board that will bootloop
     assert not any(msg == "Flash complete (offline vault)" for _, msg in progress)
@@ -211,7 +211,7 @@ def test_offline_vault_fallback_clean_when_sizes_match(tmp_path, monkeypatch):
     progress: list[tuple[int, str]] = []
     ret = eng._flash_offline_fallback("COM_TEST", "esp32", prof,
                                       lambda ln: None, lambda p, m: progress.append((p, m)), "offline")
-    assert ret is True
+    assert ret.ok is True
     assert progress[-1] == (100, "Flash complete (offline vault)")
 
 

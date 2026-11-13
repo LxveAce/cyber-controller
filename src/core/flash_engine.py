@@ -58,6 +58,49 @@ class FlashStatus(Enum):
     ERROR = "error"
 
 
+@dataclass(frozen=True)
+class FlashOutcome:
+    """What a flash came to. ``ok`` is the yes or no the engine has always given."""
+
+    ok: bool
+    #: The last word for the person: why nothing was written, or why it failed. Empty when the
+    #: progress messages said all there is to say.
+    message: str = ""
+    #: A tool was asked to write to the board. False when the flash was refused before that.
+    wrote: bool = False
+    #: esptool said, of every region it wrote, that the hash in flash matched the image's.
+    verified: bool = False
+    #: The chip that the board said it is, or that the profile names, as esptool calls it.
+    chip: str = ""
+    #: The builds there are for that chip, as ``{"name", "label"}``, when one has to be named.
+    choose_from: tuple = ()
+
+
+def _as_outcome(result) -> FlashOutcome:
+    """A backend's answer as a record. Most backends still answer yes or no."""
+    return result if isinstance(result, FlashOutcome) else FlashOutcome(ok=bool(result))
+
+
+NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "
+           "while you press Flash, and check the cable and the port.")
+
+
+def _not_for_chip(requested: str, chip: str) -> str:
+    return (f"Nothing was written. {requested} is not a build for an "
+            f"{flash_core.chip_label(chip)}, which is what this board is. Choose one of the "
+            "builds for it.")
+
+
+def _choose_a_build(chip: str, count: int) -> str:
+    return (f"Nothing was written yet. This firmware has {count} builds for an "
+            f"{flash_core.chip_label(chip)}. Choose the one for your board and press Flash again.")
+
+
+def _too_large(needs_mb: int, has_mb: int) -> str:
+    return (f"Nothing was written. This build needs {needs_mb}MB of flash and the board has "
+            f"{has_mb}MB, so it would not boot. Choose a build made for a {has_mb}MB board.")
+
+
 @dataclass
 class FirmwareProfile:
     """A firmware flash profile loaded from JSON.
@@ -258,7 +301,8 @@ class FlashEngine:
         # Backend registry: profile.backend -> flash handler. Adding a new flash tool / hardware is now
         # "write a _flash_<x>(port, profile, progress) method + register it here" (Stage 2 of the
         # flasher-consolidation — ease-of-growth for backends, mirroring the data-driven profile model).
-        self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None], bool]] = {
+        self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
+                                           "bool | FlashOutcome"]] = {
             "esptool": self._flash_esptool,
             "qflipper": self._flash_qflipper,
             "adb": self._flash_adb,
@@ -334,11 +378,25 @@ class FlashEngine:
             t.start()
             self._current_thread = t
             return None
-        return self._do_flash(port, profile, progress_callback)
+        return self.flash_outcome(port, profile, progress_callback).ok
+
+    def flash_outcome(
+        self,
+        port: str,
+        profile: FirmwareProfile,
+        progress_callback: ProgressCallback | None = None,
+    ) -> FlashOutcome:
+        """Flash firmware to *port* using *profile*, and say what it came to.
+
+        ``flash`` answers yes or no. This gives the rest: why a flash was refused before anything
+        was written, the builds to choose from when one has to be named, the chip that was found,
+        and whether esptool verified what it wrote.
+        """
+        return _as_outcome(self._do_flash(port, profile, progress_callback))
 
     def _do_flash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> FlashOutcome:
         try:
             with self._port_guard(port):
                 with self._lock:
@@ -354,22 +412,22 @@ class FlashEngine:
                     if handler is None:
                         if progress:
                             progress(0, f"Unknown backend: {profile.backend}")
-                        ok = False
+                        outcome = FlashOutcome(False)
                     else:
-                        ok = handler(port, profile, progress)
+                        outcome = _as_outcome(handler(port, profile, progress))
                 except Exception as exc:  # never let a backend exception leak unlabelled
                     log.exception("flash failed")
                     if progress:
                         progress(0, f"Error: {exc}")
-                    ok = False
+                    outcome = FlashOutcome(False)
                 with self._lock:
-                    self._status = FlashStatus.DONE if ok else FlashStatus.ERROR
-                return ok
+                    self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
+                return outcome
         except _PortBusy:
             if progress:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")
-            return False
+            return FlashOutcome(False)
 
     @staticmethod
     def _uf2_family_backend(profile: FirmwareProfile) -> str | None:
@@ -413,15 +471,22 @@ class FlashEngine:
 
     def _flash_esptool(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
-        # Resolve chip: explicit > board chip > auto-detect via 'esptool chip_id'.
+        # The chip is the one the profile names, or the one the board says it is. A board that does
+        # not answer is not taken for anything: nothing is downloaded for it and nothing is written.
+        # The same call reads the size of the board's flash, which a merged image is held against
+        # before it is written.
         chip = profile.chip
+        flash_mb: int | None = None
         if not chip or chip == "auto":
             on_line("[chip] detecting...")
-            chip = flash_core.detect_chip(port, on_line) or "esp32"
-            on_line(f"[chip] using {chip}")
+            board = flash_core.read_board(port, on_line)
+            if not board.chip:
+                return self._refused(progress, NO_CHIP)
+            chip, flash_mb = board.chip, board.flash_mb
+            on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
 
         # Honor an explicitly-requested full wipe BEFORE writing. erase_first exists to clear
         # residual NVS/SPIFFS/user data that a merged or app reflash does NOT overwrite; a wipe
@@ -434,7 +499,7 @@ class FlashEngine:
                 on_line(f"[error] erase failed (exit {erase_rc}) — refusing to reflash over stale flash")
                 if progress:
                     progress(0, "Flash failed")
-                return False
+                return FlashOutcome(False, wrote=True, chip=chip)
 
         # Local-file flash (explicit .bin) — merged image at 0x0 by default, so it hits the same
         # FLASH-MERGED-4MB trap as a downloaded merged image (a .bin built for a 16MB board boot-loops
@@ -448,13 +513,14 @@ class FlashEngine:
                 lambda capture: custom.flash_local(
                     port, chip, profile.local_path, capture, baud=profile.baud,
                     extra_args=profile.extra_args or None),
+                flash_mb=flash_mb, chip=chip,
             )
 
         # Download-and-flash via the proven per-profile logic in flash_core.
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if core_id == "custom":
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
-            return False
+            return FlashOutcome(False, chip=chip)
         core = flash_core.get_profile(core_id)
 
         try:
@@ -467,8 +533,10 @@ class FlashEngine:
                 return fb
             for _line in self._release_fetch_error_lines(core_id, exc):
                 on_line(_line)
-            return False
-        variant = self._resolve_variant(core, assets, chip, profile.variant, on_line)
+            return FlashOutcome(False, chip=chip)
+        variant = self._build_for_board(core, assets, chip, profile.variant, on_line, progress)
+        if isinstance(variant, FlashOutcome):
+            return variant
         if not variant:
             # Source-only firmwares (resolver_params.on_error == "source_only_empty") publish
             # releases with NO prebuilt binaries — a successful fetch legitimately yields an empty
@@ -482,7 +550,7 @@ class FlashEngine:
                         "— build it from source; there is nothing for the flasher to download")
             else:
                 on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
-            return False
+            return FlashOutcome(False, chip=chip)
 
         cache = flash_core.cache_dir()
         try:
@@ -500,7 +568,7 @@ class FlashEngine:
             if fb is not None:
                 return fb
             on_line(f"[error] download failed: {exc}")
-            return False
+            return FlashOutcome(False, chip=chip)
 
         # Pinned-firmware integrity gate (closed-source profiles carry a "sha256"): reject a
         # tampered/changed app image BEFORE esptool writes it. A mismatch here is a TAMPER signal,
@@ -516,7 +584,7 @@ class FlashEngine:
                         f"refusing to flash a tampered or altered image: {exc}")
                 if progress:
                     progress(0, "Flash failed")
-                return False
+                return FlashOutcome(False, chip=chip)
 
         support = None
         mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
@@ -532,7 +600,7 @@ class FlashEngine:
                         f"full flash — writing the app alone would leave a non-booting board.")
                 if progress:
                     progress(0, "Flash failed")
-                return False
+                return FlashOutcome(False, chip=chip)
         elif mode == "full":
             try:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
@@ -554,12 +622,13 @@ class FlashEngine:
                             f"app alone would leave a non-booting board. Fix the download/connection and retry.")
                 if progress:
                     progress(0, "Flash failed")
-                return False
+                return FlashOutcome(False, chip=chip)
 
         app_offset = variant.get("offset") or core.app_offset(chip)
 
-        # FLASH-MERGED-4MB: for a merged image, warn if it demands more flash than the board has
-        # (it writes+verifies fine but boot-loops) instead of reporting a clean "Flash complete".
+        # FLASH-MERGED-4MB: a merged image that demands more flash than the board has writes and
+        # verifies fine and then boot-loops. Where the board's flash size is known it is refused
+        # before the write, and otherwise failed after it, instead of a clean "Flash complete".
         declared_mb = self._declared_merged_size(getattr(core, "image_model", None), app_path, chip)
         return self._flash_with_size_warning(
             declared_mb, on_line, progress,
@@ -567,7 +636,44 @@ class FlashEngine:
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
                 support=support, app_offset=app_offset, extra_args=profile.extra_args or None,
             ),
+            flash_mb=flash_mb, chip=chip,
         )
+
+    @staticmethod
+    def _refused(progress: ProgressCallback | None, message: str, *, chip: str = "",
+                 choose_from=()) -> FlashOutcome:
+        """End a flash before anything is written, and say why."""
+        if progress:
+            progress(0, message)
+        builds = tuple({"name": build["name"], "label": build.get("label", "")}
+                       for build in choose_from if build.get("name"))
+        return FlashOutcome(False, message=message, chip=chip, choose_from=builds)
+
+    def _build_for_board(self, core, assets, chip, requested, on_line, progress):
+        """The build to write to a board with *chip*, or the refusal that says why none is.
+
+        A build that was named has to be among the builds for the chip. With none named, the
+        only build for the chip is taken, and where there are several the person is asked: the
+        app cannot know which board this is, and another board's build leaves a blank screen or
+        a board that does not start. Returns None when there is no build for the chip at all.
+        """
+        cands = core.variants_for_chip(assets, chip)
+        if requested:
+            named = self._named_build(cands, requested, on_line)
+            if named or not cands:
+                return named
+            on_line(f"[variant] {requested} is not among the {len(cands)} builds for {chip}")
+            return self._refused(progress, _not_for_chip(requested, chip), chip=chip,
+                                 choose_from=cands)
+        if len(cands) > 1:
+            on_line(f"[variant] {len(cands)} builds for {chip} and none chosen")
+            return self._refused(progress, _choose_a_build(chip, len(cands)), chip=chip,
+                                 choose_from=cands)
+        if cands:
+            on_line(f"[variant] {cands[0]['name']} — {cands[0].get('label', '')} "
+                    f"(the only build for {chip})")
+            return cands[0]
+        return None
 
     def _declared_merged_size(self, image_model: str | None, image_path: str, chip: str) -> int | None:
         """Flash size (MB) a MERGED image's bootloader header demands, or None (not merged / unreadable).
@@ -589,45 +695,59 @@ class FlashEngine:
         progress: ProgressCallback | None,
         run: Callable[[Callable[[str], None]], int],
         ok_msg: str = "Flash complete",
-    ) -> bool:
+        *,
+        flash_mb: int | None = None,
+        chip: str = "",
+    ) -> FlashOutcome:
         """FLASH-MERGED-4MB: run a merged-image flash (`run(capture) -> rc`) and fail it when the
         image's bootloader header demands MORE flash than the board has. A merged build for a 16MB
         board writes+verifies fine but boot-loops a 4MB board — `--flash_size detect` can't patch a
-        bootloader buried at 0x1000-in-blob. Reads no board state itself: it captures the size esptool
-        detects during the write, so the verdict arrives after the bytes are on the board. Returns the
-        bool the flash path should return. (Auto-patching the header to the real size is a separate
-        owner-gated change; we never alter what bytes get written.)"""
+        bootloader buried at 0x1000-in-blob.
+
+        *flash_mb* is the size the board gave when its chip was read. With it the image is held
+        against the board before anything is written. Without it the size is the one esptool
+        detects during the write, so the verdict arrives after the bytes are on the board.
+        (Auto-patching the header to the real size is a separate owner-gated change; we never
+        alter what bytes get written.)
+
+        The outcome also says whether esptool verified every region it wrote."""
+        if declared_mb and flash_mb and declared_mb > flash_mb:
+            on_line(f"[error] the image needs {declared_mb}MB of flash, the board has {flash_mb}MB")
+            return self._refused(progress, _too_large(declared_mb, flash_mb), chip=chip)
         detected_mb: list[int | None] = [None]
+        regions = flash_core.WrittenRegions()
 
         def capture(line: str) -> None:
             mb = flash_core.parse_detected_flash_mb(line)
             if mb:
                 detected_mb[0] = mb
+            regions.line(line)
             on_line(line)
 
         rc = run(capture)
         warn = flash_core.flash_size_mismatch_warning(declared_mb, detected_mb[0]) if rc == 0 else None
         if warn:
             on_line(warn)
+            message = (f"Flash failed: the firmware was written, but it needs {declared_mb}MB "
+                       f"of flash and this board has {detected_mb[0]}MB, so it will not boot. "
+                       f"Flash a build made for a {detected_mb[0]}MB board.")
             if progress:
-                progress(0, f"Flash failed: the firmware was written, but it needs {declared_mb}MB "
-                            f"of flash and this board has {detected_mb[0]}MB, so it will not boot. "
-                            f"Flash a build made for a {detected_mb[0]}MB board.")
-            return False
+                progress(0, message)
+            return FlashOutcome(False, message=message, wrote=True, chip=chip)
         if progress:
             progress(100 if rc == 0 else 0, ok_msg if rc == 0 else "Flash failed")
-        return rc == 0
+        return FlashOutcome(rc == 0, wrote=True, verified=rc == 0 and regions.verified, chip=chip)
 
     def _flash_offline_fallback(
         self, port: str, chip: str, profile: "FirmwareProfile",
         on_line: Callable[[str], None], progress: ProgressCallback | None, reason: str,
-    ) -> bool | None:
+    ) -> FlashOutcome | None:
         """Flash the vaulted binary when the live download can't run (offline flashing).
 
         This is the READ side of the FirmwareVault contract: the UI hands us the cached path via
         ``profile.offline_fallback_path`` (from :meth:`FirmwareVault.get_cached`) so a network-less
         flash can still succeed instead of failing despite the firmware sitting in the "offline
-        cache". Returns ``True``/``False`` when a cached binary was flashed, or ``None`` when no
+        cache". Returns the outcome when a cached binary was flashed, or ``None`` when no
         usable cached binary is available (the caller then reports the original download error).
 
         The online path is untouched — this runs ONLY after a release/download failure, so a
@@ -647,37 +767,50 @@ class FlashEngine:
         return self._flash_with_size_warning(
             declared_mb, on_line, progress,
             lambda capture: custom.flash_local(port, chip, path, capture, baud=profile.baud),
-            ok_msg="Flash complete (offline vault)",
+            ok_msg="Flash complete (offline vault)", chip=chip,
         )
 
-    def _resolve_variant(self, core, assets, chip, requested, on_line):
-        """Pick the release asset to flash.
+    @staticmethod
+    def _named_build(cands, requested, on_line):
+        """The build among *cands* that *requested* names, or None.
 
-        Honors an explicit ``requested`` variant (the UI's board selection) by exact name,
-        then name/label substring; otherwise falls back to the per-chip default. ALWAYS logs
-        which variant was chosen so a wrong board pick (e.g. old_hardware on a CYD -> white
-        screen) is visible instead of silent.
+        By exact name, then by a fragment that is the last token before the extension, then by a
+        fragment of the name or of the label. ALWAYS logs which build was matched, so a wrong
+        board pick (e.g. old_hardware on a CYD -> white screen) is visible instead of silent.
+        """
+        req = requested.strip().lower()
+        for a in cands:  # exact asset name
+            if a.get("name", "").lower() == req:
+                on_line(f"[variant] {a['name']} (selected)")
+                return a
+        # Token-boundary pass BEFORE the loose substring match: a detection fragment like
+        # "cyd_2432S028" must NOT match the superset asset "..._cyd_2432S028_2usb.bin" (a DIFFERENT
+        # display driver — flashing it yields a white/garbled screen). Require the fragment to be
+        # the final token before the extension (immediately followed by '.'), which is unambiguous
+        # regardless of the order GitHub lists the assets in.
+        for a in cands:
+            if (req + ".") in a.get("name", "").lower():
+                on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
+                return a
+        for a in cands:  # substring of asset name or friendly label
+            if req in a.get("name", "").lower() or req in a.get("label", "").lower():
+                on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
+                return a
+        return None
+
+    def _resolve_variant(self, core, assets, chip, requested, on_line):
+        """Pick the release asset for the backends other than esptool.
+
+        Honors an explicit ``requested`` variant (the UI's board selection) through
+        :meth:`_named_build`; otherwise, and when the request matches nothing, falls back to the
+        per-chip default. The esptool path does not come here: :meth:`_build_for_board` refuses
+        where this falls back.
         """
         cands = core.variants_for_chip(assets, chip)
         if requested:
-            req = requested.strip().lower()
-            for a in cands:  # exact asset name
-                if a.get("name", "").lower() == req:
-                    on_line(f"[variant] {a['name']} (selected)")
-                    return a
-            # Token-boundary pass BEFORE the loose substring match: a detection fragment like
-            # "cyd_2432S028" must NOT match the superset asset "..._cyd_2432S028_2usb.bin" (a DIFFERENT
-            # display driver — flashing it yields a white/garbled screen). Require the fragment to be the
-            # final token before the extension (immediately followed by '.'), which is unambiguous
-            # regardless of the order GitHub lists the assets in.
-            for a in cands:
-                if (req + ".") in a.get("name", "").lower():
-                    on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
-                    return a
-            for a in cands:  # substring of asset name or friendly label
-                if req in a.get("name", "").lower() or req in a.get("label", "").lower():
-                    on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
-                    return a
+            named = self._named_build(cands, requested, on_line)
+            if named:
+                return named
             on_line(f"[warn] requested variant '{requested}' not found for {chip}; using default")
         v = core.default_variant(assets, chip)
         if v:

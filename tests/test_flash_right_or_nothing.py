@@ -1,0 +1,388 @@
+"""A flash writes what was asked for, to the chip it is for, or nothing.
+
+The esptool path of the flash engine, with stand-ins for the board, for the release and for
+esptool. Each refusal is checked for what it says and for what did not happen: nothing fetched
+that was not needed, nothing downloaded, nothing written. No esptool is started, no port is
+opened and nothing is fetched.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.core import flash_core, flash_engine
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+
+PORT = "PORT-OF-A-TEST"
+VERIFIED = ["Wrote 1052672 bytes (642318 compressed) at 0x00000000 in 9.6 seconds (877.2 kbit/s).",
+            "Verifying written data...", "Hash of data verified."]
+BUILDS = [
+    {"name": "fw_old_hardware.bin", "label": "ESP32 with an ILI9341", "chip": "esp32", "url": "u1"},
+    {"name": "fw_cyd_2432S028.bin", "label": "Cheap Yellow Display", "chip": "esp32", "url": "u2"},
+    {"name": "fw_cyd_2432S028_2usb.bin", "label": "CYD with two USB", "chip": "esp32", "url": "u3"},
+    {"name": "fw_multiboardS3.bin", "label": "ESP32-S3 boards", "chip": "esp32s3", "url": "u4"},
+]
+
+
+def merged(size_code: int, chip: str = "esp32") -> bytes:
+    """A merged image whose bootloader header asks for 4MB (code 2) or 16MB (code 4) of flash."""
+    header = bytes([0xE9, 0x02, 0x02, (size_code << 4) | 0x0F])
+    return (b"" if chip == "esp32s3" else b"\xFF" * 0x1000) + header + b"\x00" * 64
+
+
+class Core:
+    """The firmware's side of a flash: a release with builds, and the write."""
+
+    image_model = flash_core.IMAGE_MERGED
+
+    def __init__(self, builds=BUILDS, says=VERIFIED, code=0):
+        self.builds, self.says, self.code = list(builds), list(says), code
+        self.fetched, self.written = 0, []
+
+    def latest_release(self):
+        self.fetched += 1
+        return ("v1", self.builds)
+
+    def variants_for_chip(self, assets, chip):
+        return [build for build in assets if build["chip"] == chip]
+
+    def default_variant(self, assets, chip):
+        raise AssertionError("the esptool path asked the firmware for a default build")
+
+    def support_files(self, chip, cache, on_line):
+        return None
+
+    def app_offset(self, chip):
+        return "0x0"
+
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        self.written.append((port, chip, Path(app_path).name))
+        for line in self.says:
+            on_line(line)
+        return self.code
+
+    flash_local = flash_assets
+
+
+class Rig:
+    """One engine with everything around it stood in for, and a count of what happened."""
+
+    def __init__(self, monkeypatch, tmp_path, core, board, image):
+        self.core, self.board, self.read, self.downloaded = core, board, [], []
+        self.lines, self.progress = [], []
+        self.engine = FlashEngine()
+
+        def read_board(port, on_line):
+            self.read.append(port)
+            return flash_core.Board(*board)
+
+        def download(variant, cache, on_line):
+            self.downloaded.append(variant["name"])
+            path = tmp_path / variant["name"]
+            path.write_bytes(image)
+            return str(path)
+
+        monkeypatch.setattr(flash_core, "read_board", read_board)
+        def not_asked(*_args):
+            pytest.fail("the flash asked for something it was not to ask for")
+
+        monkeypatch.setattr(flash_core, "detect_chip", not_asked)
+        monkeypatch.setattr(flash_core, "get_profile", lambda core_id: core)
+        monkeypatch.setattr(flash_core, "download_variant_image", download)
+        monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(flash_core, "erase", not_asked)
+
+    def flash(self, **profile) -> FlashOutcome:
+        fields = {"chip": "auto", "core_id": "marauder", **profile}
+
+        def progress(percent, message):
+            self.progress.append((percent, message))
+            self.lines.append(message)
+
+        return self.engine.flash_outcome(PORT, FirmwareProfile(**fields), progress)
+
+    def nothing_happened(self) -> bool:
+        return self.downloaded == [] and self.core.written == []
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    def make(board=("esp32", 4), core=None, image=merged(2)):
+        return Rig(monkeypatch, tmp_path, core or Core(), board, image)
+
+    return make
+
+
+# -- no chip, no flash --------------------------------------------------------------------------
+
+def test_a_board_that_does_not_answer_is_not_flashed(rig):
+    r = rig(board=(None, None))
+
+    outcome = r.flash()
+
+    assert outcome == FlashOutcome(False, message=flash_engine.NO_CHIP)
+    assert r.read == [PORT] and r.core.fetched == 0 and r.nothing_happened(), (
+        "nothing is fetched for a chip nobody has seen")
+    assert r.progress[-1] == (0, flash_engine.NO_CHIP)
+    assert not any("using esp32" in line for line in r.lines), "the board was taken for an ESP32"
+
+
+def test_the_words_for_a_board_that_does_not_answer():
+    assert flash_engine.NO_CHIP == (
+        "Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "
+        "while you press Flash, and check the cable and the port.")
+
+
+def test_a_profile_that_names_its_chip_does_not_ask_the_board(rig):
+    """A second connection needs a second BOOT on a board with no reset circuit."""
+    r = rig()
+
+    outcome = r.flash(chip="esp32s3")
+
+    assert outcome.ok and outcome.chip == "esp32s3" and r.read == []
+    assert r.core.written == [(PORT, "esp32s3", "fw_multiboardS3.bin")]
+
+
+def test_the_chip_and_the_flash_size_the_board_gave_are_in_the_log(rig):
+    r = rig(board=("esp32s3", 8))
+    r.flash()
+    assert "[chip] using esp32s3, with 8MB of flash" in r.lines
+
+    r = rig(board=("esp32s3", None))
+    r.flash()
+    assert "[chip] using esp32s3" in r.lines
+
+
+# -- a build that was chosen ----------------------------------------------------------------------
+
+def test_a_chosen_build_that_is_not_for_the_boards_chip_is_refused(rig):
+    r = rig(board=("esp32s3", 8))
+
+    outcome = r.flash(variant="fw_cyd_2432S028.bin")
+
+    assert outcome.ok is False and outcome.wrote is False and outcome.chip == "esp32s3"
+    assert outcome.message == (
+        "Nothing was written. fw_cyd_2432S028.bin is not a build for an ESP32-S3, which is "
+        "what this board is. Choose one of the builds for it.")
+    assert outcome.choose_from == ({"name": "fw_multiboardS3.bin", "label": "ESP32-S3 boards"},)
+    assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
+    assert not any("using default" in line for line in r.lines)
+
+
+@pytest.mark.parametrize("asked, written", [
+    ("fw_cyd_2432S028.bin", "fw_cyd_2432S028.bin"),
+    ("FW_CYD_2432S028.BIN", "fw_cyd_2432S028.bin"),
+    ("cyd_2432S028", "fw_cyd_2432S028.bin"),
+    ("cyd_2432S028_2usb", "fw_cyd_2432S028_2usb.bin"),
+    ("Cheap Yellow", "fw_cyd_2432S028.bin"),
+], ids=["its name", "its name in capitals", "a fragment", "the longer fragment", "its label"])
+def test_a_chosen_build_for_the_boards_chip_is_the_one_written(rig, asked, written):
+    r = rig()
+
+    outcome = r.flash(variant=asked)
+
+    assert outcome.ok and outcome.wrote and outcome.choose_from == ()
+    assert r.downloaded == [written] and r.core.written == [(PORT, "esp32", written)]
+
+
+def test_a_chosen_build_for_a_chip_the_firmware_has_nothing_for_says_so(rig):
+    r = rig(board=("esp32c5", 4))
+
+    outcome = r.flash(variant="fw_cyd_2432S028.bin")
+
+    assert outcome == FlashOutcome(False, chip="esp32c5")
+    assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
+    assert r.nothing_happened()
+
+
+# -- no build chosen ----------------------------------------------------------------------------
+
+def test_with_several_builds_and_none_chosen_the_app_asks(rig):
+    r = rig()
+
+    outcome = r.flash()
+
+    assert outcome.ok is False and outcome.wrote is False and outcome.chip == "esp32"
+    assert outcome.message == (
+        "Nothing was written yet. This firmware has 3 builds for an ESP32. Choose the one for "
+        "your board and press Flash again.")
+    assert outcome.choose_from == (
+        {"name": "fw_old_hardware.bin", "label": "ESP32 with an ILI9341"},
+        {"name": "fw_cyd_2432S028.bin", "label": "Cheap Yellow Display"},
+        {"name": "fw_cyd_2432S028_2usb.bin", "label": "CYD with two USB"})
+    assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
+
+
+def test_the_only_build_for_the_chip_is_written_without_a_question(rig):
+    r = rig(board=("esp32s3", 8), image=merged(2, "esp32s3"))
+
+    outcome = r.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert r.core.written == [(PORT, "esp32s3", "fw_multiboardS3.bin")]
+    assert any("the only build for esp32s3" in line for line in r.lines)
+    assert r.progress[-1] == (100, "Flash complete")
+
+
+def test_a_firmware_with_no_build_for_the_chip_says_so(rig):
+    r = rig(board=("esp32c5", 4))
+
+    outcome = r.flash()
+
+    assert outcome == FlashOutcome(False, chip="esp32c5")
+    assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
+
+
+def test_a_build_without_a_name_is_not_offered(rig):
+    builds = BUILDS[:2] + [{"label": "no name", "chip": "esp32", "url": "u"}]
+    outcome = rig(core=Core(builds)).flash()
+
+    assert [build["name"] for build in outcome.choose_from] == [
+        "fw_old_hardware.bin", "fw_cyd_2432S028.bin"]
+    assert "3 builds" in outcome.message
+
+
+# -- an image too large for the board -----------------------------------------------------------
+
+def test_an_image_too_large_for_the_board_is_refused_before_it_is_written(rig):
+    r = rig(board=("esp32", 4), image=merged(4))
+
+    outcome = r.flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(False, chip="esp32", message=(
+        "Nothing was written. This build needs 16MB of flash and the board has 4MB, so it "
+        "would not boot. Choose a build made for a 4MB board."))
+    assert r.downloaded == ["fw_old_hardware.bin"] and r.core.written == []
+    assert r.progress[-1] == (0, outcome.message)
+
+
+@pytest.mark.parametrize("code, has_mb", [(2, 4), (2, 16), (4, 16)],
+                         ids=["4MB on 4MB", "4MB on 16MB", "16MB on 16MB"])
+def test_an_image_the_board_has_room_for_is_written(rig, code, has_mb):
+    r = rig(board=("esp32", has_mb), image=merged(code))
+
+    assert r.flash(variant="fw_old_hardware.bin").ok
+    assert len(r.core.written) == 1
+
+
+def test_where_the_board_gave_no_size_the_verdict_still_comes_after_the_write(rig):
+    core = Core(says=["Detected flash size: 4MB", *VERIFIED])
+    r = rig(board=("esp32", None), core=core, image=merged(4))
+
+    outcome = r.flash(variant="fw_old_hardware.bin")
+
+    assert outcome.ok is False and outcome.wrote is True and outcome.verified is False
+    assert outcome.message.startswith("Flash failed: the firmware was written, but it needs 16MB")
+    assert len(core.written) == 1
+
+
+def test_where_the_profile_names_the_chip_the_verdict_comes_after_the_write(rig):
+    core = Core(says=["Detected flash size: 4MB", *VERIFIED])
+    r = rig(core=core, image=merged(4))
+
+    outcome = r.flash(chip="esp32", variant="fw_old_hardware.bin")
+
+    assert r.read == [] and len(core.written) == 1
+    assert outcome.ok is False and outcome.wrote is True and "will not boot" in outcome.message
+
+
+def test_a_file_of_ones_own_is_held_against_the_board_too(rig, tmp_path):
+    mine = tmp_path / "mine.bin"
+    mine.write_bytes(merged(4))
+    r = rig(board=("esp32", 4))
+
+    outcome = r.flash(local_path=str(mine))
+
+    assert outcome.ok is False and outcome.wrote is False and "needs 16MB" in outcome.message
+    assert r.core.written == [] and r.core.fetched == 0
+
+
+# -- what esptool said of what it wrote ---------------------------------------------------------
+
+@pytest.mark.parametrize("says, verified", [
+    (VERIFIED, True),
+    (VERIFIED[:2], False),
+    ([], False),
+    (VERIFIED + ["Wrote 3072 bytes at 0x00008000 in 0.1 seconds (245.0 kbit/s)."], False),
+], ids=["said so", "did not say so", "said nothing", "one region of two"])
+def test_a_flash_is_verified_when_esptool_said_so_of_every_region(rig, says, verified):
+    outcome = rig(core=Core(says=says)).flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=verified, chip="esp32")
+
+
+def test_a_write_that_failed_is_not_verified_whatever_was_said(rig):
+    r = rig(core=Core(says=VERIFIED, code=2))
+
+    outcome = r.flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(False, wrote=True, chip="esp32")
+    assert r.progress[-1] == (0, "Flash failed")
+
+
+# -- the yes or no, and the other backends ------------------------------------------------------
+
+def test_flash_still_answers_yes_or_no(rig):
+    assert rig().engine.flash(PORT, FirmwareProfile(chip="auto", core_id="marauder")) is False
+    r = rig()
+    profile = FirmwareProfile(chip="auto", core_id="marauder", variant="fw_old_hardware.bin")
+    assert r.engine.flash(PORT, profile) is True
+
+
+def test_a_backend_that_answers_yes_or_no_is_given_a_record(rig, monkeypatch):
+    r = rig()
+    monkeypatch.setitem(r.engine._backends, "dfu", lambda port, profile, progress: True)
+    monkeypatch.setitem(r.engine._backends, "uf2", lambda port, profile, progress: False)
+
+    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="dfu")) == FlashOutcome(True)
+    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="uf2")) == FlashOutcome(False)
+    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="none")) == FlashOutcome(False)
+
+
+def test_an_error_in_a_backend_is_a_flash_that_failed(rig, monkeypatch):
+    r = rig()
+
+    def broken(port, profile, progress):
+        raise RuntimeError("the tool fell over")
+
+    monkeypatch.setitem(r.engine._backends, "esptool", broken)
+    said = []
+
+    outcome = r.engine.flash_outcome(PORT, FirmwareProfile(), lambda pct, msg: said.append(msg))
+
+    assert outcome == FlashOutcome(False) and said == ["Error: the tool fell over"]
+    assert r.engine.status is flash_engine.FlashStatus.ERROR
+
+
+def test_a_port_that_is_busy_is_a_flash_that_did_not_happen(rig):
+    r = rig()
+    with r.engine._port_guard(PORT):
+        outcome = r.flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(False) and r.nothing_happened()
+
+
+def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):
+    """They are not in this unit. What they pick when nothing fits is as it was."""
+
+    class WithDefault(Core):
+        def default_variant(self, assets, chip):
+            return self.builds[0]
+
+    engine, lines = FlashEngine(), []
+    picked = engine._resolve_variant(WithDefault(), BUILDS, "esp32", "no-such-build", lines.append)
+
+    assert picked["name"] == "fw_old_hardware.bin"
+    assert "[warn] requested variant 'no-such-build' not found for esp32; using default" in lines
+    assert engine._resolve_variant(WithDefault(), BUILDS, "esp32", "", lines.append) == BUILDS[0]
+
+
+def test_an_erase_that_failed_is_not_a_board_nothing_was_written_to(rig, monkeypatch):
+    r = rig()
+    monkeypatch.setattr(flash_core, "erase", lambda port, chip, on_line: 2)
+
+    outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(False, wrote=True, chip="esp32")
+    assert r.nothing_happened()

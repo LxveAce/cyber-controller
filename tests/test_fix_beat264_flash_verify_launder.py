@@ -22,7 +22,7 @@ from __future__ import annotations
 import pytest
 
 from src.core import flash_core
-from src.core.flash_engine import FirmwareProfile, FlashEngine
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 
 _PIN = "a" * 64
 _VARIANT = {"name": "app.bin", "url": "https://example/app.bin", "chip": "esp32",
@@ -53,7 +53,8 @@ def _engine_with_spied_fallback(monkeypatch):
 
     def spy(*a, **k):
         calls.append((a, k))
-        return True  # pretend the offline-vault flash "succeeded" (HEAD's tamper-failure behavior)
+        # pretend the offline-vault flash "succeeded" (HEAD's tamper-failure behavior)
+        return FlashOutcome(True, wrote=True)
 
     monkeypatch.setattr(engine, "_flash_offline_fallback", spy)
     return engine, calls
@@ -74,7 +75,7 @@ def test_pinned_sha_mismatch_hard_fails_no_offline_fallback(monkeypatch, tmp_pat
 
     result = engine._flash_esptool("COM5", _profile(app), None)
 
-    assert result is False, "a pinned-hash mismatch must HARD-FAIL, not report success"
+    assert result.ok is False, "a pinned-hash mismatch must HARD-FAIL, not report success"
     assert fallback_calls == [], "a tamper failure must NOT be laundered into an offline flash"
 
 
@@ -93,7 +94,7 @@ def test_download_failure_still_uses_offline_fallback(monkeypatch, tmp_path):
 
     result = engine._flash_esptool("COM5", _profile(tmp_path / "cached.bin"), None)
 
-    assert result is True, "a download failure with a cached copy should flash the offline vault"
+    assert result.ok is True, "a download failure with a cached copy should flash the offline vault"
     assert len(fallback_calls) == 1, "the offline fallback must run on a download failure"
 
 
