@@ -130,6 +130,21 @@ def _no_native_message_boxes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_drives_of_this_machine(monkeypatch):
+    """Keep every test off the drives of the machine it runs on.
+
+    The gate looks for a key file in the top folder of every removable drive, and of every fixed
+    drive that its own data is not on. A test that asked without naming its folders would read
+    whatever is plugged in, and a second disk. Here the system has no drives. A test that needs
+    one gives ``_windows_drives`` or ``list_removable_drives`` folders of its own.
+    """
+    from src.security import physical_key
+
+    monkeypatch.setattr(physical_key, "_windows_drives", lambda: [])
+    monkeypatch.setattr(physical_key, "_mounted_media", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def _no_real_input_dialogs(monkeypatch):
     """Keep every test away from a real input dialog.
 
