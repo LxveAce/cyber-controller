@@ -435,6 +435,24 @@ def _chip_named_in(text: str) -> Optional[str]:
     return None
 
 
+#: The lines in which esptool says what chip it found. "Detecting chip type... ESP32-S3" gives
+#: the family as esptool names it, in 4 and in 5. "Chip is ..." in 4 and "Chip type: ..." in 5
+#: give the part. The first word after these is read for the chip, and no other line is:
+#: esptool prints the name of the port before it connects, and a port can be called after a
+#: chip.
+_CHIP_LINE = re.compile(r"^\s*(?:Detecting chip type\.\.\.|Chip type:|Chip is)\s*(\S+)")
+
+
+def _chip_said(lines) -> Optional[str]:
+    """The esptool chip id of the chip esptool said it found in *lines*, or None."""
+    for line in lines:
+        stated = _CHIP_LINE.match(line or "")
+        chip = _chip_named_in(stated.group(1)) if stated else None
+        if chip:
+            return chip
+    return None
+
+
 def _detect_chip(port: str, on_line: Line) -> Optional[str]:
     """Return an esptool chip id ('esp32', 'esp32s3', ...) or None. (chip detection is
     firmware-agnostic, so every profile shares this implementation.)"""
@@ -446,7 +464,7 @@ def _detect_chip(port: str, on_line: Line) -> Optional[str]:
         on_line(s)
 
     _run_stream(argv, cap)
-    return _chip_named_in("\n".join(out_lines))
+    return _chip_said(out_lines)
 
 
 class Board(NamedTuple):
@@ -463,20 +481,20 @@ def read_board(port: str, on_line: Line) -> Board:
     ``Detected flash size: 4MB``. Nothing is written. A board that does not answer gives
     ``Board(None, None)``. A flash whose size esptool does not know gives the chip and no size.
 
-    Only what esptool printed is read. The command line that is echoed first names the port,
-    and a port can be called after the chip that is plugged into it.
+    The chip is read from the lines in which esptool states it (``_CHIP_LINE``). The command
+    that is echoed first and esptool's own "Serial port ..." line both name the port, and a
+    port can be called after the chip that is plugged into it.
     """
     argv = esptool_argv("--port", port, "flash_id")
     said: List[str] = []
 
     def cap(s: str):
-        if not s.startswith("$ "):
-            said.append(s)
+        said.append(s)
         on_line(s)
 
     _run_stream(argv, cap)
     sizes = [size for size in map(parse_detected_flash_mb, said) if size]
-    return Board(_chip_named_in("\n".join(said)), sizes[0] if sizes else None)
+    return Board(_chip_said(said), sizes[0] if sizes else None)
 
 
 _WROTE_RE = re.compile(r"\bWrote \d+ bytes\b.*\bat (0x[0-9a-fA-F]+)")

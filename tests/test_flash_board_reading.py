@@ -12,7 +12,8 @@ flash_core = pytest.importorskip("src.core.flash_core")
 PORT = "PORT-OF-A-TEST"
 
 # esptool 5.3.0, flash_id: the chip in the lines every command prints, then the flash.
-ID_5 = ["esptool v5.3.0", "Connected to ESP32-S3 on " + PORT + ":",
+ID_5 = ["esptool v5.3.0", "Serial port " + PORT + ":", "Connecting....",
+        "Detecting chip type... ESP32-S3", "Connected to ESP32-S3 on " + PORT + ":",
         "Chip type:          ESP32-S3 (QFN56) (revision v0.2)", "Stub flasher running.",
         "Manufacturer: c8", "Device: 4017", "Detected flash size: 8MB",
         "Hard resetting via RTS pin..."]
@@ -58,7 +59,17 @@ def esptool(monkeypatch):
      ("esp32c3", None)),
     (["Chip type:          ESP8266EX", "Detected flash size: 512KB"], ("esp8266", None)),
     (["Chip is ESP32-C5 (revision v1.0)", "Detected flash size: 16MB"], ("esp32c5", 16)),
-], ids=["5.3.0", "4.7.0", "no answer", "silence", "size not known", "less than 1MB", "a C5"])
+    (["Detecting chip type... ESP8266", "Chip is ESP8285N08", "Detected flash size: 1MB"],
+     ("esp8266", 1)),
+    (["Detecting chip type... Unsupported detection protocol, switching and trying again...",
+      "Connecting....", "Detecting chip type... ESP32",
+      "Chip is ESP32-D0WD-V3 (revision v3.1)", "Detected flash size: 4MB"], ("esp32", 4)),
+    (["Detecting chip type... ESP32-S3", "Chip is ESP32-S3 in Secure Download Mode"],
+     ("esp32s3", None)),
+    (["Connected to ESP32-S3 on " + PORT + ":", "Detected flash size: 8MB"], (None, 8)),
+], ids=["5.3.0", "4.7.0", "no answer", "silence", "size not known", "less than 1MB", "a C5",
+        "an ESP8285, by its family", "a second try at detecting", "secure download mode",
+        "no line that states the chip"])
 def test_a_board_is_read_for_its_chip_and_its_flash_in_one_call(esptool, lines, board):
     esptool["lines"] = lines
     heard = []
@@ -69,13 +80,36 @@ def test_a_board_is_read_for_its_chip_and_its_flash_in_one_call(esptool, lines, 
     assert heard[1:] == lines and heard[0].startswith("$ "), "every line goes on to the log"
 
 
-def test_a_port_named_after_a_chip_is_not_a_board_that_answered(esptool):
-    """The command is echoed into the log before esptool says anything, and a port can carry the
-    name of what is plugged into it."""
-    esptool["lines"] = NO_ANSWER
-    port = "/dev/serial/by-id/usb-Espressif_ESP32-S3_DevKit-if00"
+def no_answer_on(port: str, version: int) -> list:
+    """What esptool prints for a board that does not answer. It names the port first: with a
+    colon in 5.3.0 (``__init__.py:1295``) and without one in 4.7.0 (``__init__.py:1015``)."""
+    return [f"Serial port {port}:" if version == 5 else f"Serial port {port}",
+            "Connecting......................",
+            "A fatal error occurred: Failed to connect to Espressif device: No serial data "
+            "received."]
+
+
+@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("port", [
+    "/dev/ESP32-S3", "/dev/ESP32", "/dev/serial/by-id/usb-Espressif_ESP32-S3_DevKit-if00"])
+def test_a_port_named_after_a_chip_is_not_a_board_that_answered(esptool, port, version):
+    """The command is echoed into the log, and esptool prints the name of the port before it
+    connects. A port can carry the name of what is plugged into it."""
+    esptool["lines"] = no_answer_on(port, version)
 
     assert flash_core.read_board(port, lambda line: None) == flash_core.Board(None, None)
+    assert flash_core.detect_chip(port, lambda line: None) is None
+
+
+def test_a_board_on_a_port_named_after_another_chip_is_read_by_what_esptool_says(esptool):
+    port = "/dev/ESP32-S3"
+    esptool["lines"] = [f"Serial port {port}:", "Connecting....", "Detecting chip type... ESP32",
+                        f"Connected to ESP32 on {port}:",
+                        "Chip type:          ESP32-D0WD-V3 (revision v3.1)",
+                        "Detected flash size: 4MB"]
+
+    assert flash_core.read_board(port, lambda line: None) == flash_core.Board("esp32", 4)
+    assert flash_core.detect_chip(port, lambda line: None) == "esp32"
 
 
 def test_reading_a_board_leaves_the_older_chip_question_as_it_was(esptool):
