@@ -6,6 +6,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
+- The app can be asked what is on a port, to back a board up, to write a backup back and to erase a board, through `/api/board`, `/api/backup`, `/api/backups`, `/api/restore` and `/api/erase`. A restore and an erase ask whether they are meant. The pages of the workspace do not offer them yet.
+- A restore of a board. A backup is held against the board before anything is written: it has to match the SHA-256 that was recorded when it was taken, to come from the same chip, and to fit the board's flash. It is written back byte for byte, and esptool checks the hash of what it wrote.
 - A RuView view. Enter the address of a RuView Wi-Fi sensing server that you run, on this computer or your network, and the workspace shows whether it answers, what it reads from, how fresh the data is, the latest reading, the nodes, vital signs and the recordings, and starts and stops a recording. Nothing is shown as live that the server did not call live, a value the server did not report is shown as unknown, and values the page could not renew are marked stale.
 - A log file at `logs/cyber-controller.log` in the user data folder, rotating at 1 MiB with three backups. Sign-in tokens and socket session ids are left out of it.
 - The authorized-use notice is shown once on first run and must be accepted before the workspace is used.
@@ -84,6 +86,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The chip is read only from the lines in which esptool states it. A port whose name holds the name of a chip no longer counts as a board that answered.
 - The size of the board's flash is read in the same call as its chip, and a merged image is held against it before it is written. Its partition table has to end inside the board's flash. The size in its header counts on the chips where esptool does not set it to the board's size during the write, a classic ESP32 and an S2 among them. An image that does not fit used to be written first and reported as failed afterwards. An ESP8266 image is not checked.
 - Every `flash_progress` event names the firmware and carries an id of the flash, and the answer to `POST /api/flash` carries the same two. A flash that is refused because the port is busy sends no final event, so it cannot be taken for the end of the flash that is running. `GET /api/variants` says whether the list of builds could be fetched, and why not.
+- Backups of a board's flash that the app takes by itself are kept in `backups` in its own folder, for your account only. `--list-backups` with no folder looks there. It used to look in a folder named for an older name of the app, which nothing filled.
 - esptool 5 is handed the names it gave its commands and options. The app wrote the older names, which esptool 5 still takes with a warning for each, so every flash log opened with several lines about deprecated names. An older esptool is handed the names it knows.
 - The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
 
