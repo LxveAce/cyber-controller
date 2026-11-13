@@ -469,6 +469,14 @@ def test_the_wipe_comes_after_the_download_and_just_before_the_write(rig, monkey
     assert "[erase] erasing flash on PORT-OF-A-TEST before flashing..." in r.lines
 
 
+def test_the_wipe_names_the_chip_the_board_said_it_is(rig, monkeypatch):
+    r = rig(board=("esp32s3", 8))
+    made = wipes(monkeypatch)
+
+    assert r.flash(erase_first=True).ok
+    assert made == [(PORT, "esp32s3")]
+
+
 def test_a_flash_that_has_to_ask_has_erased_nothing(rig, monkeypatch):
     r = rig()
     made = wipes(monkeypatch)

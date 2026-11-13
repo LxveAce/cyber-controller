@@ -112,6 +112,16 @@ def test_a_board_on_a_port_named_after_another_chip_is_read_by_what_esptool_says
     assert flash_core.detect_chip(port, lambda line: None) == "esp32"
 
 
+def test_what_follows_the_chip_on_its_line_is_not_read_for_the_chip(esptool):
+    """Only the first word after the marker is the chip. No line of esptool 4.7 or 5.3 has more
+    there that names a chip. One that put the port on that line would not turn an ESP32 into
+    an ESP32-S3."""
+    port = "/dev/ESP32-S3"
+    esptool["lines"] = [f"Chip type:          ESP32-D0WD-V3 (revision v3.1) on {port}"]
+
+    assert flash_core.read_board(port, lambda line: None) == flash_core.Board("esp32", None)
+
+
 def test_reading_a_board_leaves_the_older_chip_question_as_it_was(esptool):
     esptool["lines"] = ID_5
 
