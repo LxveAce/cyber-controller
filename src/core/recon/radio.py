@@ -3,7 +3,8 @@
 A survey sends the board one command to start a scan and one to stop it, and in between turns
 what the board prints into sightings. It opens no port and writes to none itself. The app
 hands it three things (:class:`Boards`): which boards are there, the app's one gated send, and
-the parsed lines of a port.
+the parsed lines of a port. :class:`Link` is one job's use of those three, and the scans of a
+joined network (:mod:`radio_net`) hold one too.
 
 What the board prints, and when, is from the firmware source at v1.20.0 (511bb36):
 ``scanall`` and ``sniffbt`` print a start line only when they do start
@@ -27,7 +28,7 @@ from .model import Scan
 START_WITHIN_S = 3.0
 #: How long the board is given to say that it stopped.
 STOP_WITHIN_S = 2.0
-_POLL_S = 0.1
+POLL_S = 0.1
 
 
 class RadioRefused(Exception):
@@ -82,7 +83,8 @@ MODES = {
     "wifi": Mode("scanall", "Wi-Fi survey", ("ap_list_restarted", "cause", "scanall")),
     "bluetooth": Mode("sniffbt", "Bluetooth survey", ("scan_started", "scan", "bluetooth")),
 }
-_STOPPED = ("scan_stopped", "", "")
+#: What the parser makes of the board saying that it stopped.
+STOPPED = ("scan_stopped", "", "")
 NOT_STARTED = ("The board did not start the scan. It starts none while another one is running. "
                "Stop that one (stopscan in the Console) and try again.")
 STOPPED_ELSEWHERE = "The scan was stopped on the board from outside this survey."
@@ -98,10 +100,10 @@ _ECHO = re.compile(r"(\s*(?:>\s*)?#)(.*)", re.DOTALL)
 
 
 def _recorded(line: str) -> str:
-    """*line* as a survey's output keeps it.
+    """*line* as a job's output keeps it.
 
-    The board echoes every command it takes, and one typed in the Console while the survey
-    listens is echoed into this output too. Such a command can carry a password
+    The board echoes every command it takes, and one typed in the Console while the job runs
+    is echoed into this output too. Such a command can carry a password
     (``join -a 0 -p ...``). It is left out here by the rule the activity log uses."""
     echo = _ECHO.fullmatch(line)
     return echo.group(1) + without_secrets(echo.group(2))[0] if echo else line
@@ -112,10 +114,62 @@ def _says(event: tuple[str, dict], wanted: tuple[str, str, str]) -> bool:
     return event[0] == kind and (not key or event[1].get(key) == value)
 
 
+class Link:
+    """One job's conversation with its board: the parsed lines of its port, one at a time, each
+    put into the job's output as it is taken."""
+
+    def __init__(self, boards: Boards, board: BoardInfo, on_output: Callable[[str], None],
+                 clock: Callable[[], float], poll_s: float) -> None:
+        self.board, self.clock, self.poll_s = board, clock, poll_s
+        self._boards, self._on_output = boards, on_output
+        self._heard: queue.Queue[tuple[str, dict, str]] = queue.Queue()
+        self._unwatch: Callable[[], None] = lambda: None
+
+    def open(self) -> None:
+        """Start hearing the port. Raises :class:`RadioRefused` when nothing reads it."""
+        self._unwatch = self._boards.watch(self.board.port,
+                                           lambda *parsed: self._heard.put(parsed))
+
+    def close(self) -> None:
+        self._unwatch()
+
+    def send(self, command: str) -> None:
+        """One command through the app's gated send. Raises :class:`RadioRefused` with the
+        reason when the board was sent nothing."""
+        self._boards.send(self.board.port, command)
+
+    def connected(self) -> bool:
+        return self._boards.connected(self.board.port)
+
+    def one(self, wait_s: float) -> tuple[str, dict] | None:
+        """The next parsed line within *wait_s*, put into the output, or None."""
+        try:
+            event_type, data, line = self._heard.get(timeout=max(0.0, wait_s))
+        except queue.Empty:
+            return None
+        self._on_output(_recorded(line))
+        return event_type, data if isinstance(data, dict) else {}
+
+    def wait_for(self, wanted: tuple[str, str, str], within_s: float,
+                 otherwise: Callable[[tuple[str, dict]], object] | None = None) -> dict | None:
+        """Read lines until the board says *wanted*, and give the data of that line. None when
+        the time is up. Every other line goes to *otherwise*."""
+        deadline = self.clock() + within_s
+        while self.clock() < deadline:
+            event = self.one(min(self.poll_s, deadline - self.clock()))
+            if event is None:
+                continue
+            if _says(event, wanted):
+                return event[1]
+            if otherwise is not None:
+                otherwise(event)
+        return None
+
+
 def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | None, *,
                take: Callable[[str, dict], bool], on_output: Callable[[str], None],
                should_cancel: Callable[[], bool], clock: Callable[[], float] = time.monotonic,
-               poll_s: float = _POLL_S, **_hosts_and_progress) -> Scan:
+               poll_s: float = POLL_S, **_hosts_and_progress) -> Scan:
     """Listen with *board* until it is stopped, *seconds* have passed or the board is gone.
 
     *take* is given every parsed line from the start line on, decides what a sighting is, and
@@ -125,80 +179,56 @@ def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | No
     has neither. *poll_s* is how long one wait for a line lasts before the survey looks at the
     time and at its stop flag again.
     """
-    heard: queue.Queue[tuple[str, dict, str]] = queue.Queue()
     result = Scan(engine="radio", label=mode.label, command=mode.command, scanner=board.scanner)
-
-    def one(wait_s: float) -> tuple[str, dict] | None:
-        """The next parsed line within *wait_s*, put into the output, or None."""
-        try:
-            event_type, data, line = heard.get(timeout=max(0.0, wait_s))
-        except queue.Empty:
-            return None
-        on_output(_recorded(line))
-        return event_type, data if isinstance(data, dict) else {}
-
+    link = Link(boards, board, on_output, clock, poll_s)
     seen = {"listening": 0, "stopping": 0}     # sightings, by when their rows were read
 
     def taken(event: tuple[str, dict], when: str) -> None:
         if take(*event):
             seen[when] += 1
 
-    def wait_for(wanted: tuple[str, str, str], within_s: float, rows_count=False) -> bool:
-        """Read lines until the board says *wanted*. With *rows_count*, the lines in between
-        are taken as rows the board printed before it stopped."""
-        deadline = clock() + within_s
-        while clock() < deadline:
-            event = one(min(poll_s, deadline - clock()))
-            if event is None:
-                continue
-            if _says(event, wanted):
-                return True
-            if rows_count:
-                taken(event, "stopping")
-        return False
-
     try:
-        stop_watching = boards.watch(board.port, lambda *parsed: heard.put(parsed))
+        link.open()
     except RadioRefused as refused:
         result.state, result.message = "failed", str(refused)
         return result
     try:
         try:
-            boards.send(board.port, mode.command)
+            link.send(mode.command)
         except RadioRefused as refused:
             result.state, result.message = "failed", str(refused)
             return result
-        if not wait_for(mode.started, START_WITHIN_S):
+        if link.wait_for(mode.started, START_WITHIN_S) is None:
             # Nothing was started, so nothing is stopped: a scan that runs is somebody else's.
             result.state, result.message = "failed", NOT_STARTED
             return result
 
         began = clock()
         while not should_cancel() and (seconds is None or clock() - began < seconds):
-            if not boards.connected(board.port):
+            if not link.connected():
                 result.state = "interrupted"
                 result.message = (f"The board on {board.port} was disconnected. What it had "
                                   "seen is kept.")
                 return result
-            event = one(poll_s)
+            event = link.one(poll_s)
             if event is None:
                 continue
-            if _says(event, _STOPPED):
+            if _says(event, STOPPED):
                 result.state, result.message = "done", STOPPED_ELSEWHERE
                 return result
             taken(event, "listening")
 
         result.state = "done"
         try:
-            boards.send(board.port, "stopscan")
+            link.send("stopscan")
         except RadioRefused as refused:
             result.warnings.append(f"The board could not be told to stop: {refused}")
             return result
         # Rows the board printed before it stopped are sightings like the ones before them.
-        if not wait_for(_STOPPED, STOP_WITHIN_S, rows_count=True):
+        if link.wait_for(STOPPED, STOP_WITHIN_S, lambda event: taken(event, "stopping")) is None:
             result.warnings.append(NOT_CONFIRMED)
         if mode is MODES["bluetooth"] and seen["stopping"] and not seen["listening"]:
             result.warnings.append(LATE_ROWS)
         return result
     finally:
-        stop_watching()
+        link.close()
