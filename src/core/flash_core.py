@@ -643,21 +643,78 @@ def _detect_chip(port: str, on_line: Line) -> Optional[str]:
     return _chip_said(out_lines)
 
 
+#: Why a board could not be read for its chip.
+NO_ANSWER = "no answer"        # esptool had the port, and no chip answered on it
+NO_PORT = "no port"            # the port could not be opened
+NO_TOOL = "no tool"            # esptool could not be started
+UNKNOWN_CHIP = "unknown chip"  # a chip answered, and esptool cannot say which it is
+NOT_READ = "not read"          # esptool ended in a way this app has no word for
+
+
 class Board(NamedTuple):
-    """What a board said of itself: its chip as esptool names it, and the size of its flash."""
+    """What a board said of itself: its chip as esptool names it, and the size of its flash.
+
+    With no chip, ``why`` is the reason, one of the five words above, and ``said`` is what
+    esptool or the system said about it.
+    """
 
     chip: Optional[str]
     flash_mb: Optional[int]
+    why: str = ""
+    said: str = ""
+
+
+_FATAL = "A fatal error occurred: "
+
+
+def _why_no_chip(code: int, lines) -> Tuple[str, str]:
+    """Why esptool named no chip in *lines*, and its own word on it.
+
+    The lines are esptool's, the same in 4.7.0 and in 5.3.0:
+
+    - ``Could not open <port>, the port is busy or doesn't exist.``, with the system's reason
+      in brackets on the next line (``loader.py``, where the port is opened);
+    - ``Failed to connect to <chip>: <reason>`` when nothing answered as a chip in download
+      mode does (``loader.py``, ``connect``);
+    - ``... Failed to autodetect chip type.`` when a chip answered that esptool cannot place
+      (``cmds.py``, ``detect_chip``).
+
+    A Python that does not have the module says ``No module named esptool``, and a program
+    that is not there ends with 127 in ``_run_stream``. A chip that esptool names and this
+    app cannot place is an unknown chip too.
+    """
+    text = [_plain(line or "").strip() for line in lines]
+    fatal = next((line[len(_FATAL):] for line in text if line.startswith(_FATAL)), "")
+    missing = [line for line in text if "No module named esptool" in line]
+    if code == 127 or missing:
+        errors = [line[len("[error] "):] for line in text if line.startswith("[error] ")]
+        return NO_TOOL, (missing or errors or [""])[0]
+    for at, line in enumerate(text):
+        if "Could not open " in line and "the port is busy or doesn't exist" in line:
+            system = text[at + 1] if at + 1 < len(text) else ""
+            if system.startswith("(") and system.endswith(")"):
+                return NO_PORT, system[1:-1]
+            return NO_PORT, ""
+    if any("Failed to autodetect chip type" in line for line in text):
+        return UNKNOWN_CHIP, fatal
+    if any(sign in line.lower() for line in text for sign in _DOWNLOAD_MODE_FAIL):
+        return NO_ANSWER, fatal.partition(": ")[2] or fatal
+    named = [line for line in text if _FAMILY_LINE.match(line) or _PART_LINE.match(line)]
+    if named:
+        return UNKNOWN_CHIP, named[0]
+    last = [line for line in text if line and not line.startswith(("$ ", "[exit "))]
+    return NOT_READ, fatal or (last[-1] if last else "")
 
 
 def read_board(port: str, on_line: Line) -> Board:
     """Ask the board on *port* for its chip and its flash size, in one esptool call.
 
     ``flash_id`` connects as every command does, so esptool names the chip, and then prints
-    ``Detected flash size: 4MB``. Nothing is written. A board that does not answer gives
-    ``Board(None, None)``. A flash whose size esptool does not know gives the chip and no size.
+    ``Detected flash size: 4MB``. Nothing is written. A flash whose size esptool does not
+    know gives the chip and no size. With no chip there is no size either, and the board
+    says why (``_why_no_chip``).
 
-    The chip is read from the lines in which esptool states it (``_CHIP_LINE``). The command
+    The chip is read from the lines in which esptool states it (``_chip_said``). The command
     that is echoed first and esptool's own "Serial port ..." line both name the port, and a
     port can be called after the chip that is plugged into it.
     """
@@ -668,9 +725,12 @@ def read_board(port: str, on_line: Line) -> Board:
         said.append(s)
         on_line(s)
 
-    _run_stream(argv, cap)
+    code = _run_stream(argv, cap)
+    chip = _chip_said(said)
+    if not chip:
+        return Board(None, None, *_why_no_chip(code, said))
     sizes = [size for size in map(parse_detected_flash_mb, said) if size]
-    return Board(_chip_said(said), sizes[0] if sizes else None)
+    return Board(chip, sizes[0] if sizes else None)
 
 
 _WROTE_RE = re.compile(r"\bWrote \d+ bytes\b.*\bat (0x[0-9a-fA-F]+)")

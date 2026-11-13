@@ -136,6 +136,52 @@ def test_a_board_that_does_not_answer_is_not_flashed(rig):
     assert not any("using esp32" in line for line in r.lines), "the board was taken for an ESP32"
 
 
+NOT_THERE = "could not open port 'PORT-OF-A-TEST': FileNotFoundError(2, 'x', None, 2)"
+
+
+@pytest.mark.parametrize("why, said, words", [
+    (flash_core.NO_PORT, NOT_THERE,
+     "Nothing was written. The port PORT-OF-A-TEST could not be opened, so the board was not "
+     "asked. Another program may have it open, or the board is no longer plugged in. The "
+     "system said: " + NOT_THERE),
+    (flash_core.NO_PORT, "",
+     "Nothing was written. The port PORT-OF-A-TEST could not be opened, so the board was not "
+     "asked. Another program may have it open, or the board is no longer plugged in."),
+    (flash_core.NO_TOOL, "python.exe: No module named esptool",
+     "Nothing was written. esptool could not be started, so the board was not asked. It said: "
+     "python.exe: No module named esptool"),
+    (flash_core.NO_TOOL, "",
+     "Nothing was written. esptool could not be started, so the board was not asked."),
+    (flash_core.UNKNOWN_CHIP, "Unexpected chip ID value 99. Failed to autodetect chip type.",
+     "Nothing was written. The board answered, and its chip is not one this esptool knows. "
+     "esptool said: Unexpected chip ID value 99. Failed to autodetect chip type."),
+    (flash_core.UNKNOWN_CHIP, "",
+     "Nothing was written. The board answered, and its chip is not one this esptool knows."),
+    (flash_core.NOT_READ, "Something nobody has seen yet",
+     "Nothing was written. esptool could not read the board. It said: Something nobody has "
+     "seen yet"),
+    (flash_core.NOT_READ, "", "Nothing was written. esptool could not read the board."),
+    (flash_core.NO_ANSWER, "No serial data received.", flash_engine.NO_CHIP),
+    ("", "", flash_engine.NO_CHIP),
+])
+def test_a_board_that_could_not_be_read_is_not_flashed_and_the_reason_is_said(
+        rig, why, said, words):
+    r = rig(board=(None, None, why, said))
+
+    outcome = r.flash()
+
+    assert outcome == FlashOutcome(False, message=words, wrote=False, not_read=why)
+    assert r.read == [PORT] and r.core.fetched == 0 and r.nothing_happened()
+    assert r.progress[-1] == (0, words)
+    assert ("BOOT" in words) is (why in (flash_core.NO_ANSWER, "")), (
+        "holding BOOT helps a board that did not answer, and nothing else")
+
+
+def test_a_flash_that_read_its_board_has_no_reason_for_not_reading_it(rig):
+    assert rig().flash(variant="fw_old_hardware.bin").not_read == ""
+    assert rig().flash().not_read == "", "a question about the build is no such reason"
+
+
 def test_the_words_for_a_board_that_does_not_answer():
     assert flash_engine.NO_CHIP == (
         "Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "

@@ -36,15 +36,16 @@ CANNOT_VERIFY = "Cannot verify written data if encrypted or in secure download m
 
 @pytest.fixture
 def esptool(monkeypatch):
-    """Stand in for the tool. ``say`` sets what it prints; ``ran`` is what it was started with."""
-    state = {"lines": [], "ran": []}
+    """Stand in for the tool. ``lines`` is what it prints, ``code`` what it ends with, and
+    ``ran`` what it was started with."""
+    state = {"lines": [], "ran": [], "code": 0}
 
     def run_stream(argv, on_line):
         state["ran"].append(argv)
         on_line("$ " + " ".join(argv))
         for line in state["lines"]:
             on_line(line)
-        return 0
+        return state["code"]
 
     monkeypatch.setattr(flash_core, "_run_stream", run_stream)
     return state
@@ -53,8 +54,8 @@ def esptool(monkeypatch):
 @pytest.mark.parametrize("lines, board", [
     (ID_5, ("esp32s3", 8)),
     (ID_4, ("esp32", 4)),
-    (NO_ANSWER, (None, None)),
-    ([], (None, None)),
+    (NO_ANSWER, (None, None, "no answer", "No serial data received.")),
+    ([], (None, None, "not read", "")),
     (["Chip is ESP32-C3 (QFN32) (revision v0.4)", "Detected flash size: Unknown"],
      ("esp32c3", None)),
     (["Chip type:          ESP8266EX", "Detected flash size: 512KB"], ("esp8266", None)),
@@ -66,7 +67,8 @@ def esptool(monkeypatch):
       "Chip is ESP32-D0WD-V3 (revision v3.1)", "Detected flash size: 4MB"], ("esp32", 4)),
     (["Detecting chip type... ESP32-S3", "Chip is ESP32-S3 in Secure Download Mode"],
      ("esp32s3", None)),
-    (["Connected to ESP32-S3 on " + PORT + ":", "Detected flash size: 8MB"], (None, 8)),
+    (["Connected to ESP32-S3 on " + PORT + ":", "Detected flash size: 8MB"],
+     (None, None, "not read", "Detected flash size: 8MB")),
 ], ids=["5.3.0", "4.7.0", "no answer", "silence", "size not known", "less than 1MB", "a C5",
         "an ESP8285, by its family", "a second try at detecting", "secure download mode",
         "no line that states the chip"])
@@ -170,6 +172,107 @@ def test_a_word_that_is_not_a_family_is_not_a_chip(esptool, line):
     assert flash_core.read_board(PORT, lambda line: None).chip is None
 
 
+# -- why a board has no chip -------------------------------------------------------------------
+
+NOT_THERE = ("could not open port '" + PORT + "': FileNotFoundError(2, 'The system cannot find "
+             "the file specified.', None, 2)")
+IN_USE = "could not open port '" + PORT + "': PermissionError(13, 'Access is denied.', None, 5)"
+NO_RIGHTS = "[Errno 13] could not open port " + PORT + ": [Errno 13] Permission denied: 'x'"
+
+
+def cannot_open(system: str, version: int = 5) -> list:
+    """What esptool prints for a port it cannot open: the same words in 4.7.0
+    (``loader.py:333``) and 5.3.0 (``loader.py:462``), with the system's reason in brackets
+    and, for some reasons, a hint. The 5.3.0 lines are those of a real run."""
+    return [f"Serial port {PORT}:" if version == 5 else f"Serial port {PORT}", "",
+            f"A fatal error occurred: Could not open {PORT}, the port is busy or doesn't exist.",
+            f"({system})", "", "Hint: Check if the port is correct and ESP connected", ""]
+
+
+def cannot_connect(why: str, chip: str = "Espressif device") -> list:
+    return [f"Serial port {PORT}:", "Connecting......................", "",
+            f"A fatal error occurred: Failed to connect to {chip}: {why}",
+            "For troubleshooting steps visit: "
+            "https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+
+
+WRONG_MODE = "Wrong boot mode detected (0x13)! The chip needs to be in download mode."
+NOISE = "Invalid head of packet (0x1B): Possible serial noise or corruption."
+NO_SUCH_CHIP = ["Serial port " + PORT + ":", "Connecting....", "Detecting chip type...",
+                "A fatal error occurred: Unexpected chip ID value 99. Failed to autodetect "
+                "chip type.", "Probably it is unsupported by this version of esptool."]
+NO_SUCH_MAGIC = ["Detecting chip type... Unsupported detection protocol, switching and trying "
+                 "again...", "A fatal error occurred: Unexpected chip magic value 0x00000000. "
+                 "Failed to autodetect chip type."]
+
+
+@pytest.mark.parametrize("lines, code, why, said", [
+    (cannot_open(NOT_THERE), 2, "no port", NOT_THERE),
+    (cannot_open(NOT_THERE, version=4), 2, "no port", NOT_THERE),
+    (cannot_open(IN_USE), 2, "no port", IN_USE),
+    (cannot_open(NO_RIGHTS), 2, "no port", NO_RIGHTS),
+    (cannot_open(NOT_THERE)[:3], 2, "no port", ""),
+    (cannot_open(NOT_THERE)[:3] + ["Hint: no reason was given"], 2, "no port", ""),
+    (cannot_connect("No serial data received."), 2, "no answer", "No serial data received."),
+    (cannot_connect(WRONG_MODE, "ESP32"), 2, "no answer", WRONG_MODE),
+    (cannot_connect(NOISE, "ESP32-S3"), 2, "no answer", NOISE),
+    (NO_SUCH_CHIP, 2, "unknown chip",
+     "Unexpected chip ID value 99. Failed to autodetect chip type."),
+    (NO_SUCH_MAGIC, 2, "unknown chip",
+     "Unexpected chip magic value 0x00000000. Failed to autodetect chip type."),
+    (["Chip is ESP32-C62 (revision v1.0)", "Detected flash size: 4MB"], 0, "unknown chip",
+     "Chip is ESP32-C62 (revision v1.0)"),
+    (["Detecting chip type... ESP32-", "Chip type:          ESP8685"], 0, "unknown chip",
+     "Detecting chip type... ESP32-"),
+    (["[error] [WinError 2] The system cannot find the file specified"], 127, "no tool",
+     "[WinError 2] The system cannot find the file specified"),
+    ([], 127, "no tool", ""),
+    (["C:\\Python312\\python.exe: No module named esptool"], 1, "no tool",
+     "C:\\Python312\\python.exe: No module named esptool"),
+    (["esptool v5.3.0", "A fatal error occurred: Something nobody has seen yet"], 2,
+     "not read", "Something nobody has seen yet"),
+    (["esptool v5.3.0", "Serial port " + PORT + ":", "[exit 1]"], 1, "not read",
+     "Serial port " + PORT + ":"),
+    (["\x1b[1A\x1b[2KA fatal error occurred: Failed to connect to ESP32: " + NOISE], 2,
+     "no answer", NOISE),
+], ids=["a port that is not there", "the same in 4.7.0", "a port in use", "no rights to it",
+        "no reason from the system", "a hint and no reason", "nothing answered",
+        "a board that is running", "noise on the line", "a chip esptool cannot place",
+        "the same by its magic value", "a part of no family esptool has", "a family with no name",
+        "no such program", "no such program and no word", "no such module",
+        "an error with no word here", "an end with no error", "behind the codes of a terminal"])
+def test_a_board_with_no_chip_says_why(esptool, lines, code, why, said):
+    esptool["lines"], esptool["code"] = lines, code
+
+    assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board(None, None, why, said)
+
+
+def test_the_five_reasons_are_five_words():
+    assert (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL,
+            flash_core.UNKNOWN_CHIP, flash_core.NOT_READ) == (
+        "no answer", "no port", "no tool", "unknown chip", "not read")
+
+
+def test_a_board_that_was_read_has_no_reason(esptool):
+    """Also when esptool ends badly after it named the chip: the chip is what was asked for."""
+    esptool["lines"], esptool["code"] = ID_5 + ["A fatal error occurred: later"], 2
+
+    assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board("esp32s3", 8, "", "")
+
+
+def test_a_tool_that_is_missing_goes_before_what_its_lines_say(esptool):
+    esptool["lines"], esptool["code"] = cannot_connect("No serial data received."), 127
+
+    assert flash_core.read_board(PORT, lambda line: None).why == "no tool"
+
+
+def test_a_port_that_cannot_be_opened_goes_before_a_word_on_connecting(esptool):
+    esptool["lines"] = cannot_open(IN_USE) + cannot_connect("No serial data received.")
+    esptool["code"] = 2
+
+    assert flash_core.read_board(PORT, lambda line: None).why == "no port"
+
+
 def no_answer_on(port: str, version: int) -> list:
     """What esptool prints for a board that does not answer. It names the port first: with a
     colon in 5.3.0 (``__init__.py:1295``) and without one in 4.7.0 (``__init__.py:1015``)."""
@@ -188,7 +291,8 @@ def test_a_port_named_after_a_chip_is_not_a_board_that_answered(esptool, port, v
     connects. A port can carry the name of what is plugged into it."""
     esptool["lines"] = no_answer_on(port, version)
 
-    assert flash_core.read_board(port, lambda line: None) == flash_core.Board(None, None)
+    assert flash_core.read_board(port, lambda line: None) == flash_core.Board(
+        None, None, flash_core.NO_ANSWER, "No serial data received.")
     assert flash_core.detect_chip(port, lambda line: None) is None
 
 

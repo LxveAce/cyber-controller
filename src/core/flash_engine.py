@@ -80,6 +80,9 @@ class FlashOutcome:
     #: The port was taken by another flash, backup or erase, so this flash did not start. The
     #: other one goes on, and this answer says nothing about how it ends.
     busy: bool = False
+    #: Why the board's chip could not be read, in ``flash_core``'s word for it, when that is
+    #: what ended the flash.
+    not_read: str = ""
 
 
 def _as_outcome(result) -> FlashOutcome:
@@ -90,6 +93,34 @@ def _as_outcome(result) -> FlashOutcome:
 
 NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "
            "while you press Flash, and check the cable and the port.")
+#: What did not happen, for each thing that needs the board's chip before it starts.
+_NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
+             "erase": "Nothing was erased."}
+
+
+def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") -> str:
+    """The words for a board whose chip could not be read, by the reason it gives.
+
+    Holding BOOT helps a board that did not answer, and is said for that one alone.
+    """
+    first = _NOT_DONE[doing]
+    if board.why == flash_core.NO_PORT:
+        return (f"{first} The port {port} could not be opened, so the board was not asked. "
+                "Another program may have it open, or the board is no longer plugged in."
+                + (f" The system said: {board.said}" if board.said else ""))
+    if board.why == flash_core.NO_TOOL:
+        return (f"{first} esptool could not be started, so the board was not asked."
+                + (f" It said: {board.said}" if board.said else ""))
+    if board.why == flash_core.UNKNOWN_CHIP:
+        return (f"{first} The board answered, and its chip is not one this esptool knows."
+                + (f" esptool said: {board.said}" if board.said else ""))
+    if board.why == flash_core.NOT_READ:
+        return (f"{first} esptool could not read the board."
+                + (f" It said: {board.said}" if board.said else ""))
+    if doing == "flash":
+        return NO_CHIP
+    return (f"{first} The board did not answer, so its chip is not known. Hold BOOT while you "
+            "start it again, and check the cable and the port.")
 
 
 def _not_for_chip(requested: str, chip: str) -> str:
@@ -521,7 +552,7 @@ class FlashEngine:
         on_line("[chip] detecting...")
         board = flash_core.read_board(port, on_line)
         if not board.chip:
-            return self._refused(progress, NO_CHIP)
+            return self._refused(progress, _board_not_read(port, board), not_read=board.why)
         chip, flash_mb = board.chip, board.flash_mb
         on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
         if profile.chip not in ("", "auto", chip):
@@ -689,13 +720,14 @@ class FlashEngine:
 
     @staticmethod
     def _refused(progress: ProgressCallback | None, message: str, *, chip: str = "",
-                 choose_from=()) -> FlashOutcome:
+                 choose_from=(), not_read: str = "") -> FlashOutcome:
         """End a flash before anything is written, and say why."""
         if progress:
             progress(0, message)
         builds = tuple({"name": build["name"], "label": build.get("label", "")}
                        for build in choose_from if build.get("name"))
-        return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds)
+        return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds,
+                            not_read=not_read)
 
     def _build_for_board(self, core, assets, chip, requested, on_line, progress):
         """The build to write to a board with *chip*, or the refusal that says why none is.
