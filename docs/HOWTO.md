@@ -61,6 +61,24 @@ beacon metadata + your GPS position — it does **not** deauth or capture traffi
 3. **Start wardrive**. Rows are written only while there is a valid GPS fix (status shows the fix +
    AP count). **Stop** when done.
 
+## Recon (networks you own or are authorized to test)
+Scans of hosts and ports, and what a board hears over the air. Each one is kept until you delete it.
+- **Scan**: enter the targets (an address, a range such as `192.168.1.0/24`, or a name) and pick the
+  engine. With Nmap installed, the engine is your own Nmap with the options you type. Without it, a
+  built-in scanner does TCP connect scans and service detection. A scan that is labelled intrusive or
+  disruptive asks before it runs. Cyber Controller does not include Nmap.
+- **Listen**: a connected board that runs ESP32 Marauder is offered as an engine. Pick it, choose
+  Wi-Fi or Bluetooth, and press **Listen**. It runs until you press **Stop listening**, or for the
+  number of seconds you set. The Wi-Fi survey only receives. The Bluetooth scan on this firmware
+  sends scan requests to the devices it hears, and the page says so before it starts. A Marauder
+  build with no screen prints its Bluetooth rows only when the scan stops, so they all appear then.
+- **Results**: a scan has Hosts, Services, Host, Output and Compare. A survey has Sightings and
+  Output. Export as JSON or CSV, and an Nmap scan also as its XML. **Import Nmap XML** keeps a file
+  from another machine beside your own scans.
+- **Inventory**: the hosts of every kept scan and what every survey heard, in one view. A host and a
+  sighting with the same hardware address are shown as linked. The link is marked as inferred: an
+  address can be random, shared or copied.
+
 ## Targets / Broadcast / Cross-Comm
 - **Targets**: the shared, de-duplicated list of everything discovered; run actions against a target.
 - **Broadcast**: fire one action across every connected radio at once.
