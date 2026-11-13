@@ -88,6 +88,11 @@ Manage it in Settings, Access Gate, at this computer. The same from the command 
 `--gate-status`, `--set-admin-password`, `--create-physical-key --key-drive <dev>`,
 `--gate-policy {both|either|password|key}`, `--clear-gate`.
 
+A key goes in the top folder of a removable drive. On Windows it can also go on a drive that reports
+as fixed, which an external SSD and many large sticks do, as long as it is not the drive that Windows
+or the app's data is on. The lists mark such a drive as "reports as built in". On a drive that stays
+in the computer the key is always there and proves nothing, so use one that you take with you.
+
 Make a recovery code with `--new-recovery-code` and write it down. Typed where the password is asked
 for, it opens the app when the password is forgotten or the key is lost. `--remove-recovery-code` takes
 it away again. If the gate's settings file is damaged, `--recover-gate` rebuilds it from the password,
