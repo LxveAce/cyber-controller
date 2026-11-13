@@ -256,7 +256,7 @@ def _bootstrap():
     from src.core.flash_engine import FlashEngine
     from src.core.health_monitor import HealthMonitor
     from src.core.macro_recorder import MacroRecorder
-    from src.security.audit_trail import AuditTrail
+    from src.security import audit_trail
 
     dm = DeviceManager()
     fe = FlashEngine()
@@ -273,10 +273,11 @@ def _bootstrap():
             log.info("Seeded %d starter macro(s) into the macros dir", len(seeded))
     except Exception:
         log.debug("Starter-macro seeding skipped", exc_info=True)
-    # L-2: durable, owner-only hash-chained audit trail (loads + verifies any prior chain).
-    from pathlib import Path
-    audit = AuditTrail(persist_path=Path.home() / ".cyber-controller" / "audit-trail.jsonl")
+    # The activity log: owner-only, hash-chained, and the same file the access gate wrote to a
+    # moment ago. The counts it still holds when the app closes are written then.
+    audit = audit_trail.app_trail()
     audit.record("app_start", {})
+    atexit.register(audit.flush)
 
     dm.start_hotplug()
     atexit.register(dm.shutdown)

@@ -1,0 +1,525 @@
+"""The activity log: one chain written by several processes, a file that stays small, repeats that
+are counted, and a clear that leaves its own record."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+from src.security import audit_trail
+from src.security.audit_trail import AuditTrail
+from src.security.file_lock import advisory_lock
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def path(tmp_path, monkeypatch):
+    # Making a file owner-only starts a program each time a trail is opened.
+    # tests/test_audit_hardening.py covers that. These tests are about what is written.
+    from src.security import win_acl
+
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+    return tmp_path / "audit-trail.jsonl"
+
+
+def actions(trail) -> list[str]:
+    return [entry.action for entry in trail.entries]
+
+
+# -- one chain, whoever writes ------------------------------------------------------------------
+
+def test_two_trails_on_one_file_write_one_chain(path):
+    # The app and a gate command in a terminal: neither has seen the other's records.
+    app, command = AuditTrail(path), AuditTrail(path)
+
+    app.record("app_start")
+    command.record("access_gate_password_set")
+    app.record("flash", {"port": "COM7"})
+    command.record("access_gate_removed")
+
+    assert actions(AuditTrail(path)) == [
+        "app_start", "access_gate_password_set", "flash", "access_gate_removed"]
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+def test_two_processes_appending_at_once_leave_the_chain_whole(path):
+    writer = textwrap.dedent("""
+        import sys
+        from src.security import win_acl
+        win_acl._run_icacls = lambda path, grant_spec: True
+        from src.security.audit_trail import AuditTrail
+        trail = AuditTrail(sys.argv[1])
+        for number in range(60):
+            trail.record("from_" + sys.argv[2], {"n": number})
+    """)
+    running = [subprocess.Popen([sys.executable, "-c", writer, str(path), name], cwd=REPO)
+               for name in ("one", "two", "three")]
+    assert [process.wait(120) for process in running] == [0, 0, 0]
+
+    trail = AuditTrail(path)
+    assert trail.length == 180 and trail.verify_integrity() == (True, -1)
+    for name in ("one", "two", "three"):
+        mine = [e.details["n"] for e in trail.entries if e.action == "from_" + name]
+        assert mine == list(range(60)), f"the records of {name} are not all there, in order"
+
+
+def test_a_record_waits_while_another_process_holds_the_log(path, tmp_path):
+    AuditTrail(path).record("app_start")
+    about_to = tmp_path / "about-to-record"
+    other = textwrap.dedent("""
+        import sys
+        from pathlib import Path
+        from src.security import win_acl
+        win_acl._run_icacls = lambda path, grant_spec: True
+        from src.security.audit_trail import AuditTrail
+        Path(sys.argv[2]).write_text("now", encoding="utf-8")
+        AuditTrail(sys.argv[1]).record("from_the_other")
+    """)
+
+    with advisory_lock(path.with_name(path.name + ".lock")):
+        running = subprocess.Popen([sys.executable, "-c", other, str(path), str(about_to)],
+                                   cwd=REPO)
+        waited = time.monotonic() + 60
+        while not about_to.exists() and time.monotonic() < waited:
+            time.sleep(0.05)
+        assert about_to.exists(), "the other process did not get as far as recording"
+        time.sleep(0.7)
+        assert path.read_bytes().count(b"\n") == 1, "it appended while this process held the log"
+
+    assert running.wait(60) == 0
+    assert path.read_bytes().count(b"\n") == 2
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+def test_nothing_of_the_file_is_kept_in_memory_and_a_start_does_not_read_it(path, monkeypatch):
+    first = AuditTrail(path)
+    for number in range(50):
+        first.record("flash", {"n": number})
+    read = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: read.append(self.name) or real(self))
+    monkeypatch.setattr(AuditTrail, "_lines", lambda self: pytest.fail("the start read the file"))
+
+    started = AuditTrail(path)
+    started.record("app_start")
+
+    assert len(started._memory) == 0
+    assert read == [], "a file with a whole last line is not read at the start, or to append"
+
+
+def test_a_trail_with_no_file_is_a_short_chain_in_memory(monkeypatch):
+    monkeypatch.setattr(audit_trail, "_MEMORY_ENTRIES", 5)
+    trail = AuditTrail()
+    trail._memory = type(trail._memory)(maxlen=5)
+
+    for number in range(8):
+        trail.record("event", {"n": number})
+
+    assert [entry.details["n"] for entry in trail.entries] == [3, 4, 5, 6, 7]
+    assert trail.length == 5 and trail.files() == [] and trail.size() == 0
+
+
+def test_the_file_and_its_folder_are_made_owner_only_when_a_trail_is_opened(
+        tmp_path, monkeypatch):
+    from src.security import win_acl
+
+    made = []
+    monkeypatch.setattr(win_acl, "secure_dir", lambda folder: made.append(("folder", folder)))
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda file: made.append(("file", file)))
+    file = tmp_path / "data" / "audit-trail.jsonl"
+
+    AuditTrail(file).record("app_start")
+
+    assert ("folder", file.parent) in made and made[-1] == ("file", file)
+
+
+# -- records from an earlier version ------------------------------------------------------------
+
+def old_record(action: str) -> bytes:
+    """A line as a version before this one wrote it: years ago, and with a password in it."""
+    entry = audit_trail.AuditEntry("2020-01-01T12:00:00+00:00", action,
+                                   {"command": "join -a 3 -p hunter2"}, "0" * 64)
+    return json.dumps(audit_trail.asdict(entry), separators=(",", ":")).encode() + b"\n"
+
+
+def test_a_log_an_earlier_version_wrote_is_said_to_hold_older_records(path):
+    path.write_bytes(old_record("serial_command"))
+
+    trail = AuditTrail(path)
+    trail.record("app_start")
+
+    assert trail.holds_older_records() is True
+    assert trail.verify_integrity() == (True, -1), "the old file is continued, not replaced"
+    assert AuditTrail(path).holds_older_records() is True, "the time is kept, not taken again"
+
+
+def test_a_new_log_holds_no_older_records_and_neither_does_one_that_was_cleared(path):
+    fresh = AuditTrail(path)
+    assert fresh.holds_older_records() is False, "an empty log"
+    fresh.record("app_start")
+    assert fresh.holds_older_records() is False
+    assert AuditTrail(path).holds_older_records() is False, "the next start took the time again"
+
+    path.write_bytes(old_record("serial_command"))
+    assert AuditTrail(path).holds_older_records() is True
+    AuditTrail(path).clear()
+
+    assert AuditTrail(path).holds_older_records() is False
+    assert AuditTrail().holds_older_records() is False, "a trail in memory"
+
+
+def test_older_records_that_the_limit_pushed_out_are_no_longer_said_to_be_there(path):
+    path.write_bytes(old_record("serial_command"))
+    trail = small(path, kept=1)
+    assert trail.holds_older_records() is True
+
+    for number in range(60):
+        trail.record("flash", {"n": number})
+
+    assert trail.holds_older_records() is False
+
+
+@pytest.mark.parametrize("since", ["", "not a time", "2030-01-01T00:00:00"],
+                         ids=["empty", "no time", "a time with no zone"])
+def test_a_time_that_cannot_be_read_says_nothing_about_older_records(path, since):
+    path.write_bytes(old_record("serial_command"))
+    AuditTrail(path)
+    path.with_name(path.name + ".since").write_text(since, encoding="utf-8")
+
+    assert AuditTrail(path).holds_older_records() is False
+
+
+# -- a file that was cut short ------------------------------------------------------------------
+
+def test_a_record_appended_after_another_process_died_mid_line_starts_on_its_own_line(path):
+    trail = AuditTrail(path)
+    trail.record("app_start")
+    with path.open("ab") as torn:
+        torn.write(b'{"timestamp":"2026-01-01T00:00:00+00:00","action":"fla')
+
+    trail.record("web_auth_ok")
+
+    assert actions(AuditTrail(path)) == ["app_start", "web_auth_ok"]
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("damage", [b"not json at all\n", b"[1, 2, 3]\n", b'{"action": "x"}\n'],
+                         ids=["not JSON", "not an object", "an object that is no record"])
+def test_a_last_line_that_is_whole_and_is_no_record_is_dropped_at_the_start(path, damage):
+    trail = AuditTrail(path)
+    trail.record("app_start")
+    with path.open("ab") as out:
+        out.write(damage)
+
+    AuditTrail(path).record("flash")
+
+    assert actions(AuditTrail(path)) == ["app_start", "flash"]
+    assert AuditTrail(path).verify_integrity() == (True, -1)
+
+
+def test_a_line_that_is_no_record_breaks_the_chain_wherever_it_is(path):
+    # A file that nobody has opened since, so nothing has mended its end.
+    trail = AuditTrail(path)
+    trail.record("one")
+    trail.record("two")
+    with path.open("ab") as out:
+        out.write(b"not a record\n")
+
+    assert trail.verify_integrity() == (False, 2)
+
+
+def test_a_line_damaged_in_the_middle_is_kept_and_reported(path):
+    # Only the end is mended. A break further up is what the check is there to find.
+    trail = AuditTrail(path)
+    for name in ("one", "two", "three"):
+        trail.record(name)
+    lines = path.read_bytes().split(b"\n")
+    lines[1] = b"{damaged"
+    path.write_bytes(b"\n".join(lines))
+
+    reopened = AuditTrail(path)
+
+    assert reopened.verify_integrity() == (False, 1)
+    assert actions(reopened) == ["one", "three"], "the readable records are still shown"
+    assert path.read_bytes().split(b"\n")[1] == b"{damaged", "the evidence was rewritten"
+
+
+# -- a file that stays small --------------------------------------------------------------------
+
+def small(path, kept=2) -> AuditTrail:
+    return AuditTrail(path, max_bytes=2000, kept_files=kept)
+
+
+def test_a_full_file_is_set_aside_and_the_chain_runs_on_into_the_new_one(path):
+    trail = small(path)
+    for number in range(30):
+        trail.record("flash", {"port": "COM7", "n": number})
+
+    names = [file.name for file in trail.files()]
+    assert names[-1] == "audit-trail.jsonl" and "audit-trail.1.jsonl" in names
+    assert all(file.stat().st_size < 2600 for file in trail.files())
+    first_of_newest = json.loads(path.read_bytes().split(b"\n")[0])
+    last_of_older = json.loads((path.parent / "audit-trail.1.jsonl").read_bytes().split(b"\n")[-2])
+    assert first_of_newest["action"] == audit_trail.CONTINUED
+    assert first_of_newest["prev_hash"] == last_of_older["entry_hash"]
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_only_so_many_old_files_are_kept_and_the_rest_still_verifies(path):
+    trail = small(path, kept=2)
+    for number in range(200):
+        trail.record("flash", {"n": number})
+
+    assert [file.name for file in trail.files()] == [
+        "audit-trail.2.jsonl", "audit-trail.1.jsonl", "audit-trail.jsonl"]
+    assert trail.size() < 3 * 2600
+    kept = [entry.details["n"] for entry in trail.entries if entry.action == "flash"]
+    assert kept == list(range(kept[0], 200)) and kept[0] > 0, "the newest records are the ones kept"
+    assert trail.verify_integrity() == (True, -1)
+    assert AuditTrail(path, max_bytes=2000, kept_files=2).verify_integrity() == (True, -1)
+
+
+def test_a_first_file_that_does_not_start_the_chain_is_a_break(path):
+    # Lines cut off the front of a trail that was never set aside.
+    trail = AuditTrail(path)
+    for name in ("one", "two", "three"):
+        trail.record(name)
+    path.write_bytes(b"\n".join(path.read_bytes().split(b"\n")[1:]))
+
+    assert AuditTrail(path).verify_integrity() == (False, 0)
+
+
+def test_a_break_in_an_old_file_is_found_and_counted_from_the_oldest_record(path):
+    trail = small(path)
+    for number in range(30):
+        trail.record("flash", {"n": number})
+    older = path.parent / "audit-trail.1.jsonl"
+    lines = older.read_bytes().split(b"\n")
+    record = json.loads(lines[2])
+    record["details"]["n"] = 999
+    lines[2] = json.dumps(record, separators=(",", ":")).encode()
+    older.write_bytes(b"\n".join(lines))
+
+    ok, at = trail.verify_integrity()
+
+    oldest_first = [file for file in trail.files()]
+    before = sum(len(file.read_bytes().split(b"\n")) - 1 for file in oldest_first
+                 if file.name not in ("audit-trail.1.jsonl", "audit-trail.jsonl"))
+    assert ok is False and at == before + 2
+
+
+def test_a_text_too_long_for_a_line_is_cut_and_said_to_be(path):
+    trail = AuditTrail(path)
+
+    trail.record("serial_command", {"command": "x" * 5000, "port": "COM7", "n": 3})
+
+    (entry,) = trail.entries
+    assert len(entry.details["command"]) < 2100 and entry.details["command"].endswith("[cut]")
+    assert entry.details["port"] == "COM7" and entry.details["n"] == 3
+
+
+# -- the last page ------------------------------------------------------------------------------
+
+def test_the_last_records_are_read_from_the_end_and_across_the_files(path, monkeypatch):
+    monkeypatch.setattr(audit_trail, "_TAIL_BYTES", 300)    # several pieces to a file
+    trail = small(path)
+    for number in range(60):
+        trail.record("flash", {"n": number})
+    whole = trail.entries
+    assert len(trail.files()) == 3
+    monkeypatch.setattr(AuditTrail, "_lines", lambda self: pytest.fail("the files were read whole"))
+
+    assert trail.tail(1) == whole[-1:]
+    assert trail.tail(25) == whole[-25:], "a page that reaches back into an older file"
+    assert trail.tail(10 ** 6) == whole and trail.tail(0) == []
+
+
+def test_a_record_longer_than_one_piece_is_still_found_whole(path, monkeypatch):
+    monkeypatch.setattr(audit_trail, "_TAIL_BYTES", 200)
+    trail = AuditTrail(path)
+    trail.record("flash", {"profile": "p" * 900})
+
+    trail.record("flash", {"n": 2})
+
+    assert trail.verify_integrity() == (True, -1), "the long record's hash was not read"
+    assert [entry.details for entry in trail.tail(2)] == [{"profile": "p" * 900}, {"n": 2}]
+
+
+def test_the_last_page_leaves_out_a_line_that_is_no_record(path):
+    trail = AuditTrail(path)
+    for name in ("one", "two", "three"):
+        trail.record(name)
+    lines = path.read_bytes().split(b"\n")
+    lines[1] = b"{damaged"
+    path.write_bytes(b"\n".join(lines))
+
+    assert [entry.action for entry in trail.tail(3)] == ["one", "three"]
+
+
+def test_a_trail_says_where_it_is_and_how_large_it_may_get(path):
+    assert AuditTrail(path, max_bytes=1000, kept_files=3).limit_bytes == 4000
+    assert AuditTrail(path).path == path and AuditTrail().path is None
+
+
+# -- repeats are counted ------------------------------------------------------------------------
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(audit_trail.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_a_flood_of_one_refusal_costs_a_line_a_minute(path, clock):
+    trail = AuditTrail(path)
+
+    for _ in range(1000):
+        trail.record_repeat("web_auth_ratelimited", {"ip": "10.0.0.9"}, source="10.0.0.9")
+    assert trail.length == 1
+
+    clock[0] += 61
+    trail.record_repeat("web_auth_ratelimited", {"ip": "10.0.0.9"}, source="10.0.0.9")
+
+    first, second = trail.entries
+    assert "repeats" not in first.details
+    assert second.details == {"ip": "10.0.0.9", "repeats": 999}
+
+
+def test_each_source_and_each_kind_is_counted_apart(path, clock):
+    trail = AuditTrail(path)
+
+    for source in ("10.0.0.9", "10.0.0.10"):
+        for action in ("web_auth_fail", "ws_reject_unauth"):
+            for _ in range(3):
+                trail.record_repeat(action, {"ip": source}, source=source)
+
+    assert trail.length == 4
+
+
+def test_the_counts_still_held_are_written_when_the_app_closes(path, clock):
+    trail = AuditTrail(path)
+    for _ in range(5):
+        trail.record_repeat("web_auth_fail", {"ip": "10.0.0.9", "user": "admin"}, source="10.0.0.9")
+    trail.record_repeat("ws_reject_unauth", {"ip": "10.0.0.9"}, source="10.0.0.9")
+
+    trail.flush()
+    trail.flush()
+
+    last = trail.entries[-1]
+    assert trail.length == 3 and last.action == "web_auth_fail"
+    assert last.details == {"repeats": 4, "source": "10.0.0.9", "summary": True}
+
+
+def test_a_flood_from_more_addresses_than_are_tracked_shares_one_count(path, clock, monkeypatch):
+    monkeypatch.setattr(audit_trail, "_MAX_REPEAT_KEYS", 4)
+    trail = AuditTrail(path)
+
+    for number in range(500):
+        trail.record_repeat("web_auth_fail", {"ip": f"10.0.{number}.1"}, source=f"10.0.{number}.1")
+
+    assert trail.length <= 5 and len(trail._repeats) <= 5
+
+
+def test_a_count_is_written_once_its_minute_is_over_and_anything_else_is_refused(path, clock):
+    trail = AuditTrail(path)
+    for _ in range(7):
+        trail.record_repeat("web_auth_fail", {"ip": "10.0.0.9"}, source="10.0.0.9")
+
+    clock[0] += 61
+    trail.record_repeat("ws_reject_unauth", {"ip": "10.0.0.10"}, source="10.0.0.10")
+
+    first, count, other = trail.entries
+    assert first.action == count.action == "web_auth_fail" and other.action == "ws_reject_unauth"
+    assert count.details == {"repeats": 6, "source": "10.0.0.9", "summary": True}
+    assert list(trail._repeats) == [("ws_reject_unauth", "10.0.0.10")]
+
+
+def test_sources_that_went_quiet_leave_their_places_to_new_ones(path, clock, monkeypatch):
+    monkeypatch.setattr(audit_trail, "_MAX_REPEAT_KEYS", 4)
+    trail = AuditTrail(path)
+    for number in range(20):
+        trail.record_repeat("web_auth_fail", {"ip": f"10.0.{number}.1"}, source=f"10.0.{number}.1")
+    clock[0] += 61
+
+    for _ in range(3):
+        trail.record_repeat("web_auth_fail", {"ip": "10.9.9.9"}, source="10.9.9.9")
+    trail.flush()
+
+    assert trail.entries[-1].details == {"repeats": 2, "source": "10.9.9.9", "summary": True}
+
+
+# -- the app's own trail ------------------------------------------------------------------------
+
+@pytest.fixture
+def app_path(path, monkeypatch):
+    monkeypatch.setattr(audit_trail, "default_path", lambda: path)
+    return path
+
+
+def test_a_note_goes_into_the_apps_trail_from_anywhere_in_the_process(app_path):
+    audit_trail.note("access_gate_unlocked", {"by": "password"})
+    audit_trail.note("access_gate_password_set")
+
+    assert audit_trail.app_trail() is audit_trail.app_trail()
+    assert actions(AuditTrail(app_path)) == ["access_gate_unlocked", "access_gate_password_set"]
+    assert AuditTrail(app_path).entries[0].details == {"by": "password"}
+
+
+def test_a_note_that_can_be_caused_at_will_is_counted(app_path, clock):
+    for _ in range(50):
+        audit_trail.note("access_gate_locked", {"remaining_secs": 30}, counted_for="gate")
+    audit_trail.app_trail().flush()
+
+    first, count = AuditTrail(app_path).entries
+    assert first.details == {"remaining_secs": 30}
+    assert count.details == {"repeats": 49, "source": "gate", "summary": True}
+
+
+def test_a_note_never_raises(app_path, monkeypatch, caplog):
+    def broken():
+        raise RuntimeError("no home folder")
+
+    monkeypatch.setattr(audit_trail, "default_path", broken)
+
+    audit_trail.note("access_gate_unlocked", {"by": "key"})
+
+    assert "could not be written" in caplog.text
+
+
+# -- clearing -----------------------------------------------------------------------------------
+
+def test_clearing_removes_every_file_and_leaves_one_record_that_says_so(path):
+    trail = small(path)
+    for number in range(60):
+        trail.record("flash", {"n": number})
+    there = trail.length
+    assert len(trail.files()) == 3
+
+    assert trail.clear() == there
+
+    assert [file.name for file in trail.files()] == ["audit-trail.jsonl"]
+    (left,) = trail.entries
+    assert left.action == audit_trail.CLEARED and left.details == {"records_removed": there}
+    assert trail.verify_integrity() == (True, -1)
+    trail.record("flash")
+    assert trail.verify_integrity() == (True, -1) and trail.length == 2
+
+
+def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch, caplog):
+    trail = AuditTrail(path)
+
+    def full(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(AuditTrail, "_write", full)
+
+    entry = trail.record("flash", {"port": "COM7"})
+
+    assert entry.action == "flash" and "Failed to append" in caplog.text
