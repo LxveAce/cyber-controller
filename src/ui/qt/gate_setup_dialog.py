@@ -188,10 +188,11 @@ class GateSetupDialog(QDialog):
 
     def _refresh_drives(self) -> None:
         self._drive.clear()
-        for d in pk.list_removable_drives():
-            self._drive.addItem(str(d), str(d))
+        for d in pk.key_drives():
+            self._drive.addItem(str(d.top) + ("" if d.removable else f"  ({pk.FIXED_MARK})"),
+                                str(d.top))
         if self._drive.count() == 0:
-            self._drive.addItem("(no removable drives detected)", None)
+            self._drive.addItem("(no drive that can hold a key was found)", None)
 
     # ── actions ──────────────────────────────────────────────────────
 

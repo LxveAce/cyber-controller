@@ -384,3 +384,24 @@ def test_a_wipe_that_the_gate_refuses_is_said_in_the_dialog(qapp, monkeypatch, t
 
     assert "Set a password or make a key first" in told[-1]
     assert pk.wipe_threshold() == 0 and d._wipe_spin.value() == 0
+
+
+def test_the_drive_list_marks_a_drive_that_reports_as_built_in(qapp, monkeypatch, tmp_path):
+    gsd, _asked, _told = _quiet_dialog(monkeypatch, tmp_path)
+    stick, ssd = tmp_path / "stick", tmp_path / "ssd"
+    monkeypatch.setattr(gsd.pk, "list_removable_drives", lambda: [stick])
+    monkeypatch.setattr(gsd.pk, "list_fixed_key_drives", lambda: [ssd])
+
+    d = gsd.GateSetupDialog()
+
+    assert [(d._drive.itemText(i), d._drive.itemData(i)) for i in range(d._drive.count())] == [
+        (str(stick), str(stick)), (f"{ssd}  (reports as built in)", str(ssd))]
+
+
+def test_with_no_drive_for_a_key_the_list_says_so(qapp, monkeypatch, tmp_path):
+    gsd, _asked, _told = _quiet_dialog(monkeypatch, tmp_path)
+
+    d = gsd.GateSetupDialog()
+
+    assert d._drive.count() == 1 and d._drive.itemData(0) is None
+    assert d._drive.itemText(0) == "(no drive that can hold a key was found)"
