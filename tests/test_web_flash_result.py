@@ -103,8 +103,8 @@ BUILDS = ({"name": "fw_a.bin", "label": "Board A"}, {"name": "fw_b.bin", "label"
 
 
 def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
-    asks = FlashOutcome(False, message="Nothing was written yet. Choose.", chip="esp32",
-                        choose_from=BUILDS)
+    asks = FlashOutcome(False, message="Nothing was written yet. Choose.", wrote=False,
+                        chip="esp32", choose_from=BUILDS)
 
     done = _final_flash_event(_EndsWith(asks))
 
@@ -115,7 +115,8 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
 
 
 def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
-    done = _final_flash_event(_EndsWith(FlashOutcome(False, message=flash_engine.NO_CHIP)))
+    done = _final_flash_event(_EndsWith(
+        FlashOutcome(False, message=flash_engine.NO_CHIP, wrote=False)))
 
     assert done["message"] == flash_engine.NO_CHIP and done["success"] is False
     assert done["wrote"] is False and done["choose_from"] == [] and done["chip"] == ""
@@ -129,6 +130,21 @@ def test_a_flash_that_esptool_verified_says_so():
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
                     "choose_from": []}
+
+
+def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
+    """qFlipper and the Realtek tool answer yes or no. A no after the tool was started is not
+    a flash that was refused, and the card must not read it as one."""
+
+    class AnswersNo(FlashEngine):
+        def _do_flash(self, port, profile, progress):
+            progress(0, "Flash failed")
+            return flash_engine._as_outcome(False)
+
+    done = _final_flash_event(AnswersNo())
+
+    assert done["success"] is False and done["message"] == "Flash failed"
+    assert done["wrote"] is None, "not known is neither written nor not written"
 
 
 def test_a_failure_with_no_word_of_its_own_reads_flash_failed():

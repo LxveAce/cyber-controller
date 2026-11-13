@@ -121,7 +121,7 @@ def test_a_board_that_does_not_answer_is_not_flashed(rig):
 
     outcome = r.flash()
 
-    assert outcome == FlashOutcome(False, message=flash_engine.NO_CHIP)
+    assert outcome == FlashOutcome(False, message=flash_engine.NO_CHIP, wrote=False)
     assert r.read == [PORT] and r.core.fetched == 0 and r.nothing_happened(), (
         "nothing is fetched for a chip nobody has seen")
     assert r.progress[-1] == (0, flash_engine.NO_CHIP)
@@ -205,7 +205,7 @@ def test_a_chosen_build_for_a_chip_the_firmware_has_nothing_for_says_so(rig):
 
     outcome = r.flash(variant="fw_cyd_2432S028.bin")
 
-    assert outcome == FlashOutcome(False, chip="esp32c5")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5")
     assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
     assert r.nothing_happened()
 
@@ -265,7 +265,7 @@ def test_a_firmware_with_no_build_for_the_chip_says_so(rig):
 
     outcome = r.flash()
 
-    assert outcome == FlashOutcome(False, chip="esp32c5")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5")
     assert "[error] no firmware asset for chip esp32c5 in the marauder release" in r.lines
 
 
@@ -285,7 +285,7 @@ def test_an_image_too_large_for_the_board_is_refused_before_it_is_written(rig):
 
     outcome = r.flash(variant="fw_old_hardware.bin")
 
-    assert outcome == FlashOutcome(False, chip="esp32", message=(
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", message=(
         "Nothing was written. This build needs 16MB of flash and the board has 4MB, so it "
         "would not boot. Choose a build made for a 4MB board."))
     assert r.downloaded == ["fw_old_hardware.bin"] and r.core.written == []
@@ -386,14 +386,25 @@ def test_flash_still_answers_yes_or_no(rig):
     assert r.engine.flash(PORT, profile) is True
 
 
-def test_a_backend_that_answers_yes_or_no_is_given_a_record(rig, monkeypatch):
+def test_a_backend_that_answers_yes_or_no_does_not_say_whether_it_wrote(rig, monkeypatch):
+    """qFlipper, the Realtek tool and the rest answer yes or no. A no can come after the tool
+    wrote for a minute, so it is not taken for "nothing was written"."""
     r = rig()
     monkeypatch.setitem(r.engine._backends, "dfu", lambda port, profile, progress: True)
     monkeypatch.setitem(r.engine._backends, "uf2", lambda port, profile, progress: False)
 
-    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="dfu")) == FlashOutcome(True)
-    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="uf2")) == FlashOutcome(False)
-    assert r.engine.flash_outcome(PORT, FirmwareProfile(backend="none")) == FlashOutcome(False)
+    yes = r.engine.flash_outcome(PORT, FirmwareProfile(backend="dfu"))
+    no = r.engine.flash_outcome(PORT, FirmwareProfile(backend="uf2"))
+
+    assert yes == FlashOutcome(True, wrote=None) and no == FlashOutcome(False, wrote=None)
+
+
+def test_a_backend_nobody_knows_wrote_nothing(rig):
+    r = rig()
+
+    outcome = r.engine.flash_outcome(PORT, FirmwareProfile(backend="none"))
+
+    assert outcome == FlashOutcome(False, wrote=False)
 
 
 def test_an_error_in_a_backend_is_a_flash_that_failed(rig, monkeypatch):
@@ -407,7 +418,8 @@ def test_an_error_in_a_backend_is_a_flash_that_failed(rig, monkeypatch):
 
     outcome = r.engine.flash_outcome(PORT, FirmwareProfile(), lambda pct, msg: said.append(msg))
 
-    assert outcome == FlashOutcome(False) and said == ["Error: the tool fell over"]
+    assert outcome == FlashOutcome(False, wrote=None), "it may have raised after it wrote"
+    assert said == ["Error: the tool fell over"]
     assert r.engine.status is flash_engine.FlashStatus.ERROR
 
 
@@ -416,7 +428,7 @@ def test_a_port_that_is_busy_is_a_flash_that_did_not_happen(rig):
     with r.engine._port_guard(PORT):
         outcome = r.flash(variant="fw_old_hardware.bin")
 
-    assert outcome == FlashOutcome(False) and r.nothing_happened()
+    assert outcome == FlashOutcome(False, wrote=False) and r.nothing_happened()
 
 
 def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):

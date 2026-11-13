@@ -66,8 +66,10 @@ class FlashOutcome:
     #: The last word for the person: why nothing was written, or why it failed. Empty when the
     #: progress messages said all there is to say.
     message: str = ""
-    #: A tool was asked to write to the board. False when the flash was refused before that.
-    wrote: bool = False
+    #: Whether a tool was asked to write to the board. True when one was. False when the flash
+    #: ended before that. None when it is not known: a backend that answers only yes or no
+    #: does not say, and neither does one that raised.
+    wrote: bool | None = None
     #: esptool said, of every region it wrote, that the hash in flash matched the image's.
     verified: bool = False
     #: The chip that the board said it is, or that the profile names, as esptool calls it.
@@ -77,7 +79,8 @@ class FlashOutcome:
 
 
 def _as_outcome(result) -> FlashOutcome:
-    """A backend's answer as a record. Most backends still answer yes or no."""
+    """A backend's answer as a record. Most backends still answer yes or no, and a yes or no
+    does not say whether anything was written."""
     return result if isinstance(result, FlashOutcome) else FlashOutcome(ok=bool(result))
 
 
@@ -412,7 +415,7 @@ class FlashEngine:
                     if handler is None:
                         if progress:
                             progress(0, f"Unknown backend: {profile.backend}")
-                        outcome = FlashOutcome(False)
+                        outcome = FlashOutcome(False, wrote=False)
                     else:
                         outcome = _as_outcome(handler(port, profile, progress))
                 except Exception as exc:  # never let a backend exception leak unlabelled
@@ -427,7 +430,7 @@ class FlashEngine:
             if progress:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")
-            return FlashOutcome(False)
+            return FlashOutcome(False, wrote=False)
 
     @staticmethod
     def _uf2_family_backend(profile: FirmwareProfile) -> str | None:
@@ -487,6 +490,8 @@ class FlashEngine:
                 return self._refused(progress, NO_CHIP)
             chip, flash_mb = board.chip, board.flash_mb
             on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
+        #: What every exit before the write answers with: the flash failed, nothing was written.
+        unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
         # The full wipe a profile asks for (erase_first) is made at the last moment, when the
         # write is about to follow it. A flash that is refused, or that cannot get its file,
@@ -512,7 +517,7 @@ class FlashEngine:
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if core_id == "custom":
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
-            return FlashOutcome(False, chip=chip)
+            return unwritten
         core = flash_core.get_profile(core_id)
 
         try:
@@ -525,7 +530,7 @@ class FlashEngine:
                 return fb
             for _line in self._release_fetch_error_lines(core_id, exc):
                 on_line(_line)
-            return FlashOutcome(False, chip=chip)
+            return unwritten
         variant = self._build_for_board(core, assets, chip, profile.variant, on_line, progress)
         if isinstance(variant, FlashOutcome):
             return variant
@@ -542,7 +547,7 @@ class FlashEngine:
                         "— build it from source; there is nothing for the flasher to download")
             else:
                 on_line(f"[error] no firmware asset for chip {chip} in the {core_id} release")
-            return FlashOutcome(False, chip=chip)
+            return unwritten
 
         cache = flash_core.cache_dir()
         try:
@@ -560,7 +565,7 @@ class FlashEngine:
             if fb is not None:
                 return fb
             on_line(f"[error] download failed: {exc}")
-            return FlashOutcome(False, chip=chip)
+            return unwritten
 
         # Pinned-firmware integrity gate (closed-source profiles carry a "sha256"): reject a
         # tampered/changed app image BEFORE esptool writes it. A mismatch here is a TAMPER signal,
@@ -576,7 +581,7 @@ class FlashEngine:
                         f"refusing to flash a tampered or altered image: {exc}")
                 if progress:
                     progress(0, "Flash failed")
-                return FlashOutcome(False, chip=chip)
+                return unwritten
 
         support = None
         mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
@@ -592,7 +597,7 @@ class FlashEngine:
                         f"full flash — writing the app alone would leave a non-booting board.")
                 if progress:
                     progress(0, "Flash failed")
-                return FlashOutcome(False, chip=chip)
+                return unwritten
         elif mode == "full":
             try:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
@@ -614,7 +619,7 @@ class FlashEngine:
                             f"app alone would leave a non-booting board. Fix the download/connection and retry.")
                 if progress:
                     progress(0, "Flash failed")
-                return FlashOutcome(False, chip=chip)
+                return unwritten
 
         app_offset = variant.get("offset") or core.app_offset(chip)
 
@@ -662,7 +667,7 @@ class FlashEngine:
             progress(0, message)
         builds = tuple({"name": build["name"], "label": build.get("label", "")}
                        for build in choose_from if build.get("name"))
-        return FlashOutcome(False, message=message, chip=chip, choose_from=builds)
+        return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds)
 
     def _build_for_board(self, core, assets, chip, requested, on_line, progress):
         """The build to write to a board with *chip*, or the refusal that says why none is.

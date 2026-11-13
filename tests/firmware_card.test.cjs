@@ -114,6 +114,16 @@ test('builds that come with a flash that did write are not a question', () => {
   assert.equal(ending.choose, undefined);
 });
 
+test('a flash that failed with nothing known about writing is a flash that failed', () => {
+  // A backend that answers yes or no does not say whether it wrote, and the route sends null.
+  const { context } = page();
+  const ending = context.flashEnding({ success: false, wrote: null, verified: false, choose_from: [] });
+  assert.deepEqual([ending.text, ending.cls, ending.note], ['✖ Flash failed', 'er', 'Flash failed']);
+  assert.equal(context.flashEnding({ success: true, wrote: null, verified: false }).text, '✔ Flashed');
+  assert.equal(context.flashEnding({ success: false, wrote: null, choose_from: ESP32_BUILDS }).text,
+    '✖ Flash failed', 'builds are a question only when it is known that nothing was written');
+});
+
 test('an answer from a server that says nothing of writing or verifying reads as before, less the claim', () => {
   const { context } = page();
   assert.equal(context.flashEnding({ success: true }).text, '✔ Flashed');
