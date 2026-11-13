@@ -1,0 +1,430 @@
+/* The activity log card in Settings: where the log is kept, how large it is, its last records
+ * in plain words, a check of its chain, and clearing it.
+ *
+ * The records are /api/activity-log, newest first, and the server sends the last 200 at most. A
+ * record this page has no words for is shown with its name and what it holds. None is left out.
+ *
+ * Clearing goes to /api/activity-log/clear. The server takes it only at this computer and asks a
+ * gate that is set for its password, its key or its recovery code again. What is typed here is
+ * sent once and kept nowhere.
+ *
+ * The pure part (the wording) runs under Node for the tests. mount() does the DOM and the
+ * requests and nothing else.
+ */
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) { module.exports = factory(); return; }
+  root.CCActivityLog = factory();
+  const doc = root.document;
+  if (!doc) return;
+  function init() {
+    const mountPoint = doc.getElementById("activity-log-root");
+    if (!mountPoint) return;
+    root.CCActivity = root.CCActivityLog.mount(doc, mountPoint, {
+      fetch: (path, options) => root.fetch(path, options),
+      csrf: root.CSRF_TOKEN || "",
+    });
+  }
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init);
+  else init();
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const UNREADABLE = "The activity log could not be read.";
+  const NOT_KEPT = "This app keeps no activity log.";
+  const PLAIN = "It is not encrypted and is not in the encrypted vault: whoever can read this " +
+    "account's files can read it. A password in a command is left out of it.";
+  const OLDER = "Some of its records were written by an earlier version of the app, which " +
+    "kept the passwords that were typed in commands. Clearing the log removes them.";
+  const ELSEWHERE = "The activity log is cleared only at this computer: in the app's own window, " +
+    "or in a browser on it while the app is open to this computer alone.";
+  const CLEAR_WARNING = "Every record is removed. One is left, which says that the log was " +
+    "cleared and how many records went.";
+  const NO_ANSWER = "The app did not answer. Nothing is known to have changed.";
+  const WHOLE = "none was damaged, cut off or moved. That does not prove that nobody rewrote " +
+    "the file: someone who can write to it can rebuild the chain.";
+  const HERE = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+
+  const said = value => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
+  const count = value => (Number.isInteger(value) && value >= 0 ? value : null);
+  const many = (number, one) => number + " " + one + (number === 1 ? "" : "s");
+  const on = d => (said(d.port) ? " on " + said(d.port) : "");
+  const named = (value, before) => (said(value) ? (before || " ") + said(value) : "");
+  const bracketed = value => (said(value) ? " (" + said(value) + ")" : "");
+
+  const PASSED_WITH = {
+    "password": "with the password", "key": "with the USB key",
+    "password and key": "with the password and the USB key", "recovery code": "with the recovery code" };
+  const NOT_STARTED = {
+    "settings unreadable": "the access gate's settings cannot be read",
+    "vault with no gate": "there is an encrypted vault and no access gate in front of it",
+    "vault not opened by the gate's settings": "the access gate is off and its settings do not open the vault",
+    "locked": "the access gate is locked after failed attempts",
+    "not unlocked": "the access gate was not unlocked" };
+  const ASKS_FOR = {
+    both: "the password and the key", either: "the password or the key",
+    password: "the password alone", key: "the key alone" };
+
+  /* What each kind of record says. Every function takes the record's details and has to cope
+     with one that is missing: a count of repeats is written without them. A record that the app
+     writes before the thing is done says that it was asked for, not that it happened. */
+  const WORDS = {
+    app_start: () => "The app started.",
+    log_continued: d => "The log went on in a new file" + named(d.file_before, ", after ") + ".",
+    log_cleared: d => "The log was cleared." +
+      (count(d.records_removed) === null ? "" : " " + many(d.records_removed, "record") + " went."),
+
+    access_gate_unlocked: d => (d.by === "gate off" ?
+      "The app started without asking: the access gate is off and the app opened the vault itself." :
+      "The access gate was passed" + (PASSED_WITH[d.by] ? " " + PASSED_WITH[d.by] : "") + ".") +
+      (d.vault_locked === true ? " The encrypted vault could not be opened." : ""),
+    access_gate_refused: d => "The app did not start: " +
+      (NOT_STARTED[d.why] || "the access gate refused" + bracketed(d.why)) + ".",
+    access_gate_attempt_failed: d => "A wrong answer at the access gate" +
+      (d.in_session === true ? ", asked again inside the app" : "") + bracketed(d.why) + "." +
+      (count(d.failed_attempts) === null ? "" : " Failed attempts in a row: " + d.failed_attempts + ".") +
+      (count(d.locked_for) === null ? "" : " Locked for " + many(d.locked_for, "second") + "."),
+    access_gate_locked: d => "The access gate was asked while it was locked" +
+      (count(d.remaining_secs) === null ? "" : ", with " + many(d.remaining_secs, "second") + " to go") + ".",
+    access_gate_password_set: () => "The admin password was set.",
+    access_gate_key_made: d => "A USB key was made" + bracketed(d.key_id) + ".",
+    access_gate_policy_set: d => "A start now asks for " + (ASKS_FOR[d.policy] || "what the policy " + said(d.policy) + " says") + ".",
+    access_gate_duress_wipe_set: d => (d.after_failures === 0 ? "The duress wipe was turned off." :
+      "The duress wipe was set" + (count(d.after_failures) === null ? "" : " to " + many(d.after_failures, "failed attempt")) + "."),
+    access_gate_recovery_code_made: () => "A recovery code was made.",
+    access_gate_recovery_code_confirmed: d => (d.by === "use" ?
+      "The new recovery code was used at the gate, and is the gate's code now." : "The recovery code was confirmed."),
+    access_gate_recovery_code_dropped: () => "A recovery code that was waiting to be confirmed was dropped.",
+    access_gate_recovery_code_removed: () => "The recovery code was removed.",
+    access_gate_removed: d => "The access gate was removed." +
+      (d.vault_kept === true ? " The encrypted vault is kept, and the app opens it by itself." : ""),
+    access_gate_recovered: d => (d.by === "gate off" ?
+      "The access gate's settings were rebuilt as they were: no gate, and the vault kept." :
+      "The access gate was rebuilt from what opened the vault" + named(d.by, ": the ") +
+      (d.new_password === true ? ", and a new admin password was set" : "") + "."),
+
+    web_auth_ok: d => "Signed in to the web interface" + named(d.user, " as ") + ".",
+    web_auth_fail: d => (said(d.user) ? "A sign-in as " + said(d.user) + " with a wrong password was refused." :
+      d.presented === true ? "A sign-in under a wrong name was refused." : "A request with no sign-in was refused."),
+    web_auth_ratelimited: () => "A sign-in attempt was turned away: too many in a short time.",
+    web_auth_locked: d => "A sign-in was turned away: the web sign-in is locked after failed attempts" +
+      (count(d.remaining) === null ? "" : ", with " + many(d.remaining, "second") + " to go") + ".",
+    web_csrf_fail: d => "A request" + named(d.path, " to ") + " without the page's token was refused.",
+    web_password_set: d => "The web password was set" + named(d.new_user, ", for the user ") + ".",
+    web_password_reset: () => "The saved web password was removed.",
+    web_settings_saved: () => "The settings were saved.",
+    web_settings_reset: () => "The settings were put back to their defaults.",
+    first_run_acknowledged: () => "The first-run notice was acknowledged.",
+    desktop_auth_ok: () => "The app's own window signed in.",
+    desktop_auth_fail: () => "A sign-in for the app's own window was refused.",
+    ws_reject_unauth: () => "A live connection with no sign-in was refused.",
+    ws_reject_csrf: () => "A live connection without the page's token was refused.",
+    ws_reject_stale_gen: () => "A live connection from a sign-in that is no longer good was refused.",
+    host_shell_open: () => "A terminal on this computer was asked for.",
+    host_shell_input: () => "Something was typed into the terminal on this computer.",
+
+    device_connect: d => "Connected" + named(d.port, " to ") + ".",
+    device_disconnect: d => "Disconnected" + named(d.port, " from ") + ".",
+    device_identify: d => "Asked the board" + on(d) + " what it is." +
+      (d.gated === true ? " It is waiting at its Dead Man's Switch prompt." :
+        d.identified === true ? " It answered." : d.identified === false ? " It did not say." : ""),
+    flash: d => "Started flashing" + named(d.profile) + named(d.port, " to ") + ".",
+    serial_command: d => sent(d, ""),
+    serial_command_ws: d => sent(d, ""),
+    serial_broadcast: d => sent(d, ", as one of several boards"),
+    gate_unlock: d => "Answered the Dead Man's Switch" + on(d) + "." +
+      (d.unlocked === true ? " The board unlocked." : d.unlocked === false ? " The board did not unlock." : ""),
+    targets_clear: d => "The target list was cleared" +
+      (count(d.count) === null ? "" : " (" + many(d.count, "target") + ")") + ".",
+
+    node_provision: d => "Asked to make the node" + named(d.node_id) + named(d.role, ", as ") + ".",
+    node_rotate: d => "Asked to give the node" + named(d.node_id) + " a new key.",
+    node_deprovision: d => "Asked to remove the node" + named(d.node_id) + ".",
+    node_attach: d => "Asked to attach the node" + named(d.node_id) + named(d.port, " to ") + ".",
+    node_detach: d => "Asked to detach the node" + named(d.node_id) + ".",
+
+    macro_record_start: d => "Started recording a macro" + on(d) + ".",
+    macro_run: d => "Started the macro" + named(d.macro) + on(d) + (d.offensive === true ? ". It transmits." : "."),
+    macro_saved: d => (d.created === true ? "A new macro was saved" : "A macro was saved") + named(d.macro, ": ") + ".",
+    macro_deleted: d => "A macro was deleted" + named(d.macro, ": ") + ".",
+    rule_add: d => "The rule" + named(d.name) + " was added" + (d.enabled === false ? ", switched off" : "") +
+      (d.offensive === true ? ". It transmits." : "."),
+    rule_remove: d => (d.removed === false ? "Asked to remove the rule" + named(d.name) + ", and there was none." :
+      "The rule" + named(d.name) + " was removed."),
+    rule_toggle: d => "The rule" + named(d.name) + " was switched " + (d.enabled === true ? "on." : "off."),
+
+    recon_start: d => "Started a scan" + named(d.targets, " of ") +
+      (said(d.engine) ? " with " + (d.engine === "nmap" ? "Nmap" : "the built-in scanner") : "") +
+      bracketed(d.level) + ".",
+    recon_cancel: d => "Cancelled the scan" + named(d.scan) + ".",
+    recon_delete: d => "Deleted the scan" + named(d.scan) + ".",
+    recon_import: d => "Imported a scan" + named(d.label, ": ") + ".",
+    recon_nmap_path: d => (said(d.path) ? "Set the Nmap program to " + said(d.path) + "." : "Cleared the Nmap program's path."),
+
+    ruview_config: d => (said(d.url) ? "Set the RuView server to " + said(d.url) +
+      (d.token_set === true ? ", with a token." : ".") : "Removed the RuView server."),
+    ruview_recording_start: d => "Asked RuView to start the recording" + named(d.id) + "." +
+      (d.success === false ? " It did not." : ""),
+    ruview_recording_stop: d => "Asked RuView to stop the recording" + named(d.id) + "." +
+      (d.success === false ? " It did not." : ""),
+
+    crack_run: d => "Started cracking the capture" + named(d.ssid, " of ") + bracketed(d.bssid) + ".",
+    crack_job_cancel: d => "Asked to cancel the job" + named(d.job) + ".",
+    crack_install_tool: d => "Asked to install the tool" + named(d.tool) + ".",
+    crack_install_tool_async: d => "Asked to install the tool" + named(d.tool) + ".",
+    crack_enable_bundled: d => "Asked to switch on the bundled tool" + named(d.tool) + ".",
+    crack_enable_bundled_async: d => "Asked to switch on the bundled tool" + named(d.tool) + ".",
+    crack_defender_exclusion: () => "Asked Windows Defender to leave the tools folder alone.",
+    wordlist_download: d => "Asked to download the wordlist" + named(d.wordlist) + ".",
+    wordlist_byo: () => "A wordlist of the user's own was added.",
+    wardrive_upload: () => "Asked to upload wardriving results.",
+    qflipper_install: () => "Asked to install qFlipper.",
+    qflipper_control: d => "qFlipper was told to" + named(d.op) + ".",
+    rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
+    rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
+  };
+
+  function sent(d, how) {
+    return "Sent" + named(d.port, " to ") + how + ": " + said(d.command) +
+      (d.secret_removed === true ? " (a password was left out of this record)" : "");
+  }
+
+  /* A record with no words of its own: its name, and what it holds. */
+  function unnamed(action, details) {
+    const held = Object.keys(details).filter(name => !["ip", "user", "repeats", "summary", "source"].includes(name))
+      .map(name => name + " " + (said(details[name]) || JSON.stringify(details[name])));
+    return (action ? action.replace(/_/g, " ") : "A record with no name") + (held.length ? ": " + held.join(", ") : "") + ".";
+  }
+
+  /* One record in a sentence or two. */
+  function sentence(record) {
+    const given = record && typeof record === "object" ? record : {};
+    const details = given.details && typeof given.details === "object" && !Array.isArray(given.details) ? given.details : {};
+    const action = typeof given.action === "string" ? given.action : "";
+    let words = Object.prototype.hasOwnProperty.call(WORDS, action) ? WORDS[action](details) : unnamed(action, details);
+    const repeats = count(details.repeats);
+    const from = said(details.summary === true ? details.source : details.ip);
+    if (from && from !== "gate" && !HERE.includes(from)) words += " From " + from + ".";
+    if (details.summary === true) return many(repeats || 0, "more time") + ", counted and not written one by one: " + words;
+    if (repeats) words += " The same happened " + many(repeats, "more time") + " before this, counted and not written.";
+    return words;
+  }
+
+  /* When a record was written, in this computer's time. Empty for a time that cannot be read. */
+  function when(at) {
+    const date = new Date(typeof at === "string" ? at : NaN);
+    if (Number.isNaN(date.getTime())) return "";
+    const two = number => String(number).padStart(2, "0");
+    return date.getFullYear() + "-" + two(date.getMonth() + 1) + "-" + two(date.getDate()) + " " +
+      two(date.getHours()) + ":" + two(date.getMinutes()) + ":" + two(date.getSeconds());
+  }
+
+  function size(bytes) {
+    if (count(bytes) === null) return "";
+    if (bytes < 1024) return many(bytes, "byte");
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+    return (Math.round(bytes / (1024 * 1024) * 10) / 10) + " MB";
+  }
+
+  /* The lines above the records: where the log is, how large, and that it is not encrypted. */
+  function summary(log) {
+    if (log === null || typeof log !== "object") return [UNREADABLE];
+    if (log.kept !== true) return [NOT_KEPT];
+    const records = Array.isArray(log.records) ? log.records.length : 0;
+    const lines = [said(log.path) ? "Kept in " + said(log.path) : "Kept in memory only, until the app closes."];
+    if (size(log.bytes)) {
+      lines.push("Size: " + size(log.bytes) + (size(log.limit_bytes) ?
+        " of at most " + size(log.limit_bytes) + ". When it is full, the oldest records go." : "."));
+    }
+    lines.push(PLAIN);
+    if (log.older_records === true) lines.push(OLDER);
+    lines.push(records === 0 ? "It holds no record." :
+      count(log.shown) !== null && records >= log.shown ? "Shown: the last " + records + " records, newest first." :
+        "Shown: all " + many(records, "record") + ", newest first.");
+    return lines;
+  }
+
+  /* What a check of the chain found. */
+  function verdict(check) {
+    if (check === null || typeof check !== "object" || typeof check.whole !== "boolean") {
+      return "The check gave no answer that can be read.";
+    }
+    const records = count(check.records) === null ? "the records" : many(check.records, "record");
+    if (check.whole) return "The chain is whole over " + records + ": " + WHOLE;
+    return "The chain breaks at record " + ((count(check.first_bad) || 0) + 1) + ", counted from the oldest of " +
+      records + ". A record was damaged, changed or removed there, or the file was cut.";
+  }
+
+  function mount(doc, root, deps) {
+    const el = (tag, className, content) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (content !== undefined) node.textContent = content;
+      return node;
+    };
+    const button = (label, className) => {
+      const made = el("button", className || "btn sm", label);
+      made.type = "button";
+      return made;
+    };
+    const row = (...nodes) => {
+      const made = el("div", "row gate-row");
+      nodes.forEach(node => made.appendChild(node));
+      return made;
+    };
+
+    let log = null, read = false, busy = false, clearing = false, elsewhere = false;
+    let asks = "";      // what the gate asked for before it lets the log be cleared
+
+    const words = el("div", "kv activity-summary");
+    words.setAttribute("role", "status");
+    const refreshButton = button("Refresh");
+    const checkButton = button("Check the chain");
+    const clearButton = button("Clear the log…");
+    const checked = el("div", "footnote activity-checked");
+    checked.setAttribute("role", "status");
+
+    const warning = el("div", "gate-warning");
+    warning.setAttribute("role", "group");
+    warning.setAttribute("aria-label", "Clear the activity log");
+    const currentLabel = el("label", "dim", "Current admin password, or the recovery code");
+    currentLabel.htmlFor = "activity-current";
+    const current = el("input", "field mono");
+    current.id = "activity-current";
+    current.type = "password";
+    current.autocomplete = "current-password";
+    current.spellcheck = false;
+    const asked = el("div", "footnote");
+    const reallyClear = button("Clear the log", "btn sm warn");
+    const keep = button("Keep it");
+    const currentBox = el("div", "activity-current");
+    currentBox.appendChild(currentLabel);
+    currentBox.appendChild(current);
+    currentBox.appendChild(asked);
+    warning.appendChild(el("div", "kv", CLEAR_WARNING));
+    warning.appendChild(currentBox);
+    warning.appendChild(row(reallyClear, keep));
+
+    const elsewhereNote = el("div", "footnote", ELSEWHERE);
+    const note = el("div", "footnote gate-said activity-said");
+    note.setAttribute("role", "status");
+
+    const table = el("table", "activity-records");
+    const caption = el("caption", "visually-hidden", "The last records of the activity log, newest first");
+    const head = el("thead");
+    const headRow = el("tr");
+    ["When", "What happened"].forEach(title => {
+      const cell = el("th", "", title);
+      cell.setAttribute("scope", "col");
+      headRow.appendChild(cell);
+    });
+    head.appendChild(headRow);
+    const body = el("tbody");
+    table.appendChild(caption);
+    table.appendChild(head);
+    table.appendChild(body);
+    const scroller = el("div", "activity-scroll");
+    scroller.setAttribute("tabindex", "0");
+    scroller.setAttribute("role", "region");
+    scroller.setAttribute("aria-label", "Activity log records");
+    scroller.appendChild(table);
+
+    root.textContent = "";
+    [words, row(refreshButton, checkButton, clearButton), checked, warning, elsewhereNote, note, scroller]
+      .forEach(part => root.appendChild(part));
+
+    function say(message) { note.textContent = message || ""; }
+
+    function render() {
+      const kept = !!log && log.kept === true;
+      const records = kept && Array.isArray(log.records) ? log.records : [];
+      words.textContent = "";
+      (read ? summary(log) : ["Reading the activity log…"]).forEach(line => words.appendChild(el("div", "", line)));
+      body.textContent = "";
+      records.forEach(record => {
+        const line = el("tr");
+        line.appendChild(el("td", "mono activity-when", when(record && record.at)));
+        line.appendChild(el("td", "activity-what", sentence(record)));
+        body.appendChild(line);
+      });
+      scroller.hidden = records.length === 0;
+      checkButton.hidden = !kept;
+      clearButton.hidden = !kept || clearing || elsewhere;
+      warning.hidden = !clearing;
+      currentBox.hidden = !asks;
+      asked.textContent = asks;
+      elsewhereNote.hidden = !elsewhere;
+      [refreshButton, checkButton, clearButton, reallyClear].forEach(control => { control.disabled = busy; });
+    }
+
+    async function ask(path, bodySent) {
+      const options = bodySent === undefined ? {} : {
+        method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf },
+        body: JSON.stringify(bodySent) };
+      let response, data = null;
+      try {
+        response = await deps.fetch(path, options);
+        data = await response.json();
+      } catch (_) {
+        if (!response) return { ok: false, status: 0, data: null };
+      }
+      const readable = data !== null && typeof data === "object";
+      return { ok: response.status === 200 && readable, status: response.status, data: readable ? data : null };
+    }
+
+    const refusal = answer => (answer.status === 0 ? NO_ANSWER :
+      answer.data && typeof answer.data.message === "string" && answer.data.message ? answer.data.message :
+        "The app refused and gave no reason.");
+
+    /* One request at a time. */
+    function doing(work) {
+      if (busy) return Promise.resolve();
+      busy = true;
+      render();
+      return work().then(() => { busy = false; render(); });
+    }
+
+    function refresh() {
+      return doing(() => ask("/api/activity-log").then(answer => {
+        log = answer.ok ? answer.data : null;
+        read = true;
+      }));
+    }
+
+    refreshButton.addEventListener("click", () => { checked.textContent = ""; say(""); refresh(); });
+    checkButton.addEventListener("click", () => {
+      doing(() => ask("/api/activity-log/check", {}).then(answer => {
+        checked.textContent = answer.ok ? verdict(answer.data) : refusal(answer);
+      }));
+    });
+    clearButton.addEventListener("click", () => { clearing = true; asks = ""; say(""); render(); });
+    keep.addEventListener("click", () => { clearing = false; asks = ""; current.value = ""; render(); });
+    reallyClear.addEventListener("click", () => {
+      const typed = current.value ? { current: current.value } : {};
+      doing(() => ask("/api/activity-log/clear", typed).then(answer => {
+        current.value = "";
+        if (answer.ok && answer.data.ok === true) {
+          log = answer.data;
+          clearing = false;
+          asks = "";
+          checked.textContent = "";
+          say("The log is cleared." + (count(answer.data.removed) === null ? "" :
+            " " + many(answer.data.removed, "record") + " went."));
+        } else if (answer.data && answer.data.error === "not_here") {
+          elsewhere = true;
+          clearing = false;
+          say("");
+        } else if (answer.data && answer.data.error === "not_proved") {
+          asks = refusal(answer);
+          say("");
+        } else say(refusal(answer));
+      }));
+    });
+
+    render();
+    refresh();
+    return { refresh };
+  }
+
+  return { UNREADABLE, NOT_KEPT, PLAIN, OLDER, ELSEWHERE, CLEAR_WARNING, WORDS, sentence, when, size, summary, verdict, mount };
+});

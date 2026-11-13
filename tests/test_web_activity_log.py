@@ -1,0 +1,323 @@
+"""The activity log from inside the app: read by any signed-in session, cleared only at this
+computer after the gate was asked again, and not filled by whoever has no session."""
+from __future__ import annotations
+
+import base64
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.security import access_gate, audit_trail
+from src.security import physical_key as pk
+from src.ui.web import activity_api
+from src.ui.web import app as webapp
+from tests.support.gate_home import GateHome
+
+HDR = {"X-CSRF-Token": "tok"}
+ELSEWHERE = {"REMOTE_ADDR": "192.168.1.50"}
+
+
+class Rig:
+    def __init__(self, home, app, trail):
+        self.home, self.app, self.trail = home, app, trail
+        self.client = app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+            sess["csrf"] = "tok"
+
+    def log(self):
+        return self.client.get("/api/activity-log").get_json()
+
+    def clear(self, body=None, **how):
+        return self.client.post("/api/activity-log/clear", json=body or {}, headers=HDR, **how)
+
+    def actions(self):
+        return [entry.action for entry in self.trail.entries]
+
+
+def app_for(home, monkeypatch, audit=None, **how):
+    """The web app with *audit* as its sink, or the app's own trail as the real app has it."""
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    trail = audit_trail.app_trail() if audit is None else audit
+    bus = EventBus()
+    how.setdefault("host_shell_loopback", True)
+    app, _sio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                  audit=trail, **how)
+    return Rig(home, app, trail)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    return GateHome.make(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def rig(home, monkeypatch):
+    made = app_for(home, monkeypatch)
+    yield made
+    made.app.extensions["cc_begin_close"]()
+
+
+def basic(name, password):
+    return {"Authorization": "Basic " + base64.b64encode(f"{name}:{password}".encode()).decode()}
+
+
+# -- reading ------------------------------------------------------------------------------------
+
+def test_the_log_is_shown_newest_first_with_where_it_is_and_how_large(home, rig):
+    for number in range(3):
+        rig.trail.record("flash", {"port": "COM7", "n": number})
+
+    shown = rig.log()
+
+    assert shown["kept"] is True and shown["path"] == str(home.root / "audit-trail.jsonl")
+    assert shown["bytes"] == (home.root / "audit-trail.jsonl").stat().st_size > 0
+    assert shown["limit_bytes"] == 4 * audit_trail.MAX_BYTES and shown["older_records"] is False
+    assert shown["shown"] == activity_api.SHOWN == 200
+    assert [record["details"].get("n") for record in shown["records"]] == [2, 1, 0]
+    assert set(shown["records"][0]) == {"at", "action", "details"}, "no hash is sent to the page"
+
+
+def test_the_page_is_told_when_the_log_holds_records_an_earlier_version_wrote(home, rig):
+    old = audit_trail.AuditEntry("2020-01-01T12:00:00+00:00", "serial_command",
+                                 {"command": "join -a 3 -p hunter2"}, "0" * 64)
+    (home.root / "audit-trail.jsonl").write_text(
+        json.dumps(audit_trail.asdict(old), separators=(",", ":")) + "\n", encoding="utf-8")
+
+    assert rig.log()["older_records"] is True
+    assert rig.clear().get_json()["older_records"] is False
+
+
+def test_no_more_than_the_last_two_hundred_records_are_sent(home, rig):
+    for number in range(230):
+        rig.trail.record("flash", {"n": number})
+
+    records = rig.log()["records"]
+
+    assert [record["details"]["n"] for record in records] == list(range(229, 29, -1))
+
+
+def test_a_device_on_the_network_that_is_signed_in_reads_the_log(home, rig):
+    rig.trail.record("flash", {"port": "COM7"})
+
+    shown = rig.client.get("/api/activity-log", environ_base=ELSEWHERE)
+
+    assert shown.status_code == 200 and shown.get_json()["records"][0]["action"] == "flash"
+
+
+@pytest.mark.parametrize("method, path", [
+    ("get", "/api/activity-log"), ("post", "/api/activity-log/check"),
+    ("post", "/api/activity-log/clear")])
+def test_nothing_of_the_log_is_given_without_a_session(home, rig, method, path):
+    rig.trail.record("flash", {"port": "COM7"})
+    stranger = rig.app.test_client()
+
+    answer = getattr(stranger, method)(path, headers=HDR)
+
+    assert answer.status_code == 401 and b"COM7" not in answer.data
+    assert "flash" in rig.actions()
+
+
+def test_an_app_that_keeps_no_log_says_so(home, monkeypatch):
+    class OnlyTakesRecords:
+        def record(self, action, details):
+            pass
+
+    rig = app_for(home, monkeypatch, audit=OnlyTakesRecords())
+    try:
+        assert rig.log() == {"kept": False}
+        assert rig.client.post("/api/activity-log/check", headers=HDR).status_code == 404
+        assert rig.clear().status_code == 404
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
+# -- checking -----------------------------------------------------------------------------------
+
+def test_a_check_walks_the_chain_and_says_where_it_breaks(home, rig):
+    for name in ("one", "two", "three"):
+        rig.trail.record(name)
+
+    whole = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
+    assert whole == {"whole": True, "first_bad": -1, "records": 3}
+
+    path = home.root / "audit-trail.jsonl"
+    lines = path.read_bytes().split(b"\n")
+    record = json.loads(lines[1])
+    record["action"] = "nothing happened"
+    lines[1] = json.dumps(record, separators=(",", ":")).encode()
+    path.write_bytes(b"\n".join(lines))
+
+    broken = rig.client.post("/api/activity-log/check", headers=HDR).get_json()
+    assert broken == {"whole": False, "first_bad": 1, "records": 3}
+
+
+def test_a_check_needs_the_page_s_token(home, rig):
+    assert rig.client.post("/api/activity-log/check").status_code == 403
+
+
+# -- clearing -----------------------------------------------------------------------------------
+
+def test_the_log_is_cleared_at_this_computer_and_one_record_says_so(home, rig):
+    for number in range(5):
+        rig.trail.record("flash", {"n": number})
+
+    answer = rig.clear()
+
+    assert answer.status_code == 200
+    reply = answer.get_json()
+    assert reply["ok"] is True and reply["removed"] == 5
+    assert [(record["action"], record["details"]) for record in reply["records"]] == [
+        ("log_cleared", {"records_removed": 5})]
+    assert rig.actions() == ["log_cleared"] and rig.trail.verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("how", [
+    {"environ_base": ELSEWHERE},
+    {"headers": {**HDR, "X-Forwarded-For": "127.0.0.1"}},
+], ids=["from another computer", "through a proxy"])
+def test_the_log_is_not_cleared_from_anywhere_else(home, rig, how):
+    opened = home.with_password("p0")
+    access_gate._CURRENT_VAULT = opened
+    rig.trail.record("flash", {"port": "COM7"})
+    before = rig.actions()
+
+    answer = rig.client.post("/api/activity-log/clear", json={"current": "p0"},
+                             **{"headers": HDR, **how})
+
+    assert answer.status_code == 403 and answer.get_json()["error"] == "not_here"
+    assert "The activity log is cleared only at this computer" in answer.get_json()["message"]
+    assert rig.actions() == before
+
+
+@pytest.mark.parametrize("how", [{"host_shell_loopback": False},
+                                 {"trusted_proxies": ["127.0.0.1"]}],
+                         ids=["open to the network", "behind a trusted proxy"])
+def test_an_app_that_is_not_open_to_this_computer_alone_clears_nothing(home, monkeypatch, how):
+    rig = app_for(home, monkeypatch, **how)
+    try:
+        rig.trail.record("flash", {"port": "COM7"})
+
+        assert rig.clear().status_code == 403 and "flash" in rig.actions()
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
+def test_a_gate_that_is_set_is_asked_again_before_the_log_is_cleared(home, rig):
+    opened = home.with_password("p0")
+    access_gate._CURRENT_VAULT = opened
+    rig.trail.record("flash", {"port": "COM7"})
+
+    nothing_typed = rig.clear()
+    assert nothing_typed.status_code == 403
+    assert nothing_typed.get_json()["error"] == "not_proved"
+    assert "current admin password" in nothing_typed.get_json()["message"]
+
+    wrong = rig.clear({"current": "not the password"})
+    assert wrong.status_code == 403 and wrong.get_json()["error"] == "not_proved"
+    assert rig.actions()[-2:] == ["flash", "access_gate_attempt_failed"], "nothing went"
+    assert pk.lockout_status()["failed_attempts"] == 1
+    assert "not the password" not in (home.root / "audit-trail.jsonl").read_text("utf-8")
+
+    right = rig.clear({"current": "p0"})
+    assert right.status_code == 200 and rig.actions() == ["log_cleared"]
+
+
+def test_clearing_takes_only_the_answer_to_the_gate(home, rig):
+    answer = rig.clear({"current": "p0", "path": "C:/Windows"})
+
+    assert answer.status_code == 400 and answer.get_json()["error"] == "invalid"
+
+
+def test_a_log_that_cannot_be_cleared_says_so(home, rig, monkeypatch):
+    rig.trail.record("flash", {"port": "COM7"})
+
+    def held(self):
+        raise PermissionError("the file is open in another program")
+
+    monkeypatch.setattr(audit_trail.AuditTrail, "clear", held)
+
+    answer = rig.clear()
+
+    assert answer.status_code == 500 and answer.get_json()["error"] == "not_cleared"
+    assert "open in another program" in answer.get_json()["message"]
+
+
+# -- what a client with no session can add ------------------------------------------------------
+
+def test_a_flood_of_requests_with_no_session_costs_a_line_for_each_kind(home, rig):
+    stranger = rig.app.test_client()
+
+    for _ in range(40):
+        assert stranger.get("/api/activity-log", environ_base=ELSEWHERE).status_code in (401, 429)
+
+    assert sorted(rig.actions()) == ["web_auth_fail", "web_auth_ratelimited"]
+    rig.trail.flush()
+    counted = sum(entry.details.get("repeats", 0) for entry in rig.trail.entries)
+    assert counted == 38, "every refusal is in a count, and none has a line of its own"
+    assert all(entry.details.get("source", "192.168.1.50") == "192.168.1.50"
+               for entry in rig.trail.entries)
+
+
+def test_a_failed_sign_in_does_not_record_what_was_typed_as_the_name(home, rig):
+    stranger = rig.app.test_client()
+
+    stranger.get("/api/activity-log", headers=basic("hunter2", "admin"), environ_base=ELSEWHERE)
+
+    (entry,) = rig.trail.entries
+    assert entry.action == "web_auth_fail"
+    assert entry.details == {"ip": "192.168.1.50", "user": None, "presented": True}
+    assert "hunter2" not in (home.root / "audit-trail.jsonl").read_text("utf-8")
+
+
+def test_a_failed_sign_in_under_the_right_name_records_the_name(home, rig):
+    stranger = rig.app.test_client()
+
+    stranger.get("/api/activity-log", headers=basic("admin", "hunter2"), environ_base=ELSEWHERE)
+    stranger.get("/api/activity-log", environ_base={"REMOTE_ADDR": "192.168.1.51"})
+
+    named, no_header = rig.trail.entries
+    assert named.details == {"ip": "192.168.1.50", "user": "admin", "presented": True}
+    assert no_header.details == {"ip": "192.168.1.51", "user": None, "presented": False}
+    assert "hunter2" not in (home.root / "audit-trail.jsonl").read_text("utf-8")
+
+
+# -- the card's words ---------------------------------------------------------------------------
+
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_audit_command|\brecord|audit_trail\.note)'
+                    r'\(\s*"([a-z_0-9]+)"')
+
+
+def test_the_card_has_words_for_every_record_the_app_writes_and_for_no_other():
+    # A new kind of record with no words would be shown by its name. Give it a sentence.
+    written = {audit_trail.CONTINUED, audit_trail.CLEARED}
+    for file in SOURCE.rglob("*.py"):
+        written |= set(WRITES.findall(file.read_text("utf-8")))
+    card = (SOURCE / "ui/web/static/activity_log.js").read_text("utf-8")
+    start = card.index("const WORDS = {")
+    worded = set(re.findall(r"^    ([a-z_0-9]+): ", card[start:card.index("\n  };", start)],
+                            re.MULTILINE))
+
+    assert len(written) > 70, "the source was not read"
+    assert sorted(written - worded) == [], "records the card has no words for"
+    assert sorted(worded - written) == [], "words for records the app does not write"
+
+
+def test_each_address_is_counted_apart(home, rig):
+    for address in ("192.168.1.50", "192.168.1.51"):
+        stranger = rig.app.test_client()
+        for _ in range(3):
+            stranger.get("/api/activity-log", environ_base={"REMOTE_ADDR": address})
+
+    refused = [entry.details["ip"] for entry in rig.trail.entries]
+    assert refused == ["192.168.1.50", "192.168.1.51"], "one line for each address, and no more"

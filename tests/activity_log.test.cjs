@@ -1,0 +1,433 @@
+// The activity log card: each record in words, the lines above the records, and the card on a
+// page as a user works it.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const log = require('../src/ui/web/static/activity_log.js');
+const { fakeDocument, all, byId, button } = require('./fake_dom.cjs');
+
+const record = (action, details = {}, at = '2026-11-12T23:33:41+00:00') => ({ at, action, details });
+const says = (action, details) => log.sentence(record(action, details));
+
+// -- a record in words ----------------------------------------------------------------------------
+
+test('a command is shown as it was recorded, and says when a password was left out', () => {
+  assert.equal(says('serial_command', { ip: '127.0.0.1', user: 'admin', port: 'COM7', command: 'scanap' }),
+    'Sent to COM7: scanap');
+  assert.equal(says('serial_command_ws', { port: 'COM7', command: 'join -a 3 -p [removed]', secret_removed: true }),
+    'Sent to COM7: join -a 3 -p [removed] (a password was left out of this record)');
+  assert.equal(says('serial_broadcast', { port: 'COM8', command: 'stopscan', offensive: false }),
+    'Sent to COM8, as one of several boards: stopscan');
+});
+
+test('the access gate is told apart from a board\'s Dead Man\'s Switch', () => {
+  assert.equal(says('access_gate_unlocked', { by: 'password' }), 'The access gate was passed with the password.');
+  assert.equal(says('access_gate_unlocked', { by: 'password and key' }),
+    'The access gate was passed with the password and the USB key.');
+  assert.equal(says('access_gate_unlocked', { by: 'recovery code', vault_locked: true }),
+    'The access gate was passed with the recovery code. The encrypted vault could not be opened.');
+  assert.match(says('access_gate_unlocked', { by: 'gate off' }), /^The app started without asking: the access gate is off/);
+  assert.equal(says('gate_unlock', { port: 'COM7', unlocked: true }),
+    "Answered the Dead Man's Switch on COM7. The board unlocked.");
+  assert.equal(says('gate_unlock', { port: 'COM7', unlocked: false }),
+    "Answered the Dead Man's Switch on COM7. The board did not unlock.");
+});
+
+test('a start that was refused says why, and a reason with no words is still shown', () => {
+  assert.equal(says('access_gate_refused', { why: 'settings unreadable' }),
+    "The app did not start: the access gate's settings cannot be read.");
+  assert.equal(says('access_gate_refused', { why: 'not unlocked' }),
+    'The app did not start: the access gate was not unlocked.');
+  assert.equal(says('access_gate_refused', { why: 'something new' }),
+    'The app did not start: the access gate refused (something new).');
+});
+
+test('a wrong answer at the gate says where it was asked, how many there are, and a lockout', () => {
+  assert.equal(says('access_gate_attempt_failed', { why: 'admin password required', failed_attempts: 2, locked_for: 30 }),
+    'A wrong answer at the access gate (admin password required). Failed attempts in a row: 2. Locked for 30 seconds.');
+  assert.equal(says('access_gate_attempt_failed', { why: 'admin password required', failed_attempts: 1, in_session: true }),
+    'A wrong answer at the access gate, asked again inside the app (admin password required). Failed attempts in a row: 1.');
+});
+
+test('each change of the gate has its own words', () => {
+  assert.equal(says('access_gate_key_made', { key_id: 'CCK-AB12CD34' }), 'A USB key was made (CCK-AB12CD34).');
+  assert.equal(says('access_gate_policy_set', { policy: 'either' }), 'A start now asks for the password or the key.');
+  assert.equal(says('access_gate_duress_wipe_set', { after_failures: 9 }), 'The duress wipe was set to 9 failed attempts.');
+  assert.equal(says('access_gate_duress_wipe_set', { after_failures: 0 }), 'The duress wipe was turned off.');
+  assert.equal(says('access_gate_recovery_code_confirmed', { by: 'use' }),
+    "The new recovery code was used at the gate, and is the gate's code now.");
+  assert.equal(says('access_gate_removed', { vault_kept: true }),
+    'The access gate was removed. The encrypted vault is kept, and the app opens it by itself.');
+  assert.equal(says('access_gate_removed', { vault_kept: false }), 'The access gate was removed.');
+  assert.equal(says('access_gate_recovered', { by: 'recovery code', new_password: true }),
+    'The access gate was rebuilt from what opened the vault: the recovery code, and a new admin password was set.');
+});
+
+test('a failed sign-in says what is known of it, and never shows a name that was not the name', () => {
+  assert.equal(says('web_auth_fail', { ip: '127.0.0.1', user: 'admin', presented: true }),
+    'A sign-in as admin with a wrong password was refused.');
+  assert.equal(says('web_auth_fail', { ip: '127.0.0.1', user: null, presented: true }),
+    'A sign-in under a wrong name was refused.');
+  assert.equal(says('web_auth_fail', { ip: '127.0.0.1', user: null, presented: false }),
+    'A request with no sign-in was refused.');
+});
+
+test('an address is shown when it is not this computer', () => {
+  assert.equal(says('web_auth_ok', { ip: '192.168.1.50', user: 'admin' }),
+    'Signed in to the web interface as admin. From 192.168.1.50.');
+  for (const here of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(says('web_auth_ok', { ip: here, user: 'admin' }), 'Signed in to the web interface as admin.');
+  }
+});
+
+test('a count of repeats is said in words, on the record that carries it and on one of its own', () => {
+  assert.equal(says('web_auth_fail', { ip: '192.168.1.50', user: null, presented: false, repeats: 37 }),
+    'A request with no sign-in was refused. From 192.168.1.50. The same happened 37 more times before this, counted and not written.');
+  assert.equal(says('web_auth_ratelimited', { repeats: 1, source: '192.168.1.50', summary: true }),
+    '1 more time, counted and not written one by one: A sign-in attempt was turned away: too many in a short time. From 192.168.1.50.');
+  assert.equal(says('access_gate_locked', { repeats: 2, source: 'gate', summary: true }),
+    '2 more times, counted and not written one by one: The access gate was asked while it was locked.');
+});
+
+test('a record with no words of its own is shown with its name and what it holds', () => {
+  assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
+    'mission start: name sweep, nodes 3, on true.');
+  assert.equal(says('mission_stop', {}), 'mission stop.');
+  assert.equal(log.sentence({ at: 'x' }), 'A record with no name.');
+  for (const broken of [null, undefined, 7, 'text', { action: 'flash', details: null }, { action: 'flash', details: [1] }]) {
+    assert.equal(typeof log.sentence(broken), 'string');
+  }
+});
+
+test('every kind of record makes a sentence from details that are missing or of the wrong kind', () => {
+  for (const action of Object.keys(log.WORDS)) {
+    for (const details of [{}, { port: 7, user: {}, command: null, by: [], why: 3, repeats: 'many', count: -1 }]) {
+      const made = log.WORDS[action](details);
+      assert.ok(typeof made === 'string' && made.length > 5 && !/undefined|null|NaN|\[object/.test(made), action + ': ' + made);
+    }
+  }
+});
+
+test('the words of a kind of record with every detail hold no placeholder', () => {
+  const full = { port: 'COM7', command: 'scanap', user: 'admin', profile: 'marauder', node_id: 'n1', role: 'scout',
+    macro: 'm1', name: 'r1', scan: 's1', targets: '127.0.0.1', engine: 'nmap', level: 'safe', label: 'lab', path: 'C:/nmap.exe',
+    url: 'http://127.0.0.1:8080', id: 'rec1', ssid: 'NET7', bssid: 'AA:BB:CC:DD:EE:FF', job: 'j1', tool: 'hashcat',
+    wordlist: 'rockyou', op: 'reboot', admin_ip: '192.168.1.1', key_id: 'CCK-1', policy: 'both', by: 'password',
+    why: 'locked', file_before: 'audit-trail.1.jsonl', new_user: 'ace', records_removed: 5, failed_attempts: 2,
+    locked_for: 30, remaining_secs: 30, remaining: 30, after_failures: 9, count: 4, created: true, enabled: true,
+    offensive: true, removed: true, unlocked: true, identified: true, gated: false, vault_kept: true,
+    token_set: true, success: true, detailed: true, secret_removed: true, in_session: true, presented: true };
+  for (const action of Object.keys(log.WORDS)) {
+    const made = log.WORDS[action](full);
+    assert.ok(/^[A-Za-z].*[.)a-z0-9\]]$/.test(made) && !/undefined|null|NaN|\[object| {2}| \./.test(made), action + ': ' + made);
+  }
+});
+
+// -- when, and how large ----------------------------------------------------------------------------
+
+test('a time is shown in this computer\'s time, and a time that cannot be read is left empty', () => {
+  assert.equal(log.when(new Date(2026, 10, 12, 18, 33, 41).toISOString()), '2026-11-12 18:33:41');
+  assert.equal(log.when(new Date(2026, 0, 2, 3, 4, 5).toISOString()), '2026-01-02 03:04:05');
+  for (const unreadable of ['yesterday', '', null, undefined, 1731454421]) assert.equal(log.when(unreadable), '');
+});
+
+test('a size is said in the unit that fits it', () => {
+  assert.equal(log.size(0), '0 bytes');
+  assert.equal(log.size(1), '1 byte');
+  assert.equal(log.size(1023), '1023 bytes');
+  assert.equal(log.size(32768), '32 KB');
+  assert.equal(log.size(4 * 1024 * 1024), '4 MB');
+  assert.equal(log.size(1572864), '1.5 MB');
+  for (const none of [-1, 1.5, '32', null, undefined]) assert.equal(log.size(none), '');
+});
+
+// -- the lines above the records --------------------------------------------------------------------
+
+const KEPT = { kept: true, path: 'C:\\Users\\ace\\.cyber-controller\\audit-trail.jsonl', bytes: 32768,
+  limit_bytes: 16 * 1024 * 1024, shown: 200, records: [record('app_start')] };
+
+test('the card says where the log is, how large, that it is not encrypted, and how much is shown', () => {
+  assert.deepEqual(log.summary(KEPT), [
+    'Kept in C:\\Users\\ace\\.cyber-controller\\audit-trail.jsonl',
+    'Size: 32 KB of at most 16 MB. When it is full, the oldest records go.',
+    log.PLAIN,
+    'Shown: all 1 record, newest first.']);
+  assert.match(log.PLAIN, /not encrypted/);
+  assert.match(log.PLAIN, /A password in a command is left out/);
+  const full = { ...KEPT, records: Array.from({ length: 200 }, () => record('flash')) };
+  assert.equal(log.summary(full)[3], 'Shown: the last 200 records, newest first.');
+  assert.equal(log.summary({ ...KEPT, records: [] })[3], 'It holds no record.');
+  assert.equal(log.summary({ ...KEPT, path: null })[0], 'Kept in memory only, until the app closes.');
+});
+
+test('records from an earlier version are said to be there, with what removes them', () => {
+  const lines = log.summary({ ...KEPT, older_records: true });
+  assert.equal(lines[3], log.OLDER);
+  assert.match(log.OLDER, /earlier version/);
+  assert.match(log.OLDER, /Clearing the log removes them\.$/);
+  for (const not_true of [false, 'true', 1, undefined]) {
+    assert.ok(!log.summary({ ...KEPT, older_records: not_true }).includes(log.OLDER));
+  }
+});
+
+test('a log that is not kept, or cannot be read, is never worded as an empty log', () => {
+  assert.deepEqual(log.summary({ kept: false }), [log.NOT_KEPT]);
+  for (const unreadable of [null, undefined, 'text', 7]) assert.deepEqual(log.summary(unreadable), [log.UNREADABLE]);
+  for (const not_true of [{ kept: 'true', records: [] }, { records: [] }, { kept: 1 }]) {
+    assert.deepEqual(log.summary(not_true), [log.NOT_KEPT]);
+  }
+});
+
+test('a whole chain is said to prove no more than it proves', () => {
+  const whole = log.verdict({ whole: true, first_bad: -1, records: 3 });
+  assert.match(whole, /^The chain is whole over 3 records: none was damaged, cut off or moved\./);
+  assert.match(whole, /does not prove that nobody rewrote the file/);
+  assert.equal(log.verdict({ whole: false, first_bad: 1, records: 3 }),
+    'The chain breaks at record 2, counted from the oldest of 3 records. A record was damaged, changed or removed there, or the file was cut.');
+  for (const unreadable of [null, {}, { whole: 'yes' }, 'ok']) {
+    assert.equal(log.verdict(unreadable), 'The check gave no answer that can be read.');
+  }
+});
+
+// -- the card on a page -----------------------------------------------------------------------------
+
+async function settle() { for (let n = 0; n < 30; n++) await Promise.resolve(); }
+
+async function page({ shown = KEPT, answers = {} } = {}) {
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  const calls = [];
+  const world = { log: shown };
+  const reply = (status, body) => ({ status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
+  const fetch = async (url, options = {}) => {
+    const sent = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({ url, method: options.method || 'GET', body: sent, headers: options.headers || {} });
+    if (url in answers) {
+      const made = typeof answers[url] === 'function' ? answers[url](sent, world) : answers[url];
+      if (made === 'no answer') throw new Error('the app is gone');
+      return reply(made.status, made.body);
+    }
+    if (url === '/api/activity-log') return world.log === null ? reply(500, undefined) : reply(200, world.log);
+    throw new Error('the test has no answer for ' + url);
+  };
+  const card = log.mount(doc, root, { fetch, csrf: 'tok' });
+  await settle();
+  const press = async label => {
+    const found = button(root, label);
+    assert.ok(found, 'no button "' + label + '" is shown. Shown: ' +
+      all(root, n => n.tagName === 'BUTTON' && n.shown).map(n => n.textContent).join(' | '));
+    found.click();
+    await settle();
+  };
+  const classed = name => all(root, node => node.className.split(' ').includes(name))[0];
+  return { doc, root, calls, world, card, press,
+    posts: () => calls.filter(call => call.method === 'POST'),
+    shown: label => !!button(root, label),
+    rows: () => all(root, node => node.tagName === 'TR' && node.parentNode.tagName === 'TBODY')
+      .map(row => row.children.map(cell => cell.textContent)),
+    words: () => classed('activity-summary').children.map(line => line.textContent),
+    said: () => classed('activity-said').textContent,
+    checked: () => classed('activity-checked').textContent,
+    field: () => byId(root, 'activity-current') };
+}
+const CLEARED = removed => ({ status: 200, body: { ok: true, removed, ...KEPT,
+  records: [record('log_cleared', { records_removed: removed })] } });
+
+test('the card shows the records newest first, each with its time and its words', async () => {
+  const p = await page({ shown: { ...KEPT, records: [
+    record('flash', { ip: '127.0.0.1', port: 'COM7', profile: 'marauder' }, new Date(2026, 10, 12, 18, 33, 41).toISOString()),
+    record('app_start', {}, new Date(2026, 10, 12, 18, 30, 0).toISOString())] } });
+
+  assert.deepEqual(p.rows(), [['2026-11-12 18:33:41', 'Started flashing marauder to COM7.'], ['2026-11-12 18:30:00', 'The app started.']]);
+  assert.equal(p.words()[0], 'Kept in C:\\Users\\ace\\.cyber-controller\\audit-trail.jsonl');
+  assert.deepEqual(p.calls.map(call => call.method + ' ' + call.url), ['GET /api/activity-log']);
+});
+
+test('a record is shown as text, whatever it holds', async () => {
+  const p = await page({ shown: { ...KEPT, records: [
+    record('serial_command', { port: 'COM7', command: '<img src=x onerror=alert(1)>' })] } });
+
+  const cell = all(p.root, node => node.tagName === 'TD' && node.className.includes('activity-what'))[0];
+  assert.equal(cell.own, 'Sent to COM7: <img src=x onerror=alert(1)>');
+  assert.equal(cell.children.length, 0, 'the command was made into nodes');
+});
+
+test('a log that cannot be read offers nothing to check or clear', async () => {
+  const p = await page({ shown: null });
+
+  assert.deepEqual(p.words(), [log.UNREADABLE]);
+  assert.ok(p.shown('Refresh') && !p.shown('Check the chain') && !p.shown('Clear the log…'));
+  assert.deepEqual(p.rows(), []);
+});
+
+test('an app that keeps no log says so', async () => {
+  const p = await page({ shown: { kept: false } });
+
+  assert.deepEqual(p.words(), [log.NOT_KEPT]);
+  assert.ok(!p.shown('Check the chain') && !p.shown('Clear the log…'));
+});
+
+test('refresh reads the log again', async () => {
+  const p = await page();
+  p.world.log = { ...KEPT, records: [record('flash', { port: 'COM9', profile: 'ghost' }), record('app_start')] };
+
+  await p.press('Refresh');
+
+  assert.equal(p.rows().length, 2);
+  assert.equal(p.rows()[0][1], 'Started flashing ghost to COM9.');
+});
+
+test('a check says what it found, and sends the page\'s token', async () => {
+  const p = await page({ answers: { '/api/activity-log/check': { status: 200, body: { whole: true, first_bad: -1, records: 1 } } } });
+
+  await p.press('Check the chain');
+
+  assert.match(p.checked(), /^The chain is whole over 1 record: /);
+  assert.equal(p.posts()[0].headers['X-CSRF-Token'], 'tok');
+});
+
+test('a check that finds a break says where', async () => {
+  const p = await page({ answers: { '/api/activity-log/check': { status: 200, body: { whole: false, first_bad: 4, records: 9 } } } });
+
+  await p.press('Check the chain');
+
+  assert.match(p.checked(), /^The chain breaks at record 5, counted from the oldest of 9 records\./);
+});
+
+test('clearing warns first, and keeping it sends nothing', async () => {
+  const p = await page();
+
+  await p.press('Clear the log…');
+  assert.ok(all(p.root, node => node.shown && node.own === log.CLEAR_WARNING).length === 1);
+  assert.ok(!p.shown('Clear the log…') && p.shown('Clear the log') && p.shown('Keep it'));
+  assert.ok(!p.field().shown, 'a password is asked for before the gate has asked');
+  await p.press('Keep it');
+
+  assert.deepEqual(p.posts(), []);
+  assert.ok(p.shown('Clear the log…') && !p.shown('Keep it'));
+});
+
+test('keeping the log empties the field of what was typed for the gate', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': { status: 403,
+    body: { error: 'not_proved', message: 'Type the current admin password.' } } } });
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  p.field().value = 'p0';
+
+  await p.press('Keep it');
+
+  assert.equal(p.field().value, '');
+  assert.ok(!p.field().shown && p.shown('Clear the log…'));
+});
+
+test('with no gate the log is cleared at once, and the one record that is left is shown', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': CLEARED(41) } });
+
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+
+  assert.deepEqual(p.posts()[0].body, {});
+  assert.equal(p.said(), 'The log is cleared. 41 records went.');
+  assert.deepEqual(p.rows().map(row => row[1]), ['The log was cleared. 41 records went.']);
+  assert.ok(p.shown('Clear the log…') && !p.shown('Keep it'));
+});
+
+test('a gate that is set is asked first: its question is shown, and the answer is sent once', async () => {
+  const asks = 'Type the current admin password, or put the key in its drive.';
+  const p = await page({ answers: { '/api/activity-log/clear': sent => (sent.current === 'p0' ? CLEARED(7) :
+    { status: 403, body: { error: 'not_proved', message: asks } }) } });
+
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.ok(p.field().shown, 'the gate asked and no field is shown');
+  assert.ok(all(p.root, node => node.shown && node.own === asks).length === 1);
+  assert.equal(p.rows().length, 1, 'nothing went');
+
+  p.field().value = 'p0';
+  await p.press('Clear the log');
+
+  assert.deepEqual(p.posts().map(call => call.body), [{}, { current: 'p0' }]);
+  assert.equal(p.field().value, '', 'what was typed stayed in the page');
+  assert.equal(p.said(), 'The log is cleared. 7 records went.');
+  assert.ok(!p.field().shown);
+});
+
+test('a wrong answer leaves the log as it was, and the field is emptied', async () => {
+  const refused = { status: 403, body: { error: 'not_proved', message: 'access denied: admin password required (failed: 1)' } };
+  const p = await page({ answers: { '/api/activity-log/clear': refused } });
+
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  p.field().value = 'not the password';
+  await p.press('Clear the log');
+
+  assert.equal(p.field().value, '');
+  assert.equal(p.rows().length, 1);
+  assert.ok(all(p.root, node => node.shown && node.own === refused.body.message).length === 1);
+});
+
+test('from another computer the card says where the log is cleared, and stops offering it', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': { status: 403, body: { error: 'not_here', message: 'x' } } } });
+
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+
+  assert.ok(all(p.root, node => node.shown && node.own === log.ELSEWHERE).length === 1);
+  assert.ok(!p.shown('Clear the log…') && !p.shown('Clear the log'));
+  assert.ok(p.shown('Check the chain'), 'reading and checking stay');
+});
+
+test('a log that could not be cleared says what the app said', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': { status: 500, body: { error: 'not_cleared',
+    message: 'The log could not be cleared (the file is open). Its older files may be gone, and the rest is as it was.' } } } });
+
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+
+  assert.match(p.said(), /^The log could not be cleared \(the file is open\)/);
+  assert.equal(p.rows().length, 1);
+});
+
+test('an app that does not answer is said to have changed nothing that is known', async () => {
+  const p = await page({ answers: { '/api/activity-log/clear': 'no answer', '/api/activity-log/check': 'no answer' } });
+
+  await p.press('Check the chain');
+  assert.equal(p.checked(), 'The app did not answer. Nothing is known to have changed.');
+  await p.press('Clear the log…');
+  await p.press('Clear the log');
+  assert.equal(p.said(), 'The app did not answer. Nothing is known to have changed.');
+});
+
+test('a second press while the first is still out sends nothing more', async () => {
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const p = await page();
+  const fetchCalls = p.calls.length;
+  p.world.log = KEPT;
+  const slow = log.mount(p.doc, p.doc.createElement('div'), { csrf: 'tok',
+    fetch: async url => { p.calls.push({ url, method: 'GET' }); await waiting; return { status: 200, json: async () => KEPT }; } });
+
+  slow.refresh();
+  slow.refresh();
+  release();
+  await settle();
+
+  assert.equal(p.calls.length - fetchCalls, 1, 'the card asked twice at once');
+});
+
+// -- the page ---------------------------------------------------------------------------------------
+
+test('the page gives the card its place, for every user, and reads it again when Settings is opened', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/reform.html'), 'utf8');
+  const script = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/ui/web/static/reform.css'), 'utf8');
+  assert.match(html, /<div class="card" id="activity-card"><h3><span class="t">Activity Log<\/span>/);
+  assert.match(html, /<div id="activity-log-root"><\/div>/);
+  assert.ok(html.indexOf("filename='activity_log.js'") > html.indexOf("filename='gate_card.js'"));
+  assert.ok(html.indexOf("filename='activity_log.js'") < html.indexOf("filename='reform.js'"));
+  assert.match(script, /if \(v === "settings" && window\.CCActivity\) window\.CCActivity\.refresh\(\);/);
+  for (const name of ['activity-summary', 'activity-checked', 'activity-current', 'activity-scroll', 'activity-records',
+    'activity-when', 'activity-what']) assert.ok(css.includes('.' + name), name);
+});

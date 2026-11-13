@@ -120,6 +120,7 @@
     if (window.CCOfflineData) window.CCOfflineData.syncVisibility();  // Offline Data: main-nav leave aborts an in-flight summarize
     if (window.CCRecon) window.CCRecon.syncVisibility();              // Recon: loads on enter, stops polling on leave
     if (window.CCRuView) window.CCRuView.syncVisibility();            // RuView: polls while it is seen, stops on leave
+    if (v === "settings" && window.CCActivity) window.CCActivity.refresh();   // the log as it is now, not as the page found it
     if (focusIt) it.focus();
   }
 
@@ -1961,7 +1962,8 @@
   function initSettings() {
     if (!document.getElementById("view-settings")) return;   // not the reform SETTINGS view
 
-    // The Access Gate card builds and fills itself (gate_card.js).
+    // The Access Gate card builds and fills itself (gate_card.js). So does the Activity Log
+    // card (activity_log.js).
 
     // Report listening scope separately from a suggested network address. A local desktop listener
     // cannot be reached from another device, and a network bind alone does not prove connectivity.

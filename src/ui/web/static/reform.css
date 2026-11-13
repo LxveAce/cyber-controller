@@ -438,3 +438,16 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .gate-warning .kv{color:var(--amber);margin-bottom:8px}
 .gate-said{min-height:14px;margin-top:8px;overflow-wrap:anywhere}
 .switch-spaced{margin-bottom:6px}
+
+/* SETTINGS: the activity log card (activity_log.js) */
+.settings-grid #activity-card{grid-column:1/-1}
+.activity-summary div{margin-bottom:3px;overflow-wrap:anywhere}
+.activity-checked{margin:8px 0 0;overflow-wrap:anywhere}
+.activity-current label{display:block;font-size:11px;margin-bottom:4px}
+.activity-current{margin-bottom:8px}
+.activity-scroll{max-height:340px;overflow:auto;margin-top:10px;border-top:1px solid var(--bd)}
+.activity-records{width:100%;border-collapse:collapse;font-size:12px}
+.activity-records th{text-align:left;font-weight:600;color:var(--tx2);position:sticky;top:0;background:var(--card);padding:6px 10px 6px 0}
+.activity-records td{vertical-align:top;padding:4px 10px 4px 0;border-top:1px solid var(--bd)}
+.activity-when{white-space:nowrap;color:var(--dim)}
+.activity-what{overflow-wrap:anywhere}

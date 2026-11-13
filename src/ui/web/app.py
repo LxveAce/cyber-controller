@@ -63,6 +63,7 @@ from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, Macr
 from src.core.nodes_controller import NodesController
 from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
+from src.ui.web import activity_api
 from src.ui.web import gate_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
@@ -70,6 +71,7 @@ from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
 from src.ui.web import ruview_api
 from src.security import web_lockout
+from src.security.audit_trail import AuditTrail
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
     RateLimiter,
@@ -579,6 +581,12 @@ def create_app(
 
     gate_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    # A sink that only takes records (a test's stand-in) is no log that can be shown.
+    activity_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+        trail=audit if isinstance(audit, AuditTrail) else None,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     # ── async "Get tools" job service (owner-bound, polling) ──────────────────────────────────────────
