@@ -1,7 +1,9 @@
-/* The Recon view: scans run by the user's own Nmap or by the built-in scanner.
+/* The Recon view: scans run by the user's own Nmap or by the built-in scanner, what a board
+ * that runs Marauder hears over the air, and the inventory of everything that was kept.
  *
  * Everything the server sends is checked before it is used, and everything a scan found goes
- * into the page as text: host names, banners and script output come from the network.
+ * into the page as text: host names, banners and script output come from the network, and
+ * network and device names come from the air.
  * The pure part (validation, the state reducer, sorting, filtering, wording) runs under Node
  * for the tests. mount() does the DOM and the timers and nothing else.
  */
@@ -34,6 +36,9 @@
   const STATES = ["running", "done", "cancelled", "failed", "interrupted"];
   const ENGINES = ["nmap", "builtin", "import", "radio"];
   const LEVELS = ["routine", "intrusive", "disruptive"];
+  const SIGHTING_KINDS = ["ap", "station", "probe", "ble_device", "ble_report"];
+  // The commands of a survey: a scan of the radio engine that listens, and finds no hosts.
+  const SURVEY_COMMANDS = ["scanall", "sniffbt"];
   const UNREADABLE = "The app sent an answer this page could not read.";
 
   const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -47,8 +52,14 @@
   function parseEngines(value) {
     need(isRecord(value) && isRecord(value.nmap) && isRecord(value.builtin));
     need(typeof value.nmap.available === "boolean");
+    // The boards that can listen. An answer that names none has none.
+    const boards = value.radio === undefined ? [] : (need(isRecord(value.radio)),
+      list(value.radio.boards, board => {
+        need(isRecord(board) && text(board.port) !== "");
+        return { port: board.port, version: text(board.version) };
+      }));
     return { nmap: { available: value.nmap.available, path: text(value.nmap.path),
-      version: text(value.nmap.version) } };
+      version: text(value.nmap.version) }, boards };
   }
 
   function parseProfiles(value) {
@@ -133,11 +144,45 @@
     });
   }
 
+  /* What a board heard. The name is whatever was in the air. */
+  function parseSighting(value) {
+    need(isRecord(value) && SIGHTING_KINDS.includes(value.kind));
+    return { kind: value.kind, address: text(value.address), name: text(value.name),
+      channel: maybe(value.channel, number), rssi: maybe(value.rssi, number),
+      best: maybe(value.rssi_best, number), ap: text(value.ap), rows: number(value.rows),
+      firstSeen: text(value.first_seen), lastSeen: text(value.last_seen) };
+  }
+
   function parseScan(value) {
     need(isRecord(value) && isRecord(value.scan));
     const scan = parseSummary(value.scan);
     scan.hosts = list(value.scan.hosts, parseHost);
+    // A scan that is no survey comes with none of these, or with an empty list.
+    scan.sightings = value.sightings === undefined ? [] : list(value.sightings, parseSighting);
+    scan.notKept = value.sightings_not_kept === undefined ? 0 : number(value.sightings_not_kept);
+    scan.sightingsUnreadable = value.sightings_unreadable === true;
     return { scan, progress: parseProgress(value.progress) };
+  }
+
+  function parseInventory(value) {
+    need(isRecord(value));
+    return {
+      hosts: list(value.hosts, raw => {
+        need(isRecord(raw));
+        return { key: text(raw.key), host: parseHost(raw.host), scans: texts(raw.scans),
+          firstSeen: maybe(raw.first_seen, text), lastSeen: maybe(raw.last_seen, text),
+          macs: texts(raw.macs) };
+      }),
+      sightings: list(value.sightings, raw => {
+        need(isRecord(raw));
+        return { ...parseSighting(raw.sighting), scans: texts(raw.scans) };
+      }),
+      links: list(value.links, raw => {
+        need(isRecord(raw) && SIGHTING_KINDS.includes(raw.kind));
+        return { host: text(raw.host), kind: raw.kind, address: text(raw.address), by: text(raw.by) };
+      }),
+      unreadable: texts(value.unreadable),
+    };
   }
 
   function parseStarted(value) { need(isRecord(value)); return parseSummary(value.scan); }
@@ -293,15 +338,119 @@
     return up + (up === 1 ? " host up" : " hosts up");
   }
 
+  /* A survey listens through a board and finds sightings, not hosts. */
+  function isSurvey(scan) {
+    return scan.engine === "radio" && SURVEY_COMMANDS.includes(scan.command);
+  }
+
+  function sightingCount(scan) {
+    if (!scan.sightings) return "";
+    return scan.sightings.length + (scan.sightings.length === 1 ? " sighting" : " sightings");
+  }
+
   function describeState(scan) {
-    const count = hostCount(scan);
-    if (scan.state === "running") return "Running" + (count ? ". " + count + " so far." : ".");
-    if (scan.state === "done") return "Done" + (count ? ". " + count + "." : ".");
+    const survey = isSurvey(scan);
+    const count = survey ? sightingCount(scan) : hostCount(scan);
+    if (scan.state === "running") {
+      return (survey ? "Listening" : "Running") + (count ? ". " + count + " so far." : ".");
+    }
+    if (scan.state === "done") {
+      return "Done" + (count ? ". " + count + "." : ".") + (scan.message ? " " + scan.message : "");
+    }
     if (scan.state === "cancelled") {
       return "Cancelled. What it found before that is kept" + (count ? ": " + count + "." : ".");
     }
     if (scan.state === "failed") return "Failed. " + (scan.message || "The scanner gave no reason.");
-    return "Interrupted. The app closed while this scan was running.";
+    return "Interrupted. " + (scan.message || "The app closed while this scan was running.");
+  }
+
+  // ── sightings: what a board heard ───────────────────────────────────────────
+  // What each kind is called, one and many, the columns it has, and what its name is the name
+  // of. A kind gets no column that it never fills.
+  const KINDS = {
+    ap: { one: "access point", many: "access points", name: "Network name",
+      columns: ["address", "name", "channel", "signal"] },
+    station: { one: "station", many: "stations", columns: ["address", "ap"] },
+    probe: { one: "probe request", many: "probe requests", name: "Asked for",
+      columns: ["address", "name", "channel", "signal"] },
+    ble_device: { one: "Bluetooth device", many: "Bluetooth devices", name: "Name",
+      columns: ["address", "name", "signal"] },
+    ble_report: { one: "Bluetooth report", many: "Bluetooth reports", name: "Label",
+      columns: ["name", "signal"] },
+  };
+  // WiFiScan.cpp:1443-1452 prints the name, or else the address, after the same word.
+  const REPORT_NOTE = "A Bluetooth report is what the board printed for an advertisement: its " +
+    "name, or its address where it had no name. The row does not say which, so a report is " +
+    "counted and is not taken for a device.";
+  const capital = words => words.charAt(0).toUpperCase() + words.slice(1);
+  const countOf = (count, kind) => count + " " + (count === 1 ? KINDS[kind].one : KINDS[kind].many);
+
+  /* By kind, then the strongest first. One with no signal comes after those with one. */
+  function sortSightings(sightings) {
+    const strength = seen => seen.best === null ? -Infinity : seen.best;
+    const name = seen => seen.address + " " + seen.name + " " + seen.ap;
+    return sightings.slice().sort((a, b) =>
+      SIGHTING_KINDS.indexOf(a.kind) - SIGHTING_KINDS.indexOf(b.kind) ||
+      (strength(b) === strength(a) ? 0 : strength(b) - strength(a)) ||
+      (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+  }
+
+  /* The sightings of each kind there is, in the order of the kinds, each kind sorted. */
+  function groupSightings(sightings) {
+    const sorted = sortSightings(sightings);
+    return SIGHTING_KINDS
+      .map(kind => ({ kind, sightings: sorted.filter(seen => seen.kind === kind) }))
+      .filter(group => group.sightings.length);
+  }
+
+  function signal(seen) {
+    if (seen.rssi === null) return "";
+    const best = seen.best !== null && seen.best !== seen.rssi ? " (best " + seen.best + ")" : "";
+    return seen.rssi + " dBm" + best;
+  }
+
+  /* When a sighting was heard: one time, or the first and the last where they differ. */
+  function heard(seen, now) {
+    const first = localTime(seen.firstSeen, now), last = localTime(seen.lastSeen, now);
+    return !first || !last || first === last ? last || first : first + " to " + last;
+  }
+
+  /* What a scan was pointed at: its targets, or for a survey the board that listened. */
+  function subject(scan) { return isSurvey(scan) ? scan.scanner : scan.targets.join(" "); }
+
+  /* The files a scan can be saved as. Only Nmap writes Nmap XML, and an import is one. */
+  function exportsOf(scan) {
+    return scan.engine === "nmap" || scan.engine === "import" ? ["xml", "json", "csv"]
+      : ["json", "csv"];
+  }
+
+  /* What to say of a survey that was full before it ended. */
+  function notKeptLine(count) {
+    return "This survey is full. " + count + (count === 1
+      ? " row of something it had not heard before was not kept."
+      : " rows of things it had not heard before were not kept.");
+  }
+
+  /* The tabs a scan has, in order. A survey has no hosts, and a scan of hosts no sightings. */
+  function tabsFor(scan) {
+    if (isSurvey(scan)) return ["sightings", "output"];
+    const sightings = scan.sightings && scan.sightings.length ? ["sightings"] : [];
+    return ["hosts", "services", "host", ...sightings, "output", "compare"];
+  }
+
+  /* For each host, the sightings that carry one of its hardware addresses, in words. For each
+     sighting, by its kind and address, the hosts. Maps: a key comes from the network. */
+  function linksOf(inventory) {
+    const byHost = new Map(), bySighting = new Map(), names = new Map();
+    const add = (map, key, value) => { map.set(key, [...(map.get(key) || []), value]); };
+    for (const seen of inventory.sightings) names.set(seen.kind + " " + seen.address, seen.name);
+    for (const link of inventory.links) {
+      const key = link.kind + " " + link.address;
+      add(byHost, link.host, capital(KINDS[link.kind].one) + " " + link.address +
+        (names.get(key) ? " (" + names.get(key) + ")" : ""));
+      add(bySighting, key, link.host);
+    }
+    return { byHost, bySighting };
   }
 
   function describeProgress(progress) {
@@ -315,8 +464,10 @@
 
   /* When the scan started, in local time. An imported file can be years old, so anything
      that is not from today carries its date. */
-  function startedTime(scan, now) {
-    const when = scan.startedAt ? new Date(scan.startedAt) : null;
+  function startedTime(scan, now) { return localTime(scan.startedAt, now); }
+
+  function localTime(iso, now) {
+    const when = iso ? new Date(iso) : null;
     if (!when || Number.isNaN(when.getTime())) return "";
     const two = n => String(n).padStart(2, "0");
     const day = date => date.getFullYear() + "-" + two(date.getMonth() + 1) + "-" + two(date.getDate());
@@ -376,6 +527,7 @@
         if (action.scan.id !== state.selected) return state;      // an answer for another scan
         const summary = { ...action.scan };
         delete summary.hosts;
+        delete summary.sightings;
         const hostKey = action.scan.hosts.some(host => host.key === state.hostKey) ? state.hostKey : null;
         return { ...state, scan: action.scan, progress: action.progress, hostKey,
           scans: state.scans.map(scan => scan.id === summary.id ? summary : scan) };
@@ -402,8 +554,12 @@
   const NO_ANSWER = "The app did not answer. Check that Cyber Controller is still running.";
   const NMAP_MISSING = "Nmap is not installed. The built-in scanner does TCP connect scans and " +
     "service detection. Install Nmap from nmap.org for everything else.";
-  const TABS = [["hosts", "Hosts"], ["services", "Services"], ["host", "Host"], ["output", "Output"],
-    ["compare", "Compare"]];
+  const TABS = [["hosts", "Hosts"], ["services", "Services"], ["host", "Host"],
+    ["sightings", "Sightings"], ["output", "Output"], ["compare", "Compare"]];
+  const RADIO = "radio:";          // an engine choice that is a board: this, then its port
+  const LINK_NOTE = "A host and a sighting are linked when they carry the same hardware " +
+    "address. That is an inference: an address can be random, shared or copied.";
+  const SECONDS_HELP = "Leave it empty to listen until you stop it.";
   const HOST_COLUMNS = [["address", "Address"], ["name", "Name"], ["hardware", "Hardware"],
     ["os", "OS"], ["open", "Open ports"]];
   const SCAN_POLL_MS = 2000, OUTPUT_POLL_MS = 1000, CHECK_PAUSE_MS = 500;
@@ -412,7 +568,8 @@
   function mount(doc, root, deps) {
     let state = initial();
     const ui = { engines: null, engine: "builtin", tab: "hosts", filter: "", sort: "address",
-      descending: false, showDown: false, loaded: false, check: null };
+      descending: false, showDown: false, loaded: false, check: null, profiles: false,
+      inventory: null, mode: "wifi" };
     const timers = { scan: null, output: null, check: null };
     const busy = { scan: false, output: false };
     let checkAsked = 0;
@@ -473,6 +630,11 @@
     const ports = el("input", { class: "field mono", id: "recon-ports", type: "text",
       autocomplete: "off", spellcheck: "false", value: "common",
       "aria-describedby": "recon-check recon-ports-help" });
+    const radioMode = el("select", { class: "field", id: "recon-radio-mode" },
+      el("option", { value: "wifi", text: "Wi-Fi: access points and stations" }),
+      el("option", { value: "bluetooth", text: "Bluetooth" }));
+    const radioSeconds = el("input", { class: "field mono", id: "recon-radio-seconds", type: "text",
+      inputmode: "numeric", autocomplete: "off", "aria-describedby": "recon-check recon-seconds-help" });
     const discovery = el("input", { id: "recon-discovery", type: "checkbox", checked: true });
     const identify = el("input", { id: "recon-identify", type: "checkbox", checked: true });
     const scanButton = el("button", { class: "btn acc", id: "recon-scan", type: "button",
@@ -499,7 +661,14 @@
         text: "common, or a list such as 22,80,8000-8100" })),
       el("label", { class: "recon-check" }, discovery, el("span", { text: "Find live hosts first" })),
       el("label", { class: "recon-check" }, identify, el("span", { text: "Identify services" })));
+    const radioFields = el("div", { class: "recon-fields recon-top", hidden: true },
+      field("Listen for", radioMode),
+      field("Stop after (seconds)", radioSeconds, el("div", { class: "footnote",
+        id: "recon-seconds-help", text: SECONDS_HELP })));
+    const targetsField = field("Targets", targets);
     const scanList = el("div", { class: "recon-scan-list" });
+    const inventoryButton = el("button", { class: "btn sm", type: "button", id: "recon-inventory",
+      text: "Inventory", "aria-pressed": "false", onclick: showInventory });
     // Out of the tab order: the Import button beside it is the one control for this.
     const fileInput = el("input", { type: "file", id: "recon-import-file", class: "visually-hidden",
       accept: ".xml,text/xml,application/xml", "aria-label": "Nmap XML file to import",
@@ -533,8 +702,8 @@
     root.replaceChildren(
       live,
       el("div", { class: "card recon-form" },
-        el("div", { class: "recon-fields" }, field("Targets", targets), field("Engine", engine)),
-        nmapFields, builtinFields, error, checkLines,
+        el("div", { class: "recon-fields" }, targetsField, field("Engine", engine)),
+        nmapFields, builtinFields, radioFields, error, checkLines,
         // The Scan button comes after the options, so the keyboard reaches them first.
         el("div", { class: "recon-row recon-actions" }, scanButton,
           el("span", { class: "footnote", id: "recon-authorized",
@@ -543,55 +712,78 @@
       el("div", { class: "recon-layout" },
         el("div", { class: "card recon-scans" },
           el("h3", {}, el("span", { class: "t", text: "Scans" })),
-          el("button", { class: "btn sm", type: "button", text: "Import Nmap XML…",
-            onclick: () => fileInput.click() }),
+          el("div", { class: "recon-row" },
+            el("button", { class: "btn sm", type: "button", text: "Import Nmap XML…",
+              onclick: () => fileInput.click() }),
+            inventoryButton),
           fileInput, importStatus, scanList),
         el("div", { class: "card recon-result" }, header, tabList, hostsBar, body)));
 
     engine.addEventListener("change", () => { ui.engine = engine.value; renderForm(); askCheck(); });
     profile.addEventListener("change", () => { command.value = profile.value; askCheck(); });
-    for (const input of [targets, command, ports]) input.addEventListener("input", askCheck);
+    for (const input of [targets, command, ports, radioSeconds]) input.addEventListener("input", askCheck);
     for (const input of [discovery, identify]) input.addEventListener("change", askCheck);
+    radioMode.addEventListener("change", () => { ui.mode = radioMode.value; askCheck(); });
     targets.addEventListener("keydown", event => { if (event.key === "Enter") start(false); });
 
     function dispatch(action) { state = reduce(state, action); }
     function announce(sentence) { live.textContent = sentence; }
     function fieldError(sentence, input) {
       error.textContent = sentence;
-      for (const control of [targets, command, ports]) {
+      for (const control of [targets, command, ports, engine, radioMode, radioSeconds]) {
         if (control === input) control.setAttribute("aria-invalid", "true");
         else control.removeAttribute("aria-invalid");
       }
     }
 
     // ── the form ──
+    const onBoard = () => ui.engine.startsWith(RADIO);
+    const inputFor = refusal => ({ targets, command, options: ports, board: engine, mode: radioMode,
+      seconds: radioSeconds })[refusal.field] || (refusal.error === "board" ? engine : null);
+
     function renderForm() {
       const nmap = ui.engines && ui.engines.nmap.available;
       nmapFields.hidden = ui.engine !== "nmap";
       builtinFields.hidden = ui.engine !== "builtin";
+      radioFields.hidden = !onBoard();
+      radioMode.value = ui.mode;
+      targetsField.hidden = onBoard();          // a board listens to what is there, not to targets
+      scanButton.textContent = onBoard() ? "Listen" : "Scan";
       nmapMissing.hidden = !ui.engines || nmap;
     }
 
     function request() {
+      if (onBoard()) {
+        const seconds = radioSeconds.value.trim();
+        return { engine: "radio", board: ui.engine.slice(RADIO.length), mode: ui.mode,
+          ...(seconds ? { seconds: Number(seconds) } : {}) };
+      }
       const base = { engine: ui.engine, targets: targets.value.trim() };
       if (ui.engine === "nmap") return { ...base, command: command.value.trim() };
       return { ...base, options: { ports: ports.value.trim() || "common",
         discovery: discovery.checked, services: identify.checked } };
     }
 
+    /* What is wrong with the form before anything is sent, as [sentence, field], or null. */
+    function unsendable() {
+      if (!onBoard()) return targets.value.trim() ? null : ["Enter the targets.", targets];
+      const seconds = radioSeconds.value.trim();
+      return !seconds || /^[0-9]{1,5}$/.test(seconds) ? null
+        : ["Type a whole number of seconds. " + SECONDS_HELP, radioSeconds];
+    }
+
     /* After a pause in typing, ask what the scan would do and show the answer under the field. */
     function askCheck() {
       deps.clearTimeout(timers.check);
       fieldError("", null);
-      if (!targets.value.trim()) { checkLines.replaceChildren(); return; }
+      if (unsendable()) { checkLines.replaceChildren(); return; }
       timers.check = deps.setTimeout(() => {
         const asked = ++checkAsked;
         call("POST", "/api/recon/check", request()).then(reply => {
           if (asked !== checkAsked) return;           // an older question answered late
           const got = read(reply, parseCheck);
           if (got.error) {
-            const refusal = got.refusal;
-            fieldError(got.error, { targets, command, options: ports }[refusal.field] || null);
+            fieldError(got.error, inputFor(got.refusal));
             checkLines.replaceChildren();
             return;
           }
@@ -601,7 +793,8 @@
     }
 
     function start(confirmed) {
-      if (!targets.value.trim()) { fieldError("Enter the targets.", targets); targets.focus(); return; }
+      const wrong = unsendable();
+      if (wrong) { fieldError(wrong[0], wrong[1]); wrong[1].focus(); return; }
       scanButton.disabled = true;
       const body = confirmed ? { ...request(), confirm: true } : request();
       call("POST", "/api/recon/scans", body).then(reply => {
@@ -610,13 +803,16 @@
         if (got.error) {
           const refusal = got.refusal;
           if (refusal.error === "confirm_required") { askToRun(refusal); return; }
-          fieldError(got.error, { targets, command, options: ports }[refusal.field] || null);
+          fieldError(got.error, inputFor(refusal));
+          if (refusal.error === "board") loadEngines();      // it may be gone from the list
           return;
         }
         fieldError("", null);
         dispatch({ type: "started", scan: got.value });
-        ui.tab = "output";
-        announce("Scan started.");
+        // A scan's hosts take a while, so its output is shown first. A survey hears at once.
+        ui.tab = isSurvey(got.value) ? "sightings" : "output";
+        ui.inventory = null;
+        announce(isSurvey(got.value) ? "Listening started." : "Scan started.");
         render();
         poll();
       });
@@ -673,12 +869,26 @@
         options.push(el("option", { value: "nmap", text: "Nmap " + engines.nmap.version }));
       }
       options.push(el("option", { value: "builtin", text: "Built-in scanner" }));
-      engine.replaceChildren(...options);
-      if (first || (ui.engine === "nmap" && !engines.nmap.available)) {
-        ui.engine = engines.nmap.available ? "nmap" : "builtin";
+      for (const board of engines.boards) {
+        // Only boards that run Marauder are offered, so the option can say so.
+        options.push(el("option", { value: RADIO + board.port,
+          text: "Marauder board on " + board.port + (board.version ? " (" + board.version + ")" : "") }));
       }
+      engine.replaceChildren(...options);
+      const gone = !options.some(option => option.value === ui.engine);    // Nmap, or a board
+      if (first || gone) ui.engine = engines.nmap.available ? "nmap" : "builtin";
+      if (gone) engine.removeAttribute("aria-invalid");       // the choice it was said of is gone
       engine.value = ui.engine;
       renderForm();
+    }
+
+    /* Asked each time the view is shown: a board may have been connected since. */
+    function loadEngines() {
+      call("GET", "/api/recon/engines").then(reply => {
+        const got = read(reply, parseEngines);
+        if (got.error) { if (!ui.engines) fieldError(got.error, null); return; }
+        applyEngines(got.value);
+      });
     }
 
     // ── scans on the left ──
@@ -693,15 +903,100 @@
         "aria-pressed": scan.id === state.selected ? "true" : "false",
         onclick: () => select(scan.id) },
       el("span", { class: "recon-scan-title", text: [startedTime(scan), scan.label].filter(Boolean).join(" ") }),
-      el("span", { class: "dim mono", text: scan.targets.join(" ") }),
+      el("span", { class: "dim mono", text: subject(scan) }),
       el("span", { class: "dim", text: describeState(scan) }))));
     }
 
     function select(id) {
       dispatch({ type: "select", id });
       ui.tab = "hosts";
+      ui.inventory = null;
       render();
       poll();
+    }
+
+    // ── the inventory: everything that was kept, in one view ──
+    function showInventory() {
+      stopPolling();
+      dispatch({ type: "select", id: null });
+      ui.inventory = { loading: true };
+      render();
+      call("GET", "/api/recon/inventory").then(reply => {
+        if (!ui.inventory) return;                      // a scan was selected in the meantime
+        const got = read(reply, parseInventory);
+        ui.inventory = got.error ? { error: got.error } : { data: got.value };
+        renderResult();
+      });
+    }
+
+    // One table for each kind of sighting there is, with the columns that kind has.
+    const NO_NAME = { ap: "(hidden)", probe: "(any network)" };
+    const SIGHTING_CELLS = {
+      address: { head: () => "Address", cell: seen => cell(seen.address, "mono") },
+      // A name is whatever was in the air, and can be long: it wraps inside its own cell.
+      name: { head: kind => KINDS[kind].name, cell: seen => seen.name
+        ? el("td", {}, el("span", { class: "recon-air", text: seen.name }))
+        : cell(NO_NAME[seen.kind] || "", "dim") },
+      channel: { head: () => "Channel", numeric: true,
+        cell: seen => cell(seen.channel === null ? "" : String(seen.channel), "r") },
+      signal: { head: () => "Signal", numeric: true, cell: seen => cell(signal(seen), "r") },
+      ap: { head: () => "Seen with", cell: seen => cell(seen.ap, "mono") },
+    };
+
+    /* *more* gives the columns a view adds to those of a kind: { head, numeric, cell }. */
+    function sightingTables(sightings, labelEnd, more) {
+      const parts = [];
+      for (const group of groupSightings(sightings)) {
+        const columns = [...KINDS[group.kind].columns.map(id => ({ ...SIGHTING_CELLS[id],
+          head: SIGHTING_CELLS[id].head(group.kind) })), ...more(group)];
+        parts.push(line("recon-state", countOf(group.sightings.length, group.kind)),
+          table(capital(KINDS[group.kind].many) + labelEnd,
+            columns.map(column => (column.numeric ? numHead : head)(column.head)),
+            group.sightings.map(seen => el("tr", {}, ...columns.map(column => column.cell(seen))))));
+        if (group.kind === "ble_report") parts.push(line("footnote", REPORT_NOTE));
+      }
+      return parts;
+    }
+
+    function inventoryPanel(found) {
+      const links = linksOf(found);
+      const parts = found.unreadable.length
+        ? [line("recon-error", found.unreadable.length + (found.unreadable.length === 1
+          ? " scan could not be read and is left out: " : " scans could not be read and are left out: ") +
+          found.unreadable.join(", "))] : [];
+      if (!found.hosts.length && !found.sightings.length) {
+        return [...parts, line("dim", "Nothing is kept yet. Scans and surveys that have " +
+          "ended are gathered here.")];
+      }
+      if (found.hosts.length) {
+        const rows = [];
+        for (const known of found.hosts) {
+          rows.push(el("tr", {},
+            cell(address(known.host) || known.key, "mono"), cell(known.host.hostnames[0] || ""),
+            cell(hardware(known.host)),
+            cell(known.host.status === "up" ? String(openPorts(known.host)) : known.host.status, "r"),
+            cell(String(known.scans.length), "r"), cell(localTime(known.lastSeen))));
+          // What it is linked to goes under it: a column of it would be the widest by far.
+          const linked = links.byHost.get(known.key);
+          if (linked) {
+            rows.push(el("tr", {}, el("td", { colspan: "6" },
+              el("span", { class: "dim", text: "Seen over the air (inferred): " }),
+              el("span", { text: linked.join(", ") }))));
+          }
+        }
+        parts.push(line("recon-state", found.hosts.length + (found.hosts.length === 1 ? " host" : " hosts")),
+          table("Hosts in the inventory", [head("Address"), head("Name"), head("Hardware"),
+            numHead("Open ports"), numHead("Scans"), head("Last scanned")], rows));
+      }
+      const hostsOf = seen => links.bySighting.get(seen.kind + " " + seen.address) || [];
+      parts.push(...sightingTables(found.sightings, " in the inventory", group => [
+        { head: "Surveys", numeric: true, cell: seen => cell(String(seen.scans.length), "r") },
+        { head: "Last heard", cell: seen => cell(localTime(seen.lastSeen)) },
+        // Only in a table where something is linked: an empty column says nothing.
+        ...(group.sightings.some(seen => hostsOf(seen).length)
+          ? [{ head: "Host (inferred)", cell: seen => cell(hostsOf(seen).join(", "), "mono") }] : [])]));
+      if (found.links.length) parts.push(line("footnote", LINK_NOTE));
+      return parts;
     }
 
     function refreshList() {
@@ -726,6 +1021,7 @@
           importStatus.textContent = "";
           dispatch({ type: "started", scan: got.value });
           ui.tab = "hosts";
+          ui.inventory = null;
           announce("Imported " + got.value.label + ".");
           render();
           poll();
@@ -737,6 +1033,19 @@
 
     function renderResult() {
       const scan = state.scan || current();
+      inventoryButton.setAttribute("aria-pressed", ui.inventory ? "true" : "false");
+      if (ui.inventory) {
+        tabList.hidden = hostsBar.hidden = true;
+        body.hidden = false;
+        body.removeAttribute("aria-labelledby");
+        header.replaceChildren(el("div", { class: "recon-row" },
+          el("h3", {}, el("span", { class: "t", text: "Inventory" })),
+          el("span", { class: "dim", text: "The hosts of every scan and what every survey heard." })));
+        redraw(ui.inventory.loading ? [line("dim", "Loading…")]
+          : ui.inventory.error ? [line("recon-error", ui.inventory.error)]
+            : inventoryPanel(ui.inventory.data));
+        return;
+      }
       tabList.hidden = hostsBar.hidden = body.hidden = !scan;
       if (!scan) {
         header.replaceChildren(line("dim", state.scans.length
@@ -757,24 +1066,34 @@
       const parts = [
         el("div", { class: "recon-row" },
           el("h3", {}, el("span", { class: "t", text: scan.label || "Scan" })),
-          el("span", { class: "dim mono", text: scan.command })),
+          el("span", { class: "dim mono",
+            text: isSurvey(scan) ? scan.scanner + " · " + scan.command : scan.command })),
         line("recon-state", describeState(scan))];
       if (running) {
         parts.push(el("div", { class: "recon-row" }, bar,
           el("span", { class: "dim", text: describeProgress(state.progress) }),
-          el("button", { class: "btn danger sm", type: "button", text: "Cancel scan",
-            onclick: cancelScan })));
+          el("button", { class: "btn danger sm", type: "button",
+            text: isSurvey(scan) ? "Stop listening" : "Cancel scan", onclick: cancelScan })));
       }
+      if (scan.sightingsUnreadable) {
+        parts.push(line("recon-error", "This survey's saved sightings could not be read."));
+      }
+      // While it runs. Once it has ended the scan carries a warning that says the same.
+      if (scan.notKept && running) parts.push(line("footnote", notKeptLine(scan.notKept)));
       parts.push(...scan.warnings.map(text => line("footnote", text)),
         el("div", { class: "recon-row" },
           el("span", { class: "dim", text: "Export" }),
-          ...["xml", "json", "csv"].map(kind => el("a", { class: "btn sm", download: "",
+          ...exportsOf(scan).map(kind => el("a", { class: "btn sm", download: "",
             href: base + "/export?format=" + kind, text: kind.toUpperCase() })),
-          el("button", { class: "btn danger sm", type: "button", text: "Delete scan",
+          el("button", { class: "btn danger sm", type: "button",
+            text: isSurvey(scan) ? "Delete survey" : "Delete scan",
             disabled: running, onclick: () => askToDelete(scan) })));
       header.replaceChildren(...parts);
+      const shown = tabsFor(scan);
+      if (!shown.includes(ui.tab)) ui.tab = shown[0];
       tabButtons.forEach((button, index) => {
         const on = TABS[index][0] === ui.tab;
+        button.hidden = !shown.includes(TABS[index][0]);
         button.className = on ? "on" : "";
         button.setAttribute("aria-selected", on ? "true" : "false");
         button.setAttribute("tabindex", on ? "0" : "-1");
@@ -788,11 +1107,10 @@
       const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
       if (!step) return;
       event.preventDefault();
-      const at = TABS.findIndex(tab => tab[0] === id);
-      const next = (at + step + TABS.length) % TABS.length;
-      ui.tab = TABS[next][0];
+      const shown = tabsFor(state.scan || current());
+      ui.tab = shown[(shown.indexOf(id) + step + shown.length) % shown.length];
       renderResult();
-      tabButtons[next].focus();
+      tabButtons[TABS.findIndex(tab => tab[0] === ui.tab)].focus();
     }
 
     function table(label, heads, rows) {
@@ -800,12 +1118,37 @@
         el("table", {}, el("thead", {}, el("tr", {}, ...heads)), el("tbody", {}, ...rows)));
     }
     const head = text => el("th", { scope: "col", text });
+    const numHead = text => el("th", { scope: "col", class: "num", text });
 
     function renderPanel() {
       if (!state.scan) { body.replaceChildren(line("dim", "Loading…")); return; }
       const panels = { hosts: hostsPanel, services: servicesPanel, host: hostPanel,
-        output: outputPanel, compare: comparePanel };
-      body.replaceChildren(...panels[ui.tab]());
+        sightings: sightingsPanel, output: outputPanel, compare: comparePanel };
+      redraw(panels[ui.tab]());
+    }
+
+    /* Put *nodes* in the panel. A table that was there before keeps its place: a poll draws
+       the panel again, and must not scroll a wide table back to its first column. */
+    function redraw(nodes) {
+      const isTable = node => node.classList.contains("recon-table-scroll");
+      const place = {};
+      for (const old of Array.from(body.children).filter(isTable)) {
+        place[old.getAttribute("aria-label")] = [old.scrollLeft, old.scrollTop];
+      }
+      body.replaceChildren(...nodes);
+      for (const node of nodes.filter(isTable)) {
+        const was = place[node.getAttribute("aria-label")];
+        if (was) { node.scrollLeft = was[0]; node.scrollTop = was[1]; }
+      }
+    }
+
+    function sightingsPanel() {
+      const all = state.scan.sightings;
+      if (!all.length) {
+        return [line("dim", state.scan.state === "running"
+          ? "Nothing heard yet." : "This survey heard nothing.")];
+      }
+      return sightingTables(all, "", () => [{ head: "Heard", cell: seen => cell(heard(seen)) }]);
     }
 
     function hostsPanel() {
@@ -916,7 +1259,9 @@
     }
 
     function comparePanel() {
-      const others = state.scans.filter(scan => scan.id !== state.selected && scan.state !== "running");
+      // A survey has no hosts to compare.
+      const others = state.scans.filter(scan => scan.id !== state.selected &&
+        scan.state !== "running" && !isSurvey(scan));
       if (!others.length) return [line("dim", "There is no other finished scan to compare with.")];
       const pick = el("select", { class: "field", id: "recon-compare-with" },
         ...others.map(scan => el("option", { value: scan.id,
@@ -965,12 +1310,14 @@
     }
 
     function askToDelete(scan) {
-      dialog("Delete this scan?", [scan.label + " " + scan.targets.join(" "),
-        "Its hosts, output and files are removed from this computer."], "Delete scan", () => {
+      const survey = isSurvey(scan);
+      dialog(survey ? "Delete this survey?" : "Delete this scan?", [scan.label + " " + subject(scan),
+        "Its " + (survey ? "sightings" : "hosts") + ", output and files are removed from this " +
+        "computer."], survey ? "Delete survey" : "Delete scan", () => {
         call("DELETE", "/api/recon/scans/" + scan.id).then(reply => {
           if (!reply.ok) { announce(failure(reply)); return; }
           dispatch({ type: "deleted", id: scan.id });
-          announce("Scan deleted.");
+          announce(survey ? "Survey deleted." : "Scan deleted.");
           render();
         });
       });
@@ -1005,8 +1352,10 @@
         dispatch({ type: "scan", scan: got.value.scan, progress: got.value.progress });
         const now = got.value.scan.state;
         if (was === "running" && now !== "running") {
-          announce(now === "done" ? "Scan finished: " + (hostCount(got.value.scan) || "no hosts") + "."
-            : describeState(got.value.scan));
+          const ended = got.value.scan;
+          announce(now !== "done" ? describeState(ended)
+            : isSurvey(ended) ? "Listening stopped: " + sightingCount(ended) + "."
+              : "Scan finished: " + (hostCount(ended) || "no hosts") + ".");
         }
         render();
         if (now === "running") timers.scan = deps.setTimeout(() => pollScan(mine), SCAN_POLL_MS);
@@ -1037,20 +1386,19 @@
         deps.clearTimeout(timers.check);          // nobody is looking at the answer
         return;
       }
-      if (!ui.engines) {
-        call("GET", "/api/recon/engines").then(reply => {
-          const got = read(reply, parseEngines);
-          if (got.error) { fieldError(got.error, null); return; }
-          applyEngines(got.value);
-        });
+      loadEngines();
+      if (!ui.profiles) {
+        ui.profiles = true;
         call("GET", "/api/recon/profiles").then(reply => {
           const got = read(reply, parseProfiles);
-          if (got.error) return;
+          if (got.error) { ui.profiles = false; return; }
           profile.replaceChildren(...got.value.map(item => el("option", {
             value: item.args.join(" "), text: item.label, title: item.description })));
           if (!command.value && got.value.length) command.value = got.value[0].args.join(" ");
         });
       }
+      // Scans may have ended while the view was hidden, so the inventory is read again.
+      if (ui.inventory) { refreshList(); showInventory(); return; }
       refreshList().then(poll);
     }
 
@@ -1060,8 +1408,11 @@
 
   return {
     parseEngines, parseProfiles, parseCheck, parseSummary, parseScan, parseStarted, parseList,
-    parseOutput, parseCompare, parseRefusal, address, hardware, bestOs, openPorts, addressOrder,
-    sortHosts, filterHosts, services, duration, describeState, describeProgress, describeCheck,
-    startedTime, noHosts, hostCount, initial, reduce, mount, UNREADABLE, NO_ANSWER, NMAP_MISSING,
+    parseOutput, parseCompare, parseRefusal, parseSighting, parseInventory, address, hardware,
+    bestOs, openPorts, addressOrder, sortHosts, filterHosts, services, duration, describeState,
+    describeProgress, describeCheck, startedTime, localTime, noHosts, hostCount, isSurvey,
+    sightingCount, sortSightings, groupSightings, signal, heard, tabsFor, linksOf, subject,
+    exportsOf, notKeptLine, countOf, initial, reduce, mount, LINK_NOTE, REPORT_NOTE, UNREADABLE,
+    NO_ANSWER, NMAP_MISSING,
   };
 });

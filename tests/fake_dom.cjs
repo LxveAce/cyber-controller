@@ -7,7 +7,7 @@ class FakeNode {
     this.children = []; this.parentNode = null; this.attributes = {}; this.listeners = {};
     this.own = ""; this.className = ""; this.id = ""; this.hidden = false; this.disabled = false;
     this.value = ""; this.checked = false; this.open = false;
-    this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0;
+    this.scrollTop = 0; this.scrollLeft = 0; this.scrollHeight = 0; this.clientHeight = 0;
   }
   append(...nodes) { for (const node of nodes) { node.remove(); node.parentNode = this; this.children.push(node); } }
   appendChild(node) { this.append(node); return node; }
