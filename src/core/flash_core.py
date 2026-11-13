@@ -565,11 +565,16 @@ _FAMILY = re.compile(r"ESP8266|ESP32(?:-[A-Z]\d+)?")
 _FAMILIES = ("ESP32-C61", "ESP32-H21", "ESP32-S31", "ESP32-C2", "ESP32-C3", "ESP32-C5",
              "ESP32-C6", "ESP32-E22", "ESP32-H2", "ESP32-H4", "ESP32-P4", "ESP32-S2", "ESP32-S3",
              "ESP8266", "ESP32")
+#: How the name of a classic ESP32's part goes on after ``ESP32``, in esptool 4.7.0 and 5.3.0
+#: (``targets/esp32.py``, ``get_chip_description``): ESP32-D0WD, ESP32-D0WDQ6, ESP32-D0WDR2-V3,
+#: ESP32-D2WD, ESP32-S0WD, ESP32-S0WDQ6, ESP32-U4WDH, ESP32-PICO-D4, ESP32-PICO-V3.
+_CLASSIC_PARTS = ("-D0WD", "-D2WD", "-S0WD", "-U4WD", "-PICO")
 #: The id esptool takes after ``--chip`` for each of them.
 CHIP_IDS = tuple(family.replace("-", "").lower() for family in _FAMILIES)
 #: The two lines in which esptool says what chip it found, and the first word after the marker.
+#: A part esptool cannot place in its family is "Unknown ESP32-C3" there, or "unknown".
 _FAMILY_LINE = re.compile(r"^\s*Detecting chip type\.\.\.\s*(\S+)")
-_PART_LINE = re.compile(r"^\s*(?:Chip type:|Chip is)\s*(\S+)")
+_PART_LINE = re.compile(r"^\s*(?:Chip type:|Chip is)\s*(?:[Uu]nknown\s+)?(\S+)")
 
 
 def _chip_id(family: str) -> str:
@@ -579,10 +584,23 @@ def _chip_id(family: str) -> str:
 
 
 def _family_of_part(part: str) -> Optional[str]:
-    """The family a part belongs to, by the part's name: ``ESP32-C6FH4`` is an ``ESP32-C6``."""
+    """The family a part belongs to, by the part's name: ``ESP32-C6FH4`` is an ``ESP32-C6``.
+
+    A name that goes on with another digit belongs to a family this list does not have, and
+    is not read as the shorter one: an ``ESP32-C62`` is not an ``ESP32-C6``. A classic ESP32
+    is known by how esptool names its parts, so that the part of a family nobody here has
+    heard of is not taken for one. Such a part has no family here, and the board is then not
+    flashed. The family line, which esptool prints when it is told no chip, has no such limit.
+    """
     for family in _FAMILIES:
-        if part.startswith(family) and not part[len(family):len(family) + 1].isdigit():
-            return family
+        if not part.startswith(family):
+            continue
+        rest = part[len(family):]
+        if rest[:1].isdigit():
+            return None
+        if family == "ESP32" and rest and not rest.startswith(_CLASSIC_PARTS):
+            return None
+        return family
     return None
 
 

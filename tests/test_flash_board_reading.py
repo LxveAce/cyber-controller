@@ -119,13 +119,36 @@ def test_a_family_this_app_has_never_heard_of_is_read_by_esptools_rule(esptool):
     ("ESP32-C61HF4", "esp32c61"), ("ESP32-H21", "esp32h21"), ("ESP32-S31", "esp32s31"),
     ("ESP32-P4 (revision v1.0)", "esp32p4"), ("ESP8266EX", "esp8266"), ("ESP8285N08", None),
     ("an", None),
+    # Every name esptool 4.7.0 and 5.3.0 give the part of a classic ESP32.
+    ("ESP32-D0WD", "esp32"), ("ESP32-D0WDQ6-V3", "esp32"), ("ESP32-D0WDR2-V3", "esp32"),
+    ("ESP32-D2WD", "esp32"), ("ESP32-S0WDQ6", "esp32"), ("ESP32-PICO-V3", "esp32"),
+    ("ESP32-PICO-V3-02", "esp32"), ("ESP32", "esp32"),
+    # A part esptool cannot place in its family: "Unknown" in 5.3.0, "unknown" in 4.7.0.
+    ("Unknown ESP32 (revision v1.0)", "esp32"), ("unknown ESP32 (revision v1.0)", "esp32"),
+    ("Unknown ESP32-C3 (revision v0.4)", "esp32c3"), ("unknown ESP32-S31", "esp32s31"),
+    ("Unknown", None),
+    # A family this list does not have is no family, and above all not the nearest one.
+    ("ESP32-C62 (revision v1.0)", None), ("ESP32-S39", None), ("ESP32-H23FH4", None),
+    ("ESP32-C7FH4 (QFN32)", None), ("ESP32-X9", None), ("ESP321", None), ("ESP32-", None),
+    ("ESP82660", None),
 ])
 def test_with_no_family_line_the_part_is_read_for_its_family(esptool, part, chip):
     """esptool told a chip does not find the family out. The part's own line is what is left:
-    its name begins with the family's, and a classic ESP32's part with ESP32 and a dash."""
+    its name begins with the family's, and a classic ESP32's part goes on the way esptool
+    names those."""
     for marker in ("Chip is ", "Chip type:          "):
         esptool["lines"] = [marker + part]
         assert flash_core.read_board(PORT, lambda line: None).chip == chip
+
+
+def test_the_first_part_that_names_a_family_counts(esptool):
+    """esptool names the part once. Should a second line ever name one, it does not replace
+    the first, and a line that names no family does not stand in the way of the next."""
+    esptool["lines"] = ["Chip is ESP32-C3 (QFN32)", "Chip is ESP32-S3 (QFN56)"]
+    assert flash_core.read_board(PORT, lambda line: None).chip == "esp32c3"
+
+    esptool["lines"] = ["Chip is ESP8285N08", "Chip is ESP32-S3 (QFN56)"]
+    assert flash_core.read_board(PORT, lambda line: None).chip == "esp32s3"
 
 
 def test_the_family_line_goes_before_the_part(esptool):
@@ -158,7 +181,8 @@ def no_answer_on(port: str, version: int) -> list:
 
 @pytest.mark.parametrize("version", [4, 5])
 @pytest.mark.parametrize("port", [
-    "/dev/ESP32-S3", "/dev/ESP32", "/dev/serial/by-id/usb-Espressif_ESP32-S3_DevKit-if00"])
+    "/dev/ESP32-S3", "/dev/ESP32", "/dev/serial/by-id/usb-Espressif_ESP32-S3_DevKit-if00",
+    "ESP32-S3", "ESP32", "ESP8266"])
 def test_a_port_named_after_a_chip_is_not_a_board_that_answered(esptool, port, version):
     """The command is echoed into the log, and esptool prints the name of the port before it
     connects. A port can carry the name of what is plugged into it."""
