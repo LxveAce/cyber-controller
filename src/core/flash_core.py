@@ -538,35 +538,55 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     return proc.returncode
 
 
-def _chip_named_in(text: str) -> Optional[str]:
-    """The esptool chip id ('esp32', 'esp32s3', ...) of the chip esptool's output names, or None."""
-    for token, chip in (("ESP32-S3", "esp32s3"), ("ESP32-S2", "esp32s2"),
-                        ("ESP32-C6", "esp32c6"), ("ESP32-C5", "esp32c5"),
-                        ("ESP32-C3", "esp32c3"), ("ESP32-C2", "esp32c2"),
-                        ("ESP32-H2", "esp32h2"), ("ESP8266", "esp8266")):
-        if token in text:
-            return chip
-    if re.search(r"\bESP32\b", text):
-        return "esp32"
+#: esptool's name of a chip family: ESP8266, ESP32, or ESP32 with a letter and a number.
+_FAMILY = re.compile(r"ESP8266|ESP32(?:-[A-Z]\d+)?")
+#: The families esptool 5.3.0 has, the longer names first. Only the name of a part is read with
+#: them: ``ESP32-C6FH4`` begins with ``ESP32-C6``, and ``ESP32-D0WD-V3`` with ``ESP32``.
+_FAMILIES = ("ESP32-C61", "ESP32-H21", "ESP32-S31", "ESP32-C2", "ESP32-C3", "ESP32-C5",
+             "ESP32-C6", "ESP32-E22", "ESP32-H2", "ESP32-H4", "ESP32-P4", "ESP32-S2", "ESP32-S3",
+             "ESP8266", "ESP32")
+#: The two lines in which esptool says what chip it found, and the first word after the marker.
+_FAMILY_LINE = re.compile(r"^\s*Detecting chip type\.\.\.\s*(\S+)")
+_PART_LINE = re.compile(r"^\s*(?:Chip type:|Chip is)\s*(\S+)")
+
+
+def _chip_id(family: str) -> str:
+    """The id esptool takes after ``--chip`` for a family it names: ``ESP32-C61`` is
+    ``esp32c61``. That holds for every family esptool has."""
+    return family.replace("-", "").lower()
+
+
+def _family_of_part(part: str) -> Optional[str]:
+    """The family a part belongs to, by the part's name: ``ESP32-C6FH4`` is an ``ESP32-C6``."""
+    for family in _FAMILIES:
+        if part.startswith(family) and not part[len(family):len(family) + 1].isdigit():
+            return family
     return None
-
-
-#: The lines in which esptool says what chip it found. "Detecting chip type... ESP32-S3" gives
-#: the family as esptool names it, in 4 and in 5. "Chip is ..." in 4 and "Chip type: ..." in 5
-#: give the part. The first word after these is read for the chip, and no other line is:
-#: esptool prints the name of the port before it connects, and a port can be called after a
-#: chip.
-_CHIP_LINE = re.compile(r"^\s*(?:Detecting chip type\.\.\.|Chip type:|Chip is)\s*(\S+)")
 
 
 def _chip_said(lines) -> Optional[str]:
-    """The esptool chip id of the chip esptool said it found in *lines*, or None."""
+    """The esptool chip id of the chip esptool said it found in *lines*, or None.
+
+    esptool says it twice. Told no chip, it finds the family out and prints it on the line it
+    began with "Detecting chip type...". That word is esptool's own name of the family, in 4.7
+    and in 5, and its id is the name in small letters with the dash left out, also for a family
+    this app has never heard of. The part comes on a line of its own ("Chip is ..." in 4,
+    "Chip type: ..." in 5), and its family is read with the names esptool has today. The family
+    line is taken first, wherever it stands.
+
+    No other line is read. esptool prints the name of the port before it connects, and a port
+    can be called after a chip.
+    """
+    part = None
     for line in lines:
-        stated = _CHIP_LINE.match(_plain(line or ""))
-        chip = _chip_named_in(stated.group(1)) if stated else None
-        if chip:
-            return chip
-    return None
+        text = _plain(line or "")
+        family = _FAMILY_LINE.match(text)
+        if family and _FAMILY.fullmatch(family.group(1)):
+            return _chip_id(family.group(1))
+        stated = _PART_LINE.match(text)
+        if stated and part is None:
+            part = _family_of_part(stated.group(1))
+    return _chip_id(part) if part else None
 
 
 def _detect_chip(port: str, on_line: Line) -> Optional[str]:

@@ -80,6 +80,73 @@ def test_a_board_is_read_for_its_chip_and_its_flash_in_one_call(esptool, lines, 
     assert heard[1:] == lines and heard[0].startswith("$ "), "every line goes on to the log"
 
 
+#: esptool's name of each family it has in 5.3.0 (``esptool/targets/``), and the id it takes.
+FAMILIES = [("ESP8266", "esp8266"), ("ESP32", "esp32"), ("ESP32-C2", "esp32c2"),
+            ("ESP32-C3", "esp32c3"), ("ESP32-C5", "esp32c5"), ("ESP32-C6", "esp32c6"),
+            ("ESP32-C61", "esp32c61"), ("ESP32-E22", "esp32e22"), ("ESP32-H2", "esp32h2"),
+            ("ESP32-H21", "esp32h21"), ("ESP32-H4", "esp32h4"), ("ESP32-P4", "esp32p4"),
+            ("ESP32-S2", "esp32s2"), ("ESP32-S3", "esp32s3"), ("ESP32-S31", "esp32s31")]
+
+
+@pytest.mark.parametrize("name, chip", FAMILIES, ids=[name for name, _ in FAMILIES])
+def test_every_family_esptool_names_is_read_by_its_own_name(esptool, name, chip):
+    """Told no chip, esptool prints the family on the line it began with "Detecting chip
+    type...", in 4.7.0 (``cmds.py:99`` and ``:147``) and in 5.3.0 (``cmds.py:155``)."""
+    esptool["lines"] = ["Serial port " + PORT + ":", "Connecting....",
+                        "Detecting chip type... " + name, f"Connected to {name} on {PORT}:",
+                        f"Chip type:          {name} (revision v1.0)", "Detected flash size: 8MB"]
+
+    assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board(chip, 8)
+    assert flash_core.chip_label(chip) == name
+
+
+def test_a_family_this_app_has_never_heard_of_is_read_by_esptools_rule(esptool):
+    """The id esptool takes after --chip is its name of the family in small letters with the
+    dash left out. A family of a later esptool is read the same way, and a firmware then has
+    no build for it, which is said in its own words."""
+    esptool["lines"] = ["Detecting chip type... ESP32-X9", "Chip type:          ESP32-X9 (QFN48)"]
+
+    assert flash_core.read_board(PORT, lambda line: None).chip == "esp32x9"
+
+
+@pytest.mark.parametrize("part, chip", [
+    ("ESP32-D0WD-V3 (revision v3.1)", "esp32"), ("ESP32-D0WDQ6 (revision v1.0)", "esp32"),
+    ("ESP32-PICO-D4 (revision v1.1)", "esp32"), ("ESP32-S0WD (revision v1.0)", "esp32"),
+    ("ESP32-U4WDH (revision v3.0)", "esp32"), ("ESP32-S2FH4 (revision v0.0)", "esp32s2"),
+    ("ESP32-S3 (QFN56) (revision v0.2)", "esp32s3"),
+    ("ESP32-C3 (QFN32) (revision v0.4)", "esp32c3"),
+    ("ESP32-C6FH4 (QFN32) (revision v0.1)", "esp32c6"), ("ESP32-C61 (revision v1.0)", "esp32c61"),
+    ("ESP32-C61HF4", "esp32c61"), ("ESP32-H21", "esp32h21"), ("ESP32-S31", "esp32s31"),
+    ("ESP32-P4 (revision v1.0)", "esp32p4"), ("ESP8266EX", "esp8266"), ("ESP8285N08", None),
+    ("an", None),
+])
+def test_with_no_family_line_the_part_is_read_for_its_family(esptool, part, chip):
+    """esptool told a chip does not find the family out. The part's own line is what is left:
+    its name begins with the family's, and a classic ESP32's part with ESP32 and a dash."""
+    for marker in ("Chip is ", "Chip type:          "):
+        esptool["lines"] = [marker + part]
+        assert flash_core.read_board(PORT, lambda line: None).chip == chip
+
+
+def test_the_family_line_goes_before_the_part(esptool):
+    esptool["lines"] = ["Chip is ESP8285N08", "Detecting chip type... ESP8266"]
+    assert flash_core.read_board(PORT, lambda line: None).chip == "esp8266"
+
+    esptool["lines"] = ["Chip is ESP32-C6FH4", "Detecting chip type... ESP32-C61"]
+    assert flash_core.read_board(PORT, lambda line: None).chip == "esp32c61"
+
+
+@pytest.mark.parametrize("line", [
+    "Detecting chip type... Unsupported detection protocol, switching and trying again...",
+    "Detecting chip type...", "Detecting chip type... ESP32-", "Detecting chip type... ESP32-S",
+    "Detecting chip type... esp32", "Detecting chip type... ESP32-S3x",
+    "Detecting chip type...  Autodetection failed, trying again...",
+])
+def test_a_word_that_is_not_a_family_is_not_a_chip(esptool, line):
+    esptool["lines"] = [line]
+    assert flash_core.read_board(PORT, lambda line: None).chip is None
+
+
 def no_answer_on(port: str, version: int) -> list:
     """What esptool prints for a board that does not answer. It names the port first: with a
     colon in 5.3.0 (``__init__.py:1295``) and without one in 4.7.0 (``__init__.py:1015``)."""
