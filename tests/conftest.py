@@ -216,6 +216,34 @@ def _no_logging_left_behind():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_dialog_on_the_screen(monkeypatch):
+    """Keep every test from putting a native dialog on the screen.
+
+    The Windows build draws its dialogs itself (``src/ui/native``). A test that reached one
+    would open a window on the desktop of whoever runs the tests, and wait there for an answer
+    that nobody gives. Here a dialog is made only by a thread that has joined a desktop that is
+    never shown (``tests/support/hidden_desktop.py``). On any other thread it fails the test at
+    once, and no window is made.
+    """
+    if sys.platform != "win32":
+        return
+    from src.ui.native import win32_dialog
+    from tests.support import hidden_desktop
+
+    real = win32_dialog.run
+
+    def only_off_screen(*args, **kwargs):
+        if not hidden_desktop.this_thread_is_off_screen():
+            raise AssertionError(
+                "the test reached a real dialog on the screen: run it on a thread of "
+                "tests.support.hidden_desktop.HiddenDesktop, or stand in for "
+                "src.ui.native.win32_dialog.run")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(win32_dialog, "run", only_off_screen)
+
+
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 
