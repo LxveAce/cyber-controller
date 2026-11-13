@@ -466,14 +466,18 @@ def _plain(line: str) -> str:
 
 
 def _tool_environment() -> Dict[str, str]:
-    """The environment a tool is started in: this one, and a word that nobody is watching a
-    terminal.
+    """The environment a tool is started in: this one, a word that nobody is watching a
+    terminal, and the encoding its output is read in.
 
     esptool 5 writes for a terminal whenever TERM names one, also into a pipe: it takes back
     lines it printed, and draws the progress of a write on one line that ends when the write
     does. With NO_COLOR set it prints plain lines, one for each step of the progress.
+
+    A tool written in Python prints in the encoding it is told here, which is the one its
+    output is read in. esptool 5 prints the path of each file it writes, and a path can hold
+    any letter.
     """
-    return {**os.environ, "NO_COLOR": "1"}
+    return {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8:replace"}
 
 
 def _run_stream(argv: List[str], on_line: Line) -> int:
@@ -495,6 +499,7 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     try:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                                encoding="utf-8", errors="replace",
                                 env=_tool_environment())
     except FileNotFoundError as e:
         on_line(f"[error] {e}")

@@ -9,6 +9,7 @@ The child processes here are plain Python: no esptool is started and no port is 
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -43,6 +44,37 @@ def test_a_tool_is_told_that_nobody_watches_a_terminal(monkeypatch):
     lines = _run("import os; print(os.environ.get('NO_COLOR'), os.environ.get('TERM'))")
 
     assert lines[1] == "1 xterm-256color", "the rest of the environment is handed on as it is"
+
+
+def test_what_a_tool_is_told_does_not_change_this_process(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+
+    told = flash_core._tool_environment()
+
+    assert (told["NO_COLOR"], told["PYTHONIOENCODING"]) == ("1", "utf-8:replace")
+    assert "NO_COLOR" not in os.environ and "PYTHONIOENCODING" not in os.environ
+
+
+def test_a_tool_written_in_python_is_told_the_encoding_its_output_is_read_in():
+    """esptool 5 prints the path of each file it writes. A letter in a folder's name that the
+    system's code page does not have used to raise in the middle of the reading, and the
+    handler then killed esptool as its first region began."""
+    lines = _run("import sys; print(sys.stdout.encoding.lower(), chr(321) + 'ukasz', chr(1048))")
+
+    assert lines[1] == "utf-8 \u0141ukasz \u0418"
+
+
+def test_bytes_that_are_no_text_do_not_stop_the_reading():
+    """A tool that is not written in Python prints in a code page of its own."""
+    code = ("import sys; out = sys.stdout.buffer; "
+            "out.write(b'Writing C:/Users/\\x81ngel/fw.bin at 0x1000\\n'); "
+            "out.write(b'Hash of data verified.\\n')")
+
+    lines = _run(code)
+
+    assert lines[1].startswith("Writing C:/Users/") and lines[1].endswith("ngel/fw.bin at 0x1000")
+    assert lines[2] == "Hash of data verified."
 
 
 def test_a_plain_line_is_left_as_it_is():
