@@ -201,7 +201,7 @@ def test_a_set_gate_is_not_changed_without_an_answer_and_none_is_counted(home, r
 def test_a_wrong_answer_changes_nothing_and_counts_toward_the_cooldown_only(home, rig, path):
     opened = home.with_password("p0")
     unlocked(home, opened)
-    pk.set_wipe_on_failures(2)
+    pk.set_wipe_on_failures(3)
 
     for _ in range(4):
         answer = rig.post(path, {**CHANGES[path], "current": "not the password"})

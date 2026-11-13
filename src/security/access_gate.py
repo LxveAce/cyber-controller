@@ -17,11 +17,12 @@ import getpass
 import logging
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from typing import Optional, Tuple
 
 from src.core.display import can_show_windows
-from src.security import audit_trail, gate_admin, recovery_code, vault
+from src.security import audit_trail, duress_wipe, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.security.macro_storage_owner import storage_fence
 
@@ -98,6 +99,8 @@ def prove(current: Optional[str] = None) -> Tuple[bool, str]:
     the reason. Nothing is counted when nothing was presented. A wrong answer is a failed
     attempt for the cooldown and not for the duress wipe.
     """
+    if pk.wiped() is not None:
+        return False, WIPED_NO_CHANGE
     if not pk.is_configured():
         return True, ""
     if not current and not pk.key_alone_suffices():
@@ -125,6 +128,95 @@ def adopt_vault(password: Optional[str] = None) -> bool:
         return _CURRENT_VAULT is not None
 
 
+# ── after a duress wipe ──────────────────────────────────────────────
+
+#: What a change of the gate is answered with on a copy that was wiped.
+WIPED_NO_CHANGE = gate_admin.WIPED
+
+
+def _files(number: int) -> str:
+    return f"{number} protected file{'' if number == 1 else 's'}"
+
+
+def after_a_wipe() -> str:
+    """What a wiped copy says in place of starting: what happened, what is left, and the way
+    on. Empty for a copy that was not wiped."""
+    mark = pk.wiped()
+    if mark is None:
+        return ""
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(mark["at"]))
+    after = f"after {mark['after_failures']} failed unlocks, on {when}"
+    left = duress_wipe.left()
+    if not left:
+        return (f"Locked: this copy of Cyber Controller destroyed its keys {after}. Nothing "
+                "that was protected can be recovered. Run cyber-controller --reset-after-wipe "
+                "to start it fresh.")
+    return (f"Locked: this copy of Cyber Controller began to destroy its keys {after}, and "
+            f"did not finish: {_files(len(left))} {'is' if len(left) == 1 else 'are'} still "
+            "there. cyber-controller --reset-after-wipe destroys them and starts fresh. If you "
+            "hold a password, a key or a recovery code that opens the encrypted vault, "
+            "cyber-controller --recover-gate puts a gate back.")
+
+
+def fresh_start_question() -> str:
+    """What a wiped copy asks in a box, where there is no terminal to run --reset-after-wipe
+    in. Empty for a copy that was not wiped."""
+    said = after_a_wipe()
+    if not said:
+        return ""
+    left = len(duress_wipe.left())
+    if not left:
+        return said + ("\n\nStart it fresh now? It will have no access gate and no encrypted "
+                       "vault.")
+    return said + (f"\n\nDestroy the {_files(left)} that {'is' if left == 1 else 'are'} still "
+                   "there, and start fresh now? This cannot be undone.")
+
+
+def start_fresh() -> list:
+    """Destroy what a wipe left behind and take its mark away. Returns what could not be
+    destroyed, and the copy stays shut then."""
+    left = duress_wipe.left()
+    remaining = duress_wipe.reset()
+    if not remaining:
+        audit_trail.note("access_gate_reset_after_wipe", {"destroyed": len(left)})
+    return remaining
+
+
+def reset_after_wipe_cli() -> int:
+    """Start a wiped copy fresh. With nothing protected left it asks nothing: there is nothing
+    to protect, and the mark was there so that the app did not open by itself. With something
+    left it names it and destroys it only when told."""
+    if pk.wiped() is None:
+        print("This copy was not wiped, so there is nothing to reset. Nothing was changed.",
+              file=sys.stderr)
+        return 2
+    left = duress_wipe.left()
+    if left:
+        print(f"The wipe did not finish: {_files(len(left))} "
+              f"{'is' if len(left) == 1 else 'are'} still there.")
+        for file in left:
+            print(f"    {file}")
+        print("They will be overwritten and deleted. If you hold a password, a key or a "
+              "recovery code that opens the vault, --recover-gate puts a gate back instead.")
+        try:
+            typed = input("  Type RESET to destroy them and start fresh: ")
+        except (EOFError, KeyboardInterrupt):
+            typed = ""
+        if typed.strip() != "RESET":
+            print("Nothing was changed.", file=sys.stderr)
+            return 2
+    remaining = start_fresh()
+    if remaining:
+        print(f"{_files(len(remaining))} could not be destroyed, so this copy stays shut:",
+              file=sys.stderr)
+        for file in remaining:
+            print(f"    {file}", file=sys.stderr)
+        return 1
+    print("The mark of the wipe is removed. Cyber Controller starts fresh, with no access gate "
+          "and no encrypted vault.")
+    return 0
+
+
 # ── enforcement (startup) ────────────────────────────────────────────
 
 def _uses_gui_unlock(ui: str | None) -> bool:
@@ -150,6 +242,10 @@ def enforce(ui: str | None) -> bool:
             "Locked: the access gate's settings cannot be read. Run cyber-controller "
             "--recover-gate to rebuild them from a password, a key or a recovery code that "
             "opens the encrypted vault.")
+    if pk.wiped() is not None:
+        # The wipe took the gate's settings, and no gate is not an open door: whoever was
+        # guessing at the prompt must not be let in by the wipe they set off.
+        return _refuse("wiped", after_a_wipe())
     if not pk.is_configured():
         if not vault.exists():
             return True
@@ -196,6 +292,9 @@ def enforce(ui: str | None) -> bool:
     else:
         ok, pw = _unlock_console()
     if not ok:
+        if pk.wiped() is not None:
+            # The last wrong secret set the wipe off. The start says so, not just "denied".
+            return _refuse("wiped", after_a_wipe())
         locked = pk.lockout_status()
         if locked["locked"]:
             _REFUSED = ("Locked after too many failed attempts. Try again in "
@@ -267,6 +366,8 @@ def _unlock_console() -> Tuple[bool, Optional[str]]:
         if granted:
             return True, pw
         print(f"Access denied: {reason}  (attempt {attempt}/{_MAX_TRIES})", file=sys.stderr)
+        if pk.wiped() is not None:
+            break   # nothing is left to check another answer against
     return False, None
 
 
@@ -288,7 +389,11 @@ def gate_state() -> dict:
     # A recovery code that waits to be confirmed has a second slot and a second verifier, and
     # that is not a change cut short. One without the other is.
     code_waits = "recovery_next" in cfg
+    mark = cfg.get("wiped")
     return {
+        "wiped_after": mark["after_failures"] if mark else None,
+        "wiped_at": mark["at"] if mark else None,
+        "left_after_wipe": len(duress_wipe.left()) if mark else 0,
         "state": "unconfigured" if state == "absent" else state,
         "policy": cfg.get("policy", pk.DEFAULT_POLICY),
         "has_password": cfg.get("password") is not None,
@@ -305,7 +410,7 @@ def gate_state() -> dict:
         "vault_factors": vault.factors(),
         "locked": bool(locked["locked"]),
         "remaining_secs": int(locked["remaining_secs"]),
-        "duress_threshold": int(cfg.get("wipe_on_failures", 0) or 0),
+        "duress_threshold": pk.wipe_threshold(cfg),
     }
 
 
@@ -323,6 +428,8 @@ def state_line() -> str:
     state = gate_state()
     if state["state"] == "corrupt":
         return "CORRUPT (fail-closed): the app will not start. See --recover-gate"
+    if state["state"] == "wiped":
+        return "WIPED after failed unlocks: the app will not start. See --reset-after-wipe"
     held = {"absent": "none", "corrupt": "present but unreadable",
             "ok": "provisioned: " + ", ".join(state["vault_factors"])}
     if state["vault_kept_open"]:
@@ -349,6 +456,10 @@ def status_cli() -> int:
         held["ok"] = ("kept, and opened by the app itself. Nothing but the file permissions "
                       "protects it. Set a password or make a key to protect it again")
     print("=== Cyber Controller — access gate status ===")
+    if state["state"] == "wiped":
+        print("  gate       : WIPED. The app will not start")
+        print("  " + after_a_wipe())
+        return 0
     print(f"  gate       : {gate[state['state']]}")
     print(f"  policy     : {state['policy']}")
     print(f"  password   : {'set' if state['has_password'] else 'not set'}")
@@ -381,6 +492,11 @@ def recover_cli() -> int:
     if state == "configured":
         print("The access gate is set and can be read, so there is nothing to recover. "
               "Nothing was changed.", file=sys.stderr)
+        return 2
+    if state == "wiped" and not vault.exists():
+        print("This copy was wiped and no encrypted vault is left, so there is nothing to "
+              "recover. Nothing was changed. --reset-after-wipe starts it fresh.",
+              file=sys.stderr)
         return 2
     if state != "corrupt" and not vault.exists():
         print("There is no access gate and no encrypted vault, so there is nothing to recover. "
@@ -455,6 +571,9 @@ def recover_cli() -> int:
                 opened.ensure("password", pk.password_bytes(new_password))
                 opened.discard("password")
         pk.rebuild_config(password=new_password or password, key=key, recovery=code)
+        if state == "wiped":
+            # The settings from before the wipe, if it left them under their second name.
+            duress_wipe.forget_old_settings()
     audit_trail.note("access_gate_recovered", {
         "by": " and ".join(name for name, used in (
             ("password", password), ("key", key), ("recovery code", code)) if used),

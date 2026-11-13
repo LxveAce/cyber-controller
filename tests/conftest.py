@@ -125,6 +125,8 @@ def _no_native_message_boxes(monkeypatch):
     from src import app
 
     monkeypatch.setattr(app, "_message_box", lambda text: None)
+    # The box that asks whether a wiped copy is to be started fresh. Nobody answers: no.
+    monkeypatch.setattr(app, "_ask_box", lambda text: False)
 
 
 @pytest.fixture(autouse=True)

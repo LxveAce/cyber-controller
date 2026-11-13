@@ -76,7 +76,7 @@ def test_the_duress_wipe_drops_the_open_vault(gate, monkeypatch):
 
     assert pk.trigger_duress_wipe() is True
     assert access_gate.get_current_vault() is None
-    assert not (gate / "access_gate.json").exists()
+    assert pk.config_state() == "wiped", "the mark of the wipe takes the gate file's place"
 
 
 def test_the_duress_wipe_destroys_nothing_when_the_lock_cannot_be_taken(gate, monkeypatch):

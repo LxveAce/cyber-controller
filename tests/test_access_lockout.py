@@ -413,7 +413,8 @@ def test_check_access_does_not_report_wipe_that_did_not_happen(temp_gate, tmp_pa
 
     assert last_ok is False
     assert data.exists(), "the vault ciphertext survived the blocked delete"
-    assert "wipe" not in last_reason.lower(), "must not claim a secure wipe that did not happen"
+    assert "secure wipe triggered" not in last_reason, "a wipe that did not happen was announced"
+    assert "could not destroy everything" in last_reason
 
 
 def test_console_waits_for_key_under_default_both_policy(temp_gate, tmp_path, monkeypatch):

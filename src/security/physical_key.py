@@ -36,7 +36,7 @@ import string
 import tempfile
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
@@ -68,6 +68,8 @@ _MAX_CONFIG_BYTES = 64 * 1024
 _MAX_KEY_FILE_BYTES = 4096
 _MAX_COUNTER = 1_000_000
 _MAX_WIPE_THRESHOLD = 100
+#: One slip at the prompt, or two, must not destroy everything.
+_MIN_WIPE_THRESHOLD = 3
 _MAX_PASSWORD_CHARS = 1024
 _KEY_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _COUNTERS = ("failed_attempts", "wipe_failures", "wipe_on_failures")
@@ -146,6 +148,17 @@ def _admit_config(raw) -> dict:
     cfg = dict(raw)
     if "version" in cfg and not _is_int(cfg["version"], 1, 1):
         raise ValueError("the gate file is of a version this app does not read")
+    if "wiped" in cfg:
+        # What a duress wipe puts in the gate file's place. It is the whole file: a mark beside
+        # a factor would be a gate that asks for a secret this copy has destroyed.
+        mark = cfg["wiped"]
+        if (type(mark) is not dict or set(mark) != {"at", "after_failures"}
+                or type(mark["at"]) not in (int, float) or not math.isfinite(mark["at"])
+                or mark["at"] < 0 or not _is_int(mark["after_failures"], 0, _MAX_COUNTER)):
+            raise ValueError("the mark of a wipe is not what this app writes")
+        if set(cfg) - {"version", "wiped"}:
+            raise ValueError("a wiped copy's gate file holds the mark of the wipe and nothing else")
+        return {**_defaults(), **cfg}
     cfg.setdefault("policy", DEFAULT_POLICY)
     if type(cfg["policy"]) is not str or cfg["policy"] not in POLICIES:
         raise ValueError("the gate file names no policy this app has")
@@ -213,11 +226,20 @@ def load_config() -> dict:
 
 
 def config_state() -> str:
-    """``absent`` (no file), ``unconfigured`` (a file, no factor), ``configured`` or ``corrupt``."""
+    """``absent`` (no file), ``unconfigured`` (a file, no factor), ``configured``, ``corrupt``,
+    or ``wiped`` for a copy whose duress wipe ran."""
     state, cfg = _read_config()
     if state != "ok":
         return state
+    if cfg.get("wiped"):
+        return "wiped"
     return "configured" if cfg.get("password") or cfg.get("key") else "unconfigured"
+
+
+def wiped() -> Optional[dict]:
+    """The mark a duress wipe left in the gate file's place: ``at``, the time, and
+    ``after_failures``. None for a copy that was not wiped."""
+    return load_config().get("wiped")
 
 
 def save_config(cfg: dict) -> None:
@@ -285,7 +307,7 @@ def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
     with _STATE_LOCK:
         with _config_file_lock():
             cfg = load_config()
-            if skip_if_corrupt and cfg.get("__corrupt__"):
+            if skip_if_corrupt and (cfg.get("__corrupt__") or cfg.get("wiped")):
                 return None
             result = mutate(cfg)
             if result is not False:
@@ -384,7 +406,7 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
         cfg["last_failure_ts"] = _now()
         if allow_wipe:  # only LOCAL failures may arm the physical duress wipe
             cfg["wipe_failures"] = min(int(cfg.get("wipe_failures", 0) or 0) + 1, _MAX_COUNTER)
-        return int(cfg.get("wipe_on_failures", 0) or 0), int(cfg.get("wipe_failures", 0) or 0)
+        return wipe_threshold(cfg), int(cfg.get("wipe_failures", 0) or 0)
     res = _locked_config_update(_inc, skip_if_corrupt=True)
     wiped = False
     # res is None when the config is present-but-corrupt: the counter is deliberately NOT written (the
@@ -398,11 +420,21 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
     return st
 
 
+def wipe_threshold(cfg: Optional[dict] = None) -> int:
+    """After how many wrong secrets in a row the duress wipe runs. 0 is off. A number below
+    the floor, which an older version could store, is read as the floor."""
+    stored = int((load_config() if cfg is None else cfg).get("wipe_on_failures", 0) or 0)
+    return max(stored, _MIN_WIPE_THRESHOLD) if stored else 0
+
+
 def set_wipe_on_failures(threshold: int) -> None:
-    """OPT-IN duress self-wipe: after *threshold* consecutive failed unlocks, the app's secrets are
+    """OPT-IN duress self-wipe: after *threshold* wrong secrets in a row, the app's secrets are
     wiped. 0 disables (default). Owner-set knowingly; keep it well above _LOCKOUT_AFTER."""
     if not _is_int(threshold, 0, _MAX_WIPE_THRESHOLD):
         raise ValueError(f"the wipe threshold is a whole number from 0 to {_MAX_WIPE_THRESHOLD}")
+    if 0 < threshold < _MIN_WIPE_THRESHOLD:
+        raise ValueError(f"the wipe threshold is 0 for off, or {_MIN_WIPE_THRESHOLD} or more: one "
+                         "slip at the prompt, or two, must not destroy everything")
 
     def _set(cfg):
         cfg["wipe_on_failures"] = threshold
@@ -503,7 +535,7 @@ def trigger_duress_wipe() -> bool:
     that could not destroy a file (held open, read-only, ACL) must NOT be reported as success, or the
     owner is falsely told their secrets were destroyed while recoverable ciphertext remains on disk.
     Defeats casual/seizure access to the secrets, NOT a forensic adversary on modern SSDs."""
-    from src.security import access_gate
+    from src.security import access_gate, duress_wipe
     from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 
     # Under the store's lock no other process is in the middle of writing these files, and the
@@ -511,59 +543,50 @@ def trigger_duress_wipe() -> bool:
     try:
         with storage_fence():
             access_gate.revoke_current_vault()
-            return _trigger_duress_wipe_owned()
+            return duress_wipe.run()
     except StorageUnavailable:
         log.error("duress wipe: the storage lock could not be taken, so nothing was destroyed")
         return False
 
 
-def _trigger_duress_wipe_owned() -> bool:
-    log.warning("Duress wipe triggered (failed-attempt threshold reached) — destroying app secrets.")
-    attempted = False   # did we target at least one existing secret?
-    all_gone = True     # is every targeted secret verifiably gone?
-    try:
-        from src.security import vault
-        for p in (vault._data_path(), vault._hdr_path()):
-            if Path(p).exists():
-                attempted = True
-                if not _secure_delete(Path(p)):
-                    all_gone = False
-                    log.error("duress wipe: FAILED to destroy %s — secret may remain on disk", p)
-    except Exception:
-        all_gone = False
-        log.exception("duress wipe: vault destruction failed")
-    try:
-        cp = _config_path()
-        if cp.exists():
-            attempted = True
-            if not _secure_delete(cp):
-                all_gone = False
-                log.error("duress wipe: FAILED to destroy %s — secret may remain on disk", cp)
-    except Exception:
-        all_gone = False
-        log.exception("duress wipe: gate-config destruction failed")
-    try:
-        import shutil
+#: The second name the old settings are given, so that they can be overwritten once the mark of
+#: the wipe has taken their place.
+SECOND_NAME = ".wiping"
 
-        from src.security import secure_store
 
-        secure_dir = secure_store.container_dir()
-        if os.path.lexists(secure_dir):
-            for p in _files_under(secure_dir):
-                attempted = True
-                if not _secure_delete(p):
-                    all_gone = False
-                    log.error("duress wipe: FAILED to destroy %s — secret may remain on disk", p)
-            # rmtree removes a link or a junction itself and does not go through it.
-            shutil.rmtree(secure_dir, ignore_errors=True)
-            if os.path.lexists(secure_dir):
-                all_gone = False
-                log.error("duress wipe: FAILED to remove secure container %s — secrets may remain", secure_dir)
-    except Exception:
-        all_gone = False
-        log.exception("duress wipe: secure-container destruction failed")
-    # Truthful status: only claim a wipe when we actually targeted secrets AND all of them are gone.
-    return attempted and all_gone
+def mark_wiped() -> Optional[Path]:
+    """Put the mark of a wipe in the gate file's place, in one step. From that step on the app
+    stays shut, whatever happens to the rest of the wipe.
+
+    Returns the second name of the old settings, which the caller overwrites and deletes. None
+    when no second name could be made (a file system with no hard links): the old settings
+    are then replaced and not overwritten.
+    """
+    path = _config_path()
+    second = path.with_name(path.name + SECOND_NAME)
+    named: list[Path] = []
+
+    def mark(cfg):
+        after = int(cfg.get("wipe_failures", 0) or 0)
+        try:
+            os.link(path, second)
+            named.append(second)
+        except FileExistsError:
+            named.append(second)    # left by a wipe that was cut short, and still to be overwritten
+        except OSError:
+            log.error("duress wipe: the old gate settings could not be given a second name, so "
+                      "they are replaced and not overwritten")
+        cfg.clear()
+        cfg.update({"version": 1, "wiped": {"at": _now(), "after_failures": after}})
+    _locked_config_update(mark)
+    return named[0] if named else None
+
+
+def clear_wiped() -> None:
+    """Take the mark of a wipe away. The copy then has no gate file and starts fresh."""
+    with _STATE_LOCK, _config_file_lock():
+        if load_config().get("wiped"):
+            _config_path().unlink(missing_ok=True)
 
 
 def is_configured() -> bool:
@@ -965,30 +988,40 @@ def settle_key(drives: Optional[list[Path]] = None) -> Optional[bytes]:
 
 # ── policy evaluation ────────────────────────────────────────────────
 
-def _evaluate_policy(cfg: dict, password: Optional[str], drives: Optional[list[Path]]) -> tuple[bool, str]:
+class _Verdict(NamedTuple):
+    granted: bool
+    reason: str
+    #: Something was presented and it is wrong: text that is not the password, or a key file
+    #: on a drive that is not this gate's. A factor that is simply not there is not that.
+    wrong_secret: bool
+
+
+def _evaluate_policy(cfg: dict, password: Optional[str], drives: Optional[list[Path]]) -> _Verdict:
     policy = cfg.get("policy", DEFAULT_POLICY)
     pw_ok = bool(cfg.get("password")) and password is not None and verify_admin_password(password)
     key_ok = bool(cfg.get("key")) and key_present(drives)
+    wrong = (password is not None and not pw_ok) or (
+        bool(cfg.get("key")) and not key_ok and bool(_present_keys(drives)))
 
     if policy == "password":
-        return (pw_ok, "password ok" if pw_ok else "password required")
+        return _Verdict(pw_ok, "password ok" if pw_ok else "password required", wrong)
     if policy == "key":
-        return (key_ok, "key present" if key_ok else "physical key required")
+        return _Verdict(key_ok, "key present" if key_ok else "physical key required", wrong)
     if policy == "either":
         ok = pw_ok or key_ok
-        return (ok, "ok" if ok else "admin password OR physical key required")
+        return _Verdict(ok, "ok" if ok else "admin password OR physical key required", wrong)
     # both (AND) — only require factors that are actually configured
     need_pw = bool(cfg.get("password"))
     need_key = bool(cfg.get("key"))
     ok = ((pw_ok or not need_pw) and (key_ok or not need_key))
     if ok:
-        return True, "ok"
+        return _Verdict(True, "ok", wrong)
     missing = []
     if need_pw and not pw_ok:
         missing.append("admin password")
     if need_key and not key_ok:
         missing.append("physical key")
-    return False, " + ".join(missing) + " required"
+    return _Verdict(False, " + ".join(missing) + " required", wrong)
 
 
 def key_alone_suffices(drives: Optional[list[Path]] = None) -> bool:
@@ -1093,6 +1126,9 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     if cfg.get("__corrupt__"):
         # Present-but-unreadable config: fail closed rather than grant as "unconfigured" (SEC-C2).
         return False, "access denied — gate configuration is unreadable/corrupt (restore it or reset the gate)"
+    if cfg.get("wiped"):
+        # No factor is left to check anything against, and that is not a gate that asks nothing.
+        return False, "access denied: this copy was wiped after failed unlocks"
     if not (cfg.get("password") or cfg.get("key")):
         return True, "no gate configured"
     rem = _lockout_remaining(cfg)
@@ -1100,7 +1136,7 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
         # Asking again while locked costs nothing, so these are counted and not written one by one.
         audit_trail.note("access_gate_locked", {"remaining_secs": rem}, counted_for="gate")
         return False, f"locked: too many failed attempts — try again in {rem}s"
-    granted, reason = _evaluate_policy(cfg, password, drives)
+    granted, reason, wrong_secret = _evaluate_policy(cfg, password, drives)
     slip = False
     if not granted and password is not None and any(name in cfg for name in _RECOVERY_FIELDS):
         if recovery_match(password, cfg) is not None:
@@ -1116,12 +1152,17 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     # any failure, and nothing is to be had from typing such texts. It does not count toward the
     # duress wipe: a code is typed by someone already locked out, 28 characters by hand, and a
     # slip there must not bring the owner closer to destroying their own data.
-    st = record_failed_attempt(allow_wipe=allow_wipe and not slip)
+    # Toward the wipe counts only a secret that was presented and is wrong. An owner who left
+    # the stick at home must not destroy their own data by trying the right password a few times.
+    st = record_failed_attempt(allow_wipe=allow_wipe and wrong_secret and not slip)
     if slip:
         reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):
-        # Nothing is written after a wipe: what it leaves behind is not decided here.
         return False, "access denied — failed-attempt threshold reached; secure wipe triggered"
+    if load_config().get("wiped"):
+        # The wipe ran and something it names is still there. It is not announced as done.
+        return False, ("access denied: the failed-attempt threshold was reached, and the wipe "
+                       "could not destroy everything")
     audit_trail.note("access_gate_attempt_failed", {
         "why": reason, "failed_attempts": st["failed_attempts"],
         **({"locked_for": st["remaining_secs"]} if st["locked"] else {}),

@@ -239,23 +239,6 @@ def test_a_gate_file_that_does_not_open_the_vault_it_says_it_opens_is_recorded(h
         ("access_gate_refused", {"why": "vault not opened by the gate's settings"})]
 
 
-def test_the_attempt_that_sets_the_duress_wipe_off_writes_nothing(home, monkeypatch):
-    # What the wipe leaves behind is not decided in this unit. The attempts before it are there.
-    home.with_password("p0")
-    gate_admin.set_duress_wipe(2)
-    home.logged_at_setup = audit_trail.app_trail().length
-
-    assert pk.check_access(password=WRONG, drives=[])[0] is False
-    denied, why = pk.check_access(password=WRONG, drives=[])
-
-    assert denied is False and "wipe triggered" in why and not home.gate_file.exists()
-    assert home.recorded() == [
-        ("access_gate_attempt_failed", {"why": "admin password required", "failed_attempts": 1})]
-
-    assert start(monkeypatch, WRONG) is True, "after a wipe there is no gate"
-    assert [action for action, _details in home.recorded()] == ["access_gate_attempt_failed"]
-
-
 # -- asked again inside the app -----------------------------------------------------------------
 
 def test_a_wrong_answer_inside_the_app_is_recorded_as_one_made_in_the_session(home):

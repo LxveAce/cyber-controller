@@ -44,6 +44,20 @@ test('a start that was refused says why, and a reason with no words is still sho
     'The app did not start: the access gate refused (something new).');
 });
 
+test('a duress wipe, the start it refuses and the fresh start each have their words', () => {
+  assert.equal(says('access_gate_wiped', { after_failures: 3, complete: true }),
+    "The duress wipe ran after 3 wrong secrets in a row. The app's keys were destroyed.");
+  assert.equal(says('access_gate_wiped', { after_failures: 3, complete: false }),
+    'The duress wipe ran after 3 wrong secrets in a row. It could not destroy everything.');
+  assert.equal(says('access_gate_refused', { why: 'wiped' }),
+    'The app did not start: this copy was wiped after failed unlocks, and is shut until it is started fresh.');
+  assert.equal(says('access_gate_reset_after_wipe', { destroyed: 0 }), 'A wiped copy was started fresh.');
+  assert.equal(says('access_gate_reset_after_wipe', { destroyed: 4 }),
+    'A wiped copy was started fresh. 4 protected files that the wipe had left were destroyed.');
+  assert.equal(says('access_gate_reset_after_wipe', { destroyed: 1 }),
+    'A wiped copy was started fresh. 1 protected file that the wipe had left was destroyed.');
+});
+
 test('a wrong answer at the gate says where it was asked, how many there are, and a lockout', () => {
   assert.equal(says('access_gate_attempt_failed', { why: 'admin password required', failed_attempts: 2, locked_for: 30 }),
     'A wrong answer at the access gate (admin password required). Failed attempts in a row: 2. Locked for 30 seconds.');
@@ -117,6 +131,7 @@ test('the words of a kind of record with every detail hold no placeholder', () =
     wordlist: 'rockyou', op: 'reboot', admin_ip: '192.168.1.1', key_id: 'CCK-1', policy: 'both', by: 'password',
     why: 'locked', file_before: 'audit-trail.1.jsonl', new_user: 'ace', records_removed: 5, failed_attempts: 2,
     locked_for: 30, remaining_secs: 30, remaining: 30, after_failures: 9, count: 4, created: true, enabled: true,
+    complete: true, destroyed: 2,
     offensive: true, removed: true, unlocked: true, identified: true, gated: false, vault_kept: true,
     token_set: true, success: true, detailed: true, secret_removed: true, in_session: true, presented: true };
   for (const action of Object.keys(log.WORDS)) {

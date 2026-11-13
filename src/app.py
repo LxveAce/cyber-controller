@@ -133,6 +133,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "the recovery code or an inserted key that opens the encrypted vault, then exit.",
     )
     parser.add_argument(
+        "--reset-after-wipe",
+        action="store_true",
+        help="Start this copy fresh after its duress wipe ran: destroy what the wipe left, if "
+             "anything, and remove its mark. Then exit.",
+    )
+    parser.add_argument(
         "--new-recovery-code",
         action="store_true",
         help="Make a recovery code for the access gate and show it once, then exit. Typed at the "
@@ -518,6 +524,9 @@ def _acquire_instance_lock():
 
 _MB_ICONWARNING = 0x30
 _MB_SETFOREGROUND = 0x10000
+_MB_YESNO = 0x4
+_MB_DEFBUTTON2 = 0x100
+_IDYES = 6
 
 
 def _message_box(text: str) -> None:
@@ -530,6 +539,44 @@ def _message_box(text: str) -> None:
     from PyQt5.QtWidgets import QApplication, QMessageBox
     qt_app = QApplication.instance() or QApplication(sys.argv)
     QMessageBox.warning(qt_app.activeWindow(), "Cyber Controller", text)
+
+
+def _ask_box(text: str) -> bool:
+    """Ask *text* in a box with Yes and No. No is the button that Enter presses. True for Yes."""
+    if sys.platform == "win32":
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(
+            None, text, "Cyber Controller",
+            _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2 | _MB_SETFOREGROUND) == _IDYES
+    from PyQt5.QtWidgets import QApplication, QMessageBox
+    qt_app = QApplication.instance() or QApplication(sys.argv)
+    return QMessageBox.question(qt_app.activeWindow(), "Cyber Controller", text,
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+
+def _offer_fresh_start(gate, ui: str) -> bool | None:
+    """On a wiped copy with a screen, ask whether to start fresh, and do it on a yes.
+
+    A packaged build has no terminal to run --reset-after-wipe in, so the refused start asks.
+    True when the copy was started fresh and the gate let the launch through. False when the
+    answer was no, or when something the wipe left could not be destroyed, which is said here.
+    None when there was nothing to ask or nobody to ask.
+    """
+    question = gate.fresh_start_question()
+    if not question or not can_show_windows():
+        return None
+    try:
+        if not _ask_box(question):
+            return False
+    except Exception:  # noqa: BLE001 (no box, so the refusal is told the usual way)
+        log.debug("The question could not be asked", exc_info=True)
+        return None
+    remaining = gate.start_fresh()
+    if remaining:
+        _tell_user(f"{len(remaining)} protected file(s) could not be destroyed, so this copy "
+                   "stays shut:\n" + "\n".join(str(file) for file in remaining))
+        return False
+    return gate.enforce(ui)
 
 
 def _tell_user(text: str, log_file: str | None = None) -> None:
@@ -790,11 +837,20 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     # A "gate mutation" is any subcommand that changes the gate. Split out the non-clear mutations so the
     # corrupt-config block below derives from the SAME set (never a hand-copied duplicate that could drift):
     # add a new mutation flag here and it flows into both the "any mutation?" gate and the corrupt block.
+    _other_gate_change = (args.create_physical_key or args.set_admin_password
+                          or args.gate_policy or args.clear_gate or args.new_recovery_code
+                          or args.remove_recovery_code)
+    if args.reset_after_wipe:
+        # It runs with no unlock: a wiped copy has nothing left to unlock with. It does
+        # nothing to a copy that was not wiped.
+        if _other_gate_change or args.recover_gate:
+            print("--reset-after-wipe runs on its own.", file=sys.stderr)
+            return 1
+        return _ag.reset_after_wipe_cli()
     if args.recover_gate:
         # It runs with no unlock, because it is for a gate file that cannot be read. What it
         # asks for instead is a factor that opens the vault, and it refuses any other state.
-        if (args.create_physical_key or args.set_admin_password or args.gate_policy
-                or args.clear_gate or args.new_recovery_code or args.remove_recovery_code):
+        if _other_gate_change:
             print("--recover-gate runs on its own.", file=sys.stderr)
             return 1
         return _ag.recover_cli()
@@ -804,6 +860,10 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     )
     _gate_mutation = _non_clear_gate_mutation or args.clear_gate
     if _gate_mutation:
+        if _pk.wiped() is not None:
+            # No factor is left, and that is not a gate that lets a change through unasked.
+            print(_ag.WIPED_NO_CHANGE, file=sys.stderr)
+            return 1
         if _pk.config_is_corrupt():
             # A gate file that is there and cannot be read is a gate that is set and cannot be
             # passed, never an absent one. is_configured() is False for it, so asking only that
@@ -927,10 +987,13 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         # before any device bootstrap. A no-op when no gate is configured.
         from src.security import access_gate as _gate
         if not _gate.enforce(args.ui):
-            log.warning("Access denied — exiting.")
-            _tell_user(_gate.why_refused() or "Access denied. Cyber Controller did not start.",
-                       log_file)
-            return 1  # nonzero: a fail-closed exit must never report success
+            fresh = _offer_fresh_start(_gate, args.ui)
+            if fresh is not True:
+                log.warning("Access denied — exiting.")
+                if fresh is None:   # after a no, the box that asked has said it all
+                    _tell_user(_gate.why_refused()
+                               or "Access denied. Cyber Controller did not start.", log_file)
+                return 1  # nonzero: a fail-closed exit must never report success
 
         # The lock guards only the interactive launch, never the one-shot commands above: those
         # are run from a terminal while the app is open. It is taken after the gate, so a launch

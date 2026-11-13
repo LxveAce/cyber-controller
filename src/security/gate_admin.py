@@ -84,6 +84,17 @@ class Refused(Exception):
     """The change was not made, and nothing was changed. The message is for the user."""
 
 
+#: What a change is refused with on a copy whose duress wipe ran.
+WIPED = ("This copy of Cyber Controller was wiped after failed unlocks, and its gate cannot be "
+         "changed. Nothing was changed. Run cyber-controller --reset-after-wipe to start it "
+         "fresh.")
+
+
+def _not_on_a_wiped_copy() -> None:
+    if pk.wiped() is not None:
+        raise Refused(WIPED)
+
+
 def _alone(change):
     """Run *change* with the store's lock held from its first write to its last."""
     in_use = ("The encrypted vault is in use, or was changed, by another Cyber Controller. "
@@ -91,6 +102,7 @@ def _alone(change):
 
     @functools.wraps(change)
     def fenced(*args, **kwargs):
+        _not_on_a_wiped_copy()
         with contextlib.ExitStack() as held:
             try:
                 held.enter_context(storage_fence())
@@ -361,17 +373,24 @@ def set_policy(policy: str) -> None:
 
     Raises:
         ValueError: no such policy, or one that asks for a factor the gate does not have.
+        Refused: this copy was wiped.
     """
+    _not_on_a_wiped_copy()
     pk.set_policy(policy)
     audit_trail.note("access_gate_policy_set", {"policy": policy})
 
 
 def set_duress_wipe(threshold: int) -> None:
-    """After how many failed unlocks in a row the app's secrets are destroyed. 0 turns it off.
+    """After how many wrong secrets in a row the app's keys are destroyed. 0 turns it off.
 
     Raises:
-        ValueError: not a number the gate takes.
+        ValueError: not a number the gate takes. 1 and 2 are refused.
+        Refused: this copy was wiped, or it has no gate for a wrong secret to be given to.
     """
+    _not_on_a_wiped_copy()
+    if threshold and not pk.is_configured():
+        raise Refused("There is no access gate, so nothing would ever set the wipe off. Set a "
+                      "password or make a key first. Nothing was changed.")
     pk.set_wipe_on_failures(threshold)
     audit_trail.note("access_gate_duress_wipe_set", {"after_failures": threshold})
 

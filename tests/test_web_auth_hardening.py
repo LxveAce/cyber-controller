@@ -56,15 +56,16 @@ def test_allow_wipe_false_never_triggers_duress_wipe(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     calls = {"n": 0}
     monkeypatch.setattr(pk, "trigger_duress_wipe", lambda: (calls.__setitem__("n", calls["n"] + 1), True)[1])
-    pk.set_wipe_on_failures(2)
+    pk.set_wipe_on_failures(3)
     for _ in range(5):
         st = pk.record_failed_attempt(allow_wipe=False)
         assert st["wipe_triggered"] is False
     assert calls["n"] == 0, "the web path (allow_wipe=False) must never fire the duress wipe"
     # sanity: the LOCAL path (allow_wipe=True) fires on ITS OWN counter reaching the threshold — the 5 web
-    # failures above did not pre-load it, so it takes a full 2 local failures (not 1) to trip.
+    # failures above did not pre-load it, so it takes a full 3 local failures to trip.
     assert pk.record_failed_attempt(allow_wipe=True)["wipe_triggered"] is False  # wipe counter -> 1
-    assert pk.record_failed_attempt(allow_wipe=True)["wipe_triggered"] is True   # wipe counter -> 2 == threshold
+    assert pk.record_failed_attempt(allow_wipe=True)["wipe_triggered"] is False  # wipe counter -> 2
+    assert pk.record_failed_attempt(allow_wipe=True)["wipe_triggered"] is True   # wipe counter -> 3
     assert calls["n"] == 1
 
 
