@@ -49,10 +49,6 @@ def unlock_native() -> tuple[bool, str | None]:
             opened.append(answer.secret)
             dialog.close("unlock")
             return
-        if answer.over and not answer.message:
-            # That attempt set the duress wipe off. The start that follows says what happened.
-            dialog.close("cancel")
-            return
         if asks.password:
             dialog.clear("password")
             dialog.focus("password")
@@ -60,6 +56,8 @@ def unlock_native() -> tuple[bool, str | None]:
             dialog.set("key", unlock.key_line()[0])
         dialog.set("status", answer.message)
         if answer.over:
+            # No attempt is left, or this one set the duress wipe off. After a wipe the start
+            # that follows says what happened.
             dialog.close("cancel")
 
     pressed = win32_dialog.run(TITLE, rows(asks, unlock.key_line()[0] if asks.key else ""),

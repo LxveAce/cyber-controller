@@ -264,6 +264,22 @@ def hides_what_is_typed(control: Control) -> bool:
     return _USER.SendMessageW(control.window, EM_GETPASSWORDCHAR, 0, 0) != 0
 
 
+def colour_of_words(dialog: int, control: Control) -> int:
+    """The colour *dialog* gives the words of a text control, as 0x00BBGGRR. It asks the dialog
+    the way the control does before it draws itself."""
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    handle = ctypes.c_void_p
+    gdi.CreateCompatibleDC.restype, gdi.CreateCompatibleDC.argtypes = handle, (handle,)
+    gdi.GetTextColor.restype, gdi.GetTextColor.argtypes = wintypes.DWORD, (handle,)
+    gdi.DeleteDC.restype, gdi.DeleteDC.argtypes = wintypes.BOOL, (handle,)
+    surface = gdi.CreateCompatibleDC(None)
+    try:
+        _USER.SendMessageW(dialog, 0x0138, surface, control.window)      # WM_CTLCOLORSTATIC
+        return gdi.GetTextColor(surface)
+    finally:
+        gdi.DeleteDC(surface)
+
+
 def focused_in(dialog: int) -> int:
     """The control of *dialog* that has the keyboard, or 0."""
     info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))

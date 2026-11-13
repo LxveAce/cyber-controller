@@ -98,16 +98,14 @@ class _GateDialog(QDialog):
             self._accepted_pw = answer.secret
             self.accept()
             return
-        if answer.over and not answer.message:
-            # That attempt set the duress wipe off. The start that follows says what happened.
-            self.reject()
-            return
         if self._pw_edit is not None:
             self._pw_edit.clear()
         if self._key_label is not None:
             self._refresh_key()
         self._status.setText(answer.message)
         if answer.over:
+            # No attempt is left, or this one set the duress wipe off. After a wipe the start
+            # that follows says what happened.
             self.reject()
 
 
