@@ -23,7 +23,7 @@ from flask import session
 import src.ui.web.app as webapp
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web.app import create_app
 
@@ -82,7 +82,7 @@ def test_flash_releases_managed_connection_before_esptool(monkeypatch):
     # A real profile always exposes .baud/.variant; the flash route may set the saved baud on it (F03), so
     # the stand-in must carry those attributes (a bare object() can't hold them).
     monkeypatch.setattr(fe, "load_profile", lambda path: SimpleNamespace(baud=921600, variant=""))
-    monkeypatch.setattr(fe, "flash", lambda *a, **k: True)  # no real esptool
+    monkeypatch.setattr(fe, "flash_outcome", lambda *a, **k: FlashOutcome(True))  # no real esptool
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
 
     resp = _csrf(_client(dm, fe), "/api/flash", {"port": "COM5", "profile_id": "test-fw"})
@@ -103,7 +103,7 @@ def test_flash_shares_the_per_ip_command_rate_limiter(monkeypatch):
     fe = FlashEngine()
     monkeypatch.setattr(fe, "is_port_busy", lambda port: False)
     monkeypatch.setattr(fe, "load_profile", lambda path: object())
-    monkeypatch.setattr(fe, "flash", lambda *a, **k: True)
+    monkeypatch.setattr(fe, "flash_outcome", lambda *a, **k: FlashOutcome(True))
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
     client = _client(dm, fe)
 

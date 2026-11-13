@@ -2394,12 +2394,10 @@ def create_app(
             profile = flash_engine.load_profile(profile_path)
         except Exception as exc:  # noqa: BLE001 — a malformed profile must surface as a clean 400, not an opaque 500
             return jsonify({"error": f"Invalid firmware profile ({profile_path.name}): {exc}"}), 400
-        # Honor an explicit board/variant pick from the caller (empty string -> per-chip default, i.e.
-        # unchanged behavior). The engine's _resolve_variant() matches this against the release assets by
-        # name/label and falls back to the default with a warning if it doesn't fit the detected chip.
-        # Without this, a board whose default asset is built for a larger flash (e.g. Bruce's default is a
-        # 16MB image) can only be flashed with that non-booting default from the web UI — the desktop UI
-        # could already pass a variant. Kept symmetric with the engine's long-standing profile.variant.
+        # The build the caller chose, by name. The engine holds it against the builds for the chip
+        # the board says it is, and refuses one that is not among them. With none chosen the engine
+        # takes the only build for that chip, and where there are several it ends the flash and
+        # sends them back in the final event, for the card to offer.
         requested_variant = str(data.get("variant", "")).strip()
         if requested_variant:
             profile.variant = requested_variant
@@ -2426,7 +2424,8 @@ def create_app(
         device_manager.close_connection(port)
 
         # A failed flash ends with the engine's own verdict line (for example the size mismatch that
-        # predicts a board will not boot), so the final event repeats it as the reason.
+        # predicts a board will not boot), so the final event repeats it as the reason. A flash the
+        # engine refused before it wrote gives its reason in the outcome.
         last_message = ""
 
         def progress_cb(pct: int, msg: str) -> None:
@@ -2437,16 +2436,24 @@ def create_app(
         import threading
 
         def flash_thread() -> None:
-            ok = flash_engine.flash(port, profile, progress_callback=progress_cb)
-            failure = last_message if last_message.startswith("Flash failed") else "Flash failed"
+            outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb)
+            failure = outcome.message or (
+                last_message if last_message.startswith("Flash failed") else "Flash failed")
             socketio.emit(
                 "flash_progress",
                 {
                     "port": port,
-                    "percent": 100 if ok else 0,
-                    "message": "Flash complete" if ok else failure,
+                    "percent": 100 if outcome.ok else 0,
+                    "message": "Flash complete" if outcome.ok else failure,
                     "done": True,
-                    "success": ok,
+                    "success": outcome.ok,
+                    # For the card's last line: whether anything was written, whether esptool
+                    # verified it, the chip that was found, and the builds for that chip when
+                    # one of them has to be chosen first.
+                    "wrote": outcome.wrote,
+                    "verified": outcome.verified,
+                    "chip": outcome.chip,
+                    "choose_from": list(outcome.choose_from),
                 },
             )
 
@@ -2462,8 +2469,9 @@ def create_app(
 
         A read-only companion to the /api/flash `variant` field: the picker's chosen name is
         POSTed straight back as that field. Never 500s — list_variants() swallows an offline/API-error
-        release fetch and returns [], so the picker just shows "Default (auto-detect)" and the flash
-        falls to the per-chip default (unchanged behavior). GET, so no CSRF (it mutates nothing)."""
+        release fetch and returns [], so the picker stays at "No build chosen". A flash with no
+        build chosen takes the only build for the board's chip, or ends and sends back the builds
+        there are for it. GET, so no CSRF (it mutates nothing)."""
         profile_name = str(request.args.get("profile", ""))
         if not profile_name:
             return jsonify({"error": "profile is required"}), 400

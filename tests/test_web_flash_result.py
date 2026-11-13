@@ -7,7 +7,8 @@ pytest.importorskip("flask")
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core import flash_core, flash_engine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web.app import create_app
 
@@ -37,7 +38,20 @@ class _SizeCheckOnlyEngine(FlashEngine):
             self._declared_mb, lambda line: progress(0, line), progress, run)
 
 
-def _final_flash_event(engine):
+class _EndsWith(FlashEngine):
+    """Ends every flash with the outcome it was given. No tool, no port."""
+
+    def __init__(self, outcome):
+        super().__init__()
+        self._outcome = outcome
+
+    def _do_flash(self, port, profile, progress):
+        if self._outcome.message:
+            progress(0, self._outcome.message)
+        return self._outcome
+
+
+def _final_flash_event(engine, variant=None):
     dm = DeviceManager()
     dm.add_device(Device(port=PORT, name="fake board"))
     app, sio = create_app(dm, engine, EventBus(), TargetPool())
@@ -49,8 +63,10 @@ def _final_flash_event(engine):
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
     try:
-        response = client.post("/api/flash", json={"port": PORT, "profile_id": "Bruce"},
-                               headers={"X-CSRF-Token": "tok"})
+        asked = {"port": PORT, "profile_id": "Bruce"}
+        if variant is not None:
+            asked["variant"] = variant
+        response = client.post("/api/flash", json=asked, headers={"X-CSRF-Token": "tok"})
         assert response.status_code == 200, response.get_data(as_text=True)
     finally:
         app.extensions["cc_begin_close"]()
@@ -72,9 +88,118 @@ def test_a_flash_predicted_not_to_boot_is_reported_as_failed_with_the_reason():
 def test_a_matching_image_is_still_reported_as_complete():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "Detected flash size: 4MB"))
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
-                    "done": True, "success": True}
+                    "done": True, "success": True, "wrote": True, "verified": False,
+                    "chip": "", "choose_from": []}
 
 
 def test_a_failed_write_is_reported_as_failed():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "A fatal error occurred", rc=2))
     assert done["success"] is False and done["message"] == "Flash failed"
+
+
+# -- a flash that was refused before it wrote, and one that was verified ----------------------
+
+BUILDS = ({"name": "fw_a.bin", "label": "Board A"}, {"name": "fw_b.bin", "label": ""})
+
+
+def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
+    asks = FlashOutcome(False, message="Nothing was written yet. Choose.", chip="esp32",
+                        choose_from=BUILDS)
+
+    done = _final_flash_event(_EndsWith(asks))
+
+    assert done == {"port": PORT, "percent": 0, "message": "Nothing was written yet. Choose.",
+                    "done": True, "success": False, "wrote": False, "verified": False,
+                    "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
+                                                     {"name": "fw_b.bin", "label": ""}]}
+
+
+def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
+    done = _final_flash_event(_EndsWith(FlashOutcome(False, message=flash_engine.NO_CHIP)))
+
+    assert done["message"] == flash_engine.NO_CHIP and done["success"] is False
+    assert done["wrote"] is False and done["choose_from"] == [] and done["chip"] == ""
+
+
+def test_a_flash_that_esptool_verified_says_so():
+    verified = FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+
+    done = _final_flash_event(_EndsWith(verified))
+
+    assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
+                    "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
+                    "choose_from": []}
+
+
+def test_a_failure_with_no_word_of_its_own_reads_flash_failed():
+    done = _final_flash_event(_EndsWith(FlashOutcome(False, wrote=True, chip="esp32")))
+
+    assert done["message"] == "Flash failed" and done["wrote"] is True
+
+
+def test_the_engines_word_goes_before_the_last_line_of_the_log():
+    """A refusal's reason is the message, whatever else the log ended with."""
+
+    class SaysMoreAfter(_EndsWith):
+        def _do_flash(self, port, profile, progress):
+            progress(0, "Nothing was written. A reason.")
+            progress(0, "some later line")
+            return self._outcome
+
+    done = _final_flash_event(SaysMoreAfter(FlashOutcome(False,
+                                                         message="Nothing was written. A reason.")))
+
+    assert done["message"] == "Nothing was written. A reason."
+
+
+class _TwoBoards:
+    """A firmware with two builds for one chip. Counts what was written."""
+
+    image_model = flash_core.IMAGE_MULTI
+    builds = [{"name": "fw_a.bin", "label": "Board A", "chip": "esp32", "url": "a"},
+              {"name": "fw_b.bin", "label": "Board B", "chip": "esp32", "url": "b"}]
+
+    def __init__(self):
+        self.written = []
+
+    def latest_release(self):
+        return ("v1", self.builds)
+
+    def variants_for_chip(self, assets, chip):
+        return [build for build in assets if build["chip"] == chip]
+
+    def support_files(self, chip, cache, on_line):
+        return None
+
+    def app_offset(self, chip):
+        return "0x10000"
+
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        self.written.append((port, chip, app_path))
+        on_line("Wrote 4096 bytes at 0x00010000 in 0.1 seconds (327.7 kbit/s).")
+        on_line("Hash of data verified.")
+        return 0
+
+
+def test_through_the_route_the_app_asks_and_then_writes_the_build_that_was_chosen(monkeypatch):
+    """The real engine behind the real route. The board, the release and esptool are stood in
+    for: the first flash names no build, the second names one of those that came back."""
+    firmware = _TwoBoards()
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", 4))
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: firmware)
+    monkeypatch.setattr(flash_core, "download_variant_image",
+                        lambda variant, cache, on_line: "downloaded/" + variant["name"])
+
+    asked = _final_flash_event(FlashEngine())
+
+    assert asked["success"] is False and asked["wrote"] is False and asked["chip"] == "esp32"
+    assert asked["message"].startswith("Nothing was written yet. This firmware has 2 builds for")
+    assert asked["choose_from"] == [{"name": "fw_a.bin", "label": "Board A"},
+                                    {"name": "fw_b.bin", "label": "Board B"}]
+    assert firmware.written == []
+
+    done = _final_flash_event(FlashEngine(), variant=asked["choose_from"][1]["name"])
+
+    assert done["success"] is True and done["verified"] is True and done["choose_from"] == []
+    assert firmware.written == [(PORT, "esp32", "downloaded/fw_b.bin")]

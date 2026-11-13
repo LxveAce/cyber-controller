@@ -23,7 +23,7 @@ import werkzeug.serving
 from src.core import crack_pipeline, tool_bundle, tool_installer
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.core.lifecycle import CallbackScope
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.models.capture import CaptureRecord
@@ -173,12 +173,12 @@ def start_flash(open_desktop, monkeypatch):
         flashing.set()
         release.wait()
         finished.set()
-        return True
+        return FlashOutcome(True)
 
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": Path("synthetic.json")})
     live = open_desktop()
     monkeypatch.setattr(live.engine, "load_profile", lambda _path: types.SimpleNamespace())
-    monkeypatch.setattr(live.engine, "flash", flash)
+    monkeypatch.setattr(live.engine, "flash_outcome", flash)
     assert live.post("/api/flash", {"port": PORT, "profile_id": "synthetic"}).status_code == 200
     assert flashing.wait(5)
     return live, release, finished

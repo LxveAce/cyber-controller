@@ -20,7 +20,7 @@ from webview_double import fake_webview
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.security import web_auth
 from src.security.desktop_bootstrap import DesktopBootstrap
@@ -322,9 +322,9 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
         started.set()
         assert release.wait(5)
         committed.set()
-        return True
+        return FlashOutcome(True)
 
-    monkeypatch.setattr(engine, "flash", flash)
+    monkeypatch.setattr(engine, "flash_outcome", flash)
     server = webapp.create_desktop_server(dm, engine, bus, pool, desktop_token="synthetic-bootstrap")
     server.start()
     assert server.wait_ready()

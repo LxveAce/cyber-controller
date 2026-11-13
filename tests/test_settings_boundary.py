@@ -12,7 +12,7 @@ pytest.importorskip("flask")
 from src.config import settings as app_settings
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.security.web_auth import new_csrf_token
 from src.ui.web.app import create_app
@@ -72,9 +72,9 @@ def test_flash_applies_saved_flash_baud_to_profile(monkeypatch, tmp_path):
     def fake_flash(port, profile, progress_callback=None, **kw):
         seen["baud"] = profile.baud
         done.set()
-        return True
+        return FlashOutcome(True)
 
-    monkeypatch.setattr(engine, "flash", fake_flash)
+    monkeypatch.setattr(engine, "flash_outcome", fake_flash)
 
     dm = DeviceManager()
     monkeypatch.setattr(dm, "get_device", lambda p: Device(port=p, connected=True))
@@ -112,9 +112,9 @@ def test_auto_flash_baud_leaves_the_profile_baud_alone(monkeypatch, tmp_path):
     def fake_flash(port, profile, progress_callback=None, **kw):
         seen["baud"] = profile.baud
         done.set()
-        return True
+        return FlashOutcome(True)
 
-    monkeypatch.setattr(engine, "flash", fake_flash)
+    monkeypatch.setattr(engine, "flash_outcome", fake_flash)
 
     dm = DeviceManager()
     monkeypatch.setattr(dm, "get_device", lambda p: Device(port=p, connected=True))
