@@ -123,6 +123,8 @@ def _no_native_message_boxes(monkeypatch):
     from src import app
 
     monkeypatch.setattr(app, "_message_box", lambda text: None)
+    # No one answers the start-over dialog in a test. Default to no.
+    monkeypatch.setattr(app, "_ask_box", lambda text: False)
 
 
 @pytest.fixture(autouse=True)

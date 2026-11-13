@@ -60,6 +60,7 @@
     "vault with no gate": "there is an encrypted vault and no access gate in front of it",
     "vault not opened by the gate's settings": "the access gate is off and its settings do not open the vault",
     "locked": "the access gate is locked after failed attempts",
+    "wiped": "this copy was wiped after failed unlocks, and is shut until it is started fresh",
     "not unlocked": "the access gate was not unlocked" };
   const ASKS_FOR = {
     both: "the password and the key", either: "the password or the key",
@@ -86,6 +87,13 @@
       (count(d.locked_for) === null ? "" : " Locked for " + many(d.locked_for, "second") + "."),
     access_gate_locked: d => "The access gate was asked while it was locked" +
       (count(d.remaining_secs) === null ? "" : ", with " + many(d.remaining_secs, "second") + " to go") + ".",
+    access_gate_wiped: d => "The duress wipe ran" +
+      (count(d.after_failures) === null ? "" : " after " + many(d.after_failures, "wrong secret") + " in a row") + "." +
+      (d.complete === true ? " The app's keys were destroyed." :
+        d.complete === false ? " It could not destroy everything." : ""),
+    access_gate_reset_after_wipe: d => "A wiped copy was started fresh." +
+      (count(d.destroyed) ? " " + many(d.destroyed, "protected file") + " that the wipe had left " +
+        (d.destroyed === 1 ? "was" : "were") + " destroyed." : ""),
     access_gate_password_set: () => "The admin password was set.",
     access_gate_key_made: d => "A USB key was made" + bracketed(d.key_id) + ".",
     access_gate_policy_set: d => "A start now asks for " + (ASKS_FOR[d.policy] || "what the policy " + said(d.policy) + " says") + ".",
