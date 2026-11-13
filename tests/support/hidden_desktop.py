@@ -251,6 +251,11 @@ def key(window: int, code: int) -> None:
     _USER.PostMessageW(window, WM_KEYUP, code, 0xC0000001)
 
 
+def give_keyboard(dialog: int, control: Control) -> None:
+    """Put the keyboard on *control*, as a click on it or a press of Tab does."""
+    _USER.SendMessageW(dialog, 0x0028, control.window, 1)          # WM_NEXTDLGCTL
+
+
 def close_box(dialog: int) -> None:
     _USER.PostMessageW(dialog, WM_CLOSE, 0, 0)
 
@@ -349,6 +354,11 @@ class Driven:
 
     def key(self, code: int) -> None:
         self.do(lambda: key(focused_in(self.window) or self.window, code))
+
+    def click(self, words: str) -> None:
+        """Press a button the way a mouse does: the keyboard goes to the button first."""
+        button = self.control(words, "Button")
+        self.do(lambda: (give_keyboard(self.window, button), press(self.window, button)))
 
     def close_box(self) -> None:
         self.do(lambda: close_box(self.window))
