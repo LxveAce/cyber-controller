@@ -33,6 +33,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Settings, Access Gate sets the duress wipe: after how many wrong secrets in a row the app destroys its keys. The card lists what goes and what stays, and the number is typed twice to turn it on. Before, it could be set only from a dialog that nothing opens.
 - `--reset-after-wipe` starts a copy fresh after its duress wipe ran. A packaged build asks the same in a box at the next start.
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
+- `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -75,6 +76,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `--clear-gate` removes the access gate and keeps the encrypted vault. The app then starts without asking and opens the vault itself. Until a password is set or a key is made again, the vault's data is protected by nothing but the file permissions, and the command says so. It used to leave a vault with no gate in front of it: the app would not start, and the advice was to delete the vault. On a gate whose settings cannot be read, `--clear-gate` first asks for what opens the vault.
 - A start that the access gate refuses says why: settings that cannot be read, a vault with no gate, or a lockout and how long it lasts. Each message names the way out. It used to say only "Access denied".
 - A USB key can be on a drive that reports as fixed. An external SSD says it is fixed, and so do many large sticks. The app looked for a key on removable drives only, so such a drive could hold no key. On Windows it now also looks in the top folder of every other drive, except the one that Windows or the app's own data is on. The lists of drives mark such a drive as one that reports as built in, and `--gate-status` says where the key is.
+- The Linux and macOS builds are made with the PyInstaller version the Windows build is made with. Before, each took the newest version there was on the day.
+- Each bundled lookup table, MAC vendors and Bluetooth company names, ships with the note on where it comes from, in every build and in the Python package. The Bluetooth table's note holds the licence of its source in full. That licence is BSD 3-Clause, and the note had called it MIT.
 
 ### Fixed
 - A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
@@ -98,7 +101,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A second launch shows "Cyber Controller is already running" in a message box.
 - A start-up failure (an error before the window, a denied access gate, a port that cannot be bound) shows a message with the path of the log file.
 - With an access gate, browser mode shows the unlock dialog. A launch waiting at the prompt no longer blocks later launches.
-- When the system webview cannot open, the app tries the Qt window and then the browser. A missing WebView2 runtime counts as a failure.
+- When the system webview cannot open, the app tries the Qt window, where Qt is installed, and then the browser. A missing WebView2 runtime counts as a failure. On a Windows computer without that runtime the app used to open the workspace in the browser and say nothing. It now says what is missing, that the workspace opens in the browser instead, and where Microsoft's runtime is to be had. Nothing is downloaded.
 - The desktop window's web password is no longer placed in the environment of child processes.
 - Downloads work in the desktop window, and the window fits small screens.
 - SIGTERM, and Ctrl+Break on Windows, shut the app down cleanly in browser mode and in the system-webview window.
@@ -147,6 +150,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Access gate: a settings file with the wrong kind of value in it, such as a number where a salt belongs or a counter of a billion, is treated as damaged and keeps the gate closed. It used to make every unlock fail or raise an error, with no way to clear it, because clearing asks for the gate first.
 - Access gate: a key file or a vault header that is not what the app writes is refused. It used to be used as far as it parsed.
 - Access gate: after the computer's clock was set back, a lockout lasts one cooldown. It used to last until the clock caught up, which could be years.
+- `python -m build` in a checkout started `build.py`, the PyInstaller script, in place of the packaging tool of the same name. It now says what the script is and how the package is built, and builds nothing.
 
 ## [2.0.1] — 2026-09-04
 
