@@ -153,6 +153,17 @@ def test_a_dialog_with_no_field_starts_on_its_default_button(desk):
     shown.result()
 
 
+def test_it_starts_on_the_default_button_also_when_another_button_comes_first(desk):
+    # Left to itself Windows starts a dialog on its first control that takes the keyboard.
+    shown = Shown(desk, [Text("Words."), Button("more", "Recheck key", left=True), *OK_CANCEL])
+
+    started_on = shown.focused().words
+    shown.press("Cancel")
+    shown.result()
+
+    assert started_on == "OK"
+
+
 # -- the keyboard ---------------------------------------------------------------------------------
 
 def test_enter_in_a_field_presses_the_default_button(desk):
@@ -399,6 +410,18 @@ def test_buttons_stand_in_the_order_given_at_the_right_edge_and_one_can_stand_at
     assert cancel.right == words.right, "the last button ends at the right margin"
     assert recheck.top == ok.top == cancel.top
     assert recheck.right - recheck.left >= ok.right - ok.left, "wide enough for its words"
+
+
+def test_a_button_at_the_left_is_as_wide_as_its_words_need(desk):
+    long = "Look for the physical key again"
+    shown = Shown(desk, [Text("Words."), Button("more", long, left=True), *OK_CANCEL])
+
+    more, ok = shown.control(long), shown.control("OK")
+    shown.press("Cancel")
+    shown.result()
+
+    assert more.right - more.left > 1.5 * (ok.right - ok.left), "its words do not fit"
+    assert more.right < ok.left, "and it still stands clear of the others"
 
 
 def test_every_button_is_handed_to_the_function_that_answers_and_only_close_ends_the_dialog(desk):

@@ -136,6 +136,31 @@ def test_a_wrong_password_is_refused_in_the_prompt_and_the_field_is_emptied_for_
     assert shown.result() == (True, "p0")
 
 
+def test_after_a_click_on_unlock_the_keyboard_is_back_in_the_password_field(desk, home):
+    home.with_password("p0")
+
+    shown = prompt(desk)
+    shown.type("not it")
+    shown.click("Unlock")                   # a mouse click takes the keyboard to the button
+    drive.wait_until(lambda: status_of(shown) != "")
+    focused = shown.focused()
+    shown.press("Cancel")
+    shown.result()
+
+    assert focused is not None and focused.kind == "Edit", "the next try has to be clicked for"
+
+
+def test_the_prompt_of_a_gate_with_only_a_key_starts_on_unlock(desk, home):
+    home.with_key()
+
+    shown = prompt(desk)
+    started_on = shown.focused().words
+    shown.press("Cancel")
+    shown.result()
+
+    assert started_on == "Unlock", "it started on Recheck key, which comes first"
+
+
 def test_the_fifth_wrong_answer_closes_the_prompt_with_the_gate_shut(desk, home):
     home.with_password("p0")
 
