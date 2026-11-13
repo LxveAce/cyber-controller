@@ -25,8 +25,12 @@ class El {
   }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   fire(type, event = {}) { for (const fn of this.listeners[type] || []) fn(event); }
-  appendChild(child) { this.children.push(child); return child; }
-  set innerHTML(value) { this.html = value; if (value === '') this.children = []; }
+  appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
+  set innerHTML(value) {
+    this.html = value;
+    if (value === '') { for (const child of this.children) child.parentNode = null; this.children = []; }
+  }
+  get lastChild() { return this.children.at(-1) || null; }
   get innerHTML() { return this.html; }
   querySelectorAll() { return []; }
   focus() { this.focused += 1; }
@@ -56,7 +60,7 @@ function page() {
   const other = new El({ dataset: { profile: 'Bruce' } });
   const button = new El({ dataset: { profile: 'Marauder' } });
   const orphan = new El({ dataset: { profile: 'No Picker' } });
-  const gets = [], posts = [], notes = [], log = [], handlers = {};
+  const gets = [], posts = [], notes = [], handlers = {};
   const context = vm.createContext({
     Array, String, Promise, encodeURIComponent,
     document: {
@@ -69,7 +73,7 @@ function page() {
     window: { confirm: () => true },
     getJSON: url => { gets.push(url); return Promise.resolve({ variants: EVERY_BUILD }); },
     postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve({}); },
-    appendLine: (_el, kind, text) => log.push([kind, text]),
+    appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
     socket: { on: (name, handler) => { handlers[name] = handler; } },
     notifyDesktop: (title, body) => notes.push([title, body]),
@@ -79,8 +83,10 @@ function page() {
   vm.runInContext(source.slice(start, end), context);
   context.initFirmware();
   byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'COM9' } }) } });
-  return { context, byId, picker, other, button, orphan, gets, posts, notes, log,
+  return { context, byId, picker, other, button, orphan, gets, posts, notes,
+    log: () => byId['fw-log'].children.map(line => [line.className, line.textContent]),
     status: () => [byId['fw-status'].textContent, byId['fw-status'].style.color],
+    says: message => handlers.flash_progress({ port: 'COM9', percent: 0, message }),
     ends: event => handlers.flash_progress(event) };
 }
 
@@ -166,7 +172,7 @@ test('with no build chosen the card flashes, is asked, offers the builds and fla
   assert.equal(p.picker.focused, 1);
   assert.equal(p.byId['fw-pct'].textContent, '');
   assert.deepEqual(p.notes, [['Choose a build', 'COM9 — ' + ASKS.message]]);
-  assert.deepEqual(p.log.at(-1), ['er', ASKS.message]);
+  assert.deepEqual(p.log().at(-1), ['rx', ASKS.message], 'a question is not an error');
   assert.deepEqual(p.other.options, [], 'another firmware\'s picker was filled');
 
   p.picker.fire('focus');
@@ -252,9 +258,82 @@ test('builds offered before any flash was started here go nowhere', () => {
   assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
 });
 
+// -- the last word, in the log once -------------------------------------------------------------
+
+const COMPLETE = { port: 'COM9', percent: 100, done: true, success: true, wrote: true, verified: true,
+  chip: 'esp32', choose_from: [], message: 'Flash complete' };
+const FAILED = { port: 'COM9', percent: 0, done: true, success: false, wrote: true, verified: false,
+  chip: 'esp32', choose_from: [], message: 'Flash failed' };
+
+test('the last word of a flash is in the log once, in the colour of how it ended', async () => {
+  for (const [final, kind] of [[COMPLETE, 'ok'], [NO_ANSWER, 'er'], [ASKS, 'rx']]) {
+    const p = page();
+    p.button.fire('click');
+    await settle();
+    p.says('Connecting...');
+    p.says(final.message);
+
+    p.ends(final);
+
+    assert.deepEqual(p.log().slice(-2), [['rx', 'Connecting...'], [kind, final.message]]);
+    assert.equal(p.log().length, 4);
+  }
+});
+
+test('a reason the flash did not send as a line is added to the log', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  p.says('[error] download failed: no network');
+
+  p.ends(FAILED);
+
+  assert.deepEqual(p.log().slice(-2),
+    [['rx', '[error] download failed: no network'], ['er', 'Flash failed']]);
+});
+
+test('the last word keeps its place when the answer to the request comes after it', async () => {
+  const p = page();
+  p.button.fire('click');
+  p.says('Flash complete');
+  await settle();
+
+  p.ends(COMPLETE);
+
+  assert.deepEqual(p.log(),
+    [['p', '[Flashing Marauder → COM9]'], ['ok', 'Flash complete'], ['tx', 'flash started…']]);
+});
+
+test('a line of the flash before is not taken for the last word of this one', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  p.says('Flash failed');
+  p.ends(FAILED);
+
+  p.button.fire('click');
+  await settle();
+  p.ends(FAILED);
+
+  assert.deepEqual(p.log(),
+    [['p', '[Flashing Marauder → COM9]'], ['tx', 'flash started…'], ['er', 'Flash failed']]);
+});
+
 // -- the page ---------------------------------------------------------------------------------
 
 test('the picker starts with no build chosen, and says what it is for', () => {
   assert.match(template, /class="field fw-variant" data-profile="\{\{ row\.name \}\}" aria-label="Build of \{\{ row\.name \}\} for your board"><option value="">No build chosen<\/option><\/select>/);
   assert.equal(template.includes('Default (auto)'), false);
+});
+
+test('the note under the list says what happens with no build chosen', () => {
+  assert.equal(template.includes('With no build chosen, the app uses the only build for the '
+    + 'board&#8217;s chip, and asks you to choose when there are several.'), true);
+  assert.equal(template.includes('Leave on'), false);
+});
+
+test('the older flash page does not promise a default build either', () => {
+  const older = fs.readFileSync(path.join(__dirname, '../src/ui/web/templates/flash.html'), 'utf8');
+  assert.equal((older.match(/<option value="">No build chosen<\/option>/g) || []).length, 2);
+  assert.equal(/per-chip default|Leave on|"Default"|<option value="">Default/.test(older), false);
 });

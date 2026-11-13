@@ -528,7 +528,7 @@ class FlashEngine:
             _tag, assets = core.latest_release()
         except Exception as exc:
             fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
-                                              f"could not fetch release ({exc})")
+                                              f"could not fetch release ({exc})", flash_mb)
             if fb is not None:
                 return fb
             for _line in self._release_fetch_error_lines(core_id, exc):
@@ -564,7 +564,7 @@ class FlashEngine:
         except Exception as exc:
             # A DOWNLOAD/network failure legitimately falls back to the offline vault copy.
             fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
-                                              f"download failed ({exc})")
+                                              f"download failed ({exc})", flash_mb)
             if fb is not None:
                 return fb
             on_line(f"[error] download failed: {exc}")
@@ -741,6 +741,7 @@ class FlashEngine:
     def _flash_offline_fallback(
         self, port: str, chip: str, profile: "FirmwareProfile",
         on_line: Callable[[str], None], progress: ProgressCallback | None, reason: str,
+        flash_mb: int | None = None,
     ) -> FlashOutcome | None:
         """Flash the vaulted binary when the live download can't run (offline flashing).
 
@@ -752,7 +753,9 @@ class FlashEngine:
 
         The online path is untouched — this runs ONLY after a release/download failure, so a
         board-aware variant pick still wins whenever the network is up. The cached image is treated
-        as a merged blob @0x0 (same as an explicit ``local_path``).
+        as a merged blob @0x0 (same as an explicit ``local_path``). With *flash_mb*, the size the
+        board gave when its chip was read, a copy too large for the board is refused before the
+        write.
         """
         path = getattr(profile, "offline_fallback_path", "") or ""
         if not path or not Path(path).exists():
@@ -767,7 +770,7 @@ class FlashEngine:
         return self._flash_with_size_warning(
             declared_mb, on_line, progress,
             lambda capture: custom.flash_local(port, chip, path, capture, baud=profile.baud),
-            ok_msg="Flash complete (offline vault)", chip=chip,
+            ok_msg="Flash complete (offline vault)", flash_mb=flash_mb, chip=chip,
         )
 
     @staticmethod

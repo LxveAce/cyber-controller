@@ -1708,6 +1708,7 @@
     var flashWatchdog = null;   // fires if the progress stream stays silent after a flash starts
     var sawProgress = false;
     var fwFlashing = null;      // the firmware of the flash that is running, or ran last
+    var lastLine = null;        // the line the flash sent last, where it stands in the log
 
     // esptool markers that mean "the board never entered the ROM bootloader" — the hold-BOOT case.
     var DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
@@ -1775,13 +1776,21 @@
       if (flashWatchdog) { clearTimeout(flashWatchdog); flashWatchdog = null; }
       if (bar && typeof d.percent === "number") bar.style.width = d.percent + "%";
       if (pctEl && typeof d.percent === "number" && !d.done) pctEl.textContent = d.percent + "%";
-      if (d.message) {
-        appendLine(logEl, d.done ? (d.success ? "ok" : "er") : "rx", d.message);
-        if (!d.done) { var ph = phaseOf(d.message); if (ph) setStatusLine(ph, ""); }
-        if (!d.done && isDownloadModeFail(d.message) && bootCallout) bootCallout.style.display = "";
+      if (d.message && !d.done) {
+        appendLine(logEl, "rx", d.message);
+        lastLine = logEl ? logEl.lastChild : null;
+        var ph = phaseOf(d.message); if (ph) setStatusLine(ph, "");
+        if (isDownloadModeFail(d.message) && bootCallout) bootCallout.style.display = "";
       }
       if (d.done) {
         var ending = flashEnding(d);
+        // The engine says its last word as a line, and the final event says it again as the
+        // reason. The log holds it once, in the colour of how the flash ended.
+        if (d.message) {
+          var kind = ending.cls || "rx";
+          if (lastLine && lastLine.parentNode === logEl && lastLine.textContent === d.message) lastLine.className = kind;
+          else appendLine(logEl, kind, d.message);
+        }
         if (pctEl) pctEl.textContent = d.success ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
         if (ending.choose && fwFlashing) {

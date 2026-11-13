@@ -319,6 +319,27 @@ def test_a_file_of_ones_own_is_held_against_the_board_too(rig, tmp_path):
     assert r.core.written == [] and r.core.fetched == 0
 
 
+def no_network(*_args, **_kwargs):
+    raise OSError("no network")
+
+
+@pytest.mark.parametrize("step", ["the release", "the download"])
+def test_a_copy_kept_for_offline_use_is_held_against_the_board_before_it_is_written(
+        rig, monkeypatch, tmp_path, step):
+    kept = tmp_path / "kept.bin"
+    kept.write_bytes(merged(4))
+    r = rig(board=("esp32", 4))
+    if step == "the release":
+        monkeypatch.setattr(r.core, "latest_release", no_network)
+    else:
+        monkeypatch.setattr(flash_core, "download_variant_image", no_network)
+
+    outcome = r.flash(variant="fw_old_hardware.bin", offline_fallback_path=str(kept))
+
+    assert outcome.ok is False and outcome.wrote is False and "needs 16MB" in outcome.message
+    assert r.core.written == []
+
+
 # -- what esptool said of what it wrote ---------------------------------------------------------
 
 @pytest.mark.parametrize("says, verified", [
