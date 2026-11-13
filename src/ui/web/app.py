@@ -2313,22 +2313,30 @@ def create_app(
         # Use the engine's final verdict for a failed flash. A refusal before writing
         # carries its reason in the outcome.
         last_message = ""
+        # Two requests can name the same port. Identify the flash and firmware on every event.
+        flash_id = secrets.token_hex(4)
+        which = {"port": port, "profile": profile_name, "flash": flash_id}
 
         def progress_cb(pct: int, msg: str) -> None:
             nonlocal last_message
             last_message = msg
-            socketio.emit("flash_progress", {"port": port, "percent": pct, "message": msg})
+            socketio.emit("flash_progress", {**which, "percent": pct, "message": msg})
 
         import threading
 
         def flash_thread() -> None:
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb)
+            if outcome.busy:
+                # The port is held by a flash that is still running. It has its own ending to
+                # come, and every listener on the port would take a final event here for it.
+                # The line that says the port is busy has gone out as progress.
+                return
             failure = outcome.message or (
                 last_message if last_message.startswith("Flash failed") else "Flash failed")
             socketio.emit(
                 "flash_progress",
                 {
-                    "port": port,
+                    **which,
                     "percent": 100 if outcome.ok else 0,
                     "message": "Flash complete" if outcome.ok else failure,
                     "done": True,
@@ -2345,13 +2353,14 @@ def create_app(
 
         work.dispatch(lambda run: threading.Thread(target=run, daemon=True).start(), flash_thread,
                       f"flash on {port}", must_finish=True)
-        return jsonify({"status": "flashing", "port": port, "profile": profile_name})
+        return jsonify({"status": "flashing", **which})
 
     @app.route("/api/variants")
     @requires_auth
     def api_variants():
         """List the selectable firmware variants for a profile so the flash page can offer a board
-        picker. GET /api/variants?profile=<name> -> {"variants": [{"name","label","chip"}]}.
+        picker. GET /api/variants?profile=<name> ->
+        {"variants": [{"name","label","chip"}], "fetched": bool, "problem": str}.
 
         A failed release lookup returns an empty list instead of a server error, leaving "No
         build chosen". Without a choice the flash uses the only build for the chip or returns
@@ -2367,12 +2376,15 @@ def create_app(
             profile = flash_engine.load_profile(profile_path)
         except Exception as exc:  # noqa: BLE001 — malformed profile -> clean 400, not opaque 500
             return jsonify({"error": f"Invalid firmware profile ({profile_path.name}): {exc}"}), 400
+        builds, problem = flash_engine.builds_of(profile)
         variants = [
             {"name": v.get("name", ""), "label": v.get("label", ""), "chip": v.get("chip", "")}
-            for v in flash_engine.list_variants(profile)
+            for v in builds
             if v.get("name")
         ]
-        return jsonify({"variants": variants})
+        # An empty list has two meanings, and "fetched" tells them apart: a firmware with no
+        # builds to choose from, and a list that could not be had, with the reason.
+        return jsonify({"variants": variants, "fetched": not problem, "problem": problem})
 
     # Live GPS position — one tracker fed by every connection's serial stream (see /api/connect), read
     # by /api/gps so the Flock map can follow the operator's own location instead of a typed bbox.
