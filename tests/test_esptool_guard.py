@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import esptool_on_a_port
+from conftest import esptool_on_a_port, refusing_esptool
 
 flash_core = pytest.importorskip("src.core.flash_core")
 #: The only port a command of these tests names when it is handed to a real start. Should the
@@ -60,6 +60,30 @@ def test_a_start_of_esptool_on_a_port_is_refused(_no_esptool_on_a_real_port):
     assert len(refused) == 3 and all(PORT in command for command in refused)
     assert refused[2] == f"python -m esptool --port {PORT} flash_id"
     refused.clear()
+
+
+def test_a_test_that_tried_fails_when_it_ends(monkeypatch):
+    """The guard, driven by hand: what it noted makes its end an assertion that fails."""
+    guard = refusing_esptool(monkeypatch)
+    refused = next(guard)
+    with pytest.raises(FileNotFoundError):
+        subprocess.Popen(flash_core.esptool_argv("--port", PORT, "erase_flash"))
+
+    with pytest.raises(AssertionError) as failed:
+        next(guard)
+
+    assert str(failed.value).startswith("the test started esptool on a serial port: ")
+    assert f"--port {PORT} erase_flash" in str(failed.value)
+    assert len(refused) == 1
+
+
+def test_a_test_that_did_not_try_ends_well(monkeypatch):
+    guard = refusing_esptool(monkeypatch)
+    assert next(guard) == []
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+    with pytest.raises(StopIteration):
+        next(guard)
 
 
 def test_other_programs_start_as_always():

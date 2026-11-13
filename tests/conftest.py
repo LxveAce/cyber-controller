@@ -132,6 +132,10 @@ def _no_native_message_boxes(monkeypatch):
     monkeypatch.setattr(app, "_ask_box", lambda text: False)
 
 
+#: The class that starts a process, as it was before any test put something in its place.
+_REAL_POPEN = subprocess.Popen
+
+
 def esptool_on_a_port(args) -> bool:
     """True for a command that starts esptool and names a serial port."""
     words = args.split() if isinstance(args, str) else [str(word) for word in args]
@@ -143,9 +147,8 @@ def esptool_on_a_port(args) -> bool:
     return starts_it and ("--port" in words or "-p" in words)
 
 
-@pytest.fixture(autouse=True)
-def _no_esptool_on_a_real_port(monkeypatch):
-    """Keep every test from starting esptool on a serial port.
+def refusing_esptool(monkeypatch):
+    """Keep esptool off every serial port until this is resumed, and then fail if one was tried.
 
     esptool opens the port it is given, resets the board on it, and writes to it when it is told
     to. The machine the tests run on can have boards plugged in. A test that reaches the real
@@ -155,11 +158,12 @@ def _no_esptool_on_a_real_port(monkeypatch):
     the place of ``subprocess.Popen``, and ``esptool version``, which names no port, is let
     through.
 
-    Gives the list of what it refused, for the one test that is meant to try.
+    Gives the list of what it refused, for the one test that is meant to try. The guard below
+    is this, for every test.
     """
     refused: list[str] = []
 
-    class NoEsptoolOnAPort(subprocess.Popen):
+    class NoEsptoolOnAPort(_REAL_POPEN):
         def __new__(cls, args, *_more, **_options):
             if esptool_on_a_port(args):
                 refused.append(args if isinstance(args, str) else " ".join(map(str, args)))
@@ -169,6 +173,12 @@ def _no_esptool_on_a_real_port(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", NoEsptoolOnAPort)
     yield refused
     assert not refused, "the test started esptool on a serial port: " + " | ".join(refused)
+
+
+@pytest.fixture(autouse=True)
+def _no_esptool_on_a_real_port(monkeypatch):
+    """No test starts esptool on a serial port: see ``refusing_esptool``."""
+    yield from refusing_esptool(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
