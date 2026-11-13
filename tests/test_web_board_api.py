@@ -1,0 +1,531 @@
+"""The routes for a board on a port: what it is, a backup, a restore and an erase.
+
+The engine is stood in for: each route is checked for what it asks of the engine, for what it
+answers and sends, and for what it refuses before the engine is asked. No tool is started and
+no port is opened.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import threading
+from pathlib import Path
+
+import conftest
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core import backup, flash_core
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import BackupOutcome, EraseOutcome, FlashEngine, RestoreOutcome
+from src.models.device import Device
+from src.ui.web import app as web_app
+from src.ui.web import server_lifecycle
+from src.ui.web.app import create_app
+
+PORT = "PORT-OF-A-TEST"
+TOKEN = {"X-CSRF-Token": "tok"}
+
+
+@pytest.fixture(autouse=True)
+def _creds(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(backup.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
+class Engine(FlashEngine):
+    """Answers each piece of work with the record it was given, and notes what it was asked."""
+
+    #: Set by a test that has a backup wait until the request for it has been answered.
+    hold = None
+
+    def __init__(self, **answers):
+        super().__init__()
+        self.answers, self.asked = answers, []
+
+    def _answer(self, what, progress, *asked):
+        self.asked.append((what, *asked))
+        answer = self.answers[what]
+        if progress and getattr(answer, "message", ""):
+            progress(0, answer.message)
+        return answer
+
+    def board(self, port, progress_callback=None):
+        return self._answer("board", None, port)
+
+    def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600):
+        if self.hold is not None:
+            self.let_go = self.hold.wait(5)
+        if progress_callback:
+            progress_callback(37, "Reading from 0x00060000 [==>   ] 37.0% 393216/1048576 bytes...")
+        return self._answer("backup", progress_callback, port, label, baud)
+
+    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600):
+        return self._answer("restore", progress_callback, port, name, baud)
+
+    def erase_outcome(self, port, progress_callback=None, *, chip="auto"):
+        return self._answer("erase", progress_callback, port, chip)
+
+
+class Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, {key: value for key, value in details.items() if key != "ip"}))
+
+
+class Rig:
+    def __init__(self, engine, signed_in=True):
+        self.engine, self.records, self.events, self.released = engine, Records(), [], []
+        devices = DeviceManager()
+        devices.add_device(Device(port=PORT, name="a board of the test"))
+        devices.close_connection = lambda port, *a, **k: self.released.append(port)
+        self.app, sio = create_app(devices, engine, EventBus(), TargetPool(), audit=self.records)
+        sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
+        self.client = self.app.test_client()
+        if signed_in:
+            with self.client.session_transaction() as sess:
+                sess["authenticated"] = True
+                sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+                sess["csrf"] = "tok"
+                sess["user"] = "admin"
+
+    def post(self, path, headers=TOKEN, **asked):
+        return self.client.post(path, json=asked, headers=headers)
+
+    def close(self):
+        """End the app, which waits for the work it started."""
+        self.app.extensions["cc_begin_close"]()
+        self.app.extensions["cc_finish_close"]()
+
+
+@pytest.fixture
+def rig():
+    made = []
+
+    def make(**answers):
+        made.append(Rig(Engine(**answers)))
+        return made[-1]
+
+    yield make
+    for one in made:
+        one.close()
+
+
+def events_of(r, name):
+    """Every event of one kind the app sent, once the work it started has ended."""
+    r.close()
+    return [payload for event, payload in r.events if event == name]
+
+
+def kept(name="kept.bin", chip="esp32"):
+    path = Path(backup.folder(), name)
+    path.write_bytes(b"\x5a" * 64)
+    backup.write_meta(str(path), chip=chip, port=PORT, flash_size="0x40", size_detected=True)
+    return name
+
+
+def warnings_off(monkeypatch):
+    """A person who has read the notice and turned the warnings off is not asked again."""
+    real = web_app.app_settings.load_settings
+
+    def settings():
+        loaded = dict(real())
+        loaded["_disclaimer_ack"] = True
+        loaded["safety"] = {**loaded.get("safety", {}), "suppress_all_warnings": True}
+        return loaded
+
+    monkeypatch.setattr(web_app.app_settings, "load_settings", settings)
+
+
+# -- what is on the port --------------------------------------------------------------------------
+
+def test_the_board_question_answers_with_the_chip_and_the_flash(rig):
+    r = rig(board=flash_core.Board("esp32s3", 8))
+
+    answer = r.post("/api/board", port=PORT)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"port": PORT, "chip": "esp32s3", "flash_mb": 8, "not_read": "",
+                                 "said": "", "message": ""}
+    assert r.engine.asked == [("board", PORT)] and r.released == [PORT]
+    assert r.records.made == [("board_read", {"user": "admin", "port": PORT})]
+
+
+def test_a_board_that_could_not_be_read_answers_with_the_reason_and_the_words(rig):
+    r = rig(board=flash_core.Board(None, None, flash_core.NO_PORT, "Access is denied."))
+
+    answer = r.post("/api/board", port=PORT)
+
+    assert answer.status_code == 200, "the question was answered: the answer is that it cannot"
+    assert answer.get_json() == {
+        "port": PORT, "chip": "", "flash_mb": None, "not_read": "no port",
+        "said": "Access is denied.",
+        "message": (f"The board was not read. The port {PORT} could not be opened, so the board "
+                    "was not asked. Another program may have it open, or the board is no longer "
+                    "plugged in. The system said: Access is denied.")}
+
+
+def test_a_board_on_a_port_that_became_busy_is_not_answered_for(rig):
+    r = rig(board=None)
+
+    answer = r.post("/api/board", port=PORT)
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": f"Port {PORT} is busy with another operation"}
+
+
+# -- what every one of them refuses ---------------------------------------------------------------
+
+WORK = [("/api/board", {}), ("/api/backup", {}), ("/api/restore", {"name": "kept.bin"}),
+        ("/api/erase", {})]
+
+
+@pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
+def test_a_request_with_no_port_or_one_the_app_does_not_know_is_refused(rig, path, more):
+    kept()
+    r = rig()
+
+    missing = r.post(path, **more)
+    assert (missing.status_code, missing.get_json()) == (400, {"error": "port is required"})
+    unknown = r.post(path, port="NO-SUCH-PORT-FOR-A-TEST", confirm=True, **more)
+
+    assert unknown.status_code == 400
+    assert unknown.get_json() == {"error": "Unknown/unregistered port: NO-SUCH-PORT-FOR-A-TEST"}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+@pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
+def test_a_port_that_is_busy_is_refused_before_anything_starts(rig, path, more):
+    kept()
+    r = rig()
+
+    with r.engine._port_guard(PORT):
+        answer = r.post(path, port=PORT, confirm=True, **more)
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": f"Port {PORT} is busy with another operation"}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+@pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
+def test_a_request_without_the_token_or_a_session_is_refused(path, more):
+    kept()
+    signed_in, stranger = Rig(Engine()), Rig(Engine(), signed_in=False)
+    try:
+        assert signed_in.post(path, headers={}, port=PORT, confirm=True, **more).status_code == 403
+        assert stranger.post(path, port=PORT, confirm=True, **more).status_code in (401, 302)
+        assert signed_in.engine.asked == [] and stranger.engine.asked == []
+    finally:
+        signed_in.close()
+        stranger.close()
+
+
+def test_the_limit_on_requests_holds_for_these_routes(rig):
+    r = rig(board=flash_core.Board("esp32", 4))
+
+    answers = [r.post("/api/board", port=PORT).status_code for _ in range(61)]
+
+    assert answers[:60] == [200] * 60 and answers[60] == 429
+    assert r.post("/api/erase", port=PORT, confirm=True).get_json() == {"error": "rate limited"}
+    assert r.post("/api/backup", port=PORT).status_code == 429
+    assert r.post("/api/restore", port=PORT, name="x.bin", confirm=True).status_code == 429
+
+
+# -- a backup -------------------------------------------------------------------------------------
+
+def test_a_backup_is_started_and_its_events_say_whose_they_are(rig):
+    made = BackupOutcome(True, name="esp32_20261113_102030.bin", chip="esp32", size=1048576,
+                         sha256="ab" * 32, size_detected=True)
+    r = rig(backup=made)
+
+    answer = r.post("/api/backup", port=PORT, label="desk " + "x" * 100)
+
+    which = answer.get_json()
+    assert answer.status_code == 200 and which == {"status": "backup", "port": PORT,
+                                                   "work": which["work"]}
+    assert re.fullmatch(r"[0-9a-f]{8}", which["work"])
+    events = events_of(r, "backup_progress")
+    assert all((event["port"], event["work"]) == (PORT, which["work"]) for event in events)
+    assert events[0]["percent"] == 37 and "Reading from" in events[0]["message"]
+    assert events[-1] == {"port": PORT, "work": which["work"], "percent": 100, "message": "",
+                          "done": True, "success": True, "busy": False, "not_read": "",
+                          "chip": "esp32",
+                          "name": "esp32_20261113_102030.bin", "size": 1048576,
+                          "sha256": "ab" * 32, "size_detected": True}
+    assert r.engine.asked == [("backup", PORT, "desk " + "x" * 75, 921600)], (
+        "a label is cut to 80 letters, and the speed is the usual one")
+    assert r.records.made == [("backup", {"user": "admin", "port": PORT})]
+    assert r.released == [PORT], "a connection the app holds would keep esptool off the port"
+
+
+def test_the_request_is_answered_while_the_work_goes_on(rig):
+    """A backup of 16 MB takes minutes. The request is answered when it has been started."""
+    r = rig(backup=BackupOutcome(True))
+    r.engine.hold = threading.Event()
+
+    answer = r.post("/api/backup", port=PORT)
+    r.engine.hold.set()
+
+    assert answer.status_code == 200
+    r.close()
+    assert r.engine.let_go is True, "the work was still going when the request was answered"
+
+
+@pytest.mark.parametrize("label", [None, 5, ["desk"], {"a": 1}, True])
+def test_a_label_that_is_no_text_is_no_label(rig, label):
+    r = rig(backup=BackupOutcome(True))
+
+    assert r.post("/api/backup", port=PORT, label=label).status_code == 200
+    r.close()
+
+    assert r.engine.asked == [("backup", PORT, "", 921600)]
+
+
+def test_the_app_waits_for_this_work_when_it_closes(rig, monkeypatch):
+    """A board that loses its power halfway through a write or an erase is left with neither
+    the old flash nor the new. The work is named, for the line that says what a close is
+    waiting for."""
+    started, real = [], server_lifecycle.WorkTracker.dispatch
+
+    def dispatch(tracker, start, work, label="", *, must_finish=False):
+        started.append((label, must_finish))
+        return real(tracker, start, work, label, must_finish=must_finish)
+
+    monkeypatch.setattr(server_lifecycle.WorkTracker, "dispatch", dispatch)
+    kept()
+    r = rig(backup=BackupOutcome(True), restore=RestoreOutcome(True, wrote=True),
+            erase=EraseOutcome(True, started=True))
+
+    r.post("/api/backup", port=PORT)
+    r.post("/api/restore", port=PORT, name="kept.bin", confirm=True)
+    r.post("/api/erase", port=PORT, confirm=True)
+
+    assert started == [(f"backup on {PORT}", True), (f"restore on {PORT}", True),
+                       (f"erase on {PORT}", True)]
+
+
+def test_a_backup_that_was_not_made_ends_with_the_reason(rig):
+    r = rig(backup=BackupOutcome(False, message="No backup was made. The board did not answer.",
+                                 not_read="no answer"))
+
+    r.post("/api/backup", port=PORT)
+
+    last = events_of(r, "backup_progress")[-1]
+    assert (last["done"], last["success"], last["percent"]) == (True, False, 0)
+    assert (last["not_read"], last["name"], last["size_detected"]) == ("no answer", "", None)
+    assert last["message"] == "No backup was made. The board did not answer."
+
+
+def test_work_that_found_its_port_taken_ends_with_a_last_event_that_says_so(rig):
+    """Two requests can pass the look at the port together, and the second finds it taken when
+    its work starts. A page that waits for the end of its work has to hear of it. Every event
+    names its work, so the page of the work that holds the port does not take this ending for
+    its own."""
+    busy = f"Port {PORT} is busy with another flash/backup/erase. No backup was made."
+    r = rig(backup=BackupOutcome(False, busy=True, message=busy))
+
+    which = r.post("/api/backup", port=PORT).get_json()
+
+    events = events_of(r, "backup_progress")
+    last = events[-1]
+    assert (last["work"], last["done"], last["success"], last["busy"], last["percent"],
+            last["message"]) == (which["work"], True, False, True, 0, busy)
+    assert [event.get("done", False) for event in events].count(True) == 1
+
+
+def test_a_backup_is_read_at_the_speed_the_person_set(rig, monkeypatch):
+    real = web_app.app_settings.load_settings
+    monkeypatch.setattr(web_app.app_settings, "load_settings",
+                        lambda: {**real(), "flash": {"flash_baud": 115200}})
+    r = rig(backup=BackupOutcome(True), restore=RestoreOutcome(True, wrote=True))
+    kept()
+
+    r.post("/api/backup", port=PORT)
+    r.post("/api/restore", port=PORT, name="kept.bin", confirm=True)
+    r.close()
+
+    assert r.engine.asked == [("backup", PORT, "", 115200), ("restore", PORT, "kept.bin", 115200)]
+
+
+# -- the store ------------------------------------------------------------------------------------
+
+def test_the_backups_are_listed_and_one_can_be_deleted(rig):
+    kept("a.bin")
+    kept("b.bin", chip="esp32s3")
+    r = rig()
+
+    listed = r.client.get("/api/backups").get_json()["backups"]
+    assert sorted(row["name"] for row in listed) == ["a.bin", "b.bin"]
+    assert {row["chip"] for row in listed} == {"esp32", "esp32s3"} and "path" not in listed[0]
+
+    gone = r.client.delete("/api/backups/a.bin", headers=TOKEN)
+
+    assert gone.status_code == 200 and gone.get_json() == {"deleted": "a.bin"}
+    assert [row["name"] for row in r.client.get("/api/backups").get_json()["backups"]] == ["b.bin"]
+    assert r.records.made == [("backup_delete", {"user": "admin", "name": "a.bin"})]
+
+
+@pytest.mark.parametrize("name", ["no-such.bin", "a.bin.meta", "..%5Ca.bin", "a"])
+def test_a_backup_the_store_does_not_have_cannot_be_deleted(rig, name):
+    kept("a.bin")
+    r = rig()
+
+    answer = r.client.delete(f"/api/backups/{name}", headers=TOKEN)
+
+    assert answer.status_code == 404 and r.records.made == []
+    assert Path(backup.folder(), "a.bin").exists() and Path(backup.folder(), "a.bin.meta").exists()
+
+
+def test_a_stranger_can_neither_list_the_backups_nor_delete_one():
+    kept("a.bin")
+    stranger = Rig(Engine(), signed_in=False)
+    try:
+        assert stranger.client.get("/api/backups").status_code in (401, 302)
+        assert stranger.client.delete("/api/backups/a.bin",
+                                      headers=TOKEN).status_code in (401, 302)
+        assert Path(backup.folder(), "a.bin").exists()
+    finally:
+        stranger.close()
+
+
+def test_deleting_needs_the_token(rig):
+    kept("a.bin")
+
+    assert rig().client.delete("/api/backups/a.bin").status_code == 403
+    assert Path(backup.folder(), "a.bin").exists()
+
+
+# -- a restore ------------------------------------------------------------------------------------
+
+def test_a_restore_asks_whether_it_is_meant(rig):
+    kept()
+    r = rig(restore=RestoreOutcome(True, wrote=True, verified=True, chip="esp32"))
+
+    asked = r.post("/api/restore", port=PORT, name="kept.bin")
+
+    assert asked.status_code == 409
+    assert asked.get_json() == {
+        "error": "confirm_required", "what": "restore",
+        "message": f"This writes kept.bin over everything that is on the board on {PORT}."}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+    for not_the_word in ("true", 1, "yes"):
+        assert r.post("/api/restore", port=PORT, name="kept.bin",
+                      confirm=not_the_word).status_code == 409
+
+
+def test_a_restore_that_is_meant_goes_through(rig):
+    kept()
+    r = rig(restore=RestoreOutcome(True, wrote=True, verified=True, chip="esp32"))
+
+    answer = r.post("/api/restore", port=PORT, name="kept.bin", confirm=True)
+
+    which = answer.get_json()
+    assert answer.status_code == 200 and which["status"] == "restore"
+    assert events_of(r, "restore_progress")[-1] == {
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
+        "success": True, "busy": False, "not_read": "", "chip": "esp32", "wrote": True,
+        "verified": True}
+    assert r.engine.asked == [("restore", PORT, "kept.bin", 921600)]
+    assert r.records.made == [("restore", {"user": "admin", "port": PORT, "name": "kept.bin"})]
+
+
+def test_a_restore_that_wrote_nothing_says_so(rig):
+    kept()
+    words = "Nothing was written. kept.bin was taken from an ESP32-S3."
+    r = rig(restore=RestoreOutcome(False, message=words, chip="esp32"))
+
+    r.post("/api/restore", port=PORT, name="kept.bin", confirm=True)
+
+    events = events_of(r, "restore_progress")
+    assert [event["message"] for event in events] == [words, words], (
+        "the engine's own line as it goes, and the last event")
+    last = events[-1]
+    assert (last["success"], last["wrote"], last["verified"], last["message"]) == (
+        False, False, False, words)
+
+
+@pytest.mark.parametrize("name", ["no-such.bin", "", "../kept.bin"])
+def test_a_backup_the_store_does_not_have_is_not_restored(rig, name):
+    kept()
+    r = rig()
+
+    answer = r.post("/api/restore", port=PORT, name=name, confirm=True)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": f"There is no backup called {name}."}
+    assert r.engine.asked == [] and r.records.made == []
+
+
+def test_a_person_who_turned_the_warnings_off_is_not_asked(rig, monkeypatch):
+    kept()
+    warnings_off(monkeypatch)
+    r = rig(restore=RestoreOutcome(True, wrote=True), erase=EraseOutcome(True, started=True))
+
+    assert r.post("/api/restore", port=PORT, name="kept.bin").status_code == 200
+    r.close()
+    assert r.post("/api/erase", port=PORT).status_code in (200, 503), "the app is closing"
+    assert r.engine.asked[0] == ("restore", PORT, "kept.bin", 921600)
+
+
+# -- an erase -------------------------------------------------------------------------------------
+
+def test_an_erase_asks_whether_it_is_meant(rig):
+    r = rig(erase=EraseOutcome(True, started=True, chip="esp32"))
+
+    asked = r.post("/api/erase", port=PORT)
+
+    assert asked.status_code == 409
+    assert asked.get_json() == {
+        "error": "confirm_required", "what": "erase",
+        "message": (f"This erases everything that is on the board on {PORT}. It cannot be taken "
+                    "back.")}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+def test_an_erase_that_is_meant_goes_through(rig):
+    r = rig(erase=EraseOutcome(True, started=True, chip="esp32c3"))
+
+    answer = r.post("/api/erase", port=PORT, confirm=True)
+
+    which = answer.get_json()
+    assert answer.status_code == 200 and which["status"] == "erase"
+    assert events_of(r, "erase_progress")[-1] == {
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
+        "success": True, "busy": False, "not_read": "", "chip": "esp32c3", "started": True}
+    assert r.engine.asked == [("erase", PORT, "auto")]
+    assert r.records.made == [("erase", {"user": "admin", "port": PORT})]
+
+
+def test_an_erase_that_esptool_refused_ends_with_what_esptool_said(rig):
+    words = "Erase failed. esptool said: Active security features detected."
+    r = rig(erase=EraseOutcome(False, started=True, chip="esp32", message=words))
+
+    r.post("/api/erase", port=PORT, confirm=True)
+
+    events = events_of(r, "erase_progress")
+    assert [event["message"] for event in events] == [words, words], (
+        "the engine's own line as it goes, and the last event")
+    last = events[-1]
+    assert (last["success"], last["started"], last["message"], last["percent"]) == (
+        False, True, words, 0)
+
+
+def test_two_pieces_of_work_do_not_share_an_id(rig):
+    r = rig(erase=EraseOutcome(True, started=True))
+
+    first = r.post("/api/erase", port=PORT, confirm=True).get_json()["work"]
+    second = r.post("/api/erase", port=PORT, confirm=True).get_json()["work"]
+
+    assert first != second

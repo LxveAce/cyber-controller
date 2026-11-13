@@ -149,7 +149,8 @@ NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not kn
            "while you press Flash, and check the cable and the port.")
 #: What did not happen, for each thing that needs the board's chip before it starts.
 _NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
-             "erase": "Nothing was erased.", "restore": "Nothing was written."}
+             "erase": "Nothing was erased.", "restore": "Nothing was written.",
+             "board": "The board was not read."}
 
 
 def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") -> str:
@@ -175,6 +176,11 @@ def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") 
         return NO_CHIP
     return (f"{first} The board did not answer, so its chip is not known. Hold BOOT while you "
             "start it again, and check the cable and the port.")
+
+
+def board_not_read(port: str, board: "flash_core.Board") -> str:
+    """The words for a board that was asked what it is and could not be read."""
+    return _board_not_read(port, board, "board")
 
 
 def _not_for_chip(requested: str, chip: str) -> str:

@@ -105,6 +105,16 @@ test('a count of repeats is said in words, on the record that carries it and on 
     '2 more times, counted and not written one by one: The access gate was asked while it was locked.');
 });
 
+test('reading a board, backing it up, writing a backup back and erasing each have their words', () => {
+  const backup = 'esp32_20261113_102030.bin';
+  assert.equal(says('board_read', { port: 'COM7' }), 'Asked esptool what chip the board on COM7 has.');
+  assert.equal(says('backup', { port: 'COM7' }), 'Started a backup of the board on COM7.');
+  assert.equal(says('backup_delete', { name: backup }), 'Deleted the backup ' + backup + '.');
+  assert.equal(says('restore', { port: 'COM7', name: backup }),
+    'Started writing the backup ' + backup + ' back to the board on COM7.');
+  assert.equal(says('erase', { port: 'COM7' }), 'Started erasing the board on COM7.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');

@@ -1,0 +1,184 @@
+"""The routes for a board on a port: what it is, a backup of its flash, a restore, an erase.
+
+``POST /api/board`` asks the board what it is and answers. The other three take time and go
+the way a flash goes: the request is answered at once with an id, the work runs on a thread of
+its own, and every event it sends carries the port and that id, so that a page can tell whose
+they are. The last event carries the engine's record. Every piece of work that was started
+ends with one, also work that found its port taken by other work, which says ``busy``.
+
+Each route is held to what ``/api/flash`` is held to: a signed-in session, the request token,
+the limit on requests, a port the app knows, a port that is not busy, and a line in the
+activity log. A restore and an erase destroy what is on the board. They ask for the word that
+this is meant, as Recon's scans do, and go through when the request carries it.
+"""
+from __future__ import annotations
+
+import secrets
+from typing import Any, Callable
+
+from flask import jsonify, session
+
+from src.core import backup as flash_backups
+from src.core import flash_engine, safety
+
+#: What a request has to carry to be let through although it destroys what is on the board.
+CONFIRM = "confirm"
+
+
+def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, requires_csrf,
+             body: Callable[[], dict], audit: Callable[..., None],
+             load_settings: Callable[[], dict], limited: Callable[[], bool],
+             known_port: Callable[[str], bool], release_port: Callable[[str], Any],
+             dispatch: Callable[[Callable[[], None], str], Any]) -> None:
+    """Add the routes to *app*. Everything they need of the app is handed in."""
+
+    def port_asked(data: dict):
+        """The port a request names, or the answer that says what is wrong with it."""
+        port = str(data.get("port", ""))
+        if not port:
+            return None, (jsonify({"error": "port is required"}), 400)
+        if not known_port(port):
+            return None, (jsonify({"error": f"Unknown/unregistered port: {port}"}), 400)
+        if engine.is_port_busy(port):
+            return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
+        return port, None
+
+    def not_meant(data: dict, what: str, message: str):
+        """The answer to a request that destroys something and does not say that it is meant, or
+        None when it may go on. A person who has turned the warnings off is not asked."""
+        if data.get(CONFIRM) is True:
+            return None
+        if not safety.confirmation_required(safety.LAB_ONLY, load_settings()):
+            return None
+        return jsonify({"error": "confirm_required", "what": what, "message": message}), 409
+
+    def baud() -> int:
+        saved = load_settings().get("flash", {}).get("flash_baud")
+        return int(saved) if saved else 921600
+
+    def started(event: str, port: str, label: str, work: Callable[[Callable], Any],
+                final: Callable[[Any], dict]):
+        """Start *work* on a thread of its own and answer the request. *work* is handed the
+        callback for its progress and gives the engine's record, of which *final* makes the
+        fields of the last event."""
+        which = {"port": port, "work": secrets.token_hex(4)}
+
+        def progress(percent: int, message: str) -> None:
+            emit(event, {**which, "percent": percent, "message": message})
+
+        def run() -> None:
+            outcome = work(progress)
+            # Work that found its port taken by other work ends with a last event as well,
+            # and it says so. Every event names its work, so the page of the work that holds
+            # the port does not take this ending for its own.
+            emit(event, {**which, "percent": 100 if outcome.ok else 0, "message": outcome.message,
+                         "done": True, "success": outcome.ok, "busy": outcome.busy,
+                         "not_read": outcome.not_read, "chip": outcome.chip, **final(outcome)})
+
+        # A connection the app holds on the port would keep esptool from opening it.
+        release_port(port)
+        dispatch(run, f"{label} on {port}")
+        return jsonify({"status": label, **which})
+
+    @app.route("/api/board", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_board():
+        """Ask the board on a port what it is. Nothing is written to it."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        port, wrong = port_asked(body())
+        if wrong:
+            return wrong
+        audit("board_read", user=session.get("user"), port=port)
+        release_port(port)
+        board = engine.board(port)
+        if board is None:
+            return jsonify({"error": f"Port {port} is busy with another operation"}), 409
+        return jsonify({
+            "port": port, "chip": board.chip or "", "flash_mb": board.flash_mb,
+            "not_read": board.why, "said": board.said,
+            "message": "" if board.chip else flash_engine.board_not_read(port, board)})
+
+    @app.route("/api/backup", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_backup():
+        """Read the whole flash of the board on a port into the store of backups."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data)
+        if wrong:
+            return wrong
+        label = data.get("label")
+        label = label[:80] if isinstance(label, str) else ""
+        audit("backup", user=session.get("user"), port=port)
+        speed = baud()
+        return started(
+            "backup_progress", port, "backup",
+            lambda progress: engine.backup_outcome(port, progress, label=label, baud=speed),
+            lambda outcome: {"name": outcome.name, "size": outcome.size, "sha256": outcome.sha256,
+                             "size_detected": outcome.size_detected})
+
+    @app.route("/api/backups")
+    @requires_auth
+    def api_backups():
+        """The backups in the store, the newest first."""
+        return jsonify({"backups": flash_backups.known()})
+
+    @app.route("/api/backups/<name>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_backup_delete(name: str):
+        """Remove one backup from the store, with its record."""
+        if not flash_backups.delete(name):
+            return jsonify({"error": f"There is no backup called {name}."}), 404
+        audit("backup_delete", user=session.get("user"), name=name)
+        return jsonify({"deleted": name})
+
+    @app.route("/api/restore", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_restore():
+        """Write a backup of the store back to the board on a port."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data)
+        if wrong:
+            return wrong
+        name = str(data.get("name", ""))
+        if flash_backups.path_of(name) is None:
+            return jsonify({"error": f"There is no backup called {name}."}), 404
+        wrong = not_meant(data, "restore", (
+            f"This writes {name} over everything that is on the board on {port}."))
+        if wrong:
+            return wrong
+        audit("restore", user=session.get("user"), port=port, name=name)
+        speed = baud()
+        return started(
+            "restore_progress", port, "restore",
+            lambda progress: engine.restore_outcome(port, name, progress, baud=speed),
+            lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
+
+    @app.route("/api/erase", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_erase():
+        """Erase the whole flash of the board on a port."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data)
+        if wrong:
+            return wrong
+        wrong = not_meant(data, "erase", (
+            f"This erases everything that is on the board on {port}. It cannot be taken back."))
+        if wrong:
+            return wrong
+        audit("erase", user=session.get("user"), port=port)
+        return started(
+            "erase_progress", port, "erase",
+            lambda progress: engine.erase_outcome(port, progress),
+            lambda outcome: {"started": outcome.started})
