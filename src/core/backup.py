@@ -1,29 +1,28 @@
-"""Firmware backup/dump — read current firmware from an ESP32 before flashing.
+"""Backups of a board's flash: where they are kept, and what is known of each.
 
-Wraps esptool read_flash to dump the entire flash contents to a local file so the
-user can restore if something goes wrong. Also supports restoring from a backup.
+A backup is the whole flash of a board in one file, with a sidecar beside it that says what it
+is: the chip, the port it was read from, the size of the flash and whether that size was read
+from the board or guessed, the SHA-256 of the file, and when it was taken. It holds everything
+that was on the board, Wi-Fi passwords and keys among it, so the folder and both files can be
+read by the person's own account and by no other.
+
+Reading a board into a backup and writing one back are the flash engine's
+(``FlashEngine.backup_outcome`` and ``restore_outcome``). This module is the store.
 """
+
+from __future__ import annotations
 
 import os
 import time
-from typing import Callable, Optional
+from typing import Optional
 
-from src.core.flash_core import (
-    _detect_chip,
-    _run_stream,
-    _sha256_file,
-    esptool_argv,
-)
-
-Line = Callable[[str], None]
+from src.core.flash_core import _sha256_file
 
 
-def _data_dir() -> str:
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
-        d = os.path.join(base, "universal-flasher", "backups")
-    else:
-        d = os.path.expanduser("~/.universal-flasher/backups")
+def folder() -> str:
+    """The folder backups are kept in: ``backups`` in the app's own folder. It is made on first
+    use, for the person's account only."""
+    d = os.path.join(os.path.expanduser("~"), ".cyber-controller", "backups")
     os.makedirs(d, exist_ok=True)
     _secure_dir(d)
     return d
@@ -66,160 +65,71 @@ def _secure_file(path: str) -> None:
         pass
 
 
-def backup_flash(port: str, on_line: Line, chip: Optional[str] = None,
-                 output_dir: Optional[str] = None, flash_size: str = "detect",
-                 label: str = "") -> Optional[str]:
-    """Dump the entire flash contents from an ESP32 to a local file."""
-    if not chip:
-        on_line("[backup] Detecting chip...")
-        chip = _detect_chip(port, on_line)
-        if not chip:
-            on_line(f"[error] Could not detect chip on {port}")
-            return None
+def new_path(chip: str, label: str = "", *, now: Optional[float] = None) -> str:
+    """The path of a backup that is about to be taken: the chip, the time to the second, and the
+    label when one is given. A label is kept to letters, digits, dash, underscore and dot. A
+    name that is taken gets a number after it."""
+    parts = [_safe_filename(chip) or "board", time.strftime("%Y%m%d_%H%M%S", time.localtime(now))]
+    if label.strip():
+        parts.append(_safe_filename(label.strip())[:40])
+    stem, count = "_".join(parts), 1
+    path = os.path.join(folder(), stem + ".bin")
+    while os.path.exists(path):
+        count += 1
+        path = os.path.join(folder(), f"{stem}_{count}.bin")
+    return path
 
-    dest_dir = output_dir or _data_dir()
-    os.makedirs(dest_dir, exist_ok=True)
-    _secure_dir(dest_dir)
 
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    port_safe = _safe_filename(port.replace("/dev/", "").replace("\\", "_").replace(".", "_"))
-    name_parts = [chip, port_safe, timestamp]
-    if label:
-        name_parts.insert(0, _safe_filename(label))
-    filename = "_".join(name_parts) + ".bin"
-    dest = os.path.join(dest_dir, filename)
+def write_meta(path: str, *, chip: str, port: str, flash_size: str, size_detected: bool,
+               label: str = "") -> str:
+    """Write the sidecar of the backup at *path*, for the person's account only, and give the
+    SHA-256 it records.
 
-    size_detected = True
-    if flash_size == "detect":
-        on_line("[backup] Detecting flash size...")
-        size_argv = esptool_argv("--chip", chip, "--port", port, "flash_id")
-        size_lines = []
+    The sidecar is lines of ``key=value``. ``size_detected=False`` says that the size of the
+    flash was a guess of 4 MB, so the backup of a larger board is cut short.
+    """
+    sha = _sha256_file(path)
+    lines = [f"chip={chip}", f"port={port}", f"flash_size={flash_size}",
+             f"size_detected={size_detected}", f"sha256={sha}",
+             f"timestamp={time.strftime('%Y%m%d_%H%M%S')}"]
+    if label.strip():
+        lines.append("label=" + " ".join(label.split()))
+    with open(path + ".meta", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    _secure_file(path + ".meta")
+    return sha
 
-        def cap(s: str):
-            size_lines.append(s)
-            on_line(s)
 
-        _run_stream(size_argv, cap)
-        detected_size = "0x400000"
-        size_detected = False
-        size_map = {
-            "1MB": "0x100000", "2MB": "0x200000", "4MB": "0x400000",
-            "8MB": "0x800000", "16MB": "0x1000000", "32MB": "0x2000000",
-        }
-        for line in size_lines:
-            if "Detected flash size:" in line:
-                size_str = line.split(":")[-1].strip()
-                if size_str in size_map:
-                    detected_size = size_map[size_str]
-                    size_detected = True
-                else:
-                    on_line(f"[backup] WARNING: unrecognized flash size {size_str!r} — assuming 4 MB.")
-                break
-        if not size_detected:
-            on_line("[backup] WARNING: could NOT detect flash size — assuming a 4 MB read. If this board "
-                    "is LARGER than 4 MB, this backup will be TRUNCATED and cannot fully restore it.")
-        flash_size = detected_size
+def path_of(name: str) -> Optional[str]:
+    """The path of the backup called *name* in the store, or None when the store has none.
 
-    on_line(f"[backup] Reading {flash_size} bytes from {port} ({chip})...")
-    on_line(f"[backup] Saving to: {dest}")
-
-    argv = esptool_argv(
-        "--chip", chip, "--port", port, "--baud", "921600",
-        "read_flash", "0x0", flash_size, dest,
-    )
-    rc = _run_stream(argv, on_line)
-
-    if rc != 0:
-        on_line(f"[error] Backup failed (exit code {rc})")
+    A name is the name of a file in the store and nothing else. One with a folder or a drive in
+    it, one that does not end in ``.bin``, and one that is a link name no backup.
+    """
+    name = str(name)
+    if not name.endswith(".bin") or name != os.path.basename(name):
         return None
-
-    if os.path.isfile(dest):
-        _secure_file(dest)  # lock down the dump (NVS secrets) as soon as it lands
-        size = os.path.getsize(dest)
-        sha = _sha256_file(dest)
-        on_line(f"[backup] Success: {size} bytes, SHA256: {sha[:16]}...")
-        if not size_detected:
-            on_line("[backup] ⚠ NOTE: flash size was NOT detected — this backup assumed 4 MB and may be "
-                    "TRUNCATED. Do not rely on it to fully restore a board larger than 4 MB.")
-        on_line(f"[backup] Saved: {dest}")
-
-        meta_path = dest + ".meta"
-        with open(meta_path, "w", encoding="utf-8") as f:
-            f.write(f"chip={chip}\n")
-            f.write(f"port={port}\n")
-            f.write(f"flash_size={flash_size}\n")
-            f.write(f"sha256={sha}\n")
-            f.write(f"timestamp={timestamp}\n")
-            if label:
-                f.write(f"label={label}\n")
-        _secure_file(meta_path)
-        return dest
-
-    on_line("[error] Backup file not created")
-    return None
+    path = os.path.join(folder(), name)
+    return path if os.path.isfile(path) and not os.path.islink(path) else None
 
 
-def restore_flash(port: str, backup_path: str, on_line: Line,
-                  chip: Optional[str] = None, verify: bool = True) -> int:
-    """Restore a flash backup to an ESP32 device."""
-    if not os.path.isfile(backup_path):
-        on_line(f"[error] Backup file not found: {backup_path}")
-        return 1
-
-    if not chip:
-        meta_path = backup_path + ".meta"
-        if os.path.isfile(meta_path):
-            with open(meta_path, encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith("chip="):
-                        chip = line.split("=", 1)[1].strip()
-                        break
-        if not chip:
-            on_line("[backup] Detecting chip...")
-            chip = _detect_chip(port, on_line)
-            if not chip:
-                on_line("[error] Could not detect chip")
-                return 1
-
-    size = os.path.getsize(backup_path)
-    on_line(f"[restore] Writing {size} bytes to {port} ({chip})...")
-
-    # A restore must reproduce the dump VERBATIM, so write with --flash_size keep (NOT detect).
-    # With `detect`, esptool re-patches the flash-size nibble in the image header to the chip's
-    # physically-detected size; on a chip whose bootloader lives at 0x0 (S3 / C-series / H2) the
-    # write address 0x0 IS that header, so the on-flash byte then differs from backup_path. The
-    # verify_flash below reads the reference straight from backup_path (esptool's default
-    # --flash_size keep), so a `detect` write would trip a spurious 1-byte "flash may be corrupt"
-    # mismatch AND leave a non-byte-exact restore. `keep` preserves the exact bytes and stays
-    # symmetric with the verify.
-    argv = esptool_argv(
-        "--chip", chip, "--port", port, "--baud", "921600",
-        "write_flash", "-z", "--flash_size", "keep",
-        "0x0", backup_path,
-    )
-    rc = _run_stream(argv, on_line)
-
-    if rc == 0 and verify:
-        on_line("[restore] Verifying write...")
-        argv = esptool_argv(
-            "--chip", chip, "--port", port, "--baud", "921600",
-            "verify_flash", "0x0", backup_path,
-        )
-        vrc = _run_stream(argv, on_line)
-        if vrc != 0:
-            on_line("[warning] Verification failed — flash may be corrupt")
-            return vrc
-
-    if rc == 0:
-        on_line("[restore] Success")
-    else:
-        on_line(f"[error] Restore failed (exit code {rc})")
-    return rc
+def delete(name: str) -> bool:
+    """Remove the backup called *name* from the store, and its sidecar. False when the store has
+    no such backup."""
+    path = path_of(name)
+    if path is None:
+        return False
+    os.remove(path)
+    try:
+        os.remove(path + ".meta")
+    except OSError:
+        pass
+    return True
 
 
 def list_backups(backup_dir: Optional[str] = None):
     """Return list of available backup files with metadata."""
-    d = backup_dir or _data_dir()
+    d = backup_dir or folder()
     if not os.path.isdir(d):
         return []
 
@@ -232,6 +142,21 @@ def list_backups(backup_dir: Optional[str] = None):
         meta.update(_read_meta(path))
         backups.append(meta)
     return backups
+
+
+def known() -> list:
+    """Every backup in the store as a page or a script is told of it, the newest first: its name,
+    its size and what its sidecar says. No path is given. A backup is asked for by its name."""
+    rows = []
+    for row in list_backups():
+        rows.append({
+            "name": row["file"], "size": row["size"], "chip": row.get("chip", ""),
+            "port": row.get("port", ""), "flash_size": row.get("flash_size", ""),
+            "size_detected": {"True": True, "False": False}.get(row.get("size_detected")),
+            "sha256": row.get("sha256", ""), "taken": row.get("timestamp", ""),
+            "label": row.get("label", ""),
+        })
+    return sorted(rows, key=lambda row: (row["taken"], row["name"]), reverse=True)
 
 
 def _read_meta(backup_path: str) -> dict:
@@ -319,7 +244,7 @@ def list_backups_cli(backup_dir: Optional[str] = None) -> int:
     """CLI for ``--list-backups``: print the saved firmware backups in *backup_dir* (or the default backups
     folder) with their ``.meta`` metadata, then exit 0. Integrity is NOT re-checked here (that re-hashes each
     file) — run ``--verify-backup <path>`` for that. ASCII-only output for console safety."""
-    d = backup_dir or _data_dir()
+    d = backup_dir or folder()
     rows = list_backups(backup_dir)
     if not rows:
         print(f"[backups] none found in {d}")

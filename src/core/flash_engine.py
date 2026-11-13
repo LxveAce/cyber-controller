@@ -34,6 +34,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
+from src.core import backup as flash_backups
 from src.core import flash_core, profile_loader
 
 log = logging.getLogger(__name__)
@@ -1727,14 +1728,8 @@ class FlashEngine:
         (and warn when ``size_detected=False`` means it may be truncated). Best-effort: a sidecar failure
         never fails the backup — the ``.bin`` is the artifact that matters."""
         try:
-            sha = flash_core._sha256_file(backup_path)
-            with open(backup_path + ".meta", "w", encoding="utf-8") as f:
-                f.write(f"chip={chip}\n")
-                f.write(f"port={port}\n")
-                f.write(f"flash_size={flash_size}\n")
-                f.write(f"size_detected={size_detected}\n")
-                f.write(f"sha256={sha}\n")
-                f.write(f"timestamp={time.strftime('%Y%m%d_%H%M%S')}\n")
+            flash_backups.write_meta(backup_path, chip=chip, port=port, flash_size=flash_size,
+                                     size_detected=size_detected)
         except Exception as exc:  # noqa: BLE001 — the backup already succeeded; a sidecar must not undo it
             on_line(f"[backup] note: could not write metadata sidecar ({exc})")
 
