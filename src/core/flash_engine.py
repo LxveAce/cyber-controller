@@ -92,11 +92,64 @@ def _as_outcome(result) -> FlashOutcome:
     return result if isinstance(result, FlashOutcome) else FlashOutcome(ok=bool(result))
 
 
+@dataclass(frozen=True)
+class BackupOutcome:
+    """What a backup of a board's flash into the store came to."""
+
+    ok: bool
+    #: The last word for the person: why no backup was made, or what to know of the one that
+    #: was. Empty when there is nothing to add.
+    message: str = ""
+    #: The backup's name in the store, when one was made.
+    name: str = ""
+    chip: str = ""
+    #: How many bytes were read from the board into the backup.
+    size: int = 0
+    sha256: str = ""
+    #: The size of the flash was read from the board (True), or was a guess of 4 MB (False), so
+    #: that the backup of a larger board is cut short. None when no backup was made.
+    size_detected: bool | None = None
+    #: Why the board's chip could not be read, when that is what ended it.
+    not_read: str = ""
+    #: The port was taken by other work, so this did not start.
+    busy: bool = False
+
+
+@dataclass(frozen=True)
+class RestoreOutcome:
+    """What writing a backup back to a board came to."""
+
+    ok: bool
+    message: str = ""
+    #: Whether esptool was asked to write. False when the restore ended before that. None when
+    #: it is not known, because something failed that was not esptool.
+    wrote: bool | None = False
+    #: esptool said, of all it wrote, that the hash in flash matched the backup's.
+    verified: bool = False
+    chip: str = ""
+    not_read: str = ""
+    busy: bool = False
+
+
+@dataclass(frozen=True)
+class EraseOutcome:
+    """What erasing a board's flash came to."""
+
+    ok: bool
+    message: str = ""
+    #: Whether esptool was asked to erase. False when the erase ended before that. None when it
+    #: is not known.
+    started: bool | None = False
+    chip: str = ""
+    not_read: str = ""
+    busy: bool = False
+
+
 NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "
            "while you press Flash, and check the cable and the port.")
 #: What did not happen, for each thing that needs the board's chip before it starts.
 _NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
-             "erase": "Nothing was erased."}
+             "erase": "Nothing was erased.", "restore": "Nothing was written."}
 
 
 def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") -> str:
@@ -165,6 +218,36 @@ def _nothing_in(files) -> str:
 def _nothing_to_write(name: str) -> str:
     return (f"Nothing was written. {name} is empty or cannot be read, so there is nothing in "
             "it to write.")
+
+
+def _no_such_backup(name: str) -> str:
+    return f"Nothing was written. There is no backup called {name}."
+
+
+def _backup_changed(name: str) -> str:
+    return (f"Nothing was written. {name} no longer matches the SHA-256 that was recorded when "
+            "it was taken, so it is not the backup it was. Take a new one.")
+
+
+def _backup_with_no_record(name: str) -> str:
+    return (f"Nothing was written. {name} has no record of the chip it was taken from and of "
+            "its SHA-256, so it cannot be held against the board.")
+
+
+def _backup_of_another_chip(name: str, taken_from: str, port: str, chip: str) -> str:
+    return (f"Nothing was written. {name} was taken from an {flash_core.chip_label(taken_from)}, "
+            f"and the board on {port} is an {flash_core.chip_label(chip)}.")
+
+
+def _backup_too_large(name: str, size: int, flash_mb: int) -> str:
+    return (f"Nothing was written. {name} holds {size} bytes, and the board has {flash_mb}MB of "
+            f"flash, which is {flash_mb * 1024 * 1024}.")
+
+
+def _esptool_said(first: str, lines) -> str:
+    """*first*, and esptool's own word on what went wrong when it gave one."""
+    why = flash_core.fatal_said(lines)
+    return f"{first} esptool said: {why}" if why else first
 
 
 def _too_large(needs_mb: int, has_mb: int) -> str:
@@ -1588,6 +1671,224 @@ class FlashEngine:
                 self._status = FlashStatus.DONE
             return result
 
+    # ── The board, a backup into the store, a restore, an erase: each with a record ────────
+
+    def _on_the_port(self, port: str, progress: ProgressCallback | None, status: FlashStatus,
+                     work, busy, failed):
+        """Do *work* with *port* held for it, and keep the engine's state.
+
+        *busy* is the answer when the port is taken by other work: that work goes on, and this
+        did not start. *failed* makes the answer when *work* raised, from what it raised.
+        """
+        try:
+            with self._port_guard(port):
+                with self._lock:
+                    self._status = status
+                try:
+                    outcome = work()
+                except Exception as exc:  # noqa: BLE001 - a failure with its word, not a crash
+                    log.exception("work on %s failed", port)
+                    outcome = failed(str(exc))
+                    if progress:
+                        progress(0, outcome.message)
+                with self._lock:
+                    self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
+                return outcome
+        except _PortBusy:
+            if progress:
+                progress(0, busy.message)
+            return busy
+
+    def board(self, port: str,
+              progress_callback: ProgressCallback | None = None) -> "flash_core.Board | None":
+        """Ask the board on *port* what it is: its chip and the size of its flash, or why it
+        could not be read. Nothing is written. The port is held while it is asked, as for any
+        other work on it. None when the port is busy with other work."""
+        try:
+            with self._port_guard(port):
+                return flash_core.read_board(port, _percent_adapter(progress_callback))
+        except _PortBusy:
+            if progress_callback:
+                progress_callback(0, f"Port {port} is busy with another flash/backup/erase.")
+            return None
+
+    def backup_outcome(self, port: str, progress_callback: ProgressCallback | None = None, *,
+                       label: str = "", baud: int = 921600) -> BackupOutcome:
+        """Read the whole flash of the board on *port* into the store of backups, and say what
+        it came to.
+
+        The board is read for its chip and the size of its flash first. A board that cannot be
+        read is not backed up, and the answer says why. A file that is not as long as the
+        flash is a backup that failed, and so is one whose record could not be written.
+        Neither is left in the store.
+        """
+        return self._on_the_port(
+            port, progress_callback, FlashStatus.BACKING_UP,
+            lambda: self._backup_into_the_store(port, progress_callback, label, baud),
+            BackupOutcome(False, busy=True, message=(
+                f"Port {port} is busy with another flash/backup/erase. No backup was made.")),
+            lambda why: BackupOutcome(False, message=f"Backup failed. {why}"))
+
+    def _backup_into_the_store(self, port: str, progress: ProgressCallback | None,
+                               label: str, baud: int) -> BackupOutcome:
+        on_line = _percent_adapter(progress)
+
+        def ended(message: str, **what) -> BackupOutcome:
+            if progress:
+                progress(0, message)
+            return BackupOutcome(False, message=message, **what)
+
+        board = flash_core.read_board(port, on_line)
+        if not board.chip:
+            return ended(_board_not_read(port, board, "backup"), not_read=board.why)
+        if board.flash_mb:
+            size, detected = hex(board.flash_mb * 1024 * 1024), True
+        else:
+            size, detected = self._assumed_4mb(on_line)
+        path = flash_backups.new_path(board.chip, label)
+        said: list[str] = []
+
+        def capture(line: str) -> None:
+            said.append(line)
+            on_line(line)
+
+        code = flash_core._run_stream(flash_core.esptool_argv(
+            "--chip", board.chip, "--port", port, "--baud", str(baud),
+            "read_flash", "0x0", size, path), capture)
+        got = os.path.getsize(path) if os.path.isfile(path) else 0
+        if code != 0 or got != int(size, 16):
+            flash_backups.delete(os.path.basename(path))
+            if code != 0:
+                return ended(_esptool_said("Backup failed.", said), chip=board.chip)
+            return ended(f"Backup failed. The file came out {got} bytes long, and the flash has "
+                         f"{int(size, 16)}. It was removed.", chip=board.chip)
+        flash_backups._secure_file(path)
+        try:
+            sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
+                                           size_detected=detected, label=label)
+        except OSError as exc:
+            # With no record the backup cannot be held against a board, so the app would
+            # never write it back. It is not left in the store as if it were one.
+            flash_backups.delete(os.path.basename(path))
+            return ended("Backup failed. The record of the backup could not be written, so the "
+                         f"backup was removed. The system said: {exc}", chip=board.chip)
+        message = "" if detected else (
+            "The size of the flash could not be read, so 4 MB were read. If the board has more, "
+            "this backup is cut short.")
+        if progress:
+            progress(100, "Backup complete" + (f". {message}" if message else ""))
+        return BackupOutcome(True, message=message, name=os.path.basename(path), chip=board.chip,
+                             size=got, sha256=sha, size_detected=detected)
+
+    def restore_outcome(self, port: str, name: str,
+                        progress_callback: ProgressCallback | None = None, *,
+                        baud: int = 921600) -> RestoreOutcome:
+        """Write the backup called *name* back to the board on *port*, and say what it came to.
+
+        Nothing is written when the store has no such backup, when the file no longer matches
+        the SHA-256 its record holds or has no record, when the board cannot be read, when the
+        backup was taken from another chip than the board is, and when it is larger than the
+        board's flash. The file is written as it is (``--flash_size keep``), so that the board
+        gets back the bytes that were read from it, and esptool checks the hash of what it
+        wrote in the same call.
+        """
+        return self._on_the_port(
+            port, progress_callback, FlashStatus.FLASHING,
+            lambda: self._restore_from_the_store(port, name, progress_callback, baud),
+            RestoreOutcome(False, busy=True, message=(
+                f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
+            lambda why: RestoreOutcome(False, wrote=None, message=f"Restore failed. {why}"))
+
+    def _restore_from_the_store(self, port: str, name: str, progress: ProgressCallback | None,
+                                baud: int) -> RestoreOutcome:
+        on_line = _percent_adapter(progress)
+
+        def refused(message: str, **what) -> RestoreOutcome:
+            if progress:
+                progress(0, message)
+            return RestoreOutcome(False, message=message, **what)
+
+        path = flash_backups.path_of(name)
+        if path is None:
+            return refused(_no_such_backup(name))
+        if _nothing_in((path,)):
+            return refused(_nothing_to_write(name))
+        record = flash_backups._read_meta(path)
+        intact = flash_backups.verify_backup_integrity(path)["status"]
+        if intact == "mismatch":
+            return refused(_backup_changed(name))
+        if intact != "ok" or not record.get("chip"):
+            return refused(_backup_with_no_record(name))
+        board = flash_core.read_board(port, on_line)
+        if not board.chip:
+            return refused(_board_not_read(port, board, "restore"), not_read=board.why)
+        if record["chip"] != board.chip:
+            return refused(_backup_of_another_chip(name, record["chip"], port, board.chip),
+                           chip=board.chip)
+        size = os.path.getsize(path)
+        if board.flash_mb and size > board.flash_mb * 1024 * 1024:
+            return refused(_backup_too_large(name, size, board.flash_mb), chip=board.chip)
+        if record.get("size_detected") == "False":
+            on_line("[restore] this backup was taken with a guessed flash size of 4 MB. If the "
+                    "board has more, only its first 4 MB are written back.")
+        said: list[str] = []
+        regions = flash_core.WrittenRegions()
+
+        def capture(line: str) -> None:
+            said.append(line)
+            regions.line(line)
+            on_line(line)
+
+        code = flash_core._run_stream(flash_core.esptool_argv(
+            "--chip", board.chip, "--port", port, "--baud", str(baud),
+            "write_flash", "-z", "--flash_size", "keep", "0x0", path), capture)
+        if code != 0:
+            message = _esptool_said("Restore failed.", said)
+            if progress:
+                progress(0, message)
+            return RestoreOutcome(False, message=message, wrote=True, chip=board.chip)
+        if progress:
+            progress(100, "Restore complete")
+        return RestoreOutcome(True, wrote=True, verified=regions.verified, chip=board.chip)
+
+    def erase_outcome(self, port: str, progress_callback: ProgressCallback | None = None, *,
+                      chip: str = "auto") -> EraseOutcome:
+        """Erase the whole flash of the board on *port*, and say what it came to.
+
+        With no chip given the board is read first, and a board that cannot be read is not
+        erased. A chip that is given is taken as given. Destructive: a caller asks the person
+        first.
+        """
+        return self._on_the_port(
+            port, progress_callback, FlashStatus.FLASHING,
+            lambda: self._erase_the_board(port, progress_callback, chip),
+            EraseOutcome(False, busy=True, message=(
+                f"Port {port} is busy with another flash/backup/erase — erase aborted.")),
+            lambda why: EraseOutcome(False, started=None, message=f"Erase failed. {why}"))
+
+    def _erase_the_board(self, port: str, progress: ProgressCallback | None,
+                         chip: str) -> EraseOutcome:
+        on_line = _percent_adapter(progress)
+        if not chip or chip == "auto":
+            board = flash_core.read_board(port, on_line)
+            if not board.chip:
+                message = _board_not_read(port, board, "erase")
+                if progress:
+                    progress(0, message)
+                return EraseOutcome(False, message=message, not_read=board.why)
+            chip = board.chip
+        said: list[str] = []
+
+        def capture(line: str) -> None:
+            said.append(line)
+            on_line(line)
+
+        code = flash_core.erase(port, chip, capture)
+        message = "" if code == 0 else _esptool_said("Erase failed.", said)
+        if progress:
+            progress(100 if code == 0 else 0, message or "Erase complete")
+        return EraseOutcome(code == 0, message=message, started=True, chip=chip)
+
     # ── Backup ───────────────────────────────────────────────────────
 
     def backup(
@@ -1744,25 +2045,5 @@ class FlashEngine:
         ``chip='auto'``. Destructive — callers should confirm with the user first.
 
         A board that cannot be read is not taken for an ESP32: nothing is erased, and the
-        reason is said."""
-        try:
-            with self._port_guard(port):
-                with self._lock:
-                    self._status = FlashStatus.FLASHING
-                on_line = _percent_adapter(progress_callback)
-                if not chip or chip == "auto":
-                    board = self._board_for(port, on_line, progress_callback, "erase")
-                    if board is None:
-                        return False
-                    chip = board.chip
-                rc = flash_core.erase(port, chip, on_line)
-                ok = rc == 0
-                if progress_callback:
-                    progress_callback(100 if ok else 0, "Erase complete" if ok else "Erase failed")
-                with self._lock:
-                    self._status = FlashStatus.DONE if ok else FlashStatus.ERROR
-                return ok
-        except _PortBusy:
-            if progress_callback:
-                progress_callback(0, f"Port {port} is busy with another flash/backup/erase — erase aborted.")
-            return False
+        reason is said. ``erase_outcome`` gives the whole answer."""
+        return self.erase_outcome(port, progress_callback, chip=chip).ok

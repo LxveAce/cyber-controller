@@ -724,6 +724,16 @@ class Board(NamedTuple):
 _FATAL = "A fatal error occurred: "
 
 
+def fatal_said(lines) -> str:
+    """What esptool said went wrong, without its mark: the first ``A fatal error occurred:
+    ...`` among *lines*, or "" when it said no such thing."""
+    for line in lines:
+        text = _plain(line or "").strip()
+        if text.startswith(_FATAL):
+            return text[len(_FATAL):]
+    return ""
+
+
 def _why_no_chip(code: int, lines) -> Tuple[str, str]:
     """Why esptool named no chip in *lines*, and its own word on it.
 
@@ -741,7 +751,7 @@ def _why_no_chip(code: int, lines) -> Tuple[str, str]:
     app cannot place is an unknown chip too.
     """
     text = [_plain(line or "").strip() for line in lines]
-    fatal = next((line[len(_FATAL):] for line in text if line.startswith(_FATAL)), "")
+    fatal = fatal_said(text)
     missing = [line for line in text if "No module named esptool" in line]
     if code == 127 or missing:
         errors = [line[len("[error] "):] for line in text if line.startswith("[error] ")]
