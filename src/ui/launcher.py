@@ -1,4 +1,7 @@
-"""UI variant launcher dialog shown when no --ui flag is provided."""
+"""The Qt interface chooser, shown when no --ui flag is given where Qt draws the windows.
+
+``src.ui.dialogs.select_ui`` is what the app calls. It comes here everywhere but on Windows.
+"""
 
 import sys
 
@@ -14,6 +17,9 @@ from PyQt5.QtWidgets import (
     QRadioButton,
     QVBoxLayout,
 )
+
+# The interfaces on offer. The native chooser of the Windows build shows the same ones.
+from src.ui.dialogs import OPTIONS
 
 _LAUNCHER_QSS = """
 QDialog {
@@ -53,16 +59,6 @@ QRadioButton::indicator:hover {
 """
 
 
-OPTIONS = (
-    ("desktop", "Normal GUI (Recommended)",
-     "Cyber Controller in a native desktop window: the single-window workspace (Device, "
-     "Hunt, Operate, Crack, Map, Terminal, Settings). Choose the download for your operating "
-     "system and processor, and check its system requirements."),
-    ("web", "Web based",
-     "The same workspace in the browser on this computer. To use it from another device, "
-     "start with --ui web --host 0.0.0.0 and set CC_WEB_ALLOW_LAN=1 and "
-     "CC_WEB_ALLOW_DEV_SERVER=1."),
-)
 
 
 class LauncherDialog(QDialog):

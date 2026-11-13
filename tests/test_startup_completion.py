@@ -51,7 +51,7 @@ def test_explicit_ui_closes_splash_before_access_gate(startup, monkeypatch, mode
 def test_default_ui_closes_splash_before_chooser(startup, monkeypatch):
     events, _manager = startup
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "src.ui.launcher", SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", SimpleNamespace(
         select_ui=lambda: events.append("chooser") or "desktop"))
     assert app.main([]) == 0
     assert events[:3] == ["splash", "chooser", ("gate", "desktop")]
@@ -60,7 +60,7 @@ def test_default_ui_closes_splash_before_chooser(startup, monkeypatch):
 def test_closing_the_chooser_exits_zero_and_starts_nothing(startup, monkeypatch):
     events, _manager = startup
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "src.ui.launcher", SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "src.ui.dialogs", SimpleNamespace(
         select_ui=lambda: events.append("chooser") or "quit"))
     assert app.main([]) == 0
     assert events == ["splash", "chooser"], "no gate, no bootstrap and no launcher after a close"
