@@ -1603,6 +1603,10 @@ class FlashEngine:
         plumbing, auto-detecting the chip when ``chip='auto'`` and the real flash SIZE when
         ``size='detect'`` (the default).
 
+        With no chip given, the board is read for its chip and its flash size in one call. A
+        board that cannot be read is not taken for an ESP32: nothing is read from it, and the
+        reason is said.
+
         A hardcoded 4 MB read silently truncated the backup of any >4 MB board (S3 DevKit 8 MB,
         T-Deck 16 MB, …): esptool reads only the first 4 MB with no error, so a later restore can
         never recover anything above 0x400000 — defeating the safety net the backup exists for.
@@ -1615,13 +1619,22 @@ class FlashEngine:
                 with self._lock:
                     self._status = FlashStatus.BACKING_UP
                 on_line = _percent_adapter(progress_callback)
+                board = None
                 if not chip or chip == "auto":
-                    chip = flash_core.detect_chip(port, on_line) or "esp32"
+                    board = self._board_for(port, on_line, progress_callback, "backup")
+                    if board is None:
+                        return False
+                    chip = board.chip
                 # An explicit size is trusted; a detection MISS is a guessed 4 MB that must be flagged so
                 # the completion status can't read as a clean full backup when it may be truncated.
                 size_detected = True
                 if not size or size in ("detect", "auto"):
-                    size, size_detected = self._detect_flash_size(port, chip, on_line)
+                    if board is None:
+                        size, size_detected = self._detect_flash_size(port, chip, on_line)
+                    elif board.flash_mb:
+                        size = hex(board.flash_mb * 1024 * 1024)
+                    else:
+                        size, size_detected = self._assumed_4mb(on_line)
                 argv = flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
                     "read_flash", "0x0", size, str(output_path),
@@ -1647,6 +1660,31 @@ class FlashEngine:
             if progress_callback:
                 progress_callback(0, f"Port {port} is busy with another flash/backup/erase — backup aborted.")
             return False
+
+    def _board_for(self, port: str, on_line: Callable[[str], None],
+                   progress: ProgressCallback | None, doing: str) -> "flash_core.Board | None":
+        """Ask the board on *port* what it is, for a backup or an erase that was told no chip.
+
+        A board that cannot be read is not taken for an ESP32. The reason is said, the engine
+        ends in its error state, and None comes back, so that nothing is started.
+        """
+        board = flash_core.read_board(port, on_line)
+        if board.chip:
+            return board
+        if progress:
+            progress(0, _board_not_read(port, board, doing))
+        with self._lock:
+            self._status = FlashStatus.ERROR
+        return None
+
+    @staticmethod
+    def _assumed_4mb(on_line: Callable[[str], None]) -> tuple[str, bool]:
+        """The size a backup reads when the board did not say how large its flash is: 4 MB, and
+        the word that it is a guess."""
+        on_line("[backup] WARNING: could NOT detect flash size — assuming a 4 MB read. If this "
+                "board is LARGER than 4 MB, this backup will be TRUNCATED and cannot fully "
+                "restore it. Re-run once the board answers flash_id, or pass an explicit size.")
+        return "0x400000", False
 
     @staticmethod
     def _detect_flash_size(port: str, chip: str, on_line: Callable[[str], None]) -> tuple[str, bool]:
@@ -1678,10 +1716,7 @@ class FlashEngine:
                 on_line(f"[backup] WARNING: unrecognized flash size {key!r} from esptool — assuming 4 MB. "
                         "A board larger than 4 MB will have a TRUNCATED backup that cannot fully restore it.")
                 return "0x400000", False
-        on_line("[backup] WARNING: could NOT detect flash size — assuming a 4 MB read. If this board is "
-                "LARGER than 4 MB, this backup will be TRUNCATED and cannot fully restore it. Re-run once "
-                "the board answers flash_id, or pass an explicit size.")
-        return "0x400000", False
+        return FlashEngine._assumed_4mb(on_line)
 
     @staticmethod
     def _write_backup_meta(backup_path: str, *, chip: str, port: str, flash_size: str,
@@ -1711,14 +1746,20 @@ class FlashEngine:
         chip: str = "auto",
     ) -> bool:
         """Erase the entire flash via the proven esptool plumbing, auto-detecting the chip when
-        ``chip='auto'``. Destructive — callers should confirm with the user first."""
+        ``chip='auto'``. Destructive — callers should confirm with the user first.
+
+        A board that cannot be read is not taken for an ESP32: nothing is erased, and the
+        reason is said."""
         try:
             with self._port_guard(port):
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 on_line = _percent_adapter(progress_callback)
                 if not chip or chip == "auto":
-                    chip = flash_core.detect_chip(port, on_line) or "esp32"
+                    board = self._board_for(port, on_line, progress_callback, "erase")
+                    if board is None:
+                        return False
+                    chip = board.chip
                 rc = flash_core.erase(port, chip, on_line)
                 ok = rc == 0
                 if progress_callback:

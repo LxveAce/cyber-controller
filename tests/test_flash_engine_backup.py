@@ -5,22 +5,22 @@ recovery image on any >4 MB board (S3 DevKit 8 MB, T-Deck 16 MB, …). No hardwa
 
 from __future__ import annotations
 
+import pytest
+
 from src.core import flash_core
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, FlashStatus
 
 
 def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32s3")
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32s3", 8))
 
     captured = {}
 
     def fake_run_stream(argv, on_line):
-        if "flash_id" in argv:
-            on_line("Detected flash size: 8MB")
-            return 0
+        assert "flash_id" not in argv, "the size came with the chip: the board is not asked twice"
         if "read_flash" in argv:
             captured["argv"] = list(argv)
-            return 0
         return 0
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
@@ -32,14 +32,15 @@ def test_engine_backup_reads_full_detected_size(monkeypatch, tmp_path):
 
 
 def test_engine_backup_falls_back_to_4mb_when_undetected(monkeypatch, tmp_path):
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32")
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", None))
 
     captured = {}
 
     def fake_run_stream(argv, on_line):
         if "read_flash" in argv:
             captured["argv"] = list(argv)
-        return 0  # flash_id emits nothing parseable
+        return 0  # the board gave its chip and no size
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
     assert FlashEngine().backup("COM5", tmp_path / "bk.bin")
@@ -51,8 +52,9 @@ def test_engine_backup_falls_back_to_4mb_when_undetected(monkeypatch, tmp_path):
 def test_engine_backup_warns_loudly_when_size_undetected(monkeypatch, tmp_path):
     """A detection MISS must be loud: the completion status carries a truncation caveat instead of a
     clean "Backup complete" — a silent 4 MB read of a larger board is the data-loss this path guards."""
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32")
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)  # flash_id emits nothing
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", None))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)  # no size was read
 
     statuses: list[str] = []
     ok = FlashEngine().backup("COM5", tmp_path / "bk.bin",
@@ -64,7 +66,8 @@ def test_engine_backup_warns_loudly_when_size_undetected(monkeypatch, tmp_path):
 
 def test_engine_backup_honors_explicit_size(monkeypatch, tmp_path):
     """An explicit size still wins (no detection call needed)."""
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32")
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", None))
     captured = {}
 
     def fake_run_stream(argv, on_line):
@@ -84,7 +87,8 @@ def test_engine_backup_honors_explicit_size(monkeypatch, tmp_path):
 def test_engine_backup_writes_a_self_documenting_meta_sidecar(monkeypatch, tmp_path):
     """A successful backup drops a <backup>.meta so the image isn't an opaque blob — chip, flash size,
     whether the size was detected, and a SHA-256 — the same key=value format src.core.backup reads."""
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32s3")
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32s3", 8))
 
     def fake_run_stream(argv, on_line):
         if "flash_id" in argv:
@@ -110,13 +114,14 @@ def test_engine_backup_writes_a_self_documenting_meta_sidecar(monkeypatch, tmp_p
 def test_engine_backup_meta_flags_an_undetected_size(monkeypatch, tmp_path):
     """When the flash size was a 4 MB GUESS, the sidecar records size_detected=False so a later restore
     can warn that a >4 MB board's image may be truncated."""
-    monkeypatch.setattr(flash_core, "detect_chip", lambda port, on_line: "esp32")
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", None))
 
     def fake_run_stream(argv, on_line):
         if "read_flash" in argv:
             with open(argv[-1], "wb") as f:
                 f.write(b"\x00" * 512)
-        return 0  # flash_id emits nothing parseable -> size is a guess
+        return 0  # the board gave no size -> the size is a guess
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run_stream)
     out = tmp_path / "bk2.bin"
@@ -124,3 +129,125 @@ def test_engine_backup_meta_flags_an_undetected_size(monkeypatch, tmp_path):
     text = (tmp_path / "bk2.bin.meta").read_text(encoding="utf-8")
     assert "size_detected=False" in text
     assert "flash_size=0x400000" in text
+
+
+# -- the board is asked first, and is not taken for an ESP32 -------------------------------------
+
+PORT = "PORT-OF-A-TEST"
+REASONS = (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL, flash_core.UNKNOWN_CHIP,
+           flash_core.NOT_READ, "")
+
+
+def _asked(monkeypatch, board):
+    """Stand in for the reading of the board and for every esptool call, and give what ran. A
+    board of None is a board that must not be asked."""
+    ran: list[list[str]] = []
+
+    def read_board(port, on_line):
+        if board is None:
+            pytest.fail("the board was asked although the chip was given")
+        return board
+
+    def run_stream(argv, on_line):
+        ran.append(list(argv))
+        if "flash_id" in argv:
+            on_line("Detected flash size: 16MB")
+        return 0
+
+    monkeypatch.setattr(flash_core, "read_board", read_board)
+    monkeypatch.setattr(flash_core, "detect_chip",
+                        lambda port, on_line: pytest.fail("the older question was asked"))
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+    return ran
+
+
+@pytest.mark.parametrize("why", REASONS)
+def test_a_backup_of_a_board_that_cannot_be_read_reads_nothing(monkeypatch, tmp_path, why):
+    """It used to go on as if the board were an ESP32."""
+    ran = _asked(monkeypatch, flash_core.Board(None, None, why, "its own word"))
+    said: list = []
+    engine = FlashEngine()
+
+    made = engine.backup(PORT, tmp_path / "bk.bin", progress_callback=lambda *now: said.append(now))
+
+    assert made is False and ran == [], "no esptool call follows a reading that named no chip"
+    assert said[-1][0] == 0 and said[-1][1].startswith("No backup was made. ")
+    assert engine.status == FlashStatus.ERROR
+    assert not (tmp_path / "bk.bin.meta").exists()
+
+
+@pytest.mark.parametrize("why", REASONS)
+def test_an_erase_of_a_board_that_cannot_be_read_erases_nothing(monkeypatch, why):
+    ran = _asked(monkeypatch, flash_core.Board(None, None, why, "its own word"))
+    said: list = []
+    engine = FlashEngine()
+
+    erased = engine.erase(PORT, progress_callback=lambda *now: said.append(now))
+
+    assert erased is False and ran == []
+    assert said[-1][0] == 0 and said[-1][1].startswith("Nothing was erased. ")
+    assert engine.status == FlashStatus.ERROR
+
+
+def test_the_words_of_a_backup_and_an_erase_that_did_not_start(monkeypatch, tmp_path):
+    silent = flash_core.Board(None, None, flash_core.NO_ANSWER, "No serial data received.")
+    taken = flash_core.Board(None, None, flash_core.NO_PORT, "Access is denied.")
+    said: list = []
+    _asked(monkeypatch, silent)
+    FlashEngine().backup(PORT, tmp_path / "bk.bin", progress_callback=lambda *now: said.append(now))
+    _asked(monkeypatch, taken)
+    FlashEngine().erase(PORT, progress_callback=lambda *now: said.append(now))
+
+    assert [words for _percent, words in said] == [
+        "No backup was made. The board did not answer, so its chip is not known. Hold BOOT while "
+        "you start it again, and check the cable and the port.",
+        "Nothing was erased. The port PORT-OF-A-TEST could not be opened, so the board was not "
+        "asked. Another program may have it open, or the board is no longer plugged in. The "
+        "system said: Access is denied."]
+
+
+@pytest.mark.parametrize("doing", ["flash", "backup", "erase"])
+@pytest.mark.parametrize("why", REASONS)
+def test_holding_boot_is_said_for_a_board_that_did_not_answer_and_for_nothing_else(doing, why):
+    from src.core import flash_engine
+
+    words = flash_engine._board_not_read(PORT, flash_core.Board(None, None, why, "x"), doing)
+
+    assert ("BOOT" in words) is (why in (flash_core.NO_ANSWER, ""))
+    assert words.startswith(flash_engine._NOT_DONE[doing] + " ")
+
+
+def test_a_backup_takes_the_size_of_the_flash_from_the_reading_of_the_board(monkeypatch, tmp_path):
+    """One connection to the board where there were two. And a size the old table of sizes did
+    not have is read in full, where it used to be cut to 4 MB."""
+    ran = _asked(monkeypatch, flash_core.Board("esp32s3", 64))
+
+    assert FlashEngine().backup(PORT, tmp_path / "bk.bin", baud=115200)
+
+    assert ran == [flash_core.esptool_argv("--chip", "esp32s3", "--port", PORT, "--baud", "115200",
+                                           "read_flash", "0x0", "0x4000000",
+                                           str(tmp_path / "bk.bin"))]
+
+
+def test_an_erase_goes_to_the_chip_the_board_said_it_is(monkeypatch):
+    ran = _asked(monkeypatch, flash_core.Board("esp32c3", 4))
+    said: list = []
+
+    assert FlashEngine().erase(PORT, progress_callback=lambda *now: said.append(now))
+
+    assert ran == [flash_core.esptool_argv("--chip", "esp32c3", "--port", PORT, "erase_flash")]
+    assert said[-1] == (100, "Erase complete")
+
+
+def test_a_chip_that_is_given_is_taken_as_given(monkeypatch, tmp_path):
+    """The board is not asked what it is. A backup still asks for the size of the flash."""
+    ran = _asked(monkeypatch, None)
+
+    assert FlashEngine().erase(PORT, chip="esp32c6")
+    assert FlashEngine().backup(PORT, tmp_path / "bk.bin", chip="esp32c6", baud=115200)
+
+    assert ran == [
+        flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "erase_flash"),
+        flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "flash_id"),
+        flash_core.esptool_argv("--chip", "esp32c6", "--port", PORT, "--baud", "115200",
+                                "read_flash", "0x0", "0x1000000", str(tmp_path / "bk.bin"))]
