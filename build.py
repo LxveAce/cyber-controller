@@ -148,6 +148,51 @@ def _module_available(name: str) -> bool:
     return True
 
 
+def _qt_imports(available) -> list[str]:
+    """The hidden imports of a build in which Qt draws the dialogs and the window: every build
+    but the Windows one."""
+    names = [
+        # PyQt5 (the chooser, the unlock dialog and the Qt desktop shell)
+        "--hidden-import", "PyQt5",
+        "--hidden-import", "PyQt5.sip",
+        "--hidden-import", "PyQt5.QtCore",
+        "--hidden-import", "PyQt5.QtGui",
+        "--hidden-import", "PyQt5.QtWidgets",
+        # QtSvg: the tab/window icons load from assets/icons/*.svg via QSvgRenderer
+        # (src/ui/qt/icons.py). Without this the module + its qsvg icon-engine plugin can be
+        # dropped from the frozen build and the icons render blank. Assets themselves already
+        # ship via --add-data assets above.
+        "--hidden-import", "PyQt5.QtSvg",
+    ]
+    # QtWebEngine powers the Qt desktop shell (src/ui/web/desktop_qt.py). Importing
+    # QtWebEngineWidgets triggers PyInstaller's PyQt5 hook to bundle QtWebEngineProcess + the
+    # Chromium resources/ICU. It is an OPTIONAL extra where pywebview draws the window. Linux
+    # builds are required to have it (_require_linux_runtime), so this gate can never silently
+    # drop the Linux renderer.
+    if available("PyQt5.QtWebEngineWidgets"):
+        names += [
+            "--hidden-import", "PyQt5.QtWebEngineWidgets",
+            "--hidden-import", "PyQt5.QtWebEngineCore",
+        ]
+    else:
+        print("note: PyQtWebEngine not installed — the Qt desktop shell will not be bundled; "
+              "pywebview (system webview) and the browser fallback remain.")
+    return names + [
+        # QWebChannel ships with base PyQt5 and backs the native file bridge of the Qt shell.
+        "--hidden-import", "PyQt5.QtWebChannel",
+        "--hidden-import", "PyQt5.QtNetwork",
+        "--hidden-import", "PyQt5.QtPrintSupport",
+        # The Qt chooser
+        "--hidden-import", "src.ui.launcher",
+    ]
+
+
+def _qt_left_in(folder: Path) -> list[Path]:
+    """What of PyQt5 a folder build still holds. The Windows build is to hold none."""
+    return sorted(path for path in folder.rglob("PyQt5*")
+                  if path.name == "PyQt5" or path.name.startswith("PyQt5-"))
+
+
 def _assemble_command(onedir: bool, *, available=_module_available,
                       version_file: Path | None = None) -> list[str]:
     """The PyInstaller argv for this checkout; optional inputs are decided through *available*.
@@ -282,44 +327,26 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if web_static.is_dir():
         cmd.extend(["--add-data", f"{web_static}{sep}src/ui/web/static"])
 
-    # Hidden imports — all UI variants + serial + launcher
+    # Hidden imports: serial, and what draws the windows on the system being built.
     cmd.extend([
         # Serial / device comms
         "--hidden-import", "serial",
         "--hidden-import", "serial.tools.list_ports",
-        # PyQt5 (full GUI + launcher dialog)
-        "--hidden-import", "PyQt5",
-        "--hidden-import", "PyQt5.sip",
-        "--hidden-import", "PyQt5.QtCore",
-        "--hidden-import", "PyQt5.QtGui",
-        "--hidden-import", "PyQt5.QtWidgets",
-        # QtSvg: the tab/window icons load from assets/icons/*.svg via QSvgRenderer (src/ui/qt/icons.py).
-        # Without this the module + its qsvg icon-engine plugin can be dropped from the frozen build and the
-        # icons render blank. Assets themselves already ship via --add-data assets above.
-        "--hidden-import", "PyQt5.QtSvg",
+        # Who draws the interface chooser and the unlock prompt is decided there.
+        "--hidden-import", "src.ui.dialogs",
     ])
-    # QtWebEngine powers the Qt desktop shell (src/ui/web/desktop_qt.py). Importing
-    # QtWebEngineWidgets triggers PyInstaller's PyQt5 hook to bundle QtWebEngineProcess + the
-    # Chromium resources/ICU. It is an OPTIONAL extra: the Windows [desktop] extra ships pywebview
-    # instead, so on such a build these names would only produce "hidden import not found" errors.
-    # Linux builds are required to have it (_require_linux_runtime), so this gate can never
-    # silently drop the Linux renderer.
-    if available("PyQt5.QtWebEngineWidgets"):
+    if platform.system() == "Windows":
+        # On Windows the window is WebView2, and the two dialogs before it are drawn by Windows
+        # itself (src/ui/native). Nothing there uses Qt, and PyQt5 was more than half of the
+        # build. It is excluded by name, so that an import somewhere cannot bring it back
+        # unnoticed, and _qt_left_in() looks at what was built.
         cmd.extend([
-            "--hidden-import", "PyQt5.QtWebEngineWidgets",
-            "--hidden-import", "PyQt5.QtWebEngineCore",
+            "--exclude-module", "PyQt5",
+            "--hidden-import", "src.ui.native.chooser_dialog",
+            "--hidden-import", "src.ui.native.gate_dialog",
         ])
     else:
-        print("note: PyQtWebEngine not installed — the Qt desktop shell will not be bundled; "
-              "pywebview (system webview) and the browser fallback remain.")
-    cmd.extend([
-        # QWebChannel ships with base PyQt5 and backs the native file bridge of the Qt shell.
-        "--hidden-import", "PyQt5.QtWebChannel",
-        "--hidden-import", "PyQt5.QtNetwork",
-        "--hidden-import", "PyQt5.QtPrintSupport",
-        # Launcher
-        "--hidden-import", "src.ui.launcher",
-    ])
+        cmd.extend(_qt_imports(available))
 
     # esptool must be fully COLLECTED — its submodules, its stub_flasher/*.json data, and its deps
     # (reedsolo / bitstring / ecdsa) — so the in-process `--_run-esptool` dispatcher (src/app.py) can
@@ -372,8 +399,8 @@ def _assemble_command(onedir: bool, *, available=_module_available,
 
     # Every module of the web interface, whether or not an import statement names it. The Qt tab
     # window (most of src.ui.qt) is still in the tree and nothing starts it, so it is not collected.
-    # The few Qt modules the app does use (the chooser, the access-gate dialog, the icon) are found
-    # through their imports. tests/test_build_hidden_imports.py keeps that true.
+    # The few Qt modules the app does use off Windows (the chooser, the access-gate dialog, the
+    # icon) are found through their imports. tests/test_build_hidden_imports.py keeps that true.
     cmd.extend(["--collect-submodules", "src.ui.web"])
 
     cmd.append(str(_ENTRY))
@@ -419,6 +446,12 @@ def _build() -> int:
         if onedir:
             folder = dist / _NAME
             print(f"  Folder : {folder}  (package this with the installer)")
+            left = _qt_left_in(folder) if platform.system() == "Windows" else []
+            if left:
+                print("Build FAILED: the Windows build is to hold no PyQt5, and it holds:")
+                for path in left:
+                    print(f"  {path}")
+                return 1
         else:
             for exe in dist.glob(f"{_NAME}*"):
                 if exe.is_file():

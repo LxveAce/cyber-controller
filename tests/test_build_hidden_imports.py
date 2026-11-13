@@ -21,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
 MANDATORY_QT = ("PyQt5", "PyQt5.sip", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets",
                 "PyQt5.QtSvg", "PyQt5.QtWebChannel", "PyQt5.QtNetwork", "PyQt5.QtPrintSupport")
-HIDDEN = ("serial", "serial.tools.list_ports", *MANDATORY_QT, *QT_WEB, "src.ui.launcher")
+HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs", *MANDATORY_QT, *QT_WEB,
+          "src.ui.launcher")
+WINDOWS_HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs",
+                  "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog")
 
 
 @pytest.fixture(scope="module")
@@ -43,30 +46,73 @@ def assemble(build_script, monkeypatch, system, *, missing=(), onedir=False):
     return build_script._assemble_command(onedir, available=lambda name: name not in absent)
 
 
-def test_windows_without_qtwebengine_omits_only_the_optional_names(build_script, monkeypatch,
-                                                                    capsys):
-    cmd = assemble(build_script, monkeypatch, "Windows", missing=QT_WEB)
+@pytest.mark.parametrize("missing", [(), QT_WEB])
+def test_a_windows_build_names_no_qt_and_keeps_it_out_by_name(build_script, monkeypatch, capsys,
+                                                              missing):
+    cmd = assemble(build_script, monkeypatch, "Windows", missing=missing)
+
+    assert sorted(values_after(cmd, "--hidden-import")) == sorted(WINDOWS_HIDDEN)
+    assert values_after(cmd, "--exclude-module") == ["PyQt5"]
+    assert "esptool" in values_after(cmd, "--collect-all")
+    assert "qtpy" not in values_after(cmd, "--collect-all")
+    assert "Qt desktop shell" not in capsys.readouterr().out, "a note about what Windows never had"
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+def test_off_windows_qt_draws_the_dialogs_and_is_in_the_build(build_script, monkeypatch, capsys,
+                                                              system):
+    cmd = assemble(build_script, monkeypatch, system)
+
+    assert sorted(values_after(cmd, "--hidden-import")) == sorted(HIDDEN)
+    assert values_after(cmd, "--exclude-module") == []
+    assert "will not be bundled" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+def test_without_qtwebengine_only_the_optional_names_are_left_out(build_script, monkeypatch,
+                                                                  capsys, system):
+    cmd = assemble(build_script, monkeypatch, system, missing=QT_WEB)
     hidden = values_after(cmd, "--hidden-import")
+
     for name in QT_WEB:
         assert name not in hidden
     for name in MANDATORY_QT:
         assert name in hidden
     assert "esptool" in values_after(cmd, "--collect-all")
-    assert "qtpy" not in values_after(cmd, "--collect-all")
     assert "Qt desktop shell will not be bundled" in capsys.readouterr().out
 
 
-def test_windows_with_qtwebengine_requests_the_names(build_script, monkeypatch, capsys):
-    cmd = assemble(build_script, monkeypatch, "Windows")
-    hidden = values_after(cmd, "--hidden-import")
-    for name in QT_WEB:
-        assert name in hidden
-    assert "will not be bundled" not in capsys.readouterr().out
+def test_what_of_qt_a_folder_build_holds_is_found_wherever_it_is(build_script, tmp_path):
+    folder = tmp_path / "CyberController"
+    for held in ("_internal/PyQt5/Qt5/bin", "_internal/PyQt5-5.15.11.dist-info"):
+        (folder / held).mkdir(parents=True)
+    (folder / "_internal/PyQt5/Qt5/bin/Qt5Core.dll").write_bytes(b"")
+    (folder / "_internal/src/ui/qt").mkdir(parents=True)
+
+    assert [path.relative_to(folder).as_posix() for path in build_script._qt_left_in(folder)] == [
+        "_internal/PyQt5", "_internal/PyQt5-5.15.11.dist-info"]
+    assert build_script._qt_left_in(folder / "_internal/src") == [], "the app's own Qt modules"
 
 
-def test_no_other_hidden_imports_are_requested(build_script, monkeypatch):
-    cmd = assemble(build_script, monkeypatch, "Windows")
-    assert sorted(values_after(cmd, "--hidden-import")) == sorted(HIDDEN)
+@pytest.mark.parametrize("system, held, code", [
+    ("Windows", True, 1), ("Windows", False, 0), ("Linux", True, 0)])
+def test_a_windows_folder_build_that_still_holds_qt_fails(build_script, monkeypatch, tmp_path,
+                                                          capsys, system, held, code):
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(sys, "argv", ["build.py", "--onedir"])
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(build_script, "_ROOT", tmp_path)
+    monkeypatch.syspath_prepend(str(ROOT))
+    monkeypatch.setattr(build_script, "_require_windows_runtime", lambda: None)
+    monkeypatch.setattr(build_script, "_require_linux_runtime", lambda: None)
+    monkeypatch.setattr(build_script, "_assemble_command", lambda onedir, **kwargs: ["fake"])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=0))
+    built = tmp_path / "dist" / "CyberController" / "_internal"
+    (built / ("PyQt5" if held else "webview")).mkdir(parents=True)
+
+    assert build_script._build() == code
+    said = capsys.readouterr().out
+    assert ("is to hold no PyQt5" in said) is (code == 1)
 
 
 def test_only_the_web_interface_is_collected_whole(build_script, monkeypatch):
@@ -145,8 +191,8 @@ def test_linux_with_qtwebengine_requests_the_names_and_collects_qtpy(build_scrip
 
 @pytest.mark.parametrize("onedir", [False, True])
 def test_mode_and_identity_flags_are_untouched_by_the_gate(build_script, monkeypatch, onedir):
-    with_qt = assemble(build_script, monkeypatch, "Windows", onedir=onedir)
-    without_qt = assemble(build_script, monkeypatch, "Windows", missing=QT_WEB, onedir=onedir)
+    with_qt = assemble(build_script, monkeypatch, "Linux", onedir=onedir)
+    without_qt = assemble(build_script, monkeypatch, "Linux", missing=QT_WEB, onedir=onedir)
     for cmd in (with_qt, without_qt):
         assert ("--onedir" in cmd) is onedir
         assert ("--onefile" in cmd) is not onedir
