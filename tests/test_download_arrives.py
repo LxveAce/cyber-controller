@@ -113,7 +113,7 @@ def test_a_file_has_its_name_only_when_it_is_whole(monkeypatch):
 
     (arriving,) = {name for listing in answer.seen for name in listing}
     assert re.fullmatch(r"[0-9a-f]{16}\.part", arriving), "while it arrives it has another name"
-    assert in_the_store() == ["fw.bin"]
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 
 def test_a_file_is_kept_to_the_account_from_its_first_byte(monkeypatch):
@@ -135,7 +135,8 @@ def test_a_file_takes_the_place_of_the_one_that_had_its_name(monkeypatch):
 
     path = download()
 
-    assert Path(path).read_bytes() == b"NEWER" and in_the_store() == ["fw.bin"]
+    assert Path(path).read_bytes() == b"NEWER"
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 
 def test_what_is_said_of_a_download_names_the_file_and_not_its_path(monkeypatch):
@@ -347,7 +348,8 @@ def test_a_member_declares_no_more_than_its_limit(monkeypatch, length, taken):
     else:
         with pytest.raises(Refused):
             member_of()
-        assert in_the_store() == ["board.zip"], "nothing of the member is left"
+        assert in_the_store() == ["board.zip", "board.zip.meta"], (
+            "nothing of the member is left")
 
 
 def test_a_member_that_declares_too_much_is_refused_with_its_size(monkeypatch):
@@ -461,7 +463,7 @@ def test_the_next_download_removes_what_an_interrupted_one_left_an_hour_ago(monk
     download()
 
     assert in_the_store() == ["00112233445566CC.part", "00112233445566bb.part", "fw.bin",
-                              "notes.part", "older.bin"]
+                              "fw.bin.meta", "notes.part", "older.bin"]
 
 
 # -- how much has come ----------------------------------------------------------------------------

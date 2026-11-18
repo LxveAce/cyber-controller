@@ -979,10 +979,10 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
             on_line(f"[cache] reusing {safe} ({os.path.getsize(dest)} bytes)")
             return dest
         on_line(f"[download] {safe}")
-        size = downloads.keep(lambda: _open(url), dest, downloads.said_at(url),
+        kept = downloads.keep(lambda: _open(url), dest, url, downloads.said_at(url),
                               downloads.MOST_FILE_BYTES, on_line)
         _downloaded_paths[dest] = url
-        on_line(f"[download] {size} bytes -> {safe}")
+        on_line(f"[download] {kept.size} bytes -> {safe}")
         return dest
 
 
@@ -1032,10 +1032,10 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                 on_line(f"[cache] {safe_zip} is empty/corrupt — re-downloading")
             else:
                 on_line(f"[download] {safe_zip}")
-            size = downloads.keep(lambda: _open(url), zip_path, downloads.said_at(url),
+            kept = downloads.keep(lambda: _open(url), zip_path, url, downloads.said_at(url),
                                   downloads.MOST_ARCHIVE_BYTES, on_line)
             _downloaded_paths[zip_path] = url
-            on_line(f"[download] {size} bytes -> {safe_zip}")
+            on_line(f"[download] {kept.size} bytes -> {safe_zip}")
 
         with zipfile.ZipFile(zip_path) as z:
             target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
@@ -1045,13 +1045,16 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                     f"(has: {', '.join(z.namelist()[:8])})"
                 )
             # A member gives no more than it declares (zipfile), so its declared size is what
-            # is held against the limit, before a byte of it is taken out.
-            listed = z.getinfo(target)
-            size = downloads.keep(lambda: z.open(listed), out_path,
-                                  downloads.Said(size=listed.file_size),
+            # is held against the limit, before a byte of it is taken out. Its record names
+            # the archive it came out of, and the build's chip and label.
+            listed, archive = z.getinfo(target), downloads.record_of(zip_path)
+            of_member = downloads.said_at(url)._replace(
+                size=listed.file_size, digest="", updated_at="",
+                archive=archive.sha256 if archive else "")
+            kept = downloads.keep(lambda: z.open(listed), out_path, url, of_member,
                                   downloads.MOST_MEMBER_BYTES, on_line)
         _downloaded_paths[out_path] = url
-        on_line(f"[extract] {want} ({size} bytes) -> {os.path.basename(out_path)}")
+        on_line(f"[extract] {want} ({kept.size} bytes) -> {os.path.basename(out_path)}")
         return out_path
 
 
@@ -2598,6 +2601,7 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             asset["launcher"] = bool(match.group(emit["launcher_from_group"])) if match else False
         if emit.get("flash_method"):
             asset["flash_method"] = emit["flash_method"]
+        asset.update(downloads.what_a_release_lists(a))
         assets.append(asset)
     return tag, assets
 
@@ -2625,6 +2629,7 @@ def _expand_chip_zip_boards(p: Dict, raw: List[Dict]) -> List[Dict]:
                 "merged": True,
                 "zip_name": czb["zip_name_template"].format(chip=chip, version=version),
                 "zip_member": czb["member_template"].format(board=board, chip=chip, version=version),
+                **downloads.what_a_release_lists(a),
             })
     return out
 
@@ -2661,6 +2666,7 @@ def _expand_chip_uf2_boards(p: Dict, raw: List[Dict]) -> List[Dict]:
                 "zip_name": zipname_tmpl.format(chip=chip, version=version),
                 "zip_member": member_tmpl.format(board=board, chip=chip, version=version),
                 "flash_method": "uf2",
+                **downloads.what_a_release_lists(a),
             })
     return out
 
@@ -2706,6 +2712,7 @@ def _expand_per_board_zip(p: Dict, raw: List[Dict]) -> List[Dict]:
             "zip_member": pbz["app_member_template"].format(board=board),
             "offset": app_off,
             "support_members": support_members,
+            **downloads.what_a_release_lists(asset),
         })
     return out
 

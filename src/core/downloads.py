@@ -44,6 +44,9 @@ _ARRIVING = re.compile(r"[0-9a-f]{16}\.part")
 _ARRIVING_KEPT_SECONDS = 3600
 #: How often a download that is still arriving says how much has come.
 _SAY_EVERY_SECONDS = 3
+#: What the record of a kept download is called: the download's name with this after it.
+_RECORD = ".meta"
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class Refused(ValueError):
@@ -53,10 +56,36 @@ class Refused(ValueError):
 
 
 class Said(NamedTuple):
-    """What a build says of its file before the file is fetched."""
+    """What is said of a file before it is fetched: by its build, and of a member by the archive
+    it is taken out of."""
 
     #: How many bytes the release lists for it.
     size: Optional[int] = None
+    #: The release's digest of it, as the release lists it: ``sha256:`` and 64 hex signs.
+    digest: str = ""
+    #: When the release says the file was last put there.
+    updated_at: str = ""
+    chip: str = ""
+    label: str = ""
+    #: Of a member, the SHA-256 of its archive.
+    archive: str = ""
+
+
+class Record(NamedTuple):
+    """What is noted beside a kept download: where it came from, what arrived, and what was
+    said of it then."""
+
+    address: str
+    #: The SHA-256 and the length of what arrived.
+    sha256: str
+    size: int
+    #: When it was fetched, as ``YYYYMMDD_HHMMSS`` in local time.
+    fetched: str
+    digest: str = ""
+    updated_at: str = ""
+    chip: str = ""
+    label: str = ""
+    archive: str = ""
 
 
 class Address(str):
@@ -68,13 +97,31 @@ class Address(str):
     @classmethod
     def of(cls, build: dict) -> "Address":
         address = cls(build["url"] or "")
-        address.said = Said(size=build.get("size"))
+        address.said = Said(size=build.get("size"), digest=build.get("digest", ""),
+                            updated_at=build.get("updated_at", ""),
+                            chip=build.get("chip") or "", label=build.get("label") or "")
         return address
 
 
 def said_at(address: str) -> Said:
     """What the build says of the file at *address*. Of a plain address nothing is said."""
     return address.said if isinstance(address, Address) else Said()
+
+
+def what_a_release_lists(asset: dict) -> dict:
+    """``size``, ``digest`` and ``updated_at`` of a file as GitHub lists it in a release, each
+    only where the release has it in a form that can be gone by: a size that is a whole number,
+    a digest that is a SHA-256, a time that is text. A release of before June 2025 has no
+    digest. They are what a build passes on of its file."""
+    size, digest, updated_at = asset.get("size"), asset.get("digest"), asset.get("updated_at")
+    listed: dict = {}
+    if type(size) is int and size >= 0:
+        listed["size"] = size
+    if isinstance(digest, str) and _DIGEST.fullmatch(digest):
+        listed["digest"] = digest
+    if isinstance(updated_at, str) and updated_at:
+        listed["updated_at"] = updated_at
+    return listed
 
 
 def not_a_name(name) -> str:
@@ -116,6 +163,35 @@ def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""
     return _STORE.folder()
+
+
+def keeps_records(folder_: str) -> bool:
+    """Whether a record lies beside each download in *folder_*: it does in the store, and in no
+    other folder. Another folder is one that a tool is handed whole, as the bundle a Realtek
+    board is flashed from, and it gets no file that the tool does not know."""
+    return os.path.samefile(folder_, folder())
+
+
+def _write_record(path: str, record: Record) -> None:
+    """Write *record* beside the download at *path*, as lines of ``key=value``, for the
+    person's account only. What it says of a thing stays in that thing's line."""
+    lines = [f"{key}={' '.join(str(value).split())}"
+             for key, value in record._asdict().items() if value != ""]
+    with open(path + _RECORD, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    kept_files.secure_file(path + _RECORD)
+
+
+def record_of(path: str) -> Optional[Record]:
+    """The record beside the download at *path*, or None when there is none that says what
+    arrived: its address, its SHA-256, its length and when."""
+    try:
+        with open(path + _RECORD, encoding="utf-8") as f:
+            noted = dict(line.rstrip("\r\n").split("=", 1) for line in f if "=" in line)
+        return Record(noted["address"], noted["sha256"], int(noted["size"]), noted["fetched"],
+                      *(noted.get(key, "") for key in Record._fields[4:]))
+    except (OSError, KeyError, ValueError):
+        return None
 
 
 def _on_disk(name: str, do: Callable, *what):
@@ -213,9 +289,9 @@ def whole(source: Callable, name: str, most: int) -> bytes:
     return out.getvalue()
 
 
-def keep(source: Callable, path: str, said: Said, most: int,
-         on_line: Callable[[str], None]) -> int:
-    """Write what *source* opens to *path* as it arrives, and give its length.
+def keep(source: Callable, path: str, address: str, said: Said, most: int,
+         on_line: Callable[[str], None]) -> Record:
+    """Write what *source* opens to *path* as it arrives, and give the record of it.
 
     *source* opens what is read: an answer of the network, or a member of an archive. It is
     opened only when the size that *said* lists is within the limits, so a download that is
@@ -224,8 +300,9 @@ def keep(source: Callable, path: str, said: Said, most: int,
 
     The bytes go into a file of another name in the same folder, for the person's account
     only, and that file gets the name once every byte has come. It takes the place of a file
-    that has the name already. A download that is refused, or that fails on its way, leaves
-    nothing, and what an interrupted one left more than an hour ago is removed first.
+    that has the name already. In the store the record is then written beside it: *address*,
+    what arrived, and what was *said*. A download that is refused, or that fails on its way,
+    leaves nothing, and what an interrupted one left more than an hour ago is removed first.
 
     Raises ``Refused`` for a download over a limit, for one that is not as long as it was
     listed or declared, and for what the disk does not let be done. What the network raises
@@ -237,15 +314,22 @@ def keep(source: Callable, path: str, said: Said, most: int,
         _held_to_the_limits(name, said.size, most, room)
     _remove_what_an_interrupted_download_left(folder_, time.time())
     arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
+    not_to_be_left = [arriving]
     try:
         with source() as answer, _on_disk(name, open, arriving, "wb") as out:
             kept_files.secure_file(arriving)
-            size, _sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
+            size, sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
         _on_disk(name, os.replace, arriving, path)
+        record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
+                        said.digest, said.updated_at, said.chip, said.label, said.archive)
+        if keeps_records(folder_):
+            not_to_be_left = [path, path + _RECORD]
+            _on_disk(name, _write_record, path, record)
     except BaseException:
-        try:
-            os.remove(arriving)
-        except OSError:
-            pass
+        for left in not_to_be_left:
+            try:
+                os.remove(left)
+            except OSError:
+                pass
         raise
-    return size
+    return record

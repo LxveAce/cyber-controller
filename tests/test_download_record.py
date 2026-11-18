@@ -1,0 +1,340 @@
+"""Beside each kept download lies a record of what it is and where it came from.
+
+``src/core/downloads.py``, the flash core's download functions, and what the generic resolver
+passes on of a release's list. GitHub is stood in for (``tests/github_stand_in.py``), with the
+fields its API gives a release's file. Nothing is fetched. The folder is the store of the
+suite's throwaway home, looked at before it is emptied.
+"""
+from __future__ import annotations
+
+import errno
+import hashlib
+import io
+import os
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import downloads, flash_core
+from src.core.downloads import Refused
+from src.security import win_acl
+from tests.github_stand_in import asset, serve
+
+FILE = "https://github.com/someone/firmware/releases/download/v1/fw.bin"
+ARCHIVE = "https://github.com/someone/firmware/releases/download/v1/board.zip"
+BODY = b"FIRMWARE" * 500
+DIGEST = "sha256:" + hashlib.sha256(BODY).hexdigest()
+UPDATED = "2026-04-24T08:51:44Z"
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(downloads.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+    flash_core._downloaded_paths.clear()
+
+
+def in_the_store() -> list:
+    return sorted(os.listdir(downloads.folder()))
+
+
+def build(address: str = FILE, name: str = "fw.bin", **says) -> dict:
+    return {"name": name, "url": address, "chip": "esp32s3", "label": "LilyGo T3S3", **says}
+
+
+def of_build(a_build: dict) -> str:
+    return flash_core.download_variant_image(a_build, flash_core.cache_dir(), lambda line: None)
+
+
+def archive_of(members: dict) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for name, content in members.items():
+            z.writestr(name, content)
+    return buffer.getvalue()
+
+
+def sha256(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+# -- the record -----------------------------------------------------------------------------------
+
+def test_a_record_lies_beside_a_kept_download_and_says_what_it_is(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build(build(size=len(BODY), digest=DIGEST, updated_at=UPDATED))
+
+    lines = Path(path + ".meta").read_text("utf-8").splitlines()
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert re.fullmatch(r"fetched=\d{8}_\d{6}", lines.pop(3)), "when it was fetched"
+    assert lines == [f"address={FILE}", f"sha256={sha256(BODY)}", f"size={len(BODY)}",
+                     f"digest={DIGEST}", f"updated_at={UPDATED}", "chip=esp32s3",
+                     "label=LilyGo T3S3"]
+
+
+def test_a_record_is_read_back_as_it_was_written(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build(build(size=len(BODY), digest=DIGEST, updated_at=UPDATED))
+
+    record = downloads.record_of(path)
+    assert record == downloads.Record(
+        address=FILE, sha256=sha256(BODY), size=len(BODY), fetched=record.fetched, digest=DIGEST,
+        updated_at=UPDATED, chip="esp32s3", label="LilyGo T3S3", archive="")
+    assert type(record.size) is int
+
+
+def test_the_record_of_a_download_nothing_was_said_of_has_what_arrived_and_no_more(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin", lambda line: None)
+
+    lines = Path(path + ".meta").read_text("utf-8").splitlines()
+    assert [line.split("=")[0] for line in lines] == ["address", "sha256", "size", "fetched"]
+    assert downloads.record_of(path)[:3] == (FILE, sha256(BODY), len(BODY))
+
+
+def test_a_record_is_kept_to_the_account(monkeypatch):
+    secured: list = []
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
+    serve(monkeypatch, {FILE: BODY})
+
+    of_build(build())
+
+    assert secured[-1] == "fw.bin.meta"
+
+
+def test_the_record_of_a_member_names_the_archive_it_was_taken_out_of(monkeypatch):
+    archive = archive_of({"app.bin": b"APP" * 100, "bootloader.bin": b"BOOT"})
+    serve(monkeypatch, {ARCHIVE: archive})
+    listed = {"size": len(archive), "digest": "sha256:" + sha256(archive), "updated_at": UPDATED}
+
+    path = of_build(build(ARCHIVE, "board.zip", zip_member="app.bin", **listed))
+
+    assert in_the_store() == ["board.zip", "board.zip.meta", "board_app.bin",
+                              "board_app.bin.meta"]
+    of_archive = downloads.record_of(os.path.join(downloads.folder(), "board.zip"))
+    assert of_archive._replace(fetched="") == downloads.Record(
+        ARCHIVE, sha256(archive), len(archive), "", listed["digest"], UPDATED, "esp32s3",
+        "LilyGo T3S3")
+    assert downloads.record_of(path)._replace(fetched="") == downloads.Record(
+        ARCHIVE, sha256(b"APP" * 100), 300, "", chip="esp32s3", label="LilyGo T3S3",
+        archive=sha256(archive))
+
+
+def test_what_a_record_says_stays_in_its_line(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build(build(label="A board\nsha256=" + "0" * 64 + "\r\nsize=1", chip="esp32\ts3"))
+
+    record = downloads.record_of(path)
+    assert (record.sha256, record.size) == (sha256(BODY), len(BODY))
+    assert record.label == "A board sha256=" + "0" * 64 + " size=1" and record.chip == "esp32 s3"
+
+
+def test_a_build_with_no_chip_and_no_label_leaves_them_out(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build({"name": "fw.bin", "url": FILE, "chip": None})
+
+    record = downloads.record_of(path)
+    assert (record.chip, record.label) == ("", "")
+    assert "chip" not in Path(path + ".meta").read_text("utf-8")
+
+
+# -- a record that is not one ---------------------------------------------------------------------
+
+def test_a_download_with_nothing_beside_it_has_no_record():
+    path = os.path.join(downloads.folder(), "fw.bin")
+    Path(path).write_bytes(BODY)
+
+    assert downloads.record_of(path) is None
+
+
+GOOD = ["address=" + FILE, "sha256=" + "a" * 64, "size=4000", "fetched=20240229_235959"]
+
+
+@pytest.mark.parametrize("lines", [
+    [],
+    GOOD[1:],
+    [GOOD[0], GOOD[2], GOOD[3]],
+    GOOD[:2] + GOOD[3:],
+    GOOD[:3],
+    GOOD[:2] + ["size=many", GOOD[3]],
+    GOOD[:2] + ["size=", GOOD[3]],
+    ["address", "sha256", "size", "fetched"],
+])
+def test_a_record_that_does_not_say_what_arrived_is_no_record(lines):
+    path = os.path.join(downloads.folder(), "fw.bin")
+    Path(path + ".meta").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    assert downloads.record_of(path) is None
+
+
+def test_a_record_that_is_not_text_is_no_record():
+    path = os.path.join(downloads.folder(), "fw.bin")
+    Path(path + ".meta").write_bytes(b"\xff\xfe\x00address=" + FILE.encode())
+
+    assert downloads.record_of(path) is None
+
+
+def test_a_record_is_read_whatever_else_it_says():
+    path = os.path.join(downloads.folder(), "fw.bin")
+    Path(path + ".meta").write_text(
+        "\n".join(["of a later version=yes", *reversed(GOOD), "label=a = b", ""]) + "\n",
+        encoding="utf-8")
+
+    assert downloads.record_of(path) == downloads.Record(
+        FILE, "a" * 64, 4000, "20240229_235959", label="a = b")
+
+
+# -- where no record is kept ----------------------------------------------------------------------
+
+def test_a_folder_that_a_tool_is_handed_gets_no_record(monkeypatch):
+    bundle = os.path.join(flash_core.cache_dir(), "rtl8720_bundle")
+    os.makedirs(bundle)
+    serve(monkeypatch, {FILE: BODY, ARCHIVE: archive_of({"app.bin": b"APP"})})
+
+    flash_core.download_to(FILE, bundle, "km0_boot_all.bin", lambda line: None)
+    flash_core.download_and_extract(ARCHIVE, bundle, "board.zip", "app.bin", lambda line: None)
+
+    assert sorted(os.listdir(bundle)) == ["board.zip", "board_app.bin", "km0_boot_all.bin"]
+    assert in_the_store() == ["rtl8720_bundle"]
+
+
+def test_a_folder_that_is_not_the_store_gets_no_record(monkeypatch, tmp_path):
+    serve(monkeypatch, {FILE: BODY})
+
+    flash_core.download_to(FILE, str(tmp_path), "fw.bin", lambda line: None)
+
+    assert os.listdir(tmp_path) == ["fw.bin"]
+
+
+def test_the_store_is_known_however_its_path_is_written(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    another_way = os.path.join(downloads.folder(), "..", "downloads")
+
+    flash_core.download_to(FILE, another_way, "fw.bin", lambda line: None)
+
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+
+
+# -- a record that cannot be written --------------------------------------------------------------
+
+def test_a_download_whose_record_cannot_be_written_is_refused_and_leaves_nothing(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    real_open = open
+
+    def no_record(path, how, **more):
+        if str(path).endswith(".meta"):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real_open(path, how, **more)
+
+    monkeypatch.setattr(downloads, "open", no_record, raising=False)
+
+    with pytest.raises(Refused) as refused:
+        of_build(build())
+
+    assert str(refused.value) == ("Nothing was written. fw.bin could not be kept on this "
+                                  "computer. The system said: No space left on device.")
+    assert in_the_store() == []
+
+
+def test_a_refused_download_leaves_the_older_one_and_its_record_as_they_were(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    path = of_build(build())
+    before = Path(path + ".meta").read_bytes()
+    serve(monkeypatch, {FILE: BODY[:-1]})
+    flash_core._downloaded_paths.clear()
+
+    with pytest.raises(Refused, match="ended early"):
+        of_build(build(size=len(BODY)))
+
+    assert Path(path).read_bytes() == BODY and Path(path + ".meta").read_bytes() == before
+
+
+# -- what the resolver passes on of a release's list ----------------------------------------------
+
+def latest(monkeypatch, profile: str, raw: list) -> dict:
+    monkeypatch.setattr(flash_core, "_github_latest", lambda api_url: ("v1", raw))
+    _tag, builds = flash_core.get_profile(profile).latest_release()
+    return {a_build["name"]: a_build for a_build in builds}
+
+
+RNODE = asset("rnode_firmware_t3s3.zip", repo="markqvist/RNode_Firmware", tag="1.86",
+              size=2729720, updated_at=UPDATED,
+              digest="sha256:f9b1199e5593652a3aeb8c16b9f11ae714bf43b2f65bb463577023aec69b5f05")
+LISTED = {"size": 2729720, "updated_at": UPDATED,
+          "digest": "sha256:f9b1199e5593652a3aeb8c16b9f11ae714bf43b2f65bb463577023aec69b5f05"}
+
+
+def says(a_build: dict) -> dict:
+    return {key: a_build[key] for key in ("size", "digest", "updated_at") if key in a_build}
+
+
+def test_a_build_of_a_board_archive_says_what_the_release_lists_for_the_archive(monkeypatch):
+    builds = latest(monkeypatch, "rnode", [RNODE])
+
+    assert says(builds["rnode_firmware_t3s3.zip"]) == LISTED
+    assert builds["rnode_firmware_t3s3.zip"]["url"] == (
+        "https://github.com/markqvist/RNode_Firmware/releases/download/1.86/"
+        "rnode_firmware_t3s3.zip")
+
+
+def test_every_build_out_of_a_chip_archive_says_what_the_release_lists_for_it(monkeypatch):
+    raw = [dict(RNODE, name="firmware-esp32s3-2.7.26.54e0d8d.zip", size=170272165),
+           dict(RNODE, name="firmware-nrf52840-2.7.26.54e0d8d.zip", size=46259773)]
+
+    builds = latest(monkeypatch, "meshtastic", raw)
+
+    by_size = {a_build["size"] for a_build in builds.values()}
+    assert by_size == {170272165, 46259773} and len(builds) > 2
+    for a_build in builds.values():
+        assert says(a_build) == dict(LISTED, size=a_build["size"])
+    assert {a_build.get("flash_method") for a_build in builds.values()} == {None, "uf2"}
+
+
+def test_a_build_that_is_a_file_of_the_release_says_what_the_release_lists(monkeypatch):
+    builds = latest(monkeypatch, "ghostesp", [dict(RNODE, name="esp32s3-generic.zip")])
+
+    assert says(builds["esp32s3-generic.zip"]) == LISTED
+
+
+def test_a_release_of_before_digests_passes_none_on(monkeypatch):
+    raw = [asset("esp32s3-generic.zip", size=1339440, digest=None, updated_at=UPDATED)]
+
+    builds = latest(monkeypatch, "ghostesp", raw)
+
+    assert says(builds["esp32s3-generic.zip"]) == {"size": 1339440, "updated_at": UPDATED}
+
+
+def test_a_list_with_none_of_it_passes_nothing_on(monkeypatch):
+    raw = [{"name": "esp32s3-generic.zip", "browser_download_url": "u"}]
+
+    builds = latest(monkeypatch, "ghostesp", raw)
+
+    assert says(builds["esp32s3-generic.zip"]) == {}
+
+
+@pytest.mark.parametrize("key, value", [
+    ("size", "2729720"), ("size", 2729720.0), ("size", True), ("size", -1), ("size", None),
+    ("digest", "md5:" + "a" * 32), ("digest", "sha256:" + "a" * 63),
+    ("digest", "sha256:" + "A" * 64), ("digest", "a" * 64), ("digest", 5),
+    ("digest", "sha256:" + "a" * 64 + "\n"),
+    ("updated_at", ""), ("updated_at", 20260424), ("updated_at", None),
+])
+def test_what_a_release_lists_in_a_form_that_cannot_be_gone_by_is_not_passed_on(key, value):
+    passed_on = downloads.what_a_release_lists(dict(RNODE, **{key: value}))
+
+    assert passed_on == {name: listed for name, listed in LISTED.items() if name != key}
+
+
+def test_a_size_of_nothing_is_a_size():
+    assert downloads.what_a_release_lists({"size": 0}) == {"size": 0}

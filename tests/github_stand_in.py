@@ -69,6 +69,26 @@ class GitHub:
         return answer
 
 
+def asset(name: str, body: bytes = b"", *, repo: str = "someone/firmware", tag: str = "v1",
+          updated_at: str = "2026-04-24T08:51:44Z", **other) -> dict:
+    """One file of a release as GitHub's API lists it, with every key a real one has. Its size
+    and its digest are those of *body*, unless a test says another. A release of before June
+    2025 has ``digest=None``."""
+    import hashlib
+
+    address = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+    listed = {
+        "url": f"https://api.github.com/repos/{repo}/releases/assets/1", "id": 1,
+        "node_id": "RA_1", "name": name, "label": "", "uploader": {"login": "someone"},
+        "content_type": "application/octet-stream", "state": "uploaded", "size": len(body),
+        "digest": "sha256:" + hashlib.sha256(body).hexdigest(), "download_count": 0,
+        "created_at": "2026-04-24T08:51:35Z", "updated_at": updated_at,
+        "browser_download_url": address,
+    }
+    listed.update(other)
+    return listed
+
+
 def serve(monkeypatch, files=None) -> GitHub:
     """Put a ``GitHub`` that answers with *files* in the place of the flash core's opener."""
     github = GitHub(files)
