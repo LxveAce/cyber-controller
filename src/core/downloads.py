@@ -1,15 +1,49 @@
-"""What the flashing code downloads: where it is kept.
+"""What the flashing code downloads: where it is kept, and how it arrives.
 
 A firmware's build is fetched from its release into a folder of the app's own, for the person's
 account only. No other account can make that folder first or put a file into it. What it does
 as a folder of the app's own is ``kept_files``.
+
+A download is written as it arrives and is never held whole. It has a file's name only once
+every byte has come, and one that is refused or that fails leaves nothing. What is taken has
+limits: one file, an archive, a member that is taken out of one, and all a folder keeps.
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
+import os
+import re
+import secrets
+import time
+from typing import Callable, NamedTuple, Optional, Tuple
+
 from src.core import kept_files
 
 _STORE = kept_files.Kept("downloads", "")
+
+MIB = 1024 * 1024
+#: The largest file that is fetched by itself. It is an image, and an image is as large as the
+#: flash it is for at most: the boards in the app's list have 4 to 16 MB, parts with 32 MB exist.
+MOST_FILE_BYTES = 64 * MIB
+#: The largest archive a member is taken out of. Meshtastic's for the ESP32-S3 holds the images
+#: of every board with that chip, and has 170,272,165 bytes.
+MOST_ARCHIVE_BYTES = 256 * MIB
+#: The largest member that is taken out of an archive. It is an image too.
+MOST_MEMBER_BYTES = 64 * MIB
+#: The largest answer that is read whole: a release's list of its files.
+MOST_JSON_BYTES = 4 * MIB
+#: All that one folder of downloads keeps.
+MOST_KEPT_BYTES = 2048 * MIB
+
+_PIECE_BYTES = 64 * 1024
+#: What a download is called while it arrives. It is no kept download until it is whole.
+_ARRIVING = re.compile(r"[0-9a-f]{16}\.part")
+#: How long what an interrupted download left is kept before the next download removes it.
+_ARRIVING_KEPT_SECONDS = 3600
+#: How often a download that is still arriving says how much has come.
+_SAY_EVERY_SECONDS = 3
 
 
 class Refused(ValueError):
@@ -18,11 +52,200 @@ class Refused(ValueError):
     It is a ``ValueError``, as a name that was refused has always been."""
 
 
+class Said(NamedTuple):
+    """What a build says of its file before the file is fetched."""
+
+    #: How many bytes the release lists for it.
+    size: Optional[int] = None
+
+
+class Address(str):
+    """The address of a build's file, which also carries what the build says of that file. It
+    goes wherever an address goes."""
+
+    said = Said()
+
+    @classmethod
+    def of(cls, build: dict) -> "Address":
+        address = cls(build["url"] or "")
+        address.said = Said(size=build.get("size"))
+        return address
+
+
+def said_at(address: str) -> Said:
+    """What the build says of the file at *address*. Of a plain address nothing is said."""
+    return address.said if isinstance(address, Address) else Said()
+
+
 def not_a_name(name) -> str:
     return f"Nothing was written. {name!r} is not a name the app keeps a file under."
+
+
+def _mb(size: int) -> int:
+    """*size* in MB, rounded up, so that what is over a limit never reads as the limit."""
+    return -(-size // MIB)
+
+
+def _too_large(name: str, most: int, size: Optional[int] = None) -> str:
+    it_is = f"is larger than {most // MIB} MB" if size is None else f"is {_mb(size)} MB"
+    return (f"Nothing was written. {name} {it_is}, and the app takes a download of "
+            f"{most // MIB} MB at most.")
+
+
+def _over_the_whole(name: str) -> str:
+    return (f"Nothing was written. The app keeps {MOST_KEPT_BYTES // (1024 * MIB)} GB of "
+            f"downloads at most, and {name} would go over it. Delete kept downloads to make "
+            "room.")
+
+
+def _ended_early(name: str) -> str:
+    return f"Nothing was written. The download of {name} ended early. Try again."
+
+
+def _longer_than_listed(name: str) -> str:
+    return (f"Nothing was written. The download of {name} is not the file the release lists. "
+            "It is longer than the release says. Try again.")
+
+
+def _not_kept(name: str, reason: str) -> str:
+    return (f"Nothing was written. {name} could not be kept on this computer. The system "
+            f"said: {reason}.")
 
 
 def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""
     return _STORE.folder()
+
+
+def _on_disk(name: str, do: Callable, *what):
+    """Do one thing to the disk for the download called *name*. What the system does not let
+    be done is refused with its reason, and with no path."""
+    try:
+        return do(*what)
+    except OSError as exc:
+        raise Refused(_not_kept(name, exc.strerror)) from exc
+
+
+def _kept_bytes(folder_: str, but: str) -> int:
+    """How many bytes the files in *folder_* have together, without the one called *but*, whose
+    place a new download takes."""
+    total = 0
+    for entry in os.scandir(folder_):
+        try:
+            if entry.name != but and entry.is_file():
+                total += entry.stat().st_size
+        except OSError:
+            pass  # it went away while the folder was read
+    return total
+
+
+def _remove_what_an_interrupted_download_left(folder_: str, now: float) -> None:
+    for name in os.listdir(folder_):
+        path = os.path.join(folder_, name)
+        try:
+            if _ARRIVING.fullmatch(name) and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _held_to_the_limits(name: str, size: int, most: int, room: int) -> None:
+    """Refuse a download that is known to have *size* bytes when that is more than one download
+    may have, or more than its folder still has room for."""
+    if size > most:
+        raise Refused(_too_large(name, most, size))
+    if size > room:
+        raise Refused(_over_the_whole(name))
+
+
+def _declared_length(headers) -> Optional[int]:
+    """The length an answer declares for its body, or None when it declares none."""
+    declared = headers.get("Content-Length") or ""
+    return int(declared) if declared.isascii() and declared.isdigit() else None
+
+
+def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
+            on_line: Callable[[str], None]) -> Tuple[int, str]:
+    """Write the body of *answer* into *out* as it comes, and give its length and its SHA-256.
+
+    The body is held against the *listed* length, and where none is listed against the length
+    the answer declares for itself: a read in pieces does not say that a body ended before its
+    declared end (``http.client``). It has to be exactly that long. With neither it may have
+    *most* bytes and what its folder has *room* for. The bytes that were really read are
+    counted in every case, and no more than one byte over what is allowed is read.
+    """
+    expected = listed
+    if expected is None:
+        expected = _declared_length(answer.headers)
+        if expected is not None:
+            _held_to_the_limits(name, expected, most, room)
+    allowed = min(most, room) if expected is None else expected
+    digest, come, told = hashlib.sha256(), 0, time.monotonic()
+    while True:
+        piece = answer.read(min(_PIECE_BYTES, allowed - come + 1))
+        if not piece:
+            break
+        come += len(piece)
+        if come > allowed:
+            if expected is not None:
+                raise Refused(_longer_than_listed(name))
+            raise Refused(_too_large(name, most) if most <= room else _over_the_whole(name))
+        _on_disk(name, out.write, piece)
+        digest.update(piece)
+        now = time.monotonic()
+        if now - told >= _SAY_EVERY_SECONDS:
+            told = now
+            of = "so far" if expected is None else f"of {_mb(expected)} MB"
+            on_line(f"[arriving] {name}: {come // MIB} MB {of}")
+    if expected is not None and come != expected:
+        raise Refused(_ended_early(name))
+    _on_disk(name, out.flush)
+    return come, digest.hexdigest()
+
+
+def whole(source: Callable, name: str, most: int) -> bytes:
+    """A small answer, whole: what *source* opens, when it has *most* bytes at most. A larger
+    one is refused, and no more than one byte over *most* is read of it."""
+    out = io.BytesIO()
+    with source() as answer:
+        _arrive(answer, out, name, None, most, most, lambda _line: None)
+    return out.getvalue()
+
+
+def keep(source: Callable, path: str, said: Said, most: int,
+         on_line: Callable[[str], None]) -> int:
+    """Write what *source* opens to *path* as it arrives, and give its length.
+
+    *source* opens what is read: an answer of the network, or a member of an archive. It is
+    opened only when the size that *said* lists is within the limits, so a download that is
+    listed as too large costs no request. The limits are *most* bytes for this download, and
+    ``MOST_KEPT_BYTES`` for all its folder keeps, the file whose place it takes left out.
+
+    The bytes go into a file of another name in the same folder, for the person's account
+    only, and that file gets the name once every byte has come. It takes the place of a file
+    that has the name already. A download that is refused, or that fails on its way, leaves
+    nothing, and what an interrupted one left more than an hour ago is removed first.
+
+    Raises ``Refused`` for a download over a limit, for one that is not as long as it was
+    listed or declared, and for what the disk does not let be done. What the network raises
+    goes on as it is.
+    """
+    folder_, name = os.path.split(path)
+    room = MOST_KEPT_BYTES - _kept_bytes(folder_, name)
+    if said.size is not None:
+        _held_to_the_limits(name, said.size, most, room)
+    _remove_what_an_interrupted_download_left(folder_, time.time())
+    arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
+    try:
+        with source() as answer, _on_disk(name, open, arriving, "wb") as out:
+            kept_files.secure_file(arriving)
+            size, _sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
+        _on_disk(name, os.replace, arriving, path)
+    except BaseException:
+        try:
+            os.remove(arriving)
+        except OSError:
+            pass
+        raise
+    return size

@@ -9,6 +9,8 @@ import threading
 
 import pytest
 
+from tests.github_stand_in import serve
+
 flash_core = pytest.importorskip("src.core.flash_core")
 
 
@@ -27,16 +29,8 @@ def _clear_cache_session():
 
 def test_download_to_downloads_once_under_concurrency(monkeypatch, tmp_path):
     payload = b"BOOTLOADER-IMAGE" * 4096
-    calls: list[str] = []
-    calls_lock = threading.Lock()
     start = threading.Barrier(4)
-
-    def fake_get(url):
-        with calls_lock:
-            calls.append(url)
-        return payload
-
-    monkeypatch.setattr(flash_core, "_http_get", fake_get)
+    calls = serve(monkeypatch, {"https://github.com/x/y/esp32_bootloader.bin": payload}).asked
 
     results: dict[int, str] = {}
     errors: list[BaseException] = []
@@ -66,7 +60,7 @@ def test_download_to_downloads_once_under_concurrency(monkeypatch, tmp_path):
 
 
 def test_download_to_reuse_does_not_retruncate(monkeypatch, tmp_path):
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: b"REAL-IMAGE")
+    serve(monkeypatch, {"https://github.com/x/y/fw.bin": b"REAL-IMAGE"})
 
     dest = flash_core.download_to(
         "https://github.com/x/y/fw.bin", str(tmp_path), "fw.bin", lambda _s: None)
@@ -91,7 +85,7 @@ def test_download_and_extract_reuse_does_not_retruncate_member(monkeypatch, tmp_
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("merged.bin", b"MERGED-FW")
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: buf.getvalue())
+    serve(monkeypatch, {"https://github.com/x/y/bundle.zip": buf.getvalue()})
 
     out = flash_core.download_and_extract(
         "https://github.com/x/y/bundle.zip", str(tmp_path), "bundle.zip", "merged.bin",
@@ -116,7 +110,7 @@ def test_download_to_redownloads_when_url_changes_same_name(monkeypatch, tmp_pat
         "https://github.com/x/a/firmware.bin": b"AAAA" * 8,
         "https://github.com/x/b/firmware.bin": b"BBBB" * 8,
     }
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: served[url])
+    serve(monkeypatch, served)
 
     flash_core.download_to("https://github.com/x/a/firmware.bin", str(tmp_path), "firmware.bin", lambda _s: None)
     assert (tmp_path / "firmware.bin").read_bytes() == served["https://github.com/x/a/firmware.bin"]
@@ -145,7 +139,7 @@ def test_download_and_extract_redownloads_when_zip_url_changes(monkeypatch, tmp_
         "https://github.com/x/a/bundle.zip": zip_bytes(b"OLD-MERGED"),
         "https://github.com/x/b/bundle.zip": zip_bytes(b"NEW-MERGED"),
     }
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: served[url])
+    serve(monkeypatch, served)
 
     out_a = flash_core.download_and_extract(
         "https://github.com/x/a/bundle.zip", str(tmp_path), "bundle.zip", "merged.bin", lambda _s: None)
