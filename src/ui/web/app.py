@@ -548,7 +548,8 @@ def create_app(
         release_port=lambda port: device_manager.close_connection(port),
         dispatch=lambda run, label: work.dispatch(
             lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
-            must_finish=True))
+            must_finish=True),
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
