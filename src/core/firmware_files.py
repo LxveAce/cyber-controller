@@ -107,7 +107,8 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
 
     *read* gives the next bytes, as many as it is asked for at most, and nothing when there
     are no more. The file is written as it comes and is never held whole. It is a file of the
-    store only once every byte has arrived: one that stops before that leaves nothing.
+    store only once every byte has arrived: one that stops before that leaves nothing. Then a
+    name is taken for it, which no other arrival is given, and it is moved onto that name.
 
     Raises ``NotTaken``, with nothing read, for a file of no bytes and for one larger than
     ``MOST_BYTES``. Raises it for a file that stops before its end, and for a reader that
@@ -120,6 +121,7 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
                        f"{MOST_BYTES}, which is {MOST_BYTES // (1024 * 1024)} MB.")
     _remove_what_an_interrupted_arrival_left(time.time())
     arriving = os.path.join(folder(), secrets.token_hex(8) + _ARRIVING)
+    made = [arriving]
     try:
         with open(arriving, "wb") as f:
             kept_files.secure_file(arriving)
@@ -134,12 +136,14 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
                                    "bytes.")
                 f.write(chunk)
                 written += len(chunk)
-        kept = _STORE.free_path(_stem(name))
+        kept = _STORE.take_name(_stem(name))
+        made.append(kept)
         os.replace(arriving, kept)
     except BaseException:
-        try:
-            os.remove(arriving)
-        except OSError:
-            pass
+        for path in made:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         raise
     return os.path.basename(kept)

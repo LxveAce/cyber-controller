@@ -77,7 +77,7 @@ def test_a_new_backup_is_named_for_its_chip_and_the_time():
     path = backup.new_path("esp32s3", now=A_TIME)
 
     assert path == os.path.join(backup.folder(), "esp32s3_20261113_102030.bin")
-    assert not os.path.exists(path), "a name is given, and no file is made"
+    assert os.path.getsize(path) == 0, "the name is taken with a file that holds nothing yet"
 
 
 @pytest.mark.parametrize("label, ending", [
@@ -103,14 +103,13 @@ def test_a_chip_with_no_name_is_a_board():
     assert os.path.basename(backup.new_path("", now=A_TIME)) == "board_20261113_102030.bin"
 
 
-def test_a_name_that_is_taken_gets_a_number():
-    first = backup.new_path("esp32", now=A_TIME)
-    Path(first).write_bytes(b"x")
-    second = backup.new_path("esp32", now=A_TIME)
-    Path(second).write_bytes(b"x")
+def test_backups_of_one_chip_and_one_second_are_each_given_a_name_of_their_own():
+    """A backup's file is written when the whole flash has been read, minutes after its name
+    was chosen. The name is taken all the same."""
+    given = [os.path.basename(backup.new_path("esp32", "desk", now=A_TIME)) for _ in range(3)]
 
-    assert os.path.basename(second) == "esp32_20261113_102030_2.bin"
-    assert os.path.basename(backup.new_path("esp32", now=A_TIME)) == "esp32_20261113_102030_3.bin"
+    assert given == ["esp32_20261113_102030_desk.bin", "esp32_20261113_102030_desk_2.bin",
+                     "esp32_20261113_102030_desk_3.bin"]
 
 
 # -- the sidecar ----------------------------------------------------------------------------------

@@ -32,12 +32,16 @@ def folder() -> str:
 def new_path(chip: str, label: str = "", *, now: Optional[float] = None) -> str:
     """The path of a backup that is about to be taken: the chip, the time to the second, and the
     label when one is given. A label is kept to letters, digits, dash, underscore and dot. A
-    name that is taken gets a number after it."""
+    name that is taken gets a number after it.
+
+    The name is taken with an empty file (``kept_files.Kept.take_name``), so that no other
+    backup is given it while the flash is still being read. The backup is read into that
+    file."""
     parts = [kept_files.safe_name(chip) or "board",
              time.strftime("%Y%m%d_%H%M%S", time.localtime(now))]
     if label.strip():
         parts.append(kept_files.safe_name(label.strip())[:40])
-    return _STORE.free_path("_".join(parts))
+    return _STORE.take_name("_".join(parts))
 
 
 def write_meta(path: str, *, chip: str, port: str, flash_size: str, size_detected: bool,

@@ -27,6 +27,7 @@ from src.core.flash_engine import (
 from src.security import win_acl
 
 PORT = "PORT-OF-A-TEST"
+OTHER_PORT = "ANOTHER-PORT-OF-A-TEST"
 MB = 1024 * 1024
 READ_5 = "Read 1048576 bytes from 0x00000000 in 12.3 seconds (682.0 kbit/s) to 'a.bin'."
 WROTE_5 = ["Wrote 1048576 bytes (4096 compressed) at 0x00000000 in 9.6 seconds (873.8 kbit/s).",
@@ -268,6 +269,85 @@ def test_a_backup_whose_record_cannot_be_written_is_removed(bench, monkeypatch):
         "removed. The system said: [Errno 28] No space left on device"))
     assert os.listdir(backup.folder()) == [] and b.said[-1] == (0, outcome.message)
     assert b.engine.status == FlashStatus.ERROR
+
+
+def test_while_the_flash_is_read_the_name_of_the_backup_is_an_empty_file(bench, monkeypatch):
+    """esptool writes its file when it has read the whole flash, which takes minutes. The name
+    is taken before that, so that no other backup is given it."""
+    b, seen = bench(), []
+
+    def run_stream(argv, _on_line):
+        seen.append((os.listdir(backup.folder()), os.path.getsize(argv[-1])))
+        Path(argv[-1]).write_bytes(b"\xa5" * MB)
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    outcome = b.engine.backup_outcome(PORT)
+
+    assert outcome.ok and seen == [([outcome.name], 0)]
+
+
+def another_backup_while_the_first_is_read(b, monkeypatch, first_reads, code=0):
+    """Stand in for esptool so that a backup of a board on another port begins and ends while
+    the first is read, in the same second and with the same label. Gives a list that holds
+    the record of that other backup."""
+    other = []
+
+    def run_stream(argv, _on_line):
+        if other:
+            Path(argv[-1]).write_bytes(b"\x02" * MB)
+            return 0
+        other.append(None)
+        other[0] = b.engine.backup_outcome(OTHER_PORT)
+        if first_reads is not None:
+            Path(argv[-1]).write_bytes(first_reads)
+        return code
+
+    monkeypatch.setattr(backup.time, "strftime", lambda *_args: "20261113_102030")
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+    return other
+
+
+def test_two_backups_that_begin_in_one_second_are_two_backups(bench, monkeypatch):
+    b = bench()
+    other = another_backup_while_the_first_is_read(b, monkeypatch, first_reads=b"\x01" * MB)
+
+    first, second = b.engine.backup_outcome(PORT), other[0]
+
+    assert (first.ok, second.ok) == (True, True) and first.name != second.name
+    assert sorted(os.listdir(backup.folder())) == sorted(
+        name + ending for name in (first.name, second.name) for ending in ("", ".meta"))
+    for outcome, flash in ((first, b"\x01" * MB), (second, b"\x02" * MB)):
+        path = os.path.join(backup.folder(), outcome.name)
+        assert Path(path).read_bytes() == flash, "each holds the flash of its own board"
+        assert outcome.sha256 == hashlib.sha256(flash).hexdigest() == backup._read_meta(path)[
+            "sha256"]
+
+
+@pytest.mark.parametrize("first_reads, code", [(None, 2), (b"\x01" * MB, 2), (b"\x01", 0)],
+                         ids=["esptool failed", "esptool failed late", "a file cut short"])
+def test_a_backup_that_failed_removes_its_own_file_and_no_other(bench, monkeypatch, first_reads,
+                                                                code):
+    b = bench()
+    other = another_backup_while_the_first_is_read(b, monkeypatch, first_reads, code)
+
+    failed, made = b.engine.backup_outcome(PORT), other[0]
+
+    assert (failed.ok, made.ok) == (False, True)
+    assert sorted(os.listdir(backup.folder())) == [made.name, made.name + ".meta"]
+    assert Path(backup.folder(), made.name).read_bytes() == b"\x02" * MB
+    assert backup._read_meta(os.path.join(backup.folder(), made.name))["sha256"] == made.sha256
+
+
+def test_a_backup_that_raises_once_its_name_is_taken_leaves_nothing(bench, monkeypatch):
+    b = bench()
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1 / 0)
+
+    outcome = b.engine.backup_outcome(PORT, b.progress)
+
+    assert outcome == BackupOutcome(False, message="Backup failed. division by zero")
+    assert os.listdir(backup.folder()) == [], "the empty file that held its name is gone too"
 
 
 # -- a restore ------------------------------------------------------------------------------------

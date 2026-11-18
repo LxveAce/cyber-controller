@@ -81,6 +81,38 @@ def test_a_name_that_is_taken_gets_a_number():
     assert Path(firmware_files.path_of("fw_2.bin")).read_bytes() == b"b"
 
 
+def test_two_files_of_one_name_that_end_together_are_both_kept(monkeypatch):
+    """The second arrives whole between the moment the first is given its name and the moment
+    it is moved there."""
+    move, names = os.replace, []
+
+    def moved(arriving, kept):
+        if not names:
+            names.append(None)
+            names[0] = take("fw.bin", b"the second")
+        move(arriving, kept)
+
+    monkeypatch.setattr(firmware_files.os, "replace", moved)
+
+    names.append(take("fw.bin", b"the first"))
+
+    assert sorted(names) == ["fw.bin", "fw_2.bin"] == in_the_store()
+    assert {name: Path(firmware_files.path_of(name)).read_bytes() for name in names} == {
+        names[0]: b"the second", names[1]: b"the first"}
+
+
+def test_a_file_that_cannot_be_moved_to_its_name_leaves_nothing(monkeypatch):
+    def cannot(_arriving, _kept):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(firmware_files.os, "replace", cannot)
+
+    with pytest.raises(PermissionError):
+        take("fw.bin", b"x")
+
+    assert in_the_store() == [], "neither what arrived nor the name that was taken for it"
+
+
 @pytest.mark.parametrize("came_as, kept_as", [
     ("marauder.bin", "marauder.bin"), ("Marauder v1.4.6 (CYD).BIN", "Marauder_v1.4.6__CYD_.bin"),
     ("sketch.ino.bin", "sketch.ino.bin"), ("image.img", "image.img.bin"),

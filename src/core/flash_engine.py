@@ -1803,9 +1803,11 @@ class FlashEngine:
         it came to.
 
         The board is read for its chip and the size of its flash first. A board that cannot be
-        read is not backed up, and the answer says why. A file that is not as long as the
-        flash is a backup that failed, and so is one whose record could not be written.
-        Neither is left in the store.
+        read is not backed up, and the answer says why. The backup's name is taken before the
+        flash is read, with an empty file that the flash is then read into, so two backups
+        never share a name. A file that is not as long as the flash is a backup that failed,
+        and so is one whose record could not be written. Nothing of a backup that failed is
+        left in the store, and nothing of another backup is removed with it.
         """
         return self._on_the_port(
             port, progress_callback, FlashStatus.BACKING_UP,
@@ -1832,31 +1834,37 @@ class FlashEngine:
             size, detected = self._assumed_4mb(on_line)
         path = flash_backups.new_path(board.chip, label)
         said: list[str] = []
+        made = False
 
         def capture(line: str) -> None:
             said.append(line)
             on_line(line)
 
-        code = flash_core._run_stream(flash_core.esptool_argv(
-            "--chip", board.chip, "--port", port, "--baud", str(baud),
-            "read_flash", "0x0", size, path), capture)
-        got = os.path.getsize(path) if os.path.isfile(path) else 0
-        if code != 0 or got != int(size, 16):
-            flash_backups.delete(os.path.basename(path))
+        try:
+            code = flash_core._run_stream(flash_core.esptool_argv(
+                "--chip", board.chip, "--port", port, "--baud", str(baud),
+                "read_flash", "0x0", size, path), capture)
+            got = os.path.getsize(path) if os.path.isfile(path) else 0
             if code != 0:
                 return ended(_esptool_said("Backup failed.", said), chip=board.chip)
-            return ended(f"Backup failed. The file came out {got} bytes long, and the flash has "
-                         f"{int(size, 16)}. It was removed.", chip=board.chip)
-        kept_files.secure_file(path)
-        try:
-            sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
-                                           size_detected=detected, label=label)
-        except OSError as exc:
-            # With no record the backup cannot be held against a board, so the app would
-            # never write it back. It is not left in the store as if it were one.
-            flash_backups.delete(os.path.basename(path))
-            return ended("Backup failed. The record of the backup could not be written, so the "
-                         f"backup was removed. The system said: {exc}", chip=board.chip)
+            if got != int(size, 16):
+                return ended(f"Backup failed. The file came out {got} bytes long, and the flash "
+                             f"has {int(size, 16)}. It was removed.", chip=board.chip)
+            kept_files.secure_file(path)
+            try:
+                sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
+                                               size_detected=detected, label=label)
+            except OSError as exc:
+                # With no record the backup cannot be held against a board, so the app would
+                # never write it back. It is not left in the store as if it were one.
+                return ended("Backup failed. The record of the backup could not be written, so "
+                             f"the backup was removed. The system said: {exc}", chip=board.chip)
+            made = True
+        finally:
+            # The name is this backup's alone, so what is removed here is its own file and
+            # record, however it failed: also the empty file that held the name.
+            if not made:
+                flash_backups.delete(os.path.basename(path))
         message = "" if detected else (
             "The size of the flash could not be read, so 4 MB were read. If the board has more, "
             "this backup is cut short.")

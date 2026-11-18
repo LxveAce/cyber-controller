@@ -6,8 +6,10 @@ in are refused before the system is asked anything, and a test fails if it is as
 """
 from __future__ import annotations
 
+import io
 import os
 import shutil
+import threading
 from pathlib import Path
 
 import conftest
@@ -72,7 +74,7 @@ def test_the_folder_is_kept_to_the_account_when_it_is_made_and_not_each_time(sec
     for _ in range(5):
         assert KEPT.folder() == folder
     KEPT.path_of("mine.bin")
-    KEPT.free_path("mine")
+    KEPT.take_name("mine")
 
     assert secured["folders"] == [folder]
 
@@ -110,32 +112,77 @@ def test_a_part_of_a_name_cannot_lead_out_of_a_folder(text, name):
 
 # -- a new file -----------------------------------------------------------------------------------
 
-def test_a_new_file_gets_a_path_in_the_folder_and_nothing_is_made():
-    path = KEPT.free_path("mine")
+def test_the_name_of_a_new_file_is_taken_with_an_empty_file():
+    path = KEPT.take_name("mine")
 
-    assert path == os.path.join(KEPT.folder(), "mine.bin") and not os.path.exists(path)
+    assert path == os.path.join(KEPT.folder(), "mine.bin")
+    assert os.path.getsize(path) == 0 and KEPT.path_of("mine.bin") == path
 
 
-def test_a_name_that_is_taken_gets_a_number():
-    kept("mine.bin")
-    second = KEPT.free_path("mine")
-    Path(second).write_bytes(b"x")
+def test_a_name_that_was_given_is_not_given_again():
+    """Nothing has to be written under a name for it to be taken."""
+    given = [os.path.basename(KEPT.take_name("mine")) for _ in range(3)]
 
-    assert os.path.basename(second) == "mine_2.bin"
-    assert os.path.basename(KEPT.free_path("mine")) == "mine_3.bin"
+    assert given == ["mine.bin", "mine_2.bin", "mine_3.bin"]
+
+
+def test_askers_of_one_name_at_one_moment_are_each_given_a_name_of_their_own():
+    together, given = threading.Barrier(8), []
+
+    def ask():
+        together.wait(5)
+        given.append(os.path.basename(KEPT.take_name("mine")))
+
+    askers = [threading.Thread(target=ask) for _ in range(8)]
+    for asker in askers:
+        asker.start()
+    for asker in askers:
+        asker.join(5)
+
+    assert sorted(given) == sorted(os.listdir(KEPT.folder())) and len(set(given)) == 8
+
+
+def test_a_name_that_a_file_has_is_not_given_and_the_file_keeps_what_it_holds():
+    path = kept("mine.bin", b"what was kept")
+
+    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
+    assert Path(path).read_bytes() == b"what was kept"
+
+
+def test_a_name_that_a_folder_has_is_not_given():
+    """Windows refuses to make a file where a folder is, and not with the words it has for a
+    name that is taken."""
+    os.mkdir(os.path.join(KEPT.folder(), "mine.bin"))
+
+    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
 
 
 @pytest.mark.parametrize("stem", ["COM3", "nul", "LPT1", "CON", "COM3.old"])
-def test_a_new_file_is_never_named_as_a_device_is(stem):
-    name = os.path.basename(KEPT.free_path(stem))
+def test_a_new_file_is_never_named_as_a_device_is(stem, monkeypatch):
+    """The system is stood in for. If the code were broken, a file with the name of a device
+    would be made, and on Windows 10 and before that is to open the device."""
+    folder, reached = KEPT.folder(), []
+
+    def is_folder(path):
+        reached.append(os.path.basename(path))
+        return path == folder
+
+    def make(path, _how):
+        reached.append(os.path.basename(path))
+        return io.BytesIO()
+
+    monkeypatch.setattr(kept_files.os.path, "isdir", is_folder)
+    monkeypatch.setattr(kept_files, "open", make, raising=False)
+
+    name = os.path.basename(KEPT.take_name(stem))
 
     assert name == "_" + stem + ".bin" and not kept_files.is_device_name(name)
+    assert set(reached) <= {os.path.basename(folder), name}, "no other name reached the system"
 
 
 def test_a_folder_can_keep_files_of_another_ending():
     notes = kept_files.Kept("kept-files-of-a-test", ".txt")
-    path = notes.free_path("a")
-    Path(path).write_bytes(b"x")
+    path = notes.take_name("a")
 
     assert os.path.basename(path) == "a.txt"
     assert notes.path_of("a.txt") == path and notes.path_of("a.bin") is None
