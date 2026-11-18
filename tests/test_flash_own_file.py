@@ -378,6 +378,24 @@ def test_a_file_that_would_end_past_the_flash_from_its_place_is_not_written(benc
         "one that ends with the flash fits")
 
 
+@pytest.mark.parametrize("how", [{}, {"place": "0x110000"}], ids=["with no place", "at a place"])
+def test_a_file_in_intel_hex_form_is_not_written_with_or_without_a_place(bench, how):
+    """Intel HEX records override the supplied address and could overwrite the bootloader or
+    partition table.
+    """
+    kept(b":020000040000FA\n:04100000DEADBEEFB4\n:048000000102030472\n:00000001FF\n")
+    b = bench()
+
+    outcome = b.flash(**how)
+
+    assert outcome == FlashOutcome(False, wrote=False, message=(
+        "Nothing was written. mine.bin is in Intel HEX form. Such a file carries the addresses "
+        "its bytes go to, and it would be written by those and not where the app or you say. "
+        "Turn it into a binary file first, and flash that."))
+    assert b.ran == [] and b.said == [(0, outcome.message)], "esptool is not started"
+    assert b.asked == [], "and the board is not asked for a file that is never written"
+
+
 @pytest.mark.parametrize("first", [0xE9, 0xEA])
 def test_an_image_for_an_esp8266_goes_to_the_start_of_its_flash(bench, first):
     """It carries no chip's number. The board said what it is."""

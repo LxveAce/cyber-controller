@@ -22,10 +22,16 @@ The layout is esptool's and ESP-IDF's:
   ``STRUCT_FORMAT``). An app is type 0. Its subtype is 0 for the factory app and 0x10 and up
   for the slots that are updated over the air. The data partition of subtype 0 says which slot
   is started.
+- A file in Intel HEX form is text. Each of its lines is a record: a colon, then pairs of
+  hexadecimal digits, five pairs at least (intelhex 2.3.0, ``_decode_record``). The records
+  carry the addresses their bytes go to. esptool turns a file that begins with a colon and
+  loads as Intel HEX into binary pieces, and writes each at its own address, whatever address
+  it was handed with the file (esptool 5.3.0, ``bin_image.py``, ``intel_hex_to_bin``).
 """
 
 from __future__ import annotations
 
+import re
 import struct
 from typing import List, NamedTuple, Optional
 
@@ -36,6 +42,8 @@ WHOLE = "whole image"
 #: An app alone. It is written into the board's app partition.
 APP = "app"
 PARTITIONS = "partition table"
+#: Text in Intel HEX form. It says itself where its bytes go, so the app writes none.
+INTEL_HEX = "intel hex"
 UNKNOWN = "unknown"
 
 #: How much of a file has to be read to say what it is.
@@ -59,6 +67,10 @@ _RECORD_BYTES = 32
 _APP, _DATA = 0x00, 0x01
 _FACTORY, _FIRST_SLOT, _LAST_SLOT = 0x00, 0x10, 0x1F
 _WHICH_SLOT = 0x00
+
+#: Recognise a possible Intel HEX record at the first CR or LF. esptool also checks every
+#: record's length, type and checksum before splitting the file.
+_HEX_RECORD = re.compile(rb":(?:[0-9A-Fa-f]{2}){5,}(?=[\r\n]|\Z)")
 
 
 class FirmwareFile(NamedTuple):
@@ -104,6 +116,9 @@ def read(head: bytes) -> FirmwareFile:
     """Say what the file is whose first ``HEAD`` bytes are *head*. A shorter file is read as
     far as it goes. Nothing in a file makes this fail: what cannot be read is not known."""
     head = bytes(head)
+    if _HEX_RECORD.match(head):
+        return FirmwareFile(INTEL_HEX, found="text in Intel HEX form, which carries the "
+                                             "addresses its bytes go to")
     if head[:2] == b"\xaa\x50":
         return FirmwareFile(PARTITIONS, found="a partition table by itself")
     number = _chip_number_at(head, 0)
