@@ -64,7 +64,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from src.core import downloads
+from src.core import downloads, kept_files
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -895,28 +895,22 @@ def _http_get(url: str) -> bytes:
 
 
 def _safe_cache_name(name: str) -> str:
-    """Validate a download-target *name* is a plain in-directory basename, or raise ValueError.
+    """*name* when it is the plain name of a file in a folder, and else ``downloads.Refused``.
 
     Shared with the bundle path-traversal check (`_safe_bundle_join`): a release-asset name comes
     from a remote manifest/API and is attacker-influenced, so before it is joined onto a cache
-    directory and opened we require it to be a bare basename — never empty/'.'/'..', a non-basename,
-    absolute, drive/UNC-prefixed, or ".."-bearing (after normalizing both / and \\). This stops a
-    hostile asset name (e.g. "..\\..\\evil.bin", "/abs/evil.bin", "C:\\evil.bin", "a/b.bin") from
-    being written outside the cache dir. Returns the validated basename.
+    directory and opened it has to be a name and nothing else. A slash of either kind is refused
+    on every system, and with it every folder, every absolute path and every ".." on the way
+    (e.g. "..\\..\\evil.bin", "/abs/evil.bin", "a/b.bin"). So is a colon at any place: on Windows
+    one after the first sign names a drive ("C:evil.bin") and one further on a stream of another
+    file. So is a name that Windows takes for a device, with any ending: on Windows 10 to ask
+    for a file called ``COM3.bin`` is to open that port.
     """
-    if not isinstance(name, str) or name in ("", ".", ".."):
-        raise ValueError(f"refusing unsafe cache file name: {name!r}")
-    if os.path.basename(name) != name:
-        raise ValueError(f"refusing non-basename cache file name: {name!r}")
-    if os.path.isabs(name):
-        raise ValueError(f"refusing absolute cache file name: {name!r}")
-    drive, _ = os.path.splitdrive(name)
-    if drive:
-        raise ValueError(f"refusing cache file name with drive/UNC prefix: {name!r}")
-    # Normalize backslashes so a Windows-style "..\\.." or "a\\b" is caught on every platform.
-    norm = name.replace(chr(92), "/")
-    if ".." in norm.split("/") or "/" in norm:
-        raise ValueError(f"refusing cache file name with path separator/'..': {name!r}")
+    plain = (isinstance(name, str) and name not in ("", ".", "..")
+             and not any(sign in name for sign in "/\\:")
+             and not kept_files.is_device_name(name))
+    if not plain:
+        raise downloads.Refused(downloads.not_a_name(name))
     return name
 
 

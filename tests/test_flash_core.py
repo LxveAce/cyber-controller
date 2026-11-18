@@ -166,3 +166,54 @@ def test_download_and_extract_redownloads_corrupt_cached_zip(monkeypatch, tmp_pa
         "https://github.com/x/y/bundle.zip", str(tmp_path), "bundle.zip", "merged.bin", lambda _s: None)
     with open(out, "rb") as f:
         assert f.read() == b"FIRMWARE"  # re-downloaded the valid zip and extracted from it
+
+
+# ── the name a download is kept under: no device's, and none with a colon ──
+
+DEVICES = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+           *(port + digit for port in ("COM", "LPT") for digit in "0123456789\u00b9\u00b2\u00b3")]
+
+
+def _not_a_name(name) -> str:
+    return f"Nothing was written. {name!r} is not a name the app keeps a file under."
+
+
+@pytest.mark.parametrize("name", [*(device + ".bin" for device in DEVICES),
+                                  "COM3", "com3.zip", "Nul.bin", "AUX.tar.bin", "NUL .bin"])
+def test_a_name_that_windows_takes_for_a_device_names_no_download(name) -> None:
+    from src.core import downloads
+
+    with pytest.raises(downloads.Refused) as refused:
+        flash_core._safe_cache_name(name)
+
+    assert str(refused.value) == _not_a_name(name)
+
+
+@pytest.mark.parametrize("at", range(len("fw.bin") + 1))
+def test_a_name_with_a_colon_at_any_place_names_no_download(at: int) -> None:
+    from src.core import downloads
+
+    name = "fw.bin"[:at] + ":" + "fw.bin"[at:]
+
+    with pytest.raises(downloads.Refused) as refused:
+        flash_core._safe_cache_name(name)
+
+    assert str(refused.value) == _not_a_name(name)
+
+
+@pytest.mark.parametrize("name", ["..", "../evil.bin", "..\\evil.bin", "/abs/evil.bin", "a/b",
+                                  "a\\b", "C:\\x", "", ".", 5, None])
+def test_every_name_that_is_refused_is_refused_in_the_same_words(name) -> None:
+    from src.core import downloads
+
+    with pytest.raises(downloads.Refused) as refused:
+        flash_core._safe_cache_name(name)
+
+    assert str(refused.value) == _not_a_name(name)
+    assert isinstance(refused.value, ValueError), "the callers that catch a ValueError still do"
+
+
+@pytest.mark.parametrize("name", ["fw.bin", "COM10.bin", "COMX.bin", "NULL.bin", "my.COM3.bin",
+                                  "_NUL.bin", "esp32-generic.zip", "..bin", "a..b", "x.y.z"])
+def test_a_plain_name_is_kept_as_it_is(name) -> None:
+    assert flash_core._safe_cache_name(name) == name
