@@ -163,7 +163,7 @@ def test_a_file_the_disk_refuses_is_not_taken_and_leaves_nothing(monkeypatch, wh
     ("..", "firmware.bin"), ("", "firmware.bin"), (None, "firmware.bin"), (".bin", "firmware.bin"),
     ("...hidden.bin", "hidden.bin"), ("fw.bin.", "fw.bin"), ("COM3.bin", "_COM3.bin"),
     ("nul", "_nul.bin"), ("x" * 200 + ".bin", "x" * 80 + ".bin"),
-    ("stream:name.bin", "stream_name.bin"),
+    ("stream:name.bin", "stream_name.bin"), ("fw.bin.bin", "fw.bin.bin"), ("fw..bin", "fw.bin"),
 ])
 def test_a_file_is_kept_under_a_name_made_of_the_one_it_came_with(came_as, kept_as):
     assert take(came_as, b"x") == kept_as
@@ -223,6 +223,55 @@ def test_a_reader_that_fails_leaves_nothing_and_its_failure_is_handed_on():
     assert in_the_store() == []
 
 
+def test_an_arrival_that_the_program_is_stopped_in_leaves_nothing():
+    class Stopped(BaseException):
+        """What ends a program from inside it, as a break from the keyboard does."""
+
+    def read(_most):
+        raise Stopped
+
+    with pytest.raises(Stopped):
+        firmware_files.take("fw.bin", 10, read)
+
+    assert in_the_store() == []
+
+
+def test_a_half_that_cannot_be_removed_does_not_hide_why_the_file_was_not_taken(monkeypatch):
+    def held(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(firmware_files.os, "remove", held)
+
+    with pytest.raises(NotTaken) as refused:
+        take("fw.bin", b"x" * 10, length=20)
+
+    assert str(refused.value) == "The file stopped arriving after 10 of 20 bytes."
+
+
+def test_a_reader_may_give_its_bytes_as_a_bytearray():
+    source = io.BytesIO(b"0123456789")
+
+    name = firmware_files.take("fw.bin", 10, lambda most: bytearray(source.read(most)))
+
+    assert Path(firmware_files.path_of(name)).read_bytes() == b"0123456789"
+
+
+def test_two_files_that_arrive_at_the_same_time_do_not_share_a_half():
+    """The second arrives whole while the first is still being read."""
+    names, first = [], io.BytesIO(b"the first")
+
+    def read(most: int) -> bytes:
+        if not names:
+            names.append(take("second.bin", b"the second"))
+        return first.read(most)
+
+    names.append(firmware_files.take("first.bin", 9, read))
+
+    assert names == ["second.bin", "first.bin"] and in_the_store() == ["first.bin", "second.bin"]
+    assert Path(firmware_files.path_of("first.bin")).read_bytes() == b"the first"
+    assert Path(firmware_files.path_of("second.bin")).read_bytes() == b"the second"
+
+
 def test_a_file_that_is_arriving_is_no_file_of_the_store():
     seen: list = []
 
@@ -250,6 +299,24 @@ def test_what_an_interrupted_arrival_left_is_removed_by_the_next_one_after_an_ho
 
     assert in_the_store() == ["bbbb.part", "cccc.part", "fw.bin", "kept.bin"], (
         "another arrival may still be going on, and a file of the store is no arrival")
+
+
+def test_a_half_that_cannot_be_removed_does_not_keep_the_next_file_out(monkeypatch):
+    """Windows does not let go of a half that a request still has open."""
+    half = os.path.join(firmware_files.folder(), "aaaa.part")
+    Path(half).write_bytes(b"half a file")
+    then = os.path.getmtime(half) - 7200
+    os.utime(half, (then, then))
+    remove = os.remove
+
+    def held(path):
+        if path == half:
+            raise PermissionError(13, "Access is denied", path)
+        remove(path)
+
+    monkeypatch.setattr(firmware_files.os, "remove", held)
+
+    assert take("fw.bin", b"x") == "fw.bin" and in_the_store() == ["aaaa.part", "fw.bin"]
 
 
 # -- what is known of the files -------------------------------------------------------------------
@@ -283,15 +350,40 @@ def test_two_files_of_one_second_are_told_by_their_names():
     assert [row["name"] for row in firmware_files.known()] == ["fw_2.bin", "fw.bin"]
 
 
+def test_when_a_file_arrived_is_told_in_whole_seconds():
+    path = firmware_files.path_of(take("fw.bin", b"x"))
+    os.utime(path, (1_800_000_000.75, 1_800_000_000.75))
+
+    (row,) = firmware_files.known()
+
+    assert row["arrived"] == 1_800_000_000 and type(row["arrived"]) is int
+
+
+def test_what_is_no_file_of_the_store_is_passed_over_wherever_it_lies_in_the_folder(monkeypatch):
+    """Half an arrival, a folder and a file of another ending, each of them before a file of
+    the store in the order the folder is read."""
+    for name in ("b.bin", "d.bin", "f.bin"):
+        take(name, b"x")
+    folder, listed = firmware_files.folder(), os.listdir
+    Path(folder, "a.part").write_bytes(b"half a file")
+    os.mkdir(os.path.join(folder, "c.bin"))
+    Path(folder, "e.txt").write_bytes(b"a note")
+    monkeypatch.setattr(firmware_files.os, "listdir", lambda path: sorted(listed(path)))
+
+    assert sorted(row["name"] for row in firmware_files.known()) == ["b.bin", "d.bin", "f.bin"]
+
+
 def test_an_empty_store_has_nothing_to_tell():
     assert firmware_files.known() == []
 
 
 @pytest.mark.parametrize("deleted", ["before it is read", "after it is read"])
 def test_a_file_that_goes_away_while_the_list_is_made_is_left_out(monkeypatch, deleted):
+    """The file that stays comes after it in the order the folder is read."""
     take("gone.bin", b"x")
     take("stays.bin", b"y")
-    read = firmware_files._read
+    read, listed = firmware_files._read, os.listdir
+    monkeypatch.setattr(firmware_files.os, "listdir", lambda path: sorted(listed(path)))
 
     def meanwhile(path):
         if os.path.basename(path) != "gone.bin":
