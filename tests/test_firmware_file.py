@@ -251,9 +251,9 @@ def test_a_file_cut_inside_the_first_segment_of_an_esp8266_image_names_no_chip(l
 
 
 @pytest.mark.parametrize("header", [
-    {1: 0}, {1: 17}, {23: 2}, {23: 0xFF}, {0: 0xEA},
+    {1: 0}, {1: 17}, {23: 2}, {23: 0xFF}, {0: 0xE8}, {0: 0xEA},
 ], ids=["no segments", "seventeen segments", "a hash byte of 2", "a hash byte of 255",
-        "another first byte"])
+        "another first byte", "the first byte of an image that a bootloader loads"])
 def test_a_header_esptool_would_not_take_is_no_header(header):
     image = bytearray(app(0))
     for at, value in header.items():
