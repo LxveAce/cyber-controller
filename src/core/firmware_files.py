@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import secrets
 import time
+from contextlib import contextmanager
 from typing import Callable, List, Optional
 
 from src.core import firmware_file, kept_files
@@ -34,6 +35,15 @@ class NotTaken(Exception):
     """A file was not taken into the store. What it says is for the person."""
 
 
+class NotWritten(Exception):
+    """A file that arrived could not be written to the disk, so it was not taken into the
+    store. What it says is for the person."""
+
+
+#: A file was not deleted, because the system refused. What it says is for the person.
+NotDeleted = kept_files.NotDeleted
+
+
 def folder() -> str:
     """The folder the files are kept in: ``firmware-files`` in the app's own folder. It is made
     on first use, for the person's account only."""
@@ -47,7 +57,9 @@ def path_of(name) -> Optional[str]:
 
 
 def delete(name) -> bool:
-    """Remove the file kept as *name*. False when the store has no such file."""
+    """Remove the file kept as *name*. False when the store has no such file. Raises
+    ``NotDeleted`` when the system does not let the file go, as Windows does while a flash is
+    written from it."""
     return _STORE.delete(name)
 
 
@@ -67,17 +79,21 @@ def what_is(name) -> Optional[firmware_file.FirmwareFile]:
 
 def known() -> List[dict]:
     """Every file in the store as a page or a script is told of it, the newest first: its name,
-    its size, when it arrived, and what it says it is. No path is given."""
+    its size, when it arrived, and what it says it is. No path is given. A file that is
+    deleted while the list is made is left out of it."""
     rows = []
     for name in os.listdir(folder()):
         path = path_of(name)
         if path is None:
             continue
         what = _read(path)
-        rows.append({"name": name, "size": os.path.getsize(path),
-                     "arrived": int(os.path.getmtime(path)), "kind": what.kind,
-                     "chip": what.chip, "project": what.project, "version": what.version,
-                     "found": what.found})
+        try:
+            there = os.stat(path)
+        except OSError:
+            continue
+        rows.append({"name": name, "size": there.st_size, "arrived": int(there.st_mtime),
+                     "kind": what.kind, "chip": what.chip, "project": what.project,
+                     "version": what.version, "found": what.found})
     return sorted(rows, key=lambda row: (row["arrived"], row["name"]), reverse=True)
 
 
@@ -101,6 +117,17 @@ def _remove_what_an_interrupted_arrival_left(now: float) -> None:
             pass
 
 
+@contextmanager
+def _on_the_disk():
+    """What the system refuses in here is a file that could not be written to the disk. The
+    refusal says the system's reason, and not the path the system gave with it."""
+    try:
+        yield
+    except OSError as refused:
+        raise NotWritten("The file could not be written to the disk, so nothing of it was kept. "
+                         f"The system said: {refused.strerror}.") from None
+
+
 def take(name, length: int, read: Callable[[int], bytes]) -> str:
     """Write a file of *length* bytes into the store as it arrives, and give the name it is kept
     under.
@@ -112,7 +139,9 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
 
     Raises ``NotTaken``, with nothing read, for a file of no bytes and for one larger than
     ``MOST_BYTES``. Raises it for a file that stops before its end, and for a reader that
-    gives what it was not asked for.
+    gives what it was not asked for. Raises ``NotWritten`` when the disk refuses what
+    arrived, a full one for example. What *read* itself raises is handed on as it is. In
+    each case nothing of the file is left in the store.
     """
     if type(length) is not int or length <= 0:
         raise NotTaken("The file is empty.")
@@ -123,7 +152,9 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
     arriving = os.path.join(folder(), secrets.token_hex(8) + _ARRIVING)
     made = [arriving]
     try:
-        with open(arriving, "wb") as f:
+        with _on_the_disk():
+            f = open(arriving, "wb")
+        with f:
             kept_files.secure_file(arriving)
             written = 0
             while written < length:
@@ -134,11 +165,17 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
                 if not chunk:
                     raise NotTaken(f"The file stopped arriving after {written} of {length} "
                                    "bytes.")
-                f.write(chunk)
+                with _on_the_disk():
+                    f.write(chunk)
                 written += len(chunk)
-        kept = _STORE.take_name(_stem(name))
-        made.append(kept)
-        os.replace(arriving, kept)
+            # Closed here, and not by leaving the block, so that what the disk refuses of the
+            # last piece is a refusal like the others.
+            with _on_the_disk():
+                f.close()
+        with _on_the_disk():
+            kept = _STORE.take_name(_stem(name))
+            made.append(kept)
+            os.replace(arriving, kept)
     except BaseException:
         for path in made:
             try:

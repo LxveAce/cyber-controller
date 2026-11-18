@@ -201,6 +201,39 @@ def test_no_more_is_read_than_the_request_declared(rig):
     assert os.path.getsize(firmware_files.path_of("fw.bin")) == 10
 
 
+def test_a_file_the_disk_refuses_is_answered_with_the_systems_reason_and_no_path(rig, monkeypatch):
+    def no_room(arriving, _kept):
+        raise OSError(28, "No space left on device", arriving)
+
+    r = rig()
+
+    with monkeypatch.context() as full:
+        full.setattr(firmware_files.os, "replace", no_room)
+        answer = r.send(b"x" * 1000)
+
+    assert answer.status_code == 500 and in_the_store() == [] and r.records.made == []
+    assert answer.get_json() == {"error": (
+        "The file could not be written to the disk, so nothing of it was kept. The system said: "
+        "No space left on device.")}
+
+
+def test_a_file_that_is_deleted_before_it_is_answered_for_is_answered_as_gone(rig):
+    """Another request deletes the file between its arrival and the look at what it is."""
+    r = rig()
+    note = r.records.record
+
+    def deleted_meanwhile(action, details):
+        note(action, details)
+        firmware_files.delete(details["name"])
+
+    r.records.record = deleted_meanwhile
+
+    answer = r.send(b"x")
+
+    assert answer.status_code == 404 and in_the_store() == []
+    assert answer.get_json() == {"error": "There is no firmware file called fw.bin."}
+
+
 def test_the_token_is_looked_for_in_the_header_and_the_body_is_not_read_to_find_one(rig):
     r = rig()
 
@@ -267,6 +300,42 @@ def test_deleting_needs_the_token(rig):
     r.send(b"x", name="a.bin")
 
     assert r.client.delete(f"{FILES}/a.bin").status_code == 403 and in_the_store() == ["a.bin"]
+
+
+def test_a_file_the_system_keeps_hold_of_is_not_deleted_and_the_answer_says_so(rig, monkeypatch):
+    in_use = "The process cannot access the file because it is being used by another process"
+
+    def refuse(path):
+        raise PermissionError(13, in_use, path)
+
+    r = rig()
+    r.send(b"x", name="a.bin")
+
+    with monkeypatch.context() as held:
+        held.setattr(firmware_files.os, "remove", refuse)
+        answer = r.client.delete(f"{FILES}/a.bin", headers=TOKEN)
+
+    assert answer.status_code == 409 and in_the_store() == ["a.bin"]
+    assert answer.get_json() == {"error": (
+        "a.bin is in use, so it was not deleted. It can be deleted when that is done. The "
+        f"system said: {in_use}.")}
+    assert [action for action, _details in r.records.made] == ["firmware_file_add"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that is open")
+def test_on_windows_a_file_that_is_open_is_not_deleted_until_it_is_let_go_of(rig):
+    """esptool holds the file it writes to a board open until it ends."""
+    r = rig()
+    r.send(b"x", name="a.bin")
+
+    with open(firmware_files.path_of("a.bin"), "rb"):
+        held = r.client.delete(f"{FILES}/a.bin", headers=TOKEN)
+    let_go = r.client.delete(f"{FILES}/a.bin", headers=TOKEN)
+
+    assert held.status_code == 409 and held.get_json()["error"].startswith(
+        "a.bin is in use, so it was not deleted. It can be deleted when that is done. ")
+    assert firmware_files.folder() not in held.get_json()["error"]
+    assert let_go.status_code == 200 and in_the_store() == []
 
 
 # -- the length a request declares ----------------------------------------------------------------

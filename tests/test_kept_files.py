@@ -24,6 +24,8 @@ DEVICES = ["COM3.bin", "com3.bin", "Com9.bin", "COM0.bin", "LPT1.bin", "NUL.bin"
            "LPT\u00b3.bin", "CONIN$.bin", "CONOUT$.bin"]
 NO_DEVICES = ["COM10.bin", "COMX.bin", "COM.bin", "NULL.bin", "CONSOLE.bin",
               "LPT.bin", "xCOM3.bin", "COM3_.bin", "_NUL.bin", "my.COM3.bin"]
+#: What Windows says of a file that another program has open, when it is asked to delete it.
+IN_USE = "The process cannot access the file because it is being used by another process"
 
 
 @pytest.fixture(autouse=True)
@@ -281,3 +283,48 @@ def test_deleting_with_nothing_named_beside_it_leaves_what_lies_there():
     assert KEPT.delete("mine.bin") is True
 
     assert os.listdir(KEPT.folder()) == ["mine.bin.meta"]
+
+
+def test_a_file_the_system_keeps_hold_of_is_not_deleted_and_the_refusal_says_why(monkeypatch):
+    """Windows says this of a file that a program has open, a flash that is written from it
+    among them. The refusal carries the system's reason and not the path it gave with it."""
+    path = kept("mine.bin")
+    Path(path + ".meta").write_bytes(b"x")
+
+    def refuse(asked):
+        raise PermissionError(13, IN_USE, asked)
+
+    monkeypatch.setattr(kept_files.os, "remove", refuse)
+
+    with pytest.raises(kept_files.NotDeleted) as refused:
+        KEPT.delete("mine.bin", ".meta")
+
+    assert str(refused.value) == (
+        "mine.bin is in use, so it was not deleted. It can be deleted when that is done. The "
+        f"system said: {IN_USE}.")
+    assert sorted(os.listdir(KEPT.folder())) == ["mine.bin", "mine.bin.meta"], (
+        "what lies beside it stays with it")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that is open")
+def test_on_windows_a_file_that_is_open_is_not_deleted_until_it_is_let_go_of():
+    path = kept("mine.bin")
+
+    with open(path, "rb"), pytest.raises(kept_files.NotDeleted) as refused:
+        KEPT.delete("mine.bin")
+
+    assert str(refused.value).startswith("mine.bin is in use, so it was not deleted. ")
+    assert KEPT.folder() not in str(refused.value), "the system's reason, and not its path"
+    assert os.path.isfile(path) and KEPT.delete("mine.bin") is True
+
+
+def test_a_file_that_another_delete_took_first_is_no_file_of_the_folder(monkeypatch):
+    """Two requests to delete one file can both find it there."""
+    kept("mine.bin")
+
+    def gone(asked):
+        raise FileNotFoundError(2, "No such file or directory", asked)
+
+    monkeypatch.setattr(kept_files.os, "remove", gone)
+
+    assert KEPT.delete("mine.bin") is False

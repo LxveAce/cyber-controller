@@ -20,6 +20,11 @@ _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u0
 _KEPT_TO_THE_ACCOUNT: set = set()
 
 
+class NotDeleted(Exception):
+    """A kept file was not deleted, because the system refused. What it says is for the
+    person."""
+
+
 def is_device_name(name: str) -> bool:
     """True for a file name that Windows can take for a device: one of its device names, by
     itself or with anything after a dot.
@@ -136,11 +141,22 @@ class Kept(NamedTuple):
 
     def delete(self, name, *beside: str) -> bool:
         """Remove the file called *name*, and with it the files that lie beside it under its
-        own name with each of *beside* after it. False when the folder has no such file."""
+        own name with each of *beside* after it. False when the folder has no such file.
+
+        Raises ``NotDeleted`` when the system does not let the file go, and then nothing is
+        removed. Windows refuses for as long as a program has the file open, and esptool
+        keeps a file open until it has written it to a board.
+        """
         path = self.path_of(name)
         if path is None:
             return False
-        os.remove(path)
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return False
+        except OSError as refused:
+            raise NotDeleted(f"{name} is in use, so it was not deleted. It can be deleted when "
+                             f"that is done. The system said: {refused.strerror}.") from None
         for ending in beside:
             try:
                 os.remove(path + ending)

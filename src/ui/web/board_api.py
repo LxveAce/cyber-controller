@@ -143,8 +143,13 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     @requires_auth
     @requires_csrf
     def api_backup_delete(name: str):
-        """Remove one backup from the store, with its record."""
-        if not flash_backups.delete(name):
+        """Remove one backup from the store, with its record. One that the system does not let
+        go of stays, and the answer says that it is in use."""
+        try:
+            deleted = flash_backups.delete(name)
+        except flash_backups.NotDeleted as why:
+            return jsonify({"error": str(why)}), 409
+        if not deleted:
             return jsonify({"error": f"There is no backup called {name}."}), 404
         audit("backup_delete", user=session.get("user"), name=name)
         return jsonify({"deleted": name})

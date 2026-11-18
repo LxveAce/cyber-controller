@@ -13,8 +13,8 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import firmware_file, firmware_files
-from src.core.firmware_files import NotTaken
+from src.core import firmware_file, firmware_files, kept_files
+from src.core.firmware_files import NotTaken, NotWritten
 from src.security import win_acl
 from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes
 
@@ -101,16 +101,54 @@ def test_two_files_of_one_name_that_end_together_are_both_kept(monkeypatch):
         names[0]: b"the second", names[1]: b"the first"}
 
 
-def test_a_file_that_cannot_be_moved_to_its_name_leaves_nothing(monkeypatch):
-    def cannot(_arriving, _kept):
-        raise PermissionError(13, "Access is denied")
+class OnAFullDisk:
+    """A file as the store opens it, on a disk that refuses one thing that is asked of it."""
 
-    monkeypatch.setattr(firmware_files.os, "replace", cannot)
+    def __init__(self, file, refused: str):
+        self.file, self.refused = file, refused
 
-    with pytest.raises(PermissionError):
-        take("fw.bin", b"x")
+    def __enter__(self):
+        return self
 
-    assert in_the_store() == [], "neither what arrived nor the name that was taken for it"
+    def __exit__(self, *_how):
+        self.file.close()
+
+    def write(self, piece):
+        return no_room("a path") if self.refused == "a piece is written" else self.file.write(piece)
+
+    def close(self):
+        self.file.close()
+        if self.refused == "the last of it is written":
+            no_room("a path")
+
+
+def no_room(path, *_more):
+    """Refuse as the system does: with its reason, and with the path it was asked about."""
+    raise OSError(28, "No space left on device", str(path))
+
+
+@pytest.mark.parametrize("when", ["the file is made", "a piece is written",
+                                  "the last of it is written", "its name is taken",
+                                  "it is moved onto its name"])
+def test_a_file_the_disk_refuses_is_not_taken_and_leaves_nothing(monkeypatch, when):
+    opened = open
+    if when == "the file is made":
+        monkeypatch.setattr(firmware_files, "open", no_room, raising=False)
+    elif when == "its name is taken":
+        monkeypatch.setattr(kept_files, "open", no_room, raising=False)
+    elif when == "it is moved onto its name":
+        monkeypatch.setattr(firmware_files.os, "replace", no_room)
+    else:
+        monkeypatch.setattr(firmware_files, "open",
+                            lambda path, how: OnAFullDisk(opened(path, how), when), raising=False)
+
+    with pytest.raises(NotWritten) as refused:
+        take("fw.bin", b"x" * 100_000)
+
+    assert str(refused.value) == (
+        "The file could not be written to the disk, so nothing of it was kept. The system said: "
+        "No space left on device."), "the system's reason, and not the path it gave with it"
+    assert in_the_store() == [], "neither what arrived nor a name that was taken for it"
 
 
 @pytest.mark.parametrize("came_as, kept_as", [
@@ -242,6 +280,27 @@ def test_two_files_of_one_second_are_told_by_their_names():
 
 def test_an_empty_store_has_nothing_to_tell():
     assert firmware_files.known() == []
+
+
+@pytest.mark.parametrize("deleted", ["before it is read", "after it is read"])
+def test_a_file_that_goes_away_while_the_list_is_made_is_left_out(monkeypatch, deleted):
+    take("gone.bin", b"x")
+    take("stays.bin", b"y")
+    read = firmware_files._read
+
+    def meanwhile(path):
+        if os.path.basename(path) != "gone.bin":
+            return read(path)
+        if deleted == "before it is read":
+            os.remove(path)
+            return read(path)
+        what = read(path)
+        os.remove(path)
+        return what
+
+    monkeypatch.setattr(firmware_files, "_read", meanwhile)
+
+    assert [row["name"] for row in firmware_files.known()] == ["stays.bin"]
 
 
 def test_what_a_file_is_can_be_asked_by_its_name():

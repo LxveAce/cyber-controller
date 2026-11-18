@@ -434,6 +434,29 @@ def test_deleting_needs_the_token(rig):
     assert Path(backup.folder(), "a.bin").exists()
 
 
+def test_a_backup_the_system_keeps_hold_of_is_not_deleted_and_the_answer_says_so(rig,
+                                                                                 monkeypatch):
+    """Windows says this of a file that a program has open, a restore that is written from it
+    among them."""
+    in_use = "The process cannot access the file because it is being used by another process"
+
+    def refuse(path):
+        raise PermissionError(13, in_use, path)
+
+    kept("a.bin")
+    r = rig()
+
+    with monkeypatch.context() as held:
+        held.setattr(backup.os, "remove", refuse)
+        answer = r.client.delete("/api/backups/a.bin", headers=TOKEN)
+
+    assert answer.status_code == 409 and r.records.made == []
+    assert answer.get_json() == {"error": (
+        "a.bin is in use, so it was not deleted. It can be deleted when that is done. The "
+        f"system said: {in_use}.")}
+    assert Path(backup.folder(), "a.bin").exists() and Path(backup.folder(), "a.bin.meta").exists()
+
+
 # -- a restore ------------------------------------------------------------------------------------
 
 def test_a_restore_asks_whether_it_is_meant(rig):

@@ -43,6 +43,9 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
              audit: Callable[..., None], limited: Callable[[], bool]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in."""
 
+    def no_such(name: str):
+        return jsonify({"error": f"There is no firmware file called {name}."}), 404
+
     @app.route("/api/firmware-files", methods=["POST"])
     @requires_auth
     @requires_csrf_header
@@ -65,9 +68,14 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
                                        request.environ["wsgi.input"].read)
         except firmware_files.NotTaken as why:
             return jsonify({"error": str(why)}), 400
+        except firmware_files.NotWritten as why:
+            return jsonify({"error": str(why)}), 500
         audit("firmware_file_add", user=session.get("user"), name=name, size=length)
-        return jsonify({"name": name, "size": length,
-                        **firmware_files.what_is(name)._asdict()})
+        what = firmware_files.what_is(name)
+        if what is None:
+            # Another request deleted it between its arrival and this look at it.
+            return no_such(name)
+        return jsonify({"name": name, "size": length, **what._asdict()})
 
     @app.route("/api/firmware-files")
     @requires_auth
@@ -79,8 +87,13 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
     @requires_auth
     @requires_csrf
     def api_firmware_file_delete(name: str):
-        """Remove one file from the store."""
-        if not firmware_files.delete(name):
-            return jsonify({"error": f"There is no firmware file called {name}."}), 404
+        """Remove one file from the store. One that the system does not let go of stays, and
+        the answer says that it is in use."""
+        try:
+            deleted = firmware_files.delete(name)
+        except firmware_files.NotDeleted as why:
+            return jsonify({"error": str(why)}), 409
+        if not deleted:
+            return no_such(name)
         audit("firmware_file_delete", user=session.get("user"), name=name)
         return jsonify({"deleted": name})

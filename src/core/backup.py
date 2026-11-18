@@ -21,6 +21,8 @@ from src.core import kept_files
 from src.core.flash_core import _sha256_file
 
 _STORE = kept_files.Kept("backups")
+#: A backup was not deleted, because the system refused. What it says is for the person.
+NotDeleted = kept_files.NotDeleted
 
 
 def folder() -> str:
@@ -75,7 +77,8 @@ def path_of(name: str) -> Optional[str]:
 
 def delete(name: str) -> bool:
     """Remove the backup called *name* from the store, and its sidecar. False when the store has
-    no such backup."""
+    no such backup. Raises ``NotDeleted`` when the system does not let the file go, as Windows
+    does while it is written back to a board. The sidecar stays with it then."""
     return _STORE.delete(name, ".meta")
 
 
