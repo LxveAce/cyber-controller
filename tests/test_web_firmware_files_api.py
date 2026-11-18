@@ -6,15 +6,22 @@ is opened and no board is asked.
 """
 from __future__ import annotations
 
+import contextlib
 import io
+import json
 import os
 import shutil
+import socket
+import threading
+import time
 from pathlib import Path
 
 import conftest
 import pytest
 
 pytest.importorskip("flask")
+
+from werkzeug.serving import make_server  # noqa: E402
 
 from src.core import firmware_files  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
@@ -263,6 +270,120 @@ def test_the_limit_on_requests_holds_for_a_file(rig):
 
     assert answers[:60] == [200] * 60 and answers[60] == 429
     assert len(in_the_store()) == 60
+
+
+# -- a file that stops arriving -------------------------------------------------------------------
+
+class Connection:
+    """The socket of a request, as far as the route uses it: the limit it is given."""
+
+    limit = None
+
+    def settimeout(self, seconds):
+        self.limit = seconds
+
+
+class StopsArriving(io.RawIOBase):
+    """A body whose sender brings one piece and then nothing, and does not close. A read from
+    a socket with a limit ends with the limit's error. One with no limit never comes back,
+    which here fails the test."""
+
+    def __init__(self, connection, piece: bytes):
+        self.connection, self.piece = connection, piece
+
+    def readable(self):
+        return True
+
+    def readinto(self, into):
+        if not self.piece:
+            if self.connection.limit is None:
+                pytest.fail("the read has no limit, so it would wait without end")
+            raise TimeoutError("timed out")
+        count = len(self.piece)
+        into[:count], self.piece = self.piece, b""
+        return count
+
+
+def test_a_file_that_stops_arriving_is_not_waited_for_without_end(rig):
+    r, connection = rig(), Connection()
+
+    answer = r.send(b"", environ_overrides={
+        "CONTENT_LENGTH": "5000", "werkzeug.socket": connection,
+        "wsgi.input": StopsArriving(connection, b"x" * 1000)})
+
+    assert answer.status_code == 408 and in_the_store() == [] and r.records.made == []
+    assert answer.get_json() == {"error": (
+        "The file stopped arriving. Nothing more of it came for 30 seconds, so nothing of it "
+        "was kept.")}
+    assert connection.limit == 30
+
+
+@contextlib.contextmanager
+def served(app):
+    """The app on the server it runs on, at a port of this computer that the system chose."""
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    serving.start()
+    try:
+        yield server.server_port
+    finally:
+        server.shutdown()
+        server.server_close()
+        serving.join(5)
+
+
+def hand_over(r, port: int, pieces, declared: int, gap: float = 0.0):
+    """Send *pieces* as a file of *declared* bytes over a connection of this computer, with
+    *gap* seconds between them, and then send no more. Gives the status and the body of the
+    answer. A server that has not answered within five seconds fails the test."""
+    session = r.client.get_cookie("session").value
+    head = (f"POST {FILES}?name=fw.bin HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            f"Content-Type: application/octet-stream\r\nContent-Length: {declared}\r\n"
+            f"X-CSRF-Token: tok\r\nCookie: session={session}\r\n\r\n").encode("ascii")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sender:
+        sender.sendall(head)
+        for piece in pieces:
+            sender.sendall(piece)
+            time.sleep(gap)
+        said = b""
+        try:
+            while heard := sender.recv(65536):
+                said += heard
+        except TimeoutError:
+            pytest.fail("the server waited for more of the file and did not answer")
+    head, _blank, body = said.partition(b"\r\n\r\n")
+    return int(head.split()[1]), json.loads(body)
+
+
+def test_on_the_real_server_a_sender_that_goes_silent_is_answered_and_leaves_nothing(
+        rig, monkeypatch):
+    """The stand-in above says what a socket with a limit does. This is the server the app
+    runs on, a connection of this computer and a sender that stops halfway and stays."""
+    monkeypatch.setattr(firmware_files_api, "_SECONDS_FOR_A_PIECE", 0.5)
+    r = rig()
+
+    with served(r.app) as port:
+        status, body = hand_over(r, port, [b"x" * 1000], declared=5000)
+
+    assert status == 408 and in_the_store() == [] and r.records.made == []
+    assert body == {"error": ("The file stopped arriving. Nothing more of it came for 0.5 "
+                              "seconds, so nothing of it was kept.")}
+
+
+def test_on_the_real_server_a_slow_sender_that_keeps_bringing_bytes_is_not_ended(
+        rig, monkeypatch):
+    """The limit is on the wait for the next bytes, and not on the whole file."""
+    monkeypatch.setattr(firmware_files_api, "_SECONDS_FOR_A_PIECE", 1.5)
+    r = rig()
+
+    with served(r.app) as port:
+        began = time.monotonic()
+        status, body = hand_over(r, port, [b"x" * 100] * 6, declared=600, gap=0.3)
+        took = time.monotonic() - began
+
+    assert took > 1.5, "the file took longer to arrive than the wait for one piece of it"
+    assert status == 200 and body["size"] == 600
+    assert Path(firmware_files.path_of("fw.bin")).read_bytes() == b"x" * 600
 
 
 # -- the list, and deleting -----------------------------------------------------------------------
