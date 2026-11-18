@@ -795,6 +795,11 @@ class FlashEngine:
             # the actual archive filename — shared across boards in a chip-wide bundle so the big
             # download is cached/reused, e.g. Meshtastic.)
             app_path = flash_core.download_variant_image(variant, cache, on_line)
+        except flash_core.downloads.Refused as refused:
+            # What the download itself refused is no failure of the network: a file that is
+            # too large, is not the one the release lists, or cannot be kept. Its words are
+            # for the person, and no kept copy is written in its place.
+            return self._refused(progress, str(refused), chip=chip)
         except Exception as exc:
             # A DOWNLOAD/network failure legitimately falls back to the offline vault copy.
             fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
