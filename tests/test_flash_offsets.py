@@ -47,14 +47,19 @@ def test_unknown_chip_falls_back_to_classic_default():
     assert flash_core._bootloader_offset("esp32-does-not-exist") == "0x1000"
 
 
-def test_every_family_esptool_has_is_given_the_place_esptool_gives_it():
-    """The table above was written by hand, and three families that came later were missing
-    from it. This one asks the installed esptool, for every family it has."""
+def test_every_family_the_installed_esptool_has_is_given_the_place_esptool_gives_it():
+    """Installed esptool versions vary in chip coverage. Flag unknown families before they
+    silently inherit the classic offset.
+    """
     targets = pytest.importorskip("esptool.targets")
-    families = {loader.CHIP_NAME.replace("-", "").lower(): loader.BOOTLOADER_FLASH_OFFSET
-                for loader in vars(targets).values()
-                if isinstance(loader, type) and getattr(loader, "IMAGE_CHIP_ID", None) is not None}
+    theirs = {loader.CHIP_NAME.replace("-", "").lower(): loader.BOOTLOADER_FLASH_OFFSET
+              for loader in vars(targets).values()
+              if isinstance(loader, type) and getattr(loader, "IMAGE_CHIP_ID", None) is not None}
+    both = sorted(set(theirs) & set(flash_core.CHIP_IDS))
+    only_esptool = sorted(set(theirs) - set(flash_core.CHIP_IDS))
 
-    assert len(families) >= 14, "esptool's families were not found"
-    assert {chip: flash_core._bootloader_offset(chip) for chip in families} == {
-        chip: hex(offset) for chip, offset in families.items()}
+    assert both, "the installed esptool and this app have no family in common"
+    assert {chip: flash_core._bootloader_offset(chip) for chip in both} == {
+        chip: hex(theirs[chip]) for chip in both}
+    assert not only_esptool, (
+        f"the installed esptool has families this app does not know: {only_esptool}")
