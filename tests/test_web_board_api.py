@@ -266,7 +266,8 @@ def test_the_limit_on_requests_holds_for_these_routes(rig):
     assert r.post("/api/erase", port=PORT, confirm=True).get_json() == {"error": "rate limited"}
     assert r.post("/api/backup", port=PORT).status_code == 429
     assert r.post("/api/restore", port=PORT, name="x.bin", confirm=True).status_code == 429
-    assert r.post("/api/flash-file", port=PORT, name="x.bin").status_code == 429
+    over = r.post("/api/flash-file", port=PORT, name="x.bin")
+    assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
 
 
 # -- a backup -------------------------------------------------------------------------------------
@@ -578,6 +579,16 @@ def test_a_flash_of_a_file_is_started_and_ends_with_the_engines_record(rig):
     assert r.released == [PORT]
 
 
+def test_a_file_that_was_written_and_not_verified_ends_as_written_and_not_verified(rig):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True, verified=False, chip="esp32s3")})
+
+    r.post("/api/flash-file", port=PORT, name="mine.bin")
+
+    last = events_of(r, "flash_file_progress")[-1]
+    assert (last["success"], last["wrote"], last["verified"]) == (True, True, False)
+
+
 def test_a_flash_of_a_file_that_wrote_nothing_ends_with_the_reason(rig):
     mine()
     words = "Nothing was written. mine.bin was built for an ESP32, and the board is an ESP32-S3."
@@ -600,6 +611,17 @@ def test_a_file_the_store_does_not_have_is_not_flashed(rig, name):
     assert answer.status_code == 404
     assert answer.get_json() == {"error": f"There is no firmware file called {name}."}
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+def test_a_flash_that_names_no_file_is_told_that_there_is_no_file_of_no_name(rig):
+    mine()
+    r = rig()
+
+    answer = r.post("/api/flash-file", port=PORT)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "There is no firmware file called ."}
+    assert r.engine.asked == [] and r.records.made == []
 
 
 @pytest.mark.parametrize("place", ["0x9000", " 0x9000 ", "36864", 36864])
