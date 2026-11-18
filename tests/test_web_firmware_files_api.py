@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 import conftest
 import pytest
@@ -168,10 +169,22 @@ def test_what_is_not_sent_as_bytes_is_not_read(rig, media):
     assert answer.get_json() == {"error": "A file is sent as application/octet-stream."}
 
 
-def test_the_kind_of_content_may_come_with_more_after_it(rig):
-    answer = rig().send(b"x", headers={**TOKEN, "Content-Type": "Application/Octet-Stream; x=1"})
+@pytest.mark.parametrize("media", ["Application/Octet-Stream; x=1",
+                                   "application/octet-stream ; x=1"])
+def test_the_kind_of_content_may_come_with_more_after_it(rig, media):
+    answer = rig().send(b"x", headers={**TOKEN, "Content-Type": media})
 
     assert answer.status_code == 200
+
+
+def test_a_request_that_names_no_kind_of_content_is_not_read(rig):
+    r = rig()
+
+    answer = r.send(b"x", headers=TOKEN, environ_overrides={"wsgi.input": NotToBeRead()})
+
+    assert answer.request.content_type is None, "the request had no such header at all"
+    assert answer.status_code == 415 and in_the_store() == []
+    assert answer.get_json() == {"error": "A file is sent as application/octet-stream."}
 
 
 @pytest.mark.parametrize("declared", ["", "abc", "-5", "+5", "1.5", "１２", " 12"])
@@ -191,6 +204,14 @@ def test_a_file_over_the_limit_is_refused_before_one_byte_is_read(rig, declared)
     assert answer.status_code == 413 and in_the_store() == []
     assert answer.get_json() == {
         "error": "The file is larger than 64 MB, the largest that is taken."}
+
+
+def test_a_file_of_exactly_the_largest_size_is_taken(rig, monkeypatch):
+    monkeypatch.setattr(firmware_files, "MOST_BYTES", 1000)
+    r = rig()
+
+    assert r.send(b"x" * 1000).status_code == 200
+    assert r.send(b"x" * 1001).status_code == 413 and in_the_store() == ["fw.bin"]
 
 
 def test_a_file_of_no_bytes_is_not_taken(rig):
@@ -469,6 +490,7 @@ def test_a_file_the_store_does_not_have_cannot_be_deleted(rig, name):
     answer = r.client.delete(f"{FILES}/{name}", headers=TOKEN)
 
     assert answer.status_code == 404 and in_the_store() == ["a.bin"]
+    assert answer.get_json() == {"error": f"There is no firmware file called {unquote(name)}."}
     assert [action for action, _details in r.records.made] == ["firmware_file_add"]
 
 
