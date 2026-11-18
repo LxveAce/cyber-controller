@@ -69,6 +69,8 @@ class Said(NamedTuple):
     label: str = ""
     #: Of a member, the SHA-256 of its archive.
     archive: str = ""
+    #: The SHA-256 a profile pins the build to, in small letters.
+    pin: str = ""
 
 
 class Record(NamedTuple):
@@ -99,7 +101,8 @@ class Address(str):
         address = cls(build["url"] or "")
         address.said = Said(size=build.get("size"), digest=build.get("digest", ""),
                             updated_at=build.get("updated_at", ""),
-                            chip=build.get("chip") or "", label=build.get("label") or "")
+                            chip=build.get("chip") or "", label=build.get("label") or "",
+                            pin=(build.get("sha256") or "").lower())
         return address
 
 
@@ -159,6 +162,11 @@ def _not_kept(name: str, reason: str) -> str:
             f"said: {reason}.")
 
 
+def _in_use(name: str) -> str:
+    return (f"Nothing was written. {name} is in use by another flash. Try again when that is "
+            "done.")
+
+
 def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""
@@ -192,6 +200,31 @@ def record_of(path: str) -> Optional[Record]:
                       *(noted.get(key, "") for key in Record._fields[4:]))
     except (OSError, KeyError, ValueError):
         return None
+
+
+def fits(record: Record, address: str, said: Said, this_run: bool) -> bool:
+    """Whether the kept download that *record* speaks of is the one asked for now, at *address*
+    and with what is *said* of it. The file itself still has to be its record's.
+
+    - A member is its archive's: the record names the SHA-256 of the archive that is there.
+    - A pinned build is its pin's: what arrived has the pin's SHA-256, wherever it came from.
+    - A build of a release came from the build's address and has the digest the release lists.
+      Where the release gives no digest, it has the size and the time of the last change that
+      the release lists, both.
+    - A download nothing of this is said of is *this_run*'s: this run of the app fetched it
+      from this address, or held it against its release already.
+    """
+    if said.archive:
+        return record.archive == said.archive
+    if said.pin:
+        return record.sha256 == said.pin
+    if record.address != address:
+        return False
+    if said.digest:
+        return record.digest == said.digest
+    if said.size is not None and said.updated_at:
+        return (record.size, record.updated_at) == (said.size, said.updated_at)
+    return this_run
 
 
 def _on_disk(name: str, do: Callable, *what):
@@ -319,7 +352,14 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         with source() as answer, _on_disk(name, open, arriving, "wb") as out:
             kept_files.secure_file(arriving)
             size, sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
-        _on_disk(name, os.replace, arriving, path)
+        try:
+            os.replace(arriving, path)
+        except PermissionError as exc:
+            # Windows does not put a file in the place of one that a program has open, and a
+            # tool that writes a kept download to a board has it open for as long as it runs.
+            raise Refused(_in_use(name)) from exc
+        except OSError as exc:
+            raise Refused(_not_kept(name, exc.strerror)) from exc
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive)
         if keeps_records(folder_):

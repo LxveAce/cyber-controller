@@ -930,13 +930,16 @@ def _safe_cache_name(name: str) -> str:
 # file to 0 bytes while thread A's esptool child is mid-read of the same path — flashing a corrupt/
 # empty image (for a full flash the shared bootloader/partitions get clobbered and the board is
 # bricked) while esptool still exits 0 and the UI reports "Flash complete". We serialize per
-# destination path and download ONCE per session: the first request downloads to a UNIQUE temp file
-# and os.replace()s it atomically into place (no reader can exist yet, so the replace never targets
-# an open handle), and every later request for that path REUSES the completed file instead of
-# re-truncating a path another in-flight flash may currently be reading.
+# destination path: a request downloads to a UNIQUE temp file and os.replace()s it atomically into
+# place, and every later request for that path REUSES the completed file for as long as it is still
+# the download that is asked for (`_is_still`), instead of re-truncating a path another in-flight
+# flash may currently be reading. A file that is no longer the one asked for is replaced the same
+# way. Where the system does not replace a file that a tool has open, the flash that asked is told
+# that the file is in use.
 _cache_locks_guard = threading.Lock()
 _cache_path_locks: Dict[str, threading.Lock] = {}
-_downloaded_paths: Dict[str, str] = {}  # dest path -> the url it was downloaded from this session
+# dest path -> the url this run of the app fetched it from, or held its record against
+_downloaded_paths: Dict[str, str] = {}
 
 
 def _path_lock(path: str) -> threading.Lock:
@@ -947,6 +950,39 @@ def _path_lock(path: str) -> threading.Lock:
             lk = threading.Lock()
             _cache_path_locks[path] = lk
         return lk
+
+
+def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
+    """Whether the file at *dest* is the download of *url* that is asked for now, with what is
+    *said* of it, so that it is used again and not fetched.
+
+    In the store a kept download is used again only by its record: never without one, never
+    when the record does not fit what is asked for (``downloads.fits``), and never when the
+    file has not the SHA-256 its record says. A name alone says nothing: a release gives the
+    file of its next version the same one. Where no record is kept, a file is used again only
+    in the run of the app that fetched it, from the same address.
+    """
+    if not os.path.isfile(dest):
+        return False
+    this_run = _downloaded_paths.get(dest) == url
+    if not downloads.keeps_records(os.path.dirname(dest)):
+        return this_run
+    record = downloads.record_of(dest)
+    return (record is not None and downloads.fits(record, url, said, this_run)
+            and _sha256_file(dest) == record.sha256)
+
+
+def _have(url: str, dest: str, most: int, on_line: Line) -> None:
+    """Have the download of *url* at *dest*: the kept one where it is still that, and else
+    fetched now, with *most* bytes at most. The caller holds the lock of *dest*."""
+    name, said = os.path.basename(dest), downloads.said_at(url)
+    if _is_still(dest, url, said):
+        on_line(f"[cache] reusing {name} ({os.path.getsize(dest)} bytes)")
+    else:
+        on_line(f"[download] {name}")
+        kept = downloads.keep(lambda: _open(url), dest, url, said, most, on_line)
+        on_line(f"[download] {kept.size} bytes -> {name}")
+    _downloaded_paths[dest] = url
 
 
 def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
@@ -969,20 +1005,7 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     # cache file, and reuse an already-downloaded copy instead of re-truncating a path another
     # in-flight flash may be reading. See the concurrent-cache note above.
     with _path_lock(dest):
-        # Reuse the cached file only when THIS url produced it. The cache dir is flat and dest is the
-        # sanitized asset BASENAME, so two releases that ship an identically-named asset (a new version
-        # of the same firmware, or a different firmware's `firmware.bin`) map to the SAME dest. A
-        # basename-only reuse would then serve the first download's bytes for the second — the wrong
-        # firmware, with no sha256 gate on github_release profiles to catch it. Keying reuse on the url
-        # re-downloads (overwrites) on a mismatch instead of flashing stale/wrong bytes.
-        if _downloaded_paths.get(dest) == url and os.path.isfile(dest):
-            on_line(f"[cache] reusing {safe} ({os.path.getsize(dest)} bytes)")
-            return dest
-        on_line(f"[download] {safe}")
-        kept = downloads.keep(lambda: _open(url), dest, url, downloads.said_at(url),
-                              downloads.MOST_FILE_BYTES, on_line)
-        _downloaded_paths[dest] = url
-        on_line(f"[download] {kept.size} bytes -> {safe}")
+        _have(url, dest, downloads.MOST_FILE_BYTES, on_line)
         return dest
 
 
@@ -1010,51 +1033,34 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     # thread is reading, and reuse an already-extracted member instead of re-truncating out_path
     # (which a concurrent flash's esptool may be mid-read of). See the concurrent-cache note above.
     with _path_lock(zip_path):
-        if _downloaded_paths.get(out_path) == url and os.path.isfile(out_path):
+        # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many boards'
+        # images, so the archive is kept and is not fetched again for each board or member.
+        _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
+        # A member is its archive's: its record names the archive it came out of, with the
+        # build's chip and label. One taken out of an archive that has since been replaced is
+        # taken out again.
+        archive, of_build = downloads.record_of(zip_path), downloads.said_at(url)
+        of_member = downloads.Said(archive=archive.sha256 if archive else "",
+                                   chip=of_build.chip, label=of_build.label)
+        if _is_still(out_path, url, of_member):
             on_line(f"[cache] reusing {os.path.basename(out_path)} "
                     f"({os.path.getsize(out_path)} bytes)")
-            return out_path
-        # Cache reuse: a chip-wide bundle (e.g. Meshtastic's 128 MB firmware-esp32s3-*.zip) holds
-        # many boards' images — don't re-download it per board/member. But validate the cached file
-        # is a REAL zip before trusting it: a download truncated mid-transfer leaves a nonzero file
-        # that isn't a valid archive, and size>0 alone would reuse it and fail every extract until
-        # the user clears the cache. zipfile.is_zipfile() rejects a missing/truncated EOCD.
-        # Reuse a cached zip only if it's a valid archive AND — when it was downloaded THIS session —
-        # it came from this url (so a same-name zip from a different release re-downloads instead of
-        # being extracted as if it were the one requested). A zip cached in a prior session isn't
-        # tracked here, so `.get(zip_path, url)` defaults to url and the persisted-cache reuse stands.
-        if (os.path.isfile(zip_path) and os.path.getsize(zip_path) > 0
-                and zipfile.is_zipfile(zip_path)
-                and _downloaded_paths.get(zip_path, url) == url):
-            on_line(f"[cache] reusing {safe_zip} ({os.path.getsize(zip_path)} bytes)")
         else:
-            if os.path.isfile(zip_path):
-                on_line(f"[cache] {safe_zip} is empty/corrupt — re-downloading")
-            else:
-                on_line(f"[download] {safe_zip}")
-            kept = downloads.keep(lambda: _open(url), zip_path, url, downloads.said_at(url),
-                                  downloads.MOST_ARCHIVE_BYTES, on_line)
-            _downloaded_paths[zip_path] = url
-            on_line(f"[download] {kept.size} bytes -> {safe_zip}")
-
-        with zipfile.ZipFile(zip_path) as z:
-            target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
-            if target is None:
-                raise ValueError(
-                    f"zip {asset_name!r} has no member named {want!r} "
-                    f"(has: {', '.join(z.namelist()[:8])})"
-                )
-            # A member gives no more than it declares (zipfile), so its declared size is what
-            # is held against the limit, before a byte of it is taken out. Its record names
-            # the archive it came out of, and the build's chip and label.
-            listed, archive = z.getinfo(target), downloads.record_of(zip_path)
-            of_member = downloads.said_at(url)._replace(
-                size=listed.file_size, digest="", updated_at="",
-                archive=archive.sha256 if archive else "")
-            kept = downloads.keep(lambda: z.open(listed), out_path, url, of_member,
-                                  downloads.MOST_MEMBER_BYTES, on_line)
+            with zipfile.ZipFile(zip_path) as z:
+                target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
+                if target is None:
+                    raise ValueError(
+                        f"zip {asset_name!r} has no member named {want!r} "
+                        f"(has: {', '.join(z.namelist()[:8])})"
+                    )
+                # A member gives no more than it declares (zipfile), so its declared size is
+                # what is held against the limit, before a byte of it is taken out.
+                listed = z.getinfo(target)
+                kept = downloads.keep(lambda: z.open(listed), out_path, url,
+                                      of_member._replace(size=listed.file_size),
+                                      downloads.MOST_MEMBER_BYTES, on_line)
+            on_line(f"[extract] {want} ({kept.size} bytes) -> {os.path.basename(out_path)}")
         _downloaded_paths[out_path] = url
-        on_line(f"[extract] {want} ({kept.size} bytes) -> {os.path.basename(out_path)}")
         return out_path
 
 
