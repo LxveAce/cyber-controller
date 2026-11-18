@@ -4,6 +4,10 @@ The filename comes from the URL and the file from the raw request body. Read onl
 length directly from the server so the store can set its own limit without raising Flask's 256
 KiB cap. Reject missing, invalid or oversized lengths before reading.
 
+The next bytes of a file are waited for half a minute and no longer. A sender that goes away
+without closing its connection would otherwise hold the request, its half of a file and the
+app's close without end. One that keeps bringing bytes, however slowly, is not ended.
+
 Each route is held to a signed-in session and the request token. The token of the route that
 takes a file is looked for in the request's header only, so that the body is not read to find
 one.
@@ -17,6 +21,8 @@ from flask import jsonify, request, session
 from src.core import firmware_files
 
 _MEDIA_TYPE = "application/octet-stream"
+#: A stalled upload would otherwise hold the partial file open and block shutdown.
+_SECONDS_FOR_A_PIECE = 30
 
 
 def declared_length(raw, most: int) -> Optional[int]:
@@ -56,6 +62,12 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
             return jsonify({"error": "The file is larger than "
                                      f"{firmware_files.MOST_BYTES // (1024 * 1024)} MB, the "
                                      "largest that is taken."}), 413
+        # The server the app runs on reads a body with no limit of time, and hands the
+        # request's socket in. The limit stays on the socket afterwards: that server closes
+        # every connection once it has answered.
+        connection = request.environ.get("werkzeug.socket")
+        if connection is not None:
+            connection.settimeout(_SECONDS_FOR_A_PIECE)
         try:
             name = firmware_files.take(request.args.get("name", ""), length,
                                        request.environ["wsgi.input"].read)
@@ -63,6 +75,10 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
             return jsonify({"error": str(why)}), 400
         except firmware_files.NotWritten as why:
             return jsonify({"error": str(why)}), 500
+        except TimeoutError:
+            return jsonify({"error": "The file stopped arriving. Nothing more of it came for "
+                                     f"{_SECONDS_FOR_A_PIECE} seconds, so nothing of it was "
+                                     "kept."}), 408
         audit("firmware_file_add", user=session.get("user"), name=name, size=length)
         what = firmware_files.what_is(name)
         if what is None:
