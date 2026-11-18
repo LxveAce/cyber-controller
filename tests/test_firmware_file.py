@@ -46,6 +46,14 @@ def read(file: bytes) -> FirmwareFile:
     return firmware_file.read(file[:firmware_file.HEAD])
 
 
+def test_the_kinds_are_the_words_the_routes_and_a_page_go_by():
+    """The page receives the same kind string for listings and uploads."""
+    assert (WHOLE, APP, PARTITIONS, UNKNOWN) == (
+        "whole image", "app", "partition table", "unknown")
+    assert (firmware_file.ESP8266_IMAGE, firmware_file.INTEL_HEX) == (
+        "esp8266 image", "intel hex")
+
+
 @pytest.mark.parametrize("number, chip", FAMILY)
 def test_a_whole_image_is_known_by_its_table_and_by_where_its_bootloader_lies(number, chip):
     at = int(flash_core._bootloader_offset(chip), 16)
@@ -68,6 +76,16 @@ def test_a_bootloader_at_another_chips_place_makes_no_whole_image(number, chip):
     answer = read(whole(number, wrong))
 
     assert answer.kind == UNKNOWN and "no bootloader where" in answer.found
+
+
+@pytest.mark.parametrize("at", [0x0, 0x1000, 0x2000])
+def test_a_whole_image_for_a_chip_this_app_does_not_know_names_no_chip(at):
+    """Wherever its bootloader lies, also where a classic ESP32 has its."""
+    answer = read(whole(77, at))
+
+    assert (answer.kind, answer.chip) == (UNKNOWN, "")
+    assert answer.found == ("a partition table, and no bootloader where the bootloader of any "
+                            "chip this app knows lies")
 
 
 def test_a_table_with_no_bootloader_before_it_is_not_known():
@@ -151,6 +169,14 @@ def test_an_app_for_a_chip_this_app_does_not_know_is_still_an_app():
 
     assert (answer.kind, answer.chip) == (APP, "")
     assert answer.found == ("an app for a chip with the number 77, which this app does not know")
+
+
+def test_the_number_of_a_chip_is_read_from_both_its_bytes():
+    """265 has the low byte of the 9 of an ESP32-S3."""
+    answer = read(app(0x0109))
+
+    assert (answer.kind, answer.chip) == (APP, "")
+    assert answer.found == "an app for a chip with the number 265, which this app does not know"
 
 
 def test_an_app_is_an_app_whatever_lies_0x8000_into_it():
@@ -390,6 +416,12 @@ def test_a_table_is_read_up_to_its_first_record_that_is_none():
     cut = FACTORY_ONLY[:64] + b"\xff" * 32 + FACTORY_ONLY[64:]
 
     assert [record.name for record in firmware_file.partitions(cut)] == ["nvs", "phy_init"]
+
+
+def test_a_record_that_begins_with_half_the_mark_of_one_is_none():
+    half = FACTORY_ONLY[:32] + b"\xaa\x51" + FACTORY_ONLY[34:]
+
+    assert [record.name for record in firmware_file.partitions(half)] == ["nvs"]
 
 
 def test_a_table_that_ends_with_its_last_record_is_read_whole():
