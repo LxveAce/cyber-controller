@@ -2,8 +2,9 @@
 
 A build from a firmware's releases is known by its name. A file a person brings has no name the
 app can go by. An image for the ESP32 family says what it is in its first bytes: which chip it
-was built for, and whether it is a whole flash or an app alone. This module reads that and
-nothing else of the file. It starts no tool and asks no board.
+was built for, and whether it is a whole flash or an app alone. The image an ESP8266 starts
+from is known by its layout. This module reads that and nothing else of the file. It starts no
+tool and asks no board.
 
 The layout is esptool's and ESP-IDF's:
 
@@ -17,6 +18,15 @@ The layout is esptool's and ESP-IDF's:
   word is 32 bytes into the file.
 - A whole image carries its partition table 0x8000 in, and its bootloader where that chip's
   bootloader lies: at 0x0, 0x1000 or 0x2000 (``flash_core._bootloader_offset``).
+- The image the ROM of an ESP8266 loads has no more header than the eight bytes. Its segments
+  follow, each behind its load address and its length, and after the last one the checksum:
+  0xEF and every byte of every segment, XORed, in the last byte of a block of sixteen
+  (``ESP8266ROMFirmwareImage``, ``read_checksum``). esptool finds nothing unusual in a segment
+  that is loaded from 0x3FFE0000 to 0x40200000 and holds 65536 bytes at most
+  (``warn_if_unusual_segment``). An image that a bootloader of the chip loads is another
+  thing: it begins with 0xEA (``ESP8266V2FirmwareImage``), or with 0xE9 and segments that are
+  mapped from flash, above that range (``ESP8266V3FirmwareImage``). It lies behind its
+  bootloader, and at the start of the flash it would replace it.
 - A partition table is records of 32 bytes that begin with AA 50: a type, a subtype, where the
   partition begins, how large it is, and its name (ESP-IDF, ``gen_esp32part.py``,
   ``STRUCT_FORMAT``). An app is type 0. Its subtype is 0 for the factory app and 0x10 and up
@@ -43,13 +53,12 @@ WHOLE = "whole image"
 APP = "app"
 #: A partition table alone.
 PARTITIONS = "partition table"
+#: The image the ROM of an ESP8266 loads. It is written from the start of the flash.
+ESP8266_IMAGE = "esp8266 image"
 #: Text in Intel HEX form. It says itself where its bytes go, so the app writes none.
 INTEL_HEX = "intel hex"
 #: Not known for what it is.
 UNKNOWN = "unknown"
-
-#: How much of a file has to be read to say what it is.
-HEAD = flash_core.MERGED_IMAGE_HEAD
 
 #: The number an image header carries for each chip, with the id esptool takes after ``--chip``
 #: (esptool 5.3.0, ``targets/*.py``, ``IMAGE_CHIP_ID``).
@@ -64,6 +73,17 @@ _APP_MARK = 0xABCD5432
 #: The header, then the eight bytes that begin the first segment.
 _APP_MARK_AT = _HEADER_BYTES + 8
 _VERSION_AT, _PROJECT_AT, _NAME_BYTES = _APP_MARK_AT + 16, _APP_MARK_AT + 48, 32
+
+#: Where the ROM of an ESP8266 loads a segment, and how many bytes one holds at most.
+_ROM_LOADS_FROM, _ROM_LOADS_TO, _ROM_SEGMENT_MOST = 0x3FFE0000, 0x40200000, 0x10000
+_CHECKSUM_BEGINS = 0xEF
+#: The first byte of an image that a bootloader of an ESP8266 loads.
+_BEHIND_A_BOOTLOADER = 0xEA
+
+#: How much of a file has to be read to say what it is: the longest image the ROM of an ESP8266
+#: loads, with its eight bytes of header, sixteen segments behind eight bytes each, and the
+#: eight bytes its checksum ends. A whole image has its partition table well before that.
+HEAD = 8 + _MOST_SEGMENTS * (8 + _ROM_SEGMENT_MOST) + 8
 
 _RECORD_BYTES = 32
 _APP, _DATA = 0x00, 0x01
@@ -85,11 +105,13 @@ class FirmwareFile(NamedTuple):
     #: from a header only where a second sign says the file is an image of the ESP32 family:
     #: the mark of an app, or a partition table behind a bootloader. An image for an ESP8266
     #: begins with the same byte, and has the length of its first segment where the number is.
+    #: It carries no number, and is known for an ESP8266's by its whole layout.
     chip: str = ""
     #: What an app says of itself, where it does.
     project: str = ""
     version: str = ""
-    #: For a file that is not known for what it is, or whose chip is not: what was found in it.
+    #: For a file the app writes nowhere by itself, or whose chip is not known: what was found
+    #: in it.
     found: str = ""
 
 
@@ -117,6 +139,32 @@ def _said(head: bytes, at: int) -> str:
     return _text(head[at:at + _NAME_BYTES])
 
 
+def _is_loaded_by_the_rom_of_an_esp8266(head: bytes) -> bool:
+    """Whether *head* begins with an image the ROM of an ESP8266 loads, by its whole layout:
+    0xE9, one to sixteen segments, each of them one esptool finds nothing unusual in and whole
+    in the file, and after them the checksum, which has to match.
+
+    The first byte says too little. An image of the ESP32 family begins with it too, and has
+    its pins where the first load address stands here. An image for an ESP8266 that a
+    bootloader loads can begin with it as well, and its first segment is mapped from flash."""
+    if len(head) < 8 or head[0] != _IMAGE_MAGIC or not 1 <= head[1] <= _MOST_SEGMENTS:
+        return False
+    at, checksum = 8, _CHECKSUM_BEGINS
+    for _segment in range(head[1]):
+        if len(head) < at + 8:
+            return False
+        address, length = struct.unpack_from("<II", head, at)
+        at += 8
+        if (not _ROM_LOADS_FROM <= address <= _ROM_LOADS_TO or length > _ROM_SEGMENT_MOST
+                or len(head) < at + length):
+            return False
+        for byte in head[at:at + length]:
+            checksum ^= byte
+        at += length
+    at += 15 - at % 16
+    return len(head) > at and head[at] == checksum
+
+
 def read(head: bytes) -> FirmwareFile:
     """Say what the file is whose first ``HEAD`` bytes are *head*. A shorter file is read as
     far as it goes. Nothing in a file makes this fail: what cannot be read is not known."""
@@ -126,6 +174,12 @@ def read(head: bytes) -> FirmwareFile:
                                              "addresses its bytes go to")
     if head[:2] == b"\xaa\x50":
         return FirmwareFile(PARTITIONS, found="a partition table by itself")
+    if _is_loaded_by_the_rom_of_an_esp8266(head):
+        return FirmwareFile(ESP8266_IMAGE, "esp8266")
+    if head[:1] == bytes([_BEHIND_A_BOOTLOADER]):
+        return FirmwareFile(UNKNOWN, found="a first byte of 0xEA, which begins an image that a "
+                                           "bootloader of an ESP8266 loads and the chip itself "
+                                           "does not")
     number = _chip_number_at(head, 0)
     if number is not None and len(head) >= _APP_MARK_AT + 4 and (
             struct.unpack_from("<I", head, _APP_MARK_AT)[0] == _APP_MARK):
@@ -205,14 +259,3 @@ def app_place(table: bytes) -> Optional[AppPlace]:
                   if record.type == _DATA and record.subtype == _WHICH_SLOT), None)
     return AppPlace(place.name, place.offset, place.size,
                     (which.offset, which.size) if which else None)
-
-
-def begins_as_an_image(path: str) -> bool:
-    """Whether the file at *path* begins the way an image of an ESP8266 does: with 0xE9, or
-    with 0xEA, which begins the second layout of its images (esptool, ``ESP8266V2FirmwareImage``,
-    ``IMAGE_V2_MAGIC``). Such an image carries no chip's number."""
-    try:
-        with open(path, "rb") as file:
-            return file.read(1) in (b"\xe9", b"\xea")
-    except OSError:
-        return False

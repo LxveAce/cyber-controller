@@ -20,7 +20,9 @@ from src.core.flash_engine import FlashEngine, FlashOutcome, FlashStatus
 from tests.esp_image_vectors import (
     MIB,
     VectorPartition,
+    arduino_esp8266_bytes,
     binary_partition_table,
+    esp8266_rom_image_bytes,
     esp_image_bytes,
     merged_image_bytes,
 )
@@ -406,10 +408,16 @@ def test_a_file_in_intel_hex_form_is_not_written_with_or_without_a_place(bench, 
 
 # -- an ESP8266 -----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("first", [0xE9, 0xEA])
-def test_an_image_for_an_esp8266_goes_to_the_start_of_its_flash(bench, first):
-    """It carries no chip's number. The board said what it is."""
-    path = kept(bytes([first]) + b"\x01\x02\x20" + b"\x00" * 2000)
+#: An image a bootloader of an ESP8266 loads, in esptool's second layout: it begins with 0xEA.
+BEHIND_A_BOOTLOADER = (b"\xea\x04\x02\x40" + bytes(4) + bytes(4) + (0x20).to_bytes(4, "little")
+                       + b"\x5a" * 0x20 + esp8266_rom_image_bytes((0x40100000, b"code" * 64)))
+#: One in esptool's third layout: it begins with 0xE9, and its first segment is mapped from flash.
+MAPPED_FROM_FLASH = esp8266_rom_image_bytes((0x40210010, b"\x5a" * 0x100),
+                                            (0x3FFE8000, b"data" * 8)) + bytes(32)
+
+
+def test_the_image_the_rom_of_an_esp8266_loads_goes_to_the_start_of_its_flash(bench):
+    path = kept(arduino_esp8266_bytes())
     b = bench(board=("esp8266", 4))
 
     outcome = b.flash()
@@ -419,12 +427,44 @@ def test_an_image_for_an_esp8266_goes_to_the_start_of_its_flash(bench, first):
                       "0x0", path]]
 
 
-def test_what_is_no_image_is_not_written_to_an_esp8266(bench):
-    kept(b"\x00" * 2000)
+@pytest.mark.parametrize("content, found", [
+    (BEHIND_A_BOOTLOADER, "a first byte of 0xEA, which begins an image that a bootloader of an "
+                          "ESP8266 loads and the chip itself does not"),
+    (MAPPED_FROM_FLASH, "no image of the ESP32 family at its start, and no partition table"),
+    (b"\xe9", "no image of the ESP32 family at its start, and no partition table"),
+    (b"\xe9\x01\x02\x20" + b"\x00" * 2000,
+     "an image with no app in it and no partition table after it: a bootloader alone, or an "
+     "image that was not made with ESP-IDF"),
+    (esp_image_bytes(kind="bootloader", chip_id=0, flash_size_code=2),
+     "an image with no app in it and no partition table after it: a bootloader alone, or an "
+     "image that was not made with ESP-IDF"),
+    (app(77), "an app for a chip with the number 77, which this app does not know"),
+    (b"\x00" * 2000, "no image of the ESP32 family at its start, and no partition table"),
+], ids=["an image a bootloader loads, which begins 0xEA",
+        "an image a bootloader loads, which begins 0xE9", "the first byte of an image alone",
+        "a first byte and no image after it", "a bootloader of the ESP32 family",
+        "an app for a chip that is not known", "noise"])
+def test_only_the_image_its_rom_loads_goes_to_the_start_of_an_esp8266(bench, content, found):
+    """A first byte is not enough. Written to the start of the flash, an image that a
+    bootloader loads replaces that bootloader, and nothing the chip can start is left."""
+    kept(content)
     b = bench(board=("esp8266", 4))
 
-    assert b.flash().message.startswith("Nothing was written. mine.bin is not known for what")
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp8266", message=(
+        f"Nothing was written. mine.bin is not known for what it is: {found}. It can be written "
+        "as it is, at a place you name."))
     assert b.ran == []
+
+
+def test_an_image_a_bootloader_of_an_esp8266_loads_can_be_written_at_a_place(bench):
+    path = kept(BEHIND_A_BOOTLOADER)
+    b = bench(board=("esp8266", 4))
+
+    assert b.flash(place="0x1000").ok is True
+    assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
+                      "0x1000", path]]
 
 
 def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
@@ -436,11 +476,14 @@ def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
     assert b.ran == []
 
 
-def test_an_esp8266_image_is_not_written_to_a_board_of_the_esp32_family(bench):
-    kept(b"\xe9\x01\x02\x20" + b"\x00" * 2000)
+@pytest.mark.parametrize("how", [{}, {"place": "0x0"}], ids=["with no place", "at a place"])
+def test_an_esp8266_image_is_not_written_to_a_board_of_the_esp32_family(bench, how):
+    kept(arduino_esp8266_bytes())
     b = bench(board=("esp32", 4))
 
-    assert b.flash().message.startswith("Nothing was written. mine.bin is not known for what")
+    assert b.flash(**how) == FlashOutcome(False, wrote=False, chip="esp32", message=(
+        f"Nothing was written. mine.bin was built for an ESP8266, and the board on {PORT} is an "
+        "ESP32."))
     assert b.ran == []
 
 

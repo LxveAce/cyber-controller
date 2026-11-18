@@ -19,7 +19,9 @@ from tests.esp_image_vectors import (
     PARTITION_TABLE_OFFSET,
     VectorPartition,
     app_descriptor,
+    arduino_esp8266_bytes,
     binary_partition_table,
+    esp8266_rom_image_bytes,
     esp_image_bytes,
     merged_image_bytes,
 )
@@ -147,27 +149,15 @@ def test_a_bootloader_alone_is_not_known_and_names_no_chip():
 
 
 @pytest.mark.parametrize("length", [0x10000, 0x20005, 0x30009, 0x4000D])
-def test_an_esp8266_image_names_no_chip_whatever_the_length_of_its_first_segment(length):
-    """Its first segment's length lies where the ESP32 family has the chip's number, and the
-    low half of these lengths is the number of an ESP32, a C3, an S3 and a C6."""
+def test_a_file_cut_inside_the_first_segment_of_an_esp8266_image_names_no_chip(length):
+    """The length of the first segment lies where the ESP32 family has the chip's number, and
+    the low half of these lengths is the number of an ESP32, a C3, an S3 and a C6."""
     image = struct.pack("<BBBBI", 0xE9, 1, 2, 0x20, 0x40100000) + struct.pack(
         "<II", 0x40100000, length) + b"\x00" * 64
 
     assert read(image) == FirmwareFile(UNKNOWN, found=(
         "an image with no app in it and no partition table after it: a bootloader alone, or "
         "an image that was not made with ESP-IDF"))
-
-
-def test_an_esp8266_image_is_not_known():
-    """It begins with the same byte and has no header of the ESP32 family after its first eight
-    bytes: what lies there is its first segment."""
-    image = struct.pack("<BBBBI", 0xE9, 1, 2, 0x20, 0x40100000) + struct.pack(
-        "<II", 0x40100000, 0x750) + b"\x12\x34\x56\x78" * 0x1D4
-
-    answer = read(image)
-
-    assert (answer.kind, answer.chip) == (UNKNOWN, "")
-    assert answer.found.startswith("no image of the ESP32 family at its start")
 
 
 @pytest.mark.parametrize("header", [
@@ -410,18 +400,132 @@ def test_a_slot_at_the_edge_of_the_numbers_is_a_slot():
 
 # -- an image for an ESP8266 ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("content, is_one", [
-    (b"\xe9\x01\x02\x20", True), (b"\xea\x04\x00\x01", True), (b"\xe9", True),
-    (b"\xeb\x01", False), (b"\x00\xe9", False), (b"\xff" * 16, False), (b"", False),
-], ids=["the first layout", "the second layout", "one byte", "another byte", "a byte too late",
-        "erased flash", "empty"])
-def test_what_begins_as_an_image_for_an_esp8266_does(tmp_path, content, is_one):
-    path = tmp_path / "image.bin"
-    path.write_bytes(content)
-
-    assert firmware_file.begins_as_an_image(str(path)) is is_one
+ROM_IMAGE = FirmwareFile("esp8266 image", "esp8266")
+SEGMENT = b"\x12\x34\x56\x78" * 0x40
 
 
-def test_a_file_that_cannot_be_read_begins_as_nothing(tmp_path):
-    assert firmware_file.begins_as_an_image(str(tmp_path / "no-such.bin")) is False
-    assert firmware_file.begins_as_an_image(str(tmp_path)) is False
+def rom(*segments, **how) -> bytes:
+    """An image the ROM of an ESP8266 loads, of one segment when none is given."""
+    return esp8266_rom_image_bytes(*(segments or ((0x40100000, SEGMENT),)), **how)
+
+
+def test_an_image_the_rom_of_an_esp8266_loads_is_known_by_its_whole_layout():
+    assert read(rom()) == ROM_IMAGE
+    assert read(rom((0x40100000, SEGMENT), (0x3FFE8000, b"data" * 8),
+                    (0x3FFE8400, b""))) == ROM_IMAGE
+
+
+def test_a_file_the_arduino_core_for_the_esp8266_builds_is_such_an_image():
+    """It begins with the image of the core's own bootloader, whose code is loaded at
+    0x4010F000. esptool's memory map ends the chip's IRAM at 0x40108000, so the map is not what
+    a segment is held against. The range esptool finds nothing unusual in is."""
+    file = arduino_esp8266_bytes()
+
+    assert file[:2] == b"\xe9\x02" and file[8:12] == struct.pack("<I", 0x4010F000)
+    assert file[0x1000:0x1002] == b"\xe9\x03", "the sketch follows as a second image"
+    assert read(file) == ROM_IMAGE
+
+
+@pytest.mark.parametrize("length", [0x10000, 5, 9, 13])
+def test_an_esp8266_image_is_one_whatever_the_length_of_its_first_segment(length):
+    """That length lies where the ESP32 family has the chip's number, and the low half of
+    these is the number of an ESP32, a C3, an S3 and a C6."""
+    assert read(rom((0x40100000, b"\x01" * length))) == ROM_IMAGE
+
+
+@pytest.mark.parametrize("address", [0x3FFE0000, 0x3FFE8000, 0x40100000, 0x4010F000, 0x40200000])
+def test_a_segment_is_loaded_where_esptool_finds_nothing_unusual(address):
+    assert read(rom((address, SEGMENT))) == ROM_IMAGE
+    assert read(rom((0x40100000, SEGMENT), (address, SEGMENT))) == ROM_IMAGE
+
+
+@pytest.mark.parametrize("address", [0, 0xEE, 0x3F400020, 0x3FFDFFFF, 0x40200001, 0x40201010,
+                                     0xFFFFFFFF])
+def test_a_segment_that_is_loaded_anywhere_else_makes_no_image_for_an_esp8266(address):
+    assert read(rom((address, SEGMENT))).kind == UNKNOWN
+    assert read(rom((0x40100000, SEGMENT), (address, SEGMENT))).kind == UNKNOWN, (
+        "every segment is held to it, not the first alone")
+
+
+def test_an_image_for_an_esp8266_has_one_to_sixteen_segments():
+    def of(count: int) -> bytes:
+        return rom(*[(0x3FFE8000 + 16 * n, b"seg!") for n in range(count)])
+
+    assert read(of(1)) == ROM_IMAGE and read(of(16)) == ROM_IMAGE
+    assert read(of(17)).kind == UNKNOWN
+    assert read(esp8266_rom_image_bytes()).kind == UNKNOWN, "a header and no segment"
+
+
+def test_a_segment_of_an_esp8266_image_holds_65536_bytes_at_most():
+    assert read(rom((0x3FFE8000, b"\x00" * 0x10000))) == ROM_IMAGE
+    assert read(rom((0x3FFE8000, b"\x00" * 0x10001))).kind == UNKNOWN
+
+
+def test_the_longest_image_for_an_esp8266_is_read_to_its_checksum():
+    longest = rom(*[(0x3FFE8000, bytes([n + 1]) * 0x10000) for n in range(16)])
+
+    assert len(longest) == firmware_file.HEAD
+    assert read(longest) == ROM_IMAGE
+
+
+def test_the_checksum_of_an_esp8266_image_has_to_match():
+    image = bytearray(rom())
+    image[-1] ^= 0x01
+
+    assert read(bytes(image)).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("more", range(16))
+def test_the_checksum_is_the_last_byte_of_the_block_of_sixteen_the_segments_end_in(more):
+    image = rom((0x40100000, b"\x77" * (4 + more)))
+    after_the_segment = 8 + 8 + 4 + more
+
+    assert len(image) % 16 == 0 and len(image) - after_the_segment <= 16
+    assert read(image) == ROM_IMAGE
+    assert read(image[:-1]).kind == UNKNOWN, "a file cut before its checksum is no image"
+    if after_the_segment % 16 != 15:
+        moved = bytearray(image)
+        moved[after_the_segment], moved[-1] = moved[-1], 0
+        assert moved[after_the_segment] != 0
+        assert read(bytes(moved)).kind == UNKNOWN, "the byte after the segment is not it"
+
+
+@pytest.mark.parametrize("cut", [1, 2, 7, 8, 15, 16, 17, 200])
+def test_an_esp8266_image_that_is_cut_short_is_no_image(cut):
+    assert read(rom()[:cut]).kind == UNKNOWN
+
+
+def test_a_file_that_begins_with_0xea_is_not_known_and_is_told_what_such_a_file_is():
+    """esptool's second layout of an ESP8266 image: "segments loaded by software bootloader
+    stub". Written to the start of the flash it would replace the bootloader that loads it."""
+    second_layout = (struct.pack("<BBBBI", 0xEA, 4, 2, 0x40, 0x40100004)
+                     + struct.pack("<II", 0, 0x20) + b"\x5a" * 0x20 + rom())
+    said = ("a first byte of 0xEA, which begins an image that a bootloader of an ESP8266 loads "
+            "and the chip itself does not")
+
+    assert read(second_layout) == FirmwareFile(UNKNOWN, found=said)
+    assert read(rom(first_byte=0xEA)) == FirmwareFile(UNKNOWN, found=said), (
+        "also where everything after that byte is as the ROM would load it")
+    assert read(b"\xea") == FirmwareFile(UNKNOWN, found=said)
+
+
+def test_an_esp8266_app_that_a_bootloader_starts_is_not_what_the_rom_loads():
+    """esptool writes its third layout with the segments that are mapped from flash first
+    (``ESP8266V3FirmwareImage.save``), and those are loaded above 0x40200000. Such a file
+    begins with 0xE9 and belongs behind a bootloader, not at the start of the flash."""
+    third_layout = rom((0x40210010, b"\x5a" * 0x100), (0x3FFE8000, b"data" * 8),
+                       (0x40100000, SEGMENT)) + bytes(32)
+
+    answer = read(third_layout)
+
+    assert (answer.kind, answer.chip) == (UNKNOWN, "")
+
+
+@pytest.mark.parametrize("file", [
+    app(0), app(9), app(77), esp_image_bytes(kind="bootloader", chip_id=0, flash_size_code=2),
+    whole(9, 0), b"\xe9", b"\xe9" * 64,
+], ids=["an app for an ESP32", "an app for an ESP32-S3", "an app for a chip not known",
+        "a bootloader of the ESP32 family", "a whole image", "the first byte alone",
+        "the first byte over and over"])
+def test_what_is_no_image_for_an_esp8266_is_not_taken_for_one(file):
+    assert read(file).kind != "esp8266 image" and read(file).chip != "esp8266"

@@ -1954,7 +1954,7 @@ class FlashEngine:
         image goes to the start of the flash, held against the board's flash as a downloaded
         one is. An app goes into the partition the board's own table gives for one, with the
         data emptied that says which slot the board starts, so that it starts what was just
-        written. An ESP8266 has one image, from the start of its flash.
+        written. The image the ROM of an ESP8266 loads goes to the start of the flash as well.
 
         Nothing is written when the store has no such file, when the file is empty, when the
         board cannot be read, when the file was built for another chip than the board is, when
@@ -2024,8 +2024,7 @@ class FlashEngine:
         if at is not None:
             on_line(f"[file] {name} is written as it is, from {hex(at)} on")
             return write(None, {}, at)
-        if what.kind == firmware_file.WHOLE or (
-                chip == "esp8266" and firmware_file.begins_as_an_image(path)):
+        if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
             return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
             return refused(_file_not_known(name, what.found), chip=chip)

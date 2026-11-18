@@ -328,3 +328,45 @@ def merged_image_bytes(
             app_offset=app_offset,
         ),
     )
+
+
+def esp8266_rom_image_bytes(
+    *segments: tuple[int, bytes],
+    entry_addr: int = 0x40100004,
+    flash_mode: int = 2,
+    flash_size_freq: int = 0x40,
+    first_byte: int = 0xE9,
+) -> bytes:
+    """An image as the ROM of an ESP8266 loads one: eight bytes of header, each segment behind
+    its load address and its length, zeros up to the last byte of a block of sixteen, and the
+    checksum of every segment's bytes there."""
+    image = bytearray(
+        struct.pack("<BBBBI", first_byte, len(segments), flash_mode, flash_size_freq, entry_addr)
+    )
+    checksum = 0xEF
+    for load_addr, payload in segments:
+        image.extend(struct.pack("<II", load_addr, len(payload)))
+        image.extend(payload)
+        for value in payload:
+            checksum ^= value
+    image.extend(b"\x00" * (15 - len(image) % 16))
+    image.append(checksum)
+    return bytes(image)
+
+
+def arduino_esp8266_bytes() -> bytes:
+    """A file as the Arduino core for the ESP8266 builds one (its ``tools/elf2bin.py``): the
+    image of the core's own bootloader, whose code is loaded at 0x4010F000, filled up to 0x1000
+    with 0xAA, and after it the sketch as a second image, which that bootloader loads."""
+    bootloader = esp8266_rom_image_bytes(
+        (0x4010F000, bytes(range(256)) * 3),
+        (0x3FFE8000, b"boot" * 8),
+        entry_addr=0x4010F0E0,
+    )
+    sketch = esp8266_rom_image_bytes(
+        (0x40201010, b"\x5a" * 0x9000),
+        (0x40100000, b"\xa5" * 0x800),
+        (0x3FFE8000, b"data" * 16),
+        entry_addr=0x40100100,
+    )
+    return bootloader.ljust(0x1000, b"\xaa") + sketch
