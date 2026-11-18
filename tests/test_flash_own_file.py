@@ -153,9 +153,9 @@ def written(path: str, *before) -> list:
             path]
 
 
-def written_as_it_is(path: str, at: str, chip: str = "esp32s3") -> list:
+def written_as_it_is(path: str, at: str, chip: str = "esp32s3", baud: str = "921600") -> list:
     """The words esptool is handed for a write of the file at *path* at a place."""
-    return ["--chip", chip, "--port", PORT, "--baud", "921600", *AS_IT_IS, at, path]
+    return ["--chip", chip, "--port", PORT, "--baud", baud, *AS_IT_IS, at, path]
 
 
 # -- a whole image --------------------------------------------------------------------------------
@@ -307,6 +307,28 @@ def test_an_app_goes_into_the_first_slot_and_the_data_that_says_which_slot_is_em
     assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": app(9)}
     assert not os.path.exists(write[-3]), "the emptied data is not left lying"
     assert "[file] mine.bin is an app, and goes into the partition ota_0 at 0x20000" in b.lines
+
+
+def test_an_app_is_flashed_for_a_caller_that_listens_to_nothing(bench):
+    kept(app(9))
+    b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
+
+    outcome = b.engine.flash_file_outcome(PORT, "mine.bin")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.said == []
+
+
+def test_a_kept_file_keeps_its_bytes_whatever_it_is_called(bench):
+    """The copy of the file and the data that empties the slot lie in one folder."""
+    for name in ("which-slot-emptied.bin", "which-slot-emptied", "mine.bin"):
+        kept(app(9), name)
+    b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
+
+    for name in ("which-slot-emptied.bin", "which-slot-emptied_2.bin", "mine.bin"):
+        b.written.clear()
+        assert b.flash(name).ok is True, name
+        assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": app(9)}, name
 
 
 def test_the_percent_of_an_apps_flash_is_the_percent_of_its_write(bench):
@@ -498,8 +520,8 @@ def test_with_a_place_an_app_is_written_there_and_not_where_the_table_says(bench
     kept(app(9))
     b = bench(table=TWO_SLOTS)
 
-    assert b.flash(place="0x110000").ok is True
-    assert b.ran == [written_as_it_is(b.copy, "0x110000")]
+    assert b.flash(place="0x110000", baud=115200).ok is True
+    assert b.ran == [written_as_it_is(b.copy, "0x110000", baud="115200")]
 
 
 @pytest.mark.parametrize("place", ["", "   ", None])
