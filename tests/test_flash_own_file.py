@@ -384,6 +384,26 @@ def test_a_file_that_would_end_past_the_flash_from_its_place_is_not_written(benc
         "one that ends with the flash fits")
 
 
+# -- a file in Intel HEX form ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("how", [{}, {"place": "0x110000"}], ids=["with no place", "at a place"])
+def test_a_file_in_intel_hex_form_is_not_written_with_or_without_a_place(bench, how):
+    """esptool turns such a file into binary pieces and writes each where the file's own
+    records say. The place it was handed is dropped, so "as it is, from 0x110000 on" would be
+    a write over the bootloader and the partition table."""
+    kept(b":020000040000FA\n:04100000DEADBEEFB4\n:048000000102030472\n:00000001FF\n")
+    b = bench()
+
+    outcome = b.flash(**how)
+
+    assert outcome == FlashOutcome(False, wrote=False, message=(
+        "Nothing was written. mine.bin is in Intel HEX form. Such a file carries the addresses "
+        "its bytes go to, and it would be written by those and not where the app or you say. "
+        "Turn it into a binary file first, and flash that."))
+    assert b.ran == [] and b.said == [(0, outcome.message)], "esptool is not started"
+    assert b.asked == [], "and the board is not asked for a file that is never written"
+
+
 # -- an ESP8266 -----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("first", [0xE9, 0xEA])

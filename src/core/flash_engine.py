@@ -275,6 +275,12 @@ def _file_not_known(name: str, found: str) -> str:
             "written as it is, at a place you name.")
 
 
+def _file_in_intel_hex(name: str) -> str:
+    return (f"Nothing was written. {name} is in Intel HEX form. Such a file carries the "
+            "addresses its bytes go to, and it would be written by those and not where the app "
+            "or you say. Turn it into a binary file first, and flash that.")
+
+
 def _file_past_the_end(name: str, size: int, at: int, flash_mb: int) -> str:
     where = "" if at == 0 else f" from {hex(at)} on"
     return (f"Nothing was written. {name} holds {size} bytes{where}, and the board has "
@@ -1954,6 +1960,9 @@ class FlashEngine:
         board cannot be read, when the file was built for another chip than the board is, when
         it does not fit, and when it is not known for what it is. With *place*, the file is
         written as it is where *place* says, whatever it is. A caller asks the person first.
+
+        A file in Intel HEX form is written neither way. esptool writes such a file where the
+        file's own records say, so the app could not say where its bytes go.
         """
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING,
@@ -1974,6 +1983,10 @@ class FlashEngine:
             return refused(_no_such_file(name))
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
+        what = firmware_files.what_is(name)
+        # esptool would write such a file by the file's own addresses, with or without a place.
+        if what.kind == firmware_file.INTEL_HEX:
+            return refused(_file_in_intel_hex(name))
         at = None
         if place:
             try:
@@ -1986,7 +1999,6 @@ class FlashEngine:
         if not board.chip:
             return refused(_board_not_read(port, board), not_read=board.why)
         chip, size = board.chip, os.path.getsize(path)
-        what = firmware_files.what_is(name)
         if what.chip and what.chip != chip:
             return refused(_file_for_another_chip(name, what.chip, port, chip), chip=chip)
         custom = flash_core.get_profile("custom")

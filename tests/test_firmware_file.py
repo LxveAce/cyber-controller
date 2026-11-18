@@ -8,6 +8,7 @@ started and no board is asked.
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -216,6 +217,82 @@ def test_a_whole_image_cut_before_its_table_is_not_a_whole_image():
 def test_the_reader_takes_any_bytes_like_thing():
     assert firmware_file.read(bytearray(app(0))).kind == APP
     assert firmware_file.read(memoryview(app(0))).kind == APP
+
+
+# -- a file in Intel HEX form ---------------------------------------------------------------------
+
+#: Four bytes at 0x1000 and four at 0x8000, as ``esptool merge-bin --format hex`` writes them.
+HEX = b":020000040000FA\n:04100000DEADBEEFB4\n:048000000102030472\n:00000001FF\n"
+#: The files esptool 5.3.0 turns into binary pieces at the addresses of their own records, and
+#: the files that begin with a colon and that it writes as they are.
+CONVERTED = {
+    "records and an end": HEX,
+    "lines that end CR LF": HEX.replace(b"\n", b"\r\n"),
+    "lines that end CR": HEX.replace(b"\n", b"\r"),
+    "small letters": b":04000000deadbeefc4\n:00000001ff\n",
+    "no end record": b":0400000001020304F2\n",
+    "no line end at all": b":00000001FF",
+    "an end record and anything after it": b":00000001FF\n\xe9\x01\x02\x03 no text at all\n",
+}
+AS_THEY_ARE = {
+    "a colon alone": b":\n",
+    "four bytes, where a record has five": b":00000001\n",
+    "an odd number of digits": b":0400000001020304F\n",
+    "a blank after the record": b":0400000001020304F2 \n:00000001FF\n",
+    "a letter that is no digit": b":0400000001020304FG\n",
+    "bytes that are no text": b":\xff\xfe\x00\x01\n",
+}
+#: Wider than esptool's rule: the first line has the form of a record, and esptool writes
+#: the file as it is all the same, for what the record says or for a later line.
+OF_THE_FORM = {
+    "a wrong checksum": b":0400000001020304F3\n:00000001FF\n",
+    "another length than the record says": b":0500000001020304F1\n",
+    "a type no record has": b":00000006FA\n",
+    "a second line that is no record": b":0400000001020304F2\nhello\n",
+}
+
+
+@pytest.mark.parametrize("file", [*CONVERTED.values(), *OF_THE_FORM.values()],
+                         ids=[*CONVERTED, *OF_THE_FORM])
+def test_a_file_whose_first_line_is_a_record_of_intel_hex_is_named_for_what_it_is(file):
+    assert read(file) == FirmwareFile("intel hex", found=(
+        "text in Intel HEX form, which carries the addresses its bytes go to"))
+
+
+@pytest.mark.parametrize("file", AS_THEY_ARE.values(), ids=AS_THEY_ARE)
+def test_a_colon_with_no_record_after_it_is_not_intel_hex(file):
+    assert read(file) == FirmwareFile(
+        UNKNOWN, found="no image of the ESP32 family at its start, and no partition table")
+
+
+def test_a_record_of_intel_hex_that_is_not_at_the_start_makes_no_intel_hex():
+    assert read(b"\n" + HEX).kind == UNKNOWN
+    assert read(b" " + HEX).kind == UNKNOWN
+
+
+def test_every_file_esptool_would_convert_is_named_intel_hex(tmp_path):
+    """esptool writes a file it reads as Intel HEX where the file's own records say, and not
+    where it was told. The reader's rule has to take every such file, whatever esptool is
+    installed."""
+    bin_image = pytest.importorskip("esptool.bin_image")
+    converted = []
+    for name, content in {**CONVERTED, **AS_THEY_ARE, **OF_THE_FORM}.items():
+        path = tmp_path / "asked.hex"
+        path.write_bytes(content)
+        with open(path, "rb") as handed:
+            answer = bin_image.intel_hex_to_bin(handed, 0x110000)
+            # esptool before 4.9 hands back one file, and later ones a list of pieces.
+            pieces = [piece for _address, piece in answer] if isinstance(answer, list) else [answer]
+            if pieces != [handed]:
+                converted.append(name)
+            for piece in pieces:
+                piece.close()
+                if piece is not handed:
+                    Path(piece.name).unlink()
+        if name in converted:
+            assert read(content).kind == "intel hex", name
+
+    assert converted, "the installed esptool converted none of them"
 
 
 # -- held against esptool -------------------------------------------------------------------------
