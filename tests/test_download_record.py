@@ -226,6 +226,43 @@ def test_the_store_is_known_however_its_path_is_written(monkeypatch):
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 
+# -- a download that is named as a record is ------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["fw.bin.meta", "FW.BIN.META", "other.meta"])
+def test_a_download_named_as_a_record_is_not_kept_where_records_are(monkeypatch, name):
+    serve(monkeypatch, {FILE: BODY})
+    path = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin", lambda line: None)
+    record = Path(path + ".meta").read_bytes()
+    github = serve(monkeypatch, {FILE: b"WHAT WOULD LIE WHERE A RECORD LIES"})
+
+    with pytest.raises(Refused) as refused:
+        flash_core.download_to(FILE, flash_core.cache_dir(), name, lambda line: None)
+
+    assert str(refused.value) == (
+        f"Nothing was written. {name!r} is not a name the app keeps a file under.")
+    assert github.asked == [], "it is refused before anything is asked for"
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert Path(path + ".meta").read_bytes() == record
+
+
+def test_a_file_out_of_an_archive_is_not_kept_under_the_name_of_a_record(monkeypatch):
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.meta": b"NOT A RECORD"})})
+
+    with pytest.raises(Refused, match="'board_app.meta' is not a name"):
+        flash_core.download_and_extract(ARCHIVE, flash_core.cache_dir(), "board.zip", "app.meta",
+                                        lambda line: None)
+
+    assert in_the_store() == ["board.zip", "board.zip.meta"]
+
+
+def test_where_no_record_is_kept_a_download_may_be_named_as_one(monkeypatch, tmp_path):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = flash_core.download_to(FILE, str(tmp_path), "fw.bin.meta", lambda line: None)
+
+    assert Path(path).read_bytes() == BODY
+
+
 # -- a record that cannot be written --------------------------------------------------------------
 
 def test_a_download_whose_record_cannot_be_written_is_refused_and_leaves_nothing(monkeypatch):

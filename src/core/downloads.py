@@ -1,4 +1,4 @@
-"""What the flashing code downloads: where it is kept, and how it arrives.
+"""What the flashing code downloads: where it is kept, how it arrives, and what is noted of it.
 
 A firmware's build is fetched from its release into a folder of the app's own, for the person's
 account only. No other account can make that folder first or put a file into it. What it does
@@ -7,6 +7,11 @@ as a folder of the app's own is ``kept_files``.
 A download is written as it arrives and is never held whole. It has a file's name only once
 every byte has come, and one that is refused or that fails leaves nothing. What is taken has
 limits: one file, an archive, a member that is taken out of one, and all a folder keeps.
+
+Beside each kept download lies a record: where it came from, the SHA-256 of what arrived, and
+what its release listed for it. A kept download is used again only by that record (``fits``),
+because its name says nothing: a release gives the file of its next version the same one. The
+functions that fetch and that decide are the flash core's (``flash_core.download_to``).
 """
 
 from __future__ import annotations
@@ -182,7 +187,11 @@ def keeps_records(folder_: str) -> bool:
     """Whether a record lies beside each download in *folder_*: it does in the store, and in no
     other folder. Another folder is one that a tool is handed whole, as the bundle a Realtek
     board is flashed from, and it gets no file that the tool does not know."""
-    return os.path.samefile(folder_, folder())
+    return _as_written(folder_) == _as_written(folder())
+
+
+def _as_written(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
 
 
 def _write_record(path: str, record: Record) -> None:
@@ -294,7 +303,9 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
         expected = _declared_length(answer.headers)
         if expected is not None:
             _held_to_the_limits(name, expected, most, room)
-    allowed = min(most, room) if expected is None else expected
+    # A folder that is over its limit already has less than no room. Then nothing is allowed,
+    # and the one byte that is asked for shows whether there is a body at all.
+    allowed = max(min(most, room), 0) if expected is None else expected
     digest, come, told = hashlib.sha256(), 0, time.monotonic()
     while True:
         piece = answer.read(min(_PIECE_BYTES, allowed - come + 1))
@@ -347,6 +358,10 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     what the disk does not let be done. What the network raises goes on as it is.
     """
     folder_, name = os.path.split(path)
+    recorded = keeps_records(folder_)
+    if recorded and name.lower().endswith(_RECORD):
+        # It would lie where the record of another download lies, and that record over it.
+        raise Refused(not_a_name(name))
     room = MOST_KEPT_BYTES - _kept_bytes(folder_, name)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
@@ -369,7 +384,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
             raise Refused(_not_kept(name, exc.strerror)) from exc
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive)
-        if keeps_records(folder_):
+        if recorded:
             not_to_be_left = [path, path + _RECORD]
             _on_disk(name, _write_record, path, record)
     except BaseException:

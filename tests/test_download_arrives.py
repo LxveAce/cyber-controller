@@ -450,6 +450,28 @@ def test_a_download_that_would_go_over_2_gb_is_refused_in_words(monkeypatch, len
             "over it. Delete kept downloads to make room.")
 
 
+@pytest.mark.parametrize("over", [0, 1, 100])
+def test_a_folder_that_is_full_takes_no_byte_of_a_body_nothing_was_said_of(monkeypatch, over):
+    monkeypatch.setattr(downloads, "_kept_bytes",
+                        lambda folder, but: downloads.MOST_KEPT_BYTES + over)
+    answer = Answer(bytes(5000), declares=None)
+    serve(monkeypatch, {FILE: answer})
+
+    with pytest.raises(Refused, match="would go over it"):
+        download()
+
+    assert answer.asked_for == [1], "one byte is asked for, to see that there is a body"
+    assert in_the_store() == []
+
+
+def test_a_folder_that_is_full_still_takes_a_download_of_nothing(monkeypatch):
+    monkeypatch.setattr(downloads, "_kept_bytes",
+                        lambda folder, but: downloads.MOST_KEPT_BYTES + 100)
+    serve(monkeypatch, {FILE: Answer(b"", declares=None)})
+
+    assert os.path.getsize(download()) == 0
+
+
 # -- what an interrupted download left ------------------------------------------------------------
 
 def test_the_next_download_removes_what_an_interrupted_one_left_an_hour_ago(monkeypatch):
