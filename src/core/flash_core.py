@@ -6,7 +6,8 @@ GitHub release + the repo's FlashFiles/ tree, so you can flash a brand-new board
 update an existing one without leaving the GUI/TUI.
 
 Ported faithfully from uf_core/flasher.py (universal-flasher) into cyber-controller as the
-self-contained flash foundation (src.core.flash_core). It has NO intra-repo dependencies —
+self-contained flash foundation (src.core.flash_core). Apart from the store of what it
+downloads (src.core.downloads) it has NO intra-repo dependencies —
 only the Python standard library plus esptool at runtime — so other modules can import its
 public symbols (esptool_argv, _run_stream, detect_chip, download_to, erase, FirmwareProfile,
 PROFILES, get_profile, list_profiles, flash_suicide, the SSRF helpers, etc.) directly.
@@ -62,6 +63,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
+from src.core import downloads
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -1102,9 +1105,8 @@ def download_variant_image(variant: dict, cache: str, on_line: Line) -> str:
 
 
 def cache_dir() -> str:
-    d = os.path.join(tempfile.gettempdir(), "marauder_fw")
-    os.makedirs(d, exist_ok=True)
-    return d
+    """The folder a flash keeps what it downloads in (``downloads.folder``)."""
+    return downloads.folder()
 
 
 def erase(port: str, chip: str, on_line: Line) -> int:

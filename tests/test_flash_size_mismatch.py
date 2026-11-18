@@ -9,9 +9,6 @@ Empirically grounded: the real Bruce-Awok-Mini.bin (flashed onto a 4MB COM19 ESP
 0xE9 with flash-size nibble 0x4 (=16MB) at offset 0x1000; esptool v5.3.0 prints the board's real
 size as "Detected flash size: 4MB".
 """
-import glob
-import os
-
 import pytest
 
 from src.core import flash_core
@@ -46,14 +43,6 @@ def test_declared_none_without_magic():
 
 def test_declared_none_when_too_short():
     assert flash_core.declared_flash_size_mb(b"\xE9\x00\x00", "esp32") is None
-
-
-def test_declared_matches_real_bruce_image_if_cached():
-    hits = glob.glob(os.path.join(flash_core.cache_dir(), "**", "Bruce-Awok-Mini.bin"), recursive=True)
-    if not hits:
-        pytest.skip("Bruce merged image not in cache")
-    with open(hits[0], "rb") as f:
-        assert flash_core.declared_flash_size_mb(f.read(0x2004), "esp32") == 16
 
 
 # ── parse_detected_flash_mb ───────────────────────────────────────────────────

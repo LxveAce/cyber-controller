@@ -418,9 +418,11 @@ def _pick_platform_asset(assets: List[Dict]) -> Optional[Dict]:
 # ---------------------------------------------------------------------------
 
 def cache_dir() -> str:
-    d = os.path.join(tempfile.gettempdir(), "rayhunter_fw")
-    os.makedirs(d, exist_ok=True)
-    return d
+    """The folder rayhunter's downloads are kept in: ``rayhunter-downloads`` in the app's own
+    folder. It is made on first use, for the person's account only."""
+    from src.core import kept_files
+
+    return kept_files.Kept("rayhunter-downloads", "").folder()
 
 
 def _download_to(url: str, dest_dir: str, name: str, on_line: Line) -> str:
