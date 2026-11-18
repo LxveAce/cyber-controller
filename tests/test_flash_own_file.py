@@ -69,19 +69,21 @@ class Bench:
     """A board and an esptool that are stood in for, and what was asked of each.
 
     *while_the_board_is_read* and *while_the_table_is_read* are done in the seconds those two
-    take, as a second page of the person's could do them.
+    take, as a second page of the person's could do them. *found_mb* is the size of the flash
+    that esptool finds during the write, for a board that gave none when it was asked.
     """
 
     def __init__(self, monkeypatch, board, table=FACTORY_ONLY, code=0, table_code=0, verified=True,
-                 while_the_board_is_read=None, while_the_table_is_read=None):
+                 while_the_board_is_read=None, while_the_table_is_read=None, found_mb=None):
         self.engine, self.asked, self.ran, self.said, self.written = FlashEngine(), [], [], [], {}
-        self.busy_while_asked = []
+        self.busy_while_asked, self.status_while_asked = [], []
         #: The file esptool was handed to write: the engine's own copy of the kept file.
         self.copy = ""
 
         def read_board(port, on_line):
             self.asked.append(port)
             self.busy_while_asked.append(self.engine.is_port_busy(port))
+            self.status_while_asked.append(self.engine.status)
             if board is None:
                 pytest.fail("the board was asked, and it was not to be")
             if while_the_board_is_read:
@@ -104,6 +106,9 @@ class Bench:
                 return table_code
             files = words[words.index("--flash_size") + 2:]
             self.copy = files[-1]
+            if found_mb:
+                on_line("Configuring flash size...")
+                on_line(f"Auto-detected flash size: {found_mb}MB")
             for place, path in zip(files[::2], files[1::2]):
                 self.written[place] = Path(path).read_bytes()
                 size, at = len(self.written[place]), int(place, 16)
@@ -167,6 +172,7 @@ def test_a_whole_image_goes_to_the_start_of_the_flash(bench):
     assert b.written == {"0x0": whole("esp32s3")}
     assert b.said[0] == (0, READING) and b.said[-1] == (100, "Flash complete")
     assert b.engine.status == FlashStatus.DONE and b.busy_while_asked == [True]
+    assert b.status_while_asked == [FlashStatus.FLASHING], "a flash, and not a backup"
 
 
 def test_a_whole_image_that_was_not_verified_says_so(bench):
@@ -240,9 +246,24 @@ def test_a_file_that_is_longer_than_the_boards_flash_is_not_written(bench):
     outcome = b.flash(place="0")
 
     size = len(whole("esp32s3")) + 3 * MIB
-    assert outcome.message == (f"Nothing was written. mine.bin holds {size} bytes, and the "
-                               f"board has 2MB of flash, which is {2 * MIB}.")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. mine.bin holds {size} bytes, and the board has 2MB of flash, "
+        f"which is {2 * MIB}."))
     assert b.ran == []
+
+
+def test_a_file_that_was_written_to_a_board_too_small_for_it_says_so(bench):
+    """A board that gave no size when it was asked, and esptool finds one during the write.
+    The bytes are on the board by then, and the answer has to say why it will not start."""
+    kept(whole("esp32s3", 4 * MIB))
+    b = bench(board=("esp32s3", None), found_mb=2)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=True, chip="esp32s3", message=(
+        "Flash failed: the firmware was written, but it needs 4MB of flash and this board has "
+        "2MB, so it will not boot. Flash a build made for a 2MB board."))
+    assert b.said[-1] == (0, outcome.message)
 
 
 def test_a_whole_image_is_written_to_a_board_that_gave_no_size(bench):
@@ -380,9 +401,10 @@ def test_an_app_is_not_written_when_the_boards_table_cannot_be_read(bench, how):
 
     outcome = b.flash()
 
-    assert outcome.message == (f"Nothing was written. The partition table of the board on {PORT} "
-                               "could not be read, and an app goes to the place that table gives.")
-    assert (outcome.wrote, len(b.ran)) == (False, 1)
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. The partition table of the board on {PORT} could not be read, "
+        "and an app goes to the place that table gives."))
+    assert len(b.ran) == 1
 
 
 def test_an_app_that_does_not_fit_its_partition_is_not_written(bench):
@@ -393,8 +415,21 @@ def test_an_app_that_does_not_fit_its_partition_is_not_written(bench):
 
     outcome = b.flash()
 
-    assert outcome.message == (f"Nothing was written. mine.bin holds {len(app(9)) + 0x1000} bytes, "
-                               "and the partition factory of the board holds 4096.")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. mine.bin holds {len(app(9)) + 0x1000} bytes, and the partition "
+        "factory of the board holds 4096."))
+    assert len(b.ran) == 1
+
+
+def test_an_app_one_byte_larger_than_its_partition_is_not_written(bench):
+    size = len(app(9)) + 0x1000
+    one_short = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("factory", 0, 0, 0x10000, size - 1),))
+    kept(app(9, more=0x1000))
+    b = bench(table=one_short)
+
+    assert b.flash().message == (f"Nothing was written. mine.bin holds {size} bytes, and the "
+                                 f"partition factory of the board holds {size - 1}.")
     assert len(b.ran) == 1
 
 
