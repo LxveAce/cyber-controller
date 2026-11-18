@@ -34,6 +34,8 @@ from src.ui.web.app import create_app
 
 PORT = "PORT-OF-A-TEST"
 TOKEN = {"X-CSRF-Token": "tok"}
+#: A request from another machine of the network.
+ELSEWHERE = {"REMOTE_ADDR": "192.168.1.50"}
 
 
 @pytest.fixture(autouse=True)
@@ -97,12 +99,16 @@ class Records:
 
 
 class Rig:
-    def __init__(self, engine, signed_in=True):
+    """The real app around a stood-in engine. It is open to this computer alone, as the app
+    is unless it is started for the network, and *how* says otherwise."""
+
+    def __init__(self, engine, signed_in=True, **how):
         self.engine, self.records, self.events, self.released = engine, Records(), [], []
         devices = DeviceManager()
         devices.add_device(Device(port=PORT, name="a board of the test"))
         devices.close_connection = lambda port, *a, **k: self.released.append(port)
-        self.app, sio = create_app(devices, engine, EventBus(), TargetPool(), audit=self.records)
+        self.app, sio = create_app(devices, engine, EventBus(), TargetPool(), audit=self.records,
+                                   **{"host_shell_loopback": True, **how})
         sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
         self.client = self.app.test_client()
         if signed_in:
@@ -125,8 +131,8 @@ class Rig:
 def rig():
     made = []
 
-    def make(**answers):
-        made.append(Rig(Engine(**answers)))
+    def make(how=None, **answers):
+        made.append(Rig(Engine(**answers), **(how or {})))
         return made[-1]
 
     yield make
@@ -660,6 +666,69 @@ def test_a_place_that_cannot_be_read_is_refused_before_anything_is_asked_or_star
         f"Nothing was written. {place} is no place in a flash. A place is a whole number that "
         "is a multiple of 0x1000, as in 0x10000.")}
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+NOT_HERE = {"error": "not_here", "message": (
+    "A file is written at a place you name only at this computer: in the app's own window, or "
+    "in a browser on it while the app is open to this computer alone.")}
+
+
+@pytest.mark.parametrize("meant", [{}, {"confirm": True}], ids=["not said to be meant", "meant"])
+@pytest.mark.parametrize("request_from", [
+    {"environ_base": ELSEWHERE},
+    {"headers": {**TOKEN, "X-Forwarded-For": "127.0.0.1"}},
+    {"headers": {**TOKEN, "X-Real-IP": "127.0.0.1"}},
+], ids=["another machine", "through something that forwards", "through a proxy's header"])
+def test_a_file_at_a_place_is_not_written_for_a_request_that_was_not_made_here(
+        rig, request_from, meant):
+    """With a file and a place of its own choosing, a signed-in device on the network could
+    put any bytes anywhere on a board. It is refused before the question: a question is no
+    use to a request that is refused whatever it answers."""
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.client.post("/api/flash-file", **{"headers": TOKEN, **request_from}, json={
+        "port": PORT, "name": "mine.bin", "place": "0x9000", **meant})
+
+    assert answer.status_code == 403 and answer.get_json() == NOT_HERE
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
+@pytest.mark.parametrize("how", [{"host_shell_loopback": False},
+                                 {"trusted_proxies": ["127.0.0.1"]}],
+                         ids=["an app that is open to the network", "an app behind a proxy"])
+def test_a_file_at_a_place_is_not_written_where_no_request_can_be_told_to_be_made_here(
+        rig, how):
+    mine()
+    r = rig(how, **{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x9000", confirm=True)
+
+    assert answer.status_code == 403 and answer.get_json() == NOT_HERE
+    assert r.engine.asked == [] and r.records.made == []
+
+
+def test_a_kept_file_with_no_place_is_flashed_for_a_signed_in_device_of_the_network(rig):
+    """As a firmware from the list is: the file says what it is, and every check is made."""
+    mine()
+    r = rig({"host_shell_loopback": False}, **{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.client.post("/api/flash-file", headers=TOKEN, environ_base=ELSEWHERE,
+                           json={"port": PORT, "name": "mine.bin"})
+
+    assert answer.status_code == 200
+    r.close()
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
+
+
+def test_a_place_that_is_none_is_told_so_wherever_the_request_was_made(rig):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.client.post("/api/flash-file", headers=TOKEN, environ_base=ELSEWHERE,
+                           json={"port": PORT, "name": "mine.bin", "place": "up"})
+
+    assert answer.status_code == 400 and "up is no place in a flash" in answer.get_json()["error"]
 
 
 def test_a_person_who_turned_the_warnings_off_is_not_asked_about_a_place(rig, monkeypatch):

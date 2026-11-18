@@ -14,6 +14,11 @@ activity log. A restore and an erase destroy what is on the board. They ask for 
 this is meant, as Recon's scans do, and go through when the request carries it. So does a
 flash of a file at a place the request names, which writes the file there and not where its
 kind would put it.
+
+A flash at a place is taken only at this computer. A firmware of the app's list and a backup
+of the board's own chip are all a signed-in device on the network could put on a board. With
+a file and a place of its own it could put any bytes anywhere. A kept file with no place
+named stays open to a signed-in session: the file says what it is, and every check is made.
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ from flask import jsonify, session
 
 from src.core import backup as flash_backups
 from src.core import firmware_files, flash_engine, safety
+from src.ui.web.gate_api import asked_here, refusals
 
 #: What a request has to carry to be let through although it destroys what is on the board.
 CONFIRM = "confirm"
@@ -33,8 +39,10 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
              body: Callable[[], dict], audit: Callable[..., None],
              load_settings: Callable[[], dict], limited: Callable[[], bool],
              known_port: Callable[[str], bool], release_port: Callable[[str], Any],
-             dispatch: Callable[[Callable[[], None], str], Any]) -> None:
-    """Add the routes to *app*. Everything they need of the app is handed in."""
+             dispatch: Callable[[Callable[[], None], str], Any],
+             local_only: bool, behind_proxy: bool) -> None:
+    """Add the routes to *app*. Everything they need of the app is handed in.
+    ``gate_api.asked_here`` says what the two flags mean."""
 
     def port_asked(data: dict):
         """The port a request names, or the answer that says what is wrong with it."""
@@ -190,11 +198,12 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     @app.route("/api/flash-file", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @refusals
     def api_flash_file():
         """Write a firmware file of the store to the board on a port. The file says what it is,
         and that decides where it goes. With ``place`` it is written as it is where the place
-        says, and that is asked about first. A place that is none is refused before anything
-        is asked about, logged or started."""
+        says. That is taken only at this computer, and is asked about first. A place that is
+        none is refused before anything is asked about, logged or started."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -209,6 +218,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         except flash_engine.NotAPlace as none:
             return jsonify({"error": str(none)}), 400
         if at is not None:
+            asked_here(local_only, behind_proxy, "A file is written at a place you name")
             wrong = not_meant(data, "flash-file", (
                 f"This writes {name} to the board on {port} as it is, from {hex(at)} on."))
             if wrong:
