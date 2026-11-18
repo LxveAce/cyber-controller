@@ -1,7 +1,8 @@
 """The engine writes a firmware file of the store to a board (``FlashEngine.flash_file_outcome``).
 
 The board and esptool are stood in for. The lines the stand-in prints are esptool's own, from
-the source of the installed 5.3.0 (``cmds.py``, ``write_flash``). Every file is made by the
+the source of the installed 5.3.0 (``cmds.py``, ``write_flash`` and ``read_flash``, with the
+progress of each as ``logger.py`` prints it into a pipe). Every file is made by the
 test from the layout of an image, and the store is the one of the suite's throwaway home. No
 esptool is started, no port is opened and no board is asked.
 """
@@ -30,6 +31,9 @@ from tests.esp_image_vectors import (
 PORT = "PORT-OF-A-TEST"
 READING = "Detecting chip type... ESP32"
 NO_ANSWER = "A fatal error occurred: Failed to connect to ESP32: No serial data received."
+#: What esptool prints of the read of a board's table, which arrives in one piece (``cmds.py``,
+#: ``read_flash``, and ``logger.py``, ``progress_bar``).
+TABLE_READ = f"Reading from 0x00008c00 [{'=' * 30}] 100.0% 3072/3072 bytes... "
 FACTORY_ONLY = binary_partition_table(4 * MIB)
 TWO_SLOTS = binary_partition_table(8 * MIB)
 BEFORE_THE_FILES = ["--before", "default_reset", "--after", "hard_reset", "write_flash", "-z",
@@ -94,13 +98,21 @@ class Bench:
                     while_the_table_is_read()
                 if table is not None:
                     Path(words[-1]).write_bytes(table)
+                if table is not None and table_code == 0:
+                    on_line(TABLE_READ)
+                    on_line(f"Read 3072 bytes from 0x00008000 in 0.1 seconds (245.8 kbit/s) to "
+                            f"'{words[-1]}'.")
                 return table_code
             files = words[words.index("--flash_size") + 2:]
             self.copy = files[-1]
             for place, path in zip(files[::2], files[1::2]):
                 self.written[place] = Path(path).read_bytes()
-                size = len(self.written[place])
-                on_line(f"Wrote {size} bytes ({size // 2} compressed) at {int(place, 16):#010x} "
+                size, at = len(self.written[place]), int(place, 16)
+                if code == 0:
+                    on_line(f"Writing at {at:#010x} [{' ' * 30}]   0.0% 0/{size} bytes... ")
+                    on_line(f"Writing at {at + size:#010x} [{'=' * 30}] 100.0% {size}/{size} "
+                            "bytes... ")
+                on_line(f"Wrote {size} bytes ({size // 2} compressed) at {at:#010x} "
                         "in 1.0 seconds (800.0 kbit/s).")
                 if verified and code == 0:
                     on_line("Verifying written data...")
@@ -256,6 +268,21 @@ def test_an_app_goes_into_the_first_slot_and_the_data_that_says_which_slot_is_em
     assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": app(9)}
     assert not os.path.exists(write[-3]), "the emptied data is not left lying"
     assert "[file] mine.bin is an app, and goes into the partition ota_0 at 0x20000" in b.lines
+
+
+def test_the_percent_of_an_apps_flash_is_the_percent_of_its_write(bench):
+    """esptool counts the read of the board's table up to 100, and a page draws its bar from
+    the percent of an event. Nothing has been written when that read ends."""
+    kept(app(9))
+    b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
+
+    assert b.flash().ok is True
+
+    assert (0, TABLE_READ) in b.said, "what esptool printed of the read is sent on, with no percent"
+    write_begins = b.lines.index(f"Writing at 0x0000f000 [{' ' * 30}]   0.0% 0/8192 bytes... ")
+    assert {percent for percent, _line in b.said[:write_begins]} == {0}
+    assert [percent for percent, line in b.said if line.startswith("Writing at")] == [
+        0, 100, 0, 100], "the write's own percent, for each of its two files"
 
 
 def test_an_app_for_another_chip_is_not_written_and_the_board_is_asked_for_nothing_more(bench):

@@ -2083,7 +2083,14 @@ class FlashEngine:
             return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
             return refused(_file_not_known(name, what.found), chip=chip)
-        table = flash_core.read_partition_table(port, chip, on_line)
+
+        def of_the_table(line: str) -> None:
+            """Send a line of the table's read on. esptool counts that read up to 100, and the
+            percent of a flash is the percent of its write."""
+            if progress:
+                progress(0, line)
+
+        table = flash_core.read_partition_table(port, chip, of_the_table)
         if table is None:
             return refused(_table_not_read(port), chip=chip)
         room = firmware_file.app_place(
