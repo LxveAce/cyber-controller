@@ -157,6 +157,11 @@ def _longer_than_listed(name: str) -> str:
             "It is longer than the release says. Try again.")
 
 
+def _not_the_file_listed(name: str) -> str:
+    return (f"Nothing was written. The download of {name} is not the file the release lists. "
+            "Its SHA-256 differs. Try again.")
+
+
 def _not_kept(name: str, reason: str) -> str:
     return (f"Nothing was written. {name} could not be kept on this computer. The system "
             f"said: {reason}.")
@@ -338,8 +343,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     leaves nothing, and what an interrupted one left more than an hour ago is removed first.
 
     Raises ``Refused`` for a download over a limit, for one that is not as long as it was
-    listed or declared, and for what the disk does not let be done. What the network raises
-    goes on as it is.
+    listed or declared, for one that has not the digest the release lists for it, and for
+    what the disk does not let be done. What the network raises goes on as it is.
     """
     folder_, name = os.path.split(path)
     room = MOST_KEPT_BYTES - _kept_bytes(folder_, name)
@@ -352,6 +357,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         with source() as answer, _on_disk(name, open, arriving, "wb") as out:
             kept_files.secure_file(arriving)
             size, sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
+        if said.digest and said.digest != "sha256:" + sha256:
+            raise Refused(_not_the_file_listed(name))
         try:
             os.replace(arriving, path)
         except PermissionError as exc:
