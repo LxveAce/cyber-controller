@@ -48,9 +48,11 @@ def test_a_file_is_written_as_it_arrives_and_kept_under_its_name(monkeypatch):
     monkeypatch.setattr(win_acl, "restrict_to_current_user",
                         lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
     content = bytes(range(256)) * 1000
-    asked: list = []
+    asked, kept_before_its_first_byte = [], []
 
     def read(most: int) -> bytes:
+        if not asked:
+            kept_before_its_first_byte.extend(secured)
         asked.append(most)
         return source.read(most)
 
@@ -61,9 +63,12 @@ def test_a_file_is_written_as_it_arrives_and_kept_under_its_name(monkeypatch):
     assert Path(firmware_files.path_of(name)).read_bytes() == content
     assert max(asked) == 64 * 1024 and sum(asked) == len(content), (
         "it is asked for in pieces, and for no more than it was said to have")
-    (arriving,) = [name for name in secured if name != "firmware-files"]
-    assert arriving.endswith(".part"), (
-        "it is kept to this account from its first byte, under the name it arrives as")
+    arriving = [name for name in kept_before_its_first_byte if name != "firmware-files"]
+    assert len(arriving) == 1 and arriving[0].endswith(".part"), (
+        "it is kept to this account before its first byte is asked for, under the name it "
+        "arrives as")
+    assert [name for name in secured if name != "firmware-files"] == arriving, (
+        "and that goes with it when it is moved onto its name")
 
 
 def test_a_reader_that_gives_less_than_it_is_asked_for_is_asked_again():

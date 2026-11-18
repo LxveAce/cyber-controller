@@ -96,8 +96,15 @@ def rig():
         one.close()
 
 
-class NotToBeRead(io.BytesIO):
-    def read(self, *_how):
+class NotToBeRead(io.RawIOBase):
+    """A body that fails the test however it is read. Every way of reading a stream of this
+    kind comes to ``readinto``: ``read``, ``readline``, a loop over its lines. It is also the
+    way the framework reads a body."""
+
+    def readable(self):
+        return True
+
+    def readinto(self, _into):
         pytest.fail("the body was read")
 
 
@@ -155,7 +162,7 @@ def test_a_file_that_is_not_known_for_what_it_is_is_taken_all_the_same(rig):
 @pytest.mark.parametrize("media", ["application/json", "multipart/form-data", "text/plain", ""])
 def test_what_is_not_sent_as_bytes_is_not_read(rig, media):
     answer = rig().send(b"x", headers={**TOKEN, "Content-Type": media},
-                        environ_overrides={"wsgi.input": NotToBeRead(b"x")})
+                        environ_overrides={"wsgi.input": NotToBeRead()})
 
     assert answer.status_code == 415 and in_the_store() == []
     assert answer.get_json() == {"error": "A file is sent as application/octet-stream."}
@@ -170,7 +177,7 @@ def test_the_kind_of_content_may_come_with_more_after_it(rig):
 @pytest.mark.parametrize("declared", ["", "abc", "-5", "+5", "1.5", "１２", " 12"])
 def test_a_request_that_does_not_say_how_long_the_file_is_is_not_read(rig, declared):
     answer = rig().send(b"x" * 12, environ_overrides={
-        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead(b"x" * 12)})
+        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead()})
 
     assert answer.status_code == 411 and in_the_store() == []
     assert answer.get_json() == {"error": "The request does not say how long the file is."}
@@ -179,7 +186,7 @@ def test_a_request_that_does_not_say_how_long_the_file_is_is_not_read(rig, decla
 @pytest.mark.parametrize("declared", [str(firmware_files.MOST_BYTES + 1), "9" * 5000])
 def test_a_file_over_the_limit_is_refused_before_one_byte_is_read(rig, declared):
     answer = rig().send(b"x", environ_overrides={
-        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead(b"x")})
+        "CONTENT_LENGTH": declared, "wsgi.input": NotToBeRead()})
 
     assert answer.status_code == 413 and in_the_store() == []
     assert answer.get_json() == {
@@ -247,7 +254,7 @@ def test_the_token_is_looked_for_in_the_header_and_the_body_is_not_read_to_find_
     r = rig()
 
     answer = r.client.post(f"{FILES}?name=fw.bin", data=b'{"_csrf": "tok"}', headers=BYTES,
-                           environ_overrides={"wsgi.input": NotToBeRead(b"x")})
+                           environ_overrides={"wsgi.input": NotToBeRead()})
     as_json = r.client.post(f"{FILES}?name=fw.bin", json={"_csrf": "tok"})
 
     assert answer.status_code == 403 and in_the_store() == []
@@ -289,7 +296,7 @@ NOT_HERE = {"error": "not_here", "message": (
 def test_a_file_is_not_handed_over_from_anywhere_but_this_computer(rig, how):
     r = rig()
 
-    answer = r.send(b"x", environ_overrides={"wsgi.input": NotToBeRead(b"x")}, **how)
+    answer = r.send(b"x", environ_overrides={"wsgi.input": NotToBeRead()}, **how)
 
     assert (answer.status_code, answer.get_json()) == (403, NOT_HERE)
     assert in_the_store() == [] and r.records.made == []
