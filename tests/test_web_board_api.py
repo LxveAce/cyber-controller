@@ -640,6 +640,21 @@ def test_a_file_at_a_place_is_asked_about_before_it_is_written(rig, place):
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
 
 
+@pytest.mark.parametrize("place, at", [(0, 0), ("0", 0), ("0x0", 0)])
+def test_the_start_of_the_flash_is_a_place_like_any_other(rig, place, at):
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place=place)
+    elsewhere = r.client.post("/api/flash-file", headers=TOKEN, environ_base=ELSEWHERE, json={
+        "port": PORT, "name": "mine.bin", "place": place, "confirm": True})
+
+    assert asked.status_code == 409 and asked.get_json()["message"] == (
+        f"This writes mine.bin to the board on {PORT} as it is, from 0x0 on.")
+    assert elsewhere.status_code == 403
+    assert at == 0 and r.engine.asked == []
+
+
 @pytest.mark.parametrize("place, at", [("0x9000", 0x9000), (" 0x9000 ", 0x9000),
                                        (36864, 0x9000), ("36864", 0x9000), (0, 0), ("0", 0)])
 def test_a_file_at_a_place_that_is_meant_goes_through_with_the_place(rig, place, at):
