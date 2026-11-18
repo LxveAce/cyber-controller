@@ -246,19 +246,62 @@ def test_an_app_for_another_chip_is_not_written_and_the_board_is_asked_for_nothi
     assert b.ran == [], "the table is not read for a file that is refused"
 
 
-@pytest.mark.parametrize("table", [b"\xff" * 0xC00, b"\x00" * 0xC00, binary_partition_table(
-    4 * MIB, entries=(VectorPartition("nvs", 1, 2, 0x9000, 0x6000),))],
-    ids=["an erased board", "zeros", "a table with no app in it"])
-def test_an_app_is_not_written_to_a_board_with_no_place_for_one(bench, table):
+def damaged(table: bytes, at: int) -> bytes:
+    """*table* with one bit of the byte at *at* turned, and its MD5 record as it was."""
+    return table[:at] + bytes([table[at] ^ 0x01]) + table[at + 1:]
+
+
+def slots(*otadata) -> bytes:
+    """A table with one slot for an app, and the data that says which slot is started as
+    *otadata* gives its place and its size."""
+    return binary_partition_table(4 * MIB, entries=(
+        VectorPartition("otadata", 1, 0, *otadata),
+        VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000)))
+
+
+@pytest.mark.parametrize("table, why", [
+    (b"\xff" * 0xC00, "there is no partition table on it"),
+    (b"\x00" * 0xC00, "there is no partition table on it"),
+    (binary_partition_table(4 * MIB, entries=(VectorPartition("nvs", 1, 2, 0x9000, 0x6000),)),
+     "its partition table has no partition for an app"),
+    (damaged(FACTORY_ONLY, 2 * 32 + 4),
+     "its partition table does not match the checksum that stands after it"),
+    (FACTORY_ONLY[:5 * 32] + b"\x00" * (0xC00 - 5 * 32), "its partition table has no end mark"),
+    (TWO_SLOTS, "its partition table reaches 8388608 bytes into the flash, and the flash has "
+                "4194304"),
+    (binary_partition_table(4 * MIB, entries=(VectorPartition("factory", 0, 0, 0x8000, 0x10000),)),
+     "the partition factory of its table is said to begin at 0x8000 and to hold 65536 bytes, "
+     "and a partition begins at 0x9000 or later and holds something"),
+    (slots(0xD000, 0), "the partition otadata of its table is said to begin at 0xd000 and to "
+                       "hold 0 bytes, and a partition begins at 0x9000 or later and holds "
+                       "something"),
+    (slots(0xD000, 0xFFFFFFFF),
+     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "4294967295 bytes, and it always holds 8192"),
+], ids=["an erased board", "zeros", "a table with no app in it",
+        "a table that does not match its own checksum", "a table with no end mark",
+        "a table for a larger flash", "a place for the app inside the table's own sector",
+        "slot data of no bytes", "slot data as long as a number of 32 bits goes"])
+def test_an_app_is_not_written_by_a_table_the_board_would_not_start_from(bench, table, why):
+    """The board would not start the app from such a table, so the answer must not be "Flash
+    complete". And no number of the board's becomes a length in memory before the table is
+    held against all of this: the data for the slot is 0x2000 bytes of 0xFF, or nothing."""
     kept(app(9))
     b = bench(table=table)
 
     outcome = b.flash()
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
-        f"Nothing was written. The board on {PORT} has no partition table with a place for an "
-        "app in it, so an app alone would not start there. Flash a whole image to it first."))
+        f"Nothing was written. An app alone would not start on the board on {PORT}: {why}. "
+        "Flash a whole image to it first."))
     assert len(b.ran) == 1 and "read_flash" in b.ran[0]
+
+
+def test_a_table_is_held_against_no_flash_on_a_board_that_did_not_say_how_large_its_is(bench):
+    kept(app(9))
+    b = bench(board=("esp32s3", None), table=TWO_SLOTS)
+
+    assert b.flash().ok is True and "0x20000" in b.written
 
 
 @pytest.mark.parametrize("how", [{"table_code": 2}, {"table": None}],

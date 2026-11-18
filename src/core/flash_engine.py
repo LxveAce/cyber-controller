@@ -297,10 +297,9 @@ def _table_not_read(port: str) -> str:
             "read, and an app goes to the place that table gives.")
 
 
-def _no_place_for_an_app(port: str) -> str:
-    return (f"Nothing was written. The board on {port} has no partition table with a place for "
-            "an app in it, so an app alone would not start there. Flash a whole image to it "
-            "first.")
+def _no_place_for_an_app(port: str, why: str) -> str:
+    return (f"Nothing was written. An app alone would not start on the board on {port}: {why}. "
+            "Flash a whole image to it first.")
 
 
 def _app_too_large(name: str, size: int, partition: str, room: int) -> str:
@@ -2031,9 +2030,10 @@ class FlashEngine:
         table = flash_core.read_partition_table(port, chip, on_line)
         if table is None:
             return refused(_table_not_read(port), chip=chip)
-        room = firmware_file.app_place(table)
-        if room is None:
-            return refused(_no_place_for_an_app(port), chip=chip)
+        room = firmware_file.app_place(
+            table, board.flash_mb * 1024 * 1024 if board.flash_mb else None)
+        if isinstance(room, firmware_file.NoPlace):
+            return refused(_no_place_for_an_app(port, room.why), chip=chip)
         if size > room.size:
             return refused(_app_too_large(name, size, room.name, room.size), chip=chip)
         on_line(f"[file] {name} is an app, and goes into the partition {room.name} "
@@ -2043,8 +2043,8 @@ class FlashEngine:
         with tempfile.TemporaryDirectory(prefix="cc-slot-") as scratch:
             empty = os.path.join(scratch, "which-slot-emptied.bin")
             with open(empty, "wb") as f:
-                f.write(b"\xff" * room.which_slot[1])
-            return write(None, {hex(room.which_slot[0]): empty}, room.offset)
+                f.write(b"\xff" * firmware_file.SLOT_DATA_BYTES)
+            return write(None, {hex(room.which_slot): empty}, room.offset)
 
     # ── Backup ───────────────────────────────────────────────────────
 

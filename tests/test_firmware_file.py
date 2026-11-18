@@ -327,7 +327,8 @@ def test_the_records_of_a_table_are_read_as_they_stand():
                               "noise"])
 def test_what_is_no_table_has_no_records_and_no_place_for_an_app(no_table):
     assert firmware_file.partitions(no_table) == []
-    assert firmware_file.app_place(no_table) is None
+    assert firmware_file.app_place(no_table) == firmware_file.NoPlace(
+        "there is no partition table on it")
 
 
 def test_a_table_is_read_up_to_its_first_record_that_is_none():
@@ -339,6 +340,155 @@ def test_a_table_is_read_up_to_its_first_record_that_is_none():
 def test_a_table_that_ends_with_its_last_record_is_read_whole():
     assert [record.name for record in firmware_file.partitions(FACTORY_ONLY[:4 * 32])] == [
         "nvs", "phy_init", "factory", "storage"]
+
+
+# -- a table the board itself would start from ----------------------------------------------------
+
+RECORDS = FACTORY_ONLY[:4 * 32]
+MD5_RECORD = FACTORY_ONLY[4 * 32:5 * 32]
+END = b"\xff" * 32
+NO_END = firmware_file.NoPlace("its partition table has no end mark")
+PLACE = firmware_file.AppPlace("factory", 0x10000, 0x2D0000, None)
+
+
+def test_the_builder_of_these_tables_ends_them_as_esp_idf_does():
+    assert MD5_RECORD[:16] == b"\xeb\xeb" + b"\xff" * 14 and len(MD5_RECORD) == 32
+    assert FACTORY_ONLY == (RECORDS + MD5_RECORD).ljust(0xC00, b"\xff")
+
+
+def test_a_table_counts_with_the_md5_of_its_records_and_the_end_mark_after_them():
+    assert firmware_file.app_place(RECORDS + MD5_RECORD + END) == PLACE
+
+
+def test_a_table_that_was_made_without_an_md5_record_counts_as_well():
+    assert firmware_file.app_place(RECORDS + END) == PLACE
+
+
+@pytest.mark.parametrize("at", [4, 8, 31, 32 + 12, 3 * 32 + 4, 4 * 32 - 1],
+                         ids=["the place of the first", "its size", "its last byte",
+                              "the name of the second", "the place of the last",
+                              "the last byte of them all"])
+def test_a_table_whose_records_do_not_match_its_md5_gives_no_place(at):
+    """ESP-IDF's own tool says "MD5 checksums don't match!" of such a table, and the
+    bootloader does not start from it."""
+    damaged = bytearray(FACTORY_ONLY)
+    damaged[at] ^= 0x01
+
+    assert firmware_file.app_place(bytes(damaged)) == firmware_file.NoPlace(
+        "its partition table does not match the checksum that stands after it")
+
+
+@pytest.mark.parametrize("at", [16, 20, 31], ids=["its first byte", "inside it", "its last byte"])
+def test_an_md5_that_is_wrong_in_any_of_its_bytes_gives_no_place(at):
+    damaged = bytearray(FACTORY_ONLY)
+    damaged[4 * 32 + at] ^= 0x80
+
+    assert firmware_file.app_place(bytes(damaged)) == firmware_file.NoPlace(
+        "its partition table does not match the checksum that stands after it")
+
+
+@pytest.mark.parametrize("table_bytes", [
+    RECORDS, RECORDS + MD5_RECORD, RECORDS + MD5_RECORD + END[:31],
+    RECORDS + MD5_RECORD + b"\xff" * 31 + b"\xfe", RECORDS + b"\x00" * 32 + END,
+    RECORDS + MD5_RECORD + RECORDS[:32] + END, RECORDS + MD5_RECORD + MD5_RECORD + END,
+    RECORDS + b"\xeb" + b"\xff" * 31, RECORDS * 24,
+], ids=["nothing after the records", "nothing after the md5", "an end mark cut short",
+        "an end mark with another last byte", "zeros after the records",
+        "a record after the md5", "a second md5", "half the mark of an md5",
+        "records to the end of what is read"])
+def test_a_table_with_no_end_mark_where_one_has_to_stand_gives_no_place(table_bytes):
+    """ESP-IDF's own tool: "Partition table is missing an end-of-table marker"."""
+    assert firmware_file.app_place(table_bytes) == NO_END
+
+
+def test_the_md5_is_looked_for_only_where_the_records_end():
+    """One that stands later is in what the end mark has closed, and is not read."""
+    assert firmware_file.app_place(RECORDS + END + MD5_RECORD[:16] + bytes(16)) == PLACE
+
+
+@pytest.mark.parametrize("partition, said", [
+    (VectorPartition("factory", 0, 0, 0x8000, 0x100000),
+     "the partition factory of its table is said to begin at 0x8000 and to hold 1048576 bytes"),
+    (VectorPartition("factory", 0, 0, 0x8FFF, 0x100000),
+     "the partition factory of its table is said to begin at 0x8fff and to hold 1048576 bytes"),
+    (VectorPartition("factory", 0, 0, 0, 0x100000),
+     "the partition factory of its table is said to begin at 0x0 and to hold 1048576 bytes"),
+    (VectorPartition("ota_0", 0, 0x10, 0x10000, 0),
+     "the partition ota_0 of its table is said to begin at 0x10000 and to hold 0 bytes"),
+], ids=["in the table's own sector", "a byte before the first place", "over the bootloader",
+        "of no size"])
+def test_a_partition_for_the_app_that_cannot_be_one_gives_no_place(partition, said):
+    assert firmware_file.app_place(table(partition)) == firmware_file.NoPlace(
+        said + ", and a partition begins at 0x9000 or later and holds something")
+
+
+def test_a_partition_for_the_app_can_begin_right_after_the_table():
+    assert firmware_file.app_place(table(VectorPartition("factory", 0, 0, 0x9000, 1))
+                                   ) == firmware_file.AppPlace("factory", 0x9000, 1, None)
+
+
+@pytest.mark.parametrize("partition, said", [
+    (VectorPartition("otadata", 1, 0, 0x8000, 0x2000),
+     "the partition otadata of its table is said to begin at 0x8000 and to hold 8192 bytes, "
+     "and a partition begins at 0x9000 or later and holds something"),
+    (VectorPartition("otadata", 1, 0, 0xD000, 0),
+     "the partition otadata of its table is said to begin at 0xd000 and to hold 0 bytes, and a "
+     "partition begins at 0x9000 or later and holds something"),
+    (VectorPartition("otadata", 1, 0, 0xD000, 0x1000),
+     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "4096 bytes, and it always holds 8192"),
+    (VectorPartition("otadata", 1, 0, 0xD000, 0x2001),
+     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "8193 bytes, and it always holds 8192"),
+    (VectorPartition("otadata", 1, 0, 0xD000, 0xFFFFFFFF),
+     "the partition otadata of its table, which says which slot is started, is said to hold "
+     "4294967295 bytes, and it always holds 8192"),
+], ids=["in the table's own sector", "of no size", "half as long", "a byte longer",
+        "as long as a number of 32 bits goes"])
+def test_data_for_the_slot_that_cannot_be_what_the_table_says_gives_no_place(partition, said):
+    """ESP-IDF's own tool: "otadata partition must have size = 0x2000". The app would write
+    that many bytes of 0xFF there."""
+    slots = table(partition, VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000))
+
+    assert firmware_file.app_place(slots) == firmware_file.NoPlace(said)
+
+
+def test_a_partition_the_app_does_not_use_is_not_held_to_any_of_this():
+    """A table of ESP-IDF 5.5 or later can list its bootloader and itself, before 0x9000."""
+    listed = table(VectorPartition("bootloader", 2, 0, 0x1000, 0x7000),
+                   VectorPartition("partition_table", 3, 0, 0x8000, 0x1000),
+                   VectorPartition("nothing", 1, 0x40, 0x9000, 0),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x100000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x100000, None)
+
+
+def test_a_table_that_reaches_past_the_boards_flash_gives_no_place():
+    """The bootloader: "partition %d invalid - offset ... size ... exceeds flash chip size"."""
+    assert firmware_file.app_place(TWO_SLOTS, 4 * MIB) == firmware_file.NoPlace(
+        "its partition table reaches 8388608 bytes into the flash, and the flash has 4194304")
+    assert firmware_file.app_place(TWO_SLOTS, 8 * MIB - 1) == firmware_file.NoPlace(
+        "its partition table reaches 8388608 bytes into the flash, and the flash has 8388607")
+
+
+def test_a_table_that_ends_with_the_boards_flash_or_before_it_gives_a_place():
+    assert firmware_file.app_place(TWO_SLOTS, 8 * MIB).name == "ota_0"
+    assert firmware_file.app_place(TWO_SLOTS, 16 * MIB).name == "ota_0"
+
+
+def test_a_table_is_held_against_no_flash_where_the_board_did_not_say_how_large_that_is():
+    assert firmware_file.app_place(TWO_SLOTS, None).name == "ota_0"
+    assert firmware_file.app_place(TWO_SLOTS).name == "ota_0"
+
+
+def test_the_end_of_a_table_is_the_end_of_the_partition_that_ends_last():
+    """Whichever it is, and wherever it stands: here the last one ends first."""
+    out_of_order = table(VectorPartition("big", 1, 0x82, 0x200000, 0x300000),
+                         VectorPartition("factory", 0, 0, 0x10000, 0x100000))
+
+    assert firmware_file.app_place(out_of_order, 4 * MIB) == firmware_file.NoPlace(
+        "its partition table reaches 5242880 bytes into the flash, and the flash has 4194304")
 
 
 def test_a_name_that_fills_its_sixteen_bytes_is_read_whole():
@@ -362,7 +512,8 @@ def test_an_app_goes_into_the_factory_partition_where_the_table_has_one():
 def test_an_app_goes_into_the_first_slot_where_the_table_has_no_factory_partition():
     """And the answer says where the data lies that says which slot is started."""
     assert firmware_file.app_place(TWO_SLOTS) == firmware_file.AppPlace(
-        "ota_0", 0x20000, 0x2A0000, (0xF000, 0x2000))
+        "ota_0", 0x20000, 0x2A0000, 0xF000)
+    assert firmware_file.SLOT_DATA_BYTES == 0x2000, "and that data is always this long"
 
 
 def test_the_factory_partition_is_the_place_also_where_the_table_has_slots():
@@ -372,7 +523,7 @@ def test_the_factory_partition_is_the_place_also_where_the_table_has_slots():
                  VectorPartition("factory", 0, 0, 0x10000, 0x100000))
 
     assert firmware_file.app_place(both) == firmware_file.AppPlace(
-        "factory", 0x10000, 0x100000, (0xD000, 0x2000))
+        "factory", 0x10000, 0x100000, 0xD000)
 
 
 def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_the_table():
@@ -390,7 +541,8 @@ def test_the_first_slot_is_the_one_with_the_lowest_number_wherever_it_stands_in_
     (VectorPartition("data", 1, 0, 0x9000, 0x2000),),
 ], ids=["data alone", "a test app", "an app of no known kind", "the slot data alone"])
 def test_a_table_with_no_partition_for_an_app_has_no_place_for_one(entries):
-    assert firmware_file.app_place(table(*entries)) is None
+    assert firmware_file.app_place(table(*entries)) == firmware_file.NoPlace(
+        "its partition table has no partition for an app")
 
 
 def test_a_slot_at_the_edge_of_the_numbers_is_a_slot():

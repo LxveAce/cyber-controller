@@ -31,7 +31,10 @@ The layout is esptool's and ESP-IDF's:
   partition begins, how large it is, and its name (ESP-IDF, ``gen_esp32part.py``,
   ``STRUCT_FORMAT``). An app is type 0. Its subtype is 0 for the factory app and 0x10 and up
   for the slots that are updated over the air. The data partition of subtype 0 says which slot
-  is started.
+  is started. After the records stands a record that begins EB EB and holds their MD5, unless
+  the table was made without one, and then a record of 0xFF that ends the table
+  (``to_binary``, ``from_binary``). The bootloader starts from no table that fails either,
+  or that has a partition past the flash (ESP-IDF, ``esp_partition_table_verify``).
 - A file in Intel HEX form is text. Each of its lines is a record: a colon, then pairs of
   hexadecimal digits, five pairs at least (intelhex 2.3.0, ``_decode_record``). The records
   carry the addresses their bytes go to. esptool turns a file that begins with a colon and
@@ -41,9 +44,10 @@ The layout is esptool's and ESP-IDF's:
 
 from __future__ import annotations
 
+import hashlib
 import re
 import struct
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Union
 
 from src.core import flash_core
 
@@ -89,6 +93,12 @@ _RECORD_BYTES = 32
 _APP, _DATA = 0x00, 0x01
 _FACTORY, _FIRST_SLOT, _LAST_SLOT = 0x00, 0x10, 0x1F
 _WHICH_SLOT = 0x00
+#: What begins the record that holds the MD5 of a table's records, in its second half, and the
+#: record that ends a table (``gen_esp32part.py``, ``MD5_PARTITION_BEGIN`` and ``from_binary``).
+_MD5_MARK, _END_OF_TABLE = b"\xeb\xeb", b"\xff" * _RECORD_BYTES
+#: How long the data is that says which slot a board starts (``gen_esp32part.py``: "otadata
+#: partition must have size = 0x2000").
+SLOT_DATA_BYTES = 0x2000
 
 #: A first line that has the form of a record of Intel HEX. esptool reads such a file as text,
 #: so a line ends at CR or LF. This takes more files than esptool turns into pieces: esptool
@@ -233,14 +243,37 @@ class AppPlace(NamedTuple):
     name: str
     offset: int
     size: int
-    #: Where the data lies that says which slot the board starts, and how large it is, or None
-    #: when the table has no such partition.
-    which_slot: Optional[tuple]
+    #: Where the data lies that says which slot the board starts, or None when the table has
+    #: no such partition. That data is ``SLOT_DATA_BYTES`` long.
+    which_slot: Optional[int]
 
 
-def app_place(table: bytes) -> Optional[AppPlace]:
-    """Where an app goes by a board's partition table, or None when the table has no partition
-    for one, or is no table.
+class NoPlace(NamedTuple):
+    """Why a board's table gives an app no place. The words are for the person, and go on a
+    sentence about the board."""
+
+    why: str
+
+
+def _wrong_end(table: bytes, records: int) -> str:
+    """What is wrong with the way a table of *records* records ends, or "" when it ends as
+    ESP-IDF's own tool ends one and reads one (``gen_esp32part.py``, ``to_binary`` and
+    ``from_binary``): with the MD5 of its records where a record for that follows them, and
+    then the end mark. The bootloader does not start from a table that ends another way."""
+    at = records * _RECORD_BYTES
+    if table[at:at + 2] == _MD5_MARK:
+        md5 = hashlib.md5(table[:at], usedforsecurity=False).digest()
+        if table[at + _RECORD_BYTES // 2:at + _RECORD_BYTES] != md5:
+            return "its partition table does not match the checksum that stands after it"
+        at += _RECORD_BYTES
+    if table[at:at + _RECORD_BYTES] != _END_OF_TABLE:
+        return "its partition table has no end mark"
+    return ""
+
+
+def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace, NoPlace]:
+    """Where an app goes by a board's partition table, or why that table gives it no place.
+    *flash_bytes* is the size of the board's flash, where the board said it.
 
     It is the factory app where the table has one, and the lowest slot where it has none. That
     is what the bootloader starts when the data that says which slot to start is empty
@@ -248,14 +281,38 @@ def app_place(table: bytes) -> Optional[AppPlace]:
     and else "the first available OTA slot"). A board that was last updated over the air starts
     another slot. So an app that is written here is written together with that data emptied,
     and ``which_slot`` says where it lies.
+
+    The table is what a board holds, and it gives a place only when the board itself would
+    start from it: it ends as a table does, the partitions the app would use can be
+    partitions, the data for the slot is as long as it always is, and no partition reaches
+    past the flash. So no number of the board's is taken for a place or a length before then.
     """
+    table = bytes(table)
     records = partitions(table)
+    if not records:
+        return NoPlace("there is no partition table on it")
+    wrong = _wrong_end(table, len(records))
+    if wrong:
+        return NoPlace(wrong)
     apps = [record for record in records if record.type == _APP and (
         record.subtype == _FACTORY or _FIRST_SLOT <= record.subtype <= _LAST_SLOT)]
     if not apps:
-        return None
+        return NoPlace("its partition table has no partition for an app")
     place = min(apps, key=lambda record: record.subtype)
     which = next((record for record in records
                   if record.type == _DATA and record.subtype == _WHICH_SLOT), None)
-    return AppPlace(place.name, place.offset, place.size,
-                    (which.offset, which.size) if which else None)
+    for used in filter(None, (place, which)):
+        if used.offset < flash_core._PARTITIONS_FROM or used.size == 0:
+            return NoPlace(f"the partition {used.name} of its table is said to begin at "
+                           f"{hex(used.offset)} and to hold {used.size} bytes, and a partition "
+                           f"begins at {hex(flash_core._PARTITIONS_FROM)} or later and holds "
+                           "something")
+    if which and which.size != SLOT_DATA_BYTES:
+        return NoPlace(f"the partition {which.name} of its table, which says which slot is "
+                       f"started, is said to hold {which.size} bytes, and it always holds "
+                       f"{SLOT_DATA_BYTES}")
+    end = max(record.offset + record.size for record in records)
+    if flash_bytes and end > flash_bytes:
+        return NoPlace(f"its partition table reaches {end} bytes into the flash, and the flash "
+                       f"has {flash_bytes}")
+    return AppPlace(place.name, place.offset, place.size, which.offset if which else None)
