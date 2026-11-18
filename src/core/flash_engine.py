@@ -1962,27 +1962,40 @@ class FlashEngine:
 
         A file in Intel HEX form is written neither way. esptool writes such a file where the
         file's own records say, so the app could not say where its bytes go.
+
+        The kept file is copied first, into a folder that only this flash has. Every check is
+        made on that copy and esptool is handed that copy, so what was checked is what is
+        written, whatever happens to the kept file while the board is read.
         """
+        def work() -> FlashOutcome:
+            with tempfile.TemporaryDirectory(prefix="cc-file-") as scratch:
+                return self._flash_a_file(port, name, scratch, progress_callback, baud, place)
+
         return self._on_the_port(
-            port, progress_callback, FlashStatus.FLASHING,
-            lambda: self._flash_a_file(port, name, progress_callback, baud, place),
+            port, progress_callback, FlashStatus.FLASHING, work,
             FlashOutcome(False, wrote=False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
             lambda why: FlashOutcome(False, wrote=None, message=f"Flash failed. {why}"))
 
-    def _flash_a_file(self, port: str, name: str, progress: ProgressCallback | None,
-                      baud: int, place: str) -> FlashOutcome:
+    def _flash_a_file(self, port: str, name: str, scratch: str,
+                      progress: ProgressCallback | None, baud: int, place: str) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> FlashOutcome:
             return self._refused(progress, message, **what)
 
-        path = firmware_files.path_of(name)
-        if path is None:
+        kept = firmware_files.path_of(name)
+        if kept is None:
+            return refused(_no_such_file(name))
+        path = os.path.join(scratch, name)
+        try:
+            shutil.copyfile(kept, path)
+        except FileNotFoundError:
             return refused(_no_such_file(name))
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
-        what = firmware_files.what_is(name)
+        with open(path, "rb") as file:
+            what = firmware_file.read(file.read(firmware_file.HEAD))
         # esptool would write such a file by the file's own addresses, with or without a place.
         if what.kind == firmware_file.INTEL_HEX:
             return refused(_file_in_intel_hex(name))
@@ -2015,7 +2028,7 @@ class FlashEngine:
                 lambda capture: custom.flash_local(
                     port, chip, path, capture, app_offset=hex(app_at), baud=baud,
                     support=files_at or None),
-                flash_mb=board.flash_mb, chip=chip, files=(path,))
+                flash_mb=board.flash_mb, chip=chip)
             if outcome.wrote and not outcome.ok and not outcome.message:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
             return outcome
@@ -2040,11 +2053,11 @@ class FlashEngine:
                 f"at {hex(room.offset)}")
         if room.which_slot is None:
             return write(None, {}, room.offset)
-        with tempfile.TemporaryDirectory(prefix="cc-slot-") as scratch:
-            empty = os.path.join(scratch, "which-slot-emptied.bin")
-            with open(empty, "wb") as f:
-                f.write(b"\xff" * firmware_file.SLOT_DATA_BYTES)
-            return write(None, {hex(room.which_slot): empty}, room.offset)
+        # The name of a kept file ends in .bin, so this is not the copy's.
+        empty = os.path.join(scratch, "which-slot-emptied")
+        with open(empty, "wb") as f:
+            f.write(b"\xff" * firmware_file.SLOT_DATA_BYTES)
+        return write(None, {hex(room.which_slot): empty}, room.offset)
 
     # ── Backup ───────────────────────────────────────────────────────
 

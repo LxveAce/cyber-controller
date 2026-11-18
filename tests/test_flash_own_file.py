@@ -59,17 +59,26 @@ def whole(chip: str = "esp32s3", flash: int = 4 * MIB) -> bytes:
 
 
 class Bench:
-    """A board and an esptool that are stood in for, and what was asked of each."""
+    """A board and an esptool that are stood in for, and what was asked of each.
 
-    def __init__(self, monkeypatch, board, table=FACTORY_ONLY, code=0, table_code=0, verified=True):
+    *while_the_board_is_read* and *while_the_table_is_read* are done in the seconds those two
+    take, as a second page of the person's could do them.
+    """
+
+    def __init__(self, monkeypatch, board, table=FACTORY_ONLY, code=0, table_code=0, verified=True,
+                 while_the_board_is_read=None, while_the_table_is_read=None):
         self.engine, self.asked, self.ran, self.said, self.written = FlashEngine(), [], [], [], {}
         self.busy_while_asked = []
+        #: The file esptool was handed to write: the engine's own copy of the kept file.
+        self.copy = ""
 
         def read_board(port, on_line):
             self.asked.append(port)
             self.busy_while_asked.append(self.engine.is_port_busy(port))
             if board is None:
                 pytest.fail("the board was asked, and it was not to be")
+            if while_the_board_is_read:
+                while_the_board_is_read()
             on_line(READING)
             return flash_core.Board(*board)
 
@@ -77,10 +86,13 @@ class Bench:
             words = list(argv[3:])
             self.ran.append(words)
             if "read_flash" in words:
+                if while_the_table_is_read:
+                    while_the_table_is_read()
                 if table is not None:
                     Path(words[-1]).write_bytes(table)
                 return table_code
             files = words[words.index("detect") + 1:]
+            self.copy = files[-1]
             for place, path in zip(files[::2], files[1::2]):
                 self.written[place] = Path(path).read_bytes()
                 size = len(self.written[place])
@@ -124,15 +136,15 @@ def written(path: str, *before) -> list:
 # -- a whole image --------------------------------------------------------------------------------
 
 def test_a_whole_image_goes_to_the_start_of_the_flash(bench):
-    path = kept(whole("esp32s3"))
+    kept(whole("esp32s3"))
     b = bench(board=("esp32s3", 4))
 
     outcome = b.flash(baud=460800)
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
     assert b.ran == [["--chip", "esp32s3", "--port", PORT, "--baud", "460800", *BEFORE_THE_FILES,
-                      "0x0", path]]
-    assert b.written == {"0x0": Path(path).read_bytes()}
+                      "0x0", b.copy]]
+    assert b.written == {"0x0": whole("esp32s3")}
     assert b.said[0] == (0, READING) and b.said[-1] == (100, "Flash complete")
     assert b.engine.status == FlashStatus.DONE and b.busy_while_asked == [True]
 
@@ -195,16 +207,16 @@ def test_a_file_that_is_longer_than_the_boards_flash_is_not_written(bench):
 
 
 def test_a_board_that_gave_no_size_is_written_and_esptool_is_left_to_judge(bench):
-    path = kept(whole("esp32s3"))
+    kept(whole("esp32s3"))
     b = bench(board=("esp32s3", None))
 
-    assert b.flash().ok is True and b.ran == [written(path, "0x0")]
+    assert b.flash().ok is True and b.ran == [written(b.copy, "0x0")]
 
 
 # -- an app ---------------------------------------------------------------------------------------
 
 def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
-    path = kept(app(9))
+    kept(app(9))
     b = bench(board=("esp32s3", 4), table=FACTORY_ONLY)
 
     outcome = b.flash()
@@ -213,7 +225,7 @@ def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
     table_read, write = b.ran
     assert table_read[:6] == ["--chip", "esp32s3", "--port", PORT, "read_flash", "0x8000"]
     assert table_read[6] == "0xc00" and len(table_read) == 8
-    assert write == written(path, "0x10000")
+    assert write == written(b.copy, "0x10000")
     assert "[file] mine.bin is an app, and goes into the partition factory at 0x10000" in b.lines
     assert not os.path.exists(table_read[7]), "what was read of the board is not left lying"
 
@@ -221,16 +233,16 @@ def test_an_app_goes_into_the_factory_partition_of_the_boards_own_table(bench):
 def test_an_app_goes_into_the_first_slot_and_the_data_that_says_which_slot_is_emptied(bench):
     """A board that was last updated over the air starts its second slot. Written into the
     first with that data left as it was, the app would lie there and the old one would start."""
-    path = kept(app(9))
+    kept(app(9))
     b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
 
     outcome = b.flash()
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
     write = b.ran[1]
-    assert write[:-4] == written(path)[:-1] and write[-4] == "0xf000"
-    assert write[-2:] == ["0x20000", path], "the app is the last thing in the one write"
-    assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": Path(path).read_bytes()}
+    assert write[:-4] == written(b.copy)[:-1] and write[-4] == "0xf000"
+    assert write[-2:] == ["0x20000", b.copy], "the app is the last thing in the one write"
+    assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": app(9)}
     assert not os.path.exists(write[-3]), "the emptied data is not left lying"
     assert "[file] mine.bin is an app, and goes into the partition ota_0 at 0x20000" in b.lines
 
@@ -376,22 +388,22 @@ def test_a_file_that_is_not_known_for_what_it_is_is_not_written(bench, content, 
 @pytest.mark.parametrize("place, at", [("0x8000", "0x8000"), ("32768", "0x8000"), ("0", "0x0"),
                                        ("0X10000", "0x10000"), (" 0x1000 ", "0x1000")])
 def test_with_a_place_a_file_is_written_as_it_is_where_the_place_says(bench, place, at):
-    path = kept(FACTORY_ONLY)
+    kept(FACTORY_ONLY)
     b = bench(table=None)
 
     outcome = b.flash(place=place)
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
-    assert b.ran == [written(path, at)], "one write, and the board's table is not read"
+    assert b.ran == [written(b.copy, at)], "one write, and the board's table is not read"
     assert f"[file] mine.bin is written as it is, from {at} on" in b.lines
 
 
 def test_with_a_place_an_app_is_written_there_and_not_where_the_table_says(bench):
-    path = kept(app(9))
+    kept(app(9))
     b = bench(table=TWO_SLOTS)
 
     assert b.flash(place="0x110000").ok is True
-    assert b.ran == [written(path, "0x110000")]
+    assert b.ran == [written(b.copy, "0x110000")]
 
 
 def test_a_file_for_another_chip_is_not_written_at_a_place_either(bench):
@@ -429,6 +441,69 @@ def test_a_file_that_would_end_past_the_flash_from_its_place_is_not_written(benc
         "one that ends with the flash fits")
 
 
+# -- what was checked is what is written ----------------------------------------------------------
+
+def test_esptool_is_handed_a_copy_that_only_this_flash_has(bench):
+    path = kept(whole("esp32s3"))
+    b = bench()
+
+    assert b.flash().ok is True
+    assert Path(b.copy).name == "mine.bin", "under the name the person knows the file by"
+    assert Path(b.copy).parent != Path(path).parent, "and not in the store"
+    assert b.written == {"0x0": whole("esp32s3")}
+    assert not Path(b.copy).parent.exists(), "nothing of it is left lying"
+    assert Path(path).read_bytes() == whole("esp32s3"), "and the kept file is as it was"
+
+
+def test_a_file_that_is_deleted_while_the_board_is_read_is_written_as_it_was_checked(bench):
+    """The board takes seconds to answer, and the store deletes a file whenever it is asked."""
+    kept(whole("esp32s3"))
+    b = bench(while_the_board_is_read=lambda: firmware_files.delete("mine.bin"))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.written == {"0x0": whole("esp32s3")}
+    assert firmware_files.path_of("mine.bin") is None, "the delete was not kept from happening"
+
+
+def test_a_file_that_is_replaced_while_the_boards_table_is_read_is_not_what_is_written(bench):
+    """A script that builds and flashes in a loop deletes the file and brings the next one
+    under the same name. The second must not be written with the first one's answers: here it
+    would not fit the partition the first was held against."""
+    first, second = app(9), app(9, more=0x300000)
+    kept(first)
+
+    def replace():
+        assert firmware_files.delete("mine.bin")
+        kept(second)
+
+    b = bench(table=FACTORY_ONLY, while_the_table_is_read=replace)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.written == {"0x10000": first}
+    assert Path(firmware_files.path_of("mine.bin")).read_bytes() == second
+
+
+def test_a_file_that_is_gone_when_it_is_copied_is_said_not_to_be_there(bench, monkeypatch):
+    path = kept(app(9))
+    b = bench(board=None)
+
+    def found_and_then_gone(_name):
+        os.remove(path)
+        return path
+
+    monkeypatch.setattr(firmware_files, "path_of", found_and_then_gone)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, message=(
+        "Nothing was written. There is no firmware file called mine.bin."))
+    assert b.ran == [] and b.said == [(0, outcome.message)]
+
+
 # -- a file in Intel HEX form ---------------------------------------------------------------------
 
 @pytest.mark.parametrize("how", [{}, {"place": "0x110000"}], ids=["with no place", "at a place"])
@@ -460,14 +535,14 @@ MAPPED_FROM_FLASH = esp8266_rom_image_bytes((0x40210010, b"\x5a" * 0x100),
 
 
 def test_the_image_the_rom_of_an_esp8266_loads_goes_to_the_start_of_its_flash(bench):
-    path = kept(arduino_esp8266_bytes())
+    kept(arduino_esp8266_bytes())
     b = bench(board=("esp8266", 4))
 
     outcome = b.flash()
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp8266")
     assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
-                      "0x0", path]]
+                      "0x0", b.copy]]
 
 
 @pytest.mark.parametrize("content, found", [
@@ -502,12 +577,12 @@ def test_only_the_image_its_rom_loads_goes_to_the_start_of_an_esp8266(bench, con
 
 
 def test_an_image_a_bootloader_of_an_esp8266_loads_can_be_written_at_a_place(bench):
-    path = kept(BEHIND_A_BOOTLOADER)
+    kept(BEHIND_A_BOOTLOADER)
     b = bench(board=("esp8266", 4))
 
     assert b.flash(place="0x1000").ok is True
     assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
-                      "0x1000", path]]
+                      "0x1000", b.copy]]
 
 
 def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
