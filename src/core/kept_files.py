@@ -90,17 +90,33 @@ class Kept(NamedTuple):
             _KEPT_TO_THE_ACCOUNT.add(d)
         return d
 
-    def free_path(self, stem: str) -> str:
-        """A path in the folder for a new file named for *stem*. A name that is taken gets a
-        number after it, and one that a device has gets an underscore before it. Nothing is
-        made."""
+    def take_name(self, stem: str) -> str:
+        """Take a name in the folder for a new file named for *stem*, and give its path.
+
+        The name is taken by making an empty file under it, in the way that fails when a
+        file of that name is there. So a name is given once, also to two that ask at the
+        same moment. A name that is taken gets a number after it, and one that a device has
+        gets an underscore before it.
+
+        Until the one who asked has put its bytes there, the name is that of an empty file of
+        the folder: it is listed, and a flash or a restore of it writes nothing, because the
+        engine writes no empty file to a board.
+        """
         if is_device_name(stem):
             stem = "_" + stem
-        count, path = 1, os.path.join(self.folder(), stem + self.ending)
-        while os.path.exists(path):
+        folder = self.folder()
+        count, path = 1, os.path.join(folder, stem + self.ending)
+        while True:
+            # Where a folder has the name, Windows refuses with other words than it has for
+            # a name that is taken. So a folder is looked for.
+            if not os.path.isdir(path):
+                try:
+                    with open(path, "xb"):
+                        return path
+                except FileExistsError:
+                    pass
             count += 1
-            path = os.path.join(self.folder(), f"{stem}_{count}{self.ending}")
-        return path
+            path = os.path.join(folder, f"{stem}_{count}{self.ending}")
 
     def path_of(self, name) -> Optional[str]:
         """The path of the file called *name* in the folder, or None when it has none.
