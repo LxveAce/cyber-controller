@@ -21,7 +21,7 @@ from src.security import win_acl
 KEPT = kept_files.Kept("kept-files-of-a-test")
 DEVICES = ["COM3.bin", "com3.bin", "Com9.bin", "COM0.bin", "LPT1.bin", "NUL.bin", "nul.bin",
            "CON.bin", "PRN.bin", "AUX.bin", "AUX.tar.bin", "NUL .bin", "COM\u00b9.bin",
-           "LPT\u00b3.bin", "CONIN$.bin", "CONOUT$.bin"]
+           "COM\u00b2.bin", "LPT\u00b3.bin", "CONIN$.bin", "CONOUT$.bin"]
 NO_DEVICES = ["COM10.bin", "COMX.bin", "COM.bin", "NULL.bin", "CONSOLE.bin",
               "LPT.bin", "xCOM3.bin", "COM3_.bin", "_NUL.bin", "my.COM3.bin"]
 #: What Windows says of a file that another program has open, when it is asked to delete it.
@@ -187,6 +187,7 @@ def test_a_folder_can_keep_files_of_another_ending():
     path = notes.take_name("a")
 
     assert os.path.basename(path) == "a.txt"
+    assert os.path.basename(notes.take_name("a")) == "a_2.txt", "the next of that name too"
     assert notes.path_of("a.txt") == path and notes.path_of("a.bin") is None
     assert KEPT.path_of("a.txt") is None
 
@@ -253,6 +254,12 @@ def test_a_name_with_a_colon_names_no_file_and_the_system_is_not_asked(name, sys
 @pytest.mark.parametrize("name", ["COM3", "NUL", "con", "COM3.bin.meta", "nul.tar.gz"])
 def test_a_devices_name_is_known_with_any_ending_and_with_none(name):
     assert kept_files.is_device_name(name)
+
+
+@pytest.mark.parametrize("name", [" COM3.bin", " NUL", "  con.bin"])
+def test_a_blank_before_a_devices_name_makes_it_another_name(name):
+    """A blank is dropped where it ends a device's name, and nowhere else."""
+    assert not kept_files.is_device_name(name)
 
 
 # -- deleting -------------------------------------------------------------------------------------

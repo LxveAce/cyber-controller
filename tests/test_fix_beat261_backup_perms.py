@@ -27,16 +27,20 @@ def test_secure_helpers_invoke_chmod_and_win_acl(tmp_path, monkeypatch):
 
     secured_dirs: list[str] = []
     restricted: list[str] = []
+    modes: list[tuple[str, int]] = []
     monkeypatch.setattr(win_acl, "secure_dir", lambda p: secured_dirs.append(str(p)) or True)
     monkeypatch.setattr(
         win_acl, "restrict_to_current_user", lambda p, **k: restricted.append(str(p)) or True
     )
+    monkeypatch.setattr(kept_files.os, "chmod", lambda p, mode: modes.append((str(p), mode)))
 
     kept_files.secure_dir(str(d))
     kept_files.secure_file(str(f))
 
     assert str(d) in secured_dirs
     assert str(f) in restricted
+    assert modes == [(str(d), 0o700), (str(f), 0o600)], (
+        "on POSIX the mode is what keeps every other account out")
 
 
 def test_the_helpers_never_stop_a_backup(tmp_path, monkeypatch):
