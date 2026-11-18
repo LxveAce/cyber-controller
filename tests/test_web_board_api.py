@@ -84,7 +84,7 @@ class Engine(FlashEngine):
     def erase_outcome(self, port, progress_callback=None, *, chip="auto"):
         return self._answer("erase", progress_callback, port, chip)
 
-    def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=""):
+    def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None):
         return self._answer("flash-file", progress_callback, port, name, baud, place)
 
 
@@ -566,7 +566,7 @@ def test_a_flash_of_a_file_is_started_and_ends_with_the_engines_record(rig):
         "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
         "success": True, "busy": False, "not_read": "", "chip": "esp32s3", "wrote": True,
         "verified": True}
-    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, "")]
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
     assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
                                               "place": ""})]
     assert r.released == [PORT]
@@ -596,23 +596,27 @@ def test_a_file_the_store_does_not_have_is_not_flashed(rig, name):
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
 
 
-def test_a_file_at_a_place_is_asked_about_before_it_is_written(rig):
+@pytest.mark.parametrize("place", ["0x9000", " 0x9000 ", "36864", 36864])
+def test_a_file_at_a_place_is_asked_about_before_it_is_written(rig, place):
+    """The question says what happens and no more. A file built for another chip is refused
+    at a place as well, so it does not say "whatever it is"."""
     mine()
     r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
 
-    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x9000")
+    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place=place)
 
     assert asked.status_code == 409
     assert asked.get_json() == {
         "error": "confirm_required", "what": "flash-file",
-        "message": (f"This writes mine.bin to the board on {PORT} as it is, from 0x9000 on, "
-                    "whatever it is.")}
+        "message": f"This writes mine.bin to the board on {PORT} as it is, from 0x9000 on."}
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
 
 
-@pytest.mark.parametrize("place, handed_on", [("0x9000", "0x9000"), (" 0x9000 ", "0x9000"),
-                                              (36864, "36864"), (0, "0")])
-def test_a_file_at_a_place_that_is_meant_goes_through_with_the_place(rig, place, handed_on):
+@pytest.mark.parametrize("place, at", [("0x9000", 0x9000), (" 0x9000 ", 0x9000),
+                                       (36864, 0x9000), ("36864", 0x9000), (0, 0), ("0", 0)])
+def test_a_file_at_a_place_that_is_meant_goes_through_with_the_place(rig, place, at):
+    """The engine is handed the place as the number it was read as, and the record says it
+    the way the question did."""
     mine()
     r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
 
@@ -620,20 +624,42 @@ def test_a_file_at_a_place_that_is_meant_goes_through_with_the_place(rig, place,
                   confirm=True).status_code == 200
     r.close()
 
-    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, handed_on)]
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, at)]
+    assert type(r.engine.asked[0][-1]) is int
     assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
-                                              "place": handed_on})]
+                                              "place": hex(at)})]
 
 
-@pytest.mark.parametrize("place", ["", "   ", None, True, False, ["0x0"], {"at": 0}, 1.5])
-def test_what_is_no_place_is_no_place_and_nothing_is_asked_about(rig, place):
+@pytest.mark.parametrize("place", ["", "   ", None])
+def test_what_names_no_place_is_no_place_and_nothing_is_asked_about(rig, place):
     mine()
     r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
 
     assert r.post("/api/flash-file", port=PORT, name="mine.bin", place=place).status_code == 200
     r.close()
 
-    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, "")]
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
+    assert r.records.made[0][1]["place"] == ""
+
+
+@pytest.mark.parametrize("place", [True, False, ["0x0"], {"at": 0}, 1.5, 4096.0, "abc", "1.5",
+                                   "-1", -4096, "0x1001", 4097], ids=repr)
+@pytest.mark.parametrize("meant", [{}, {"confirm": True}], ids=["not said to be meant", "meant"])
+def test_a_place_that_cannot_be_read_is_refused_before_anything_is_asked_or_started(
+        rig, place, meant):
+    """A place that is dropped would leave the file to be written where its kind says, which
+    is another write than the one the request named. And a question about a place that is
+    none asks the person to confirm a write that can never happen."""
+    mine()
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.post("/api/flash-file", port=PORT, name="mine.bin", place=place, **meant)
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": (
+        f"Nothing was written. {place} is no place in a flash. A place is a whole number that "
+        "is a multiple of 0x1000, as in 0x10000.")}
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
 
 
 def test_a_person_who_turned_the_warnings_off_is_not_asked_about_a_place(rig, monkeypatch):
@@ -654,4 +680,4 @@ def test_a_file_is_flashed_at_the_speed_the_person_set(rig, monkeypatch):
     r.post("/api/flash-file", port=PORT, name="mine.bin")
     r.close()
 
-    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 115200, "")]
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 115200, None)]

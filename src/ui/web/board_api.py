@@ -1,17 +1,19 @@
 """The routes for a board on a port: what it is, a backup of its flash, a restore, an erase,
 and a flash of a firmware file of the person's own.
 
-``POST /api/board`` asks the board what it is and answers. The other three take time and go
-the way a flash goes: the request is answered at once with an id, the work runs on a thread of
-its own, and every event it sends carries the port and that id, so that a page can tell whose
-they are. The last event carries the engine's record. Every piece of work that was started
-ends with one, also work that found its port taken by other work, which says ``busy``.
+``POST /api/board`` asks the board what it is and answers. The others that work on a board
+take time and go the way a flash goes: the request is answered at once with an id, the work
+runs on a thread of its own, and every event it sends carries the port and that id, so that a
+page can tell whose they are. The last event carries the engine's record. Every piece of work
+that was started ends with one, also work that found its port taken by other work, which says
+``busy``.
 
 Each route is held to what ``/api/flash`` is held to: a signed-in session, the request token,
 the limit on requests, a port the app knows, a port that is not busy, and a line in the
 activity log. A restore and an erase destroy what is on the board. They ask for the word that
 this is meant, as Recon's scans do, and go through when the request carries it. So does a
-flash of a file at a place the request names, which writes the file there whatever it is.
+flash of a file at a place the request names, which writes the file there and not where its
+kind would put it.
 """
 from __future__ import annotations
 
@@ -191,7 +193,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def api_flash_file():
         """Write a firmware file of the store to the board on a port. The file says what it is,
         and that decides where it goes. With ``place`` it is written as it is where the place
-        says, and that is asked about first."""
+        says, and that is asked about first. A place that is none is refused before anything
+        is asked about, logged or started."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -201,20 +204,19 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         name = str(data.get("name", ""))
         if firmware_files.path_of(name) is None:
             return jsonify({"error": f"There is no firmware file called {name}."}), 404
-        place = data.get("place")
-        if isinstance(place, int) and not isinstance(place, bool):
-            place = str(place)
-        place = place.strip() if isinstance(place, str) else ""
-        if place:
+        try:
+            at = flash_engine.place_named(data.get("place"))
+        except flash_engine.NotAPlace as none:
+            return jsonify({"error": str(none)}), 400
+        if at is not None:
             wrong = not_meant(data, "flash-file", (
-                f"This writes {name} to the board on {port} as it is, from {place} on, whatever "
-                "it is."))
+                f"This writes {name} to the board on {port} as it is, from {hex(at)} on."))
             if wrong:
                 return wrong
-        audit("flash_file", user=session.get("user"), port=port, name=name, place=place)
+        audit("flash_file", user=session.get("user"), port=port, name=name,
+              place="" if at is None else hex(at))
         speed = baud()
         return started(
             "flash_file_progress", port, "flash-file",
-            lambda progress: engine.flash_file_outcome(port, name, progress, baud=speed,
-                                                       place=place),
+            lambda progress: engine.flash_file_outcome(port, name, progress, baud=speed, place=at),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})

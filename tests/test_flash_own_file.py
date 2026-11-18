@@ -34,6 +34,10 @@ FACTORY_ONLY = binary_partition_table(4 * MIB)
 TWO_SLOTS = binary_partition_table(8 * MIB)
 BEFORE_THE_FILES = ["--before", "default_reset", "--after", "hard_reset", "write_flash", "-z",
                     "--flash_size", "detect"]
+#: A write at a place leaves an image's header as the file has it.
+AS_IT_IS = ["write_flash", "-z", "--flash_size", "keep"]
+NO_PLACE = ("Nothing was written. {} is no place in a flash. A place is a whole number that is a "
+            "multiple of 0x1000, as in 0x10000.")
 REASONS = (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL, flash_core.UNKNOWN_CHIP,
            flash_core.NOT_READ)
 
@@ -91,7 +95,7 @@ class Bench:
                 if table is not None:
                     Path(words[-1]).write_bytes(table)
                 return table_code
-            files = words[words.index("detect") + 1:]
+            files = words[words.index("--flash_size") + 2:]
             self.copy = files[-1]
             for place, path in zip(files[::2], files[1::2]):
                 self.written[place] = Path(path).read_bytes()
@@ -131,6 +135,11 @@ def written(path: str, *before) -> list:
     """The words esptool is handed for a write of the file at *path* to an ESP32-S3."""
     return ["--chip", "esp32s3", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES, *before,
             path]
+
+
+def written_as_it_is(path: str, at: str, chip: str = "esp32s3") -> list:
+    """The words esptool is handed for a write of the file at *path* at a place."""
+    return ["--chip", chip, "--port", PORT, "--baud", "921600", *AS_IT_IS, at, path]
 
 
 # -- a whole image --------------------------------------------------------------------------------
@@ -206,7 +215,9 @@ def test_a_file_that_is_longer_than_the_boards_flash_is_not_written(bench):
     assert b.ran == []
 
 
-def test_a_board_that_gave_no_size_is_written_and_esptool_is_left_to_judge(bench):
+def test_a_whole_image_is_written_to_a_board_that_gave_no_size(bench):
+    """Nothing holds the image against such a board: the app has no size to hold it against,
+    and esptool 5 checks no file against a flash whose size it could not read."""
     kept(whole("esp32s3"))
     b = bench(board=("esp32s3", None))
 
@@ -385,16 +396,21 @@ def test_a_file_that_is_not_known_for_what_it_is_is_not_written(bench, content, 
     assert b.ran == []
 
 
-@pytest.mark.parametrize("place, at", [("0x8000", "0x8000"), ("32768", "0x8000"), ("0", "0x0"),
-                                       ("0X10000", "0x10000"), (" 0x1000 ", "0x1000")])
+@pytest.mark.parametrize("place, at", [
+    ("0x8000", "0x8000"), ("32768", "0x8000"), ("0", "0x0"), ("0X10000", "0x10000"),
+    (" 0x1000 ", "0x1000"), (0x9000, "0x9000"), (0, "0x0"), ("0x3ff000", "0x3ff000")])
 def test_with_a_place_a_file_is_written_as_it_is_where_the_place_says(bench, place, at):
+    """With ``keep``: told to detect the flash size, esptool sets it in the header of an image
+    that is written at the chip's bootloader place, and the file's bytes would not be the
+    board's."""
     kept(FACTORY_ONLY)
     b = bench(table=None)
 
     outcome = b.flash(place=place)
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
-    assert b.ran == [written(b.copy, at)], "one write, and the board's table is not read"
+    assert b.ran == [written_as_it_is(b.copy, at)], "one write, and the table is not read"
+    assert b.written == {at: FACTORY_ONLY}
     assert f"[file] mine.bin is written as it is, from {at} on" in b.lines
 
 
@@ -403,7 +419,30 @@ def test_with_a_place_an_app_is_written_there_and_not_where_the_table_says(bench
     b = bench(table=TWO_SLOTS)
 
     assert b.flash(place="0x110000").ok is True
-    assert b.ran == [written(b.copy, "0x110000")]
+    assert b.ran == [written_as_it_is(b.copy, "0x110000")]
+
+
+@pytest.mark.parametrize("place", ["", "   ", None])
+def test_what_names_no_place_leaves_the_file_to_go_where_it_belongs(bench, place):
+    kept(whole("esp32s3"))
+    b = bench()
+
+    assert b.flash(place=place).ok is True and b.ran == [written(b.copy, "0x0")]
+
+
+def test_with_a_place_nothing_is_written_to_a_board_that_did_not_say_how_large_its_flash_is(
+        bench):
+    """esptool 5 holds no file against a flash whose size it could not read, so nobody would
+    know whether the write ends inside the flash."""
+    kept(FACTORY_ONLY)
+    b = bench(board=("esp32s3", None))
+
+    outcome = b.flash(place="0x10000")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. The board on {PORT} did not say how large its flash is, so "
+        "nothing can tell whether mine.bin would end inside it from 0x10000 on."))
+    assert b.ran == [] and b.said[-1] == (0, outcome.message)
 
 
 def test_a_file_for_another_chip_is_not_written_at_a_place_either(bench):
@@ -415,30 +454,46 @@ def test_a_file_for_another_chip_is_not_written_at_a_place_either(bench):
     assert b.ran == []
 
 
-@pytest.mark.parametrize("place", ["up", "0x", "-1", "-0x10", "1.5", "0x1g", "ten"])
+@pytest.mark.parametrize("place", [
+    "up", "0x", "-1", "-0x10", "-4096", "1.5", "0x1g", "ten", "4096.0", "0x1000 0x2000",
+    -4096, -1, 1.5, 4096.0, True, False, ["0x1000"], {"at": 4096}, ("0x1000",)],
+    ids=repr)
 def test_what_is_no_place_in_a_flash_is_refused_and_the_board_is_not_asked(bench, place):
     kept(app(9))
     b = bench(board=None)
 
     outcome = b.flash(place=place)
 
-    assert outcome == FlashOutcome(False, wrote=False, message=(
-        f"Nothing was written. {place} is no place in a flash. A place is a number, as in "
-        "0x10000."))
+    assert outcome == FlashOutcome(False, wrote=False, message=NO_PLACE.format(place))
+    assert b.ran == []
+
+
+@pytest.mark.parametrize("place", ["1", "0x1001", "0xfff", "4095", "0x10800", 1, 0x10001, 2048])
+def test_a_place_inside_a_sector_is_no_place(bench, place):
+    """esptool erases whole sectors of 0x1000 bytes. A write that begins inside one erases
+    what lies before it in that sector, which nobody named."""
+    kept(app(9))
+    b = bench(board=None)
+
+    assert b.flash(place=place).message == NO_PLACE.format(place)
     assert b.ran == []
 
 
 def test_a_file_that_would_end_past_the_flash_from_its_place_is_not_written(bench):
-    kept(b"\x00" * 4096)
+    kept(b"\x00" * 4097)
     b = bench(board=("esp32s3", 4))
 
-    outcome = b.flash(place=hex(4 * MIB - 4095))
+    outcome = b.flash(place=hex(4 * MIB - 4096))
 
-    assert outcome.message == ("Nothing was written. mine.bin holds 4096 bytes from 0x3ff001 on, "
+    assert outcome.message == ("Nothing was written. mine.bin holds 4097 bytes from 0x3ff000 on, "
                                f"and the board has 4MB of flash, which is {4 * MIB}.")
     assert b.ran == []
-    assert bench(board=("esp32s3", 4)).flash(place=hex(4 * MIB - 4096)).ok is True, (
-        "one that ends with the flash fits")
+
+
+def test_a_file_that_ends_with_the_flash_from_its_place_is_written(bench):
+    kept(b"\x00" * 4096)
+
+    assert bench(board=("esp32s3", 4)).flash(place=hex(4 * MIB - 4096)).ok is True
 
 
 # -- what was checked is what is written ----------------------------------------------------------
@@ -581,8 +636,7 @@ def test_an_image_a_bootloader_of_an_esp8266_loads_can_be_written_at_a_place(ben
     b = bench(board=("esp8266", 4))
 
     assert b.flash(place="0x1000").ok is True
-    assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
-                      "0x1000", b.copy]]
+    assert b.ran == [written_as_it_is(b.copy, "0x1000", chip="esp8266")]
 
 
 def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):

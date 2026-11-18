@@ -287,9 +287,42 @@ def _file_past_the_end(name: str, size: int, at: int, flash_mb: int) -> str:
             f"{flash_mb}MB of flash, which is {flash_mb * 1024 * 1024}.")
 
 
-def _no_place(place: str) -> str:
-    return (f"Nothing was written. {place} is no place in a flash. A place is a number, as in "
-            "0x10000.")
+#: esptool erases flash in sectors of this size (its ``FLASH_SECTOR_SIZE``).
+_SECTOR_BYTES = 0x1000
+
+
+def _no_place(place) -> str:
+    return (f"Nothing was written. {place} is no place in a flash. A place is a whole number "
+            f"that is a multiple of {hex(_SECTOR_BYTES)}, as in 0x10000.")
+
+
+def _no_flash_size_for_a_place(name: str, port: str, at: int) -> str:
+    return (f"Nothing was written. The board on {port} did not say how large its flash is, so "
+            f"nothing can tell whether {name} would end inside it from {hex(at)} on.")
+
+
+class NotAPlace(ValueError):
+    """What was named as a place in a flash is none. What it says is for the person."""
+
+
+def place_named(place) -> Optional[int]:
+    """Where in a flash *place* says a file is to be written, or None when it names no place.
+    Raises ``NotAPlace`` for anything else. A request and the engine both read a place here.
+
+    None names no place, and neither does text with nothing in it. A place is a whole number,
+    or text that reads as one the way esptool reads an address. It is zero or more, and a
+    multiple of 0x1000: esptool erases whole sectors of that size, so a write that began
+    inside one would erase what lies before it there.
+    """
+    if place is None or (isinstance(place, str) and not place.strip()):
+        return None
+    try:
+        at = place if type(place) is int else int(place, 0)
+    except (TypeError, ValueError):
+        raise NotAPlace(_no_place(place)) from None
+    if at < 0 or at % _SECTOR_BYTES:
+        raise NotAPlace(_no_place(place))
+    return at
 
 
 def _table_not_read(port: str) -> str:
@@ -1945,7 +1978,7 @@ class FlashEngine:
 
     def flash_file_outcome(self, port: str, name: str,
                            progress_callback: ProgressCallback | None = None, *,
-                           baud: int = 921600, place: str = "") -> FlashOutcome:
+                           baud: int = 921600, place=None) -> FlashOutcome:
         """Write the firmware file kept as *name* to the board on *port*, and say what it came
         to.
 
@@ -1957,8 +1990,12 @@ class FlashEngine:
 
         Nothing is written when the store has no such file, when the file is empty, when the
         board cannot be read, when the file was built for another chip than the board is, when
-        it does not fit, and when it is not known for what it is. With *place*, the file is
-        written as it is where *place* says, whatever it is. A caller asks the person first.
+        it does not fit, and when it is not known for what it is.
+
+        With *place* (``place_named`` says what one is), the file is written where the place
+        says and not where its kind would put it, with the bytes it has. The checks stay: the
+        file was not built for another chip, and it ends inside the flash. So a board that did
+        not say how large its flash is gets nothing at a place. A caller asks the person first.
 
         A file in Intel HEX form is written neither way. esptool writes such a file where the
         file's own records say, so the app could not say where its bytes go.
@@ -1978,7 +2015,7 @@ class FlashEngine:
             lambda why: FlashOutcome(False, wrote=None, message=f"Flash failed. {why}"))
 
     def _flash_a_file(self, port: str, name: str, scratch: str,
-                      progress: ProgressCallback | None, baud: int, place: str) -> FlashOutcome:
+                      progress: ProgressCallback | None, baud: int, place) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> FlashOutcome:
@@ -1999,14 +2036,10 @@ class FlashEngine:
         # esptool would write such a file by the file's own addresses, with or without a place.
         if what.kind == firmware_file.INTEL_HEX:
             return refused(_file_in_intel_hex(name))
-        at = None
-        if place:
-            try:
-                at = int(str(place), 0)
-            except ValueError:
-                return refused(_no_place(place))
-            if at < 0:
-                return refused(_no_place(place))
+        try:
+            at = place_named(place)
+        except NotAPlace as none:
+            return refused(str(none))
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return refused(_board_not_read(port, board), not_read=board.why)
@@ -2020,22 +2053,32 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
-        def write(image, files_at: dict, app_at: int) -> FlashOutcome:
+        def write(image, files_at: dict, app_at: int, run=None) -> FlashOutcome:
+            """Write the copy at *app_at* with *files_at* beside it, as a firmware of the list
+            is written, or the way *run* writes it."""
             if board.flash_mb and app_at + size > board.flash_mb * 1024 * 1024:
                 return refused(_file_past_the_end(name, size, app_at, board.flash_mb), chip=chip)
             outcome = self._flash_with_size_warning(
                 image, heard, progress,
-                lambda capture: custom.flash_local(
+                run or (lambda capture: custom.flash_local(
                     port, chip, path, capture, app_offset=hex(app_at), baud=baud,
-                    support=files_at or None),
+                    support=files_at or None)),
                 flash_mb=board.flash_mb, chip=chip)
             if outcome.wrote and not outcome.ok and not outcome.message:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
             return outcome
 
         if at is not None:
+            # esptool holds no file against a flash whose size it could not read.
+            if not board.flash_mb:
+                return refused(_no_flash_size_for_a_place(name, port, at), chip=chip)
             on_line(f"[file] {name} is written as it is, from {hex(at)} on")
-            return write(None, {}, at)
+            # ``keep``: told to detect the size of the flash, esptool sets it in the header of
+            # an image that is written at the chip's bootloader place.
+            return write(None, {}, at, lambda capture: flash_core._run_stream(
+                flash_core.esptool_argv(
+                    "--chip", chip, "--port", port, "--baud", str(baud),
+                    "write_flash", "-z", "--flash_size", "keep", hex(at), path), capture))
         if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
             return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
