@@ -60,10 +60,12 @@ class Records:
 
 
 class Rig:
-    def __init__(self, signed_in=True):
+    def __init__(self, signed_in=True, **how):
         self.records = Records()
+        # host_shell_loopback is how the launcher says the app is open to this computer only.
+        how.setdefault("host_shell_loopback", True)
         self.app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
-                                    audit=self.records)
+                                    audit=self.records, **how)
         self.client = self.app.test_client()
         if signed_in:
             with self.client.session_transaction() as sess:
@@ -270,6 +272,53 @@ def test_the_limit_on_requests_holds_for_a_file(rig):
 
     assert answers[:60] == [200] * 60 and answers[60] == 429
     assert len(in_the_store()) == 60
+
+
+# -- only at this computer ------------------------------------------------------------------------
+
+NOT_HERE = {"error": "not_here", "message": (
+    "A firmware file is handed over only at this computer: in the app's own window, or in a "
+    "browser on it while the app is open to this computer alone.")}
+
+
+@pytest.mark.parametrize("how", [
+    {"environ_base": {"REMOTE_ADDR": "192.168.1.50"}},
+    {"headers": {**TOKEN, **BYTES, "X-Forwarded-For": "127.0.0.1"}},
+    {"headers": {**TOKEN, **BYTES, "X-Real-IP": "127.0.0.1"}},
+], ids=["from another computer", "passed on by a proxy", "passed on under another name"])
+def test_a_file_is_not_handed_over_from_anywhere_but_this_computer(rig, how):
+    r = rig()
+
+    answer = r.send(b"x", environ_overrides={"wsgi.input": NotToBeRead(b"x")}, **how)
+
+    assert (answer.status_code, answer.get_json()) == (403, NOT_HERE)
+    assert in_the_store() == [] and r.records.made == []
+
+
+@pytest.mark.parametrize("how", [{"host_shell_loopback": False},
+                                 {"trusted_proxies": ["127.0.0.1"]}],
+                         ids=["open to the network", "behind a proxy"])
+def test_an_app_that_is_not_open_to_this_computer_alone_takes_no_file(rig, how):
+    """Its list and its delete stay open to a signed-in session, as a flash from the list is."""
+    firmware_files.take("mine.bin", 1, io.BytesIO(b"x").read)
+    r = rig(**how)
+
+    answer = r.send(b"x")
+
+    assert (answer.status_code, answer.get_json()) == (403, NOT_HERE)
+    assert in_the_store() == ["mine.bin"] and r.records.made == []
+    assert [row["name"] for row in r.client.get(FILES).get_json()["files"]] == ["mine.bin"]
+    assert r.client.delete(f"{FILES}/mine.bin", headers=TOKEN).status_code == 200
+    assert in_the_store() == []
+
+
+def test_the_token_is_asked_for_before_the_computer(rig):
+    """A request with no token is answered as every such request is, wherever it came from."""
+    r = rig()
+
+    answer = r.send(b"x", headers=BYTES, environ_base={"REMOTE_ADDR": "192.168.1.50"})
+
+    assert answer.status_code == 403 and answer.get_json() is None
 
 
 # -- a file that stops arriving -------------------------------------------------------------------

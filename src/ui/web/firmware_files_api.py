@@ -14,6 +14,11 @@ app's close without end. One that keeps bringing bytes, however slowly, is not e
 Each route is held to a signed-in session and the request token. The token of the route that
 takes a file is looked for in the request's header only, so that the body is not read to find
 one.
+
+A file is handed over only at this computer: the app open to this computer alone, the request
+from this computer, and no proxy in between. A signed-in device on the network lists the files
+and deletes one, and brings none: with a file of its own choosing and a place of its own
+choosing it could put anything on a board that is plugged into this computer.
 """
 from __future__ import annotations
 
@@ -22,6 +27,7 @@ from typing import Callable, Optional
 from flask import jsonify, request, session
 
 from src.core import firmware_files
+from src.ui.web.gate_api import asked_here, refusals
 
 _MEDIA_TYPE = "application/octet-stream"
 #: How long the next bytes of a file are waited for. A sender that brings nothing for this
@@ -48,8 +54,10 @@ def declared_length(raw, most: int) -> Optional[int]:
 
 
 def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
-             audit: Callable[..., None], limited: Callable[[], bool]) -> None:
-    """Add the routes to *app*. Everything they need of the app is handed in."""
+             audit: Callable[..., None], limited: Callable[[], bool],
+             local_only: bool, behind_proxy: bool) -> None:
+    """Add the routes to *app*. Everything they need of the app is handed in.
+    ``gate_api.asked_here`` says what the two flags mean."""
 
     def no_such(name: str):
         return jsonify({"error": f"There is no firmware file called {name}."}), 404
@@ -57,9 +65,11 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
     @app.route("/api/firmware-files", methods=["POST"])
     @requires_auth
     @requires_csrf_header
+    @refusals
     def api_firmware_file_take():
         """Take the bytes of the request into the store as a firmware file, and say what it is.
         The name the file came with is in the address, as ``name``."""
+        asked_here(local_only, behind_proxy, "A firmware file is handed over")
         if limited():
             return jsonify({"error": "rate limited"}), 429
         if (request.content_type or "").split(";", 1)[0].strip().lower() != _MEDIA_TYPE:
