@@ -165,12 +165,12 @@ def _is_loaded_by_the_rom_of_an_esp8266(head: bytes) -> bool:
             return False
         address, length = struct.unpack_from("<II", head, at)
         at += 8
-        if (not _ROM_LOADS_FROM <= address <= _ROM_LOADS_TO or length > _ROM_SEGMENT_MOST
-                or len(head) < at + length):
+        if not _ROM_LOADS_FROM <= address <= _ROM_LOADS_TO or length > _ROM_SEGMENT_MOST:
             return False
         for byte in head[at:at + length]:
             checksum ^= byte
         at += length
+    # A segment that runs past the end of the file leaves no checksum to find there.
     at += 15 - at % 16
     return len(head) > at and head[at] == checksum
 
@@ -287,7 +287,6 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
     partitions, the data for the slot is as long as it always is, and no partition reaches
     past the flash. So no number of the board's is taken for a place or a length before then.
     """
-    table = bytes(table)
     records = partitions(table)
     if not records:
         return NoPlace("there is no partition table on it")
