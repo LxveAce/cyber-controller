@@ -43,8 +43,6 @@ BEFORE_THE_FILES = ["--before", "default_reset", "--after", "hard_reset", "write
 AS_IT_IS = ["write_flash", "-z", "--flash_size", "keep"]
 NO_PLACE = ("Nothing was written. {} is no place in a flash. A place is a whole number that is a "
             "multiple of 0x1000, as in 0x10000.")
-REASONS = (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL, flash_core.UNKNOWN_CHIP,
-           flash_core.NOT_READ)
 
 
 @pytest.fixture(autouse=True)
@@ -728,15 +726,30 @@ def test_a_file_with_nothing_in_it_is_not_flashed(bench):
                                  "there is nothing in it to write.")
 
 
-@pytest.mark.parametrize("why", REASONS)
-def test_nothing_is_written_to_a_board_that_cannot_be_read(bench, why):
+@pytest.mark.parametrize("why, words", [
+    (flash_core.NO_ANSWER, "Nothing was written. The board did not answer, so its chip is not "
+                           "known. Hold BOOT while you press Flash, and check the cable and the "
+                           "port."),
+    (flash_core.NO_PORT, f"Nothing was written. The port {PORT} could not be opened, so the "
+                         "board was not asked. Another program may have it open, or the board "
+                         "is no longer plugged in. The system said: its own word"),
+    (flash_core.NO_TOOL, "Nothing was written. esptool could not be started, so the board was "
+                         "not asked. It said: its own word"),
+    (flash_core.UNKNOWN_CHIP, "Nothing was written. The board answered, and its chip is not one "
+                              "this esptool knows. esptool said: its own word"),
+    (flash_core.NOT_READ, "Nothing was written. esptool could not read the board. It said: its "
+                          "own word"),
+])
+def test_nothing_is_written_to_a_board_that_cannot_be_read(bench, why, words):
+    """Each reason in the words a flash has for it: holding BOOT helps a board that did not
+    answer and no other."""
     kept(whole("esp32s3"))
     b = bench(board=(None, None, why, "its own word"))
 
     outcome = b.flash()
 
-    assert outcome == FlashOutcome(False, wrote=False, message=b.said[-1][1], not_read=why)
-    assert outcome.message.startswith("Nothing was written. ") and b.ran == []
+    assert outcome == FlashOutcome(False, wrote=False, message=words, not_read=why)
+    assert b.said[-1] == (0, words) and b.ran == []
 
 
 def test_a_write_that_esptool_could_not_do_is_a_flash_that_failed(bench):

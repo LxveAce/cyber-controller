@@ -350,14 +350,22 @@ def test_every_file_esptool_would_convert_is_named_intel_hex(tmp_path):
 
 # -- held against esptool -------------------------------------------------------------------------
 
-def test_every_chip_number_is_the_one_esptool_has():
+def test_every_chip_number_is_the_one_the_installed_esptool_has_for_that_family():
+    """Held for the families both know. The app takes every esptool from 4.7 on, and an
+    older one has fewer families than the app's table. A family esptool has and the table has
+    not is another matter: that one is named, for somebody to add it."""
     targets = pytest.importorskip("esptool.targets")
-    theirs = {loader.IMAGE_CHIP_ID: loader.CHIP_NAME.replace("-", "").lower()
+    theirs = {loader.CHIP_NAME.replace("-", "").lower(): loader.IMAGE_CHIP_ID
               for loader in vars(targets).values()
               if isinstance(loader, type) and getattr(loader, "IMAGE_CHIP_ID", None) is not None}
+    ours = {chip: number for number, chip in firmware_file.CHIP_BY_NUMBER.items()}
+    both = sorted(set(ours) & set(theirs))
+    only_esptool = sorted(set(theirs) - set(ours))
 
-    assert len(theirs) >= 14, "esptool's families were not found"
-    assert firmware_file.CHIP_BY_NUMBER == theirs
+    assert both, "the installed esptool and this app have no family in common"
+    assert {chip: ours[chip] for chip in both} == {chip: theirs[chip] for chip in both}
+    assert not only_esptool, (
+        f"the installed esptool has families with no number here: {only_esptool}")
 
 
 def test_every_chip_with_a_number_is_one_the_flash_core_reads():
