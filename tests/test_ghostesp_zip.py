@@ -1,6 +1,6 @@
 """GhostESP ships per-board .zip bundles (each with a flashable merged.bin), not bare
 .bin assets. These tests cover the zip-aware variant discovery + the download_and_extract
-helper, with _http_get / _github_latest mocked (no network, no hardware)."""
+helper, with GitHub's opener / _github_latest mocked (no network, no hardware)."""
 from __future__ import annotations
 
 import io
@@ -10,6 +10,7 @@ import zipfile
 import pytest
 
 from src.core import flash_core
+from tests.github_stand_in import serve
 
 
 def _make_zip(member: str = "merged.bin", data: bytes = b"MERGEDBIN" * 100) -> bytes:
@@ -24,9 +25,9 @@ def _make_zip(member: str = "merged.bin", data: bytes = b"MERGEDBIN" * 100) -> b
 
 def test_download_and_extract_pulls_member(tmp_path, monkeypatch):
     payload = b"MERGEDBIN" * 100
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: _make_zip(data=payload))
+    serve(monkeypatch, {"https://github.com/x/y/esp32s3-generic.zip": _make_zip(data=payload)})
     out = flash_core.download_and_extract(
-        "https://example/esp32s3-generic.zip", str(tmp_path),
+        "https://github.com/x/y/esp32s3-generic.zip", str(tmp_path),
         "esp32s3-generic.zip", "merged.bin", lambda s: None)
     assert os.path.isfile(out)
     with open(out, "rb") as fh:
@@ -39,19 +40,19 @@ def test_download_and_extract_matches_member_by_basename(tmp_path, monkeypatch):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("build/out/merged.bin", b"NESTED")
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: buf.getvalue())
+    serve(monkeypatch, {"https://github.com/x/y/x.zip": buf.getvalue()})
     out = flash_core.download_and_extract(
-        "https://example/x.zip", str(tmp_path), "x.zip", "merged.bin", lambda s: None)
+        "https://github.com/x/y/x.zip", str(tmp_path), "x.zip", "merged.bin", lambda s: None)
     assert os.path.realpath(out).startswith(os.path.realpath(str(tmp_path)))
     with open(out, "rb") as fh:
         assert fh.read() == b"NESTED"
 
 
 def test_download_and_extract_missing_member_raises(tmp_path, monkeypatch):
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: _make_zip(member="other.bin"))
-    with pytest.raises(ValueError):
+    serve(monkeypatch, {"https://github.com/x/y/x.zip": _make_zip(member="other.bin")})
+    with pytest.raises(ValueError, match="has no member named 'merged.bin'"):
         flash_core.download_and_extract(
-            "https://example/x.zip", str(tmp_path), "x.zip", "merged.bin", lambda s: None)
+            "https://github.com/x/y/x.zip", str(tmp_path), "x.zip", "merged.bin", lambda s: None)
 
 
 def test_ghostesp_zip_variant_discovery(monkeypatch):

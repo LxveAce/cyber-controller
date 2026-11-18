@@ -7,6 +7,7 @@ import io
 import zipfile
 
 from src.core import flash_core
+from tests.github_stand_in import serve
 
 
 def test_meshtastic_chip_zip_discovery(monkeypatch):
@@ -89,17 +90,12 @@ def test_download_and_extract_reuses_cache(tmp_path, monkeypatch):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("firmware-heltec-v3-2.7.15.abc.bin", b"FACTORY")
-    calls = {"n": 0}
-
-    def fake_http(url):
-        calls["n"] += 1
-        return buf.getvalue()
-
-    monkeypatch.setattr(flash_core, "_http_get", fake_http)
-    a = flash_core.download_and_extract("u", str(tmp_path), "firmware-esp32s3-2.7.15.abc.zip",
+    u = "https://github.com/x/y/firmware-esp32s3-2.7.15.abc.zip"
+    github = serve(monkeypatch, {u: buf.getvalue()})
+    a = flash_core.download_and_extract(u, str(tmp_path), "firmware-esp32s3-2.7.15.abc.zip",
                                         "firmware-heltec-v3-2.7.15.abc.bin", lambda s: None)
-    b = flash_core.download_and_extract("u", str(tmp_path), "firmware-esp32s3-2.7.15.abc.zip",
+    b = flash_core.download_and_extract(u, str(tmp_path), "firmware-esp32s3-2.7.15.abc.zip",
                                         "firmware-heltec-v3-2.7.15.abc.bin", lambda s: None)
-    assert calls["n"] == 1  # the second call reused the cached chip zip (no re-download)
+    assert github.asked == [u]  # the second call reused the cached chip zip (no re-download)
     with open(a, "rb") as fa, open(b, "rb") as fb:
         assert fa.read() == fb.read() == b"FACTORY"

@@ -1,0 +1,618 @@
+"""A download is written as it arrives, and what is taken has limits.
+
+``src/core/downloads.py`` and the three functions of the flash core that fetch through it.
+GitHub is stood in for (``tests/github_stand_in.py``): nothing is fetched, no tool is started
+and no board is asked. The folder is the store of the suite's throwaway home, looked at before
+it is emptied.
+"""
+from __future__ import annotations
+
+import errno
+import io
+import os
+import re
+import shutil
+import time
+import urllib.error
+import zipfile
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import downloads, flash_core, flash_engine
+from src.core.downloads import MIB, Refused
+from src.security import win_acl
+from tests.github_stand_in import Answer, serve
+
+FILE = "https://github.com/someone/firmware/releases/download/v1/fw.bin"
+ARCHIVE = "https://github.com/someone/firmware/releases/download/v1/board.zip"
+API = "https://api.github.com/repos/someone/firmware/releases/latest"
+
+
+@pytest.fixture(autouse=True)
+def an_empty_store():
+    folder = Path(downloads.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+    flash_core._downloaded_paths.clear()
+
+
+def in_the_store() -> list:
+    return sorted(os.listdir(downloads.folder()))
+
+
+def kept(name: str, content: bytes = b"x", age: float = 0.0) -> str:
+    path = os.path.join(downloads.folder(), name)
+    Path(path).write_bytes(content)
+    then = time.time() - age
+    os.utime(path, (then, then))
+    return path
+
+
+def download(address: str = FILE, name: str = "fw.bin", lines=None) -> str:
+    said = [] if lines is None else lines
+    return flash_core.download_to(address, flash_core.cache_dir(), name, said.append)
+
+
+def build(address: str = FILE, name: str = "fw.bin", **says) -> dict:
+    return {"name": name, "url": address, "chip": "esp32", "label": "A board", **says}
+
+
+def of_build(a_build: dict, lines=None) -> str:
+    said = [] if lines is None else lines
+    return flash_core.download_variant_image(a_build, flash_core.cache_dir(), said.append)
+
+
+def archive_of(members: dict) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in members.items():
+            z.writestr(name, content)
+    return buffer.getvalue()
+
+
+def member_of(address: str = ARCHIVE, member: str = "app.bin", lines=None) -> str:
+    said = [] if lines is None else lines
+    return flash_core.download_and_extract(address, flash_core.cache_dir(), "board.zip", member,
+                                           said.append)
+
+
+class Watched(Answer):
+    """An answer that notes what a test wants to know each time a piece is asked for."""
+
+    def __init__(self, body: bytes, look, **how):
+        super().__init__(body, **how)
+        self.look, self.seen = look, []
+
+    def read(self, most: int = -1) -> bytes:
+        self.seen.append(self.look())
+        return super().read(most)
+
+
+# -- as it arrives --------------------------------------------------------------------------------
+
+def test_a_file_is_asked_for_in_pieces_and_never_whole(monkeypatch):
+    body = bytes(range(256)) * 1200
+    answer = Answer(body, piece=100_000)
+    serve(monkeypatch, {FILE: answer})
+
+    path = download()
+
+    assert Path(path).read_bytes() == body and path == os.path.join(downloads.folder(), "fw.bin")
+    assert answer.asked_for and all(0 < asked <= 64 * 1024 for asked in answer.asked_for), (
+        "no read asks for the whole body")
+    assert answer.closed
+
+
+def test_a_file_has_its_name_only_when_it_is_whole(monkeypatch):
+    answer = Watched(b"x" * 10_000, in_the_store)
+    serve(monkeypatch, {FILE: answer})
+
+    download()
+
+    (arriving,) = {name for listing in answer.seen for name in listing}
+    assert re.fullmatch(r"[0-9a-f]{16}\.part", arriving), "while it arrives it has another name"
+    assert in_the_store() == ["fw.bin"]
+
+
+def test_a_file_is_kept_to_the_account_from_its_first_byte(monkeypatch):
+    secured: list = []
+    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+                        lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
+    answer = Watched(b"x" * 100, lambda: list(secured))
+    serve(monkeypatch, {FILE: answer})
+
+    download()
+
+    (arriving,) = [name for name in answer.seen[0] if name != "downloads"]
+    assert arriving.endswith(".part")
+
+
+def test_a_file_takes_the_place_of_the_one_that_had_its_name(monkeypatch):
+    kept("fw.bin", b"OLDER")
+    serve(monkeypatch, {FILE: b"NEWER"})
+
+    path = download()
+
+    assert Path(path).read_bytes() == b"NEWER" and in_the_store() == ["fw.bin"]
+
+
+def test_what_is_said_of_a_download_names_the_file_and_not_its_path(monkeypatch):
+    lines: list = []
+    serve(monkeypatch, {FILE: b"x" * 300, ARCHIVE: archive_of({"app.bin": b"APP"})})
+
+    download(lines=lines)
+    member_of(lines=lines)
+
+    assert lines == ["[download] fw.bin", "[download] 300 bytes -> fw.bin",
+                     "[download] board.zip", f"[download] {len(archive_of({'app.bin': b'APP'}))}"
+                     " bytes -> board.zip", "[extract] app.bin (3 bytes) -> board_app.bin"]
+
+
+def test_an_address_that_is_not_githubs_is_asked_nothing(monkeypatch):
+    github = serve(monkeypatch, {})
+
+    with pytest.raises(ValueError, match="non-allowlisted host"):
+        download("https://example.com/fw.bin")
+
+    assert github.asked == [] and in_the_store() == []
+
+
+# -- the limits -----------------------------------------------------------------------------------
+
+def test_the_limits():
+    assert (downloads.MOST_FILE_BYTES, downloads.MOST_ARCHIVE_BYTES, downloads.MOST_MEMBER_BYTES,
+            downloads.MOST_JSON_BYTES, downloads.MOST_KEPT_BYTES) == (
+        64 * 2 ** 20, 256 * 2 ** 20, 64 * 2 ** 20, 4 * 2 ** 20, 2 * 2 ** 30)
+
+
+def test_a_build_that_is_listed_as_too_large_is_refused_before_anything_is_asked(monkeypatch):
+    github = serve(monkeypatch, {FILE: b"never asked for"})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(size=170_272_165))
+
+    assert str(refused.value) == ("Nothing was written. fw.bin is 163 MB, and the app takes a "
+                                  "download of 64 MB at most.")
+    assert github.asked == [] and in_the_store() == []
+
+
+@pytest.mark.parametrize("size, taken", [(64 * MIB, True), (64 * MIB + 1, False)])
+def test_a_file_is_listed_with_64_mb_at_most(monkeypatch, size, taken):
+    github = serve(monkeypatch, {FILE: b"shorter than it is listed"})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(size=size))
+
+    assert (github.asked == [FILE]) is taken, "one that is within the limit is asked for"
+    assert ("ended early" in str(refused.value)) is taken
+    assert ("is 65 MB, and the app takes a download of 64 MB at most" in str(refused.value)) is (
+        not taken)
+
+
+@pytest.mark.parametrize("size, taken", [(256 * MIB, True), (256 * MIB + 1, False)])
+def test_an_archive_is_listed_with_256_mb_at_most(monkeypatch, size, taken):
+    github = serve(monkeypatch, {ARCHIVE: b"shorter than it is listed"})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(ARCHIVE, "board.zip", zip_member="app.bin", size=size))
+
+    assert (github.asked == [ARCHIVE]) is taken
+    assert ("board.zip is 257 MB, and the app takes a download of 256 MB at most"
+            in str(refused.value)) is not taken
+
+
+def test_an_answer_that_declares_too_much_is_refused_before_its_body_is_read(monkeypatch):
+    answer = Answer(b"", declares=170_272_165)
+    serve(monkeypatch, {FILE: answer})
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == ("Nothing was written. fw.bin is 163 MB, and the app takes a "
+                                  "download of 64 MB at most.")
+    assert answer.asked_for == [] and answer.closed and in_the_store() == []
+
+
+@pytest.mark.parametrize("length, taken", [(MIB, True), (MIB + 1, False)])
+def test_a_body_is_counted_as_it_comes_whatever_was_said_of_it(monkeypatch, length, taken):
+    monkeypatch.setattr(downloads, "MOST_FILE_BYTES", MIB)
+    answer = Answer(bytes(length), declares=None, piece=64 * 1024)
+    serve(monkeypatch, {FILE: answer})
+
+    if taken:
+        assert os.path.getsize(download()) == MIB
+    else:
+        with pytest.raises(Refused) as refused:
+            download()
+        assert str(refused.value) == ("Nothing was written. fw.bin is larger than 1 MB, and the "
+                                      "app takes a download of 1 MB at most.")
+        assert in_the_store() == []
+    assert answer.given <= MIB + 1, "no more than one byte over the limit is read"
+
+
+@pytest.mark.parametrize("length, taken", [(1000, True), (1001, False)])
+def test_an_answer_declares_no_more_than_the_limit(monkeypatch, length, taken):
+    monkeypatch.setattr(downloads, "MOST_FILE_BYTES", 1000)
+    answer = Answer(bytes(length))
+    serve(monkeypatch, {FILE: answer})
+
+    if taken:
+        assert os.path.getsize(download()) == 1000
+    else:
+        with pytest.raises(Refused):
+            download()
+        assert answer.asked_for == [] and in_the_store() == []
+
+
+def test_a_body_shorter_than_the_release_lists_is_refused(monkeypatch):
+    serve(monkeypatch, {FILE: bytes(999)})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(size=1000))
+
+    assert str(refused.value) == ("Nothing was written. The download of fw.bin ended early. "
+                                  "Try again.")
+    assert in_the_store() == []
+
+
+def test_a_body_longer_than_the_release_lists_is_refused(monkeypatch):
+    answer = Answer(bytes(5000), declares=None)
+    serve(monkeypatch, {FILE: answer})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(size=1000))
+
+    assert str(refused.value) == ("Nothing was written. The download of fw.bin is not the file "
+                                  "the release lists. It is longer than the release says. Try "
+                                  "again.")
+    assert answer.given == 1001, "one byte over what is listed is read, and no more"
+    assert in_the_store() == []
+
+
+def test_a_body_as_long_as_the_release_lists_is_kept(monkeypatch):
+    serve(monkeypatch, {FILE: bytes(1000)})
+
+    assert os.path.getsize(of_build(build(size=1000))) == 1000
+
+
+def test_a_body_that_ends_before_its_declared_end_is_refused(monkeypatch):
+    serve(monkeypatch, {FILE: Answer(bytes(600), declares=1000)})
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == ("Nothing was written. The download of fw.bin ended early. "
+                                  "Try again.")
+    assert in_the_store() == []
+
+
+def test_a_refused_download_leaves_the_file_that_has_its_name_as_it_was(monkeypatch):
+    kept("fw.bin", b"OLDER")
+    serve(monkeypatch, {FILE: bytes(999)})
+
+    with pytest.raises(Refused):
+        of_build(build(size=1000))
+
+    assert in_the_store() == ["fw.bin"] and Path(downloads.folder(), "fw.bin").read_bytes() == (
+        b"OLDER")
+
+
+# -- an archive and its member --------------------------------------------------------------------
+
+def test_an_archive_has_a_limit_of_its_own(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_FILE_BYTES", 100)
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.bin": os.urandom(4000)})})
+
+    assert os.path.getsize(member_of()) == 4000
+
+
+def test_a_member_is_taken_out_in_pieces(monkeypatch):
+    content, asked = os.urandom(300_000), []
+    serve(monkeypatch, {ARCHIVE: archive_of({"deep/in/app.bin": content})})
+    real_open = zipfile.ZipFile.open
+
+    class Counted:
+        def __init__(self, member):
+            self.member = member
+
+        def read(self, most=-1):
+            asked.append(most)
+            return self.member.read(most)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *failure):
+            self.member.close()
+
+    monkeypatch.setattr(zipfile.ZipFile, "open",
+                        lambda self, *how, **more: Counted(real_open(self, *how, **more)))
+
+    path = member_of()
+
+    assert Path(path).read_bytes() == content
+    assert os.path.basename(path) == "board_app.bin"
+    assert asked and all(0 < most <= 64 * 1024 for most in asked)
+
+
+@pytest.mark.parametrize("length, taken", [(1000, True), (1001, False)])
+def test_a_member_declares_no_more_than_its_limit(monkeypatch, length, taken):
+    monkeypatch.setattr(downloads, "MOST_MEMBER_BYTES", 1000)
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.bin": bytes(length)})})
+
+    if taken:
+        assert os.path.getsize(member_of()) == 1000
+    else:
+        with pytest.raises(Refused):
+            member_of()
+        assert in_the_store() == ["board.zip"], "nothing of the member is left"
+
+
+def test_a_member_that_declares_too_much_is_refused_with_its_size(monkeypatch):
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.bin": bytes(64 * MIB + 1)})})
+    opened = []
+    real_open = zipfile.ZipFile.open
+    monkeypatch.setattr(zipfile.ZipFile, "open",
+                        lambda self, *how, **more: opened.append(how) or real_open(
+                            self, *how, **more))
+
+    with pytest.raises(Refused) as refused:
+        member_of()
+
+    assert str(refused.value) == ("Nothing was written. board_app.bin is 65 MB, and the app "
+                                  "takes a download of 64 MB at most.")
+    assert opened == [], "not a byte of it is taken out"
+
+
+# -- a release's list -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("declares", [True, False])
+@pytest.mark.parametrize("length, taken", [(1000, True), (1001, False)])
+def test_a_releases_list_is_read_whole_up_to_its_limit(monkeypatch, declares, length, taken):
+    monkeypatch.setattr(downloads, "MOST_JSON_BYTES", 1000)
+    body = os.urandom(length)
+    answer = Answer(body, piece=300) if declares else Answer(body, declares=None, piece=300)
+    serve(monkeypatch, {API: answer})
+
+    if taken:
+        assert flash_core._http_get(API) == body
+    else:
+        with pytest.raises(Refused):
+            flash_core._http_get(API)
+        assert answer.given <= (0 if declares else 1001)
+    assert answer.closed
+
+
+def test_a_releases_list_that_is_too_large_is_refused_in_words(monkeypatch):
+    serve(monkeypatch, {API: Answer(b"", declares=4 * MIB + 1)})
+
+    with pytest.raises(Refused) as refused:
+        flash_core._http_get(API)
+
+    assert str(refused.value) == ("Nothing was written. GitHub's answer is 5 MB, and the app "
+                                  "takes a download of 4 MB at most.")
+
+
+def test_a_releases_list_of_4_mb_is_read(monkeypatch):
+    body = bytes(4 * MIB)
+    serve(monkeypatch, {API: Answer(body, piece=MIB)})
+
+    assert flash_core._http_get(API) == body
+
+
+# -- all that is kept -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("length, taken", [(2000, True), (2001, False)])
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_folder_keeps_no_more_than_its_limit(monkeypatch, length, taken, listed):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("another.bin", bytes(2500))
+    kept("0123456789abcdef.part", bytes(500))
+    answer = Answer(bytes(length), declares=None)
+    github = serve(monkeypatch, {FILE: answer})
+    a_build = build(size=length) if listed else build()
+
+    if taken:
+        assert os.path.getsize(of_build(a_build)) == 2000
+    else:
+        with pytest.raises(Refused, match="would go over it"):
+            of_build(a_build)
+        assert github.asked == ([] if listed else [FILE]) and answer.given <= 2001
+        assert in_the_store() == ["0123456789abcdef.part", "another.bin"]
+
+
+def test_the_file_whose_place_a_download_takes_is_not_counted(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("another.bin", bytes(3000))
+    kept("fw.bin", bytes(2000))
+    serve(monkeypatch, {FILE: b"N" * 2000})
+
+    assert Path(of_build(build(size=2000))).read_bytes() == b"N" * 2000
+
+
+@pytest.mark.parametrize("length, taken", [(10, True), (11, False)])
+def test_a_download_that_would_go_over_2_gb_is_refused_in_words(monkeypatch, length, taken):
+    monkeypatch.setattr(downloads, "_kept_bytes",
+                        lambda folder, but: downloads.MOST_KEPT_BYTES - 10)
+    serve(monkeypatch, {FILE: bytes(length)})
+
+    if taken:
+        assert os.path.getsize(download()) == 10
+    else:
+        with pytest.raises(Refused) as refused:
+            download()
+        assert str(refused.value) == (
+            "Nothing was written. The app keeps 2 GB of downloads at most, and fw.bin would go "
+            "over it. Delete kept downloads to make room.")
+
+
+# -- what an interrupted download left ------------------------------------------------------------
+
+def test_the_next_download_removes_what_an_interrupted_one_left_an_hour_ago(monkeypatch):
+    kept("00112233445566aa.part", age=3700)
+    kept("00112233445566bb.part", age=3500)
+    kept("notes.part", age=9000)
+    kept("00112233445566CC.part", age=9000)
+    kept("older.bin", age=9000)
+    serve(monkeypatch, {FILE: b"x"})
+
+    download()
+
+    assert in_the_store() == ["00112233445566CC.part", "00112233445566bb.part", "fw.bin",
+                              "notes.part", "older.bin"]
+
+
+# -- how much has come ----------------------------------------------------------------------------
+
+def a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch):
+    seconds = iter(range(10_000))
+    monkeypatch.setattr(downloads.time, "monotonic", lambda: float(next(seconds)))
+
+
+@pytest.mark.parametrize("declares, of", [(True, "of 3 MB"), (False, "so far")])
+def test_a_download_says_every_few_seconds_how_much_has_come(monkeypatch, declares, of):
+    body = bytes(3 * MIB)
+    answer = Answer(body, piece=64 * 1024) if declares else Answer(body, declares=None,
+                                                                   piece=64 * 1024)
+    serve(monkeypatch, {FILE: answer})
+    a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch)
+    lines: list = []
+
+    download(lines=lines)
+
+    arriving = [line for line in lines if line.startswith("[arriving]")]
+    assert len(arriving) == 16, "48 pieces, a second each, and a line every three seconds"
+    assert arriving[0] == f"[arriving] fw.bin: 0 MB {of}"
+    assert arriving[-1] == f"[arriving] fw.bin: 3 MB {of}"
+    assert f"[arriving] fw.bin: 2 MB {of}" in arriving
+
+
+def test_what_a_download_says_does_not_move_the_percent_of_the_flash(monkeypatch):
+    serve(monkeypatch, {FILE: Answer(bytes(3 * MIB), piece=64 * 1024)})
+    a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch)
+    progress: list = []
+
+    flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin",
+                           flash_engine._percent_adapter(lambda *said: progress.append(said)))
+
+    assert len(progress) == 18 and {percent for percent, _line in progress} == {0}
+
+
+def test_a_download_that_is_soon_there_says_nothing_in_between(monkeypatch):
+    serve(monkeypatch, {FILE: bytes(200_000)})
+    lines: list = []
+
+    download(lines=lines)
+
+    assert lines == ["[download] fw.bin", "[download] 200000 bytes -> fw.bin"]
+
+
+# -- what fails on the way ------------------------------------------------------------------------
+
+class NoRoom:
+    """A file that the disk takes *room* bytes of."""
+
+    def __init__(self, real, room: int):
+        self.real, self.room = real, room
+
+    def write(self, piece: bytes) -> int:
+        if len(piece) > self.room:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        self.room -= len(piece)
+        return self.real.write(piece)
+
+    def flush(self) -> None:
+        self.real.flush()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        self.real.close()
+
+
+NOT_KEPT = ("Nothing was written. fw.bin could not be kept on this computer. The system said: "
+            "No space left on device.")
+
+
+def test_a_disk_that_is_full_is_said_with_the_systems_reason_and_no_path(monkeypatch):
+    serve(monkeypatch, {FILE: Answer(bytes(10_000), piece=1000)})
+    monkeypatch.setattr(downloads, "open", lambda path, how: NoRoom(open(path, how), 2500),
+                        raising=False)
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == NOT_KEPT
+    assert in_the_store() == []
+
+
+def test_a_file_that_cannot_be_made_is_said_the_same_way(monkeypatch):
+    serve(monkeypatch, {FILE: b"x"})
+
+    def no_file(path, how):
+        raise OSError(errno.ENOSPC, "No space left on device", path)
+
+    monkeypatch.setattr(downloads, "open", no_file, raising=False)
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == NOT_KEPT
+    assert in_the_store() == []
+
+
+def test_a_file_that_cannot_be_given_its_name_is_said_the_same_way(monkeypatch):
+    serve(monkeypatch, {FILE: b"x"})
+
+    def no_name(arriving, path):
+        raise OSError(errno.ENOSPC, "No space left on device", arriving, None, path)
+
+    monkeypatch.setattr(downloads.os, "replace", no_name)
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == NOT_KEPT
+    assert in_the_store() == []
+
+
+def test_a_connection_that_breaks_goes_on_as_what_it_is_and_leaves_nothing(monkeypatch):
+    class Breaks(Answer):
+        def read(self, most: int = -1) -> bytes:
+            if self.given:
+                raise ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+            return super().read(most)
+
+    serve(monkeypatch, {FILE: Breaks(bytes(10_000), piece=1000)})
+
+    with pytest.raises(ConnectionResetError) as broke:
+        download()
+
+    assert not isinstance(broke.value, Refused) and in_the_store() == []
+
+
+def test_an_address_that_has_no_file_goes_on_as_what_it_is(monkeypatch):
+    serve(monkeypatch, {})
+
+    with pytest.raises(urllib.error.HTTPError):
+        download()
+
+    assert in_the_store() == []
+
+
+# -- what a build says goes along with its address ------------------------------------------------
+
+def test_of_a_plain_address_nothing_is_said():
+    assert downloads.said_at(FILE) == downloads.Said()
+    assert downloads.Said().size is None
+
+
+def test_an_address_of_a_build_is_the_address_and_says_what_the_build_says():
+    address = downloads.Address.of(build(size=1234))
+
+    assert address == FILE and isinstance(address, str)
+    assert downloads.said_at(address).size == 1234
+    assert downloads.said_at(downloads.Address.of(build())).size is None

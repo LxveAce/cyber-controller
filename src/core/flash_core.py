@@ -876,7 +876,8 @@ def chip_label(chip: str) -> str:
     return name
 
 
-def _http_get(url: str) -> bytes:
+def _open(url: str):
+    """The answer to a GET of *url*, for the caller to read in pieces and to close."""
     # SSRF guard: only https to an allowlisted GitHub host, and follow redirects ONLY to the
     # same allowlist (via _OPENER's redirect handler).
     _require_allowed_url(url)
@@ -890,8 +891,13 @@ def _http_get(url: str) -> bytes:
     if tok and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {tok}"
     req = urllib.request.Request(url, headers=headers)
-    with _OPENER.open(req, timeout=30) as r:
-        return r.read()
+    return _OPENER.open(req, timeout=30)
+
+
+def _http_get(url: str) -> bytes:
+    """A small answer, whole: a release's list of its files. One of more than
+    ``downloads.MOST_JSON_BYTES`` is refused. A file is not read this way (``download_to``)."""
+    return downloads.whole(lambda: _open(url), "GitHub's answer", downloads.MOST_JSON_BYTES)
 
 
 def _safe_cache_name(name: str) -> str:
@@ -943,26 +949,6 @@ def _path_lock(path: str) -> threading.Lock:
         return lk
 
 
-def _atomic_write(cache_dir: str, dest: str, data: bytes) -> None:
-    """Write `data` to `dest` atomically: to a unique temp file in the same dir, then os.replace().
-
-    os.replace is atomic within a filesystem, so a reader either sees the old file or the complete
-    new one — never a truncated/partial image. The temp file lives in `cache_dir` (same filesystem
-    as `dest`) so the replace is a rename, not a cross-device copy.
-    """
-    fd, tmp = tempfile.mkstemp(dir=cache_dir, prefix=".dl-", suffix=".part")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     """Download `url` into `cache_dir` under the sanitized basename `name`, returning the path.
 
@@ -993,10 +979,10 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
             on_line(f"[cache] reusing {safe} ({os.path.getsize(dest)} bytes)")
             return dest
         on_line(f"[download] {safe}")
-        data = _http_get(url)
-        _atomic_write(cache_dir, dest, data)
+        size = downloads.keep(lambda: _open(url), dest, downloads.said_at(url),
+                              downloads.MOST_FILE_BYTES, on_line)
         _downloaded_paths[dest] = url
-        on_line(f"[download] {len(data)} bytes -> {dest}")
+        on_line(f"[download] {size} bytes -> {safe}")
         return dest
 
 
@@ -1046,10 +1032,10 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                 on_line(f"[cache] {safe_zip} is empty/corrupt — re-downloading")
             else:
                 on_line(f"[download] {safe_zip}")
-            data = _http_get(url)
-            _atomic_write(cache_dir, zip_path, data)
+            size = downloads.keep(lambda: _open(url), zip_path, downloads.said_at(url),
+                                  downloads.MOST_ARCHIVE_BYTES, on_line)
             _downloaded_paths[zip_path] = url
-            on_line(f"[download] {len(data)} bytes -> {zip_path}")
+            on_line(f"[download] {size} bytes -> {safe_zip}")
 
         with zipfile.ZipFile(zip_path) as z:
             target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
@@ -1058,11 +1044,14 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                     f"zip {asset_name!r} has no member named {want!r} "
                     f"(has: {', '.join(z.namelist()[:8])})"
                 )
-            with z.open(target) as src:
-                blob = src.read()
-        _atomic_write(cache_dir, out_path, blob)
+            # A member gives no more than it declares (zipfile), so its declared size is what
+            # is held against the limit, before a byte of it is taken out.
+            listed = z.getinfo(target)
+            size = downloads.keep(lambda: z.open(listed), out_path,
+                                  downloads.Said(size=listed.file_size),
+                                  downloads.MOST_MEMBER_BYTES, on_line)
         _downloaded_paths[out_path] = url
-        on_line(f"[extract] {want} ({os.path.getsize(out_path)} bytes) -> {out_path}")
+        on_line(f"[extract] {want} ({size} bytes) -> {os.path.basename(out_path)}")
         return out_path
 
 
@@ -1090,12 +1079,15 @@ def download_variant_image(variant: dict, cache: str, on_line: Line) -> str:
 
     A firmware that ships a per-board ZIP bundle (a ``zip_member``) is downloaded and the merged
     image EXTRACTED; otherwise the raw asset is fetched. Shared by FlashEngine._flash_esptool and
-    BatchFlasher._flash_one so the zip-vs-raw choice cannot drift between the two flash paths."""
+    BatchFlasher._flash_one so the zip-vs-raw choice cannot drift between the two flash paths.
+
+    What the build says of its file goes along with the file's address (``downloads.Address``)."""
+    address = downloads.Address.of(variant)
     if variant.get("zip_member"):
         return download_and_extract(
-            variant["url"], cache, variant.get("zip_name") or variant["name"],
+            address, cache, variant.get("zip_name") or variant["name"],
             variant["zip_member"], on_line)
-    return download_to(variant["url"], cache, variant["name"], on_line)
+    return download_to(address, cache, variant["name"], on_line)
 
 
 def cache_dir() -> str:
