@@ -59,3 +59,11 @@ def test_default_backup_and_tool_locations_stay_inside_the_throwaway_home(monkey
     monkeypatch.delenv("CC_TOOLS_DIR", raising=False)
     assert _inside_test_home(backup.folder())
     assert _inside_test_home(tool_installer.default_tools_dir())
+
+
+def test_what_a_flash_downloads_is_kept_inside_the_throwaway_home():
+    from src.core import flash_core
+    from src.core.backends import adb_backend
+
+    assert _inside_test_home(flash_core.cache_dir())
+    assert _inside_test_home(adb_backend.cache_dir())
