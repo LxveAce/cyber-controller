@@ -20,6 +20,7 @@ from src.core import firmware_files, flash_core
 from src.core.flash_engine import FlashEngine, FlashOutcome, FlashStatus
 from tests.esp_image_vectors import (
     MIB,
+    PARTITIONS_4MB,
     VectorPartition,
     arduino_esp8266_bytes,
     binary_partition_table,
@@ -200,6 +201,25 @@ def test_a_whole_image_whose_partitions_end_past_the_boards_flash_is_not_written
     assert (outcome.ok, outcome.wrote, b.ran) == (False, False, [])
     assert outcome.message.startswith("Nothing was written. This build needs 4MB of flash and "
                                       "the board has 2MB")
+
+
+def test_a_whole_image_whose_table_lists_its_bootloader_is_written_and_held_as_one(bench):
+    """A table of ESP-IDF 5.5 or later can list the bootloader and itself, before 0x9000."""
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("bootloader", 2, 0, 0x0, 0x8000),
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1000), *PARTITIONS_4MB))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+
+    fits = bench(board=("esp32s3", 4))
+    assert fits.flash() == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert fits.ran == [written(fits.copy, "0x0")]
+
+    too_small = bench(board=("esp32s3", 2))
+    assert too_small.flash().message.startswith(
+        "Nothing was written. This build needs 4MB of flash and the board has 2MB")
+    assert too_small.ran == []
 
 
 def test_a_whole_image_for_a_classic_esp32_is_held_to_the_size_its_bootloader_declares(bench):

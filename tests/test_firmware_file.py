@@ -17,6 +17,7 @@ from src.core.firmware_file import APP, PARTITIONS, UNKNOWN, WHOLE, FirmwareFile
 from tests.esp_image_vectors import (
     MIB,
     PARTITION_TABLE_OFFSET,
+    PARTITIONS_4MB,
     VectorPartition,
     app_descriptor,
     arduino_esp8266_bytes,
@@ -34,13 +35,13 @@ def app(number: int, **said) -> bytes:
                            first_segment=app_descriptor(**said) if said else None)
 
 
-def whole(number: int, bootloader_at: int) -> bytes:
+def whole(number: int, bootloader_at: int, table: bytes = binary_partition_table(4 * MIB)
+          ) -> bytes:
     """A bootloader for the chip with *number* at *bootloader_at*, a partition table 0x8000 in,
     and an app after it."""
     bootloader = esp_image_bytes(kind="bootloader", chip_id=number, flash_size_code=2)
     image = bytearray(b"\xff" * 0x10000)
     image[bootloader_at:bootloader_at + len(bootloader)] = bootloader
-    table = binary_partition_table(4 * MIB)
     image[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
     return bytes(image) + app(number)
 
@@ -81,6 +82,68 @@ def test_a_table_with_no_bootloader_before_it_is_not_known():
     image[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
 
     assert read(bytes(image)).kind == UNKNOWN
+
+
+#: Where the last partition of the 4 MB table of these vectors ends.
+END_OF_THE_PARTITIONS = 0x3F0000
+
+
+def listing(*before: VectorPartition) -> bytes:
+    """A whole image for an ESP32-S3 whose table has *before* in front of its partitions."""
+    return whole(9, 0, table=binary_partition_table(4 * MIB, entries=(*before, *PARTITIONS_4MB)))
+
+
+@pytest.mark.parametrize("number, chip", FAMILY)
+def test_a_whole_image_whose_table_lists_its_bootloader_and_itself_is_a_whole_image(number, chip):
+    """A table of ESP-IDF 5.5 or later can have two records that begin before 0x9000: the
+    bootloader, where that chip's lies, and the table. The tool gives them these sizes."""
+    at = int(flash_core._bootloader_offset(chip), 16)
+    table = binary_partition_table(4 * MIB, entries=(
+        VectorPartition("bootloader", 2, 0, at, PARTITION_TABLE_OFFSET - at),
+        VectorPartition("partition_table", 3, 0, PARTITION_TABLE_OFFSET, 0x1000),
+        *PARTITIONS_4MB))
+    image = whole(number, at, table=table)
+
+    assert read(image) == FirmwareFile(WHOLE, chip)
+    assert flash_core.partitions_end(image) == END_OF_THE_PARTITIONS, (
+        "the end goes by the other records")
+
+
+@pytest.mark.parametrize("record", [
+    VectorPartition("bootloader", 2, 0, 0x0, 0x8000),
+    VectorPartition("partition_table", 3, 0, 0x8000, 0x1000),
+], ids=["the bootloader", "the table itself"])
+def test_each_of_the_two_records_alone_is_part_of_a_table(record):
+    assert read(listing(record)) == FirmwareFile(WHOLE, "esp32s3")
+    assert flash_core.partitions_end(listing(record)) == END_OF_THE_PARTITIONS
+
+
+@pytest.mark.parametrize("record", [
+    VectorPartition("ota_boot", 2, 1, 0x1000, 0x7000),
+    VectorPartition("recovery", 2, 2, 0x1000, 0x7000),
+    VectorPartition("ota_table", 3, 1, 0x8000, 0x1000),
+    VectorPartition("app", 0, 0, 0x8000, 0x1000),
+    VectorPartition("nvs", 1, 2, 0x8000, 0x1000),
+    VectorPartition("other", 4, 0, 0x8000, 0x1000),
+], ids=["a bootloader for an update", "a recovery bootloader", "a table for an update", "an app",
+        "data", "a type of its own"])
+def test_any_other_record_that_begins_before_0x9000_still_makes_no_table(record):
+    """The tool of ESP-IDF 5.5 lets only the two primary records begin there."""
+    assert flash_core.partitions_end(listing(record)) is None
+    assert read(listing(record)).kind == UNKNOWN
+
+
+def test_the_two_records_say_nothing_of_where_the_partitions_end():
+    """One that is given a size past everything else does not move the end, and a table that
+    has those two and nothing else has no partitions to end."""
+    huge = listing(VectorPartition("bootloader", 2, 0, 0x0, 64 * MIB),
+                   VectorPartition("partition_table", 3, 0, 0x8000, 64 * MIB))
+    alone = whole(9, 0, table=binary_partition_table(4 * MIB, entries=(
+        VectorPartition("bootloader", 2, 0, 0x0, 0x8000),
+        VectorPartition("partition_table", 3, 0, 0x8000, 0x1000))))
+
+    assert flash_core.partitions_end(huge) == END_OF_THE_PARTITIONS
+    assert flash_core.partitions_end(alone) is None
 
 
 # -- an app ---------------------------------------------------------------------------------------

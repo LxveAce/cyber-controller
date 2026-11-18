@@ -211,6 +211,10 @@ _PARTITION_TABLE_BYTES = 0xC00
 _PARTITION_RECORD = 32
 #: Where the first partition can begin: after the sector that holds the table.
 _PARTITIONS_FROM = 0x9000
+#: The type and subtype of the two records that begin before that, in a table that lists its
+#: bootloader and itself: ESP-IDF's tool lets a table do so from 5.5 on (``gen_esp32part.py``,
+#: ``BOOTLOADER_TYPE`` and ``PARTITION_TABLE_TYPE``, each with the subtype ``primary``).
+_LISTED_BEFORE_THE_PARTITIONS = (b"\x02\x00", b"\x03\x00")
 #: How much of a merged image is read to know what it asks of a board's flash.
 MERGED_IMAGE_HEAD = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
 
@@ -223,6 +227,9 @@ def partitions_end(image: bytes) -> Optional[int]:
     and 8. The table ends at the first record that does not begin so. None when there is no
     table at that place, or when what is there cannot be one: a partition of no size, or one
     that begins inside the table's own sector.
+
+    A record for the bootloader or for the table itself is part of a table and is no
+    partition after it, so it says nothing of where the partitions end.
     """
     end = None
     last = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
@@ -230,6 +237,8 @@ def partitions_end(image: bytes) -> Optional[int]:
         record = image[at:at + _PARTITION_RECORD]
         if len(record) < _PARTITION_RECORD or record[:2] != b"\xaa\x50":
             break
+        if record[2:4] in _LISTED_BEFORE_THE_PARTITIONS:
+            continue
         offset, size = struct.unpack_from("<II", record, 4)
         if offset < _PARTITIONS_FROM or size == 0:
             return None
