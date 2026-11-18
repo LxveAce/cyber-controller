@@ -137,13 +137,15 @@ def test_download_and_extract_redownloads_corrupt_cached_zip(monkeypatch, tmp_pa
     import io
     import zipfile
 
+    from tests.github_stand_in import serve
+
     # A truncated download can leave a nonempty file.
     (tmp_path / "bundle.zip").write_bytes(b"partial download, not a real zip archive")
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("merged.bin", b"FIRMWARE")
-    monkeypatch.setattr(flash_core, "_http_get", lambda url: buf.getvalue())
+    serve(monkeypatch, {"https://github.com/x/y/bundle.zip": buf.getvalue()})
 
     out = flash_core.download_and_extract(
         "https://github.com/x/y/bundle.zip", str(tmp_path), "bundle.zip", "merged.bin", lambda _s: None)
