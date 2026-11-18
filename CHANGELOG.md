@@ -97,6 +97,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Backups of a board's flash that the app takes by itself are kept in `backups` in its own folder, for your account only. `--list-backups` with no folder looks there. It used to look in a folder named for an older name of the app, which nothing filled.
 - esptool 5 is handed the names it gave its commands and options. The app wrote the older names, which esptool 5 still takes with a warning for each, so every flash log opened with several lines about deprecated names. An older esptool is handed the names it knows.
 - The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
+- What a flash downloads is kept in `downloads` in the app's own folder, for your account only, and the archive of rayhunter's installer in `rayhunter-downloads`. Both used to lie in the system's temp folder, as `marauder_fw` and `rayhunter_fw`, where on a computer with several accounts another account could make the folder first. Nothing in the old folders is used, moved or removed, so the first flash of each firmware downloads again.
+- A download for a flash has a limit: 64 MB for a file, 256 MB for an archive that a file is taken out of, and 2 GB for all that is kept. One that is over a limit is refused, and the flash ends with a sentence that says so. A download is written to the disk as it arrives. Before, it was held in memory whole, whatever its size.
+- A download for a flash is held against what its release lists for it: the size, and the SHA-256 where GitHub gives one, as it does for releases since June 2025. A file that is not the one the release lists is not kept and not flashed.
+- While a file for a flash arrives, the flash log says every few seconds how much has come. Before, a large archive had one line when it started and one when it was there.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -188,6 +192,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - With esptool 4.7 or 4.8, a flash, an erase or a backup of an ESP32-S2 or S3 over the chip's own USB read as failed after it was done. That is how a Flipper WiFi dev board is flashed. Those versions cannot restart such a board and end with an error. It now counts as done, and the log says to press the board's reset button.
 - A board that could not be read says why. A port that could not be opened, an esptool that could not be started and a chip esptool does not know all read "The board did not answer", with the advice to hold BOOT. Each has its own words now, with what esptool or the system said about it, and holding BOOT is said only for a board that did not answer.
 - A backup and an erase no longer take a board that did not say what it is for an ESP32. They start nothing and say why. A backup reads the size of the flash in the same call as the chip, and a flash larger than 32 MB is read in full. It used to be cut to 4 MB.
+- A flash writes the build of the newest release. For a firmware whose files have the same name in every release, as the archives of RNode and GhostESP do, the app wrote the archive an earlier flash had left, flashed and verified, after a newer release was published. A kept download is now used again only when the record beside it says that it is the file the release lists today, and the file still is what was recorded.
+- A flash whose download the app refused ends with the reason. Before, it ended as "Flash failed" with the reason in one line of the log.
+- A file of a release whose name Windows takes for a device, such as `COM3.bin`, is not downloaded, and neither is one with a colon in its name.
+- A GitHub token in `GITHUB_TOKEN` or `GH_TOKEN` is sent to GitHub's API and no longer to an address the API redirects to.
 
 ## [2.0.1] — 2026-09-04
 
