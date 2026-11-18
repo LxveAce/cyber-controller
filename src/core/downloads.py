@@ -12,6 +12,16 @@ from src.core import kept_files
 _STORE = kept_files.Kept("downloads", "")
 
 
+class Refused(ValueError):
+    """A download was refused, and nothing of it is kept. What it says is for the person.
+
+    It is a ``ValueError``, as a name that was refused has always been."""
+
+
+def not_a_name(name) -> str:
+    return f"Nothing was written. {name!r} is not a name the app keeps a file under."
+
+
 def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""
