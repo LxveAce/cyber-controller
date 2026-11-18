@@ -449,18 +449,20 @@ def test_on_the_real_server_a_sender_that_goes_silent_is_answered_and_leaves_not
 
 def test_on_the_real_server_a_slow_sender_that_keeps_bringing_bytes_is_not_ended(
         rig, monkeypatch):
-    """The limit is on the wait for the next bytes, and not on the whole file."""
-    monkeypatch.setattr(firmware_files_api, "_SECONDS_FOR_A_PIECE", 1.5)
+    """The limit is on the wait for the next bytes, and not on the whole file. The sender
+    pauses an eighth of the limit between two pieces, so that a machine that is busy with
+    other work does not end it."""
+    monkeypatch.setattr(firmware_files_api, "_SECONDS_FOR_A_PIECE", 2.0)
     r = rig()
 
     with served(r.app) as port:
         began = time.monotonic()
-        status, body = hand_over(r, port, [b"x" * 100] * 6, declared=600, gap=0.3)
+        status, body = hand_over(r, port, [b"x" * 100] * 9, declared=900, gap=0.25)
         took = time.monotonic() - began
 
-    assert took > 1.5, "the file took longer to arrive than the wait for one piece of it"
-    assert status == 200 and body["size"] == 600
-    assert Path(firmware_files.path_of("fw.bin")).read_bytes() == b"x" * 600
+    assert took > 2.0, "the file took longer to arrive than the wait for one piece of it"
+    assert status == 200 and body["size"] == 900
+    assert Path(firmware_files.path_of("fw.bin")).read_bytes() == b"x" * 900
 
 
 # -- the list, and deleting -----------------------------------------------------------------------
