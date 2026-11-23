@@ -91,7 +91,7 @@ def test_marauder_ap_actions_use_documented_grammar():
     from src.models.target import TargetType
     by_name = {a.name: a for a in TARGET_ACTIONS[TargetType.AP]}
     assert by_name["Beacon Clone"].command_template == "attack -t beacon -l"
-    assert by_name["Beacon Clone"].pre_commands == ["ssid -a -n {ssid}"]
+    assert by_name["Beacon Clone"].pre_commands == ['ssid -a -n "{ssid}"']
     assert by_name["Probe Flood"].command_template == "attack -t probe"
     assert by_name["Sniff PMKID"].command_template == "sniffpmkid"
     assert by_name["Sniff PMKID"].pre_commands == ["channel -s {channel}"]
