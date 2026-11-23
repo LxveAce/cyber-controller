@@ -409,7 +409,7 @@ def test_a_board_replaced_before_its_run_began_gets_nothing(bench, monkeypatch):
     assert replacement.wire == [] and board.wire == []
     assert [(r.status, r.written, r.of) for r in results] == [("failed", 0, 1)]
     assert results[0].detail == (
-        "COM1 is not the connection this was started on. Nothing was sent.")
+        "COM1 is not the connection this was planned on. Nothing was sent.")
 
 
 def test_a_board_whose_link_went_after_the_plan_fails_and_gets_nothing(bench):
@@ -421,8 +421,68 @@ def test_a_board_whose_link_went_after_the_plan_fails_and_gets_nothing(bench):
     results = eng.dispatch(plan, confirmed=True, origin=PERSON)
 
     assert [(r.status, r.detail, r.written, r.of) for r in results] == [
-        ("failed", "no live connection", 0, 2)]
+        ("failed", "COM1 is not the connection this was planned on. Nothing was sent.", 0, 2)]
     assert board.wire == []
+
+
+class Relinking(Board):
+    """A board whose serial link drops and comes back on the same connection, as a cable that
+    browned out does."""
+
+    def on_state_change(self, cb) -> None:
+        self.changed = cb
+
+    def drops_and_returns(self) -> None:
+        self.is_connected = False
+        self.changed("disconnected")
+        self.is_connected = True
+        self.changed("connected")
+
+
+def test_a_board_swapped_between_the_plan_and_the_send_gets_nothing(bench):
+    board = bench.plug("COM1", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.DEAUTH_ALL)
+    # While the question is open, the board is unplugged and another is plugged in its port.
+    replacement = Board("COM1")
+    bench.replace(board, replacement)
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.detail, r.written, r.of) for r in results] == [
+        ("COM1", "failed", "COM1 is not the connection this was planned on. Nothing was sent.",
+         0, 2)]
+    assert replacement.wire == [] and board.wire == []
+
+
+def test_a_board_whose_link_dropped_and_came_back_since_the_plan_gets_nothing(bench):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    relinked = bench.plug("COM3", "marauder", board=Relinking("COM3"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    relinked.drops_and_returns()
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.detail) for r in results] == [
+        ("COM1", "sent", ""), ("COM2", "sent", ""),
+        ("COM3", "failed", "COM3 is not the connection this was planned on. Nothing was sent.")]
+    assert relinked.wire == []
+    assert boards["COM1"].wire == ["scanall"] and boards["COM2"].wire == ["scanap"]
+
+
+def test_a_raw_command_is_sent_only_on_the_connection_it_was_planned_on(bench):
+    board = bench.plug("COM1", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan_raw("COM1", "scanall")
+    replacement = Board("COM1")
+    bench.replace(board, replacement)
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.status, r.detail) for r in results] == [
+        ("failed", "COM1 is not the connection this was planned on. Nothing was sent.")]
+    assert replacement.wire == [] and board.wire == []
 
 
 def test_a_gate_that_shows_after_the_plan_stops_that_board_in_its_words(bench):
@@ -796,6 +856,22 @@ def test_another_board_another_line_or_another_intent_gives_another_signature(
     signatures = {p.signature for p in (plan, stations, more, other_line, other_firmware,
                                         other_port)}
     assert len(signatures) == 6
+
+
+def test_a_board_swapped_or_relinked_since_a_plan_gives_another_signature(bench):
+    board = bench.plug("COM1", "marauder")
+    relinked = bench.plug("COM2", "marauder", board=Relinking("COM2"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+    first = eng.plan(BroadcastVerb.FIND_APS)
+    bench.replace(board, Board("COM1"))
+    swapped = eng.plan(BroadcastVerb.FIND_APS)
+    relinked.drops_and_returns()
+    dropped = eng.plan(BroadcastVerb.FIND_APS)
+
+    # The same ports, firmware and lines each time.
+    assert first.to_dict() == swapped.to_dict() == dropped.to_dict()
+    assert len({first.signature, swapped.signature, dropped.signature}) == 3
+    assert eng.plan(BroadcastVerb.FIND_APS).signature == dropped.signature
 
 
 SELECT_ALL_SWITCHES = (

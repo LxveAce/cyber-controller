@@ -24,6 +24,7 @@ Design notes:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import threading
@@ -78,6 +79,11 @@ class ConcreteCommand:
     #: The worst that the firmware's reading gives any one line, and at least the action's
     #: ``base_danger``.
     danger: str
+    #: The connection the board was planned on, ``None`` when it had none. Its lines are
+    #: written on that connection and no other.
+    binding: ConnectionBinding | None
+    #: The number of that connection: a port's next connection gets another.
+    connection: int
 
     @property
     def lines(self) -> tuple[str, ...]:
@@ -106,9 +112,10 @@ class BroadcastPlan:
 
     @property
     def signature(self) -> str:
-        """The SHA-256 of the verb and of each board's port, firmware and lines, in the order of
-        the ports: the same boards and lines give the same signature."""
-        boards = sorted((c.port, c.firmware, c.lines) for c in self.concrete)
+        """The SHA-256 of the verb and of each board's port, firmware, lines and connection
+        number, in the order of the ports: the same boards and lines on the same connections
+        give the same signature, and a board swapped or relinked since gives another."""
+        boards = sorted((c.port, c.firmware, c.lines, c.connection) for c in self.concrete)
         return hashlib.sha256(
             json.dumps([self.action.verb.value, boards]).encode("utf-8")).hexdigest()
 
@@ -211,6 +218,10 @@ class BroadcastEngine:
         self._actions = action_registry or BROADCAST_ACTIONS
         #: Whether a flash holds a port.
         self._busy = busy
+        self._lock = threading.Lock()
+        #: The last connection each port was planned on, and its number (see :meth:`_bound`).
+        self._numbered: dict[str, tuple[ConnectionBinding, int]] = {}
+        self._numbers = itertools.count(1)
 
     # ── plan (no side effects) ───────────────────────────────────────
     def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
@@ -255,7 +266,8 @@ class BroadcastEngine:
         if not fw:
             plan.skipped.append((port, "(unknown)", "firmware unknown"))
             return plan
-        plan.concrete.append(_concrete(action, port, fw, tuple(pre_commands), command))
+        plan.concrete.append(_concrete(action, port, fw, tuple(pre_commands), command,
+                                       *self._bound(port)))
         return plan
 
     def _plan_device(self, device: Any, verb: BroadcastVerb, plan: BroadcastPlan) -> None:
@@ -264,7 +276,8 @@ class BroadcastEngine:
         from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
-        why = self._untouchable(port)
+        binding, number = self._bound(port)
+        why = self._untouchable(port, binding)
         if why:
             plan.skipped.append((port, fw or "(unknown)", why))
             return
@@ -280,17 +293,31 @@ class BroadcastEngine:
             plan.skipped.append((port, fw, "unsupported by this firmware"))
             return
         pre, cmd = caps[verb]
-        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd))
+        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number))
 
-    def _untouchable(self, port: str) -> str:
-        """Why the board on *port* must not be written to now, or ``""``."""
+    def _untouchable(self, port: str, binding: ConnectionBinding | None) -> str:
+        """Why the board on *port*, whose live connection is *binding*, must not be written to
+        now, or ``""``."""
         if self._busy is not None and self._busy(port):
             return "busy with a flash"
         if self._dm.gate(port) is not None:
             return "waiting at its Dead Man's Switch prompt"
-        if self._dm.port_state(port) is None:
+        if binding is None:
             return "no live connection"
         return ""
+
+    def _bound(self, port: str) -> tuple[ConnectionBinding | None, int]:
+        """The live connection on *port* and its number, or ``(None, 0)`` when there is none.
+        A connection keeps its number, and the port's next one gets the next, so the number
+        says that a board was swapped or its link came back, and nothing else."""
+        binding = self._dm.bind(port)
+        if binding is None:
+            return None, 0
+        with self._lock:
+            seen = self._numbered.get(port)
+            if seen is None or seen[0] != binding:
+                seen = self._numbered[port] = (binding, next(self._numbers))
+        return seen
 
     def available_verbs(self) -> dict[BroadcastVerb, int]:
         """verb -> count of connected devices that support it (for live button enable)."""
@@ -317,13 +344,14 @@ class BroadcastEngine:
         and returns a single needs-confirmation sentinel (the UI owns the dialog).
 
         *origin* says who decided to broadcast. Each board's lines go on a thread of their own,
-        bound to the connection the board had when the dispatch began, holding its port, and
-        paced on a board the app has not identified (:func:`action_resolver.send_held`). A board
-        that was replaced, gated or refused part way stops there and says how many lines went. A
-        write that may have reached the board is "unknown", never "failed". A port that another
-        run holds is skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it
-        stops what that run started and no line of the run comes after it, and says that it did
-        not go if the port stays held. The results are in the order of the plan."""
+        on the connection the board was planned on, holding its port, and paced on a board the
+        app has not identified (:func:`action_resolver.send_held`). A board unplugged, swapped
+        or relinked since the plan was made gets nothing. A board that was replaced, gated or
+        refused part way stops there and says how many lines went. A write that may have
+        reached the board is "unknown", never "failed". A port that another run holds is
+        skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it stops what
+        that run started and no line of the run comes after it, and says that it did not go if
+        the port stays held. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
         if plan.worst_danger and not confirmed:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
@@ -340,13 +368,16 @@ class BroadcastEngine:
         lock = threading.Lock()
         finalized = False  # set once we summarize; a slow worker must not append/publish after that
 
-        def _send(at: int, cc: ConcreteCommand, binding: ConnectionBinding | None) -> None:
+        def _send(at: int, cc: ConcreteCommand) -> None:
             nonlocal finalized
-            if binding is None:
+            if cc.binding is None:
                 status, written, detail = "failed", 0, "no live connection"
+            elif self._dm.bind(cc.port) != cc.binding:
+                status, written, detail = "failed", 0, (
+                    f"{cc.port} is not the connection this was planned on. Nothing was sent.")
             else:
-                outcome, written, detail = send_held(self._dm, cc.port, binding, cc.lines, origin,
-                                                     wait=wait)
+                outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
+                                                     origin, wait=wait)
                 status = _STATUS[outcome]
                 if outcome == "busy" and stop:
                     status, detail = "failed", (
@@ -366,9 +397,7 @@ class BroadcastEngine:
                 }
             self._publish("action.executed", payload)
 
-        # Each board is bound now, so a board plugged in on its port before its thread runs
-        # gets nothing.
-        threads = [threading.Thread(target=_send, args=(at, cc, self._dm.bind(cc.port)),
+        threads = [threading.Thread(target=_send, args=(at, cc),
                                     name=f"broadcast {cc.port}", daemon=True)
                    for at, cc in enumerate(plan.concrete)]
         for t in threads:
@@ -406,18 +435,19 @@ class BroadcastEngine:
 
 
 def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],
-              command: str) -> ConcreteCommand:
-    """*action* on the board on *port*, as *pre* then *command*, with one danger for all of its
-    lines: the worst that *firmware*'s reading gives any one of them, and at least the
-    action's ``base_danger``. STOP ALL has none, whatever its lines read: a stop is never put
-    behind a question."""
+              command: str, binding: ConnectionBinding | None,
+              connection: int) -> ConcreteCommand:
+    """*action* on the board on *port*, as *pre* then *command* on the connection *binding*
+    numbered *connection*, with one danger for all of its lines: the worst that *firmware*'s
+    reading gives any one of them, and at least the action's ``base_danger``. STOP ALL has
+    none, whatever its lines read: a stop is never put behind a question."""
     from src.core import safety
     if action.verb is BroadcastVerb.STOP_ALL:
-        return ConcreteCommand(port, firmware, pre, command, safety.SAFE)
+        return ConcreteCommand(port, firmware, pre, command, safety.SAFE, binding, connection)
     lines = (*pre, command)
     danger = safety.worst_of(action.base_danger,
                              *(safety.command_danger(line, firmware) for line in lines))
-    return ConcreteCommand(port, firmware, pre, command, danger)
+    return ConcreteCommand(port, firmware, pre, command, danger, binding, connection)
 
 
 def command_info_for(firmware: str, cmd: str):
