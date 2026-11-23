@@ -165,8 +165,9 @@ def test_full_config_current_record_reconstruction_and_export_keep_scheme_explic
     assert rebuilt == state and replace(rebuilt, issued=1).scheme == state.scheme
 
 
-def test_generic_nonce_encoding_remains_separate_from_full_config_allocation():
-    # Existing generic encoder behavior is preserved, not claimed to establish a full dump.
-    assert mp.parse(mp.encode_want_config(69421))[3][0] == 69421
-    assert mp.parse(mp.encode_want_config(69420))[3][0] == 69421  # historical bump behavior
-    assert mp.NODES_ONLY_WANT_CONFIG_ID == 69421
+def test_generic_nonce_encoding_refuses_both_special_modes():
+    # The encoder sends neither special mode, the same two the full-config allocation skips.
+    for special in (mp.NODELESS_WANT_CONFIG_ID, mp.NODES_ONLY_WANT_CONFIG_ID):
+        with pytest.raises(ValueError):
+            mp.encode_want_config(special)
+    assert (mp.NODELESS_WANT_CONFIG_ID, mp.NODES_ONLY_WANT_CONFIG_ID) == (69420, 69421)

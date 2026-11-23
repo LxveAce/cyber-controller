@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import struct
 
+import pytest
+
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
@@ -50,11 +52,17 @@ def test_encode_want_config_wire_vector():
     assert framed == bytes.fromhex("94c3000618f8acd19101")
 
 
-def test_encode_want_config_nodeless_bump():
-    # Sending 69420 verbatim tells the node to skip other NodeInfos, so the codec bumps it.
-    payload = mp.encode_want_config(mp.NODELESS_WANT_CONFIG_ID)
-    fields = mp.parse(payload)
-    assert fields[3][0] == mp.NODELESS_WANT_CONFIG_ID + 1
+@pytest.mark.parametrize("special", [69420, 69421])
+def test_encode_want_config_refuses_the_two_special_nonces(special):
+    # The node reads 69420 as "config only" and 69421 as "nodes only". Either one asks for less
+    # than the whole config, and neither is turned into the other.
+    with pytest.raises(ValueError):
+        mp.encode_want_config(special)
+
+
+def test_encode_want_config_takes_the_nonces_around_the_special_ones():
+    for nonce in (69419, 69422):
+        assert mp.parse(mp.encode_want_config(nonce))[3][0] == nonce
 
 
 def test_encode_disconnect_and_heartbeat():
