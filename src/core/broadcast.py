@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -153,22 +154,27 @@ class BroadcastEngine:
         self._actions = action_registry or BROADCAST_ACTIONS
 
     # ── plan (no side effects) ───────────────────────────────────────
-    def plan(self, verb: BroadcastVerb) -> BroadcastPlan:
-        """Fan-out plan: every connected device's native realization of *verb* (or skipped)."""
-        action = self._actions[verb]
-        plan = BroadcastPlan(action=action)
-        for device in self._dm.list_connected():
-            self._plan_device(device, verb, plan)
+    def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
+        """Fan-out plan: the native realization of *verb* on each board on *ports*, or on every
+        connected board when *ports* is ``None`` (or why a board is skipped). A port named that
+        is not connected is skipped, "not connected"."""
+        plan = BroadcastPlan(action=self._actions[verb])
+        connected = self._dm.list_connected()
+        for device in connected:
+            if ports is None or device.port in ports:
+                self._plan_device(device, verb, plan)
+        here = {device.port for device in connected}
+        for port in () if ports is None else ports:
+            if port not in here:
+                dev = self._dm.get_device(port)
+                fw = (getattr(dev, "firmware", "") or "").strip() or "(unknown)"
+                plan.skipped.append((port, fw, "not connected"))
         return plan
 
     def plan_for_port(self, port: str, verb: BroadcastVerb) -> BroadcastPlan:
-        """Plan *verb* for a SINGLE device (the per-device Broadcast sections) — same rules as
-        :meth:`plan`. A firmware that lacks the verb is reported in ``plan.skipped``, never silently."""
-        plan = BroadcastPlan(action=self._actions[verb])
-        dev = self._dm.get_device(port)
-        if dev is not None:
-            self._plan_device(dev, verb, plan)
-        return plan
+        """Plan *verb* for a SINGLE device (the per-device Broadcast sections): :meth:`plan` for
+        that one port."""
+        return self.plan(verb, ports=[port])
 
     def plan_raw(
         self, port: str, command: str, *, pre_commands: tuple[str, ...] = (),

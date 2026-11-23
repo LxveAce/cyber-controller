@@ -248,3 +248,40 @@ def test_a_stop_whose_line_reads_dangerous_still_asks_nothing(bench, monkeypatch
     assert [c.danger for c in plan.concrete] == [""] and plan.worst_danger == ""
     assert [r.status for r in results] == ["sent"]
     assert board.wire == ["attack -t deauth", "jam"]
+
+
+# ── which boards a plan is for ────────────────────────────────────────
+
+def test_a_plan_for_named_ports_plans_only_those(bench):
+    boards = plugged(bench, ("COM3", "marauder"), ("COM4", "ghost-esp"), ("COM5", "bw16"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.FIND_APS, ports=["COM4"])
+    eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(c.port, c.command) for c in plan.concrete] == [("COM4", "scanap")]
+    assert plan.skipped == []
+    assert boards["COM4"].wire == ["scanap"]
+    assert boards["COM3"].wire == [] and boards["COM5"].wire == []
+
+
+def test_a_named_port_that_is_not_connected_is_skipped_in_words(bench):
+    bench.plug("COM3", "marauder")
+    gone = bench.plug("COM4", "ghost-esp")
+    bench.dm.close_connection("COM4")
+
+    plan = BroadcastEngine(bench.dm, _Bus()).plan(
+        BroadcastVerb.FIND_APS, ports=["COM3", "COM4", "COM9"])
+
+    assert [c.port for c in plan.concrete] == ["COM3"]
+    assert plan.skipped == [("COM4", "ghost-esp", "not connected"),
+                            ("COM9", "(unknown)", "not connected")]
+    assert gone.wire == []
+
+
+def test_a_plan_for_no_port_named_is_for_every_connected_board(bench):
+    plugged(bench, ("COM3", "marauder"), ("COM4", "ghost-esp"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    assert [c.port for c in eng.plan(BroadcastVerb.FIND_APS).concrete] == ["COM3", "COM4"]
+    assert eng.plan(BroadcastVerb.FIND_APS, ports=[]).concrete == []
