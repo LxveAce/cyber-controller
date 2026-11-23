@@ -55,6 +55,8 @@ _RE_PROMPT = re.compile(r"^lxveos>\s*$")
 _RE_ARM_REQUEST = re.compile(r"arm\s+requested.*?\barm\s+(\d{1,20})", re.IGNORECASE | re.DOTALL)
 _RE_ARM_TXOFF = re.compile(r"compiled\s+OUT", re.IGNORECASE)
 _RE_ARM_STATE = re.compile(r"^arm\s+state:\s*(\w+)", re.IGNORECASE)
+# A code that was wrong, late or not asked for: the reply names the state the board is left in.
+_RE_ARM_CONFIRM_FAILED = re.compile(r"\barm\s+confirm\s+failed\b.*?\bstate\s+now\s+(\w+)")
 # `disarm`'s reply and the gate's own log line. Small letters only: "auto-disarms" is no disarm.
 _RE_ARM_DISARMED = re.compile(r"\bdisarmed\b")
 _RE_ARM_ARMED = re.compile(r"\bARMED\b")  # the confirm reply; \b keeps it from matching DISARMED
@@ -232,6 +234,9 @@ class LxveOSProtocol(BaseProtocol):
         m = _RE_ARM_STATE.match(line)
         if m:
             return ParsedEvent("arm_state", {"state": m.group(1).lower()}, line)
+        m = _RE_ARM_CONFIRM_FAILED.search(line)
+        if m:
+            return ParsedEvent("arm_state", {"state": m.group(1)}, line)
         if _RE_ARM_DISARMED.search(line):
             return ParsedEvent("arm_state", {"state": "safe"}, line)
         if _RE_ARM_ARMED.search(line):
