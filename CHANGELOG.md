@@ -101,6 +101,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A download for a flash has a limit: 64 MB for a file, 256 MB for an archive that a file is taken out of, and 2 GB for all that is kept. One that is over a limit is refused, and the flash ends with a sentence that says so. A download is written to the disk as it arrives. Before, it was held in memory whole, whatever its size.
 - A download for a flash is held against what its release lists for it: the size, and the SHA-256 where GitHub gives one, as it does for releases since June 2025. A file that is not the one the release lists is not kept and not flashed.
 - While a file for a flash arrives, the flash log says every few seconds how much has come. Before, a large archive had one line when it started and one when it was there.
+- A flash through a tool that is not esptool looks for the tool before it downloads anything. Each end before the tool is started says that nothing was written, and why. Once the tool was started, the final `flash_progress` event says that something was written, and nothing is called verified, because no tool's own word for it is read. This is so for qFlipper, the Realtek ImageTool, dfu-util, cc2538-bsl, hackrf_spiflash, nrfutil and a UF2 copy. The RayHunter install still does not say whether it wrote.
+- The final `flash_progress` event of a flash that ended well gives the engine's own last word where it has one, and "Flash complete" where it has none.
+- A Flipper firmware whose release has more than one package asks which one, where the first was taken.
+- The install hints of dfu-util, cc2538-bsl, hackrf_spiflash and nrfutil no longer name packages to install. Nobody had checked those names.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -204,6 +208,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A kept download whose record could not be written loses nothing. The file kept before stays with its own record. Before, both were removed.
 - A file that cannot be replaced is said to be "in use" only when Windows says another program has it open. Every other refusal is said with the system's own reason. Before, every refusal read "in use by another flash".
 - A percent sign in the name of a file that is downloaded no longer moves the bar of a flash.
+- A flash through a tool that is not esptool is handed the file its build names. A Meshtastic build for an nRF52840, RP2040 or RP2350 board names its UF2 file inside the zip of all such boards, and the whole zip went to the board's drive and read as "Flash complete". No page of the workspace starts such a flash.
+- dfu-util, cc2538-bsl, hackrf_spiflash, nrfutil, qFlipper and a UF2 copy are handed only a file of the kind they take, known by its bytes. A file of another kind is refused before the tool is started, for example "Nothing was written. cc2538-bsl takes an Intel HEX file, and "coordinator.zip" is an archive." cc2538-bsl takes any other file for a raw binary and writes it after it has erased the chip.
+- A build that was named for one of those tools has to be in the release. A default build was flashed in its place, and also where there were several builds and none was named.
+- A UF2 file is copied only to a drive that holds INFO_UF2.TXT, also where the profile names the drive. With two boards in bootloader mode nothing is written, and each drive is named with the Model and the Board-ID its file gives. The file used to go to the drive with the lowest letter. A copy that ended well says "Copied to <drive>. The app cannot see whether the board took the file."
 
 ## [2.0.1] — 2026-09-04
 
