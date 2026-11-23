@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
-from src.core.mesh_messages import MeshMessages
+from dataclasses import dataclass
+
+import pytest
+
+from src.core.mesh_messages import MeshMessages, MessageRefused, send
 from src.protocols import meshtastic_proto as mp
+from src.protocols.meshtastic_stream import MeshtasticBackend
+from src.protocols.stream_framer import StreamFramer
+from tests.test_meshtastic_stream import (
+    _framed_channel,
+    _framed_config_complete,
+    _framed_my_info,
+    _framed_node_info,
+)
 
 PORT = "COM-MSG"
 PEER = 0x1BA746AC
+OWN = 0x043AE298
 
 
 def an_event(**changes) -> dict:
@@ -225,3 +238,168 @@ def test_a_packet_with_no_number_is_never_taken_for_a_repeat():
     for packet_id in (0, None):
         assert store.heard(an_event(packet_id=packet_id)) is not None
         assert store.heard(an_event(packet_id=packet_id)) is not None
+
+
+# A send, against a real backend that was fed a configuration burst.
+
+CHANNELS = ((0, "LongFast", 1), (1, "Friends", 2), (2, "", 0))
+
+
+class FakeConnection:
+    def __init__(self, backend) -> None:
+        self.mesh_backend = backend
+
+
+class FakeHub:
+    def __init__(self) -> None:
+        self.backends: dict = {}
+
+    def mesh_backend(self, port):
+        return self.backends.get(port)
+
+
+class FakeDeviceManager:
+    """Records each write with its origin, and raises where a test says."""
+
+    def __init__(self) -> None:
+        self.connections: dict = {}
+        self.writes: list[tuple] = []
+        self.raises: BaseException | None = None
+        self.before_write = None
+
+    def get_connection(self, port):
+        return self.connections.get(port)
+
+    def send_bytes(self, port, conn, payload, *, origin):
+        if self.before_write is not None:
+            self.before_write()
+        if self.raises is not None:
+            raise self.raises
+        self.writes.append((port, conn, payload, origin))
+
+
+@dataclass
+class Rig:
+    dm: FakeDeviceManager
+    hub: FakeHub
+    store: MeshMessages
+    backend: MeshtasticBackend
+    conn: FakeConnection
+
+    def send(self, text="hi", **kw):
+        return send(self.dm, self.hub, self.store, PORT, text, **kw)
+
+
+def a_rig(*, confirmed=True, channels=CHANNELS, neighbors=(PEER,), limit=1000) -> Rig:
+    """A node that told its settings: the node itself and its neighbors, and its channels."""
+    asked: list[bytes] = []
+    backend = MeshtasticBackend(asked.append)
+    backend.start()
+    request_id = mp.parse(StreamFramer().feed(asked[-1])[0])[3][0]
+    stream = _framed_my_info(OWN) + _framed_node_info(OWN, "Local", "LCL", 43, 0.0)
+    stream += b"".join(_framed_node_info(num, "Neighbor", "nbr", 110, 6.75) for num in neighbors)
+    stream += b"".join(_framed_channel(*channel) for channel in channels)
+    if confirmed:
+        stream += _framed_config_complete(request_id)
+    backend.feed_bytes(stream)
+    dm, hub, conn = FakeDeviceManager(), FakeHub(), FakeConnection(backend)
+    dm.connections[PORT] = conn
+    hub.backends[PORT] = backend
+    return Rig(dm, hub, MeshMessages(limit=limit, clock=lambda: 1_700_000_000.9), backend, conn)
+
+
+def a_burst_the_app_lost_part_of() -> Rig:
+    rig = a_rig()
+    rig.backend.feed_bytes(bytes(70_000))
+    return rig
+
+
+def refused(rig: Rig, text="hi", **kw) -> str:
+    """The words of a refusal, after checking that nothing was written and nothing was kept."""
+    before = rig.store.messages(PORT)
+    with pytest.raises(MessageRefused) as caught:
+        rig.send(text, **kw)
+    assert rig.dm.writes == []
+    assert rig.store.messages(PORT) == before
+    return str(caught.value)
+
+
+def test_a_port_with_no_node_the_app_has_identified_is_refused():
+    rig = a_rig()
+    rig.hub.backends.clear()
+    assert refused(rig) == (
+        "This port has no Meshtastic node that the app has identified. Nothing was sent.")
+
+
+def test_a_node_that_is_still_sending_its_settings_is_refused():
+    assert refused(a_rig(confirmed=False)) == (
+        "The node is still sending its settings and its node list. Nothing was sent.")
+
+
+def test_a_burst_the_app_lost_part_of_says_to_connect_again():
+    assert refused(a_burst_the_app_lost_part_of()) == (
+        "The app lost part of what the node sent. Disconnect the node and connect it again. "
+        "Nothing was sent.")
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t "])
+def test_a_blank_message_is_refused(text):
+    assert refused(a_rig(), text) == "Type a message first. Nothing was sent."
+
+
+def test_a_message_of_more_than_233_bytes_is_refused_by_its_bytes_and_not_its_letters():
+    text = "\U0001F600" * 58 + "ab"
+    assert len(text) == 60 and len(text.encode("utf-8")) == 234
+    assert refused(a_rig(), text) == (
+        "A message holds at most 233 bytes. This one has 234. Nothing was sent.")
+
+
+@pytest.mark.parametrize("channel", [2, 5, 8])
+def test_a_channel_that_is_not_set_up_is_refused(channel):
+    assert refused(a_rig(), channel=channel) == (
+        f"Channel {channel} is not set up on this node. Nothing was sent.")
+
+
+def test_a_node_that_is_not_in_the_list_is_refused():
+    assert refused(a_rig(), to=0x12345678) == (
+        "Node !12345678 is not in this node's list. Nothing was sent.")
+
+
+def test_the_nodes_own_number_is_refused():
+    assert refused(a_rig(), to=OWN) == "That is this node's own number. Nothing was sent."
+
+
+def test_a_full_list_refuses_a_send_and_says_how_many_it_holds():
+    rig = a_rig()
+    for n in range(1, 1001):
+        assert rig.store.heard(an_event(packet_id=n)) is not None
+    assert refused(rig) == (
+        "The message list of this port is full (1,000 messages). Delete messages to send more. "
+        "Nothing was sent.")
+    assert rig.store.messages(PORT)["not_kept"] == 0
+
+
+def a_full_rig(**kw) -> Rig:
+    rig = a_rig(**kw)
+    for n in range(1, 1001):
+        rig.store.heard(an_event(packet_id=n))
+    return rig
+
+
+def test_every_fault_at_once_is_refused_for_the_first_the_person_can_mend():
+    wrong = {"channel": 2, "to": 0x12345678}
+    no_node = a_full_rig()
+    no_node.hub.backends.clear()
+    unfinished = a_full_rig(confirmed=False)
+    assert refused(no_node, " ", **wrong).startswith("This port has no Meshtastic node")
+    assert refused(unfinished, " ", **wrong).startswith("The node is still sending")
+    assert refused(a_full_rig(), " ", **wrong).startswith("Type a message first.")
+    assert refused(a_full_rig(), "hi", **wrong).startswith("Channel 2 is not set up")
+    assert refused(a_full_rig(), "hi", to=0x12345678).startswith("Node !12345678 is not")
+    assert refused(a_full_rig(), "hi").startswith("The message list of this port is full")
+
+
+def test_a_burst_the_app_lost_part_of_is_told_before_one_not_finished():
+    rig = a_rig(confirmed=False)
+    rig.backend.feed_bytes(bytes(70_000))
+    assert refused(rig).startswith("The app lost part of what the node sent.")
