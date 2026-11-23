@@ -68,7 +68,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from src.core import downloads, kept_files, tool_process
+from src.core import downloads, kept_files, profile_loader, tool_process
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -2818,7 +2818,7 @@ def _pinned_url(cfg: Dict, source: str, name: str) -> str:
     # EARLY with a clear reason instead of a confusing mid-download 404. Real refs carry no "<...>"
     # markers, so this only trips on a genuinely-unfinalized pin. (Found by the pinned_release
     # staleness sweep: bluestress is parked to its own lane; nrf802154_sniffer is deferred to HW.)
-    if "<" in url and ">" in url:
+    if profile_loader.not_fixed(url):
         raise ValueError(
             f"firmware profile {cfg.get('id', '?')!r} is STAGED — its pinned reference is not "
             f"finalized (unresolved placeholder in {url!r}); it is not flashable yet. The pinned "

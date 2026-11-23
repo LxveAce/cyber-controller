@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -137,4 +137,73 @@ def firmware_url(data: dict[str, Any], version: str = "latest") -> str | None:
     urls = data.get("firmware_urls")
     if isinstance(urls, dict):
         return urls.get(version) or urls.get("latest")
+    return None
+
+
+NOT_FIXED = ("The firmware is not published as a fixed version yet, so there is nothing to "
+             "download.")
+WHICH_FILE = "The app cannot tell which file of the release to download for this firmware."
+
+
+class NoFile(NamedTuple):
+    """Why a profile can find no file of its release, known before anything is fetched."""
+
+    #: Where in the profile that is, as ``resolver_params.api_url``.
+    key: str
+    #: The sentence for a person.
+    reason: str
+
+
+def not_fixed(value: Any) -> bool:
+    """Whether *value*, an address or a SHA-256 of a profile, stands for one still to come: it
+    holds a ``<...>``, or it begins with ``verify:``."""
+    return isinstance(value, str) and (("<" in value and ">" in value)
+                                       or value.startswith("verify:"))
+
+
+def _chip_map_taken(spec: Any) -> bool:
+    """Whether ``flash_core._chip_from_spec`` can go by *spec*: one fixed chip, or rules, each
+    a fragment of a file's name and the chip it stands for."""
+    if not isinstance(spec, dict):
+        return False
+    if spec.get("strategy", "fixed") == "fixed":
+        return isinstance(spec.get("chip"), str) and spec["chip"] != ""
+    rules = spec.get("rules")
+    return isinstance(rules, list) and len(rules) > 0 and all(
+        isinstance(rule, list) and len(rule) == 2 and all(isinstance(word, str) for word in rule)
+        for rule in rules)
+
+
+def why_no_file(profile: dict[str, Any]) -> NoFile | None:
+    """Why *profile* can find no file of its release, or None when its resolver can look for one.
+
+    Nothing is fetched: the profile is read the way its resolver in ``flash_core`` reads it. A
+    pinned address or SHA-256 the resolver hands on, and the address of a release, have to be
+    fixed. A release of GitHub has to be one release, with a match that is an object, no list of
+    assets, and a chip_map the resolver takes.
+    """
+    params = profile.get("resolver_params") or {}
+    resolver = profile.get("resolver")
+    if resolver == "pinned_release":
+        sources = params.get("url_sources") or {}
+        for number, asset in enumerate(params.get("assets") or []):
+            source = asset.get("source")
+            if not_fixed(sources.get(source)):
+                return NoFile(f"resolver_params.url_sources.{source}", NOT_FIXED)
+            if not_fixed(asset.get("sha256")):
+                return NoFile(f"resolver_params.assets[{number}].sha256", NOT_FIXED)
+        return None
+    if resolver != "github_release":
+        return None
+    address = params.get("api_url")
+    if not_fixed(address):
+        return NoFile("resolver_params.api_url", NOT_FIXED)
+    if not isinstance(params.get("asset_match", {}), dict):
+        return NoFile("resolver_params.asset_match", WHICH_FILE)
+    if isinstance(params.get("assets"), list):
+        return NoFile("resolver_params.assets", WHICH_FILE)
+    if str(address or "").rstrip("/").endswith("/releases"):
+        return NoFile("resolver_params.api_url", WHICH_FILE)
+    if "chip_map" in params and not _chip_map_taken(params["chip_map"]):
+        return NoFile("resolver_params.chip_map", WHICH_FILE)
     return None
