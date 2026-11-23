@@ -7,7 +7,11 @@ started and no board is asked.
 """
 from __future__ import annotations
 
+import io
 import struct
+import tarfile
+import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -840,3 +844,189 @@ def test_either_of_the_two_records_at_0x9000_or_later_holds_something_or_makes_n
     empty = VectorPartition("bootloader", 2, 0, 0x9000, 0)
 
     assert flash_core.partitions_end(listing(empty)) is None
+
+
+# -- the files of the tools that are not esptool --------------------------------------------------
+#
+# Each file is built from its layout: a UF2 block by the table of microsoft/uf2's README, a DfuSe
+# file as dfu-util's dfuse-pack.py packs one, a package of Nordic's DFU as adafruit-nrfutil's
+# package.py makes one, and a Flipper package as qflipper_tool.extract_firmware_dfu reads one.
+
+UF2_MARKS = (0x0A324655, 0x9E5D5157)
+UF2_LAST_MARK = 0x0AB16F30
+UF2_FAMILY_PRESENT = 0x00002000
+#: A board family's number. It is told as a number and held against nothing.
+FAMILY_ID = 0x12345678
+
+
+def uf2_block(number=0, total=2, *, flags=UF2_FAMILY_PRESENT, field=FAMILY_ID,
+              marks=UF2_MARKS, last=UF2_LAST_MARK) -> bytes:
+    """One block of 512 bytes: eight words, 476 bytes of data padded with zeros, the last mark."""
+    words = struct.pack("<8I", *marks, flags, 0x2000 + 256 * number, 256, number, total, field)
+    return words + bytes(range(256)).ljust(476, b"\0") + struct.pack("<I", last)
+
+
+def uf2_file(**block) -> bytes:
+    return uf2_block(0, **block) + uf2_block(1)
+
+
+def dfuse_file(*, prefix=b"DfuSe", version=1, ufd=b"UFD", body=bytes(range(256)) * 8) -> bytes:
+    """A DfuSe file with one target of one element, as dfuse-pack.py builds one."""
+    element = struct.pack("<2I", 0x08000000, len(body)) + body
+    target = struct.pack("<6sBI255s2I", b"Target", 0, 1, b"ST...", len(element), 1) + element
+    data = struct.pack("<5sBIB", prefix, version, 11 + len(target) + 16, 1) + target
+    data += struct.pack("<4H3sB", 0, 0xDF11, 0x0483, 0x011A, ufd, 16)
+    crc = 0xFFFFFFFF & -zlib.crc32(data) - 1
+    return data + struct.pack("<I", crc)
+
+
+def zip_file(path, *names) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"{}" if name.endswith(".json") else b"\x5a" * 64)
+    return Path(path)
+
+
+def tar_file(path, *names, mode="w:gz") -> Path:
+    with tarfile.open(path, mode) as archive:
+        for name in names:
+            data = dfuse_file() if name.endswith(".dfu") else b"manifest"
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return Path(path)
+
+
+def written(tmp_path, data: bytes, name="fw") -> Path:
+    path = tmp_path / name
+    path.write_bytes(data)
+    return path
+
+
+def test_the_kinds_of_the_other_tools_have_their_words():
+    assert (firmware_file.UF2, firmware_file.DFUSE, firmware_file.NRF_DFU_PACKAGE,
+            firmware_file.FLIPPER_PACKAGE, firmware_file.ARCHIVE) == (
+        "uf2", "dfuse", "nrf dfu package", "flipper package", "archive")
+
+
+def test_a_uf2_file_is_known_by_the_marks_of_its_first_block_with_its_family():
+    assert read(uf2_file()) == FirmwareFile(
+        "uf2", found="the marks of a UF2 block at its start, for the family 0x12345678")
+
+
+def test_a_uf2_file_whose_flag_is_not_set_names_no_family():
+    """Without the flag the field holds the size of a file, or zero."""
+    assert read(uf2_file(flags=0, field=4096)) == FirmwareFile(
+        "uf2", found="the marks of a UF2 block at its start")
+
+
+@pytest.mark.parametrize("wrong", [
+    {"marks": (0x0A324656, UF2_MARKS[1])}, {"marks": (UF2_MARKS[0], 0x9E5D5156)},
+    {"last": 0x0AB16F31},
+], ids=["the first mark", "the second mark", "the last mark"])
+def test_a_block_with_one_mark_wrong_is_no_uf2_file(wrong):
+    assert read(uf2_file(**wrong)).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("cut", [4, 8, 32, 508, 511])
+def test_a_uf2_block_that_is_cut_short_is_no_uf2_file(cut):
+    assert read(uf2_block()[:cut]).kind == UNKNOWN
+
+
+def test_the_path_knows_what_the_head_knows(tmp_path):
+    assert firmware_file.read_path(written(tmp_path, uf2_file())) == read(uf2_file())
+    assert firmware_file.read_path(written(tmp_path, app(9), "app.bin")) == read(app(9))
+
+
+def test_a_file_that_cannot_be_read_is_not_known(tmp_path):
+    assert firmware_file.read_path(tmp_path / "gone") == FirmwareFile(
+        UNKNOWN, found="a file that cannot be read")
+
+
+def test_a_dfuse_file_is_known_by_its_start_and_its_end(tmp_path):
+    answer = firmware_file.read_path(written(tmp_path, dfuse_file()))
+
+    assert answer == FirmwareFile("dfuse", found="the start and the end of a DfuSe file")
+
+
+def test_a_dfuse_file_longer_than_the_head_is_known_by_its_end(tmp_path):
+    long = dfuse_file(body=b"\x5a" * (firmware_file.HEAD + 4096))
+
+    assert firmware_file.read_path(written(tmp_path, long)).kind == "dfuse"
+
+
+@pytest.mark.parametrize("wrong", [{"prefix": b"DfuSf"}, {"version": 2}, {"ufd": b"UFE"}],
+                         ids=["the prefix", "the version", "the suffix"])
+def test_a_dfuse_file_with_one_mark_wrong_is_none(tmp_path, wrong):
+    assert firmware_file.read_path(written(tmp_path, dfuse_file(**wrong))).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("cut", [5, 11, 300, -16, -1])
+def test_a_dfuse_file_that_is_cut_short_is_none(tmp_path, cut):
+    assert firmware_file.read_path(written(tmp_path, dfuse_file()[:cut])).kind == UNKNOWN
+
+
+def test_the_head_alone_does_not_say_dfuse(tmp_path):
+    """Its end says whether a file is one, and a head can stop before it."""
+    assert read(dfuse_file()).kind == UNKNOWN
+
+
+def test_a_zip_that_holds_a_manifest_is_a_package_of_nordics_dfu(tmp_path):
+    package = zip_file(tmp_path / "pkg.zip", "manifest.json", "app.bin", "app.dat")
+
+    assert firmware_file.read_path(package) == FirmwareFile(
+        "nrf dfu package", found="a zip archive with manifest.json in it")
+    assert read(package.read_bytes()) == FirmwareFile(
+        "archive", found="the start of a zip archive"), "the head alone sees an archive"
+
+
+def test_a_tar_that_holds_firmware_dfu_is_a_flipper_package(tmp_path):
+    package = tar_file(tmp_path / "fw.tgz", "f7-update-x/firmware.dfu", "f7-update-x/update.fuf")
+
+    assert firmware_file.read_path(package) == FirmwareFile(
+        "flipper package", found="a tar archive with firmware.dfu in it")
+    assert read(package.read_bytes()) == FirmwareFile(
+        "archive", found="the start of a gzip file")
+
+
+def test_a_tar_that_is_not_compressed_is_a_flipper_package_too(tmp_path):
+    package = tar_file(tmp_path / "fw.tar", "firmware.dfu", mode="w")
+
+    assert firmware_file.read_path(package).kind == "flipper package"
+    assert read(package.read_bytes()) == FirmwareFile(
+        "archive", found="the start of a tar archive")
+
+
+@pytest.mark.parametrize("names, found", [
+    (("manifest.jsn", "app.bin"), "a zip archive with no manifest.json in it"),
+    (("nested/manifest.json",), "a zip archive with no manifest.json in it"),
+], ids=["a mark wrong", "a manifest that is not at the top"])
+def test_any_other_zip_is_an_archive(tmp_path, names, found):
+    assert firmware_file.read_path(zip_file(tmp_path / "a.zip", *names)) == FirmwareFile(
+        "archive", found=found)
+
+
+@pytest.mark.parametrize("names", [("f7-update-x/firmware.dfx",), ("firmware.dfu/",)],
+                         ids=["a mark wrong", "a folder of that name"])
+def test_any_other_tar_is_an_archive(tmp_path, names):
+    path = tmp_path / "a.tgz"
+    with tarfile.open(path, "w:gz") as archive:
+        for name in names:
+            info = tarfile.TarInfo(name.rstrip("/"))
+            info.type = tarfile.DIRTYPE if name.endswith("/") else tarfile.REGTYPE
+            archive.addfile(info, io.BytesIO(b""))
+
+    assert firmware_file.read_path(path) == FirmwareFile(
+        "archive", found="a tar archive with no firmware.dfu in it")
+
+
+@pytest.mark.parametrize("make", [
+    lambda tmp: zip_file(tmp / "p.zip", "manifest.json", "app.bin"),
+    lambda tmp: tar_file(tmp / "p.tgz", "firmware.dfu"),
+], ids=["a package of nordic's dfu", "a flipper package"])
+def test_a_package_that_is_cut_short_is_an_archive_that_cannot_be_read(tmp_path, make):
+    whole_file = make(tmp_path).read_bytes()
+
+    answer = firmware_file.read_path(written(tmp_path, whole_file[:len(whole_file) // 3]))
+
+    assert answer == FirmwareFile("archive", found="an archive that cannot be read")

@@ -40,16 +40,35 @@ The layout is esptool's and ESP-IDF's:
   carry the addresses their bytes go to. esptool turns a file that begins with a colon and
   loads as Intel HEX into binary pieces, and writes each at its own address, whatever address
   it was handed with the file (esptool 5.3.0, ``bin_image.py``, ``intel_hex_to_bin``).
+
+The tools that are not esptool take files of their own kinds:
+
+- A UF2 file is blocks of 512 bytes. Each begins with the words 0x0A324655 and 0x9E5D5157 and
+  ends with 0x0AB16F30. The word 28 bytes in is the board family's number where the flag
+  0x00002000 is set in the word 8 bytes in, and a size or zero where it is not (microsoft/uf2,
+  ``README.md``, and esptool 5.3.0, ``uf2_writer.py``).
+- A DfuSe file begins with ``DfuSe`` and the version 1, and ends with sixteen bytes: four words
+  of two bytes, the letters ``UFD``, the number 16, and a CRC (dfu-util, ``dfuse-pack.py``).
+- A package of Nordic's DFU is a zip that holds ``manifest.json`` (adafruit-nrfutil,
+  ``package.py``).
+- An update package of the Flipper Zero is a tar, most often compressed, that holds a file
+  called ``firmware.dfu`` (``qflipper_tool.extract_firmware_dfu``).
+- A zip begins with ``PK`` and 3 4, or 5 6 when it is empty. A tar has ``ustar`` 257 bytes in.
+  A gzip file begins with 0x1F 0x8B (Python 3.12, ``zipfile``, ``tarfile`` and ``gzip``).
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import struct
+import tarfile
+import zipfile
+import zlib
 from typing import List, NamedTuple, Optional, Union
 
-from src.core import flash_core
+from src.core import flash_core, qflipper_tool
 
 #: Bootloader, partition table and app in one file. It is written from the start of the flash.
 WHOLE = "whole image"
@@ -61,6 +80,16 @@ PARTITIONS = "partition table"
 ESP8266_IMAGE = "esp8266 image"
 #: Text in Intel HEX form. It says itself where its bytes go, so the app writes none.
 INTEL_HEX = "intel hex"
+#: A file for the UF2 bootloader of a board, which is copied to the drive the board shows.
+UF2 = "uf2"
+#: A DfuSe file, which dfu-util writes.
+DFUSE = "dfuse"
+#: A package of Nordic's DFU, which nrfutil writes.
+NRF_DFU_PACKAGE = "nrf dfu package"
+#: An update package of the Flipper Zero, whose firmware qFlipper writes.
+FLIPPER_PACKAGE = "flipper package"
+#: Any other zip or tar, and a gzip file.
+ARCHIVE = "archive"
 #: Not known for what it is.
 UNKNOWN = "unknown"
 
@@ -104,6 +133,17 @@ SLOT_DATA_BYTES = 0x2000
 #: so a line ends at CR or LF. This takes more files than esptool turns into pieces: esptool
 #: also asks each record for its length, its type and its checksum, and every line for a record.
 _HEX_RECORD = re.compile(rb":(?:[0-9A-Fa-f]{2}){5,}(?=[\r\n]|\Z)")
+
+_UF2_BLOCK = 512
+_UF2_MARKS = (0x0A324655, 0x9E5D5157)
+_UF2_LAST_MARK = 0x0AB16F30
+_UF2_FAMILY_PRESENT = 0x00002000
+_DFUSE_START = b"DfuSe\x01"
+_DFUSE_END_BYTES = 16
+_NRF_MANIFEST = "manifest.json"
+_ZIP_STARTS = (b"PK\x03\x04", b"PK\x05\x06")
+_GZIP_START = b"\x1f\x8b"
+_TAR_MARK, _TAR_MARK_AT = b"ustar", 257
 
 
 class FirmwareFile(NamedTuple):
@@ -182,6 +222,15 @@ def read(head: bytes) -> FirmwareFile:
     if _HEX_RECORD.match(head):
         return FirmwareFile(INTEL_HEX, found="text in Intel HEX form, which carries the "
                                              "addresses its bytes go to")
+    if (len(head) >= _UF2_BLOCK and struct.unpack_from("<2I", head) == _UF2_MARKS
+            and struct.unpack_from("<I", head, _UF2_BLOCK - 4)[0] == _UF2_LAST_MARK):
+        flags, family = struct.unpack_from("<I", head, 8)[0], struct.unpack_from("<I", head, 28)[0]
+        return FirmwareFile(UF2, found="the marks of a UF2 block at its start" + (
+            f", for the family {family:#010x}" if flags & _UF2_FAMILY_PRESENT else ""))
+    if head.startswith(_ZIP_STARTS):
+        return FirmwareFile(ARCHIVE, found="the start of a zip archive")
+    if head.startswith(_GZIP_START):
+        return FirmwareFile(ARCHIVE, found="the start of a gzip file")
     if head[:2] == b"\xaa\x50":
         return FirmwareFile(PARTITIONS, found="a partition table by itself")
     if _is_loaded_by_the_rom_of_an_esp8266(head):
@@ -209,8 +258,45 @@ def read(head: bytes) -> FirmwareFile:
         return FirmwareFile(UNKNOWN,
                             found="an image with no app in it and no partition table after it: "
                                   "a bootloader alone, or an image that was not made with ESP-IDF")
+    # Asked last, so that bytes inside an image are never taken for the mark of a tar.
+    if head[_TAR_MARK_AT:_TAR_MARK_AT + len(_TAR_MARK)] == _TAR_MARK:
+        return FirmwareFile(ARCHIVE, found="the start of a tar archive")
     return FirmwareFile(UNKNOWN, found="no image of the ESP32 family at its start, and no "
                                        "partition table")
+
+
+def read_path(path) -> FirmwareFile:
+    """Say what the file at *path* is. Besides what ``read`` sees in a head, this knows a DfuSe
+    file, whose end says that it is one, and a package, which is an archive known by what it
+    holds. Nothing in a file makes this fail: what cannot be read is not known."""
+    try:
+        with open(path, "rb") as file:
+            head = file.read(HEAD)
+            file.seek(max(file.seek(0, os.SEEK_END) - _DFUSE_END_BYTES, 0))
+            end = file.read()
+    except OSError:
+        return FirmwareFile(UNKNOWN, found="a file that cannot be read")
+    if head.startswith(_DFUSE_START) and len(end) == _DFUSE_END_BYTES and (
+            end[8:11] == b"UFD" and end[11] == _DFUSE_END_BYTES):
+        return FirmwareFile(DFUSE, found="the start and the end of a DfuSe file")
+    what = read(head)
+    if what.kind != ARCHIVE:
+        return what
+    try:
+        if head.startswith(_ZIP_STARTS):
+            with zipfile.ZipFile(path) as archive:
+                if _NRF_MANIFEST in archive.namelist():
+                    return FirmwareFile(NRF_DFU_PACKAGE,
+                                        found=f"a zip archive with {_NRF_MANIFEST} in it")
+            return FirmwareFile(ARCHIVE, found=f"a zip archive with no {_NRF_MANIFEST} in it")
+        with tarfile.open(path) as archive:
+            members = archive.getmembers()
+    except (OSError, EOFError, zlib.error, tarfile.TarError, zipfile.BadZipFile):
+        return FirmwareFile(ARCHIVE, found="an archive that cannot be read")
+    firmware = qflipper_tool._BUNDLE_FIRMWARE
+    if any(member.isfile() and os.path.basename(member.name) == firmware for member in members):
+        return FirmwareFile(FLIPPER_PACKAGE, found=f"a tar archive with {firmware} in it")
+    return FirmwareFile(ARCHIVE, found=f"a tar archive with no {firmware} in it")
 
 
 class Partition(NamedTuple):
