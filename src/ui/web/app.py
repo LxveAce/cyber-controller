@@ -574,8 +574,13 @@ def create_app(
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
         firmware_of=lambda port: _firmware_of(port))
 
-    mesh_api.register(
-        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time)
+    from src.core import mesh_messages
+
+    heard = mesh_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time,
+        store=mesh_messages.MeshMessages())
+    callbacks.register(lambda cb: event_bus.subscribe("mesh.text", cb),
+                       lambda cb: event_bus.unsubscribe("mesh.text", cb), heard)
 
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
