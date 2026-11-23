@@ -71,6 +71,8 @@ def test_dispatch_unconfirmed_dangerous_sends_nothing(bench):
     plan = eng.plan(BroadcastVerb.DEAUTH_ALL)
     res = eng.dispatch(plan, confirmed=False, origin=PERSON)
     assert len(res) == 1 and res[0].status == "needs-confirm"
+    # It is no board's account: no line written, of none.
+    assert (res[0].written, res[0].of) == (0, 0)
     assert board.wire == []
 
 
@@ -452,7 +454,8 @@ def test_a_write_the_board_may_have_taken_is_not_known(bench):
 
 def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):
     boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
-    eng = BroadcastEngine(bench.dm, _Bus())
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
     second: list = []
 
     def heard(_port: str, command: str) -> None:
@@ -468,6 +471,9 @@ def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):
     assert [(r.status, r.written) for r in first] == [("sent", 2)]
     assert [(r.port, r.status, r.detail, r.written) for r in second[0]] == [
         ("COM1", "skipped", "running another action", 0), ("COM2", "sent", "", 1)]
+    # The second broadcast gave its account first, while the first one held COM1.
+    assert completed(bus)[0] == {"verb": "find_aps", "label": "Find APs",
+                                 "sent": 1, "failed": 0, "unknown": 0, "skipped": 1}
     # Nothing came between the select and its attack.
     assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
     assert boards["COM2"].wire == ["scanap"]
@@ -550,6 +556,38 @@ def test_a_broadcast_waits_ten_seconds_for_its_boards():
     assert broadcast.WAIT_SECONDS == 10.0
 
 
+@pytest.mark.parametrize(("limit", "waits"), [(5.0, [2.0, 2.0]), (2.0, [0.0, 0.0])])
+def test_every_board_is_waited_for_until_one_deadline_the_limit_after_the_start(
+        bench, monkeypatch, limit, waits):
+    plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    # The clock is handed in: it reads 100 s when the deadline is taken and 103 s after.
+    readings = iter([100.0])
+    monkeypatch.setattr(broadcast, "time",
+                        types.SimpleNamespace(monotonic=lambda: next(readings, 103.0)))
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", limit)
+    given: list = []
+    started: list[threading.Thread] = []
+
+    class Counted(threading.Thread):
+        def start(self) -> None:
+            started.append(self)
+            super().start()
+
+        def join(self, timeout=None) -> None:
+            given.append(timeout)
+            super().join(timeout)
+
+    monkeypatch.setattr(threading, "Thread", Counted)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+    waited = list(given)
+    for thread in started:
+        thread.join()
+
+    assert waited == waits
+
+
 # ── a plan shown and named ────────────────────────────────────────────
 
 def test_a_plan_is_shown_with_every_board_s_lines_and_the_ones_left_out(bench):
@@ -582,6 +620,18 @@ def test_a_dangerous_plan_is_asked_about_in_words_that_name_every_board_s_lines(
         "Deauth All\n"
         "COM2 (bw16): AT+DEAUTHIDX=ALL\n"
         "COM3 (ghost-esp): select -a all ; attack -d", "lab-only")
+
+
+def test_each_board_is_shown_with_its_own_danger(bench, monkeypatch):
+    # The same line, read by two firmware: Marauder has no START, BlueStress's is illegal.
+    plugged(bench, ("COM1", "marauder"), ("COM2", "bluestress"))
+    rows(monkeypatch, {BroadcastVerb.FIND_APS: ((), "START")})
+
+    shown = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.FIND_APS).to_dict()
+
+    assert shown["danger"] == "illegal-tx"
+    assert [(b["port"], b["danger"]) for b in shown["boards"]] == [
+        ("COM1", ""), ("COM2", "illegal-tx")]
 
 
 def test_an_illegal_board_is_asked_about_in_the_words_for_it(bench, monkeypatch):
@@ -646,11 +696,27 @@ def test_deauth_all_on_marauder_says_that_select_all_switches_every_mark(bench):
         "\n" + SELECT_ALL_SWITCHES, "lab-only")
 
 
+def test_a_marauder_is_known_by_its_firmware_whatever_its_name_s_letters(bench):
+    plugged(bench, ("COM2", "Marauder"), ("COM3", "bw16"))
+
+    words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()["words"]
+
+    assert SELECT_ALL_SWITCHES in words
+
+
 def test_no_other_board_is_said_to_switch_its_marks(bench):
     # GhostESP sends select -a all too. What its select does was not read.
     plugged(bench, ("COM1", "ghost-esp"), ("COM2", "bw16"))
 
     words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()["words"]
+
+    assert words and "switches the mark" not in words
+
+
+def test_a_marauder_attack_that_sends_no_select_says_nothing_of_marks(bench):
+    bench.plug("COM1", "marauder")
+
+    words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.BEACON_SPAM).to_dict()["words"]
 
     assert words and "switches the mark" not in words
 
