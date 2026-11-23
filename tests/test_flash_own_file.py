@@ -972,3 +972,21 @@ def test_nothing_is_written_into_a_partition_that_begins_inside_a_sector(bench, 
         "inside a sector of 0x1000 bytes, and a write there would erase what lies before the "
         "partition in that sector. Flash a whole image to it first."))
     assert len(b.ran) == 1 and "read_flash" in b.ran[0]
+
+
+@pytest.mark.parametrize("record", [VectorPartition("bootloader", 2, 0, 0x400000, 0x400000),
+                                    VectorPartition("partition_table", 3, 0, 0x400000, 0x400000)],
+                         ids=["the bootloader", "the table itself"])
+def test_a_whole_image_whose_table_lists_either_record_past_the_flash_is_not_written(bench,
+                                                                                    record):
+    """Only before 0x9000 do those two records say nothing of where the partitions end."""
+    image = bytearray(whole("esp32s3", 4 * MIB))
+    table = binary_partition_table(4 * MIB, entries=(*PARTITIONS_4MB, record))
+    image[0x8000:0x8000 + len(table)] = table
+    kept(bytes(image))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash().message == ("Nothing was written. This build needs 8MB of flash and the board "
+                                 "has 4MB, so it would not boot. Choose a build made for a 4MB "
+                                 "board.")
+    assert b.ran == []

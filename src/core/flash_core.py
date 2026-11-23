@@ -231,8 +231,9 @@ def partitions_end(image: bytes) -> Optional[int]:
     table at that place, or when what is there cannot be one: a partition of no size, or one
     that begins inside the table's own sector.
 
-    A record for the bootloader or for the table itself is part of a table and is no
-    partition after it, so it says nothing of where the partitions end.
+    A record for the bootloader or for the table itself that begins before the partitions is
+    part of a table and is no partition after it, so it says nothing of where the partitions
+    end. One that begins later is a partition like any other.
     """
     end = None
     last = _PARTITION_TABLE_AT + _PARTITION_TABLE_BYTES
@@ -240,9 +241,9 @@ def partitions_end(image: bytes) -> Optional[int]:
         record = image[at:at + _PARTITION_RECORD]
         if len(record) < _PARTITION_RECORD or record[:2] != b"\xaa\x50":
             break
-        if record[2:4] in _LISTED_BEFORE_THE_PARTITIONS:
-            continue
         offset, size = struct.unpack_from("<II", record, 4)
+        if offset < _PARTITIONS_FROM and record[2:4] in _LISTED_BEFORE_THE_PARTITIONS:
+            continue
         if offset < _PARTITIONS_FROM or size == 0:
             return None
         end = max(end or 0, offset + size)
