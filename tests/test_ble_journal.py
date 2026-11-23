@@ -526,6 +526,56 @@ def test_the_counters_name_what_the_journal_does_and_nothing_it_no_longer_does()
         "confirmed_seq", "run_id", "full", "mem_rows"}
 
 
+# ── emptying a full history in memory ──────────────────────────────────────────────────────────────────
+
+def test_clear_empties_a_full_memory_history_and_begins_a_new_run():
+    j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=3))
+    with j:
+        for i in range(4):
+            j.submit(_fact(label=f"r{i}"))
+        old_run = j.counters()["run_id"]
+        before = j.read(max_rows=1)
+        assert j.counters()["full_rejected"] == 1
+        assert j.clear() == 3
+        c = j.counters()
+        assert j.read().rows == [] and c["full"] is False and c["mem_rows"] == 0
+        assert c["full_rejected"] == 0 and c["run_id"] != old_run and c["confirmed_seq"] == -1
+        assert j.read(cursor=before.next_cursor).expired is True       # a cursor from before the clear
+        assert j.submit(_fact(label="new")) == "queued"
+        rows = j.read().rows
+        assert [(r["seq"], r["label"], r["run_id"]) for r in rows] == [(1, "new", c["run_id"])]
+        assert j.clear() == 1 and j.clear() == 0
+
+
+def test_clear_of_a_history_on_disk_raises_and_changes_no_file(tmp_path):
+    d = str(tmp_path / "store")
+    with bj.BleJournal(persist_path=d) as j:
+        j.submit(_fact())
+        _drain(j)
+        names = sorted(os.listdir(d))
+        sizes = {n: os.path.getsize(os.path.join(d, n)) for n in names}
+        with pytest.raises(ValueError):
+            j.clear()
+        assert sorted(os.listdir(d)) == names
+        assert {n: os.path.getsize(os.path.join(d, n)) for n in names} == sizes
+        assert len(j.read().rows) == 1
+
+
+def test_nothing_under_src_core_clears_a_history():
+    import ast
+    import pathlib
+
+    calls = []
+    for path in pathlib.Path(bj.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "clear"):
+                receiver = ast.unparse(node.func.value).lower()
+                if any(word in receiver for word in ("journal", "history", "sink")):
+                    calls.append((path.name, receiver))
+    assert calls == []
+
+
 # ── competing owner ────────────────────────────────────────────────────────────────────────────────────
 
 def test_competing_owner_is_rejected(tmp_path):

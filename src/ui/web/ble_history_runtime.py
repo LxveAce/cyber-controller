@@ -6,8 +6,9 @@ is exposed, and closed via the core's bounded close. It does no filesystem, dire
 ACL, settings-load, env, path, or writer-thread work and never claims disk durability.
 ``persistent`` is reported unavailable with no fallback; a malformed/disabled/absent policy
 creates no journal. The read side only reads the journal -- never starting, stopping,
-flushing, clearing, or exporting it, and never making a row a target or action. It is
-transport-agnostic: it returns finite outcomes/bodies and the route maps them to HTTP.
+flushing, or exporting it, and never making a row a target or action. Only ``clear`` changes it,
+and only for a person who asked for that. It is transport-agnostic: it returns finite
+outcomes/bodies and the route maps them to HTTP.
 """
 from __future__ import annotations
 
@@ -96,6 +97,15 @@ class BleHistoryRuntime:
         """The started memory journal for the ingestor to submit into, or None. Set after
         a successful start."""
         return self._journal if self._started else None
+
+    def clear(self) -> int:
+        """Empty the memory history for a person who asked for it, and follow the new run it begins.
+        Gives the number of rows removed. Nothing in the app calls this on its own."""
+        if self._journal is None or not self._started:
+            raise ValueError("There is no BLE history to clear.")
+        removed = self._journal.clear()
+        self._run_id = self._journal.counters()["run_id"]
+        return removed
 
     def close(self, timeout: float = 5.0):
         """Close the memory journal via the core's bounded close if one exists; return its

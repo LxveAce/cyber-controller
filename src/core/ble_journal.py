@@ -590,6 +590,21 @@ class BleJournal:
         self._reserve_capacity()
         self._open_new_segment((self._active_ordering or 0) + 1)
 
+    def clear(self) -> int:
+        """Remove every row of a history in memory and begin a new run (a cursor from before reads expired).
+        Gives the number of rows removed. Only a person asks for this, through a route: nothing in the core
+        calls it. A history on disk is never cleared: there a segment is deleted by its name."""
+        if self._dir is not None:
+            raise ValueError("A BLE history on disk is not cleared. Delete a segment by its name.")
+        with self._admit_lock:
+            removed = len(self._mem)
+            self._mem.clear()
+            self._run_id = secrets.token_hex(8)
+            self._seq = 0
+            self._confirmed_seq = -1
+            self._counts["full_rejected"] = 0
+            return removed
+
     def delete_segment(self, name: str) -> bool:
         """Delete one segment of this store by its file name, never the one being written. False for a name that
         is no segment of the store. A journal that is not running takes the store's lock for the call."""

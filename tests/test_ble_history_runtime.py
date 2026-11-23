@@ -208,6 +208,30 @@ def test_status_of_a_full_history_gives_its_reason(full_runtime):
     assert full_runtime.read_page(limit="1").body["status"] == st
 
 
+def test_clear_empties_a_full_history_and_the_runtime_follows_the_new_run():
+    rt = _ready()
+    _submit_many(rt.sink, JournalLimits().max_mem_rows)
+    old_run = rt._run_id
+    old_cursor = rt.read_page(limit="2").body["cursor"]
+    assert rt.clear() == 4096
+    st = rt.status()
+    assert st["full"] is False and st["kept"] == 0 and st["reason"] is None
+    assert st["run_id"] == rt._run_id != old_run
+    assert rt.read_page().body["rows"] == []
+    assert rt.read_page(cursor=old_cursor).outcome == hr.OUTCOME_EXPIRED
+    _submit(rt, 2)
+    page = rt.read_page()
+    assert _seqs(page) == [1, 2]
+    assert rt.read_page(cursor=page.body["cursor"]).outcome == hr.OUTCOME_OK
+
+
+def test_clear_with_no_history_raises():
+    rt = _runtime({})
+    rt.start()
+    with pytest.raises(ValueError):
+        rt.clear()
+
+
 def test_detached_rows_cannot_mutate_retained_state():
     rt = _ready(1)
     rt.read_page().body["rows"][0]["label"] = "TAMPERED"
