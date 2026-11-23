@@ -544,6 +544,9 @@ def _build_not_an_app(name: str, found: str) -> str:
 _NO_APP_ALONE = ("Nothing was written. This firmware comes as one whole image, so there is no "
                  "app alone to write. Flash it in full.")
 
+_NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed with the whole flash "
+                        "erased first. Ask for a full flash, or leave the erase out.")
+
 
 @dataclass
 class FirmwareProfile:
@@ -935,14 +938,11 @@ class FlashEngine:
         #: What every exit before the write answers with: the flash failed, nothing was written.
         unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
-        # The full erase a profile asks for (erase_first) is part of the write. A flash that is
-        # refused here, or that esptool refuses, has erased nothing.
-        options = self._write_options(profile, on_line)
-
         # Local-file flash (explicit .bin) — merged image at 0x0 by default, so it hits the same
         # FLASH-MERGED-4MB trap as a downloaded merged image (a .bin built for a 16MB board boot-loops
         # a 4MB one). Route it through the shared size-mismatch warning.
         if profile.local_path:
+            options = self._write_options(profile, on_line)
             custom = flash_core.get_profile("custom")
             image = self._merged_image(
                 getattr(custom, "image_model", None), profile.local_path, chip)
@@ -962,8 +962,17 @@ class FlashEngine:
         core = flash_core.get_profile(core_id)
         # What is flashed is decided before anything is fetched for it.
         mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
+        if mode == "app" and profile.erase_first:
+            return self._refused(
+                progress, _NO_ERASE_FOR_AN_APP, chip=chip,
+                mode="app" if core.image_model == flash_core.IMAGE_MULTI else "",
+                try_mode="full" if core.has_boot_chain(chip) else "")
         if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
             return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
+
+        # The full erase a profile asks for (erase_first) is part of the write. A flash that is
+        # refused here, or that esptool refuses, has erased nothing.
+        options = self._write_options(profile, on_line)
 
         try:
             on_line(f"[release] fetching latest {core_id} release...")

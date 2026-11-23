@@ -291,3 +291,46 @@ def test_the_ble_collector_that_cannot_go_onto_a_board_sends_the_person_to_its_i
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="app", message=(
         f"Nothing was written. {why} {INSTALLER_FIRST}"))
     assert b.writes == []
+
+
+# -- the app alone and the erase of the whole flash -----------------------------------------------
+
+NO_ERASE = ("Nothing was written. An app alone cannot be flashed with the whole flash erased "
+            "first. Ask for a full flash, or leave the erase out.")
+
+
+@pytest.mark.parametrize("board, builds, variant, try_mode", [
+    (("esp32", 8), {"old_hardware": build(ESP32)}, "old_hardware", "full"),
+    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", ""),
+], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has none"])
+def test_the_app_alone_is_never_written_over_a_flash_erased_whole(
+        bench, board, builds, variant, try_mode):
+    """An erase of the whole flash takes the bootloader and the table with it, and an app alone
+    puts neither back."""
+    b = bench(board=board, builds=builds)
+
+    outcome = b.flash(flash_mode="app", erase_first=True, variant=variant)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="app",
+                                   try_mode=try_mode, message=NO_ERASE)
+    assert b.fetched == 0 and b.downloaded == [] and b.ran == []
+    assert not any(line.startswith("[erase]") for line in b.lines), "no erase is said to come"
+
+
+def test_a_profile_that_asks_for_the_app_alone_is_not_erased_whole_either(bench):
+    b = bench(board=("esp32", 16))
+
+    outcome = b.flash(profile="ble_collector", erase_first=True, variant="M5Core2")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="app", message=NO_ERASE)
+    assert b.ran == [] and b.downloaded == []
+
+
+def test_a_whole_image_asked_for_alone_with_the_erase_is_refused_for_the_erase(bench):
+    b = bench(board=("esp32s3", 8))
+
+    outcome = b.flash(profile="m5gotchi", flash_mode="app", erase_first=True)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", try_mode="full",
+                                   message=NO_ERASE)
+    assert b.fetched == 0 and b.ran == []
