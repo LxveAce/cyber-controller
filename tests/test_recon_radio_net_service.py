@@ -16,12 +16,14 @@ from src.core.recon.service import ReconService
 from tests.recon_fakes import (
     STOP_LINE,
     FakeBoards,
+    StoreWrites,
     echo,
     host_up,
     listed,
     net_started,
     port_open,
     port_progress,
+    waits_not_made,
 )
 
 NOW = datetime(2026, 11, 12, 20, 0, 0, tzinfo=timezone.utc)
@@ -212,24 +214,22 @@ def test_the_hosts_of_a_running_sweep_are_written_to_disk_now_and_then(
 
 def test_a_disk_that_cannot_be_written_while_a_sweep_runs_does_not_end_the_sweep(
         service, boards, monkeypatch):
+    """All the tries of one save are refused, so that the save is given up and not made on a
+    later try. The sweep goes on, and the next save has the host the first one missed."""
+    waits_not_made(monkeypatch)
     monkeypatch.setattr(service_module, "HOSTS_SAVE_INTERVAL_S", 0)
-    saves, save = [], service.store.save
-
-    def full_at_first(scan):
-        saves.append(scan.state)
-        if len(saves) == 1:
-            raise OSError("No space left on device")
-        save(scan)
-
-    monkeypatch.setattr(service.store, "save", full_at_first)
+    saves = StoreWrites(service.store, "save", lambda scan, output=None: len(scan.hosts),
+                        refuse=(1, 2, 3))
     started = running(service, boards, PING)
 
     boards.hear("SIM7", *host_up("192.168.1.7"))
     boards.hear("SIM7", *host_up("192.168.1.9"))
-    wait_until(lambda: len(hosts(service, started.id)) == 2)
+    wait_until(lambda: len(hosts(service, started.id)) == 2 or started.id not in service._live)
     service.cancel(started.id)
+    scan = ended(service, started.id)
 
-    assert ended(service, started.id).state == "done" and saves[0] == "running"
+    assert scan.state == "done" and scan.message == ""
+    assert saves.handed[:4] == [1, 1, 1, 2] and saves.written[:1] == [2]
 
 
 def test_a_sweep_is_among_the_kept_scans_with_its_hosts(service, boards):

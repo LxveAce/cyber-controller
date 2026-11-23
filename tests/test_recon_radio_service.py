@@ -143,27 +143,22 @@ def test_rows_that_all_came_at_the_stop_are_said_to_have_come_late(service, boar
 
 
 def test_a_disk_that_cannot_be_written_while_a_survey_runs_does_not_end_the_survey(
-        service, boards, monkeypatch):
+        service, boards, monkeypatch, waits):
+    """All the tries of one save are refused, so that the save is given up and not made on a
+    later try. The survey goes on, and the next save has what the first one missed."""
     monkeypatch.setattr(service_module, "HOSTS_SAVE_INTERVAL_S", 0)
-    saves, save = [], service.store.save_sightings
-
-    def full_at_first(scan_id, sightings, not_kept=0):
-        saves.append(len(sightings))
-        if len(saves) == 1:
-            raise OSError("No space left on device")
-        save(scan_id, sightings, not_kept)
-
-    monkeypatch.setattr(service.store, "save_sightings", full_at_first)
+    saves = sighting_saves(service.store, refuse=(1, 2, 3))
     started = service.start_radio_survey("SIM7", "wifi", None)
     wait_until(lambda: boards.watched() == 1 and boards.sent)
 
     boards.hear("SIM7", *ap_row())
     boards.hear("SIM7", *station_row())
-    wait_until(lambda: len(seen(service, started.id)) == 2)
+    wait_until(lambda: len(seen(service, started.id)) == 2 or started.id not in service._live)
     service.cancel(started.id)
     scan = ended(service, started.id)
 
-    assert scan.state == "done" and saves[0] == 1
+    assert scan.state == "done" and scan.message == ""
+    assert saves.handed[:4] == [1, 1, 1, 2] and saves.written[:1] == [2]
     assert len(service.store.load_sightings(started.id)[0]) == 2
 
 
