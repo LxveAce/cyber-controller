@@ -6,6 +6,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 ## [Unreleased]
 
 ### Added
+- A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
 - A firmware file of your own can be handed to the app, through `/api/firmware-files`. The app says what the file is: a whole image or an app, and for which chip. The files are kept in `firmware-files` in the app's own folder, for your account only, and can be listed and deleted. A file can have 64 MB at most.
 - A file of your own can be flashed, through `/api/flash-file`. The board is read first, and a file built for another chip is not written. A whole image goes to the start of the flash. An app goes into the partition the board's own table gives for one, and a board that was last updated over the air starts it afterwards. A file that is not known for what it is can be written as it is, at a place you name, after the app has asked. The pages of the workspace do not offer any of this yet.
 - The app can be asked what is on a port, to back a board up, to write a backup back and to erase a board, through `/api/board`, `/api/backup`, `/api/backups`, `/api/restore` and `/api/erase`. A restore and an erase ask whether they are meant. The pages of the workspace do not offer them yet.
@@ -40,6 +41,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 
 ### Changed
+- The app alone of a firmware goes where the board's own partition table puts it, as a file of your own does: into the partition the table gives for an app, with the data that says which slot to start emptied, in one write. A board with no table, a table that could not be read and an app too large for its partition are refused before anything is written. The BLE Collector, whose profile asks for the app alone, goes this way too.
+- A full flash of a firmware that has no bootloader and partition table for the board's chip ends right after the board is read, before anything is downloaded, and says that the app alone can be flashed to a board that already runs it. ESP32 Marauder on an ESP32-C5 or an ESP32-C6 is such a case. It used to download the build and end with "Flash failed" and no reason.
+- ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
 - The unlock prompt of a gate with only a password, or only a key, asks for that one thing. It used to say "Enter the admin password AND insert the physical key" either way.
 - After a duress wipe the app stays shut and says why. Before, the wipe removed the access gate along with the keys, and the next start let in whoever had been guessing.
@@ -93,6 +97,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
 
 ### Fixed
+- An app alone is never written with the whole flash erased first. That left a board with no bootloader and no partition table. The two together are refused.
+- A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
+- ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
+- The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 - The bootloader of an ESP32-H21, an ESP32-E22 and an ESP32-S31 has its place in the flash from esptool now. The app had another place for the three, and a board flashed that way would not have started. No firmware in the list has a build for one of them yet.
 - A windowed build that could not show its unlock dialog went on to a console prompt nobody could see or type into. It now refuses the start and says why.
 - Wrong web passwords no longer lock the access gate. Five failed sign-ins to the web interface, from any device on the network, used to lock the unlock at the computer for up to an hour, and a web sign-in cleared the gate's count of failures. The web sign-in now keeps its own count, which survives a restart, and the gate keeps its own.
