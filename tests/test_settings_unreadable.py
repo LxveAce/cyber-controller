@@ -361,6 +361,33 @@ def test_the_problem_is_that_the_file_could_not_be_opened_with_the_systems_words
     assert S.problem() == HELD
 
 
+def test_the_log_says_once_that_the_file_could_not_be_opened_and_what_holds(
+        path, monkeypatch, caplog):
+    path.write_bytes(SAVED)
+    refuse_to_open(monkeypatch, path)
+
+    with caplog.at_level(logging.WARNING, logger=S.log.name):
+        S.load_settings()
+        S.patch_settings({"serial": {"default_baud": 230400}})
+        S.load_settings()
+
+    (said,) = [r.getMessage() for r in caplog.records]
+    assert said.startswith("settings.json could not be opened (") and "Permission denied" in said
+    assert said.endswith("). It is not written over, and what is set now holds until the app "
+                         "closes.")
+
+
+def test_a_value_that_is_not_ascii_is_read_as_it_was_written_and_nothing_is_set_aside(path):
+    note = "caf\u00e9 \u2603"
+    path.write_bytes(('{"serial": {"default_baud": 9600, "note": "%s"}}' % note).encode("utf-8"))
+
+    assert S.load_settings()["serial"]["note"] == note
+
+    assert kept_beside(path) == []
+    S.patch_settings({})
+    assert S.load_settings()["serial"]["note"] == note
+
+
 def test_a_file_that_is_not_there_is_written_as_always(path):
     S.load_settings()
 
