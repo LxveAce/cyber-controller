@@ -54,12 +54,14 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     request is past the limit on requests and *known_port* whether the app knows a port. Gives
     the handler of the bus topic ``mesh.text``, for the app to subscribe."""
 
-    def port_asked(value: Any):
-        """The port a request names, or the answer that says what is wrong with it."""
+    def port_asked(value: Any, *, known: bool = True):
+        """The port a request names, or the answer that says what is wrong with it. With
+        *known* false a port the app no longer knows is taken, so that the messages of a board
+        that is gone can still be removed."""
         port = "" if value is None else str(value)
         if not port:
             return None, (jsonify({"error": "port is required"}), 400)
-        if not known_port(port):
+        if known and not known_port(port):
             return None, (jsonify({"error": f"Unknown/unregistered port: {port}"}), 400)
         return port, None
 
@@ -117,6 +119,18 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": str(refusal)}), 400
         words = sent.pop("words")
         return jsonify({"state": sent["state"], "message": sent, "words": words})
+
+    @app.route("/api/mesh/messages/<message_id>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_mesh_delete(message_id: str):
+        """Remove one message of a port from the app."""
+        port, wrong = port_asked(request.args.get("port"), known=False)
+        if wrong:
+            return wrong
+        if not store.delete(port, message_id):
+            return jsonify({"error": "That message is not in the list."}), 404
+        return jsonify({"deleted": True})
 
     def heard(_topic: str, event: dict) -> None:
         store.heard(event)

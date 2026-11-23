@@ -362,3 +362,60 @@ def test_a_send_past_the_limit_on_requests_is_refused(monkeypatch, tmp_path, req
     assert refused(rig, 429, text="hi") == {"error": "rate limited"}
     clock.now += 11
     assert rig.send(text="").status_code == 400
+
+
+# -- delete one, clear all -----------------------------------------------------------------------
+
+
+def two_messages(rig):
+    conn = _plug(rig.hub, PORT)
+    _plug(rig.hub, "COM-OTHER").feed(a_text("elsewhere", packet_id=9))
+    conn.feed(a_text("first", packet_id=1))
+    conn.feed(a_text("second", packet_id=2))
+    return [m["id"] for m in rig.store.messages(PORT)["messages"]]
+
+
+def delete(rig, message_id, port=PORT, headers=TOKEN):
+    return rig.client.delete(f"/api/mesh/messages/{message_id}", query_string={"port": port},
+                             headers=headers)
+
+
+def texts(rig, port=PORT):
+    return [m["text"] for m in rig.store.messages(port)["messages"]]
+
+
+def test_a_message_that_is_there_is_deleted(rig):
+    first, _ = two_messages(rig)
+    response = delete(rig, first)
+    assert (response.status_code, response.get_json()) == (200, {"deleted": True})
+    assert texts(rig) == ["second"] and texts(rig, "COM-OTHER") == ["elsewhere"]
+
+
+def test_a_message_that_is_not_there_is_404(rig):
+    first, _ = two_messages(rig)
+    elsewhere = rig.store.messages("COM-OTHER")["messages"][0]["id"]
+    delete(rig, first)
+    for message_id, port in ((first, PORT), ("999", PORT), (elsewhere, PORT), (first, "COM-GONE")):
+        response = delete(rig, message_id, port)
+        assert response.status_code == 404
+        assert response.get_json() == {"error": "That message is not in the list."}
+    assert texts(rig) == ["second"] and texts(rig, "COM-OTHER") == ["elsewhere"]
+
+
+def test_a_message_of_a_board_that_is_gone_can_still_be_deleted(rig):
+    gone = rig.store.heard(an_event(port="COM-GONE"))
+    response = delete(rig, gone["id"], "COM-GONE")
+    assert (response.status_code, response.get_json()) == (200, {"deleted": True})
+    assert texts(rig, "COM-GONE") == []
+
+
+def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
+    first, _ = two_messages(rig)
+    for port in ("", None):
+        response = delete(rig, first, port)
+        assert (response.status_code, response.get_json()) == (400, {"error": "port is required"})
+    assert delete(rig, first, headers={}).status_code == 403
+    stranger = rig.app.test_client()
+    assert stranger.delete(f"/api/mesh/messages/{first}", query_string={"port": PORT},
+                           headers=TOKEN).status_code == 401
+    assert texts(rig) == ["first", "second"]
