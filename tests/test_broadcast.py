@@ -223,7 +223,7 @@ def test_a_raw_command_is_judged_with_its_pre_commands(bench):
 # ── STOP ALL is never put behind a question ───────────────────────────
 
 def test_every_firmware_s_stop_lines_read_safe_on_their_own():
-    assert {"marauder", "ghost-esp", "bw16"} <= set(STOPS)
+    assert {"marauder", "ghost-esp", "bw16", "lxveos"} <= set(STOPS)
     for firmware, (pre, command) in STOPS.items():
         for line in (*pre, command):
             assert safety.command_danger(line, firmware) == "", (firmware, line)
@@ -653,3 +653,49 @@ def test_no_other_board_is_said_to_switch_its_marks(bench):
     words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()["words"]
 
     assert words and "switches the mark" not in words
+
+
+# ── LxveOS ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("verb", "lines"), [
+    (BroadcastVerb.FIND_APS, ("bridge on", "scan")),
+    (BroadcastVerb.SCAN_STATIONS, ("bridge on", "stations")),
+    (BroadcastVerb.BLE_SCAN, ("bridge on", "blescan")),
+    (BroadcastVerb.CAPTURE_HANDSHAKES, ("bridge on", "capture")),
+])
+def test_an_lxveos_board_scans_with_its_event_lines_turned_on(bench, verb, lines):
+    # lxveos_cli.c prints what a scan found for the app only with the bridge on.
+    board = bench.plug("COM1", "lxveos")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(verb)
+    results = eng.dispatch(plan, confirmed=False, origin=PERSON)
+
+    assert [(c.lines, c.danger) for c in plan.concrete] == [(lines, "")]
+    assert [(r.status, r.written, r.of) for r in results] == [("sent", 2, 2)]
+    assert board.wire == list(lines)
+
+
+def test_stop_all_ends_an_lxveos_portal_and_keyboard_then_disarms_and_asks_nothing(bench):
+    board = bench.plug("COM1", "lxveos")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, confirmed=False, origin=PERSON)
+
+    assert [c.lines for c in plan.concrete] == [("evilportal stop", "badble stop", "disarm")]
+    assert plan.worst_danger == ""
+    assert [(r.status, r.written, r.of) for r in results] == [("sent", 3, 3)]
+    assert board.wire == ["evilportal stop", "badble stop", "disarm"]
+
+
+@pytest.mark.parametrize("verb", [BroadcastVerb.DEAUTH_ALL, BroadcastVerb.BEACON_SPAM,
+                                  BroadcastVerb.BLE_SPAM, BroadcastVerb.SUBGHZ_SCAN])
+def test_no_attack_is_broadcast_to_an_lxveos_board(bench, verb):
+    board = bench.plug("COM1", "lxveos")
+
+    plan = BroadcastEngine(bench.dm, _Bus()).plan(verb)
+
+    assert plan.concrete == []
+    assert plan.skipped == [("COM1", "lxveos", "unsupported by this firmware")]
+    assert board.wire == []

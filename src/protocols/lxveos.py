@@ -435,3 +435,18 @@ class LxveOSProtocol(BaseProtocol):
             return True
         low = line.lower()
         return "authorized-use terms" in low or "responsible-use.md" in low
+
+
+# --- Unified Action Broadcast capability map (verb -> (pre_commands, command)), from lxveos_cli.c.
+# A scan prints its findings as LXVEOS/1 lines only with the bridge on, which is off at every
+# start, so each turns it on first and leaves it on. STOP ALL ends a running evil portal and BLE
+# keyboard, which a disarm leaves running, then disarms. No attack verb. ---
+from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+
+BROADCAST_CAPABILITIES = {
+    BroadcastVerb.FIND_APS:           (("bridge on",), "scan"),
+    BroadcastVerb.SCAN_STATIONS:      (("bridge on",), "stations"),
+    BroadcastVerb.BLE_SCAN:           (("bridge on",), "blescan"),
+    BroadcastVerb.CAPTURE_HANDSHAKES: (("bridge on",), "capture"),
+    BroadcastVerb.STOP_ALL:           (("evilportal stop", "badble stop"), "disarm"),
+}
