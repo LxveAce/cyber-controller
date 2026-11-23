@@ -27,16 +27,19 @@
   "support_files": {"cc2538_bsl": "sultanqasim fork (CC2652P reset fix)"},
   "resolver_params": {
     "api_url": "https://api.github.com/repos/nccgroup/Sniffle/releases/latest",
-    "asset_match": "sniffle_<chip>.hex",
+    "asset_match": {"include_regex": "^sniffle_(cc1352p1_cc2652p1|cc1352p7|cc2652rb|cc2652r1|cc2652r7|cc1352r1|cc1354p10|cc2651p3)\\.hex$"},
     "chip_map": {
-      "cc2652p1": "sniffle_cc1352p1_cc2652p1.hex",
-      "cc1352p7": "sniffle_cc1352p7.hex",
-      "cc2652rb": "sniffle_cc2652rb.hex",
-      "cc2652r1": "sniffle_cc2652r1.hex",
-      "cc2652r7": "sniffle_cc2652r7.hex",
-      "cc1352r1": "sniffle_cc1352r1.hex",
-      "cc1354p10": "sniffle_cc1354p10.hex",
-      "cc2651p3": "sniffle_cc2651p3.hex"
+      "strategy": "fragments",
+      "rules": [
+        ["sniffle_cc1352p1_cc2652p1.hex", "cc2652p1"],
+        ["sniffle_cc1352p7.hex", "cc1352p7"],
+        ["sniffle_cc2652rb.hex", "cc2652rb"],
+        ["sniffle_cc2652r1.hex", "cc2652r1"],
+        ["sniffle_cc2652r7.hex", "cc2652r7"],
+        ["sniffle_cc1352r1.hex", "cc1352r1"],
+        ["sniffle_cc1354p10.hex", "cc1354p10"],
+        ["sniffle_cc2651p3.hex", "cc2651p3"]
+      ]
     },
     "sha256": "verify:"
   },

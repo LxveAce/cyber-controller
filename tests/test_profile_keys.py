@@ -51,8 +51,6 @@ NOT_READ_YET = {
     ("rnode_nrf", "asset_match", "per_board_zip"),
     ("rnode_nrf", "github_release", "package_is_zip"),
     ("rnode_nrf", "github_release", "sha256"),
-    *{("sniffle", "chip_map", chip) for chip in ("cc1352p7", "cc1352r1", "cc1354p10", "cc2651p3",
-                                                 "cc2652p1", "cc2652r1", "cc2652r7", "cc2652rb")},
     ("sniffle", "github_release", "sha256"),
     ("sniffle", "support_files", "cc2538_bsl"),
     ("whad_butterfly", "github_release", "assets"),

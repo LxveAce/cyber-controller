@@ -166,7 +166,6 @@ def test_of_the_shipped_profiles_only_these_can_find_no_file():
     assert {pid: why for pid, why in found.items() if why} == {
         "bluestress": NoFile("resolver_params.url_sources.repo", NOT_FIXED),
         "nrf802154_sniffer": NoFile("resolver_params.url_sources.raw", NOT_FIXED),
-        "sniffle": NoFile("resolver_params.asset_match", WHICH_FILE),
         "whad_butterfly": NoFile("resolver_params.assets", WHICH_FILE),
         "zstack_coordinator": NoFile("resolver_params.api_url", WHICH_FILE),
     }
