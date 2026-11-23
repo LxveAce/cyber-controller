@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 #: How many captures the list keeps. A new capture past it is not kept.
 MOST = 5000
+FULL = (f"The capture list is full: it keeps {MOST:,} captures. New captures are not kept "
+        "until some are deleted.")
 
 
 class CaptureStore:
@@ -35,6 +37,10 @@ class CaptureStore:
         self._captures: dict[str, CaptureRecord] = {}
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
+        # New captures not kept because the list was full, and whether that was said since the
+        # list last had room.
+        self._refused = 0
+        self._full_said = False
         self.bus = bus or EventBus()
         # Opt-in durability: given a path, the library survives across sessions — loaded on
         # construction and rewritten atomically after every mutation. Left None (the default, and
@@ -70,15 +76,18 @@ class CaptureStore:
         """
         updated_payload: dict | None = None
         added_payload: dict | None = None
+        say_it = False
         with self._lock:
             existing = self._captures.get(record.key)
             if existing is not None:
                 existing.update_from(record)
                 updated_payload = existing.to_dict()
             elif len(self._captures) >= MOST:
-                return None
+                self._refused += 1
+                say_it, self._full_said = not self._full_said, True
             else:
                 self._captures[record.key] = record
+                self._full_said = False
                 # Snapshot the added payload INSIDE the lock too: a concurrent same-key add() could
                 # otherwise mutate this record (update_from) mid-serialization, tearing the payload.
                 added_payload = record.to_dict()
@@ -88,6 +97,11 @@ class CaptureStore:
             self.bus.publish("capture.updated", updated_payload)
             self._autosave()
             return False
+        if added_payload is None:
+            if say_it:
+                log.warning(FULL)
+                self.bus.publish("capture.refused", {"limit": MOST})
+            return None
         self.bus.publish("capture.added", added_payload)
         self._autosave()
         return True

@@ -3,6 +3,8 @@ list is thrown away by the app on its own."""
 
 from __future__ import annotations
 
+import logging
+
 from src.core import capture_store
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
@@ -52,3 +54,52 @@ def test_after_a_delete_the_list_has_room_for_the_next_new_capture():
     assert store.add(_capture(capture_store.MOST)) is True
     assert store.get(_capture(capture_store.MOST).key) is not None
     assert store.add(_capture(capture_store.MOST + 1)) is None
+
+
+# -- a refusal is said ------------------------------------------------------------------------------
+
+FULL_WORDS = ("The capture list is full: it keeps 5,000 captures. New captures are not kept until "
+              "some are deleted.")
+
+
+def _refusals(bus: EventBus) -> list[dict]:
+    said: list[dict] = []
+    bus.subscribe("capture.refused", lambda _topic, payload: said.append(payload))
+    return said
+
+
+def test_the_first_refusal_while_the_list_is_full_is_said_once(caplog):
+    bus = EventBus()
+    said = _refusals(bus)
+    store = _full_store(bus)
+
+    with caplog.at_level(logging.WARNING, logger="src.core.capture_store"):
+        for n in range(3):
+            assert store.add(_capture(capture_store.MOST + n)) is None
+
+    assert said == [{"limit": 5000}]
+    assert [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"] == [
+        FULL_WORDS]
+
+
+def test_a_refusal_is_said_again_once_the_list_has_had_room_and_filled_again():
+    bus = EventBus()
+    said = _refusals(bus)
+    store = _full_store(bus)
+    store.add(_capture(capture_store.MOST))
+    store.remove(_capture(0).key)
+
+    assert store.add(_capture(capture_store.MOST + 1)) is True
+    assert store.add(_capture(capture_store.MOST + 2)) is None
+    assert said == [{"limit": 5000}, {"limit": 5000}]
+
+
+def test_a_refusal_never_raises_into_the_caller():
+    bus = EventBus()
+
+    def broken(_topic, _payload):
+        raise RuntimeError("a subscriber that fails")
+
+    bus.subscribe("capture.refused", broken)
+    store = _full_store(bus)
+    assert store.add(_capture(capture_store.MOST)) is None
