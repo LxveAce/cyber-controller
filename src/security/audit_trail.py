@@ -168,20 +168,20 @@ def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
     return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
 
 
-#: A file of the log: its name, its size, and the times of its first and of its last record,
-#: None when it holds no record.
-LogFile = TypedDict("LogFile", {"name": str, "bytes": int, "from": str | None, "to": str | None})
+#: A file of the log: its name, its size, the times of its first and of its last record, and the
+#: hash of its first record, which names the file a person saw when they ask for its delete. Each
+#: is None when it holds no record.
+LogFile = TypedDict("LogFile", {"name": str, "bytes": int, "from": str | None, "to": str | None,
+                                "first": str | None})
 
 
-def _time_of_first(lines) -> str | None:
-    """The time of the first record among *lines*, which are closed afterwards: a file that is
-    left open cannot be set aside on Windows."""
-    with closing(lines):
-        for line in lines:
-            try:
-                return _entry(line).timestamp
-            except ValueError:
-                continue
+def _first_record(lines) -> AuditEntry | None:
+    """The first record among *lines*."""
+    for line in lines:
+        try:
+            return _entry(line)
+        except ValueError:
+            continue
     return None
 
 
@@ -199,6 +199,11 @@ class NotTheOldest(ValueError):
     def __init__(self, oldest: str) -> None:
         super().__init__(oldest)
         self.oldest = oldest
+
+
+class NoLongerTheOldest(ValueError):
+    """The oldest file begins with another record than the one the person saw: that file was
+    deleted, and the next one took its name."""
 
 
 class NotCleared(Exception):
@@ -426,15 +431,21 @@ class AuditTrail:
                     and self._older(self._kept_files).exists())
 
     def described_files(self) -> list[LogFile]:
-        """Each file of the log, oldest first, with its size and the times of its first and of
-        its last record. The times are read from the file's two ends."""
+        """Each file of the log, oldest first, with its size, the times of its first and of its
+        last record and the hash of its first. They are read from the file's two ends, and the
+        file is closed again: one left open cannot be set aside on Windows."""
         found: list[LogFile] = []
         with self._lock:
             for path in self.files():
                 try:
+                    with open(path, "rb") as lines:
+                        first = _first_record(lines)
+                    with closing(_lines_from_the_end(path)) as lines:
+                        last = _first_record(lines)
                     found.append({"name": path.name, "bytes": path.stat().st_size,
-                                  "from": _time_of_first(open(path, "rb")),
-                                  "to": _time_of_first(_lines_from_the_end(path))})
+                                  "from": None if first is None else first.timestamp,
+                                  "to": None if last is None else last.timestamp,
+                                  "first": None if first is None else first.entry_hash})
                 except OSError:
                     continue    # cleared or set aside by another process meanwhile
         return found
@@ -666,15 +677,18 @@ class AuditTrail:
                 expected_prev = entry.entry_hash
             return True, -1
 
-    def delete_oldest(self, name: str) -> int:
-        """Delete the older file called *name*, and give the number of records it held. Only
-        the oldest is deleted, so that the chain of the files that are left still checks from
-        their first record on. A record that names it is written afterwards.
+    def delete_oldest(self, name: str, first: str) -> int:
+        """Delete the older file called *name* whose first record has the hash *first*, and give
+        the number of records it held. Only the oldest is deleted, so that the chain of the
+        files that are left still checks from their first record on. A record that names it is
+        written afterwards, and may set the next file aside under the same name: *first* is
+        what tells the two apart.
 
         Raises:
             NoSuchFile: no file of the log has that name.
             TheCurrentFile: it is the file the log is writing now, which only a clear removes.
             NotTheOldest: an older file than this one is there.
+            NoLongerTheOldest: the oldest file does not begin with *first*.
             OSError: the system did not let the file go. It is kept.
         """
         if self._persist_path is None:
@@ -689,7 +703,11 @@ class AuditTrail:
                 if name != files[0].name:
                     raise NotTheOldest(files[0].name)
                 with open(files[0], "rb") as fh:
+                    seen = _first_record(fh)
+                    fh.seek(0)
                     held = sum(1 for line in fh if line.strip())
+                if seen is None or seen.entry_hash != first:
+                    raise NoLongerTheOldest(name)
                 files[0].unlink()
             self.record("activity_log_file_deleted", {"name": name, "records": held})
             return held
