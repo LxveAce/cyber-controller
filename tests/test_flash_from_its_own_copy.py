@@ -12,8 +12,10 @@ import errno
 import hashlib
 import io
 import os
+import queue
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -705,8 +707,6 @@ def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_o
         monkeypatch, asks_for):
     """The newer file is put in place by another thread, which the test holds at the moment
     the older file is aside. The flash asks for the file then, and waits for the store."""
-    import threading
-
     older, newer = build("v1", OLDER), build("v2", NEWER)
     serve(monkeypatch, {older["url"]: OLDER, newer["url"]: NEWER})
     flash_core.download_to(downloads.Address.of(older), downloads.folder(), "fw.bin",
@@ -722,16 +722,22 @@ def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_o
             aside.set()
             go.wait(60)
 
+    waited = []
+
     class Asked:
-        """The store's lock of a path, which says when the flash asks for it."""
+        """The store's lock of a path. The flash asks for it while the newer file is kept, and
+        notes whether it had to wait for it."""
 
         def __init__(self, lock):
             self.lock = lock
 
         def __enter__(self):
-            if threading.current_thread() is flashing:
-                flash_asks.set()
-            return self.lock.__enter__()
+            if threading.current_thread() is not flashing:
+                return self.lock.__enter__()
+            free = self.lock.acquire(blocking=False)
+            waited.append(not free)
+            flash_asks.set()
+            return free or self.lock.acquire()
 
         def __exit__(self, *failure):
             return self.lock.__exit__(*failure)
@@ -747,6 +753,7 @@ def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_o
         assert aside.wait(60), "the newer file did not reach the moment the older one is aside"
         flashing.start()
         assert flash_asks.wait(60), "the flash did not ask for the file"
+        assert waited == [True], "the flash waited for the store while the older file was aside"
     finally:
         go.set()
         keeping.join(60)
@@ -757,6 +764,190 @@ def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_o
     assert outcome[0].ok and firmwares.cores["first"].written() == [{"0x0": content}]
     record = downloads.record_of(str(kept()))
     assert (record.address, record.sha256) == (asked["url"], hashlib.sha256(content).hexdigest())
+
+
+# -- the copy is made under the store's lock -------------------------------------------------------
+
+def a_file_of_the_release(monkeypatch):
+    """A build that is a file of its release, a newer release of it, and the download of the
+    newer one under the same name."""
+    older, newer = build("v1", OLDER), build("v2", NEWER)
+    serve(monkeypatch, {older["url"]: OLDER, newer["url"]: NEWER})
+    return Core(older), newer, "fw.bin", lambda: flash_core.download_to(
+        downloads.Address.of(newer), downloads.folder(), "fw.bin", lambda line: None)
+
+
+def a_member_of_the_builds_archive(monkeypatch):
+    older_zip, newer_zip = archive(**{"board/app.bin": OLDER}), archive(**{"board/app.bin": NEWER})
+    older = build("v1", older_zip, "board.zip", zip_member="app.bin")
+    newer = build("v2", newer_zip, "board.zip", zip_member="app.bin")
+    serve(monkeypatch, {older["url"]: older_zip, newer["url"]: newer_zip})
+    return Core(older), newer, "board_app.bin", lambda: flash_core.download_and_extract(
+        downloads.Address.of(newer), downloads.folder(), "board.zip", "app.bin", lambda line: None)
+
+
+KEPT_AS = {"a file of the release": a_file_of_the_release,
+           "a member of the build's archive": a_member_of_the_builds_archive}
+
+
+def as_the_lock_is_let_go(monkeypatch, keep_the_newer) -> dict:
+    """Keep the newer file, on a thread of its own, right after the flash lets go of the
+    store's lock, and before the download the flash asked for returns."""
+    real_lock, seen = flash_core._path_lock, {}
+
+    class LetGo:
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            return self.lock.__enter__()
+
+        def __exit__(self, *failure):
+            self.lock.__exit__(*failure)
+            if threading.current_thread() is threading.main_thread() and not seen:
+                keeper = threading.Thread(target=keep_the_newer)
+                keeper.start()
+                keeper.join(60)
+                seen["kept"] = not keeper.is_alive()
+
+    monkeypatch.setattr(flash_core, "_path_lock", lambda path: LetGo(real_lock(path)))
+    return seen
+
+
+def while_the_copy_is_made(monkeypatch, keep_the_newer) -> dict:
+    """Start keeping the newer file, on a thread of its own, when the flash begins to copy the
+    kept one, and go on with the copy once that thread waits for the store's lock or is done.
+    It is waited for when the flash has ended."""
+    real_lock, real_copy, seen = flash_core._path_lock, flash_core.copy_into, {}
+    said: queue.Queue = queue.Queue()
+
+    class Asked:
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            if threading.current_thread() is threading.main_thread():
+                return self.lock.__enter__()
+            if not self.lock.acquire(blocking=False):
+                said.put("waits")
+                self.lock.acquire()
+            return True
+
+        def __exit__(self, *failure):
+            return self.lock.__exit__(*failure)
+
+    def keeping():
+        keep_the_newer()
+        said.put("done")
+
+    def copying(path, folder):
+        if not seen:
+            seen["keeper"] = threading.Thread(target=keeping)
+            seen["keeper"].start()
+            seen["while the copy was made"] = said.get(timeout=60)
+        return real_copy(path, folder)
+
+    monkeypatch.setattr(flash_core, "_path_lock", lambda path: Asked(real_lock(path)))
+    monkeypatch.setattr(flash_core, "copy_into", copying)
+    return seen
+
+
+MOMENTS = {"as the lock is let go": as_the_lock_is_let_go,
+           "while the copy is made": while_the_copy_is_made}
+
+
+@pytest.mark.parametrize("moment", sorted(MOMENTS))
+@pytest.mark.parametrize("kept_as", sorted(KEPT_AS))
+def test_a_newer_file_kept_at_a_moment_after_the_download_is_not_what_the_flash_writes(
+        monkeypatch, kept_as, moment):
+    """The download a flash asks for gives a copy, made while the store's lock is held. A
+    newer file kept under the same name once the lock is let go, or while the copy is made,
+    is not in that copy."""
+    core, newer, name, keep_the_newer = KEPT_AS[kept_as](monkeypatch)
+    firmwares = Firmwares(monkeypatch, first=core)
+    seen = MOMENTS[moment](monkeypatch, keep_the_newer)
+
+    outcome = firmwares.flash("first")
+    if "keeper" in seen:
+        seen["keeper"].join(60)
+
+    assert outcome == FlashOutcome(True, wrote=True, chip="esp32")
+    assert core.written() == [{"0x0": OLDER}], "the flash wrote the release it chose"
+    assert seen.get("kept", True) and seen.get("while the copy was made", "waits") == "waits", (
+        "the newer file was kept at that moment, or waited for the store while it was copied")
+    assert kept(name).read_bytes() == NEWER
+    assert downloads.record_of(str(kept(name))).address.startswith(address("v2", ""))
+
+
+def test_a_flash_takes_copies_on_its_own_thread_and_no_other(monkeypatch, tmp_path):
+    """While one flash takes copies, a download on another thread is handed the kept file,
+    and puts nothing in that flash's folder."""
+    serve(monkeypatch, {address("v1"): OLDER})
+    folder = tmp_path / "the folder of a flash"
+    folder.mkdir()
+    inside, ended = threading.Event(), threading.Event()
+
+    def a_flash_that_takes_copies():
+        with flash_core.copies_into(str(folder)):
+            inside.set()
+            ended.wait(60)
+
+    flash = threading.Thread(target=a_flash_that_takes_copies)
+    flash.start()
+    try:
+        assert inside.wait(60), "the flash did not begin"
+        given = flash_core.download_to(downloads.Address.of(build("v1", OLDER)),
+                                       downloads.folder(), "fw.bin", lambda line: None)
+    finally:
+        ended.set()
+        flash.join(60)
+
+    assert same(given, kept()) and os.listdir(folder) == []
+
+
+def test_two_flashes_on_two_threads_each_take_their_own_copies(monkeypatch):
+    """Each flash is held on its way into its download until the other one is in its own:
+    the first goes on once the second has begun to take copies, and the second once the first
+    has ended. The second fetches a newer release of the same build."""
+    older, newer = build("v1", OLDER), build("v2", NEWER)
+    serve(monkeypatch, {older["url"]: OLDER, newer["url"]: NEWER})
+    firmwares = Firmwares(monkeypatch, first=Core(older), second=Core(newer))
+    first_in, second_in, first_ended = threading.Event(), threading.Event(), threading.Event()
+    real_lock, outcomes, held = flash_core._path_lock, {}, {}
+
+    def path_lock(path):
+        hold = held.pop(threading.current_thread().name, None)
+        if hold:
+            hold()
+        return real_lock(path)
+
+    def flashing(name, then=None):
+        outcomes[name] = firmwares.flash(name)
+        if then:
+            then.set()
+
+    held["first"] = lambda: (first_in.set(), second_in.wait(60))
+    held["second"] = lambda: (second_in.set(), first_ended.wait(60))
+    monkeypatch.setattr(flash_core, "_path_lock", path_lock)
+    first = threading.Thread(target=flashing, args=("first", first_ended), name="first")
+    second = threading.Thread(target=flashing, args=("second",), name="second")
+
+    first.start()
+    try:
+        assert first_in.wait(60), "the first flash did not reach its download"
+        second.start()
+    finally:
+        first.join(60)
+        if second.ident:
+            second.join(60)
+
+    assert outcomes == {"first": FlashOutcome(True, wrote=True, chip="esp32"),
+                        "second": FlashOutcome(True, wrote=True, chip="esp32")}
+    assert firmwares.cores["first"].written() == [{"0x0": OLDER}]
+    assert firmwares.cores["second"].written() == [{"0x0": NEWER}]
+    folders = [Path(firmwares.cores[name].paths()[0]).parent for name in ("first", "second")]
+    assert folders[0] != folders[1] and Path(downloads.folder()) not in folders, (
+        "each flash wrote a copy in a folder of its own")
 
 
 # -- the folders flashes left ----------------------------------------------------------------------
