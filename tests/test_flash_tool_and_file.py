@@ -1468,3 +1468,32 @@ def test_hackrf_spiflash_is_not_handed_a_file_compressed_with_bzip2_or_xz(rig, c
         'Nothing was written. hackrf_spiflash takes a raw binary with no mark of another kind, '
         'and "mayhem.bin" is an archive.')
     assert rig.started == []
+
+
+# -- one board under two names --------------------------------------------------------------------
+
+def test_one_board_found_under_several_names_is_one_board(rig, monkeypatch):
+    """A mount folder can be a link to another, and then one drive is listed twice."""
+    drive = rig.tmp / "RPI-RP2"
+    drive.mkdir()
+    (drive / "INFO_UF2.TXT").write_text("UF2 Bootloader v3.0\nModel: Raspberry Pi RP2\n")
+    names = [str(drive), str(drive) + os.sep, str(drive / ".." / "RPI-RP2")]
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: names)
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == FlashOutcome(True, wrote=True, message=(
+        f"Copied to {drive}. The app cannot see whether the board took the file."))
+    assert sorted(os.listdir(drive)) == ["INFO_UF2.TXT", "fw.uf2"]
+
+
+def test_two_boards_are_still_two_boards_when_one_is_named_twice(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n", "UF2 Bootloader\n")
+    names = [str(folders[0]), str(folders[1]), str(folders[0]) + os.sep]
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: names)
+    a_uf2_build(rig)
+
+    assert rig.flash("uf2") == refused(
+        f"Nothing was written. More than one board is in bootloader mode: {folders[0]}, "
+        f"{folders[1]}. Leave one plugged in and flash again.")
