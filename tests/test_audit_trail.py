@@ -741,6 +741,20 @@ def test_clearing_removes_every_file_and_leaves_one_record_that_says_so(path):
     assert trail.verify_integrity() == (True, -1) and trail.length == 2
 
 
+def test_clearing_a_full_log_removes_its_count_too(path):
+    trail, _given = full(path)
+    there = trail.length
+    assert trail.not_written() is not None
+
+    assert trail.clear() == there
+
+    (left,) = trail.entries
+    assert left.action == audit_trail.CLEARED and left.details == {"records_removed": there}
+    assert trail.not_written() is None
+    assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+    assert trail.verify_integrity() == (True, -1)
+
+
 def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch, caplog):
     trail = AuditTrail(path)
 
