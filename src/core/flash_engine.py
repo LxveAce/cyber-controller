@@ -525,8 +525,9 @@ def _scratch_folder(prefix: str):
                         exc_info=True)
 
 
-#: What the folder of a flash of a build is called, before what ``tempfile`` adds.
-_A_BUILD = "cc-flash-"
+#: What the folder of a flash is called, before what ``tempfile`` adds: of a build of a
+#: firmware in the list, and of a file of the person's own.
+_A_BUILD, _A_FILE = "cc-flash-", "cc-file-"
 
 
 def _in_a_folder_of_its_own(name: str):
@@ -1110,12 +1111,11 @@ class FlashEngine:
                     flash_mb=flash_mb, chip=chip, files=(app_path, *files_at.values())),
                     mode="app")
 
-            with tempfile.TemporaryDirectory(prefix="cc-app-") as scratch:
-                return self._write_an_app(
-                    port, board, app_path, name, scratch, progress, on_line, write,
-                    lambda message: self._refused(progress, message, chip=chip, mode="app",
-                                                  try_mode="full" if full else ""),
-                    then)
+            return self._write_an_app(
+                port, board, app_path, name, scratch, progress, on_line, write,
+                lambda message: self._refused(progress, message, chip=chip, mode="app",
+                                              try_mode="full" if full else ""),
+                then)
 
         support = None
         if variant.get("support_members"):
@@ -2335,16 +2335,8 @@ class FlashEngine:
         is logged: it changes nothing of what was written.
         """
         def work() -> FlashOutcome:
-            scratch = tempfile.mkdtemp(prefix="cc-file-")
-            try:
+            with _scratch_folder(_A_FILE) as scratch:
                 return self._flash_a_file(port, name, scratch, progress_callback, baud, place)
-            finally:
-                try:
-                    shutil.rmtree(scratch)
-                except OSError:
-                    # A scanner can hold a file open just after esptool wrote it.
-                    log.warning("the folder %s of a flash could not be removed, and is left",
-                                scratch, exc_info=True)
 
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING, work,
@@ -2362,9 +2354,8 @@ class FlashEngine:
         kept = firmware_files.path_of(name)
         if kept is None:
             return refused(_no_such_file(name))
-        path = os.path.join(scratch, name)
         try:
-            shutil.copyfile(kept, path)
+            path = flash_core.copy_into(kept, scratch)
         except FileNotFoundError:
             return refused(_no_such_file(name))
         if _nothing_in((path,)):
