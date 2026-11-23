@@ -432,6 +432,9 @@ class BleJournal:
         self._active_seg_id = seg_id
         self._active_bytes = 0
 
+    def _is_full(self) -> bool:
+        return self._dir is None and len(self._mem) >= self._limits.max_mem_rows
+
     def submit(self, fact: Mapping[str, Any]) -> str:
         if self._state != "started":
             raise JournalStateError(f"submit() in state {self._state!r}")
@@ -443,7 +446,7 @@ class BleJournal:
             if self._degraded:
                 self._counts["degraded_rejected"] += 1
                 return "rejected:degraded"          # reject new work until a deliberate reopen
-            if self._dir is None and len(self._mem) >= self._limits.max_mem_rows:
+            if self._is_full():
                 self._counts["full_rejected"] += 1
                 return "rejected:full"
             seq = self._seq + 1
@@ -571,6 +574,8 @@ class BleJournal:
             snap["worker_exc"] = self._worker_exc
             snap["confirmed_seq"] = self._confirmed_seq
             snap["run_id"] = self._run_id
+            snap["full"] = self._is_full()
+            snap["mem_rows"] = len(self._mem)
             return snap
 
     def read(self, cursor: Optional[Cursor] = None, *, max_rows: Optional[int] = None,
