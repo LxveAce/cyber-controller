@@ -84,7 +84,7 @@ def test_every_action_that_sends_select_says_that_it_switches_the_mark():
     selecting = {action.name: action for actions in marauder.TARGET_ACTIONS.values()
                  for action in actions if "select -a {index}" in action.pre_commands}
 
-    assert sorted(selecting) == ["Deauth AP", "Deauth Client", "Probe Flood"]
+    assert sorted(selecting) == ["Deauth AP", "Deauth Client's AP", "Probe Flood"]
     for action in selecting.values():
         assert action.description.endswith(". " + SWITCHES), action.name
 
@@ -103,3 +103,21 @@ def test_evil_portal_says_that_it_leaves_its_network_marked():
     assert portal.lines == ("evilportal -c setap 2", "evilportal -c start")
     assert portal.description == ("Spin up a captive-portal clone of this AP to harvest "
                                   "credentials. " + LEAVES_MARKED)
+
+
+# ── A client ──────────────────────────────────────────────────────────
+
+def test_deauth_of_a_client_says_that_it_deauths_the_client_s_whole_access_point():
+    # The client is reached through its access point's number, and `attack -t deauth` with no
+    # address (CommandLine.cpp:1176-1196) sends to broadcast from every marked access point.
+    client = Target(mac="11:22:33:44:55:66", target_type=TargetType.CLIENT,
+                    device_source="COM3", extra={"index": 0})
+
+    actions = _offered(client)["COM3"]
+
+    assert "Deauth Client" not in actions
+    deauth = actions["Deauth Client's AP"]
+    assert deauth.description == (
+        "Disconnect every client of this client's access point. Marauder deauths by access "
+        "point, not by client. " + SWITCHES)
+    assert deauth.lines == ("select -a 0", "attack -t deauth")

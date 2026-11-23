@@ -1,4 +1,4 @@
-"""Marauder 'Deauth Client' must be offered once the client's AP has been scanned.
+"""Marauder "Deauth Client's AP" must be offered once the client's AP has been scanned.
 
 Marauder deauth is AP-scoped (`select -a {index}`), and its client_found event carried no index, so the
 "Deauth Client" action was always dropped by the ActionResolver. The client is now routed through its own
@@ -32,7 +32,7 @@ def test_client_deauth_offered_after_ap_seen():
     t = TargetIngestor._event_to_target(ev, "COM3")
     assert t.extra.get("index") == 0  # routed to the AP's scan ordinal
     actions = _resolve("COM3", t)["COM3"]
-    deauth = next(a for a in actions if a.name == "Deauth Client")
+    deauth = next(a for a in actions if a.name == "Deauth Client's AP")
     assert deauth.pre_commands == ["select -a 0"]
 
 
@@ -43,5 +43,5 @@ def test_client_deauth_dropped_when_ap_unseen():
     t = TargetIngestor._event_to_target(ev, "COM3")
     assert "index" not in t.extra
     names = [a.name for a in _resolve("COM3", t).get("COM3", [])]
-    assert "Deauth Client" not in names
+    assert "Deauth Client's AP" not in names
     assert "Track Client" in names  # the non-index action is still offered

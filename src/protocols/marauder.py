@@ -591,10 +591,10 @@ class MarauderProtocol(BaseProtocol):
         if m:
             ap_mac = m.group(2)
             data = {"client_mac": m.group(1), "ap_mac": ap_mac}
-            # "Deauth Client" runs `select -a {index}` — Marauder can only deauth by AP, so the client is
-            # acted on through its own AP's scan ordinal. Attach it only when that AP was seen this scan
-            # (so the index is real); an unknown AP leaves it unset and the resolver drops the action
-            # rather than firing `select -a` on a guessed/wrong AP.
+            # "Deauth Client's AP" runs `select -a {index}`. Marauder can only deauth by AP, so the
+            # client is acted on through its own AP's scan ordinal. Attach it only when that AP was
+            # seen this scan (so the index is real); an unknown AP leaves it unset and the resolver
+            # drops the action rather than firing `select -a` on a guessed/wrong AP.
             ap_idx = self._ap_indices.get(ap_mac.lower())  # match _assign_index's lower-cased key
             if ap_idx is not None:
                 data["index"] = ap_idx
@@ -935,8 +935,9 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
         TargetAction("Wardrive Log", "wardrive", "Start wardrive logging (requires GPS)", ActionCategory.SCAN),
     ],
     TargetType.CLIENT: [
-        TargetAction("Deauth Client", "attack -t deauth",
-                     "Disconnect this client from its AP. " + _SELECT_SWITCHES,
+        TargetAction("Deauth Client's AP", "attack -t deauth",
+                     "Disconnect every client of this client's access point. Marauder deauths "
+                     "by access point, not by client. " + _SELECT_SWITCHES,
                      ActionCategory.ATTACK, requires_selection=True,
                      pre_commands=["select -a {index}"]),
         TargetAction("Track Client", "sniffbeacon", "Sniff beacons to track this client's probes", ActionCategory.MONITOR),
