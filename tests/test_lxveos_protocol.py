@@ -180,10 +180,12 @@ def test_hostile_long_digit_runs_never_crash_the_parser():
     ev = p.parse_line(f"LXVEOS/1 status board=b chip=esp32 ui=headless ops={big}/2/3 heap=100")
     assert ev is not None and ev.event_type == "device_info"
     assert ev.data["ops"] == f"{big}/2/3"          # not coerced to a dict; no crash
-    # (c) arm-request prose: the token is a bounded capture (<=20 digits), never the full run.
-    ev = p.parse_line(f"arm requested; run arm {big}")
-    assert ev is not None and ev.event_type == "arm_state"
-    assert isinstance(ev.data["token"], int) and ev.data["token"] < 10**20   # bounded, no crash
+    # (c) arm-request prose: the token is a bounded capture (<=20 digits); a longer run is no
+    # line the firmware prints (its %u has 10 digits at most), so it is not read, and no crash.
+    ev = p.parse_line(f"arm requested. Confirm within 30s:  arm {big}")
+    assert ev is not None and ev.event_type == "info"
+    ev = p.parse_line("arm requested. Confirm within 30s:  arm " + "9" * 20)
+    assert ev.event_type == "arm_state" and ev.data["token"] == 10**20 - 1
 
 
 def test_info_block_accumulates_to_one_device_info():
@@ -427,7 +429,8 @@ def test_arm_state_from_structured_event_and_from_prose():
     assert ev.event_type == "arm_state" and ev.data["state"] == "armed"
     ev = p.parse_line("arm state: safe")
     assert ev.event_type == "arm_state" and ev.data["state"] == "safe"
-    ev = p.parse_line("offensive TX is compiled OUT of this build ... nothing to arm.")
+    ev = p.parse_line("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) "
+                      "— nothing to arm.")
     assert ev.event_type == "arm_state" and ev.data["state"] == "tx_disabled"
 
 

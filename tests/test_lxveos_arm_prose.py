@@ -2,16 +2,41 @@
 
 Every line here is the firmware's own, character for character, dash included (U+2014):
 ``components/lxveos_cli/src/lxveos_cli.c`` and ``components/lxveos_arm/src/lxveos_arm.c``.
+A line is read only whole and as the firmware prints it: the board also prints names other
+people choose, and those can hold the same words.
 """
 from __future__ import annotations
+
+import pytest
 
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
 
+# lxveos_cli.c:1934  printf("disarmed — state SAFE. Offensive TX not permitted.\n");
 DISARMED = "disarmed — state SAFE. Offensive TX not permitted."
+# lxveos_arm.c:99  ESP_LOGW(TAG, "disarmed"); with TAG "lxveos_arm" (:14)
 DISARMED_LOG = "W (48211) lxveos_arm: disarmed"
+# lxveos_cli.c:1891  printf("ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout.\n");
+ARMED = "ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout."
+# lxveos_cli.c:1904  printf("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
+#                           "(also auto-disarms after inactivity).\n");
+ALREADY_ARMED = ("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
+                 "(also auto-disarms after inactivity).")
+# lxveos_arm.c:92  ESP_LOGW(TAG, "ARMED — offensive TX permitted until disarm/timeout");
+ARMED_LOG = "W (51002) lxveos_arm: ARMED — offensive TX permitted until disarm/timeout"
+# lxveos_cli.c:1893  printf("arm confirm failed (%s) — state now %s. Re-run 'arm' to start over.\n",
+FAILED = "arm confirm failed ({}) — state now {}. Re-run 'arm' to start over."
+# lxveos_cli.c:1918  printf("arm requested. Confirm within %us:  arm %u\n", win, (unsigned)token);
+REQUESTED = "arm requested. Confirm within 30s:  arm 3735928559"
+# lxveos_cli.c:1881  printf("arm state: %s\n", lxveos_arm_state_name(lxveos_arm_state()));
+ASKED = "arm state: {}"
+# lxveos_cli.c:1872  printf("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) — nothing to arm.\n");
+COMPILED_OUT = ("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) "
+                "— nothing to arm.")
+# lxveos_cli.c:2000  printf("offensive TX not permitted — run 'arm' first (this is an offensive-TX op).\n");
 NOT_PERMITTED = "offensive TX not permitted — run 'arm' first (this is an offensive-TX op)."
+# lxveos_cli.c:2924  .help = "Hard-disarm: return to SAFE (offensive TX not permitted)"
 DISARM_HELP = "Hard-disarm: return to SAFE (offensive TX not permitted)"
 
 
@@ -26,15 +51,13 @@ def test_the_disarm_reply_reads_safe():
 
 def test_the_gate_log_line_of_a_disarm_reads_safe():
     assert _arm_state(DISARMED_LOG) == "safe"
+    # ESP-IDF colours a warning when its build asks for colours.
+    assert _arm_state("\x1b[0;33mW (48211) lxveos_arm: disarmed\x1b[0m") == "safe"
 
 
 def test_disarmed_is_read_only_as_a_word_of_its_own_in_small_letters():
     for line in ("DISARMED", "Disarmed", "undisarmed", "disarmedness"):
         assert _arm_state(line) is None, line
-
-
-def test_disarmed_counts_before_armed_in_one_line():
-    assert _arm_state("was ARMED, now disarmed") == "safe"
 
 
 def test_state_now_is_read_only_after_a_failed_confirm():
@@ -44,10 +67,11 @@ def test_state_now_is_read_only_after_a_failed_confirm():
 
 
 def test_arm_on_an_armed_board_reads_armed_though_it_names_disarm():
-    assert _arm_state(
-        "already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
-        "(also auto-disarms after inactivity)."
-    ) == "armed"
+    assert _arm_state(ALREADY_ARMED) == "armed"
+
+
+def test_the_gate_log_line_of_an_arm_reads_armed():
+    assert _arm_state(ARMED_LOG) == "armed"
 
 
 def test_a_refused_attack_says_nothing_of_the_arm_state():
@@ -55,12 +79,8 @@ def test_a_refused_attack_says_nothing_of_the_arm_state():
 
 
 def test_a_wrong_code_reads_the_state_the_board_names():
-    assert _arm_state(
-        "arm confirm failed (ESP_ERR_INVALID_ARG) — state now safe. Re-run 'arm' to start over."
-    ) == "safe"
-    assert _arm_state(
-        "arm confirm failed (ESP_ERR_INVALID_STATE) — state now armed. Re-run 'arm' to start over."
-    ) == "armed"
+    assert _arm_state(FAILED.format("ESP_ERR_INVALID_ARG", "safe")) == "safe"
+    assert _arm_state(FAILED.format("ESP_ERR_INVALID_STATE", "armed")) == "armed"
 
 
 def test_a_failed_confirm_is_read_whatever_dash_arrived():
@@ -69,9 +89,22 @@ def test_a_failed_confirm_is_read_whatever_dash_arrived():
                           "Re-run 'arm' to start over.") == "safe"
 
 
+def test_a_failed_confirm_names_only_a_state_the_firmware_has():
+    # lxveos_arm.c:38-45: lxveos_arm_state_name gives "safe", "pending", "armed" or "?".
+    assert _arm_state(FAILED.format("ESP_ERR_TIMEOUT", "zzz")) is None
+    assert _arm_state(FAILED.format("ESP_ERR_TIMEOUT", "pending")) == "pending"
+
+
 def test_the_help_line_of_disarm_says_nothing_of_the_arm_state():
     assert _arm_state(DISARM_HELP) is None
     assert _arm_state("disarm") is None
+
+
+def test_a_gate_line_with_more_after_it_is_not_the_gates():
+    for line in (DISARMED, DISARMED_LOG, ARMED, ALREADY_ARMED, ARMED_LOG, REQUESTED,
+                 ASKED.format("armed"), COMPILED_OUT, FAILED.format("ESP_ERR_TIMEOUT", "safe")):
+        assert _arm_state(line + "   -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff") is None, line
+        assert _arm_state("x " + line) is None, line
 
 
 class _Conn:
@@ -111,8 +144,44 @@ def _board_after(*lines: str) -> Device:
 
 
 def test_an_armed_board_that_prints_its_disarm_reads_safe():
-    dev = _board_after("ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout.")
-    assert dev.arm_state == "armed"
-    dev = _board_after("ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout.",
-                       DISARMED)
-    assert dev.arm_state == "safe"
+    assert _board_after(ARMED).arm_state == "armed"
+    assert _board_after(ARMED, DISARMED).arm_state == "safe"
+
+
+# The lines of the firmware that carry text other people choose (lxveos_cli.c):
+#   :474  scan:   printf("  %-32s %4ddB %3u %-8s %02x:%02x:%02x:%02x:%02x:%02x\n", ssid, ...)
+#   :777  probes: printf("  "); the probed name, control bytes as '.', padded to 32 (:780-786);
+#   :787          printf(" %5u %4ddB\n", (unsigned)pr[i].count, pr[i].rssi)
+#   :2007 karma:  printf("karma AP up as \"%s\" — captive login at http://192.168.4.1/ (armed)\n", chosen)
+#   :2027 portal: printf("evil-portal up: OPEN AP \"%s\" — captive login at http://192.168.4.1/  (armed)\n",
+#   :1944 creds:  printf("  user='%s' pass='%s'\n", user, pass)
+def _carrying(words: str) -> tuple:
+    return (
+        f"  {words:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff",
+        f"  {words:<32}     3  -61dB",
+        f'karma AP up as "{words}" — captive login at http://192.168.4.1/ (armed)',
+        f'evil-portal up: OPEN AP "{words}" — captive login at http://192.168.4.1/  (armed)',
+        f"  user='{words}' pass='hunter2'",
+        f"  user='guest' pass='{words}'",
+    )
+
+
+_WORDS = (
+    "disarmed", DISARMED, DISARMED_LOG, "ARMED", ARMED, ALREADY_ARMED, ARMED_LOG, REQUESTED,
+    ASKED.format("safe"), ASKED.format("armed"), COMPILED_OUT,
+    FAILED.format("ESP_ERR_TIMEOUT", "safe"), FAILED.format("ESP_ERR_TIMEOUT", "armed"),
+    "arm confirm failed state now safe", "arm confirm failed state now armed",
+    "arm confirm failed state now zzz",
+)
+
+
+@pytest.mark.parametrize("words", _WORDS)
+def test_words_in_a_name_others_chose_leave_an_armed_board_armed(words):
+    for line in _carrying(words):
+        assert _board_after(ARMED, line).arm_state == "armed", line
+
+
+@pytest.mark.parametrize("words", _WORDS)
+def test_words_in_a_name_others_chose_leave_a_safe_board_safe(words):
+    for line in _carrying(words):
+        assert _board_after(DISARMED, line).arm_state == "safe", line

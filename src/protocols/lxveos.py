@@ -52,14 +52,28 @@ _RE_PROMPT = re.compile(r"^lxveos>\s*$")
 # Arm gate (LXVEOS-CC-CONTROL-SPEC §4) — the human-prose replies of the `arm`/`disarm` commands, parsed to
 # arm_state events for the ARM/SAFE UI. (The firmware ALSO emits a structured `LXVEOS/1 arm state=..` event
 # when the bridge is on; that path is handled by the general dispatch — this is the fallback for the prose.)
-_RE_ARM_REQUEST = re.compile(r"arm\s+requested.*?\barm\s+(\d{1,20})", re.IGNORECASE | re.DOTALL)
-_RE_ARM_TXOFF = re.compile(r"compiled\s+OUT", re.IGNORECASE)
-_RE_ARM_STATE = re.compile(r"^arm\s+state:\s*(\w+)", re.IGNORECASE)
+# Each rule is a whole line as lxveos_cli.c and lxveos_arm.c print it. The board also prints names other
+# people choose (a scan's networks, probed names, what a portal's visitor typed), and those can carry the
+# same words anywhere in a line.
+_DASH = r"\s+\S{0,3}\s+"  # the firmware's U+2014, or what a wrong decoding made of it
+_GATE_LOG = r"(?:\x1b\[[0-9;]*m)?W \([^)]*\) lxveos_arm: "  # ESP_LOGW of the gate, coloured or not
+_LOG_END = r"(?:\x1b\[0m)?"
+_RE_ARM_REQUEST = re.compile(r"^arm requested\. Confirm within \d+s:  arm (\d{1,20})$")
+_RE_ARM_TXOFF = re.compile(r"^offensive TX is compiled OUT of this build \(LXVEOS_TX_DISABLE set\)"
+                           + _DASH + r"nothing to arm\.$")
+_RE_ARM_STATE = re.compile(r"^arm state: (\w+)$")
 # A code that was wrong, late or not asked for: the reply names the state the board is left in.
-_RE_ARM_CONFIRM_FAILED = re.compile(r"\barm\s+confirm\s+failed\b.*?\bstate\s+now\s+(\w+)")
-# `disarm`'s reply and the gate's own log line. Small letters only: "auto-disarms" is no disarm.
-_RE_ARM_DISARMED = re.compile(r"\bdisarmed\b")
-_RE_ARM_ARMED = re.compile(r"\bARMED\b")  # the confirm reply; \b keeps it from matching DISARMED
+_RE_ARM_CONFIRM_FAILED = re.compile(r"^arm confirm failed \([^)]*\)" + _DASH
+                                    + r"state now (safe|pending|armed)\. Re-run 'arm' to start over\.$")
+_RE_ARM_DISARMED = re.compile(
+    r"^(?:disarmed" + _DASH + r"state SAFE\. Offensive TX not permitted\."
+    r"|" + _GATE_LOG + r"disarmed" + _LOG_END + r")$")
+_RE_ARM_ARMED = re.compile(
+    r"^(?:ARMED" + _DASH + r"offensive-TX ops permitted until 'disarm' or inactivity timeout\."
+    r"|already ARMED" + _DASH + r"offensive TX permitted\. Run 'disarm' to return to SAFE "
+    r"\(also auto-disarms after inactivity\)\."
+    r"|" + _GATE_LOG + r"ARMED" + _DASH + r"offensive TX permitted until disarm/timeout"
+    + _LOG_END + r")$")
 
 # LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
 # (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR_RX=6,
@@ -233,7 +247,7 @@ class LxveOSProtocol(BaseProtocol):
             return ParsedEvent("arm_state", {"state": "tx_disabled"}, line)
         m = _RE_ARM_STATE.match(line)
         if m:
-            return ParsedEvent("arm_state", {"state": m.group(1).lower()}, line)
+            return ParsedEvent("arm_state", {"state": m.group(1)}, line)
         m = _RE_ARM_CONFIRM_FAILED.search(line)
         if m:
             return ParsedEvent("arm_state", {"state": m.group(1)}, line)
