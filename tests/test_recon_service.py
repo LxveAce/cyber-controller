@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from datetime import datetime, timezone
@@ -302,11 +303,12 @@ def waits(monkeypatch):
     return waits_not_made(monkeypatch)
 
 
-def a_scan_that_runs_on_a_clock_the_test_owns(tmp_path, engine, **writes_do):
+def a_scan_that_runs_on_a_clock_the_test_owns(tmp_path, engine, ticks=None, **writes_do):
     """A running scan whose engine has been called and has found nothing yet. Returns the
     service, the stand-in between it and its store's write of the hosts, the scan's id and the
-    clock, which is one interval past the scan's start."""
-    ticks = [100.0]
+    clock, which is one interval past the scan's start. *ticks* is the clock, when a test
+    needs a hand on it from a stand-in."""
+    ticks = ticks or [100.0]
     service = make(tmp_path, engine, clock=lambda: ticks[0])
     writes = StoreWrites(service.store, "save", lambda scan, output=None: len(scan.hosts),
                          **writes_do)
@@ -363,6 +365,7 @@ def test_hosts_that_stay_refused_are_said_and_tried_again_once_in_an_interval(
         assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
         assert [r.getMessage() for r in caplog.records] == [
             f"scan {scan_id}: hosts so far could not be saved"]
+        assert caplog.records[0].levelno == logging.WARNING
         assert isinstance(caplog.records[0].exc_info[1], OSError)
 
         an_engine_finds(service, scan_id, "10.0.0.2")       # the clock has not moved since
@@ -377,6 +380,53 @@ def test_hosts_that_stay_refused_are_said_and_tried_again_once_in_an_interval(
         "one try in the next interval, with the hosts found since in it")
     engine.release.set()
     wait_for(service, scan_id, "done")
+
+
+def test_the_interval_of_saves_is_counted_from_the_start_of_an_attempt(tmp_path, engine, waits):
+    ticks = [100.0]
+
+    def a_second_goes_by(_tries):
+        ticks[0] += 1
+
+    service, writes, scan_id, _ticks = a_scan_that_runs_on_a_clock_the_test_owns(
+        tmp_path, engine, ticks=ticks, refuse=(1, 2, 3), after_try=a_second_goes_by)
+    began = ticks[0]
+    an_engine_finds(service, scan_id, "10.0.0.1")
+    assert writes.handed == [1, 1, 1] and ticks[0] == began + 3, "the tries take time"
+
+    ticks[0] = began + service_module.HOSTS_SAVE_INTERVAL_S
+    an_engine_finds(service, scan_id, "10.0.0.2")
+
+    assert writes.handed == [1, 1, 1, 2] and writes.written == [2], (
+        "an interval after the attempt began, whatever the attempt took")
+    engine.release.set()
+    wait_for(service, scan_id, "done")
+
+
+def test_a_store_that_breaks_for_no_reason_of_the_system_ends_the_scan(
+        tmp_path, monkeypatch, waits, caplog):
+    """A refusal of the system is tried again and said. A store that has a fault of its own is
+    neither: the error reaches the engine, and the scan ends as it does for any other one."""
+    clock = [100.0]
+
+    def engine(targets, options, *, scan_id, on_host, **_):
+        clock[0] += service_module.HOSTS_SAVE_INTERVAL_S
+        on_host(host("10.0.0.1"))
+        raise AssertionError("the engine went on after the store broke")
+
+    service = ReconService(ScanStore(tmp_path / "scans"), run_builtin=engine,
+                           clock=lambda: clock[0])
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=(1,), error=ValueError("the store has a fault"))
+
+    with caplog.at_level("WARNING", logger=service_module.log.name):
+        started = start_builtin(service)
+        scan = wait_for(service, started.id, "failed")
+
+    assert scan.message == "the store has a fault"
+    assert writes.handed[0] == "running" and "running" not in writes.handed[1:], (
+        "the store was not given the hosts again")
+    assert waits == [] and not [r for r in caplog.records if "could not be saved" in r.getMessage()]
 
 
 def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):

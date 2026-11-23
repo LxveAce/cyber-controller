@@ -2,6 +2,7 @@
 sightings while it runs and on disk afterwards, and one job on a board at a time."""
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 
@@ -389,6 +390,7 @@ def test_a_save_that_stays_refused_is_said_and_the_next_one_carries_what_it_miss
         assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
         assert [r.getMessage() for r in caplog.records] == [
             f"scan {scan_id}: sightings so far could not be saved"]
+        assert caplog.records[0].levelno == logging.WARNING
         assert isinstance(caplog.records[0].exc_info[1], PermissionError)
 
         held.close()
@@ -418,12 +420,16 @@ def test_a_row_heard_after_a_save_waits_for_the_next_interval(tmp_path, boards, 
         wait_until(lambda: not service._live)
 
 
-def test_a_save_that_stays_refused_is_tried_again_once_in_an_interval(tmp_path, boards, waits):
+def test_a_save_that_stays_refused_is_tried_again_once_in_an_interval(
+        tmp_path, boards, waits, caplog):
     ticks = [0.0]
     service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks, refuse=(2, 3, 4))
     try:
-        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
+        with caplog.at_level("INFO", logger=service_module.log.name):
+            hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
         assert saves.handed == [2, 3, 3, 3] and saves.written == [2]
+        assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+            (logging.WARNING, f"scan {scan_id}: sightings so far could not be saved")]
 
         boards.hear("SIM7", *an_ap(4))          # the clock has not moved since
         wait_until(lambda: len(seen(service, scan_id)) == 4)
@@ -435,6 +441,59 @@ def test_a_save_that_stays_refused_is_tried_again_once_in_an_interval(tmp_path, 
 
         assert saves.handed == [2, 3, 3, 3, 5] and saves.written == [2, 5], (
             "one try in the next interval, with every row heard since in it")
+    finally:
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+def test_the_interval_of_saves_is_counted_from_the_start_of_an_attempt(tmp_path, boards, waits):
+    ticks = [0.0]
+
+    def a_second_goes_by(tries):
+        if tries > 1:
+            ticks[0] += 1
+
+    service, saves, scan_id = a_survey_with_a_saved_file(
+        tmp_path, boards, ticks, refuse=(2, 3, 4), after_try=a_second_goes_by)
+    try:
+        ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+        began = ticks[0]
+        boards.hear("SIM7", *an_ap(3))
+        wait_until(lambda: len(seen(service, scan_id)) == 3)
+        assert saves.handed == [2, 3, 3, 3] and ticks[0] == began + 3, "the tries take time"
+
+        ticks[0] = began + service_module.HOSTS_SAVE_INTERVAL_S
+        boards.hear("SIM7", *an_ap(4))
+        wait_until(lambda: len(seen(service, scan_id)) == 4)
+
+        assert saves.handed == [2, 3, 3, 3, 4] and saves.written == [2, 4], (
+            "an interval after the attempt began, whatever the attempt took")
+    finally:
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+def test_a_store_that_breaks_for_no_reason_of_the_system_ends_the_survey(
+        tmp_path, boards, waits, caplog):
+    """A refusal of the system is tried again and said. A store that has a fault of its own is
+    neither: the error ends the survey as it does for any other one, with what it was."""
+    ticks = [0.0]
+    service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW,
+                           clock=lambda: ticks[0])
+    saves = sighting_saves(service.store, refuse=(1,), error=ValueError("the store has a fault"))
+    started = service.start_radio_survey("SIM7", "wifi", None)
+    try:
+        wait_until(lambda: boards.watched() == 1 and boards.sent)
+        ticks[0] = service_module.HOSTS_SAVE_INTERVAL_S
+        with caplog.at_level("WARNING", logger=service_module.log.name):
+            boards.hear("SIM7", *ap_row())
+            wait_until(lambda: len(saves.handed) > 1 or started.id not in service._live)
+            scan = service.get(started.id)[0]
+
+        assert (scan.state, scan.message) == ("failed", "the store has a fault")
+        assert saves.handed == [1, 1], "the sightings were not tried again in the same attempt"
+        assert waits == [] and not [r for r in caplog.records
+                                    if "could not be saved" in r.getMessage()]
     finally:
         service.cancel_all()
         wait_until(lambda: not service._live)
