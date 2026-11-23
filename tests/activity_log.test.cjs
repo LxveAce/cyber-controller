@@ -154,6 +154,12 @@ test('a BLE report removed by hand, and the BLE report list cleared, have their 
   assert.equal(says('ble_reports_cleared', {}), 'The BLE report list was cleared.');
 });
 
+test('a BLE history cleared by hand has its words', () => {
+  assert.equal(says('ble_history_cleared', { count: 4096 }), 'The BLE history was cleared (4096 reports).');
+  assert.equal(says('ble_history_cleared', { count: 1 }), 'The BLE history was cleared (1 report).');
+  assert.equal(says('ble_history_cleared', {}), 'The BLE history was cleared.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');
