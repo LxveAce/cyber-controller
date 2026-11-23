@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import string
 import sys
 
@@ -244,28 +245,47 @@ def test_terminal_colour_codes_are_not_written_to_the_file(root_logger, tmp_path
 
 # The ring that a report is made from takes out what the file takes out.
 
-def _ring_lines_after(setup):
+def _ring_lines_of(write):
+    """The ring's lines that *write* wrote through the logger it is handed, found by that
+    logger's name. The ring is the process's own and may be full: here it is."""
     from src.core import diagnostics
 
     ring = diagnostics.install_ring_handler()
-    before = len(ring.records())
-    setup()
-    return ring.records()[before:]
+    for number in range(500):
+        logging.getLogger("tests.earlier").info("an earlier line %d", number)
+    name = f"tests.ring-{secrets.token_hex(4)}"
+    write(logging.getLogger(name))
+    return [line for line in ring.records() if f" {name}: " in line]
 
 
 def test_the_ring_and_the_file_keep_no_sign_in_token_or_session_id(root_logger, tmp_path):
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    line = logging.getLogger(LINE)
 
-    def write():
+    def write(line):
         line.info(REQUEST, "POST /socket.io/?EIO=4&sid=abc&x=1 HTTP/1.1", 200, "-")
         line.info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
 
-    ring = _ring_lines_after(write)
+    ring = _ring_lines_of(write)
     text = _log_text(handler)
-    assert len(ring) == 2 and "sid=<redacted>&x=1" in ring[0] and "token=<redacted>" in ring[1]
+    assert len(ring) == 2 and "sid=<redacted>&x=1" in ring[0]
+    assert ring[1].endswith('"GET /desktop-auth?token=<redacted> HTTP/1.1" 302 -')
     assert "abc" not in "\n".join(ring)
     assert "sid=<redacted>&x=1" in text and "token=<redacted>" in text and "abc" not in text
+
+
+@pytest.mark.parametrize("written, kept", [
+    ('"GET /desktop-auth?token=abc HTTP/1.1" 302 -',
+     '"GET /desktop-auth?token=<redacted> HTTP/1.1" 302 -'),
+    ('opened "https://127.0.0.1/?sid=abc" here',
+     'opened "https://127.0.0.1/?sid=<redacted>" here'),
+    ("opened 'https://127.0.0.1/?token=abc' here",
+     "opened 'https://127.0.0.1/?token=<redacted>' here"),
+])
+def test_a_secret_ends_at_a_space_or_a_quote(written, kept):
+    from src.core import diagnostics
+
+    record = logging.LogRecord("x", logging.INFO, __file__, 1, written, None, None)
+    assert diagnostics.LogLineFormatter("%(message)s").format(record) == kept
 
 
 def test_colour_codes_reach_neither_the_ring_nor_the_file_and_stay_on_the_console(
@@ -273,7 +293,7 @@ def test_colour_codes_reach_neither_the_ring_nor_the_file_and_stay_on_the_consol
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
     coloured = "\x1b[31m\x1b[1;4mGET /missing HTTP/1.1\x1b[0m"
 
-    ring = _ring_lines_after(lambda: logging.getLogger(LINE).info(coloured))
+    ring = _ring_lines_of(lambda line: line.info(coloured))
     assert len(ring) == 1 and ring[0].endswith(" GET /missing HTTP/1.1")
     assert "\x1b[" not in _log_text(handler)
     assert coloured in capsys.readouterr().err

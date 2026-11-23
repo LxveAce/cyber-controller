@@ -122,6 +122,13 @@ def test_a_request_from_the_network_says_so_and_not_its_address(app, lines):
     assert "192.168.1.51" not in everything(lines)
 
 
+@pytest.mark.parametrize("address", ["::1", "::ffff:127.0.0.1", "127.0.0.2"])
+def test_a_loopback_address_of_either_kind_is_this_computer(app, lines, address):
+    signed_in(app, REMOTE_ADDR=address).get("/api/flock?bbox=1")
+
+    assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 here")]
+
+
 def test_an_address_that_is_no_address_is_not_taken_for_this_computer(app, lines):
     signed_in(app, REMOTE_ADDR="").get("/api/flock?bbox=1")
 
@@ -169,7 +176,8 @@ def test_any_other_method_is_written_as_other_and_not_as_the_client_sent_it(app,
     assert "\x1b" not in everything(lines) and "forged" not in everything(lines)
 
 
-@pytest.mark.parametrize("status, level", [(399, logging.DEBUG), (400, logging.INFO)])
+@pytest.mark.parametrize("status, level", [(399, logging.DEBUG), (400, logging.INFO),
+                                           (500, logging.INFO), (503, logging.INFO)])
 def test_a_status_of_400_or_more_is_written_at_info_and_one_below_at_debug(app, lines, status,
                                                                             level):
     @app.route("/answers/<int:code>")
@@ -190,6 +198,7 @@ def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
     assert response.status_code == 500
     (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
     assert error.getMessage() == "Exception on /boom/<value> [POST]"
+    assert error.name == app.logger.name, "on the app's own logger, as Flask writes it"
     assert error.exc_info[0] is RuntimeError, "the traceback is written with it"
     assert "Home-Net-5G" not in everything(lines)
     assert request_lines(lines) == [(logging.INFO, "POST /boom/<value> 500 here")]
