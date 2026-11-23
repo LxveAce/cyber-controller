@@ -1724,6 +1724,32 @@ def create_app(
             valid.append({"requested": candidate, "path": resolved})
         return jsonify({"valid": valid})
 
+    @app.route("/api/wordlists/<name>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_wordlist_delete(name: str):
+        """Delete ONE installed wordlist by its name. Only a .txt file in the wordlist dir is one: a
+        bundled list and a list read where it is are not, so they are never deleted. A list that a
+        crack is reading is kept until the crack ends."""
+        from src.core import kept_files
+        from src.core import wordlist_manager as wl
+        path = wl.installed_path(name)
+        deleted = False
+        if path is not None:
+            with _crack_lock:
+                reading = Path(_crack_run["wordlist"]).resolve()
+                if _crack_run["busy"] and reading == Path(path).resolve():
+                    return jsonify({"error": f"A crack is reading {name}. "
+                                    "Delete it when the crack ends."}), 409
+                try:
+                    deleted = wl.delete_installed(name)
+                except kept_files.NotDeleted as why:
+                    return jsonify({"error": str(why)}), 409
+        if not deleted:
+            return jsonify({"error": f"There is no installed wordlist called {name}."}), 404
+        _audit("wordlist_delete", user=session.get("user"), name=name)
+        return jsonify({"deleted": name})
+
     @app.route("/api/captures")
     @requires_auth
     def api_captures():
@@ -1849,7 +1875,7 @@ def create_app(
 
     # One crack at a time. The flag is read by the worker's should_stop and guarded by the lock; a UI can
     # only ever have one run in flight (409 otherwise), so we don't track per-run identity.
-    _crack_run = {"busy": False, "stop": False, "proc": None, "key": ""}
+    _crack_run = {"busy": False, "stop": False, "proc": None, "key": "", "wordlist": ""}
     _crack_lock = threading.Lock()
 
     def _stop_crack() -> None:
@@ -1917,6 +1943,7 @@ def create_app(
             _crack_run["busy"] = True
             _crack_run["stop"] = False
             _crack_run["key"] = key
+            _crack_run["wordlist"] = wordlist
         engine = str(data.get("engine", "native")).strip().lower() or "native"
         _audit("crack_run", user=session.get("user"), ssid=rec.ssid, bssid=rec.bssid)
 
@@ -1994,6 +2021,7 @@ def create_app(
                     _crack_run["busy"] = False
                     _crack_run["proc"] = None
                     _crack_run["key"] = ""
+                    _crack_run["wordlist"] = ""
 
         work.dispatch(socketio.start_background_task, _worker, "crack")
         return jsonify({"started": True}), 202

@@ -529,3 +529,7 @@ test('a target action says what ran where, what went, and how far a run that was
   assert.equal(says('target_action', { name: 'Deauth AP', of: 2, not_known: 'attack -t deauth' }),
     'Ran Deauth AP.');
 });
+
+test('a wordlist that is deleted has its words', () => {
+  assert.equal(says('wordlist_delete', { name: 'rockyou.txt' }), 'Deleted the wordlist rockyou.txt.');
+});
