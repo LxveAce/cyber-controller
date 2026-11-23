@@ -2,6 +2,8 @@
 or all of them."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("flask")
@@ -148,6 +150,17 @@ def test_a_removal_needs_the_request_token_and_a_session(method, path):
     assert (without_token.status_code, without_session.status_code) == (403, 401)
     assert len(_ids(rig)) == 1
     assert rig.records.made == []
+
+
+def test_the_card_says_what_the_list_does_when_it_is_full():
+    page = (Path(__file__).resolve().parents[1] / "src/ui/web/templates/reform.html").read_text(
+        "utf-8")
+    start = page.index("Recent scan output from connected devices.")
+    footnote = page[start:page.index("</p>", start)]
+
+    assert footnote.endswith("Up to 200 reports stay here until CC closes. Later ones are not "
+                             "kept until some are removed.")
+    assert "latest" not in footnote
 
 
 def test_with_no_hub_there_are_no_reports():
