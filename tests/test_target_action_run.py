@@ -7,6 +7,7 @@ import dataclasses
 import types
 
 import pytest
+import serial
 
 from src.config import settings as app_settings
 from src.core import action_resolver, safety
@@ -21,6 +22,12 @@ from src.core.device_manager import (
     PortGated,
     SendRefused,
 )
+from src.core.serial_handler import (
+    IncompleteSerialWrite,
+    WriteDisposition,
+    WriteErrorCode,
+    WriteReceipt,
+)
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
@@ -34,6 +41,30 @@ NO_CONFIRM = {**DEFAULTS, "safety": {**DEFAULTS["safety"], "confirm_dangerous": 
               "_disclaimer_ack": True}
 
 
+def not_written(line: str) -> IncompleteSerialWrite:
+    """How the serial layer fails a write of *line* when the port took none of its bytes."""
+    size = len(line) + 1
+    return IncompleteSerialWrite(WriteReceipt(
+        WriteDisposition.DEFINITELY_NOT_WRITTEN, size, 0, WriteErrorCode.ZERO_WRITE))
+
+
+def flush_failed(line: str) -> IncompleteSerialWrite:
+    """How the serial layer fails a write of *line* when the port took every byte and only the
+    flush after it failed."""
+    size = len(line) + 1
+    return IncompleteSerialWrite(WriteReceipt(
+        WriteDisposition.DELIVERY_UNCERTAIN, size, size, WriteErrorCode.FLUSH_ERROR))
+
+
+def timed_out(line: str) -> serial.SerialTimeoutException:
+    """How the serial layer fails a write of *line* when pyserial's own write timed out: it
+    raises pyserial's exception with its receipt on it."""
+    error = serial.SerialTimeoutException("Write timeout")
+    error.receipt = WriteReceipt(WriteDisposition.DELIVERY_UNCERTAIN, len(line) + 1,
+                                 safe_error_code=WriteErrorCode.WRITE_ERROR)
+    return error
+
+
 class Board:
     """Stands in for a serial port with a board on it. ``wire`` keeps every line that reached
     the board."""
@@ -45,10 +76,14 @@ class Board:
         self.wire: list[str] = []
         #: Called once, just after the next line reached the board.
         self.on_write = None
-        #: The number of the write that fails the way a write to a port that went away does.
-        self.fail_at: int | None = None
+        self._fail_at: int | None = None
+        self._failure: Exception | None = None
         self._writes = 0
         self._listeners: list = []
+
+    def fails(self, at: int, failure: Exception) -> None:
+        """The write number *at* raises *failure*, as the port's own write would."""
+        self._fail_at, self._failure = at, failure
 
     def on_line(self, cb) -> None:
         self._listeners.append(cb)
@@ -72,8 +107,8 @@ class Board:
 
     def write(self, text: str) -> None:
         self._writes += 1
-        if self._writes == self.fail_at:
-            raise OSError("the port went away")
+        if self._writes == self._fail_at:
+            raise self._failure
         self.wire.append(text)
         if self.on_write is not None:
             hook, self.on_write = self.on_write, None
@@ -181,7 +216,7 @@ def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, monkeypatch)
     monkeypatch.setattr(activity_log, "activity_log", lambda: type(
         "Log", (), {"emit_line": staticmethod(lambda source, text: seen.append((source, text)))}))
     board = bench.plug()
-    board.fail_at = 2
+    board.fails(2, not_written("attack -t deauth"))
 
     bench.run()
 
@@ -331,15 +366,16 @@ def test_a_board_replaced_after_the_pre_command_does_not_get_the_command(bench):
     assert replacement.wire == []
 
 
-def test_a_write_that_fails_stops_the_run(bench):
+def test_a_write_the_port_took_none_of_stops_the_run(bench):
     board = bench.plug()
-    board.fail_at = 2
+    board.fails(2, not_written("attack -t deauth"))
 
     run = bench.run()
 
     assert (run.outcome, run.written) == ("partly", 1)
     assert run.reason == (
-        "1 of 2 commands went to COM3. Then: the port went away. The rest were not sent.")
+        "1 of 2 commands went to COM3. Then: Serial write did not complete (serial_zero_write). "
+        "The rest were not sent.")
     assert board.wire == ["select -a 3"]
 
 
@@ -348,24 +384,51 @@ def test_the_first_line_that_fails_ends_the_run(bench, monkeypatch):
         "Listen", "sniffpmkid", "Listen on this network's channel", ActionCategory.CAPTURE,
         pre_commands=["channel -s {channel}", "stopscan"]))
     board = bench.plug()
-    board.fail_at = 2
+    board.fails(2, not_written("stopscan"))
 
     run = bench.run("Listen", ("channel -s 6", "stopscan", "sniffpmkid"))
 
     assert (run.outcome, run.written) == ("partly", 1)
     assert run.reason == (
-        "1 of 3 commands went to COM3. Then: the port went away. The rest were not sent.")
+        "1 of 3 commands went to COM3. Then: Serial write did not complete (serial_zero_write). "
+        "The rest were not sent.")
     assert board.wire == ["channel -s 6"]
 
 
-def test_a_first_write_that_fails_is_a_refusal_in_its_own_words(bench):
+def test_a_first_write_the_port_took_none_of_is_a_refusal_in_its_own_words(bench):
     board = bench.plug()
-    board.fail_at = 1
+    board.fails(1, not_written("select -a 3"))
 
     run = bench.run()
 
-    assert (run.outcome, run.written, run.reason) == ("refused", 0, "the port went away")
+    assert (run.outcome, run.written) == ("refused", 0)
+    assert run.reason == "Serial write did not complete (serial_zero_write)"
     assert board.wire == []
+
+
+@pytest.mark.parametrize(("at", "failure", "words"), [
+    (2, flush_failed("attack -t deauth"), "Serial write did not complete (serial_flush_error)"),
+    (1, timed_out("select -a 3"), "Write timeout"),
+    # A link that says nothing of its bytes.
+    (2, OSError("the port went away"), "the port went away"),
+])
+def test_a_write_the_board_may_have_taken_is_said_to_be_unknown(bench, windows, at, failure,
+                                                                 words):
+    board = bench.plug()
+    board.fails(at, failure)
+    executed = bench.told("action.executed")
+
+    run = bench.run()
+
+    assert (run.outcome, run.written) == ("unknown", at - 1)
+    assert run.reason == (
+        f"The app cannot tell whether command {at} of 2 reached COM3: {words}. "
+        "Nothing after it was sent.")
+    assert board.wire == list(DEAUTH[:at - 1])
+    # It may be on the air, so the bus hears of it. It opens no capture window.
+    assert [(e["status"], e["detail"]) for e in executed] == [
+        ("unknown", " ; ".join(DEAUTH[:at - 1]))]
+    assert windows.pending_count == 0
 
 
 # ── what the rest of the app is told ──────────────────────────────────

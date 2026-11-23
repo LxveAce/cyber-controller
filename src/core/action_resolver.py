@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
 from src.core.device_manager import Origin, SendRefused
+from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target
 from src.protocols import get_protocol_module
@@ -56,13 +57,16 @@ class PortActions:
 
 
 #: What became of a run. ``missing``, ``changed``, ``busy``, ``needs_confirm`` and ``refused``
-#: wrote nothing; ``partly`` wrote some of the lines and ``sent`` all of them.
-RunOutcome = Literal["missing", "changed", "busy", "needs_confirm", "refused", "partly", "sent"]
+#: wrote nothing; ``partly`` wrote some of the lines and ``sent`` all of them. ``unknown``: the
+#: write of a line failed in a way that may have put it on the board, and nothing after it was
+#: written.
+RunOutcome = Literal[
+    "missing", "changed", "busy", "needs_confirm", "refused", "partly", "sent", "unknown"]
 
 
 @dataclass(frozen=True)
 class ActionRun:
-    """What became of one run of an action. *written* counts the lines that went to the board.
+    """What became of one run of an action. *written* counts the lines the app saw written.
     *reason* says in plain words why the run did not start or stopped, and is empty when every
     line went; for ``needs_confirm`` it holds the words to ask with."""
 
@@ -214,6 +218,13 @@ def _echo_routed(device_port: str, cmd: str) -> None:
         pass
 
 
+def _not_written(failure: OSError) -> bool:
+    """Whether the serial layer says that the write which raised *failure* put none of its
+    bytes on the port."""
+    receipt = getattr(failure, "receipt", None)
+    return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
+
+
 def execute_action(
     action: TargetAction,
     device_port: str,
@@ -290,11 +301,14 @@ def run_target_action(
     are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed* where
     *settings* ask for that, and the port has a live connection. Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
-    or failed write ends the run. Nothing here asks a person anything: the caller relays
-    :attr:`ActionRun.reason`.
+    or failed write ends the run. A write counts as not made only when it was refused or the
+    serial layer says none of it was written: any other failure may have put the line on the
+    board, and the run says it cannot tell. Nothing here asks a person anything: the caller
+    relays :attr:`ActionRun.reason`.
 
-    A run that wrote at least one line says so once on *bus*, as ``action.executed``. A partial
-    run says ``partial``, which opens no capture window.
+    A run that may have put a line on the board says so once on *bus*, as ``action.executed``.
+    A partial run says ``partial`` and one that cannot tell says ``unknown``, and neither opens
+    a capture window.
     """
     offered = next((action for offer in ActionResolver(dm).offers(target) if offer.port == port
                     for action in offer.actions if action.name == name), None)
@@ -319,31 +333,38 @@ def run_target_action(
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")
 
-    written, reason = 0, ""
+    written, stop, uncertain = 0, "", False
     for line in offered.lines:
         try:
             dm.send_text(port, line, origin=origin, bound=binding)
-        except (SendRefused, OSError) as stop:
-            reason = str(stop)
+        except SendRefused as refusal:
+            stop = str(refusal)
+            break
+        except OSError as failure:
+            stop, uncertain = str(failure), not _not_written(failure)
             break
         _echo_routed(port, line)
         written += 1
     total = len(offered.lines)
-    if written == total:
-        outcome: RunOutcome = "sent"
+    if uncertain:
+        outcome: RunOutcome = "unknown"
+        reason = (f"The app cannot tell whether command {written + 1} of {total} reached "
+                  f"{port}: {stop.rstrip('.')}. Nothing after it was sent.")
+    elif written == total:
+        outcome, reason = "sent", ""
     elif written == 0:
-        outcome = "refused"
+        outcome, reason = "refused", stop
     else:
         outcome = "partly"
         reason = (f"{written} of {total} commands went to {port}. "
-                  f"Then: {reason.rstrip('.')}. The rest were not sent.")
-    if written and bus is not None:
+                  f"Then: {stop.rstrip('.')}. The rest were not sent.")
+    if bus is not None and (written or outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,
             "port": port,
             "target_mac": target.mac,
             "target_ssid": target.ssid,
-            "status": "sent" if outcome == "sent" else "partial",
+            "status": "partial" if outcome == "partly" else outcome,
             "detail": " ; ".join(offered.lines[:written]),
             "chain_events": list(offered.chain_events),
             "source": "target",
