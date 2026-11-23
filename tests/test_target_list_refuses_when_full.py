@@ -140,6 +140,18 @@ def test_the_state_is_not_full_below_the_limit():
     assert pool.state() == {"count": 4999, "limit": 5000, "refused": 0, "full": False}
 
 
+def test_a_clear_empties_the_list_and_its_count_of_refused():
+    pool, heard = _full_pool()
+    pool.add(_ap(5000))
+    pool.add(_ap(5001))
+
+    assert pool.clear() == 5000
+
+    assert pool.state() == {"count": 0, "limit": 5000, "refused": 0, "full": False}
+    assert heard.of("target.cleared") == [{"count": 5000}]
+    assert pool.add(_ap(5000)) is True
+
+
 def test_the_refusal_is_published_with_the_list_let_go():
     pool, _ = _full_pool()
     seen: list[bool] = []
