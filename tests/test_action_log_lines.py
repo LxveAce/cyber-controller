@@ -6,6 +6,8 @@ from __future__ import annotations
 import contextlib
 import logging
 
+import pytest
+
 from src.core.action_resolver import ActionResolver, execute_action
 from src.core.device_manager import Origin
 from src.models.target import Target, TargetType
@@ -49,3 +51,26 @@ def test_a_network_s_name_is_written_only_at_debug(caplog):
     debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
     assert any(f'ssid -a -n "{NAME}"' in message for message in debug)
     assert any("attack -t beacon -l" in message for message in debug)
+
+
+class FailsAt(StandIn):
+    """Stands in for the device manager whose write of line number *at* fails."""
+
+    def __init__(self, at: int) -> None:
+        super().__init__()
+        self._at = at
+
+    def send_text(self, port, line, *, origin, bound):
+        if len(self.sent) + 1 == self._at:
+            raise OSError("the port went away")
+        super().send_text(port, line, origin=origin, bound=bound)
+
+
+@pytest.mark.parametrize("at, told", [(1, []), (2, ["Pre-command sent to COM3: ssid"])])
+def test_a_line_whose_write_failed_is_not_written_as_sent(caplog, at, told):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+
+    with pytest.raises(OSError):
+        execute_action(beacon_clone(), "COM3", FailsAt(at), origin=Origin.PERSON)
+
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO] == told

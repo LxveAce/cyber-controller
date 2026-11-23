@@ -135,16 +135,27 @@ def test_a_request_that_matched_no_route_is_written_without_its_path(app, lines)
     assert "Home-Net-5G" not in everything(lines) and "37.1234" not in everything(lines)
 
 
+@pytest.mark.parametrize("status, level", [(399, logging.DEBUG), (400, logging.INFO)])
+def test_a_status_of_400_or_more_is_written_at_info_and_one_below_at_debug(app, lines, status,
+                                                                            level):
+    @app.route("/answers/<int:code>")
+    def answers(code):
+        return "", code
+
+    assert signed_in(app).get(f"/answers/{status}").status_code == status
+    assert request_lines(lines) == [(level, f"GET /answers/<int:code> {status} here")]
+
+
 def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
-    @app.route("/boom/<value>")
+    @app.route("/boom/<value>", methods=["POST"])
     def boom(value):
         raise RuntimeError("it went wrong")
 
-    response = signed_in(app).get("/boom/Home-Net-5G")
+    response = signed_in(app).post("/boom/Home-Net-5G")
 
     assert response.status_code == 500
     (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
-    assert error.getMessage() == "Exception on /boom/<value> [GET]"
+    assert error.getMessage() == "Exception on /boom/<value> [POST]"
     assert error.exc_info[0] is RuntimeError, "the traceback is written with it"
     assert "Home-Net-5G" not in everything(lines)
-    assert request_lines(lines) == [(logging.INFO, "GET /boom/<value> 500 here")]
+    assert request_lines(lines) == [(logging.INFO, "POST /boom/<value> 500 here")]
