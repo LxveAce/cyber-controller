@@ -20,6 +20,7 @@ from src.protocols.stream_framer import StreamFramer
 class _Port:
     records: list[dict] = field(default_factory=list)
     not_kept: int = 0
+    reserved: int = 0  # places held for messages that are being written to the node
 
 
 class MeshMessages:
@@ -51,7 +52,7 @@ class MeshMessages:
             port = self._ports.setdefault(record["port"], _Port())
             if _heard_before(port, record):
                 return None
-            if len(port.records) >= self.limit:
+            if self._full_locked(port):
                 port.not_kept += 1
                 return None
             return self._append_locked(port, record)
@@ -83,6 +84,31 @@ class MeshMessages:
             removed, held.records, held.not_kept = len(held.records), [], 0
             return removed
 
+    def reserve(self, port: str) -> bool:
+        """Hold a place on *port* for a message about to be written, so that a message arriving
+        meanwhile cannot take it. Says whether the list had room. Give the place back with
+        :meth:`release`, or use it with :meth:`sent`."""
+        with self._lock:
+            held = self._ports.setdefault(port, _Port())
+            if self._full_locked(held):
+                return False
+            held.reserved += 1
+            return True
+
+    def release(self, port: str) -> None:
+        with self._lock:
+            self._ports[port].reserved -= 1
+
+    def sent(self, port: str, **message) -> dict:
+        """Keep a message that went out, in the place :meth:`reserve` held. Gives the record."""
+        with self._lock:
+            held = self._ports[port]
+            held.reserved -= 1
+            return self._append_locked(held, {"direction": "out", "port": port, **message})
+
+    def _full_locked(self, held: _Port) -> bool:
+        return len(held.records) + held.reserved >= self.limit
+
     def _append_locked(self, port: _Port, record: dict) -> dict:
         self._made += 1
         record = {"id": str(self._made), **record, "at": int(self._clock())}
@@ -101,6 +127,10 @@ def _heard_before(port: _Port, record: dict) -> bool:
 
 
 _NOTHING_SENT = "Nothing was sent."
+_WORDS = {
+    "sent": "Sent to the node. The mesh does not confirm delivery.",
+    "uncertain": "The app cannot tell whether the message reached the node.",
+}
 
 
 class MessageRefused(Exception):
@@ -112,8 +142,17 @@ class MessageRefused(Exception):
 
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
-         channel: int | None = None, to: int | None = None) -> None:
-    """Send a message from *port* after checking it against what the node told the app."""
+         channel: int | None = None, to: int | None = None) -> dict:
+    """Send a message as the person's own, from the node on *port*, and keep it.
+
+    *channel* none is the node's primary channel. *to* none is everyone on the channel. Both are
+    held against what the node told the app. Gives the record of the message with its ``words``.
+    A write that fails in a way that does not say whether the node got the message is kept with
+    the state ``uncertain``.
+
+    Raises:
+        MessageRefused: The message was not sent. Its text says why.
+    """
     backend = hub.mesh_backend(port)
     if backend is None:
         raise MessageRefused("This port has no Meshtastic node that the app has identified.")
@@ -139,13 +178,27 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
             raise MessageRefused("That is this node's own number.")
         if to not in {row["num"] for row in node["nodes"]}:
             raise MessageRefused(f"Node {mp.node_id_str(to)} is not in this node's list.")
-    held = store.messages(port)
-    if held["kept"] >= held["limit"]:
+    dest = mp.BROADCAST_NUM if to is None else to
+    frame = StreamFramer.frame(mp.encode_text_message(text, channel=channel, dest=dest))
+    if not store.reserve(port):
         raise MessageRefused(
-            f"The message list of this port is full ({held['limit']:,} messages). "
+            f"The message list of this port is full ({store.limit:,} messages). "
             "Delete messages to send more.")
-    frame = StreamFramer.frame(mp.encode_text_message(
-        text, channel=channel, dest=mp.BROADCAST_NUM if to is None else to))
+    try:
+        state = _write(dm, port, backend, frame)
+    except BaseException:
+        store.release(port)
+        raise
+    record = store.sent(
+        port, to_num=dest, to_id="broadcast" if to is None else mp.node_id_str(to),
+        direct=to is not None, channel=channel, text=text, state=state,
+        session_id=backend.session_id)
+    return {**record, "words": _WORDS[state]}
+
+
+def _write(dm, port: str, backend, frame: bytes) -> str:
+    """Write *frame* on the connection *backend* is attached to. Gives ``sent``, or ``uncertain``
+    when the write failed in a way that does not say whether any of it reached the node."""
     conn = dm.get_connection(port)
     if conn is None or getattr(conn, "mesh_backend", None) is not backend:
         raise MessageRefused("The connection on this port changed.")
@@ -157,3 +210,6 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
         if dm.get_connection(port) is not conn:
             raise MessageRefused("The connection on this port changed.") from None
         raise MessageRefused(str(refusal)) from None
+    except Exception:
+        return "uncertain"
+    return "sent"
