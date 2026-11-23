@@ -392,3 +392,53 @@ def test_a_refusal_by_the_controller_carries_its_words_and_nothing_else():
                     headers={"X-CSRF-Token": tok})
     assert r.status_code == 400
     assert r.get_json() == {"error": "a node link cannot be used as a gateway"}
+
+
+NODE_POSTS = (
+    ("provision", {}), ("rotate", {}), ("deprovision", {}),
+    ("attach", {"gateway_port": "COM7"}), ("detach", {}),
+)
+
+
+def test_a_failure_nobody_expected_answers_internal_error_and_nothing_else(monkeypatch):
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
+    client, tok = _authed_client(ctrl)
+
+    def fails(*_args, **_kwargs):
+        raise RuntimeError("what went wrong, in words nobody should be shown")
+
+    for name in ("provision", "rotate", "deprovision", "attach_via_port", "detach"):
+        monkeypatch.setattr(ctrl, name, fails)
+    for route, extra in NODE_POSTS:
+        r = client.post(f"/api/nodes/{route}", json={"node_id": 5, **extra},
+                        headers={"X-CSRF-Token": tok})
+        assert r.status_code == 500, route
+        assert r.get_json() == {"error": "internal error"}, route
+
+
+@pytest.mark.parametrize("route,extra", NODE_POSTS)
+def test_each_route_says_what_is_wrong_with_a_node_id_in_its_own_words(route, extra):
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
+    client, tok = _authed_client(ctrl)
+    for body, words in (
+        ({}, "node_id is required"),
+        ({"node_id": True}, "node_id is required"),
+        ({"node_id": "abc"}, "node_id must be an integer"),
+        ({"node_id": 70000}, "node_id out of range (0–65535)"),
+    ):
+        r = client.post(f"/api/nodes/{route}", json={**extra, **body},
+                        headers={"X-CSRF-Token": tok})
+        assert r.status_code == 400, (route, body)
+        assert r.get_json() == {"error": words}, (route, body)
+
+
+def test_provision_and_attach_say_what_else_is_wrong_in_their_own_words():
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
+    client, tok = _authed_client(ctrl)
+    too_long = client.post("/api/nodes/provision", json={"node_id": 8, "label": "x" * 65},
+                           headers={"X-CSRF-Token": tok})
+    assert too_long.status_code == 400
+    assert too_long.get_json() == {"error": "label too long"}
+    no_port = client.post("/api/nodes/attach", json={"node_id": 8}, headers={"X-CSRF-Token": tok})
+    assert no_port.status_code == 400
+    assert no_port.get_json() == {"error": "gateway_port is required"}
