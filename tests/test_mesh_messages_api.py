@@ -11,16 +11,30 @@ import pytest
 pytest.importorskip("flask")
 
 from src.core import mesh_messages  # noqa: E402
+from src.core.device_manager import Origin, PortGated  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.lifecycle import CallbackScope  # noqa: E402
 from src.protocols import meshtastic_proto as mp  # noqa: E402
 from src.protocols.stream_framer import StreamFramer  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
-from tests.test_mesh_status_api import _float  # noqa: E402
+from tests.held_clock import HeldClock  # noqa: E402
+from tests.test_mesh_messages import an_event  # noqa: E402
+from tests.test_mesh_status_api import (  # noqa: E402
+    OWN,
+    _burst,
+    _channel_frame,
+    _float,
+    _node_frame,
+)
 from tests.test_meshtastic_hub_wireup import _bare_hub, _plug  # noqa: E402
 
 PORT = "COM-MESH"
 PEER = 0x1BA746AC
+TOKEN = {"X-CSRF-Token": "tok"}
+SENT = "Sent to the node. The mesh does not confirm delivery."
+NOT_KNOWN = "The app cannot tell whether the message reached the node."
+NAME_THE_NODE = "Name the node by its id, such as !043ae298."
+NAME_THE_CHANNEL = "Name the channel by its number, such as 0."
 
 
 def a_text(text, *, sender=PEER, to=mp.BROADCAST_NUM, channel=0, packet_id=7):
@@ -43,7 +57,7 @@ class Records:
 class Rig:
     """The real app around the real hub. It keeps the message list the app made."""
 
-    def __init__(self, monkeypatch, request):
+    def __init__(self, monkeypatch, request, clock=None):
         self.stores = []
         made = self.stores
 
@@ -58,7 +72,7 @@ class Rig:
         request.addfinalizer(self.scope.close)
         self.records = Records()
         self.app, sio = create_app(self.hub.dm, FlashEngine(), self.hub.bus, self.hub.pool,
-                                   audit=self.records, lifecycle=self.scope)
+                                   audit=self.records, lifecycle=self.scope, clock=clock)
         self.app.config["cc_hub"] = self.hub
         self.events = []
         sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
@@ -74,13 +88,45 @@ class Rig:
         (store,) = self.stores
         return store
 
+    def ready(self, port=PORT, *, others=()):
+        """A node on *port* that told the app its settings: itself, a neighbour heard
+        directly, a node of number 3, the primary channel 0 and the secondary channel 1."""
+        conn = _plug(self.hub, port)
+        _burst(conn, others=[_node_frame(PEER, "Hill Relay", hops=0), _node_frame(3, "Low"),
+                             _channel_frame(1, "Friends", 2), *others])
+        self.writes = Writes(self.hub.dm)
+        return conn
 
-@pytest.fixture
-def rig(monkeypatch, tmp_path, request):
+    def send(self, headers=TOKEN, **body):
+        return self.client.post("/api/mesh/messages", json={"port": PORT, **body},
+                                headers=headers)
+
+
+class Writes:
+    """Stands in the place of the device manager's ``send_bytes``. It notes each write with its
+    origin, then raises what a test says or makes the real write."""
+
+    def __init__(self, dm):
+        self.real, self.tried, self.raises = dm.send_bytes, [], None
+        dm.send_bytes = self
+
+    def __call__(self, port, conn, payload, *, origin):
+        self.tried.append((port, conn, payload, origin))
+        if self.raises is not None:
+            raise self.raises
+        self.real(port, conn, payload, origin=origin)
+
+
+def a_rig(monkeypatch, tmp_path, request, clock=None):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    return Rig(monkeypatch, request)
+    return Rig(monkeypatch, request, clock)
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path, request):
+    return a_rig(monkeypatch, tmp_path, request)
 
 
 # -- the bus -----------------------------------------------------------------------------------
@@ -144,3 +190,175 @@ def test_after_the_app_closes_a_message_is_no_longer_kept(rig):
     rig.scope.close()
     conn.feed(a_text("after", packet_id=2))
     assert [m["text"] for m in rig.store.messages(PORT)["messages"]] == ["before"]
+
+
+# -- a send ------------------------------------------------------------------------------------
+
+
+def went_out(rig):
+    """The one frame that was written, as the person's own, read back."""
+    ((port, conn, frame, origin),) = rig.writes.tried
+    assert (port, origin) == (PORT, Origin.PERSON)
+    assert conn is rig.hub.dm.get_connection(PORT) and conn.written[-1] == frame
+    (payload,) = StreamFramer().feed(frame)
+    ((number, _, packet),) = list(mp.iter_fields(payload, strict=True))
+    assert number == 1                                    # ToRadio.packet, and nothing else
+    fields = {n: value for n, _, value in mp.iter_fields(packet, strict=True)}
+    data = {n: value for n, _, value in mp.iter_fields(fields[4], strict=True)}
+    assert sorted(fields) == [2, 3, 4] and data[1] == mp.TEXT_MESSAGE_APP
+    return {"to": int.from_bytes(fields[2], "little"), "channel": fields[3],
+            "text": data[2].decode("utf-8")}
+
+
+def test_a_message_to_everyone_is_written_once_as_the_persons_own_send(rig):
+    rig.ready()
+    response = rig.send(text="hello mesh")
+    assert response.status_code == 200
+    r = response.get_json()
+    assert (r["state"], r["words"]) == ("sent", SENT)
+    message = r["message"]
+    assert {key: message[key] for key in ("direction", "port", "text", "to_num", "to_id",
+                                          "direct", "channel", "state")} == {
+        "direction": "out", "port": PORT, "text": "hello mesh", "to_num": mp.BROADCAST_NUM,
+        "to_id": "broadcast", "direct": False, "channel": 0, "state": "sent"}
+    assert "words" not in message
+    assert rig.store.messages(PORT)["messages"] == [message]
+    assert went_out(rig) == {"to": mp.BROADCAST_NUM, "channel": 0, "text": "hello mesh"}
+
+
+@pytest.mark.parametrize("to", ["!1ba746ac", "!1BA746AC", PEER])
+def test_a_message_to_one_node_by_its_id_or_its_number_on_a_channel(rig, to):
+    rig.ready()
+    r = rig.send(text="just you", to=to, channel=1).get_json()
+    assert (r["state"], r["message"]["to_id"], r["message"]["direct"]) == (
+        "sent", "!1ba746ac", True)
+    assert went_out(rig) == {"to": PEER, "channel": 1, "text": "just you"}
+
+
+def test_a_write_that_fails_halfway_is_kept_as_not_known(rig):
+    conn = rig.ready()
+    before = list(conn.written)
+    rig.writes.raises = OSError("the port went away")
+    response = rig.send(text="maybe")
+    assert response.status_code == 200
+    r = response.get_json()
+    assert (r["state"], r["words"], r["message"]["state"]) == ("uncertain", NOT_KNOWN, "uncertain")
+    assert len(rig.writes.tried) == 1 and conn.written == before
+    assert rig.store.messages(PORT)["kept"] == 1
+
+
+def refused(rig, status=400, **body):
+    """The answer to a send that is refused, after checking that nothing was written or kept."""
+    response = rig.send(**body)
+    assert response.status_code == status, response.get_json()
+    assert rig.writes.tried == []
+    assert rig.store.messages(PORT)["kept"] == 0
+    return response.get_json()
+
+
+@pytest.mark.parametrize("body, words", [
+    ({"text": ""}, "Type a message first."),
+    ({"text": " \n"}, "Type a message first."),
+    ({}, "Type a message first."),
+    ({"text": 5}, "Type a message first."),
+    ({"text": "\U0001F600" * 58 + "ab"}, "A message holds at most 233 bytes. This one has 234."),
+    ({"text": "hi \ud83d"}, "That text holds a character that cannot be sent."),
+    ({"text": "hi", "channel": 2}, "Channel 2 is not set up on this node."),
+    ({"text": "hi", "channel": -1}, "Channel -1 is not set up on this node."),
+    ({"text": "hi", "to": "!12345678"}, "Node !12345678 is not in this node's list."),
+    ({"text": "hi", "to": OWN}, "That is this node's own number."),
+    ({"text": "hi", "to": 3}, "Node !00000003 cannot be written to."),
+], ids=["empty", "blank", "no text", "text no string", "too long", "half an emoji",
+        "channel not set up", "channel below 0", "node not listed", "own number", "node under 4"])
+def test_each_refusal_of_the_core_is_said_in_its_words(rig, body, words):
+    rig.ready()
+    assert refused(rig, **body) == {"error": words + " Nothing was sent."}
+
+
+def test_a_port_with_no_node_ready_is_refused_in_the_cores_words(rig):
+    _plug(rig.hub, PORT, identify=False)
+    _plug(rig.hub, "COM-LATE")                       # asks for the config, gets no answer
+    rig.writes = Writes(rig.hub.dm)
+    assert refused(rig, text="hi") == {
+        "error": "This port has no Meshtastic node that the app has identified. Nothing was sent."}
+    assert refused(rig, text="hi", port="COM-LATE") == {
+        "error": "The node is still sending its settings and its node list. Nothing was sent."}
+
+
+def test_a_full_list_refuses_a_send(rig):
+    rig.ready()
+    for n in range(1, 1001):
+        assert rig.store.heard(an_event(port=PORT, packet_id=n)) is not None
+    response = rig.send(text="one more")
+    assert response.status_code == 400
+    assert response.get_json() == {"error": (
+        "The message list of this port is full (1,000 messages). Delete messages to send more. "
+        "Nothing was sent.")}
+    assert rig.writes.tried == []
+
+
+@pytest.mark.parametrize("erase_asked, words", [
+    (False, f"{PORT} is waiting at its Dead Man's Switch prompt. Unlock the board first."),
+    (True, f"{PORT} is asking for its password to confirm an erase. "
+           "Restart the board to get its unlock prompt back."),
+])
+def test_a_board_at_its_gate_is_409_in_the_gates_words(rig, erase_asked, words):
+    conn = rig.ready()
+    before = list(conn.written)
+    rig.writes.raises = PortGated(PORT, erase_asked=erase_asked)
+    response = rig.send(text="hi")
+    assert response.status_code == 409
+    assert response.get_json() == {"error": words + " Nothing was sent.", "gated": True}
+    assert conn.written == before and rig.store.messages(PORT)["kept"] == 0
+
+
+def test_a_refusal_of_the_device_manager_that_is_not_the_gate_is_400(rig):
+    from src.core.device_manager import SendRefused
+
+    rig.ready()
+    rig.writes.raises = SendRefused(f"The device on {PORT} has no byte channel.")
+    response = rig.send(text="hi")
+    assert response.status_code == 400
+    assert response.get_json() == {
+        "error": f"The device on {PORT} has no byte channel. Nothing was sent."}
+
+
+@pytest.mark.parametrize("to", ["043ae298", "!43ae298", "!1ba746ac0", "!1ba746ag", "", " !1ba746ac",
+                                "1ba746ac", "463947436", True, -1, 1 << 32, 1.5, [PEER],
+                                {"num": PEER}])
+def test_a_node_named_in_another_shape_is_refused(rig, to):
+    rig.ready()
+    assert refused(rig, text="hi", to=to) == {"error": NAME_THE_NODE}
+
+
+@pytest.mark.parametrize("channel", ["1", True, 1.5, [1], {"index": 1}])
+def test_a_channel_named_in_another_shape_is_refused(rig, channel):
+    rig.ready()
+    assert refused(rig, text="hi", channel=channel) == {"error": NAME_THE_CHANNEL}
+
+
+def test_a_send_without_the_pages_token_is_refused_and_nothing_is_written(rig):
+    rig.ready()
+    refused(rig, 403, headers={}, text="hi")
+    refused(rig, 403, headers={"X-CSRF-Token": "not-the-token"}, text="hi")
+    response = rig.app.test_client().post("/api/mesh/messages", json={"port": PORT, "text": "hi"},
+                                          headers=TOKEN)
+    assert response.status_code == 401 and rig.writes.tried == []
+
+
+def test_a_send_to_a_port_the_app_does_not_know_is_refused(rig):
+    rig.ready()
+    assert refused(rig, text="hi", port="COM-NOWHERE") == {
+        "error": "Unknown/unregistered port: COM-NOWHERE"}
+    assert refused(rig, text="hi", port=None) == {"error": "port is required"}
+
+
+def test_a_send_past_the_limit_on_requests_is_refused(monkeypatch, tmp_path, request):
+    clock = HeldClock()
+    rig = a_rig(monkeypatch, tmp_path, request, clock)
+    rig.ready()
+    for _ in range(60):
+        assert rig.send(text="").status_code == 400
+    assert refused(rig, 429, text="hi") == {"error": "rate limited"}
+    clock.now += 11
+    assert rig.send(text="").status_code == 400
