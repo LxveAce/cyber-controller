@@ -1595,3 +1595,25 @@ def test_a_flipper_package_with_resources_is_said_to_be_written_without_them(rig
             "(SubGHz/IR/NFC databases, apps) are NOT installed this way. For a full install "
             "with resources, use the qFlipper app's 'Install from file' on the package, or "
             "the on-device updater.") in rig.said
+
+
+# -- a scratch folder, when the work in it raised -------------------------------------------------
+
+@pytest.mark.parametrize("end", ["a qflipper flash", "an nrfutil flash of a package it made"])
+def test_a_flash_that_raised_removes_its_scratch_folder_too(rig, monkeypatch, end):
+    import tempfile
+
+    build, backend, profile, _code = SCRATCH_ENDS[end]
+    build(rig)
+    temp = rig.tmp / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    def gone(argv, on_line):
+        rig.started.append(list(argv))
+        raise RuntimeError("the port went away")
+
+    monkeypatch.setattr(flash_core, "_run_stream", gone)
+
+    assert rig.flash(backend, **profile) == FlashOutcome(False)
+    assert rig.started and os.listdir(temp) == []

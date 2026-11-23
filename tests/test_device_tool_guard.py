@@ -643,7 +643,7 @@ def test_the_search_for_drives_looks_at_every_drive_letter_on_windows(monkeypatc
         f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
 
 
-@pytest.mark.parametrize("copy", conftest._HELD_COPIES)
+@pytest.mark.parametrize("copy", ["copyfile", "copy", "copy2", "move", "copytree"])
 @pytest.mark.parametrize("given", ["a folder", "a path"])
 def test_each_copy_the_guard_holds_is_refused_into_the_top_folder_of_a_drive(
         _no_card_of_this_machine, tmp_path, monkeypatch, copy, given):
