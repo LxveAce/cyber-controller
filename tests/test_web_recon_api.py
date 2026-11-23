@@ -121,6 +121,11 @@ class Rig:
     def get(self, path):
         return self.client.get(path)
 
+    def close(self):
+        """End the app, as the desktop does."""
+        self.app.extensions["cc_begin_close"]()
+        self.app.extensions["cc_finish_close"]()
+
     def start(self, body, expect=202):
         response = self.post("/api/recon/scans", body)
         assert response.status_code == expect, response.get_json()
@@ -415,6 +420,38 @@ def test_a_scan_that_is_saved_cannot_be_saved_again(rig):
 
     assert response.status_code == 404
     assert response.get_json() == {"error": "not_found", "id": scan_id}
+
+
+def test_the_close_of_the_app_saves_a_scan_that_could_not_be_saved_when_the_disk_takes_it(
+        rig, monkeypatch):
+    scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    writes.refuse = ()
+
+    rig.close()
+
+    assert rig.service.get(scan["id"])[0].saved is True
+    on_disk = ScanStore(rig.root).load(scan["id"])
+    assert (on_disk.state, on_disk.saved, on_disk.problem) == ("done", True, "")
+
+
+def test_a_close_of_the_app_whose_last_save_fails_is_logged_and_ends(rig, monkeypatch, caplog):
+    scan, _writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    closed = []
+
+    def close_that_fails():
+        closed.append(True)
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(rig.service, "close", close_that_fails)
+    caplog.clear()
+
+    with caplog.at_level("ERROR", logger=webapp.log.name):
+        rig.close()
+
+    assert closed == [True]
+    assert [record.getMessage() for record in caplog.records] == [
+        "the scans that could not be saved were not tried at close"]
+    assert rig.service.get(scan["id"])[0].saved is False
 
 
 def test_built_in_options_reach_the_engine(rig):

@@ -4067,7 +4067,13 @@ def create_app(
         finally:
             # The wait is bounded, so it runs even when a stop could not be sent, and names what
             # is still running. A flash is left to complete instead of tearing down its connection.
-            work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
+            try:
+                work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
+            finally:
+                try:
+                    recon_service.close()
+                except Exception:  # noqa: BLE001 -- the rest of the close still has to run
+                    log.exception("the scans that could not be saved were not tried at close")
         if host_shell_enabled:
             with _host_shells_lock:
                 sessions = tuple(_host_shells)
