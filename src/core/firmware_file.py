@@ -54,7 +54,10 @@ The tools that are not esptool take files of their own kinds:
 - An update package of the Flipper Zero is a tar, most often compressed, that holds a file
   called ``firmware.dfu`` (``qflipper_tool.extract_firmware_dfu``).
 - A zip begins with ``PK`` and 3 4, or 5 6 when it is empty. A tar has ``ustar`` 257 bytes in.
-  A gzip file begins with 0x1F 0x8B (Python 3.12, ``zipfile``, ``tarfile`` and ``gzip``).
+  A gzip file begins with 0x1F 0x8B (Python 3.12, ``zipfile``, ``tarfile`` and ``gzip``). A
+  bzip2 file begins with ``BZh`` and has ``1AY&SY`` four bytes in. An xz file begins with
+  0xFD and ``7zXZ``, and one of the legacy lzma kind with 5D 00 00 80 (``tarfile.py``,
+  ``getcomptype``, which opens each of them as a tar; ``lzma.py`` names the two kinds).
 """
 
 from __future__ import annotations
@@ -88,7 +91,7 @@ DFUSE = "dfuse"
 NRF_DFU_PACKAGE = "nrf dfu package"
 #: An update package of the Flipper Zero, whose firmware qFlipper writes.
 FLIPPER_PACKAGE = "flipper package"
-#: Any other zip or tar, and a gzip file.
+#: Any other zip or tar, and a file compressed with gzip, bzip2 or xz.
 ARCHIVE = "archive"
 #: Not known for what it is.
 UNKNOWN = "unknown"
@@ -144,6 +147,10 @@ _NRF_MANIFEST = "manifest.json"
 _ZIP_STARTS = (b"PK\x03\x04", b"PK\x05\x06")
 _GZIP_START = b"\x1f\x8b"
 _TAR_MARK, _TAR_MARK_AT = b"ustar", 257
+_BZIP2_START, _BZIP2_BLOCK, _BZIP2_BLOCK_AT = b"BZh", b"1AY&SY", 4
+#: The starts of an xz file, and of a file of the legacy lzma kind, as a compressed file is told
+#: by them, and what each is.
+_LZMA_STARTS = {b"\xfd7zXZ": "an xz file", b"\x5d\x00\x00\x80": "a legacy lzma file"}
 
 
 class FirmwareFile(NamedTuple):
@@ -231,6 +238,11 @@ def read(head: bytes) -> FirmwareFile:
         return FirmwareFile(ARCHIVE, found="the start of a zip archive")
     if head.startswith(_GZIP_START):
         return FirmwareFile(ARCHIVE, found="the start of a gzip file")
+    if head.startswith(_BZIP2_START) and head[_BZIP2_BLOCK_AT:].startswith(_BZIP2_BLOCK):
+        return FirmwareFile(ARCHIVE, found="the start of a bzip2 file")
+    for start, compressed in _LZMA_STARTS.items():
+        if head.startswith(start):
+            return FirmwareFile(ARCHIVE, found=f"the start of {compressed}")
     if head[:2] == b"\xaa\x50":
         return FirmwareFile(PARTITIONS, found="a partition table by itself")
     if _is_loaded_by_the_rom_of_an_esp8266(head):

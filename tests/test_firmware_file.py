@@ -1103,3 +1103,63 @@ def test_a_tar_with_no_header_a_tar_could_read_is_an_archive_that_cannot_be_read
     assert read(junk).kind == "archive"
     assert firmware_file.read_path(written(tmp_path, junk)) == FirmwareFile(
         "archive", found="an archive that cannot be read")
+
+
+# -- the files compressed with bzip2 and xz, by the marks tarfile knows them by -------------------
+
+def bzip2_file() -> bytes:
+    import bz2
+
+    return bz2.compress(b"\x5a" * 1024)
+
+
+def xz_file(**options) -> bytes:
+    import lzma
+
+    return lzma.compress(b"\x5a" * 1024, **options)
+
+
+def legacy_lzma_file() -> bytes:
+    import lzma
+
+    return xz_file(format=lzma.FORMAT_ALONE)
+
+
+@pytest.mark.parametrize("make, found", [
+    (bzip2_file, "the start of a bzip2 file"),
+    (xz_file, "the start of an xz file"),
+    (legacy_lzma_file, "the start of a legacy lzma file"),
+], ids=["bzip2", "xz", "legacy lzma"])
+def test_a_file_compressed_with_bzip2_or_xz_is_an_archive(make, found):
+    assert make()[:4] in (b"BZh9", b"\xfd7zX", b"\x5d\x00\x00\x80"), "made as tarfile knows it"
+    assert read(make()) == FirmwareFile("archive", found=found)
+
+
+@pytest.mark.parametrize("make, at", [
+    (bzip2_file, 0), (bzip2_file, 2), (bzip2_file, 4), (bzip2_file, 9),
+    (xz_file, 0), (xz_file, 4), (legacy_lzma_file, 0), (legacy_lzma_file, 3),
+], ids=["bzip2 B", "bzip2 h", "bzip2 1 of 1AY&SY", "bzip2 Y of 1AY&SY", "xz first byte",
+        "xz last of its mark", "lzma first byte", "lzma last of its mark"])
+def test_a_compressed_file_with_one_byte_of_its_mark_wrong_is_none(make, at):
+    file = bytearray(make())
+    file[at] ^= 0x01
+
+    assert read(bytes(file)).kind == UNKNOWN
+
+
+def test_a_bzip2_file_that_begins_like_one_and_has_no_block_mark_is_none():
+    """tarfile asks for both, the block mark four bytes in."""
+    assert read(b"BZh9" + b"\0" * 600).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("mode", ["w:bz2", "w:xz"])
+def test_a_flipper_package_compressed_with_bzip2_or_xz_is_a_flipper_package(tmp_path, mode):
+    package = tar_file(tmp_path / "fw.tar.x", "f7-update-x/firmware.dfu", mode=mode)
+
+    assert firmware_file.read_path(package) == FirmwareFile(
+        "flipper package", found="a tar archive with firmware.dfu in it")
+
+
+def test_a_compressed_file_that_holds_no_tar_is_an_archive_that_cannot_be_read(tmp_path):
+    assert firmware_file.read_path(written(tmp_path, bzip2_file())) == FirmwareFile(
+        "archive", found="an archive that cannot be read")

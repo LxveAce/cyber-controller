@@ -1453,3 +1453,18 @@ def test_a_folder_given_as_the_file_reaches_no_tool(rig):
         "Nothing was written. fw.bin is empty or cannot be read, so there is nothing in it to "
         "write.")
     assert rig.started == []
+
+
+# -- a compressed file is no raw binary -----------------------------------------------------------
+
+@pytest.mark.parametrize("compress", ["bz2", "lzma"])
+def test_hackrf_spiflash_is_not_handed_a_file_compressed_with_bzip2_or_xz(rig, compress):
+    import importlib
+
+    all_tools(rig)
+    rig.build("mayhem.bin", importlib.import_module(compress).compress(b"\x5a" * 1024))
+
+    assert rig.flash("hackrf_spiflash") == refused(
+        'Nothing was written. hackrf_spiflash takes a raw binary with no mark of another kind, '
+        'and "mayhem.bin" is an archive.')
+    assert rig.started == []
