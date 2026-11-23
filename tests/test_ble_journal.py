@@ -394,8 +394,14 @@ def test_delete_segment_of_a_store_owned_by_another_is_refused(tmp_path):
         with pytest.raises(bj.JournalUnavailable):
             bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
         assert owner.delete_segment(sorted(before)[0]) is True
-        time.sleep(0.2)
-        assert len(_segment_names(d)) == 4          # four were there, one was made, one was deleted
+        try:
+            # The writer deals with its wake-up before it takes any row, so a row that has been
+            # written says it is done with it.
+            assert owner.submit(_fact()) == "queued"
+            assert _drain(owner).undrained == 0
+            assert len(_segment_names(d)) == 4      # four were there, one was made, one was deleted
+        finally:
+            owner._retry_rotation = False           # a writer that kept it must not spin through close
 
 
 def _the_store_lock_is_free(d):
@@ -529,6 +535,22 @@ def test_the_systems_refusal_is_raised_with_its_reason_and_no_path(tmp_path, mon
     assert _segment_names(d) == sorted(before)
 
 
+def _watch_the_writer_make_room(monkeypatch):
+    """What a writer woken by a delete does: the list holds, for each attempt to make room, the
+    wake-up flag as the writer found it, and the event is set when the attempt is over."""
+    seen, over = [], threading.Event()
+    real = bj.BleJournal._make_room_after_full
+
+    def watching(self):
+        seen.append(self._retry_rotation)
+        self._retry_rotation = False             # a writer that left it set must not spin on
+        real(self)
+        over.set()
+
+    monkeypatch.setattr(bj.BleJournal, "_make_room_after_full", watching)
+    return seen, over
+
+
 def test_a_writer_that_cannot_make_its_next_segment_after_a_delete_degrades(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
     lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
@@ -542,8 +564,10 @@ def test_a_writer_that_cannot_make_its_next_segment_after_a_delete_degrades(tmp_
             raise OSError("no room on the disk")
 
         monkeypatch.setattr(bj.BleJournal, "_open_new_segment", refuse)
+        _seen, over = _watch_the_writer_make_room(monkeypatch)
         assert j.delete_segment(_segment_names(d)[0]) is True
-        assert _wait_until(lambda: j.counters()["degraded"] is True)
+        assert over.wait(30)
+        assert j.counters()["degraded"] is True
         assert j.submit(_fact()) == "rejected:degraded"
 
 
@@ -625,16 +649,8 @@ def test_a_journal_that_has_stopped_may_delete_the_last_segment_it_wrote(tmp_pat
     assert _segment_names(d) == []
 
 
-def _wait_until(test, seconds=5.0):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if test():
-            return True
-        time.sleep(0.01)
-    return test()
-
-
-def test_a_running_journal_that_found_its_folder_full_admits_again_after_a_delete(tmp_path):
+def test_a_running_journal_that_found_its_folder_full_admits_again_after_a_delete(
+        tmp_path, monkeypatch):
     d = str(tmp_path / "store")
     lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
     with bj.BleJournal(persist_path=d, limits=lim) as j:
@@ -642,9 +658,12 @@ def test_a_running_journal_that_found_its_folder_full_admits_again_after_a_delet
             j.submit(_fact(label=f"row-{i:03d}"))
         _drain(j)
         assert j.counters()["full"] is True and j.submit(_fact(label="x")) == "rejected:full"
+        seen, over = _watch_the_writer_make_room(monkeypatch)
         oldest = _segment_names(d)[0]
         assert j.delete_segment(oldest) is True
-        assert _wait_until(lambda: j.counters()["full"] is False)
+        assert over.wait(30)
+        assert seen == [False]
+        assert j.counters()["full"] is False
         assert j.submit(_fact(label="after")) == "queued"
         _drain(j)
         labels = [r["label"] for r in j.read(max_rows=256).rows]
@@ -652,7 +671,24 @@ def test_a_running_journal_that_found_its_folder_full_admits_again_after_a_delet
         assert j.counters()["worker_failed"] is False and j.counters()["degraded"] is False
 
 
-def test_a_delete_that_leaves_the_folder_full_keeps_a_running_journal_refusing(tmp_path):
+def test_one_delete_gives_the_writer_one_attempt_and_it_waits_again(tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
+    with bj.BleJournal(persist_path=d, limits=lim) as j:
+        for i in range(40):
+            j.submit(_fact(label=f"row-{i:03d}"))
+        _drain(j)
+        seen, over = _watch_the_writer_make_room(monkeypatch)
+        assert j.delete_segment(_segment_names(d)[0]) is True
+        assert over.wait(30)
+        assert seen == [False]                      # the wake-up was used up before the attempt
+        assert j.submit(_fact(label="next")) == "queued"
+        assert _drain(j).undrained == 0 and seen == [False]
+        assert len(_segment_names(d)) == 3
+
+
+def test_a_delete_that_leaves_the_folder_full_keeps_a_running_journal_refusing(
+        tmp_path, monkeypatch):
     d = str(tmp_path / "store")
     lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
     with bj.BleJournal(persist_path=d, limits=lim) as j:
@@ -662,8 +698,10 @@ def test_a_delete_that_leaves_the_folder_full_keeps_a_running_journal_refusing(t
         extra = os.path.join(d, "ble-000000900-cccccccccccc.jsonl")
         open(extra, "wb").close()
         assert len(_segment_names(d)) == 4
+        seen, over = _watch_the_writer_make_room(monkeypatch)
         assert j.delete_segment(_segment_names(d)[0]) is True      # 3 left of a limit of 3
-        time.sleep(0.2)
+        assert over.wait(30)
+        assert seen == [False] and len(_segment_names(d)) == 3
         assert j.counters()["full"] is True and j.submit(_fact()) == "rejected:full"
 
 
