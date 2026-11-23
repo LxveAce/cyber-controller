@@ -432,6 +432,7 @@ def test_the_password_of_a_command_the_app_knows_goes_to_the_end_of_its_line(tex
     ("RECOVERED -> HomeNet: not text, bytes in hex: 6869", "RECOVERED -> HomeNet: <secret>"),
     ("RECOVERED → HomeNet : hunter2", "RECOVERED → HomeNet : <secret>"),
     ("                 KEY FOUND! [ hun]ter2 ]", "                 KEY FOUND! [ <secret>"),
+    ("                 KEY FOUND! [ hun:ter2 ]", "                 KEY FOUND! [ <secret>"),
     ("[native] KEY FOUND for Home: Net: hunter2 (from the list)",
      "[native] KEY FOUND for Home: <secret>"),
     ("KEY RECOVERED for HomeNet: hunter2\nnext", "KEY RECOVERED for HomeNet: <secret>\nnext"),
