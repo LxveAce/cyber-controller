@@ -776,3 +776,37 @@ def test_what_a_caller_changes_in_the_answer_for_a_kept_scan_is_not_kept(
 
     assert [h.key for h in service.get(scan_id)[0].hosts] == ["10.0.0.5"]
     assert service.list()[0].hosts == [] and len(service.kept()[0][0][0].hosts) == 1
+
+
+def test_a_new_scan_is_refused_while_eight_could_not_be_saved_and_none_is_dropped(
+        tmp_path, engine, waits):
+    assert service_module.MAX_UNSAVED_SCANS == 8
+    service, first, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    kept = [first]
+    for _ in range(6):
+        kept.append(start_builtin(service).id)
+        wait_for(service, kept[-1], "done")
+    still_running = a_second_scan_that_runs(service, engine)
+    assert len(service._unsaved) == 7, "seven kept scans stop no scan from starting"
+    ending = a_second_scan_that_runs(service, engine)
+    assert service.cancel(ending)
+    wait_for(service, ending, "cancelled")
+    kept.append(ending)
+    folders = sorted(path.name for path in service.store.root.iterdir())
+    assert len(service._unsaved) == 8
+
+    with pytest.raises(ReconBusy) as refused:
+        start_builtin(service)
+
+    assert str(refused.value) == (
+        "Eight scans could not be saved and are kept in memory. Save them again, or delete "
+        "them, before starting another.")
+    assert sorted(path.name for path in service.store.root.iterdir()) == folders
+    engine.release.set()
+    wait_for(service, still_running, "done")
+    kept.append(still_running)
+    assert {scan.id: scan.saved for scan in service.list()} == {
+        scan_id: False for scan_id in kept}, "the scan that ran ends as it would, none is dropped"
+    writes.refuse = ()
+    service.close()
+    wait_for(service, start_builtin(service).id, "done")

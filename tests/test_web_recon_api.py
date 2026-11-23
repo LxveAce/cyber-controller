@@ -422,6 +422,22 @@ def test_a_scan_that_is_saved_cannot_be_saved_again(rig):
     assert response.get_json() == {"error": "not_found", "id": scan_id}
 
 
+def test_a_new_scan_is_refused_while_eight_could_not_be_saved(rig, monkeypatch):
+    a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    for _ in range(7):
+        rig.finish(rig.start(BUILTIN)["scan"]["id"])
+    assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 8
+    folders = len(rig.get("/api/recon/scans").get_json()["scans"])
+
+    refused = rig.start(BUILTIN, expect=409)
+
+    assert refused["error"] == "busy"
+    assert refused["message"] == (
+        "Eight scans could not be saved and are kept in memory. Save them again, or delete "
+        "them, before starting another.")
+    assert len(rig.get("/api/recon/scans").get_json()["scans"]) == folders == 8
+
+
 def test_the_close_of_the_app_saves_a_scan_that_could_not_be_saved_when_the_disk_takes_it(
         rig, monkeypatch):
     scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)

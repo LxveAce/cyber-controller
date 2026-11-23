@@ -43,11 +43,16 @@ FINAL_SAVE_PAUSE_S = 0.2
 PERIODIC_SAVE_TRIES = 3
 PERIODIC_SAVE_PAUSE_S = 0.05
 
+#: Scans that ended and could not be saved are kept in memory, each with all it found. While
+#: this many are kept, no new scan is started, and nothing kept is dropped to make room.
+MAX_UNSAVED_SCANS = 8
+
 _ENDED = ("done", "cancelled", "failed", "interrupted")
 
 
 class ReconBusy(RuntimeError):
-    """As many scans as allowed are running, or the scan asked about is still running."""
+    """As many scans as allowed are running, as many as may be kept in memory could not be
+    saved, or the scan asked about is still running."""
 
 
 @dataclass
@@ -226,6 +231,9 @@ class ReconService:
             if len(self._live) >= self._max_running:
                 raise ReconBusy(
                     f"{self._max_running} scans are already running. Wait for one or cancel it.")
+            if len(self._unsaved) >= MAX_UNSAVED_SCANS:
+                raise ReconBusy("Eight scans could not be saved and are kept in memory. Save "
+                                "them again, or delete them, before starting another.")
             started = self._now()
             for _ in range(100):
                 scan = Scan(id=new_scan_id(started, secrets.token_bytes(2)), engine=engine,
