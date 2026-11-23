@@ -6,6 +6,7 @@ node sends. No port is opened. A write the app makes goes through the device man
 """
 from __future__ import annotations
 
+import base64
 import json
 
 import pytest
@@ -21,7 +22,15 @@ from src.protocols.stream_framer import StreamFramer  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
 from tests.held_clock import HeldClock  # noqa: E402
 from tests.test_mesh_messages import an_event  # noqa: E402
-from tests.test_mesh_nodes_api import strict_json  # noqa: E402
+from tests.test_mesh_nodes_api import (  # noqa: E402
+    ALT,
+    KEY,
+    LAT,
+    LON,
+    a_keyed_channel,
+    a_node,
+    strict_json,
+)
 from tests.test_mesh_status_api import (  # noqa: E402
     OWN,
     _burst,
@@ -579,3 +588,51 @@ def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
     assert stranger.delete(f"/api/mesh/messages/{first}", query_string={"port": PORT},
                            headers=TOKEN).status_code == 401
     assert texts(rig) == ["first", "second"]
+
+
+# -- what no answer and no event holds ---------------------------------------------------------------
+
+
+def test_no_answer_and_no_event_of_the_routes_holds_a_position_an_altitude_or_a_key(rig):
+    from tests.test_mesh_nodes_api import _numbers
+
+    rig.ready(others=[a_node(0x77, "Out There", "OT", snr=3.5, hops=1),
+                      a_keyed_channel(2, "Secret", 2)])
+    row = next(r for r in rig.hub.mesh_snapshot(PORT)["nodes"] if r["num"] == 0x77)
+    assert (row["latitude"], row["longitude"], row["altitude"]) == (40.7, -74.0, ALT)
+    answers = []
+
+    def got(response):
+        answers.append(response.get_data(as_text=True))
+
+    got(rig.client.get("/api/mesh/status"))
+    got(rig.client.get("/api/mesh/nodes"))
+    got(rig.send(text="to everyone"))
+    got(rig.send(text="to you", to=0x77, channel=2))
+    rig.writes.raises = PortGated(PORT)
+    got(rig.send(text="gated"))
+    rig.writes.raises = OSError("the port went away")
+    got(rig.send(text="maybe"))
+    rig.writes.raises = None
+    got(rig.send(text=""))
+    got(rig.client.get("/api/mesh/messages", query_string={"port": PORT}))
+    first = rig.store.messages(PORT)["messages"][0]["id"]
+    got(clear(rig, port=PORT))
+    got(delete(rig, first))
+    got(delete(rig, "999"))
+    got(clear(rig, port=PORT, confirm=True))
+    got(rig.client.get("/api/mesh/messages", query_string={"port": PORT}))
+    events = mesh_events(rig)
+    assert [name for name, _ in events] == ["mesh_message"] * 3
+    bodies = answers + [json.dumps(payload) for _name, payload in events]
+    bodies.append(repr(rig.records.made))
+    spellings = [form(raw) for raw in (b"" * 16, KEY) for form in (
+        lambda b: b.hex(), lambda b: base64.b64encode(b).decode(), lambda b: b.decode("latin-1"))]
+    for body in bodies:
+        lowered = body.lower()
+        for word in ("latitude", "longitude", "altitude", "position", "gps", "psk", "key"):
+            assert word not in lowered, (word, body)
+        for spelling in spellings:
+            assert spelling not in body, (spelling, body)
+    for body in bodies[:-1]:
+        assert not {40.7, -74.0, ALT, LAT, LON} & set(_numbers(json.loads(body))), body
