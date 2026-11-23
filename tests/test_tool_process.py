@@ -168,7 +168,7 @@ def test_every_reason_a_start_failed_for_is_a_start_that_failed(monkeypatch, err
     lines: list = []
 
     assert flash_core._run_stream(["/usr/bin/tool"], lines.append) == 127
-    assert lines == ["$ /usr/bin/tool", f"[error] {error}"]
+    assert lines == ["$ tool", f"[error] {error}"]
 
 
 def test_a_line_a_tool_prints_reaches_the_app_while_the_tool_goes_on(bounded):
@@ -366,7 +366,7 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     assert body["log"][1:] == [
         "Logging in...", f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.",
         "[error] rayhunter installer exited -1 - not installed"]
-    assert body["log"][0] == ("$ " + sys.executable + " orbic --admin-ip 192.168.1.1 "
+    assert body["log"][0] == (f"$ {PYTHON} orbic --admin-ip 192.168.1.1 "
                               "--admin-username admin --admin-password ***"), (
         "one prompt, and the password masked")
     assert PASSWORD not in str(body)
@@ -383,6 +383,60 @@ def test_an_installer_that_ends_by_itself_answers_as_before(ends, tmp_path):
 
     assert code == int(ends[-2]) and lines[1:] == ["done"]
     assert PASSWORD not in str(lines)
+
+
+# -- a page gets a file's name --------------------------------------------------------------------
+
+#: What esptool 5.3.0 says when it has read a flash into a file (``cmds.py``, ``read_flash``).
+READ_INTO = ("import sys; print(f\"Read 4194304 bytes from 0x00000000 in 1.0 seconds "
+             "(33.6 kbit/s) to '{sys.argv[2]}'.\"); print(sys.argv[1], 'holds it')")
+
+
+def test_a_page_gets_the_name_of_a_file_and_not_its_path(tmp_path):
+    """The lines go to a page and into the log a person can export. The echo held the path of
+    Python or of the app, and esptool 5 prints the path of each file it reads and writes."""
+    folder = tmp_path / "backups of mine"
+    backup = folder / "the backup.bin"
+    lines: list = []
+
+    code = flash_core._run_stream([sys.executable, "-c", READ_INTO, str(folder), str(backup),
+                                   "0x0", "fw.bin"], lines.append)
+
+    assert code == 0
+    assert lines == [
+        f"$ {PYTHON} -c {READ_INTO} backups of mine the backup.bin 0x0 fw.bin",
+        "Read 4194304 bytes from 0x00000000 in 1.0 seconds (33.6 kbit/s) to 'the backup.bin'.",
+        "backups of mine holds it", "[exit 0]"]
+
+
+def test_a_program_that_could_not_be_started_is_named_by_its_name(monkeypatch):
+    def not_there(*_args, **_options):
+        raise FileNotFoundError(2, "No such file or directory", "/opt/tools/dfu-util")
+
+    monkeypatch.setattr(subprocess, "Popen", not_there)
+    lines: list = []
+
+    assert flash_core._run_stream(["/opt/tools/dfu-util", "-D", "fw.dfu"], lines.append) == 127
+    assert lines == ["$ dfu-util -D fw.dfu",
+                     "[error] [Errno 2] No such file or directory: 'dfu-util'"]
+
+
+def test_the_installer_is_named_by_its_name(tmp_path):
+    from src.core.backends import adb_backend
+
+    lines: list = []
+    adb_backend._default_installer_runner(
+        [sys.executable, "-c", "print('done')", "--admin-password", PASSWORD], lines.append)
+
+    assert lines == [f"$ {PYTHON} -c print('done') --admin-password ***", "done"]
+
+
+@pytest.mark.parametrize("word, name", [
+    (os.path.join(os.sep, "tools", "esptool"), "esptool"),
+    (os.path.join(os.sep, "backups", "") , "backups"), (os.sep, os.sep)],
+    ids=["a file", "a folder with a separator after it", "the top of a drive"])
+def test_a_path_is_shown_as_the_name_of_what_it_names(word, name):
+    assert tool_process._as_names([word]) == [(word, name)]
 
 
 def test_an_installer_that_could_not_be_started_answers_as_before(tmp_path):

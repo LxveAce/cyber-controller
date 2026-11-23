@@ -229,10 +229,21 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> bool:
     return silent
 
 
+def _as_names(argv) -> list:
+    """Each absolute path among the words of *argv*, the longest first, with the name of the
+    file or folder it names."""
+    paths = sorted({word for word in map(str, argv) if os.path.isabs(word)}, key=len,
+                   reverse=True)
+    return [(path, os.path.basename(path.rstrip("\\/")) or path) for path in paths]
+
+
 def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
         env=None) -> int:
     """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
+
+    In every line said, each absolute path of *argv* shows as the name of what it names: the
+    lines go to a page and to a log a person can export.
 
     A tool that prints nothing for *silence* seconds is ended with everything it started, and
     the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*.
@@ -243,14 +254,21 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     is then raised on. A tool that could not be started, whatever the system's reason, answers
     ``NOT_STARTED`` after a line with that reason.
     """
-    on_line(echo)
+    names = _as_names(argv)
+
+    def say(line: str) -> None:
+        for path, its_name in names:
+            line = line.replace(path, its_name)
+        on_line(line)
+
+    say(echo)
     try:
         tree = _Tree(argv, env)
     except OSError as exc:
-        on_line(f"[error] {exc}")
+        say(f"[error] {exc}")
         return NOT_STARTED
     try:
-        silent = _pass_on(tree, on_line, silence)
+        silent = _pass_on(tree, say, silence)
         gone = tree.gone() or tree.end()
     except BaseException:
         tree.end()
@@ -258,7 +276,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     finally:
         tree.close()
     if silent:
-        return ended_silent(on_line, name, silence, gone=gone)
+        return ended_silent(say, name, silence, gone=gone)
     if not gone:
-        on_line(f"[note] {NOT_SEEN_GONE}")
+        say(f"[note] {NOT_SEEN_GONE}")
     return tree.process.returncode
