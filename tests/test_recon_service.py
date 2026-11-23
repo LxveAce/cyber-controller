@@ -661,6 +661,49 @@ def test_a_kept_scan_is_not_tried_while_the_disk_refuses_the_saves_of_other_scan
     assert service.get(scan_id)[0].saved is False
 
 
+def test_a_person_can_ask_for_a_kept_scan_to_be_saved_again_and_it_is_tried_once(
+        tmp_path, engine, waits):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    waited = len(waits)
+    refusing = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                           refuse=range(1, 1000), error=PermissionError(13, "Access is denied"))
+
+    scan = service.save_again(scan_id)
+
+    assert refusing.handed == ["done"] and len(waits) == waited, "one try, and no wait"
+    assert scan == service.get(scan_id)[0]
+    assert (scan.state, scan.saved, [h.key for h in scan.hosts]) == ("done", False, ["10.0.0.5"])
+    assert scan.problem == ("This scan's results could not be saved. The system said: "
+                            "Access is denied. They are kept until the app closes.")
+
+
+def test_a_kept_scan_that_is_saved_again_by_a_person_reads_from_disk_after(
+        tmp_path, engine, waits):
+    service, scan_id, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    before = service.get(scan_id)[0]
+    writes.refuse = ()
+
+    scan = service.save_again(scan_id)
+
+    assert scan == replace(before, saved=True, problem="")
+    assert scan_id not in service._unsaved
+    assert service.get(scan_id)[0] == scan
+    assert ReconService(ScanStore(tmp_path / "scans")).get(scan_id)[0] == scan
+
+
+def test_only_a_scan_that_is_kept_in_memory_can_be_saved_again(tmp_path, engine, waits):
+    service, kept_id, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    writes.refuse = ()
+    saved = start_builtin(service)
+    wait_for(service, saved.id, "done")
+    tries = len(writes.handed)
+
+    assert kept_id not in service._unsaved, "saved when the other scan was"
+    for scan_id in (saved.id, kept_id, "20260101-000000-abcd", "..", "a" * 300):
+        assert service.save_again(scan_id) is None
+    assert len(writes.handed) == tries, "nothing was written"
+
+
 def test_closing_saves_a_kept_scan_once_when_the_disk_takes_it(tmp_path, engine, waits):
     service, scan_id, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
     before, tries = service.get(scan_id)[0], len(writes.handed)

@@ -519,6 +519,16 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         record("recon_cancel", scan=scan_id)
         return jsonify({"cancelled": True})
 
+    @app.route("/api/recon/scans/<scan_id>/save", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def recon_save_again(scan_id):
+        scan = service.save_again(scan_id)
+        if scan is None:
+            raise _not_found(scan_id)
+        return jsonify({"scan": _summary(scan)})
+
     @app.route("/api/recon/scans/<scan_id>", methods=["DELETE"])
     @requires_auth
     @requires_csrf

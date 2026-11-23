@@ -501,6 +501,12 @@ class ReconService:
             for live in self._live.values():
                 live.cancel.set()
 
+    def save_again(self, scan_id: str) -> Scan | None:
+        """One try to save a scan that ended and could not be saved. Gives its record, saved or
+        not, or None when the service holds no such scan."""
+        with self._lock:
+            return self._try_unsaved(scan_id) if scan_id in self._unsaved else None
+
     def close(self) -> None:
         """Try once more to save each scan that could not be saved, as the app closes. What
         still cannot be saved is said in the log, and is lost with the app."""

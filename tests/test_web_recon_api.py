@@ -162,6 +162,7 @@ ROUTES = [
     ("GET", "/api/recon/scans/20260101-000000-abcd"),
     ("GET", "/api/recon/scans/20260101-000000-abcd/output"),
     ("POST", "/api/recon/scans/20260101-000000-abcd/cancel"),
+    ("POST", "/api/recon/scans/20260101-000000-abcd/save"),
     ("DELETE", "/api/recon/scans/20260101-000000-abcd"),
     ("POST", "/api/recon/import"),
     ("GET", "/api/recon/scans/20260101-000000-abcd/export"),
@@ -352,13 +353,21 @@ def test_a_scan_says_it_was_saved(rig):
     assert rig.get("/api/recon/scans").get_json()["scans"][0]["saved"] is True
 
 
-def test_a_scan_that_could_not_be_saved_says_so_and_what_the_system_said(rig, monkeypatch):
+def a_scan_that_ended_and_the_disk_refused(rig, monkeypatch):
+    """A built-in scan that ended done while every write of the store was refused. Returns
+    its record as the app gave it, and the stand-in on the store: ``refuse`` set to () has the
+    disk take writes again."""
     waits_not_made(monkeypatch)
     scan_id = rig.start(BUILTIN)["scan"]["id"]
     rig.first_call()
-    StoreWrites(rig.service.store, "save", lambda scan, output=None: scan, refuse=range(1, 1000))
+    writes = StoreWrites(rig.service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, 1000))
+    return rig.finish(scan_id), writes
 
-    scan = rig.finish(scan_id)
+
+def test_a_scan_that_could_not_be_saved_says_so_and_what_the_system_said(rig, monkeypatch):
+    scan, _writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    scan_id = scan["id"]
 
     problem = ("This scan's results could not be saved. The system said: There is not enough "
                "space on the disk. They are kept until the app closes.")
@@ -368,6 +377,39 @@ def test_a_scan_that_could_not_be_saved_says_so_and_what_the_system_said(rig, mo
         (scan_id, False, problem)]
     exported = rig.get(f"/api/recon/scans/{scan_id}/export?format=json").get_json()
     assert (exported["saved"], exported["problem"]) == (False, problem)
+
+
+def test_a_person_can_ask_for_a_scan_that_was_not_saved_to_be_saved_again(rig, monkeypatch):
+    scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    path, tries = f"/api/recon/scans/{scan['id']}/save", len(writes.handed)
+
+    refused = rig.post(path)
+
+    assert refused.status_code == 200 and len(writes.handed) == tries + 1
+    answer = refused.get_json()["scan"]
+    assert (answer["state"], answer["saved"], answer["problem"]) == (
+        "done", False, scan["problem"])
+    assert "hosts" not in answer
+
+    writes.refuse = ()
+    saved = rig.post(path)
+
+    assert saved.status_code == 200
+    answer = saved.get_json()["scan"]
+    assert (answer["state"], answer["saved"], answer["problem"]) == ("done", True, "")
+    assert rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]["saved"] is True
+    assert rig.post(path).status_code == 404, "it is no longer held in memory"
+
+
+def test_a_scan_that_is_saved_cannot_be_saved_again(rig):
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    rig.first_call()
+    rig.finish(scan_id)
+
+    response = rig.post(f"/api/recon/scans/{scan_id}/save")
+
+    assert response.status_code == 404
+    assert response.get_json() == {"error": "not_found", "id": scan_id}
 
 
 def test_built_in_options_reach_the_engine(rig):
@@ -514,6 +556,7 @@ def test_an_unknown_scan_is_not_found(rig, scan_id):
                  f"/api/recon/scans/{scan_id}/export"):
         assert rig.get(path).status_code == 404, path
     assert rig.post(f"/api/recon/scans/{scan_id}/cancel").status_code == 404
+    assert rig.post(f"/api/recon/scans/{scan_id}/save").status_code == 404
     assert rig.client.delete(f"/api/recon/scans/{scan_id}", headers=HDR).status_code == 404
 
 
