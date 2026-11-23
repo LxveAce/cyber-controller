@@ -273,7 +273,7 @@
     const lines = [said(log.path) ? "Kept in " + said(log.path) : "Kept in memory only, until the app closes."];
     if (size(log.bytes)) {
       lines.push("Size: " + size(log.bytes) + (size(log.limit_bytes) ?
-        " of at most " + size(log.limit_bytes) + ". When it is full, the oldest records go." : "."));
+        " of at most " + size(log.limit_bytes) + ". When it is full, nothing more is written until its oldest file is deleted or it is cleared." : "."));
     }
     lines.push(PLAIN);
     if (log.older_records === true) lines.push(OLDER);
