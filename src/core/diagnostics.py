@@ -24,13 +24,33 @@ _ISSUE_BASE = "https://github.com/LxveAce/cyber-controller/issues/new"
 
 _RING: "RingLogHandler | None" = None
 
+# Two query values in a URL are live credentials: the one-time sign-in token and the Socket.IO
+# session id.
+_URL_SECRET = re.compile(r"""\b((?:token|sid)=)[^&\s"']+""")
+# Werkzeug colours its lines for a terminal. Anywhere else the codes are noise.
+_TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class LogLineFormatter(logging.Formatter):
+    """The one way a log line is written, to the console, the log file and the ring: the values
+    of ``token=`` and ``sid=`` taken out, and terminal colour codes too unless *colour* keeps
+    them for the console."""
+
+    def __init__(self, fmt: str, datefmt: str | None = None, *, colour: bool = False) -> None:
+        super().__init__(fmt, datefmt)
+        self._colour = colour
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = _URL_SECRET.sub(r"\1<redacted>", super().format(record))
+        return line if self._colour else _TERMINAL_COLOUR.sub("", line)
+
 
 class RingLogHandler(logging.Handler):
     """A logging handler that keeps the most recent formatted records in a fixed-size ring."""
 
     def __init__(self, capacity: int = 500) -> None:
         super().__init__()
-        self.setFormatter(logging.Formatter(_LOG_FORMAT))
+        self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
 
     def emit(self, record: logging.LogRecord) -> None:
