@@ -351,33 +351,49 @@ def _top_of_a_drive(folder: str) -> bool:
     return parts[1:2] in (("media",), ("Volumes",)) or parts[1:3] == ("run", "media")
 
 
+#: The copies of ``shutil`` that the guard holds. ``copytree`` puts a folder where the others
+#: put a file.
+_HELD_COPIES = ("copyfile", "copy", "copy2", "move", "copytree")
+
+
 def _guard_drive_copies(record: dict) -> None:
     """Keep every flash off the drive of a board in bootloader mode, for the whole run.
 
     Such a board shows itself as a drive with ``INFO_UF2.TXT`` in its top folder, and whatever
-    is copied there is written to the board. Here the machine has no such drive. A test that
-    needs one puts folders of its own in the place of ``_uf2_candidate_volumes``. A copy into the
-    top folder of a drive is refused all the same, before a byte is written, and the test fails
-    when it ends. ``shutil.copy`` copies through ``shutil.copyfile``. ``shutil.copy2`` copies
-    with the system's own call on Windows, so it is refused by itself.
+    is copied there is written to the board. Here the machine has no such drive:
+    ``_uf2_candidate_volumes`` gives none. The search of the machine it stands for is kept in
+    the record as ``drives``, to be tried over a tree a test makes up, and the stand-in as
+    ``no_drives``. A test that needs a drive puts folders of its own in its place.
+
+    A copy into the top folder of a drive is refused all the same, before a byte is written,
+    and the test fails when it ends. Each copy of ``_HELD_COPIES`` is held by itself: on Windows
+    ``copy2`` copies with the system's own call, and ``move`` and ``copytree`` call the ``copy2``
+    they were made with. What the guard cannot hold: a file opened and written by hand,
+    ``os.rename`` or ``os.replace``, and a copy made by another program. So the copy the app
+    makes to such a drive is held to one of these copies, by a test that reads its source
+    (``tests/test_device_tool_guard.py``).
     """
     from src.core.flash_engine import FlashEngine
 
-    FlashEngine._uf2_candidate_volumes = lambda self: []
+    record["drives"] = FlashEngine._uf2_candidate_volumes
+    record["no_drives"] = FlashEngine._uf2_candidate_volumes = lambda self: []
 
-    def refusing(copy):
+    def holding(name):
+        copy = getattr(shutil, name)
+
         def guarded(src, dst, *args, **kwargs):
-            target = os.fsdecode(dst)
-            if os.path.isdir(target):
-                target = os.path.join(target, os.path.basename(os.fsdecode(src)))
-            if _top_of_a_drive(os.path.dirname(os.path.abspath(target))):
-                record["raw"].append(target)
-                raise OSError(f"the test suite copies to no drive of this machine: {target}")
+            placed = os.fsdecode(dst)
+            if name != "copytree" and os.path.isdir(placed):
+                placed = os.path.join(placed, os.path.basename(os.fsdecode(src)))
+            if _top_of_a_drive(os.path.dirname(os.path.abspath(placed))):
+                record["raw"].append(placed)
+                raise OSError(f"the test suite copies to no drive of this machine: {placed}")
             return copy(src, dst, *args, **kwargs)
 
         return guarded
 
-    shutil.copyfile, shutil.copy2 = refusing(shutil.copyfile), refusing(shutil.copy2)
+    for name in _HELD_COPIES:
+        setattr(shutil, name, holding(name))
 
 
 #: What each guard holds against a test, by the list it notes it in.

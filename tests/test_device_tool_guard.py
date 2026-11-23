@@ -571,9 +571,15 @@ UF2_DRIVE = ("\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\" if sys.plat
 
 
 def test_the_machine_has_no_drive_of_a_board_in_bootloader_mode():
-    """Whatever is plugged in, a flash finds no drive to copy a UF2 file to."""
+    """Whatever is plugged in, a flash finds no drive to copy a UF2 file to, on every system and
+    for the whole run: the search of the machine is not in place, and the run's own stand-in
+    is, not one that a test put there."""
     from src.core.flash_engine import FlashEngine
 
+    guards = conftest._device_guards()
+
+    assert FlashEngine._uf2_candidate_volumes is guards["no_drives"]
+    assert FlashEngine._uf2_candidate_volumes is not guards["drives"]
     assert FlashEngine()._uf2_candidate_volumes() == []
 
 
@@ -599,3 +605,136 @@ def test_a_copy_into_a_folder_goes_as_always(tmp_path):
     shutil.copy2(image, tmp_path / "into")
 
     assert (tmp_path / "into" / "fw.uf2").read_bytes() == b"UF2"
+
+
+def test_the_search_for_drives_looks_where_a_drive_is_mounted_on_linux_and_macos(monkeypatch):
+    """The guard's own copy of the search, over a tree the test makes up."""
+    import posixpath
+    import types
+
+    from src.core import flash_engine
+
+    tree = {"/media": ["user", "RPI-RP2"], "/media/user": ["NICENANO"], "/media/RPI-RP2": [],
+            "/Volumes": ["CPLAYBOOT", "notes.txt"], "/Volumes/CPLAYBOOT": []}
+
+    def listdir(folder):
+        if folder not in tree:
+            raise NotADirectoryError(20, "Not a directory", folder)
+        return tree[folder]
+
+    engine = flash_engine.FlashEngine()
+    monkeypatch.setattr(flash_engine, "os", types.SimpleNamespace(
+        name="posix", listdir=listdir, path=posixpath))
+
+    assert conftest._device_guards()["drives"](engine) == [
+        "/media/user", "/media/RPI-RP2", "/media/user/NICENANO", "/Volumes/CPLAYBOOT",
+        "/Volumes/notes.txt"]
+
+
+def test_the_search_for_drives_looks_at_every_drive_letter_on_windows(monkeypatch):
+    import types
+
+    from src.core import flash_engine
+
+    engine = flash_engine.FlashEngine()
+    monkeypatch.setattr(flash_engine, "os", types.SimpleNamespace(name="nt"))
+
+    assert conftest._device_guards()["drives"](engine) == [
+        f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+
+
+@pytest.mark.parametrize("copy", conftest._HELD_COPIES)
+@pytest.mark.parametrize("given", ["a folder", "a path"])
+def test_each_copy_the_guard_holds_is_refused_into_the_top_folder_of_a_drive(
+        _no_card_of_this_machine, tmp_path, monkeypatch, copy, given):
+    """The drive is given as the folder a copy goes into, and as the path of what it puts there.
+    No drive can be the one named here, so a drive that is a folder is said to be one."""
+    source = tmp_path / ("fw" if copy == "copytree" else "fw.uf2")
+    if copy == "copytree":
+        source.mkdir()
+        (source / "fw.uf2").write_bytes(b"\0" * 512)
+    else:
+        source.write_bytes(b"\0" * 512)
+    real_isdir = os.path.isdir
+    monkeypatch.setattr(os.path, "isdir", lambda path: path == UF2_DRIVE or real_isdir(path))
+    target = UF2_DRIVE if given == "a folder" else os.path.join(UF2_DRIVE, source.name)
+
+    with pytest.raises(OSError, match="copies to no drive of this machine"):
+        getattr(shutil, copy)(source, target)
+
+    placed = UF2_DRIVE if (copy, given) == ("copytree", "a folder") else os.path.join(
+        UF2_DRIVE, source.name)
+    assert _no_card_of_this_machine == [placed]
+    assert source.exists()
+    _no_card_of_this_machine.clear()
+
+
+#: The names by which a function of the app finds or reads the drive of a board.
+_OF_A_DRIVE = {"_UF2_INFO", "_uf2_candidate_volumes"}
+
+
+def drive_writes_in(source: str) -> tuple[list, list]:
+    """In each function of *source* that finds or reads the drive of a board: the lines of the
+    copies the guard holds, and the lines of the other ways it writes a file."""
+    held, other = [], []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        named = {node.id for node in ast.walk(function) if isinstance(node, ast.Name)} | {
+            node.attr for node in ast.walk(function) if isinstance(node, ast.Attribute)}
+        if not _OF_A_DRIVE & named:
+            continue
+        for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
+            called = call.func
+            if not isinstance(called, (ast.Name, ast.Attribute)):
+                continue
+            name = called.id if isinstance(called, ast.Name) else called.attr
+            of = called.value.id if isinstance(called, ast.Attribute) and isinstance(
+                called.value, ast.Name) else ""
+            if of == "shutil":
+                (held if name in conftest._HELD_COPIES else other).append(call.lineno)
+            elif of == "os" and name in ("open", "rename", "replace", "link", "symlink"):
+                other.append(call.lineno)
+            elif name in ("write_bytes", "write_text"):
+                other.append(call.lineno)
+            elif name == "open":
+                mode = call.args[1] if len(call.args) > 1 else next(
+                    (word.value for word in call.keywords if word.arg == "mode"), None)
+                if mode is not None and not (isinstance(mode, ast.Constant)
+                                             and not set(str(mode.value)) & set("wax+")):
+                    other.append(call.lineno)
+    return sorted(set(held)), sorted(set(other))
+
+
+def test_the_reading_tells_a_copy_the_guard_holds_from_a_write_by_hand():
+    named, other = drive_writes_in(
+        "def flash(drive):\n"
+        "    shutil.copyfile(a, os.path.join(drive, _UF2_INFO))\n"
+        "    shutil.copyfileobj(a, b)\n"
+        "    open(os.path.join(drive, 'x'), 'wb')\n"
+        "    open(os.path.join(drive, _UF2_INFO))\n"
+        "    open(p, mode='ab')\n"
+        "    os.replace(a, b)\n"
+        "    Path(p).write_bytes(b'')\n"
+        "    open(p, chosen)\n"
+        "    other.open(p, 'r+b')\n"
+        "def unrelated(drive):\n"
+        "    open(drive, 'wb')\n"
+        "    shutil.copyfileobj(a, b)\n")
+
+    assert (named, other) == ([2], [3, 4, 6, 7, 8, 9, 10])
+
+
+def test_the_copy_to_the_drive_of_a_board_is_one_the_guard_holds():
+    """The guard holds the copies of ``shutil`` and cannot hold a file written by hand. So
+    every function of the app that finds or reads the drive of a board writes there with a
+    copy the guard holds, and with nothing else."""
+    held, other = {}, {}
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        named, unheld = drive_writes_in(path.read_text(encoding="utf-8"))
+        file = path.relative_to(ROOT).as_posix()
+        held.update({f"{file}:{line}": file for line in named})
+        other.update({f"{file}:{line}": file for line in unheld})
+
+    assert not other, f"a write to the drive of a board that the guard does not hold: {other}"
+    assert set(held.values()) == {"src/core/flash_engine.py"}, held
