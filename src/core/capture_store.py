@@ -128,7 +128,7 @@ class CaptureStore:
         # subscriber that reads the store would deadlock the ingest thread (mirrors TargetPool.add).
         if updated_payload is not None:
             self.bus.publish("capture.updated", updated_payload)
-            self._autosave()
+            self.save()
             return False
         if added_payload is None:
             if say_it:
@@ -136,7 +136,7 @@ class CaptureStore:
                 self.bus.publish("capture.refused", {"limit": MOST})
             return None
         self.bus.publish("capture.added", added_payload)
-        self._autosave()
+        self.save()
         return True
 
     def attach_file(self, key: str, pcap_path: str = "", hc22000_path: str = "") -> bool:
@@ -156,15 +156,17 @@ class CaptureStore:
                 rec.hc22000_path = hc22000_path
             payload = rec.to_dict()
         self.bus.publish("capture.updated", payload)
-        self._autosave()
+        self.save()
         return True
 
-    def remove(self, key: str) -> CaptureRecord | None:
+    def take(self, key: str) -> CaptureRecord | None:
+        """Take one capture out of the list, and give it, or None for a key the list does not
+        hold. The list in memory changes and nothing is written: :meth:`save` writes it, so a
+        caller that holds a lock of its own for the removal saves after it lets go."""
         with self._lock:
             rec = self._captures.pop(key, None)
         if rec is not None:
             self.bus.publish("capture.removed", rec.to_dict())
-            self._autosave()
         return rec
 
     def clear(self) -> int:
@@ -173,7 +175,7 @@ class CaptureStore:
             n = len(self._captures)
             self._captures.clear()
         self.bus.publish("capture.cleared", {"count": n})
-        self._autosave()
+        self.save()
         return n
 
     def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
@@ -197,7 +199,7 @@ class CaptureStore:
                 rec.wordlist = wordlist
             payload = rec.to_dict()
         self.bus.publish("capture.cracked", payload)
-        self._autosave()
+        self.save()
         return True
 
     # ── Persistence (opt-in) ─────────────────────────────────────────
@@ -286,7 +288,7 @@ class CaptureStore:
             return  # the first save fails there and says what the system said
         kept_files.secure_dir(folder)
 
-    def _autosave(self) -> None:
+    def save(self) -> None:
         """Rewrite the whole library to disk atomically (temp file + os.replace). No-op when
         persistence is off. A write failure never breaks a live capture: the list in memory is
         kept for the run, and the failure is said once, when the list stops being saved. A

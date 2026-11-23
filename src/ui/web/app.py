@@ -1758,9 +1758,10 @@ def create_app(
             if _crack_run["key"] == key:
                 return jsonify({"error": "That capture is being cracked. Stop the crack, or "
                                          "delete it when the crack ends."}), 409
-            removed = capture_store.remove(key) if capture_store is not None else None
+            removed = capture_store.take(key) if capture_store is not None else None
         if removed is None:
             return jsonify({"error": f"There is no capture {key}."}), 404
+        capture_store.save()
         # A delete that was not saved is back when the app starts again: the answer says so.
         state = capture_store.state()
         _audit("capture_delete", user=session.get("user"), key=key, saved=state["saved"])
@@ -1884,7 +1885,10 @@ def create_app(
             capture_path = tmp_hc
 
         with _start_lock, _crack_lock:
-            if _closing.is_set() or _crack_run["busy"]:
+            # The capture is looked up again under the lock a delete takes: one deleted since
+            # the lookup above is not cracked.
+            held = capture_store.get(key) is rec
+            if _closing.is_set() or _crack_run["busy"] or not held:
                 if tmp_hc:
                     try:
                         os.remove(tmp_hc)
@@ -1892,6 +1896,8 @@ def create_app(
                         pass
                 if _closing.is_set():
                     return _closing_answer()
+                if not held:
+                    return jsonify({"error": "select a captured handshake first"}), 400
                 return jsonify({"error": "a crack is already running"}), 409
             _crack_run["busy"] = True
             _crack_run["stop"] = False

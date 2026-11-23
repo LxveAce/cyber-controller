@@ -56,7 +56,7 @@ def test_a_capture_of_a_key_the_full_list_holds_is_merged_in():
 
 def test_after_a_delete_the_list_has_room_for_the_next_new_capture():
     store = _full_store()
-    assert store.remove(_capture(7).key) is not None
+    assert store.take(_capture(7).key) is not None
 
     assert store.add(_capture(capture_store.MOST)) is True
     assert store.get(_capture(capture_store.MOST).key) is not None
@@ -94,7 +94,7 @@ def test_a_refusal_is_said_again_once_the_list_has_had_room_and_filled_again():
     said = _refusals(bus)
     store = _full_store(bus)
     store.add(_capture(capture_store.MOST))
-    store.remove(_capture(0).key)
+    store.take(_capture(0).key)
 
     assert store.add(_capture(capture_store.MOST + 1)) is True
     assert store.add(_capture(capture_store.MOST + 2)) is None
@@ -137,7 +137,7 @@ def test_a_full_list_says_it_is_full_and_counts_every_capture_it_did_not_keep():
 
 def test_a_list_one_short_of_full_is_not_full():
     store = _full_store()
-    store.remove(_capture(0).key)
+    store.take(_capture(0).key)
     assert store.state()["full"] is False
 
 

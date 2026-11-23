@@ -93,7 +93,7 @@ def test_remove_and_clear_publish_and_empty():
     events = _bus_recorder(bus)
     store = CaptureStore(bus)
     store.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="eapol"))
-    assert store.remove("eapol:aa:bb:cc:dd:ee:ff") is not None and store.count == 0
+    assert store.take("eapol:aa:bb:cc:dd:ee:ff") is not None and store.count == 0
     store.add(CaptureRecord(bssid="11:22:33:44:55:66", capture_type="pmkid"))
     assert store.clear() == 1 and store.count == 0
     topics = [e[0] for e in events]
@@ -164,7 +164,9 @@ def test_remove_and_clear_are_persisted(tmp_path):
     s1 = CaptureStore(EventBus(), persist_path=path)
     s1.add(CaptureRecord(bssid="11:22:33:44:55:66", capture_type="pmkid"))
     s1.add(CaptureRecord(bssid="AA:BB:CC:DD:EE:FF", capture_type="eapol"))
-    s1.remove("pmkid:11:22:33:44:55:66")
+    s1.take("pmkid:11:22:33:44:55:66")
+    assert CaptureStore(EventBus(), persist_path=path).count == 2   # taken, and not yet saved
+    s1.save()
     assert CaptureStore(EventBus(), persist_path=path).count == 1   # only the eapol row remains
 
     s1.clear()
