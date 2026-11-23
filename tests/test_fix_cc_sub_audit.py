@@ -1,10 +1,26 @@
-"""Serial and target pool limits with simulated input. No real ports are opened."""
+"""Regression guards for the 2026-07-12 protocol/core adversarial audit (cc-sub-audit).
+
+Four CONFIRMED robustness defects in the non-UI serial path, each triggered by realistic
+device output and each fixed minimally:
+
+    #1 serial_handler._reader_loop — a device that streams with NO CR/LF grew the line buffer
+       without bound (memory exhaustion). It is now capped and flushed at _MAX_LINE_CHARS.
+    #2 flipper.parse_line — a huge-magnitude SubGHz RSSI is a valid float *shape* (passes the RSSI
+       regex) but float() of it is inf and int(inf) raises OverflowError, killing the reader thread.
+       Now guarded -> the signal still reports, only the RSSI degrades to unknown.
+    #3 cross_comm.TargetPool.add — rotating BLE/Wi-Fi MACs (or a SubGHz flood) grew the pool without
+       limit. At the cap a new target is refused, and every target the list holds stays.
+    #4 target_ingest._event_to_target — a SubGHz target keyed on frequency ALONE collapsed every
+       distinct signal on a shared band (433.92 MHz) into one entry. Now keyed on
+       frequency+protocol+signal so distinct signals stay distinct and the same signal still dedupes.
+
+All pure logic / fakes — no hardware, no real port opened.
+"""
 
 from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -88,9 +104,11 @@ def test_huge_magnitude_subghz_rssi_does_not_raise(rssi: str) -> None:
     assert "rssi" not in ev.data  # unconvertible RSSI dropped, not crashed
 
 
-def test_pool_evicts_oldest_when_over_cap(monkeypatch) -> None:
-    # Rotating addresses can fill the pool. Subscribers need a removal event when a target is
-    # evicted.
+# ── #3 cross_comm.TargetPool: bounded, refuses a new target when full ─────────────────────────────
+
+def test_pool_refuses_a_new_target_when_full(monkeypatch) -> None:
+    # A stream of never-before-seen keys (rotating MACs / SubGHz flood) must not grow the pool without
+    # bound: at the cap a new key is refused, and every target the list holds stays.
     import src.core.cross_comm as cross_comm
     from src.models.target import Target, TargetType
 
@@ -100,21 +118,16 @@ def test_pool_evicts_oldest_when_over_cap(monkeypatch) -> None:
     bus.subscribe("target.removed", lambda _topic, payload: removed.append(payload))
     pool = cross_comm.TargetPool(bus)
 
-    base = datetime(2020, 1, 1, tzinfo=timezone.utc)
     for i in range(3):
-        t = Target(mac=f"AA:BB:CC:00:00:0{i}", target_type=TargetType.BLE)
-        t.last_seen = base + timedelta(seconds=i)  # ...:00 oldest ... ...:02 newest
-        pool.add(t)
+        pool.add(Target(mac=f"AA:BB:CC:00:00:0{i}", target_type=TargetType.BLE))
     assert pool.count == 3
 
-    newest = Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)
-    newest.last_seen = base + timedelta(seconds=99)
-    assert pool.add(newest) is True
+    assert pool.add(Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)) is None
 
     assert pool.count == 3  # stayed at the cap
-    assert pool.get("ble:AA:BB:CC:00:00:00") is None
-    assert pool.get("ble:AA:BB:CC:00:00:99") is not None  # new target admitted
-    assert any(p.get("mac") == "aa:bb:cc:00:00:00" for p in removed)  # removal broadcast carries the canonical (lowercase) MAC
+    assert pool.get("ble:AA:BB:CC:00:00:00") is not None  # the first is still there
+    assert pool.get("ble:AA:BB:CC:00:00:99") is None      # the new one was not added
+    assert removed == []
 
 
 def test_pool_update_of_existing_never_evicts(monkeypatch) -> None:
@@ -131,35 +144,6 @@ def test_pool_update_of_existing_never_evicts(monkeypatch) -> None:
     assert pool.count == 2
     assert pool.get("ble:AA:BB:CC:00:00:01") is not None
     assert pool.get("ble:AA:BB:CC:00:00:02") is not None
-
-
-def test_pool_reobservation_refreshes_recency_and_shields_from_eviction(monkeypatch) -> None:
-    # Freeze the clock so timestamps tie and only access order can establish recency.
-    import src.core.cross_comm as cross_comm
-    import src.models.target as target_mod
-    from src.models.target import Target, TargetType
-
-    frozen = datetime(2020, 1, 1, tzinfo=timezone.utc)
-
-    class _FrozenDT(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return frozen
-
-    monkeypatch.setattr(target_mod, "datetime", _FrozenDT)
-    monkeypatch.setattr(cross_comm, "_MAX_TARGETS", 3)
-    pool = cross_comm.TargetPool(cross_comm.EventBus())
-    for suffix in ("01", "02", "03"):
-        pool.add(Target(mac=f"AA:BB:CC:00:00:{suffix}", target_type=TargetType.BLE))
-
-    # Touch the first key without advancing its timestamp.
-    assert pool.add(Target(mac="AA:BB:CC:00:00:01", target_type=TargetType.BLE, rssi=-40)) is False
-
-    assert pool.add(Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)) is True
-    assert pool.count == 3
-    assert pool.get("ble:AA:BB:CC:00:00:01") is not None
-    assert pool.get("ble:AA:BB:CC:00:00:02") is None
-    assert pool.get("ble:AA:BB:CC:00:00:99") is not None
 
 
 def _ingestor():
