@@ -275,8 +275,11 @@ def test_a_flood_of_requests_with_no_session_costs_a_line_for_each_kind(home, ri
 def full_rig(home, monkeypatch, **how):
     """The app with a small log that is full: two older files and the one it writes."""
     trail = audit_trail.AuditTrail(home.root / "audit-trail.jsonl", max_bytes=2000, kept_files=2)
-    while not trail.not_written():
+    for _ in range(500):
+        if trail.not_written():
+            break
         trail.record("flash", {"port": "COM7"})
+    assert trail.not_written(), "500 records did not fill the log"
     return app_for(home, monkeypatch, audit=trail, **how)
 
 
@@ -319,6 +322,7 @@ def test_the_oldest_file_is_deleted_at_this_computer_and_a_record_says_so(home, 
                                                                    "audit-trail.1.jsonl"})]
     assert first_of_the_oldest(home) == audit_trail.CONTINUED
     assert full.trail.verify_integrity() == (True, -1)
+    assert reply["files"] == full.trail.described_files() and reply["full"] is False
 
 
 def test_the_page_is_told_which_files_are_kept_and_that_the_log_has_room(home, rig):
@@ -394,10 +398,21 @@ def test_a_delete_that_does_not_say_which_file_was_seen_is_refused(home, full):
         answer = full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json=body,
                                     headers=HDR)
         assert answer.status_code == 400, body
-    assert answer.get_json()["error"] == "invalid"
+    assert answer.get_json() == {"error": "invalid", "message": "Send only: current, first."}
     assert full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json={},
                               headers=HDR).get_json() == {
         "error": "invalid", "message": "Say which file: send the first the list gave for it."}
+    assert {file.name: file.read_bytes() for file in full.trail.files()} == before
+
+
+@pytest.mark.parametrize("name", ["..%2Faudit-trail.2.jsonl", "e7d%2Faudit-trail.2.jsonl",
+                                  "..%5Caudit-trail.2.jsonl"])
+def test_a_name_with_a_folder_in_it_is_no_file_of_the_log(home, full, name):
+    before = {file.name: file.read_bytes() for file in full.trail.files()}
+
+    answer = delete(full, name)
+
+    assert answer.status_code == 404
     assert {file.name: file.read_bytes() for file in full.trail.files()} == before
 
 
@@ -433,6 +448,7 @@ def test_the_file_the_log_is_writing_is_refused(home, full):
 
 def test_a_file_the_system_holds_is_kept_and_the_answer_says_why(home, full, monkeypatch):
     oldest = home.root / "audit-trail.2.jsonl"
+    counted = full.trail.not_written()
 
     def held(self, missing_ok=False):
         raise PermissionError(13, "The file is open in another program", str(self))
@@ -447,6 +463,8 @@ def test_a_file_the_system_holds_is_kept_and_the_answer_says_why(home, full, mon
                    "another program."}
     assert str(home.root) not in answer.get_data(as_text=True)
     assert oldest.exists()
+    assert "activity_log_file_deleted" not in full.actions()
+    assert full.trail.not_written() == counted, "a record of the delete was counted"
 
 
 def test_a_clear_whose_count_the_system_holds_is_refused_and_removes_nothing(home, full,
@@ -526,7 +544,9 @@ def test_an_app_that_keeps_no_log_deletes_no_file(home, monkeypatch):
 
     rig = app_for(home, monkeypatch, audit=OnlyTakesRecords())
     try:
-        assert delete(rig, "audit-trail.2.jsonl", {"first": "0" * 64}).status_code == 404
+        answer = delete(rig, "audit-trail.2.jsonl", {"first": "0" * 64})
+        assert answer.status_code == 404 and answer.get_json() == {
+            "error": "not_kept", "message": "The app keeps no activity log."}
     finally:
         rig.app.extensions["cc_begin_close"]()
 

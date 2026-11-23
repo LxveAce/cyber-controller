@@ -2,7 +2,9 @@
 are counted, and a clear that leaves its own record."""
 from __future__ import annotations
 
+import contextlib
 import json
+import stat
 import subprocess
 import sys
 import textwrap
@@ -339,9 +341,41 @@ def test_the_count_is_kept_in_a_file_of_its_own_and_survives_a_new_start(path, m
 def test_a_log_with_room_has_counted_nothing(path, caplog):
     trail = small(path)
     trail.record("flash")
+    trail.record("flash")
 
     assert trail.not_written() is None and AuditTrail().not_written() is None
     assert "could not be read" not in caplog.text, "a count that is not there was warned of"
+    assert "Failed to append" not in caplog.text and actions(trail) == ["flash", "flash"]
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows keeps no mode bits: the test below reads the file's ACL")
+def test_the_count_is_kept_owner_only_as_the_log_is(path):
+    full(path)
+    count = path.with_name("audit-trail.jsonl.unwritten")
+
+    assert stat.S_IMODE(count.stat().st_mode) == 0o600 == stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
+def test_the_count_is_kept_to_the_account_as_the_log_is(tmp_path):
+    from src.security import win_acl
+
+    icacls = win_acl._icacls_program()
+    # A folder other accounts may read, as a folder above the home can be.
+    subprocess.run([icacls, str(tmp_path), "/grant", "*S-1-5-32-545:(OI)(CI)R"], check=True,
+                   capture_output=True)
+    beside = tmp_path / "beside.txt"
+    beside.write_text("x", encoding="utf-8")
+    assert "BUILTIN\\Users" in subprocess.run([icacls, str(beside)], capture_output=True,
+                                              text=True).stdout, "the folder above is not open"
+    path = tmp_path / "home" / "audit-trail.jsonl"
+    full(path)
+    count = path.with_name("audit-trail.jsonl.unwritten")
+
+    for kept in (path, count):
+        acl = subprocess.run([icacls, str(kept)], capture_output=True, text=True).stdout
+        assert "BUILTIN\\Users" not in acl and "SYSTEM" in acl, (kept.name, acl)
 
 
 def test_a_count_the_system_will_not_let_be_read_is_none_and_is_warned_of(path, caplog):
@@ -395,9 +429,11 @@ def test_a_file_that_goes_while_the_files_are_described_is_left_out(path, monkey
                                   b'{"records": "3", "from": "a", "to": "b"}',
                                   b'{"records": 0, "from": "a", "to": "b"}',
                                   b'{"records": 3, "from": 1, "to": "b"}',
-                                  b'{"records": 3, "from": "a"}'],
+                                  b'{"records": 3, "from": "a"}',
+                                  b'{"records": true, "from": "a", "to": "b"}'],
                          ids=["empty", "not JSON", "not an object", "a count that is text",
-                              "nothing counted", "a time that is no text", "no last time"])
+                              "nothing counted", "a time that is no text", "no last time",
+                              "a count that is yes"])
 def test_a_count_that_cannot_be_read_is_started_again(path, kept, caplog):
     trail, _given = full(path)
     path.with_name("audit-trail.jsonl.unwritten").write_bytes(kept)
@@ -408,23 +444,72 @@ def test_a_count_that_cannot_be_read_is_started_again(path, kept, caplog):
     assert trail.not_written() == {"records": 1, "from": entry.timestamp, "to": entry.timestamp}
 
 
-def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(path):
+def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(path, tmp_path):
     trail, _given = full(path)
     before = trail.not_written()["records"]
+    go = tmp_path / "go"
     writer = textwrap.dedent("""
-        import sys
+        import sys, time
+        from pathlib import Path
         from src.security import win_acl
         win_acl._run_icacls = lambda path, grant_spec: True
         from src.security.audit_trail import AuditTrail
         trail = AuditTrail(sys.argv[1], max_bytes=2000, kept_files=2)
+        go = Path(sys.argv[3])
+        go.with_name("ready-" + sys.argv[2]).write_text("ready", encoding="utf-8")
+        for _ in range(12000):
+            if go.exists():
+                break
+            time.sleep(0.01)
         for number in range(40):
             trail.record("from_" + sys.argv[2], {"n": number})
     """)
-    running = [subprocess.Popen([sys.executable, "-c", writer, str(path), name], cwd=REPO)
-               for name in ("one", "two")]
+    running = [subprocess.Popen([sys.executable, "-c", writer, str(path), name, str(go)],
+                                cwd=REPO) for name in ("one", "two")]
+    # Both are started and waiting before either writes, so that their writes meet.
+    for _ in range(12000):
+        if all((tmp_path / f"ready-{name}").exists() for name in ("one", "two")):
+            break
+        time.sleep(0.01)
+    go.write_text("go", encoding="utf-8")
     assert [process.wait(120) for process in running] == [0, 0]
 
     assert trail.not_written()["records"] == before + 80
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    """The lock files that other processes share and that are held at this moment."""
+    held = []
+    real = audit_trail.advisory_lock
+
+    @contextlib.contextmanager
+    def noted(lock_path):
+        with real(lock_path):
+            held.append(lock_path)
+            try:
+                yield
+            finally:
+                held.pop()
+
+    monkeypatch.setattr(audit_trail, "advisory_lock", noted)
+    return held
+
+
+def test_the_count_is_read_and_kept_under_the_lock_other_processes_share(path, shared,
+                                                                         monkeypatch):
+    trail, _given = full(path)
+    read, kept = [], []
+    real_read, real_keep = AuditTrail.not_written, audit_trail._atomic_write_bytes
+    monkeypatch.setattr(AuditTrail, "not_written",
+                        lambda self: read.append(bool(shared)) or real_read(self))
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes",
+                        lambda where, data: kept.append(bool(shared)) or real_keep(where, data))
+
+    trail.record("flash")
+    trail.record("flash")
+
+    assert read == kept == [True, True]
 
 
 def test_the_count_is_written_before_the_first_record_once_there_is_room(path):
@@ -546,6 +631,38 @@ def test_a_delete_names_the_file_that_was_seen_and_a_repeat_deletes_nothing_more
     assert trail.verify_integrity() == (True, -1)
 
 
+def test_a_file_the_system_will_not_let_go_is_kept_and_not_said_to_be_deleted(path, monkeypatch):
+    trail, _given = full(path)
+    counted = trail.not_written()
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    held_by_another_program(monkeypatch, "audit-trail.2.jsonl")
+
+    with pytest.raises(OSError):
+        delete(trail, "audit-trail.2.jsonl")
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+    assert "activity_log_file_deleted" not in actions(trail)
+    assert trail.not_written() == counted, "a record of the delete was counted"
+
+
+def test_the_oldest_file_is_deleted_under_the_lock_other_processes_share(path, shared,
+                                                                         monkeypatch):
+    trail, _given = full(path)
+    real = Path.unlink
+    deleted_while = []
+
+    def unlink(self, missing_ok=False):
+        if self.name == "audit-trail.2.jsonl":
+            deleted_while.append(bool(shared))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    delete(trail, "audit-trail.2.jsonl")
+
+    assert deleted_while == [True]
+
+
 def test_the_current_file_alone_is_not_deleted_this_way(path):
     trail = small(path)
     trail.record("app_start")
@@ -571,9 +688,12 @@ def test_older_records_are_no_longer_said_to_be_there_once_their_file_is_deleted
 
 def test_a_log_says_whether_it_is_full(path, monkeypatch):
     trail = small(path)
-    while not trail.full:
+    for _ in range(500):
+        if trail.full:
+            break
         assert trail.not_written() is None, "a record was not written while there was room"
         trail.record("flash")
+    assert trail.full, "500 records did not fill the log"
     assert trail.not_written() is None and len(trail.files()) == 3
     trail.record("flash")
     assert trail.not_written()["records"] == 1 and trail.full is True
