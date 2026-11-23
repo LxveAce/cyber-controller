@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
@@ -47,8 +48,11 @@ class CrossCommHub:
         captures_persist_path: str | None = None,
         *,
         defer: bool = False,
+        busy: Callable[[str], bool] | None = None,
     ) -> None:
         self.dm = device_manager
+        # Whether a flash holds a port, for the broadcast to leave that board out.
+        self._busy = busy
         self.bus = bus or EventBus()
         self.pool = pool if pool is not None else TargetPool(self.bus)
         self._callbacks = CallbackScope()
@@ -131,7 +135,7 @@ class CrossCommHub:
         self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)
 
         from src.core.broadcast import BroadcastEngine
-        self.broadcast = BroadcastEngine(self.dm, self.bus)
+        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy)
 
         # A missing resolver disables actions without blocking startup.
         self.action_resolver = None
