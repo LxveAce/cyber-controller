@@ -14,6 +14,7 @@ from src.protocols.stream_framer import StreamFramer
 from src.ui.web.mesh_status_api import build_status
 
 NOW = 1_000_000  # frozen clock (epoch seconds)
+STILL_SENDING = "The node is still sending its settings and its node list."
 
 
 def _row(**over: Any) -> Dict[str, Any]:
@@ -77,6 +78,7 @@ def test_absent_owner_and_neighbor_only_never_substitute():
     assert build_status(_p(_snap(my_node_num=None)), now=NOW)["reason"] == "owner-not-admitted"
     neigh = _snap(my_node_num=7, nodes=[_row(num=99, long_name="Neighbor")])
     assert build_status(_p(neigh), now=NOW) == {"available": False, "reason": "owner-not-admitted",
+                                                "message": STILL_SENDING,
                                                 "transport": "bound", "read_at_epoch": NOW}
 
 
@@ -114,7 +116,9 @@ def test_transport_dict_states_withhold_telemetry(tp, reason):
 
 def test_retired_snapshot_is_unavailable_not_telemetry():
     r = build_status(_p(_snap(retired=True)), now=NOW)
-    assert r == {"available": False, "reason": "transport-retired", "transport": "bound", "read_at_epoch": NOW}
+    assert r == {"available": False, "reason": "transport-retired",
+                 "message": "The connection to the node has closed.",
+                 "transport": "bound", "read_at_epoch": NOW}
 
 
 def test_unadmitted_withholds_telemetry():
@@ -127,12 +131,46 @@ def test_unadmitted_withholds_telemetry():
     {"config_complete": False},
     {"config_status": _cfg(state="sync_failed", inventory_stale=True, reason="timeout"), "config_complete": False},
     {"config_status": _cfg(inventory_stale=True)},
-    {"config_status": _cfg(resync_required=True)},
 ])
 def test_incomplete_or_stale_inventory_withholds_telemetry(over):
     r = build_status(_p(_snap(**over)), now=NOW)
     assert r["available"] is False and r["reason"] == "inventory-not-ready"
+    assert r["message"] == STILL_SENDING
     assert "battery" not in r
+
+
+@pytest.mark.parametrize("over", [
+    {"config_status": _cfg(resync_required=True)},
+    {"config_status": _cfg(state="sync_failed", inventory_stale=True, resync_required=True),
+     "config_complete": False},
+])
+def test_a_backend_that_lost_input_asks_to_be_connected_again(over):
+    r = build_status(_p(_snap(**over)), now=NOW)
+    assert r["available"] is False and r["reason"] == "resync-required"
+    assert r["message"] == ("The app lost part of what the node sent. "
+                            "Disconnect the node and connect it again.")
+    assert "battery" not in r and "identity" not in r
+
+
+@pytest.mark.parametrize("over,reason,message", [
+    ({"transport_status": _tp(bound=False)}, "transport-uncertain",
+     "The connection to the node is not open."),
+    ({"retired": True}, "transport-retired", "The connection to the node has closed."),
+    ({"bootstrap_status": {"publication_admitted": False}}, "owner-not-admitted", STILL_SENDING),
+    ({"config_complete": False}, "inventory-not-ready", STILL_SENDING),
+])
+def test_each_reason_carries_its_words(over, reason, message):
+    r = build_status(_p(_snap(**over)), now=NOW)
+    assert (r["reason"], r["message"]) == (reason, message)
+
+
+def test_a_reader_that_fails_says_so_in_words():
+    def boom():
+        raise RuntimeError("x")
+    for provider in (boom, lambda: None):
+        r = build_status(provider, now=NOW)
+        assert (r["reason"], r["message"]) == ("provider-error",
+                                               "The app could not read the node's state.")
 
 
 # ── battery / link edge values ─────────────────────────────────────────────────────────────────────
@@ -258,7 +296,8 @@ def test_boolean_row_num_does_not_alias_a_valid_integer_owner():
     # identity. The identity must be validated FIRST: the row is not the owner, so this is owner-not-admitted.
     snap = _snap(my_node_num=1, nodes=[_row(num=True, long_name="Owned note node")])
     r = build_status(_p(snap), now=NOW)
-    assert r == {"available": False, "reason": "owner-not-admitted", "transport": "bound", "read_at_epoch": NOW}
+    assert r == {"available": False, "reason": "owner-not-admitted", "message": STILL_SENDING,
+                 "transport": "bound", "read_at_epoch": NOW}
 
 
 @pytest.mark.parametrize("bad_owner", [True, False, 1.0, "1", [1], {"x": 1}, -1, 2 ** 32])
@@ -370,6 +409,21 @@ def test_a_managed_snapshot_keeps_its_own_admission():
     managed = _snap(config_status=_cfg(inventory_confirmed=True),
                     bootstrap_status={"publication_admitted": False})
     assert build_status(_p(managed), now=NOW)["reason"] == "owner-not-admitted"
+
+
+def test_a_backend_driven_past_its_event_limit_asks_to_be_connected_again(live_hub):
+    from src.protocols.meshtastic_stream import ConfigLimits
+
+    hub, conn = live_hub
+    _burst(conn)
+    # More node updates in one read than the backend keeps events for: it drops them all and
+    # stops reading until the connection is new.
+    updates = b"".join(StreamFramer.frame(mp.field_bytes(4, mp.field_varint(1, 0x1000 + n)))
+                       for n in range(ConfigLimits().events + 1))
+    conn.feed(updates)
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
+    assert r["available"] is False and r["reason"] == "resync-required"
+    assert "Disconnect the node and connect it again." in r["message"]
 
 
 def test_the_hubs_snapshot_before_the_node_answers_withholds_telemetry(live_hub):

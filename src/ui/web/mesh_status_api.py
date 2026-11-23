@@ -108,8 +108,24 @@ def _project_node(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+_STILL_SENDING = "The node is still sending its settings and its node list."
+
+#: What a person is told for each reason the node's readings are withheld.
+_MESSAGES = {
+    "provider-absent": "No mesh observation reader is available.",
+    "provider-error": "The app could not read the node's state.",
+    "transport-uncertain": "The connection to the node is not open.",
+    "transport-retired": "The connection to the node has closed.",
+    "owner-not-admitted": _STILL_SENDING,
+    "inventory-not-ready": _STILL_SENDING,
+    "resync-required": ("The app lost part of what the node sent. "
+                        "Disconnect the node and connect it again."),
+}
+
+
 def _unavailable(reason: str, now: Any, transport: str = "unknown") -> Dict[str, Any]:
-    return {"available": False, "reason": reason, "transport": transport, "read_at_epoch": _epoch(now)}
+    return {"available": False, "reason": reason, "message": _MESSAGES[reason],
+            "transport": transport, "read_at_epoch": _epoch(now)}
 
 
 def _transport(td: Any) -> Tuple[str, bool]:
@@ -185,8 +201,11 @@ def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str
         admitted = cfg.get("inventory_confirmed") is True
     if not admitted:
         return _unavailable("owner-not-admitted", now, transport)
+    # A backend that lost input reads nothing more until the connection is new.
+    if cfg.get("resync_required"):
+        return _unavailable("resync-required", now, transport)
     config_ready = (bool(snap.get("config_complete")) and cfg.get("state") == "ready"
-                    and not cfg.get("inventory_stale") and not cfg.get("resync_required"))
+                    and not cfg.get("inventory_stale"))
     if not config_ready:
         return _unavailable("inventory-not-ready", now, transport)
 
