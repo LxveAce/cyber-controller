@@ -70,6 +70,17 @@ def test_the_file_is_kept_under_the_time_it_was_set_aside_and_to_the_account(pat
     assert calls == [kept] and modes == [(kept, 0o600)]
 
 
+def test_the_time_in_the_name_is_year_month_day_and_hour_minute_second(path, monkeypatch):
+    path.write_bytes(GARBAGE)
+    real_strftime = S.time.strftime
+    monkeypatch.setattr(S.time, "strftime",
+                        lambda fmt, *_t: real_strftime(fmt, S.time.gmtime(1_000_000_000)))
+
+    S.load_settings()
+
+    assert [f.name for f in kept_beside(path)] == ["settings.unreadable-20010909_014640.json"]
+
+
 def test_a_name_that_a_file_has_is_not_taken_again(path, monkeypatch):
     monkeypatch.setattr(S.time, "strftime", lambda fmt, *_t: "20261123_101500")
     (path.parent / "settings.unreadable-20261123_101500.json").write_bytes(b"older")
@@ -77,9 +88,39 @@ def test_a_name_that_a_file_has_is_not_taken_again(path, monkeypatch):
 
     S.load_settings()
 
-    older, newer = kept_beside(path)
-    assert older.read_bytes() == b"older" and newer.read_bytes() == GARBAGE
-    assert older.name != newer.name
+    assert sorted(f.name for f in kept_beside(path)) == [
+        "settings.unreadable-20261123_101500.json", "settings.unreadable-20261123_101500_2.json"]
+    assert (path.parent / "settings.unreadable-20261123_101500.json").read_bytes() == b"older"
+    assert (path.parent / "settings.unreadable-20261123_101500_2.json").read_bytes() == GARBAGE
+
+
+def test_the_next_name_after_a_second_taken_one_is_the_third(path, monkeypatch):
+    monkeypatch.setattr(S.time, "strftime", lambda fmt, *_t: "20261123_101500")
+    for taken in ("", "_2"):
+        (path.parent / f"settings.unreadable-20261123_101500{taken}.json").write_bytes(b"older")
+    path.write_bytes(GARBAGE)
+
+    S.load_settings()
+
+    assert (path.parent / "settings.unreadable-20261123_101500_3.json").read_bytes() == GARBAGE
+    assert len(kept_beside(path)) == 3
+
+
+def test_a_kept_file_whose_mode_cannot_be_set_is_still_kept_and_the_defaults_are_used(
+        path, monkeypatch):
+    path.write_bytes(GARBAGE)
+
+    def refuse(file, mode):
+        raise PermissionError(13, "Permission denied", str(file))
+
+    monkeypatch.setattr(S.os, "chmod", refuse)
+
+    assert S.load_settings() == S._defaults_copy()
+
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE and not path.exists()
+    assert S.problem() == (f"Your settings could not be read. They were kept as {kept.name}, "
+                           "and the defaults are in use.")
 
 
 def test_a_second_unreadable_file_is_kept_beside_the_first(path):
