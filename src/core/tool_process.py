@@ -152,9 +152,10 @@ class _Tree:
             return False
         if self._job is not None:
             counted = _Counted()
-            _kernel32.QueryInformationJobObject(self._job, _ACCOUNTING, ctypes.byref(counted),
-                                                ctypes.sizeof(counted), None)
-            return counted.running == 0
+            answered = _kernel32.QueryInformationJobObject(
+                self._job, _ACCOUNTING, ctypes.byref(counted), ctypes.sizeof(counted), None)
+            # A job that did not answer says nothing of what still runs in it.
+            return bool(answered) and counted.running == 0
         try:
             os.killpg(self.process.pid, 0)
         except ProcessLookupError:

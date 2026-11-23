@@ -282,6 +282,21 @@ def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(boun
 
 
 @windows_only
+def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, monkeypatch):
+    """A question to the job that failed was read as a job with nothing running in it, so the
+    child the tool left was not ended, and the run said nothing of it."""
+    monkeypatch.setattr(tool_process._kernel32, "QueryInformationJobObject", lambda *args: 0)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+
+    code = bounded(lambda: flash_core._run_stream(starts_a_child(), bounded.lines.append))
+
+    assert code == 0
+    assert bounded.lines[-2:] == [f"[note] {tool_process.NOT_SEEN_GONE}", "[exit 0]"]
+    tool_pid, child = started(bounded.lines)
+    bounded(lambda: psutil.Process(child).wait() if running(child) else None)
+
+
+@windows_only
 def test_a_run_leaves_no_handle_of_the_system_open():
     def run():
         assert flash_core._run_stream(tool("print('done')"), lambda line: None) == 0
