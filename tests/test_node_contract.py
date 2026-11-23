@@ -1,10 +1,10 @@
 """The frame the node firmware speaks, held against the host's frame code (W1.0).
 
-firmware/node/node.ino can't be compiled here, so tests/node_firmware_model.py mirrors it rule by rule,
-and these tests prove that a command and a reply in the sketch's frame survive intact through the host's
-node_crypto, that replays and stale counters are dropped, and that a frame under the wrong key is
-rejected. They hold the frame format and not the keys: both ends here use one raw key, as the sketch does,
-and the host's NodeLink does not (see test_node_firmware_agreement.py).
+firmware/node/node.ino can't be compiled here, so tests/node_firmware_model.py mirrors it rule by
+rule, and these tests prove that a command and a reply in the sketch's frame survive intact through
+the host's node_crypto, that replays and stale counters are dropped, and that a frame under the
+wrong key is rejected. They hold the frame format and not the keys: both ends here use one raw key,
+as the sketch does, and the host's NodeLink does not (see test_node_firmware_agreement.py).
 """
 import struct
 

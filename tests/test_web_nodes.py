@@ -276,8 +276,8 @@ def test_all_mutations_fail_closed_when_locked():
 
 # ── every route that offers nodes says they cannot be used yet ───────────────────────────────────
 WHY_TODAY = (
-    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node firmware "
-    "in firmware/node does not use the keys the app uses, so no message gets through."
+    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node "
+    "firmware in firmware/node does not use the keys the app uses, so no message gets through."
 )
 
 
@@ -362,7 +362,8 @@ def test_each_answer_that_ends_ok_says_not_usable():
 def test_an_answer_that_is_not_ok_says_what_it_said_before():
     ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
     client, tok = _authed_client(ctrl)
-    refused = client.post("/api/nodes/rotate", json={"node_id": "abc"}, headers={"X-CSRF-Token": tok})
+    refused = client.post("/api/nodes/rotate", json={"node_id": "abc"},
+                          headers={"X-CSRF-Token": tok})
     assert refused.status_code == 400
     assert refused.get_json() == {"error": "node_id must be an integer"}
     locked_ctrl = NodesController(DeviceManager(), vault_getter=_locked)

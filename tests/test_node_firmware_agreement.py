@@ -1,10 +1,10 @@
 """The host's NodeLink against a model of the node sketch, over a stand-in relay (W1.0).
 
-test_node_contract.py holds the frame, with one raw key on both ends. Here the host's real NodeLink talks
-to tests/node_firmware_model.py through a relay that moves base64 lines, as firmware/relay/relay.ino does,
-and the keys are the ones each end really uses. Today no message gets through in either direction, because
-the keys differ: NodeLink derives two keys from a node's key by HKDF-SHA256 and the sketch seals and opens
-with the raw key.
+test_node_contract.py holds the frame, with one raw key on both ends. Here the host's real NodeLink
+talks to tests/node_firmware_model.py through a relay that moves base64 lines, as
+firmware/relay/relay.ino does, and the keys are the ones each end really uses. Today no message gets
+through in either direction, because the keys differ: NodeLink derives two keys from a node's key by
+HKDF-SHA256 and the sketch seals and opens with the raw key.
 
 No port is opened and nothing is sent over the air.
 """
@@ -28,9 +28,10 @@ NODE_ID = 1
 
 
 class RelayToNode:
-    """The gateway a NodeLink holds, with a relay behind it and a node at the far end. The relay does
-    what relay.ino does: it decodes a line from the host into a frame for the air and drops what is not
-    base64 or not a frame (43-51), and it encodes a frame from the air into a line for the host (32-41)."""
+    """The gateway a NodeLink holds, with a relay behind it and a node at the far end. The relay
+    does what relay.ino does: it decodes a line from the host into a frame for the air and drops
+    what is not base64 or not a frame (43-51), and it encodes a frame from the air into a line for
+    the host (32-41)."""
 
     port = "relay"
     is_connected = True
@@ -101,7 +102,7 @@ def test_a_line_from_the_node_does_not_reach_the_hosts_subscribers(ends):
 
 
 def test_the_keys_differ_so_nothing_gets_through(ends):
-    """The reason for both tests above, said in the test's own words: the host seals with a key derived
+    """The reason for both tests above, in the test's own words: the host seals with a key derived
     from the node's key and the node opens with the node's key as it is, and the other way round."""
     host_to_node = ends.host_key(node_link._LABEL_HOST_TO_NODE)
     node_to_host = ends.host_key(node_link._LABEL_NODE_TO_HOST)
@@ -125,7 +126,7 @@ def test_the_relay_and_the_model_work_when_the_keys_are_the_ones_each_end_opens_
 
 # ── the reason the app gives and what the two ends do cannot drift apart ─────────────────────────
 def ends_agree() -> bool:
-    """Whether a command from the host reaches the node and a line from the node reaches the host."""
+    """Whether a command reaches the node and a line from the node reaches the host."""
     pair = Ends()
     pair.host_to_node()
     pair.node_to_host()
@@ -133,8 +134,8 @@ def ends_agree() -> bool:
 
 
 def test_the_app_gives_the_firmware_reason_exactly_while_the_two_ends_disagree():
-    """When a change to the sketch or to NodeLink makes the ends agree, this fails until the reason that
-    the node firmware does not use the app's keys is taken out of REASONS."""
+    """When a change to the sketch or to NodeLink makes the ends agree, this fails until the reason
+    that the node firmware does not use the app's keys is taken out of REASONS."""
     given = nodes_controller.KEYS_DIFFER in nodes_controller.REASONS
     assert given == (not ends_agree())
     why = NodesController(DeviceManager()).readiness()["why"]

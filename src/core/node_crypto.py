@@ -31,7 +31,8 @@ Crypto choices (deliberate, not hand-rolled):
     **only after** the tag verifies — a forged frame can never poison the window.
 
 MTU note: header(15) + tag(16) = **31 bytes** of overhead. ESP-NOW's payload MTU is 250 bytes, so a
-single node frame carries up to ``max_plaintext(250)`` = 219 bytes; NodeLink refuses a payload above that.
+single node frame carries up to ``max_plaintext(250)`` = 219 bytes; NodeLink refuses a payload above
+that.
 """
 from __future__ import annotations
 

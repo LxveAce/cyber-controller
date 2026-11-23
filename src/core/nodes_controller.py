@@ -30,14 +30,15 @@ log = logging.getLogger(__name__)
 # Suggested node identity presets (purely cosmetic labels — no secrets, owner may use anything).
 DEFAULT_MASKS: tuple[str, ...] = ("pager", "scanner", "relay", "sensor", "beacon")
 
-# Why wireless nodes cannot be used yet, one clause for each cause. A cause that is gone is taken out
-# of REASONS and nothing else changes; with none left the sentence says the nodes were not tried.
+# Why wireless nodes cannot be used yet, one clause for each cause. A cause that is gone is taken
+# out of REASONS and nothing else changes; with none left the sentence says the nodes were not
+# tried.
 NO_KEY_WRITE = "the app cannot put a key into a node"
 KEYS_DIFFER = "the node firmware in firmware/node does not use the keys the app uses"
 REASONS: tuple[str, ...] = (NO_KEY_WRITE, KEYS_DIFFER)
 
-__all__ = ["NodesController", "AlreadyAttachedError", "DEFAULT_MASKS", "NO_KEY_WRITE", "KEYS_DIFFER",
-           "REASONS"]
+__all__ = ["NodesController", "AlreadyAttachedError", "DEFAULT_MASKS", "NO_KEY_WRITE",
+           "KEYS_DIFFER", "REASONS"]
 
 
 def _why() -> str:
@@ -93,8 +94,8 @@ class NodesController:
         return self._vault_getter()
 
     def readiness(self) -> dict:
-        """Whether wireless nodes can be used, and the sentence that says why not. Reads no vault, so it
-        answers the same locked or unlocked. Only the owner lifts ``usable``."""
+        """Whether wireless nodes can be used, and the sentence that says why not. Reads no vault,
+        so it answers the same locked or unlocked. Only the owner lifts ``usable``."""
         return {"usable": False, "why": _why()}
 
     # ── read ─────────────────────────────────────────────────────────

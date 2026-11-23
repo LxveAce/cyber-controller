@@ -1,6 +1,6 @@
-"""The documents that describe the wireless nodes say what is so: the frame matches the host, and the
-keys do not yet. Each is held against the code it describes, so a later change to one has to change
-the other."""
+"""The documents that describe the wireless nodes say what is so: the frame matches the host, and
+the keys do not yet. Each is held against the code it describes, so a later change to one has to
+change the other."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -66,6 +66,6 @@ def test_protocol_does_not_say_a_key_is_written_onto_a_node():
 
 
 def test_node_crypto_says_an_oversize_payload_is_refused():
-    doc = node_crypto.__doc__
+    doc = " ".join(node_crypto.__doc__.split())
     assert "fragments above that" not in doc
     assert "refuses a payload above that" in doc
