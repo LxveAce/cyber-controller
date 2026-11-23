@@ -495,3 +495,19 @@ def test_on_windows_a_file_that_may_not_be_written_is_not_said_to_be_in_use():
 
     assert str(refused.value) == "mine.bin was not deleted. The system said: Access is denied."
     assert os.path.isfile(path)
+
+
+def test_a_marker_the_system_does_not_let_go_of_stays_and_the_letting_go_ends_well(monkeypatch):
+    """A scanner can keep the marker open. Cleanup must preserve the outcome of the write even if
+    the marker remains.
+    """
+    path = KEPT.take_name("mine")
+
+    def held(asked):
+        raise in_use(asked)
+
+    monkeypatch.setattr(kept_files.os, "remove", held)
+
+    KEPT.let_go(path)
+
+    assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER]
