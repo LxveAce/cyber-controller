@@ -282,6 +282,16 @@ def _remove_what_an_interrupted_download_left(folder_: str, now: float) -> None:
             pass
 
 
+def _taken_for_another(name: str, recorded: bool) -> bool:
+    """Whether a download called *name* would be taken for another file. Windows reads a name
+    without the dots and blanks it ends in, so ``fw.bin.`` would lie where ``fw.bin`` lies. A
+    name of the shape an arriving download has would be removed as one by the clean-up. And
+    where records are kept, a name that ends as a record does would lie where the record of
+    another download lies, and that record over it."""
+    return (name.rstrip(". ") != name or _ARRIVING.fullmatch(name) is not None
+            or recorded and name.lower().endswith(_RECORD))
+
+
 def _held_to_the_limits(name: str, size: int, most: int, room: int) -> None:
     """Refuse a download that is known to have *size* bytes when that is more than one download
     may have, or more than its folder still has room for."""
@@ -368,8 +378,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     """
     folder_, name = os.path.split(path)
     recorded = keeps_records(folder_)
-    if recorded and name.lower().endswith(_RECORD):
-        # It would lie where the record of another download lies, and that record over it.
+    if _taken_for_another(name, recorded):
         raise Refused(not_a_name(name))
     _remove_what_an_interrupted_download_left(folder_, time.time())
     room = _room(folder_, name)

@@ -487,3 +487,46 @@ def test_a_digest_of_another_kind_than_sha256_is_not_listed(kind):
     asset_of_a_release = {"size": 3, "digest": kind + ":" + "a" * 64}
 
     assert downloads.what_a_release_lists(asset_of_a_release) == {"size": 3}
+
+
+# -- a name that Windows reads as another name, or the clean-up as its own ------------------------
+
+@pytest.mark.parametrize("name", ["fw.bin.", "fw.bin ", "fw.bin. .", "fw.bin.meta.",
+                                  "fw.bin.meta ", "0123456789abcdef.part",
+                                  "0123456789abcdef.part.meta"])
+def test_a_name_that_would_be_taken_for_another_one_is_refused_before_anything_is_asked(
+        monkeypatch, name):
+    serve(monkeypatch, {FILE: BODY})
+    path = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin", lambda line: None)
+    record = Path(path + ".meta").read_bytes()
+    github = serve(monkeypatch, {FILE: b"WHAT WOULD LIE IN ANOTHER FILE'S PLACE"})
+
+    with pytest.raises(Refused) as refused:
+        flash_core.download_to(FILE, flash_core.cache_dir(), name, lambda line: None)
+
+    assert str(refused.value) == (
+        f"Nothing was written. {name!r} is not a name the app keeps a file under.")
+    assert github.asked == [], "it is refused before anything is asked for"
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert Path(path).read_bytes() == BODY and Path(path + ".meta").read_bytes() == record
+
+
+@pytest.mark.parametrize("name", ["fw.bin.", "0123456789abcdef.part"])
+def test_where_no_record_is_kept_such_a_name_is_refused_too(monkeypatch, tmp_path, name):
+    github = serve(monkeypatch, {FILE: BODY})
+
+    with pytest.raises(Refused, match="is not a name the app keeps a file under"):
+        flash_core.download_to(FILE, str(tmp_path), name, lambda line: None)
+
+    assert github.asked == [] and os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("name", ["fw.bin.x", ".fw.bin", "fw .bin", "0123456789abcdef.part.old",
+                                  "0123456789ABCDEF.part", "x0123456789abcdef.part"])
+def test_a_name_that_only_looks_like_one_of_those_is_kept(monkeypatch, name):
+    address = FILE.replace("fw.bin", name)
+    serve(monkeypatch, {address: BODY})
+
+    path = flash_core.download_to(address, flash_core.cache_dir(), name, lambda line: None)
+
+    assert Path(path).read_bytes() == BODY and in_the_store() == sorted([name, name + ".meta"])
