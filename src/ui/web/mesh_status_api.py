@@ -1,19 +1,20 @@
-"""Read-only Meshtastic status workspace API — the owned node's honest status, nothing more.
+"""Read Meshtastic status from CrossCommHub.mesh_snapshot without opening, probing or writing a
+connection. The hub supplies a backend and connection state for each connected, identified
+board.
 
-The reformed DEVICE > Mesh workspace shows the *already-owned* node's identity, battery/external-power, and
-link SNR, and how long ago the node was last heard — distinguishing an unavailable observation from a decoded
-reading. It is strictly read-only: it consumes an INJECTED snapshot provider (the existing caller-owned
-``MeshConnectionSession.snapshot()``), never acquires a session, opens/scans/probes a transport, or mutates any
-model. When no provider is wired (the default production input today) it reports unavailable.
+Show readings only for a bound, admitted node with ready configuration. The hub must confirm its
+own config request. A managed owner uses its bootstrap rules. Otherwise return available=false
+with a reason and message. This alone cannot establish that the board was unplugged.
 
-Availability, inventory readiness, transport state, and last-heard time are separate axes read from the ACTUAL
-snapshot envelope. Telemetry is exposed only for an admitted, config-ready node on a healthy transport; a
-missing/failed provider, an unadmitted owner, an unready/resyncing inventory, or a retired/lost/unbound
-transport is an unavailable *observation* — never proof of physical disconnection. Only the owned node is read
-— the row whose validated integer ``num`` equals the validated ``my_node_num``; a neighbor, or a boolean/float
-that only aliases the owner under raw equality, is never selected. Battery ``101`` is external power (not 101%);
-a missing SNR is unknown (not zero). Position/location fields are projected out BEFORE the canonical mapper, so
-a GPS mapping is never attempted; neighbors, channels/config, free text, and raw snapshots are never emitted.
+Match the validated integer num to my_node_num. Never substitute a neighbour or a value that
+merely compares equal. Report identity, power (101 means external power), region, preset and
+counts of known and directly heard neighbours. Use the app's clock for freshness. The node has
+no signal reading for itself and its own clock reads zero without network time.
+
+What the node does not measure is not shown: it records no signal of its own, and it stamps
+its own row by its own clock, 0 when it has no time from the network. Position fields are
+projected out before the mapper. Other nodes are only counted: no neighbour's identity, no
+channel, no key and no raw snapshot is ever in an answer.
 """
 from __future__ import annotations
 
@@ -68,11 +69,8 @@ def _node_id(value: Any) -> Optional[int]:
     """
     return value if type(value) is int and 0 <= value <= 0xFFFFFFFF else None
 
-# The allowed identity/battery/link node fields are projected + value-validated in _project_node below.
-# Location fields (latitude/longitude/altitude and the computed has_position) are deliberately never copied, so
-# the canonical mapper's GPS branch is unreachable and a malformed coordinate can never crash the read. Note:
-# asdict(MeshNode) serialises raw fields only — the computed hw_model_name/role_label/has_position are NOT
-# present, so identity is the reported name, never invented hardware/role facts.
+# Leave coordinates out so bad GPS data can't break a status read. MeshNode snapshots
+# contain raw fields only. Use the reported name and look up hardware by model code.
 
 
 class _AttrNode:
@@ -88,9 +86,10 @@ class _AttrNode:
 
 
 def _project_node(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Project the allowed identity/battery/link fields AND validate each value to a finite in-domain scalar
-    (location dropped entirely). A malformed value (nested dict/list, non-finite, bool, out-of-domain) becomes
-    ``None`` so the canonical mapper emits unknown for it — it is never passed through or stringified."""
+    """Keep only allowed fields and omit location. Accept bounded text and finite numbers in range.
+    Treat malformed readings, including containers and booleans in numeric fields, as unknown
+    without stringifying them.
+    """
     out: Dict[str, Any] = {}
     out["num"] = _whole_number(row.get("num"))
     for key in ("node_id", "long_name", "short_name"):
