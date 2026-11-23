@@ -173,3 +173,16 @@ def test_node_cuts_a_reply_at_the_longest_payload():
     reply = NodeModel(HOST_KEY, NODE_ID).reply_to(b"x" * MAX_PT)
     assert len(reply) == MAX_PT
     assert reply.startswith("node 1: ran 'xxx")
+
+
+def test_node_drops_a_frame_addressed_to_another_node_though_its_tag_is_good():
+    with pytest.raises(ValueError):
+        NodeModel(HOST_KEY, NODE_ID).open(_frame(node_id=NODE_ID + 1))
+
+
+def test_node_drops_the_replay_of_a_frame_it_took_after_an_older_one():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert node.open(_frame(counter=0)) == b"ping"
+    assert node.open(_frame(counter=1)) == b"ping"
+    with pytest.raises(nc.ReplayError):
+        node.open(_frame(counter=1))
