@@ -23,6 +23,8 @@ Design notes:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 import time
@@ -94,6 +96,33 @@ class BroadcastPlan:
     def worst_danger(self) -> str:
         from src.core import safety
         return safety.worst_of(*(c.danger for c in self.concrete))
+
+    @property
+    def signature(self) -> str:
+        """The SHA-256 of the verb and of each board's port, firmware and lines, in the order of
+        the ports: the same boards and lines give the same signature."""
+        boards = sorted((c.port, c.firmware, c.lines) for c in self.concrete)
+        return hashlib.sha256(
+            json.dumps([self.action.verb.value, boards]).encode("utf-8")).hexdigest()
+
+    def to_dict(self) -> dict[str, Any]:
+        """The plan as a page shows it before anything is sent. *words* are what a person is
+        asked with, naming every board's lines, and are empty when the plan is safe."""
+        from src.core import safety
+        danger = self.worst_danger
+        to_send = "\n".join([self.action.label, *(
+            f"{c.port} ({c.firmware}): {' ; '.join(c.lines)}" for c in self.concrete)])
+        return {
+            "verb": self.action.verb.value,
+            "label": self.action.label,
+            "category": self.action.category.value,
+            "danger": danger,
+            "words": safety.lab_only_warning_text(to_send, danger) if danger else "",
+            "boards": [{"port": c.port, "firmware": c.firmware, "lines": list(c.lines),
+                        "danger": c.danger} for c in self.concrete],
+            "skipped": [{"port": port, "firmware": firmware, "reason": reason}
+                        for port, firmware, reason in self.skipped],
+        }
 
 
 @dataclass

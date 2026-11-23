@@ -2,6 +2,7 @@
 is sent and what the account says. Boards are stand-ins on ports of the real device manager."""
 from __future__ import annotations
 
+import dataclasses
 import threading
 import types
 
@@ -547,3 +548,81 @@ def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_n
 
 def test_a_broadcast_waits_ten_seconds_for_its_boards():
     assert broadcast.WAIT_SECONDS == 10.0
+
+
+# ── a plan shown and named ────────────────────────────────────────────
+
+def test_a_plan_is_shown_with_every_board_s_lines_and_the_ones_left_out(bench):
+    plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"), ("COM4", "flipper"))
+
+    shown = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.FIND_APS).to_dict()
+
+    assert shown == {
+        "verb": "find_aps", "label": "Find APs", "category": "scan", "danger": "", "words": "",
+        "boards": [
+            {"port": "COM1", "firmware": "marauder", "lines": ["scanall"], "danger": ""},
+            {"port": "COM2", "firmware": "ghost-esp", "lines": ["scanap"], "danger": ""},
+        ],
+        "skipped": [
+            {"port": "COM4", "firmware": "flipper", "reason": "unsupported by this firmware"},
+        ],
+    }
+
+
+def test_a_dangerous_plan_is_asked_about_in_words_that_name_every_board_s_lines(bench):
+    plugged(bench, ("COM2", "bw16"), ("COM3", "ghost-esp"))
+
+    shown = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()
+
+    assert (shown["category"], shown["danger"]) == ("attack", "lab-only")
+    assert [(b["port"], b["lines"], b["danger"]) for b in shown["boards"]] == [
+        ("COM2", ["AT+DEAUTHIDX=ALL"], "lab-only"),
+        ("COM3", ["select -a all", "attack -d"], "lab-only")]
+    assert shown["words"] == safety.lab_only_warning_text(
+        "Deauth All\n"
+        "COM2 (bw16): AT+DEAUTHIDX=ALL\n"
+        "COM3 (ghost-esp): select -a all ; attack -d", "lab-only")
+
+
+def test_an_illegal_board_is_asked_about_in_the_words_for_it(bench, monkeypatch):
+    bench.plug("COM1", "bluestress")
+    rows(monkeypatch, {BroadcastVerb.FIND_APS: ((), "START")})
+
+    shown = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.FIND_APS).to_dict()
+
+    assert shown["danger"] == "illegal-tx"
+    assert shown["words"].startswith("ILLEGAL TRANSMISSION WARNING")
+
+
+def test_the_same_boards_and_lines_give_the_same_signature(bench):
+    plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    again = eng.plan(BroadcastVerb.FIND_APS)
+    in_another_order = broadcast.BroadcastPlan(plan.action, list(reversed(plan.concrete)))
+
+    assert len(plan.signature) == 64 and int(plan.signature, 16) >= 0
+    assert again.signature == plan.signature == in_another_order.signature
+
+
+def test_another_board_another_line_or_another_intent_gives_another_signature(
+        bench, monkeypatch):
+    bench.plug("COM1", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    # Marauder scans for stations with the same line as for access points.
+    stations = eng.plan(BroadcastVerb.SCAN_STATIONS)
+    bench.plug("COM2", "ghost-esp")
+    more = eng.plan(BroadcastVerb.FIND_APS)
+    rows(monkeypatch, {BroadcastVerb.FIND_APS: ((), "scanap")})
+    other_line = eng.plan(BroadcastVerb.FIND_APS, ports=["COM1"])
+    board = plan.concrete[0]
+    other_firmware = broadcast.BroadcastPlan(plan.action, [dataclasses.replace(
+        board, firmware="ghost-esp")])
+    other_port = broadcast.BroadcastPlan(plan.action, [dataclasses.replace(board, port="COM9")])
+
+    assert stations.concrete[0].lines == board.lines
+    signatures = {p.signature for p in (plan, stations, more, other_line, other_firmware,
+                                        other_port)}
+    assert len(signatures) == 6
