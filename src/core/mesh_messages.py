@@ -193,6 +193,8 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
             raise MessageRefused("That is this node's own number.")
         if to not in {row["num"] for row in node["nodes"]}:
             raise MessageRefused(f"Node {mp.node_id_str(to)} is not in this node's list.")
+        if to < mp.MIN_NODE_NUM:
+            raise MessageRefused(f"Node {mp.node_id_str(to)} cannot be written to.")
     dest = mp.BROADCAST_NUM if to is None else to
     frame = StreamFramer.frame(mp.encode_text_message(text, channel=channel, dest=dest))
     if not store.reserve(port):

@@ -444,6 +444,19 @@ def test_a_node_that_is_not_in_the_list_is_refused():
         "Node !12345678 is not in this node's list. Nothing was sent.")
 
 
+@pytest.mark.parametrize("num", [1, 2, 3])
+def test_a_node_of_the_list_that_the_encoder_cannot_address_is_refused_not_raised(num):
+    rig = a_rig(neighbors=(PEER, num))
+    assert refused(rig, to=num) == (
+        f"Node !{num:08x} cannot be written to. Nothing was sent.")
+
+
+def test_the_lowest_node_number_the_encoder_takes_is_sent_to():
+    rig = a_rig(neighbors=(PEER, 3, 4))
+    rig.send(to=4)
+    assert what_went_out(rig)["packet"][2] == (mp.WT_I32, (4).to_bytes(4, "little"))
+
+
 def test_the_nodes_own_number_is_refused():
     assert refused(a_rig(), to=OWN) == "That is this node's own number. Nothing was sent."
 
