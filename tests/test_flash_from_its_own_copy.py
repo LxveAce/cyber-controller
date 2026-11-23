@@ -719,6 +719,48 @@ def test_a_refused_download_of_the_realtek_bundle_is_said_in_its_own_words_once(
     assert firmwares.said["first"].count(A_DEVICE) == 1
 
 
+#: The files of an AmebaD bundle, which Realtek's tool reads by these names from the folder it
+#: is handed (``rtl8720_backend.flash_ambd``).
+REALTEK_BUNDLE = {name: f"THE {name} OF THE BUNDLE ".encode() * 8 for name in (
+    "km0_boot_all.bin", "km4_boot_all.bin", "km0_km4_image2.bin",
+    "imgtool_flashloader_amebad.bin")}
+
+
+def test_the_realtek_tool_is_handed_a_folder_of_the_flashs_own_copies(monkeypatch, temp):
+    """Each kept file is replaced as soon as its download has given its file. The pin of each
+    is held against the copy, and the tool reads the copies."""
+    from src.core.backends import rtl8720_backend
+
+    serve(monkeypatch, {address("v1", name): body for name, body in REALTEK_BUNDLE.items()})
+    firmwares = Firmwares(monkeypatch, first=Release(*(
+        {"name": name, "url": address("v1", name), "sha256": hashlib.sha256(body).hexdigest()}
+        for name, body in REALTEK_BUNDLE.items())))
+    real_download, kept_in, handed = flash_core.download_to, [], []
+
+    def then_replaced(url, cache, name, on_line):
+        given = real_download(url, cache, name, on_line)
+        Path(cache, name).write_bytes(b"REPLACED BY ANOTHER FLASH")
+        kept_in.append(cache)
+        return given
+
+    def tool(port, bundle_dir, **options):
+        handed.append((bundle_dir, {name: Path(bundle_dir, name).read_bytes()
+                                    for name in os.listdir(bundle_dir)}))
+        return 0
+
+    monkeypatch.setattr(flash_core, "download_to", then_replaced)
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda *_a: "/opt/ImageTool")
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd", tool)
+
+    outcome = firmwares.flash("first", backend="rtl8720")
+
+    assert outcome == FlashOutcome(True, wrote=True)
+    (folder, files), = handed
+    assert files == REALTEK_BUNDLE, "the copies, and nothing else"
+    assert Path(folder).parent == temp and Path(folder) != Path(kept_in[0])
+    assert os.listdir(temp) == [], "and the folder is gone once the flash has ended"
+
+
 # -- a newer file that takes the kept one's place --------------------------------------------------
 
 def same(one, other) -> bool:

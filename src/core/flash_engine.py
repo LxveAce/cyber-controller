@@ -1952,8 +1952,10 @@ class FlashEngine:
 
     # ── RTL8720DN / BW16 (AmebaD ImageTool, not esptool) ─────────────
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_rtl8720(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         from src.core.backends import rtl8720_backend as rtl
 
@@ -1980,11 +1982,14 @@ class FlashEngine:
             except Exception as exc:
                 on_line(f"[rtl8720] could not resolve firmware bundle: {exc}")
                 return self._refused(progress, _release_not_fetched(exc))
-            bundle_dir = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
-            os.makedirs(bundle_dir, exist_ok=True)
+            kept_in = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
+            os.makedirs(kept_in, exist_ok=True)
             for a in assets:
                 try:
-                    p = flash_core.download_to(a["url"], bundle_dir, a["name"], on_line)
+                    # This flash's own copy of each file, in its folder, is what is checked, and
+                    # the tool is handed that folder.
+                    with flash_core.copies_into(scratch):
+                        p = flash_core.download_to(a["url"], kept_in, a["name"], on_line)
                 except flash_core.downloads.Refused as refused:
                     return self._refused(progress, str(refused))
                 except Exception as exc:
@@ -1998,6 +2003,7 @@ class FlashEngine:
                     except (OSError, ValueError) as exc:
                         on_line(f"[rtl8720] {exc}")
                         return self._refused(progress, _not_the_pinned_file(a["name"]))
+            bundle_dir = scratch
 
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).
