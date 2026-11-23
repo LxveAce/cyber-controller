@@ -26,6 +26,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web.app import create_app
+from tests.held_clock import HeldClock
 
 
 @pytest.fixture(autouse=True)
@@ -35,8 +36,8 @@ def _creds(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
 
 
-def _client(dm, fe=None):
-    app, _sio = create_app(dm, fe or FlashEngine(), EventBus(), TargetPool())
+def _client(dm, fe=None, **how):
+    app, _sio = create_app(dm, fe or FlashEngine(), EventBus(), TargetPool(), **how)
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
@@ -105,7 +106,7 @@ def test_flash_shares_the_per_ip_command_rate_limiter(monkeypatch):
     monkeypatch.setattr(fe, "load_profile", lambda path: object())
     monkeypatch.setattr(fe, "flash_outcome", lambda *a, **k: FlashOutcome(True))
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
-    client = _client(dm, fe)
+    client = _client(dm, fe, clock=HeldClock())
 
     for i in range(60):  # consume the whole per-IP budget via the sibling command endpoint
         r = _csrf(client, "/api/command", {"port": "COM5", "command": "x"})
