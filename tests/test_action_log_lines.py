@@ -10,6 +10,7 @@ import pytest
 
 from src.core.action_resolver import ActionResolver, execute_action
 from src.core.device_manager import Origin
+from src.models.action import TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import marauder
 
@@ -64,6 +65,22 @@ class FailsAt(StandIn):
         if len(self.sent) + 1 == self._at:
             raise OSError("the port went away")
         super().send_text(port, line, origin=origin, bound=bound)
+
+
+@pytest.mark.parametrize("command, word", [
+    ("scanap", "scanap"),
+    ("scanap\tHome Net 5G", "scanap"),
+    (" scanap Home Net 5G", "scanap"),
+    ("", ""),
+])
+def test_info_gets_the_first_word_whatever_space_ends_it(caplog, command, word):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+    action = TargetAction(name="Scan", command_template=command, description="")
+
+    execute_action(action, "COM3", StandIn(), origin=Origin.PERSON)
+
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert told == [f"Action sent to COM3: {word}"]
 
 
 @pytest.mark.parametrize("at, told", [(1, []), (2, ["Pre-command sent to COM3: ssid"])])
