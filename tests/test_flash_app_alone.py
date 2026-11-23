@@ -16,7 +16,13 @@ import pytest
 
 from src.core import flash_core
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
-from tests.esp_image_vectors import MIB, VectorPartition, binary_partition_table, esp_image_bytes
+from tests.esp_image_vectors import (
+    MIB,
+    VectorPartition,
+    binary_partition_table,
+    esp_image_bytes,
+    merged_image_bytes,
+)
 
 PORT = "PORT-OF-A-TEST"
 #: How the builds of the release v1.20.0 are named, before the board.
@@ -77,7 +83,7 @@ class Bench:
 
     def __init__(self, monkeypatch, tmp_path, board, builds, table):
         self.engine, self.ran, self.said, self.written = FlashEngine(), [], [], {}
-        self.fetched, self.downloaded, self.pinned = 0, [], []
+        self.fetched, self.downloaded, self.pinned, self.boot_files = 0, [], [], []
         self.builds = {f"{RELEASE}{part}.bin": data for part, data in builds.items()}
 
         def github_latest(api_url):
@@ -90,6 +96,16 @@ class Bench:
             self.downloaded.append(variant["name"])
             path = tmp_path / variant["name"]
             path.write_bytes(self.builds.get(variant["name"]) or build(ESP32, 0x1000))
+            return str(path)
+
+        def boot_file(url, cache, name, on_line):
+            """A file of the boot chain, from the firmware's tree: a bootloader for a classic
+            ESP32, a table, or the data that says which slot is started."""
+            self.boot_files.append(url)
+            path = tmp_path / name
+            path.write_bytes(esp_image_bytes(kind="bootloader", chip_id=ESP32, flash_size_code=2)
+                             if "bootloader" in name else DEFAULT_8MB if "partitions" in name
+                             else b"\x01\x00\x00\x00" + b"\xff" * 0x1FFC)
             return str(path)
 
         def run_stream(argv, on_line):
@@ -130,6 +146,7 @@ class Bench:
                             lambda port, on_line: flash_core.Board(*board))
         monkeypatch.setattr(flash_core, "_github_latest", github_latest)
         monkeypatch.setattr(flash_core, "download_variant_image", download)
+        monkeypatch.setattr(flash_core, "download_to", boot_file)
         monkeypatch.setattr(flash_core, "verify_sha256",
                             lambda path, sha256, on_line: self.pinned.append(Path(path).name))
         monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
@@ -334,3 +351,66 @@ def test_a_whole_image_asked_for_alone_with_the_erase_is_refused_for_the_erase(b
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", try_mode="full",
                                    message=NO_ERASE)
     assert b.fetched == 0 and b.ran == []
+
+
+# -- a build's own header, held against the board -------------------------------------------------
+
+def test_a_build_for_another_chip_is_not_flashed_in_full(bench):
+    """A name no rule of the profile places is taken for a classic ESP32's. The build's own
+    header says it was made for an ESP32-C5, and nothing is fetched or written for it."""
+    b = bench(board=("esp32", 4), builds={"next_board": build(C5, 0x1000)})
+
+    outcome = b.flash(flash_mode="full", variant="next_board")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
+        f"Nothing was written. {RELEASE}next_board.bin was built for an ESP32-C5, and the board "
+        f"on {PORT} is an ESP32."))
+    assert b.ran == [] and b.boot_files == [], "no boot chain is fetched for it"
+    assert b.said[-1] == (0, outcome.message)
+
+
+def test_a_build_for_another_chip_is_not_flashed_as_the_app_alone(bench):
+    b = bench(board=("esp32c5", 8), builds={"v8": build(ESP32, 0x1000)})
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app", message=(
+        f"Nothing was written. {RELEASE}v8.bin was built for an ESP32, and the board on {PORT} "
+        "is an ESP32-C5."))
+    assert b.ran == [], "the board's table is not read for it"
+
+
+def test_a_whole_image_for_another_chip_is_not_flashed(bench):
+    """esptool would write it: its bootloader lies 0x1000 in, where esptool looks at no
+    header."""
+    whole = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
+    b = bench(board=("esp32s3", 8), builds={"cardputer": whole})
+
+    outcome = b.flash(profile="m5gotchi")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. {RELEASE}cardputer.bin was built for an ESP32, and the board on "
+        f"{PORT} is an ESP32-S3."))
+    assert b.ran == []
+
+
+def test_a_build_that_names_no_chip_is_flashed_in_full(bench):
+    b = bench(board=("esp32", 4), builds={"old_hardware": b"\x00" * 4096})
+
+    outcome = b.flash(flash_mode="full", variant="old_hardware")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32", mode="full")
+    assert sorted(b.written) == ["0x1000", "0x10000", "0x8000", "0xe000"]
+
+
+def test_an_app_for_a_chip_with_a_number_nobody_knows_is_left_to_esptool(bench):
+    """Such an app names no chip here. esptool holds the number against the chip, and its
+    word is the last one."""
+    b = bench(board=("esp32c5", 8), builds={"v8": build(77, 0x1000)})
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert len(b.writes) == 1, "esptool is handed it"
+    assert outcome == FlashOutcome(False, wrote=True, chip="esp32c5", mode="app")
+    assert b.written == {}
+    assert any("is not an an ESP32-C5 image" in line for line in b.lines)

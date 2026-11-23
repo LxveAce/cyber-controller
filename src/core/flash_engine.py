@@ -1042,10 +1042,19 @@ class FlashEngine:
                     progress(0, "Flash failed")
                 return unwritten
 
+        # A build is placed by its name, and the build's own header names the chip it was made
+        # for. A name the profile cannot place, or a profile that is behind the release, is
+        # caught here before esptool starts. esptool refuses an app for another chip in words
+        # of its own, and looks at no header that lies 0x1000 into a whole image.
+        name = variant["name"]
+        with open(app_path, "rb") as file:
+            what = firmware_file.read(file.read(firmware_file.HEAD))
+        if what.chip and what.chip != chip:
+            return self._refused(
+                progress, _file_for_another_chip(name, what.chip, port, chip), chip=chip,
+                mode=mode if core.image_model == flash_core.IMAGE_MULTI else "")
+
         if mode == "app":
-            name = variant["name"]
-            with open(app_path, "rb") as file:
-                what = firmware_file.read(file.read(firmware_file.HEAD))
             if what.kind != firmware_file.APP:
                 return self._refused(
                     progress, _build_not_an_app(name, what.found or f"a {what.kind}"),
