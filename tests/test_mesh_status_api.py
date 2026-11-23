@@ -505,6 +505,11 @@ def test_radio_labels_come_from_the_codes_the_node_reports():
             ({"region": True, "modem_preset": "4"}, {"region": None, "preset": None})):
         got = build_status(_p(_snap(lora_config={**lora, "use_preset": True})), now=NOW)["radio"]
         assert got == {**radio, "custom": False}
+    # Only a use_preset that is true names a preset: the decoder gives a bool, nothing else.
+    for use_preset in (False, None, 1, "yes"):
+        got = build_status(_p(_snap(lora_config={"region": 1, "modem_preset": 0,
+                                                  "use_preset": use_preset})), now=NOW)["radio"]
+        assert got == {"region": "US", "preset": None, "custom": True}, use_preset
     for lora in (None, [], "US"):
         assert build_status(_p(_snap(lora_config=lora)), now=NOW)["radio"] == {
             "region": None, "preset": None, "custom": None}
