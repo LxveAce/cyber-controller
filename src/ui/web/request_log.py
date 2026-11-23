@@ -11,6 +11,13 @@ from flask import Flask, Response, request
 
 log = logging.getLogger(__name__)
 
+#: An arbitrary method can inject control characters or extra lines into the logs.
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+def _method() -> str:
+    return request.method if request.method in _METHODS else "OTHER"
+
 
 def _rule() -> str:
     return request.url_rule.rule if request.url_rule is not None else "(no route)"
@@ -33,11 +40,11 @@ def register(app: Flask) -> None:
     def _log_request(response: Response) -> Response:
         # Routine polls would crowd errors out of the recent log.
         level = logging.INFO if response.status_code >= 400 else logging.DEBUG
-        log.log(level, "%s %s %s %s", request.method, _rule(), response.status_code, _where())
+        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code, _where())
         return response
 
     # Flask's default exception logger includes the actual path values.
     def log_exception(exc_info) -> None:
-        app.logger.error("Exception on %s [%s]", _rule(), request.method, exc_info=exc_info)
+        app.logger.error("Exception on %s [%s]", _rule(), _method(), exc_info=exc_info)
 
     app.log_exception = log_exception
