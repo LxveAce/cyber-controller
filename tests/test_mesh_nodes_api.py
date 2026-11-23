@@ -5,6 +5,8 @@ position and channels carry a key, as a node sends them, and no answer may hold 
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("flask")
@@ -34,9 +36,10 @@ NOTES = [
 
 
 def a_node(num, long_name, short_name, *, hw=43, role=None, snr=None, last_heard=None,
-           battery=None, voltage=None, hops=None, mqtt=False):
+           battery=None, voltage=None, hops=None, mqtt=False, node_id=None):
     """A NodeInfo as a node sends it, with a position and an altitude."""
-    user = (mp.field_bytes(1, mp.node_id_str(num).encode()) + mp.field_bytes(2, long_name.encode())
+    user = (mp.field_bytes(1, (node_id or mp.node_id_str(num)).encode())
+            + mp.field_bytes(2, long_name.encode())
             + mp.field_bytes(3, short_name.encode()))
     if hw is not None:
         user += mp.field_varint(5, hw)
@@ -186,3 +189,96 @@ def test_the_list_needs_a_signed_in_session_and_writes_nothing(mesh_app):
     _nodes(client)
     assert client.post("/api/mesh/nodes").status_code in (400, 405)
     assert conn.written == written
+
+
+# -- what another radio sends -------------------------------------------------------------------
+
+
+def strict_json(text):
+    """What a page's JSON reader reads: NaN and infinity are no JSON."""
+    def refuse(token):
+        raise ValueError(f"{token} is not JSON")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+def the_list_as_a_page_reads_it(client):
+    response = client.get("/api/mesh/nodes")
+    assert response.status_code == 200
+    return strict_json(response.get_data(as_text=True))
+
+
+@pytest.mark.parametrize("snr", [float("nan"), float("inf"), float("-inf")])
+def test_a_signal_that_is_no_number_is_none_and_the_answer_is_json(mesh_app, snr):
+    _, client, hub = mesh_app
+    _burst(_plug(hub, "COM-MESH"), others=[a_node(PEER, "Hill Relay", "HR", snr=snr, hops=2)])
+    (near,) = [n for n in the_list_as_a_page_reads_it(client)["nodes"] if n["num"] == PEER]
+    assert (near["snr_db"], near["hops_away"], near["long_name"]) == (None, 2, "Hill Relay")
+    status = client.get("/api/mesh/status")
+    assert strict_json(status.get_data(as_text=True))["mesh"] == {
+        "nodes_known": 1, "heard_directly": 0}
+
+
+def _row_of(client, num):
+    (row,) = [n for n in the_list_as_a_page_reads_it(client)["nodes"] if n["num"] == num]
+    return row
+
+
+def test_a_node_that_sends_numbers_and_names_out_of_range_is_given_with_none_for_each(mesh_app):
+    _, client, hub = mesh_app
+    _burst(_plug(hub, "COM-MESH"), others=[
+        a_node(PEER, "L" * 257, "HR", hops=256, snr=6.5),
+        a_node(FAR, "Far", "S" * 257),
+        a_node(0x2222, "Id", "ID", node_id="!" + "f" * 256)])
+    near, far, odd = (_row_of(client, num) for num in (PEER, FAR, 0x2222))
+    assert (near["long_name"], near["hops_away"], near["snr_db"]) == (None, None, 6.5)
+    assert (far["short_name"], far["long_name"]) == (None, "Far")
+    assert (odd["node_id"], odd["short_name"]) == (None, "ID")
+
+
+def test_a_name_of_the_longest_length_and_hops_of_the_most_are_given(mesh_app):
+    _, client, hub = mesh_app
+    _burst(_plug(hub, "COM-MESH"), others=[a_node(PEER, "L" * 256, "HR", hops=255),
+                                           a_node(FAR, "Far", "S" * 256)])
+    near, far = _row_of(client, PEER), _row_of(client, FAR)
+    assert (near["long_name"], near["hops_away"], far["short_name"]) == ("L" * 256, 255, "S" * 256)
+
+
+def test_a_channel_named_at_length_is_given_with_no_name(mesh_app):
+    _, client, hub = mesh_app
+    _burst(_plug(hub, "COM-MESH"), others=[a_keyed_channel(1, "C" * 257, 2)])
+    channel = the_list_as_a_page_reads_it(client)["channels"][1]
+    assert channel == {"index": 1, "name": None, "role": "SECONDARY"}
+
+
+class _Hub:
+    def __init__(self, row):
+        self.row = row
+
+    def mesh_ports(self):
+        return ["COM-MESH"]
+
+    def mesh_snapshot(self, port):
+        return {"my_node_num": 7, "config_complete": True, "retired": False,
+                "config_status": {"state": "ready", "inventory_stale": False,
+                                  "resync_required": False, "inventory_confirmed": True},
+                "transport_status": {"bound": True, "retired": False, "cleanup_pending": False,
+                                     "input_lost": False},
+                "nodes": [{"num": 7, "node_id": "!00000007", "long_name": "Own", "short_name": "O",
+                           "hw_model": None, "role": None, "snr": None, "last_heard": 0,
+                           "battery": None, "voltage": None, "hops_away": None, "via_mqtt": False,
+                           "is_local": True}, self.row],
+                "channels": [], "last_word_epoch": 1}
+
+
+@pytest.mark.parametrize("heard, said", [
+    (1_700_000_000, 1_700_000_000), (0, None), (None, None), (float("nan"), None),
+    (float("inf"), None), (-5, None), (1 << 32, None), (True, None), ("later", None)])
+def test_the_time_a_node_was_heard_is_a_whole_second_in_range_or_none(heard, said):
+    from src.ui.web.mesh_status_api import nodes_for
+
+    row = {"num": 9, "node_id": "!00000009", "long_name": "Far", "short_name": "F",
+           "hw_model": None, "role": None, "snr": None, "last_heard": heard, "battery": None,
+           "voltage": None, "hops_away": None, "via_mqtt": False, "is_local": False}
+    answer = nodes_for(_Hub(row), None, now=10)
+    assert answer["nodes"][1]["last_heard_epoch"] == said

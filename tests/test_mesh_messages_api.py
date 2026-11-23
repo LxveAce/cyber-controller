@@ -6,6 +6,8 @@ node sends. No port is opened. A write the app makes goes through the device man
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("flask")
@@ -19,6 +21,7 @@ from src.protocols.stream_framer import StreamFramer  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
 from tests.held_clock import HeldClock  # noqa: E402
 from tests.test_mesh_messages import an_event  # noqa: E402
+from tests.test_mesh_nodes_api import strict_json  # noqa: E402
 from tests.test_mesh_status_api import (  # noqa: E402
     OWN,
     _burst,
@@ -37,11 +40,11 @@ NAME_THE_NODE = "Name the node by its id, such as !043ae298."
 NAME_THE_CHANNEL = "Name the channel by its number, such as 0."
 
 
-def a_text(text, *, sender=PEER, to=mp.BROADCAST_NUM, channel=0, packet_id=7):
+def a_text(text, *, sender=PEER, to=mp.BROADCAST_NUM, channel=0, packet_id=7, snr=6.25):
     """A text packet as a node hands it to the app."""
     data = mp.field_varint(1, mp.TEXT_MESSAGE_APP) + mp.field_bytes(2, text.encode("utf-8"))
     packet = (mp.field_fixed32(1, sender) + mp.field_fixed32(2, to) + mp.field_varint(3, channel)
-              + mp.field_bytes(4, data) + mp.field_fixed32(6, packet_id) + _float(8, 6.25)
+              + mp.field_bytes(4, data) + mp.field_fixed32(6, packet_id) + _float(8, snr)
               + mp.field_varint(12, (1 << 64) - 90))
     return StreamFramer.frame(mp.field_bytes(2, packet))
 
@@ -182,6 +185,18 @@ def test_the_list_needs_a_signed_in_session(rig):
     _plug(rig.hub, PORT)
     response = rig.app.test_client().get("/api/mesh/messages", query_string={"port": PORT})
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("snr", [float("nan"), float("inf"), float("-inf")])
+def test_a_signal_that_is_no_number_is_kept_as_none_and_every_answer_is_json(rig, snr):
+    conn = _plug(rig.hub, PORT)
+    conn.feed(a_text("hello", snr=snr))
+    response = rig.client.get("/api/mesh/messages", query_string={"port": PORT})
+    (message,) = strict_json(response.get_data(as_text=True))["messages"]
+    assert (message["rx_snr"], message["rx_rssi"], message["text"]) == (None, -90, "hello")
+    ((name, payload),) = mesh_events(rig)
+    assert name == "mesh_message" and strict_json(json.dumps(payload))["message"] == message
+    assert rig.store.messages(PORT)["messages"] == [message]
 
 
 def test_after_the_app_closes_a_message_is_no_longer_kept(rig):

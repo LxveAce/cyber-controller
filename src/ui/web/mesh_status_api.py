@@ -218,20 +218,24 @@ def nodes_for(hub: Any, port: Optional[str], *, now: Any) -> Dict[str, Any]:
         return {**status, "port": port}
     return {"available": True, "port": port, "my_node_num": snap["my_node_num"],
             "nodes": [_node(row) for row in snap["nodes"]],
-            "channels": [{"index": row["index"], "name": row["name"],
+            "channels": [{"index": row["index"], "name": _bounded_text(row["name"]),
                           "role": _CHANNEL_ROLES[row["role"]]}
                          for row in snap["channels"] if row["role"] in _CHANNEL_ROLES],
             "notes": list(NODE_NOTES)}
 
 
 def _node(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A node as the list gives it. What the node's radio sent is held to what the status holds
+    it to: a number that is finite and in its range, a name of bounded length, or none."""
     hw_model, role = row["hw_model"], row["role"]
-    return {"num": row["num"], "node_id": row["node_id"], "long_name": row["long_name"],
-            "short_name": row["short_name"],
+    return {"num": row["num"], "node_id": _bounded_text(row["node_id"]),
+            "long_name": _bounded_text(row["long_name"]),
+            "short_name": _bounded_text(row["short_name"]),
             "hardware": None if hw_model is None else hardware_model_name(hw_model),
             "role": None if role is None else role_name(role),
-            "hops_away": row["hops_away"], "via_mqtt": row["via_mqtt"], "snr_db": row["snr"],
-            "last_heard_epoch": row["last_heard"] or None,
+            "hops_away": _whole_number(row["hops_away"], maximum=255),
+            "via_mqtt": row["via_mqtt"], "snr_db": _finite_number(row["snr"]),
+            "last_heard_epoch": _whole_number(row["last_heard"]) or None,
             "battery": _battery(_readings(row).get(ReadingKind.BATTERY)),
             "is_local": row["is_local"]}
 
