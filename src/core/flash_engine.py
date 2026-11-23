@@ -509,10 +509,14 @@ def _uf2_copy_stopped(drive: str, why) -> str:
 
 
 #: The names of the folders flashes work in, before what ``tempfile`` adds: of a build of a
-#: firmware in the list, of a file of the person's own, and of the two tools that make files
-#: of their own there. A folder is made under no other name (``_in_a_scratch_folder``).
-_SCRATCH_NAMES = _A_BUILD, _A_FILE, _A_FLIPPER_PACKAGE, _AN_NRF_PACKAGE = (
-    "cc-flash-", "cc-file-", "cc-flipper-fw-", "cc_nrf_dfu_")
+#: firmware in the list, of a file of the person's own, of the two tools that make files of
+#: their own there, and of a Dead Man's Switch bundle. A folder is made under no other name
+#: (``_in_a_scratch_folder``, and where that does not reach, ``qflipper_tool.flash_bundle``
+#: and ``flash_core.flash_suicide``).
+_A_BUILD, _A_FILE, _AN_NRF_PACKAGE = "cc-flash-", "cc-file-", "cc_nrf_dfu_"
+_A_FLIPPER_PACKAGE = qflipper_tool.PACKAGE_FOLDER
+_SCRATCH_NAMES = (_A_BUILD, _A_FILE, _A_FLIPPER_PACKAGE, _AN_NRF_PACKAGE,
+                  flash_core.STAGED_BUNDLE_FOLDER)
 #: A folder a flash made, by its whole name: ``tempfile`` adds eight signs of its own
 #: (``_RandomNameSequence``), and a folder of another name is none of the app's.
 _A_FLASHS_FOLDER = re.compile(

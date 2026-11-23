@@ -11,9 +11,11 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import queue
 import shutil
+import tarfile
 import tempfile
 import threading
 import time
@@ -1007,7 +1009,7 @@ A_DAY = 24 * 60 * 60
 #: The folders the app makes for its flashes, as ``tempfile`` names them: the name, then eight
 #: signs of ``abcdefghijklmnopqrstuvwxyz0123456789_`` (``tempfile._RandomNameSequence``).
 FLASHES = ("cc-flash-a1b2c3d4", "cc-file-zz_09xyz", "cc-flipper-fw-00000000",
-           "cc_nrf_dfu_k3_m4n5p")
+           "cc_nrf_dfu_k3_m4n5p", "suicide_stage_ab12cd34")
 
 
 def left(temp: Path, name: str, age: float) -> Path:
@@ -1096,6 +1098,85 @@ def test_a_folder_a_flash_left_that_cannot_be_removed_changes_nothing(monkeypatc
     assert tried and held.exists() and not any(folder.exists() for folder in removed)
     assert not any(held.name in message for message in firmwares.said["first"]), (
         "nothing of it is said to the person")
+
+
+def a_dead_mans_switch_bundle(monkeypatch, tmp_path) -> tuple:
+    """The flash of a Dead Man's Switch bundle, which copies each image into a folder of its
+    own and checks it there. esptool is stood in for."""
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "app.bin").write_bytes(APP)
+    (bundle / "bundle.json").write_text(json.dumps({
+        "schema": "suicide-marauder/bundle@1", "chip": "esp32", "files": [
+            {"file": "app.bin", "offset_hex": "0x10000",
+             "sha256": hashlib.sha256(APP).hexdigest()}]}), encoding="utf-8")
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line: started.append(list(argv)) or 0)
+    return (lambda: flash_core.flash_suicide("PORT-OF-A-TEST", "esp32", str(bundle),
+                                             lambda line: None),
+            lambda: started[0][-1], flash_core.__name__)
+
+
+def a_flipper_package(monkeypatch, tmp_path) -> tuple:
+    """The flash of a Flipper package by qflipper_tool, which takes the firmware out of the
+    package into a folder of its own. qFlipper-cli is stood in for."""
+    from src.core import qflipper_tool
+
+    package = tmp_path / "f7-update.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        info = tarfile.TarInfo("f7-update/firmware.dfu")
+        info.size = len(b"DFU OF A TEST")
+        tar.addfile(info, io.BytesIO(b"DFU OF A TEST"))
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a, **k: qflipper_tool.QFlipperTools(
+        cli="qFlipper-cli", gui=None, source="provisioned"))
+    started = []
+    return (lambda: qflipper_tool.flash_bundle(
+                str(package), lambda line: None,
+                runner=lambda argv, on_line: started.append(list(argv)) or 0),
+            lambda: started[0][4], qflipper_tool.__name__)
+
+
+#: The flashes that make a folder of their own outside the engine, which cannot reach them.
+OUTSIDE = {"a Dead Man's Switch bundle": a_dead_mans_switch_bundle,
+           "a Flipper package by qflipper_tool": a_flipper_package}
+
+
+@pytest.mark.parametrize("flash", sorted(OUTSIDE))
+def test_a_flash_outside_the_engine_makes_its_folder_under_a_name_of_the_list(
+        monkeypatch, tmp_path, temp, flash):
+    flashing, handed, _logger = OUTSIDE[flash](monkeypatch, tmp_path)
+
+    assert flashing() == 0
+    folder = Path(handed()).parent
+    assert folder.parent == temp and flash_engine._A_FLASHS_FOLDER.fullmatch(folder.name), (
+        "a folder of it that is left is removed a day later")
+    assert os.listdir(temp) == []
+
+
+@pytest.mark.parametrize("flash", sorted(OUTSIDE))
+def test_a_folder_of_a_flash_outside_the_engine_that_cannot_be_removed_is_logged(
+        monkeypatch, tmp_path, temp, caplog, flash):
+    import logging
+
+    flashing, _handed, logger = OUTSIDE[flash](monkeypatch, tmp_path)
+    real_rmtree, left = shutil.rmtree, []
+
+    def held(path, *args, ignore_errors=False, **options):
+        if Path(path).parent != temp:
+            return real_rmtree(path, *args, ignore_errors=ignore_errors, **options)
+        left.append(str(path))
+        if not ignore_errors:
+            raise PermissionError(13, "The process cannot access the file because it is being "
+                                      "used by another process", str(path))
+
+    monkeypatch.setattr(shutil, "rmtree", held)
+    with caplog.at_level(logging.WARNING, logger):
+        assert flashing() == 0
+
+    assert len(left) == 1 and os.listdir(temp) == [os.path.basename(left[0])]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"the folder {left[0]} of a flash could not be removed, and is left"]
 
 
 def test_a_temp_folder_that_cannot_be_listed_changes_nothing(monkeypatch, temp):

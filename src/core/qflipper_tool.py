@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -50,6 +51,13 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 Line = Callable[[str], None]
+
+log = logging.getLogger(__name__)
+
+#: The name of the folder a package's firmware is taken out into for a flash, before what
+#: ``tempfile`` adds. It is one of the names of the folders of flashes
+#: (``flash_engine._SCRATCH_NAMES``), so that one that is left is removed a day later.
+PACKAGE_FOLDER = "cc-flipper-fw-"
 
 #: The Flipper update server index. Lists every qFlipper channel + per-target download + SHA-256.
 _DIRECTORY_URL = "https://update.flipperzero.one/qFlipper/directory.json"
@@ -465,7 +473,7 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
         cleanup = None
     elif lower.endswith((".tgz", ".tar.gz")):
         try:
-            tmpdir = tempfile.mkdtemp(prefix="cc-flipper-fw-")
+            tmpdir = tempfile.mkdtemp(prefix=PACKAGE_FOLDER)
             dfu = extract_firmware_dfu(path, tmpdir)
             cleanup = tmpdir
         except Exception as exc:  # noqa: BLE001
@@ -481,7 +489,12 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
         rc = run(build_firmware_argv(cli, dfu), on_line)
     finally:
         if cleanup:
-            shutil.rmtree(cleanup, ignore_errors=True)
+            try:
+                shutil.rmtree(cleanup)
+            except OSError:
+                # A scanner can hold a file open just after the tool read it.
+                log.warning("the folder %s of a flash could not be removed, and is left",
+                            cleanup, exc_info=True)
     if rc != 0:
         on_line(f"[error] qFlipper-cli exited {rc} — firmware not flashed")
     return rc
