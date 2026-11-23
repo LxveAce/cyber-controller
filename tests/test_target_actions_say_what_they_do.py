@@ -96,6 +96,7 @@ def test_every_action_that_sends_select_says_that_it_switches_the_mark():
     assert sorted(selecting) == ["Deauth AP", "Deauth Client's AP", "Probe Flood"]
     for action in selecting.values():
         assert action.description.endswith(". " + SWITCHES), action.name
+        assert action.requires_selection is True, action.name
 
 
 def test_what_a_board_offers_says_that_select_switches_the_mark():
@@ -272,6 +273,7 @@ def test_a_refused_character_in_the_command_itself_leaves_the_action_out(monkeyp
     _with_table(monkeypatch, TargetAction("Join", 'join "{ssid}"', "Join this network",
                                           ActionCategory.UTILITY, refuse_value="'\""))
     assert _offered(_network(ssid="Bob's")) == {}
+    assert _offered(_network(ssid='Say "hi"')) == {}
     assert _offered(_network(ssid="Bobs"))["COM3"]["Join"].lines == ('join "Bobs"',)
 
 
