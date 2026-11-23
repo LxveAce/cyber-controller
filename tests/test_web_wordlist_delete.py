@@ -129,6 +129,15 @@ def test_the_request_token_and_a_sign_in_are_needed(folder, rig):
     assert os.listdir(folder) == ["mine.txt"]
 
 
+def test_only_a_delete_removes_a_list(folder, rig):
+    (folder / "mine.txt").write_text("one\n", encoding="utf-8")
+    one = rig()
+
+    for method in (one.client.get, one.client.post, one.client.put):
+        assert method("/api/wordlists/mine.txt", headers=TOKEN).status_code == 405
+    assert os.listdir(folder) == ["mine.txt"]
+
+
 def test_a_list_the_system_refuses_to_delete_is_409_with_the_systems_words(
         folder, rig, monkeypatch):
     (folder / "mine.txt").write_text("one\n", encoding="utf-8")
