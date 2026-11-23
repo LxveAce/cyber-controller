@@ -91,13 +91,17 @@ def _seen(held: _Live | _Unsaved) -> tuple[list[Sighting], int]:
     return (survey.sightings, survey.not_kept) if survey else ([], 0)
 
 
-def _not_saved(scan: Scan, error: OSError) -> Scan:
-    """*scan* as it is held when a write of it was refused: with the system's reason, which has
-    no path in it."""
-    reason = error.strerror or "a system error"
+def _not_saved(scan: Scan, error: Exception) -> Scan:
+    """*scan* as it is held when a write of it failed: with the reason in plain words, which
+    has no path in it."""
+    if isinstance(error, OSError):
+        reason = f"The system said: {error.strerror or 'a system error'}."
+    elif isinstance(error, ValueError):
+        reason = "The app could not use the scan's files."
+    else:
+        reason = "The app stopped on an internal error."
     return replace(scan, saved=False, problem=(
-        f"This scan's results could not be saved. The system said: {reason}. "
-        "They are kept until the app closes."))
+        f"This scan's results could not be saved. {reason} They are kept until the app closes."))
 
 
 def _progress(value) -> dict:
@@ -369,13 +373,17 @@ class ReconService:
 
     def _try_unsaved(self, scan_id: str) -> Scan:
         """One try to save a scan that ended and could not be saved. A scan that is saved is no
-        longer held. The record comes back as it is after the try."""
+        longer held. Whatever goes wrong is kept to this scan: it stays held, with the reason,
+        and the scan or the close that made the try goes on. The record comes back as it is
+        after the try."""
         held = self._unsaved[scan_id]
         saved = replace(held.scan, saved=True, problem="")
         try:
             self._save_sightings(scan_id, held.survey)
             self.store.save(saved)
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001 -- another scan's save must not end with it
+            if not isinstance(error, (OSError, ValueError)):
+                log.exception("scan %s: the try to save it again stopped on an error", scan_id)
             held.scan = _not_saved(saved, error)
             return self._copy(held)
         del self._unsaved[scan_id]

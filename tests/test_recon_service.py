@@ -22,6 +22,7 @@ from tests.recon_fakes import (
     NMAP,
     ONE_HOST_XML,
     Engine,
+    Clock,
     StoreWrites,
     host,
     waits_not_made,
@@ -810,3 +811,111 @@ def test_a_new_scan_is_refused_while_eight_could_not_be_saved_and_none_is_droppe
     writes.refuse = ()
     service.close()
     wait_for(service, start_builtin(service).id, "done")
+
+
+def a_kept_scan_that_the_store_cannot_use(tmp_path, engine, monkeypatch, error, **kwargs):
+    """A scan that ended and could not be saved, and then a disk that takes writes: but the
+    store raises *error* for that one scan, as it does for a folder that has become a link."""
+    service, scan_id, writes = a_scan_that_ended_and_could_not_be_saved(
+        tmp_path, engine, **kwargs)
+    writes.refuse = ()
+    tried = []
+
+    def save(scan, output=None):
+        if scan.id == scan_id:
+            tried.append(scan.id)
+            raise error
+        writes(scan, output)
+
+    monkeypatch.setattr(service.store, "save", save)
+    return service, scan_id, tried, writes
+
+
+def test_the_trouble_of_one_kept_scan_does_not_end_the_scan_that_is_saving(
+        tmp_path, engine, waits, monkeypatch):
+    service, kept_id, tried, _writes = a_kept_scan_that_the_store_cannot_use(
+        tmp_path, engine, monkeypatch, ValueError("The scan folder must be a direct child."),
+        clock=Clock(step=service_module.HOSTS_SAVE_INTERVAL_S + 1))
+    before = service.get(kept_id)[0]
+    engine.release.clear()
+    engine.entered.clear()
+    engine.hosts = [host("10.0.0.9")]
+
+    running = start_builtin(service)
+    assert engine.entered.wait(5), "the scan was ended by the trouble of the kept one"
+    engine.release.set()
+    done = wait_for(service, running.id, "done")
+
+    assert (done.message, [h.key for h in done.hosts]) == ("", ["10.0.0.9"])
+    assert tried, "the kept scan was tried"
+    kept = service.get(kept_id)[0]
+    assert kept == replace(before, problem=(
+        "This scan's results could not be saved. The app could not use the scan's files. "
+        "They are kept until the app closes."))
+    assert service.engines("")["unsaved_scans"] == 1
+
+
+def test_the_trouble_of_one_kept_scan_does_not_stop_the_end_of_another_scan(
+        tmp_path, engine, waits, monkeypatch):
+    service, kept_id, tried, _writes = a_kept_scan_that_the_store_cannot_use(
+        tmp_path, engine, monkeypatch, ValueError("The scan folder must be a direct child."))
+    thread_errors = []
+    monkeypatch.setattr(threading, "excepthook", thread_errors.append)
+
+    other = start_builtin(service)
+    wait_for(service, other.id, "done")
+
+    assert thread_errors == [], "the end of the scan was cut short"
+    assert tried and service.get(kept_id)[0].saved is False
+    assert ReconService(ScanStore(tmp_path / "scans")).get(other.id)[0].saved is True
+
+
+@pytest.mark.parametrize("error, words", [
+    (ValueError("The scan folder must be a direct child of C:/scans."),
+     "The app could not use the scan's files."),
+    (RuntimeError("a bug of ours in C:/scans"), "The app stopped on an internal error."),
+    (PermissionError(13, "Access is denied", "C:/scans/x"), "The system said: Access is denied.")])
+def test_a_kept_scan_that_a_try_of_it_cannot_save_stays_kept_and_says_why_without_a_path(
+        tmp_path, engine, waits, monkeypatch, error, words):
+    service, scan_id, _tried, _writes = a_kept_scan_that_the_store_cannot_use(
+        tmp_path, engine, monkeypatch, error)
+
+    scan = service.save_again(scan_id)
+
+    assert scan == service.get(scan_id)[0]
+    assert (scan.state, scan.saved, [h.key for h in scan.hosts]) == ("done", False, ["10.0.0.5"])
+    assert scan.problem == f"This scan's results could not be saved. {words} They are kept " \
+        "until the app closes."
+    assert "C:/" not in scan.problem
+
+
+def test_an_error_of_ours_in_the_try_of_a_kept_scan_is_logged_with_its_traceback(
+        tmp_path, engine, waits, monkeypatch, caplog):
+    service, scan_id, _tried, _writes = a_kept_scan_that_the_store_cannot_use(
+        tmp_path, engine, monkeypatch, RuntimeError("a bug of ours"))
+    caplog.clear()
+
+    with caplog.at_level("ERROR", logger=service_module.log.name):
+        service.save_again(scan_id)
+
+    assert [(r.levelno, r.getMessage(), r.exc_info[0]) for r in caplog.records] == [
+        (logging.ERROR, f"scan {scan_id}: the try to save it again stopped on an error",
+         RuntimeError)]
+
+
+def test_closing_goes_on_when_the_try_of_one_kept_scan_raises(
+        tmp_path, engine, waits, monkeypatch, caplog):
+    service, first, _tried, writes = a_kept_scan_that_the_store_cannot_use(
+        tmp_path, engine, monkeypatch, ValueError("The scan folder must be a direct child."))
+    writes.refuse = range(1, 1000)
+    second = start_builtin(service).id
+    wait_for(service, second, "done")
+    writes.refuse = ()
+    caplog.clear()
+
+    with caplog.at_level("WARNING", logger=service_module.log.name):
+        service.close()
+
+    assert [r.getMessage() for r in caplog.records] == [
+        f"scan {first}: the result could not be saved when the app closed"]
+    assert {scan.id: scan.saved for scan in service.list()} == {first: False, second: True}

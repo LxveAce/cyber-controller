@@ -1265,3 +1265,25 @@ def test_a_sweep_s_hosts_are_in_the_inventory_and_in_its_exports(rig):
     assert as_json["sightings"] == []
     assert as_csv.split("\r\n")[0].startswith("address,hostname") and "192.168.1.7" in as_csv
     assert as_xml.status_code == 404 and as_xml.get_json()["error"] == "no_xml"
+
+
+def test_a_scan_the_store_cannot_use_is_answered_as_not_saved_when_a_person_asks(
+        rig, monkeypatch):
+    scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    writes.refuse = ()
+    keeps = rig.service.store.save
+
+    def save(scan_again, output=None):
+        raise ValueError("The scan folder must be a direct child of C:/scans.")
+
+    monkeypatch.setattr(rig.service.store, "save", save)
+
+    response = rig.post(f"/api/recon/scans/{scan['id']}/save")
+
+    assert response.status_code == 200
+    answer = response.get_json()["scan"]
+    assert (answer["state"], answer["saved"], answer["problem"]) == ("done", False, (
+        "This scan's results could not be saved. The app could not use the scan's files. "
+        "They are kept until the app closes."))
+    monkeypatch.setattr(rig.service.store, "save", keeps)
+    assert rig.post(f"/api/recon/scans/{scan['id']}/save").get_json()["scan"]["saved"] is True
