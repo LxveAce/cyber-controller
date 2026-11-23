@@ -5,15 +5,18 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from src.core import safety
 from src.core.device_manager import Origin
-from src.models.action import TargetAction
+from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target
 from src.protocols import get_protocol_module
 
 if TYPE_CHECKING:
     from src.core.device_manager import DeviceManager
+    from src.models.device import Device
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +24,33 @@ log = logging.getLogger(__name__)
 # SerialConnection.write()'s injection guard (ValueError) on a {ssid}-bearing action. Strip them here so
 # the resolver render path matches the sibling sanitizers (device_tab._sanitize_arg, _sanitize_value).
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class OfferedAction:
+    """One action a board offers for a target, as it would be run now."""
+
+    name: str
+    category: ActionCategory
+    description: str
+    #: The pre-commands and then the command, with the target's values filled in: exactly what
+    #: would be written to the board, line by line.
+    lines: tuple[str, ...]
+    danger: str
+    needs_argument: bool
+    #: The lines carry the number the board gave the target in its own last scan.
+    uses_index: bool
+    chain_events: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PortActions:
+    """What the board on one port offers for a target. *firmware* is the name its actions and
+    their danger were read with."""
+
+    port: str
+    firmware: str
+    actions: tuple[OfferedAction, ...]
 
 
 class ActionResolver:
@@ -48,17 +78,47 @@ class ActionResolver:
         """
         result: dict[str, list[TargetAction]] = {}
         for device in self._dm.list_connected():
-            protocol_mod = get_protocol_module(device.firmware or device.name)
-            if protocol_mod is None:
-                continue
-            actions = getattr(protocol_mod, "TARGET_ACTIONS", {})
-            matching = actions.get(target.target_type, [])
-            usable = [a for a in matching if self._action_applicable(a, device, target)]
+            usable = self._usable(device, device.firmware or device.name, target)
             if usable:
                 result[device.port] = [
                     self._render_action(a, target) for a in usable
                 ]
         return result
+
+    def offers(self, target: Target) -> list[PortActions]:
+        """What each connected board offers for *target*, in the order the boards are listed. A
+        board that offers nothing is left out. Filtered and rendered as :meth:`resolve` does."""
+        offers = []
+        for device in self._dm.list_connected():
+            firmware = device.firmware or device.name
+            actions = tuple(self._offer(a, target, firmware)
+                            for a in self._usable(device, firmware, target))
+            if actions:
+                offers.append(PortActions(device.port, firmware, actions))
+        return offers
+
+    def _usable(self, device: Device, firmware: str, target: Target) -> list[TargetAction]:
+        """The actions of *firmware*'s table for *target* that *device* may offer."""
+        protocol_mod = get_protocol_module(firmware)
+        if protocol_mod is None:
+            return []
+        actions = getattr(protocol_mod, "TARGET_ACTIONS", {})
+        return [a for a in actions.get(target.target_type, [])
+                if self._action_applicable(a, device, target)]
+
+    def _offer(self, action: TargetAction, target: Target, firmware: str) -> OfferedAction:
+        rendered = self._render_action(action, target)
+        lines = (*rendered.pre_commands, rendered.command_template)
+        return OfferedAction(
+            name=action.name,
+            category=action.category,
+            description=action.description,
+            lines=lines,
+            danger=safety.worst_of(*(safety.command_danger(line, firmware) for line in lines)),
+            needs_argument=action.needs_argument,
+            uses_index=self._uses_index(action),
+            chain_events=tuple(action.chain_events),
+        )
 
     @staticmethod
     def _uses_index(action: TargetAction) -> bool:
