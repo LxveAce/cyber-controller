@@ -321,6 +321,31 @@ def test_what_a_reading_of_the_rules_found_left_in(text, out, counts):
     check(text, Known(), out, counts)
 
 
+@pytest.mark.parametrize("text, out, counts", [
+    ("SID=Qx81zT\nPSK=hunter2\nwlan0Password: x",
+     "SID=<secret>\nPSK=<secret>\nwlan0Password: <secret>", {"secret": 3}),
+    ("route 1::2 via fe80::1", "route <address> via <address>", {"address": 2}),
+    ("net 2001:db8:: is ours", "net <address> is ours", {"address": 1}),
+    ("password=x\r\nnext", "password=<secret>\r\nnext", {"secret": 1}),
+    ("bbox=37.12340,-122.56780", "bbox=<place>", {"place": 1}),
+    ("Authorization: Basic dXNlcjpwdw== sent", "Authorization: <secret> sent", {"secret": 1}),
+    ('{"password": "key=1"}', '{"password": "<secret>"}', {"secret": 1}),
+    ("unlock hunter2 token=x", "unlock <secret>", {"secret": 1}),
+    ("join -p hunter2 -p again", "join -p <secret>", {"secret": 1}),
+    ("unlock hunter2 and join -a 0 -p x", "unlock <secret>", {"secret": 1}),
+    ('D:\\fw\\a.bin, see "x"', '<path>.bin, see "x"', {"path": 1}),
+    ('D:\\fw\\a.bin "see /x"', '<path>.bin "see /x"', {"path": 1}),
+    ('"D:\\fw\\a b\nnext" x', '"<path>\nnext" x', {"path": 1}),
+])
+def test_what_breaking_the_rules_on_purpose_asked_for(text, out, counts):
+    check(text, Known(), out, counts)
+
+
+def test_a_crack_key_handed_in_as_a_secret_is_one_mark():
+    check("KEY RECOVERED for HomeNet: hunter2", Known(secrets=("hunter2",)),
+          "KEY RECOVERED for HomeNet: <secret>", {"secret": 1})
+
+
 @pytest.mark.parametrize("stop", list(" \"'<>|*?,;:)]}"))
 def test_the_last_part_of_a_path_ends_at_a_sign_no_path_holds(stop):
     check(f"C:\\fw\\a.bin{stop}x", Known(), f"<path>.bin{stop}x", {"path": 1})
@@ -346,9 +371,9 @@ def test_a_value_handed_in_under_several_kinds_is_marked_by_the_first():
 def test_a_short_value_is_counted_once_under_the_first_kind_it_was_handed_in():
     done = redact("x", Known(user_names=("QD", "qd"), computer_names=("qd", "PC"),
                              network_names=("ab",), device_names=("AB", "xy"),
-                             secrets=("abc", "abc", "ABC")))
+                             secrets=("abc", "abc", "ABC", "qd")))
     assert done.not_looked_for == {"user": 1, "computer": 1, "network-name": 1,
-                                   "device-name": 1, "secret": 2}
+                                   "device-name": 1, "secret": 3}
 
 
 @pytest.mark.parametrize("text, out", [
@@ -438,6 +463,7 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "WPA*03*not a hash line",
     "ProBasic setup",
     'x"key"=1 and turnkey=2 and Monkey=3',
+    "led -p 3 then join -a 0, xbbox=1,2",
     "abcd.1234.abcd.1234 and f0a1b.2c3d.4e5f",
     "http://cam.example/u@v",
     "recovered: a crack of nothing, KEY FOUNDRY: x, UNRECOVERED: y, xKEY FOUND! [ z ]",

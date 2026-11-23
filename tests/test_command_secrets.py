@@ -142,7 +142,7 @@ def test_a_name_with_a_space_or_a_comma_in_it_costs_part_of_the_name_and_no_pass
     "storage copy /pass.txt /b.txt", "evilportal -c sethtml pass.html x", "password=",
     "storage copy /sd/wifi_pass /b.txt", "ls /sd/my-key now",
     "badusb keysend ctrl a", "settings get ap_password", "nfc hardnested known 0 A FFFFFFFFFFFF",
-    "bypass 3", "keyboard on", "tokens 5",
+    "bypass 3", "keyboard on", "tokens 5", "ssid -a -n unlock now",
 ])
 def test_nothing_is_taken_from_a_command_that_only_looks_a_little_like_one(command):
     assert without_secrets(command) == (command, False)
