@@ -2076,20 +2076,19 @@ def create_app(
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
-    @app.errorhandler(app_settings.SettingsNotSaved)
-    def settings_not_saved(why):
-        """Every route that saves settings: the file could not be opened, so nothing was written."""
-        return jsonify({"ok": False, "error": str(why)}), 409
+    def _with_problem(body: dict) -> dict:
+        """*body*, with what a person is told when the settings could not be read or opened."""
+        problem = app_settings.problem()
+        if problem:
+            body["problem"] = problem
+        return body
 
     @app.route("/api/settings")
     @requires_auth
     def api_settings_get():
         """Live settings for the reform SETTINGS surface (secret-free). GET only, no mutation."""
-        body = {"ok": True, "settings": _settings_public(app_settings.load_settings())}
-        problem = app_settings.problem()
-        if problem:
-            body["problem"] = problem
-        return jsonify(body)
+        return jsonify(_with_problem(
+            {"ok": True, "settings": _settings_public(app_settings.load_settings())}))
 
     @app.route("/api/settings", methods=["POST"])
     @requires_auth
@@ -2113,15 +2112,13 @@ def create_app(
                     not safety.needs_first_run_disclaimer(app_settings.load_settings())}
             try:
                 committed = app_settings.patch_settings(kept, reset=True)
-            except app_settings.SettingsNotSaved:
-                raise
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
             _follow_auto_check(committed)
             _audit("web_settings_reset")
-            return jsonify({"ok": True, "reset": True,
-                            "settings": _settings_public(committed)})
+            return jsonify(_with_problem({"ok": True, "reset": True,
+                                          "settings": _settings_public(committed)}))
 
         from src.core.firmware_vault import vault_dir_problem
 
@@ -2226,14 +2223,12 @@ def create_app(
 
         try:
             committed = app_settings.patch_settings(changes)
-        except app_settings.SettingsNotSaved:
-            raise
         except Exception:
             log.exception("settings write failed")
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500
         _follow_auto_check(committed)
         _audit("web_settings_saved")
-        return jsonify({"ok": True, "settings": _settings_public(committed)})
+        return jsonify(_with_problem({"ok": True, "settings": _settings_public(committed)}))
 
     @app.route("/api/first-run", methods=["POST"])
     @requires_auth
@@ -2242,7 +2237,7 @@ def create_app(
         """Record that the user accepted the notice, in the setting the desktop window used."""
         app_settings.patch_settings({safety.KEY_DISCLAIMER_ACK: True})
         _audit("first_run_acknowledged", user=session.get("user"))
-        return jsonify({"due": False})
+        return jsonify(_with_problem({"due": False}))
 
     @app.route("/api/version")
     @requires_auth

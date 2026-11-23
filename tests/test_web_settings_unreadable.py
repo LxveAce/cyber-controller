@@ -1,6 +1,8 @@
 """The settings routes when the settings file could not be read, or could not be opened."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("flask")
@@ -87,9 +89,11 @@ def test_the_problem_belongs_to_the_file_that_was_set_aside(client, path, monkey
 
 # -- a file the system refuses to open -------------------------------------------------------------
 
-SAVED = b'{"serial": {"default_baud": 9600}, "uploads": {"wigle_token": "secret"}}'
-REFUSED = ("Your settings could not be opened, so they are not written over. "
-           "The system said: Permission denied.")
+SAVED = (b'{"_disclaimer_ack": true, "serial": {"default_baud": 9600},'
+         b' "uploads": {"wigle_token": "secret"}}')
+HELD = ("Your settings could not be opened, so they are not written over. "
+        "What you set now holds until the app closes. The system said: Permission denied.")
+TOKEN = {"X-CSRF-Token": "tok"}
 
 
 @pytest.fixture
@@ -106,25 +110,60 @@ def refused(path, monkeypatch):
     return path
 
 
-@pytest.mark.parametrize("url, body", [
-    ("/api/settings", {"serial": {"default_baud": 230400}}),
-    ("/api/settings", {"reset": True}),
-    ("/api/first-run", {}),
-    ("/api/ruview/config", {"url": ""}),
-], ids=["a change", "a reset", "the first-run notice", "a RuView address"])
-def test_a_route_that_saves_answers_409_with_the_words_and_writes_nothing(
-        client, refused, url, body):
-    answer = client.post(url, json=body, headers={"X-CSRF-Token": "tok"})
-
-    assert answer.status_code == 409
-    assert answer.get_json() == {"ok": False, "error": REFUSED}
-    assert refused.read_bytes() == SAVED
-    assert [f.name for f in refused.parent.iterdir() if f.name.startswith("settings")] == [
+def untouched(path):
+    assert path.read_bytes() == SAVED
+    assert [f.name for f in path.parent.iterdir() if f.name.startswith("settings")] == [
         "settings.json"]
 
 
-def test_the_page_can_still_read_what_it_shows_while_the_file_is_refused(client, refused):
+def notice_is_open(client):
+    page = client.get("/reform").get_data(as_text=True)
+    return " hidden" not in re.search(r'<div id="first-run"[^>]*>', page).group(0)
+
+
+def test_the_notice_can_be_accepted_while_the_settings_cannot_be_opened(client, refused):
+    assert notice_is_open(client)
+
+    answer = client.post("/api/first-run", json={}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"due": False, "problem": HELD}
+    assert not notice_is_open(client)
+    untouched(refused)
+
+
+def test_what_is_set_while_the_settings_cannot_be_opened_holds_for_the_run(client, refused):
+    answer = client.post("/api/settings", json={"serial": {"default_baud": 230400}},
+                         headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json()["problem"] == HELD
+    assert answer.get_json()["settings"]["serial"]["default_baud"] == 230400
+    body = client.get("/api/settings").get_json()
+    assert body["settings"]["serial"]["default_baud"] == 230400 and body["problem"] == HELD
+    untouched(refused)
+
+
+def test_a_reset_while_the_settings_cannot_be_opened_holds_for_the_run(client, refused):
+    client.post("/api/settings", json={"serial": {"default_baud": 230400}}, headers=TOKEN)
+
+    answer = client.post("/api/settings", json={"reset": True}, headers=TOKEN)
+
+    assert answer.status_code == 200 and answer.get_json()["problem"] == HELD
+    assert client.get("/api/settings").get_json()["settings"]["serial"]["default_baud"] == 115200
+    untouched(refused)
+
+
+def test_a_route_that_saves_in_another_file_of_the_app_holds_for_the_run_as_well(client, refused):
+    answer = client.post("/api/ruview/config", json={"url": ""}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert client.get("/api/settings").get_json()["problem"] == HELD
+    untouched(refused)
+
+
+def test_the_settings_say_the_file_could_not_be_opened_as_soon_as_it_was_tried(client, refused):
     body = client.get("/api/settings").get_json()
 
     assert body["ok"] is True and body["settings"]["serial"]["default_baud"] == 115200
-    assert "problem" not in body
+    assert body["problem"] == HELD

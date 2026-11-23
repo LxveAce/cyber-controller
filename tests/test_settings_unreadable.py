@@ -5,6 +5,7 @@ settings are never read or written.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -203,8 +204,8 @@ def test_a_good_file_written_after_another_caller_read_the_garbage_is_not_set_as
 
 # -- a file the system refuses to open -------------------------------------------------------------
 
-REFUSED = ("Your settings could not be opened, so they are not written over. "
-           "The system said: Permission denied.")
+HELD = ("Your settings could not be opened, so they are not written over. "
+        "What you set now holds until the app closes. The system said: Permission denied.")
 SAVED = b'{"serial": {"default_baud": 9600}, "uploads": {"wigle_token": "secret"}}'
 
 
@@ -220,20 +221,53 @@ def refuse_to_open(monkeypatch, path):
     monkeypatch.setattr(S, "open", opening, raising=False)
 
 
+def untouched(path, bytes_):
+    assert path.read_bytes() == bytes_
+    assert sorted(f.name for f in path.parent.iterdir()) == ["settings.json"]
+
+
 def test_a_file_the_system_refuses_to_open_is_not_written_over(path, monkeypatch):
     path.write_bytes(SAVED)
     refuse_to_open(monkeypatch, path)
 
     assert S.load_settings() == S._defaults_copy()
-    for save in (lambda: S.save_settings(S._defaults_copy()),
-                 lambda: S.patch_settings({"serial": {"default_baud": 230400}}),
-                 lambda: S.patch_settings({}, reset=True)):
-        with pytest.raises(S.SettingsNotSaved) as refused:
-            save()
-        assert str(refused.value) == REFUSED
+    S.save_settings(S._defaults_copy())
+    S.patch_settings({"serial": {"default_baud": 230400}})
+    S.patch_settings({}, reset=True)
 
-    assert path.read_bytes() == SAVED
-    assert sorted(f.name for f in path.parent.iterdir()) == ["settings.json"]
+    untouched(path, SAVED)
+
+
+def test_what_is_set_while_the_file_is_refused_holds_until_the_app_closes(path, monkeypatch):
+    path.write_bytes(SAVED)
+    refuse_to_open(monkeypatch, path)
+    S.load_settings()
+
+    S.save_settings({**S._defaults_copy(), "_disclaimer_ack": True})
+    S.patch_settings({"serial": {"default_baud": 230400}})
+    S.patch_settings({"flash": {"flash_baud": 460800}})
+
+    held = S.load_settings()
+    assert held["_disclaimer_ack"] is True
+    assert held["serial"]["default_baud"] == 230400 and held["flash"]["flash_baud"] == 460800
+    assert held["uploads"] == S._defaults_copy()["uploads"]
+    assert S.patch_settings({}, reset=True) == S._defaults_copy()
+    assert S.load_settings() == S._defaults_copy()
+
+
+def test_what_a_caller_changes_in_the_settings_it_got_is_not_what_is_held(path, monkeypatch):
+    path.write_bytes(SAVED)
+    refuse_to_open(monkeypatch, path)
+    S.patch_settings({"serial": {"default_baud": 230400}})
+
+    S.load_settings()["serial"]["default_baud"] = 1
+    S.load_settings()["serial"].clear()
+
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    given = {"serial": {"default_baud": 9600}}
+    S.save_settings(given)
+    given["serial"]["default_baud"] = 1
+    assert S.load_settings()["serial"]["default_baud"] == 9600
 
 
 def test_the_file_stays_unwritten_for_the_rest_of_the_run_even_when_it_opens_again(
@@ -241,12 +275,13 @@ def test_the_file_stays_unwritten_for_the_rest_of_the_run_even_when_it_opens_aga
     path.write_bytes(SAVED)
     with monkeypatch.context() as stand_in:
         refuse_to_open(stand_in, path)
-        S.load_settings()
+        S.patch_settings({"serial": {"default_baud": 230400}})
 
-    assert S.load_settings()["serial"]["default_baud"] == 9600
-    with pytest.raises(S.SettingsNotSaved):
-        S.save_settings(S._defaults_copy())
-    assert path.read_bytes() == SAVED
+    S.patch_settings({"flash": {"flash_baud": 460800}})
+
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    assert S.load_settings()["flash"]["flash_baud"] == 460800
+    untouched(path, SAVED)
 
 
 def test_a_refusal_to_open_is_no_unreadable_file_and_sets_nothing_aside(path, monkeypatch):
@@ -255,7 +290,18 @@ def test_a_refusal_to_open_is_no_unreadable_file_and_sets_nothing_aside(path, mo
 
     S.load_settings()
 
-    assert kept_beside(path) == [] and S.problem() is None
+    assert kept_beside(path) == [] and path not in S._KEPT_AS
+
+
+def test_the_problem_is_that_the_file_could_not_be_opened_with_the_systems_words(
+        path, monkeypatch):
+    path.write_bytes(SAVED)
+    assert S.problem() is None
+    refuse_to_open(monkeypatch, path)
+
+    S.load_settings()
+
+    assert S.problem() == HELD
 
 
 def test_a_file_that_is_not_there_is_written_as_always(path):
@@ -264,6 +310,7 @@ def test_a_file_that_is_not_there_is_written_as_always(path):
     S.patch_settings({"serial": {"default_baud": 9600}})
 
     assert S.load_settings()["serial"]["default_baud"] == 9600
+    assert json.loads(path.read_text("utf-8"))["serial"]["default_baud"] == 9600
 
 
 def test_a_refusal_for_one_file_is_not_a_refusal_for_another(path, monkeypatch):
@@ -276,10 +323,12 @@ def test_a_refusal_for_one_file_is_not_a_refusal_for_another(path, monkeypatch):
 
     S.save_settings(S._defaults_copy())
 
-    assert other.is_file()
+    assert other.is_file() and S.problem() is None and S.load_settings()["serial"][
+        "default_baud"] == 115200
 
 
-def test_a_file_that_could_not_be_set_aside_is_not_written_over_either(path, monkeypatch):
+def test_a_file_that_could_not_be_set_aside_is_held_and_not_written_over_either(
+        path, monkeypatch):
     path.write_bytes(GARBAGE)
 
     def refuse(source, target):
@@ -288,8 +337,8 @@ def test_a_file_that_could_not_be_set_aside_is_not_written_over_either(path, mon
     monkeypatch.setattr(S.os, "rename", refuse)
 
     assert S.load_settings() == S._defaults_copy()
-    with pytest.raises(S.SettingsNotSaved) as refused:
-        S.save_settings(S._defaults_copy())
+    S.patch_settings({"serial": {"default_baud": 230400}})
 
-    assert str(refused.value) == REFUSED
-    assert path.read_bytes() == GARBAGE and S.problem() is None
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    untouched(path, GARBAGE)
+    assert S.problem() == HELD

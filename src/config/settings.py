@@ -9,6 +9,7 @@ hold local paths and operational preferences that should not be world-readable.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -177,16 +178,16 @@ _KEPT_AS: dict[Path, str] = {}
 #: For each settings file that this run may not write, what the system said.
 _NOT_TO_WRITE: dict[Path, str] = {}
 
-
-class SettingsNotSaved(Exception):
-    """The settings were not written, because the file could not be opened or set aside and
-    what is in it is not ours to write over. What it says is for the person."""
+#: For each of those files, the settings that were set this run. They live in memory only.
+_SET_THIS_RUN: dict[Path, dict[str, Any]] = {}
 
 
 def _not_to_write(refused: OSError) -> None:
-    """Note that the system refused the settings file, so nothing is written over it."""
+    """Note that the system refused the settings file, so nothing is written over it and what is
+    set from now on is kept in memory until the app closes."""
     _NOT_TO_WRITE[SETTINGS_PATH] = refused.strerror or str(refused)
-    log.warning("settings.json could not be opened (%s). It is not written over.", refused)
+    log.warning("settings.json could not be opened (%s). It is not written over, and what is "
+                "set now holds until the app closes.", refused)
 
 
 def _read_saved() -> Any:
@@ -237,6 +238,8 @@ def load_settings() -> dict[str, Any]:
     a JSON object is moved to ``settings.unreadable-<time>.json`` beside it, so the next save
     cannot write over it, and the defaults are used.
     """
+    if SETTINGS_PATH in _NOT_TO_WRITE:
+        return _deep_merge(DEFAULTS, copy.deepcopy(_SET_THIS_RUN.get(SETTINGS_PATH, {})))
     saved = _read_saved()
     if saved is _UNREADABLE:
         with _WRITE_LOCK:
@@ -250,7 +253,12 @@ def load_settings() -> dict[str, Any]:
 
 
 def problem() -> str | None:
-    """What a person is told while this run has set the settings file aside, else None."""
+    """What a person is told while this run has set the settings file aside, or may not write
+    it, else None."""
+    refused = _NOT_TO_WRITE.get(SETTINGS_PATH)
+    if refused is not None:
+        return ("Your settings could not be opened, so they are not written over. What you set "
+                f"now holds until the app closes. The system said: {refused}.")
     kept = _KEPT_AS.get(SETTINGS_PATH)
     if kept is None:
         return None
@@ -264,14 +272,14 @@ def save_settings(settings: dict[str, Any]) -> None:
     The settings are deep-merged onto :data:`DEFAULTS` before writing so the
     on-disk file is always complete.  The containing directory is created if
     needed. Written atomically via a temp file + replace, with in-process
-    writers serialized. For read-modify-write updates, use patch_settings. Raises
-    :class:`SettingsNotSaved` while the file is one the system would not open or let go of.
+    writers serialized. For read-modify-write updates, use patch_settings. While the file is
+    one the system would not open or let go of, nothing is written: the settings are kept in
+    memory until the app closes.
     """
     with _WRITE_LOCK:
-        refused = _NOT_TO_WRITE.get(SETTINGS_PATH)
-        if refused is not None:
-            raise SettingsNotSaved("Your settings could not be opened, so they are not written "
-                                   f"over. The system said: {refused}.")
+        if SETTINGS_PATH in _NOT_TO_WRITE:
+            _SET_THIS_RUN[SETTINGS_PATH] = copy.deepcopy(settings)
+            return
         _save_settings_unlocked(settings)
 
 
