@@ -982,9 +982,17 @@ def copy_into(path: str, folder: str) -> str:
 
 def _handed(path: str) -> str:
     """What a download gives for the kept file at *path*: its copy where the flash asking takes
-    copies (``copies_into``), and else *path*. The caller holds the lock of *path*."""
+    copies (``copies_into``), and else *path*. The caller holds the lock of *path*, so the file
+    is whole: one that a newer file is taking the place of is in its place again. A copy that
+    cannot be made is refused, with the system's reason and no path."""
     folder = _COPIES_INTO.get()
-    return copy_into(path, folder) if folder else path
+    if not folder:
+        return path
+    try:
+        return copy_into(path, folder)
+    except OSError as exc:
+        raise downloads.Refused(
+            downloads.not_copied(os.path.basename(path), exc.strerror)) from exc
 
 
 def _is_still(dest: str, url: str, said: downloads.Said) -> bool:

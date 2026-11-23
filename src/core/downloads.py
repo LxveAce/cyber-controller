@@ -190,6 +190,12 @@ def _in_use(name: str, reason: str) -> str:
             f"said: {reason}.")
 
 
+def not_copied(name: str, reason: str) -> str:
+    """The words for a file that a flash could not take its own copy of."""
+    return (f"Nothing was written. {name} could not be copied for this flash. The system said: "
+            f"{reason}.")
+
+
 def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""

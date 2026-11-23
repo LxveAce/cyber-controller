@@ -1126,6 +1126,8 @@ class FlashEngine:
             try:
                 with flash_core.copies_into(scratch):
                     support = _support_from_zip_members(variant, cache, on_line)
+            except flash_core.downloads.Refused as refused:
+                return self._refused(progress, str(refused), chip=chip)
             except Exception as exc:
                 on_line(f"[error] could not extract the boot chain from the board zip ({exc}); aborting "
                         f"full flash — writing the app alone would leave a non-booting board.")
@@ -1139,6 +1141,8 @@ class FlashEngine:
                 # needs — and writing only the app to a blank board produces a non-booting device.
                 with flash_core.copies_into(scratch):
                     support = core.support_files(chip, cache, on_line)
+            except flash_core.downloads.Refused as refused:
+                return self._refused(progress, str(refused), chip=chip)
             except Exception as exc:
                 # Do NOT silently downgrade to app-only and report success (the old behavior wrote a
                 # dead board yet showed "Flash complete"). Abort loudly so the failure is visible.
@@ -1500,6 +1504,8 @@ class FlashEngine:
                 with flash_core.copies_into(scratch):
                     path = flash_core.download_variant_image(build, flash_core.cache_dir(),
                                                              on_line)
+            except flash_core.downloads.Refused as refused:
+                return self._refused(progress, str(refused))
             except Exception as exc:
                 on_line(f"[{backend}] download failed: {exc}")
                 return self._refused(progress, _not_downloaded(build["name"], exc))
@@ -1934,6 +1940,8 @@ class FlashEngine:
             for a in assets:
                 try:
                     p = flash_core.download_to(a["url"], bundle_dir, a["name"], on_line)
+                except flash_core.downloads.Refused as refused:
+                    return self._refused(progress, str(refused))
                 except Exception as exc:
                     on_line(f"[rtl8720] firmware download failed: {exc}")
                     return self._refused(progress, _not_downloaded(a["name"], exc))
@@ -2358,6 +2366,8 @@ class FlashEngine:
             path = flash_core.copy_into(kept, scratch)
         except FileNotFoundError:
             return refused(_no_such_file(name))
+        except OSError as exc:
+            return refused(flash_core.downloads.not_copied(name, exc.strerror))
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
         with open(path, "rb") as file:

@@ -8,6 +8,7 @@ opens them when it reads its command line.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
@@ -114,10 +115,11 @@ class Core:
 
     def flash_assets(self, port, chip, app_path, on_line, support=None, app_offset=None,
                      **options):
+        #: The files of the start that is under way, by their places.
+        self.starting = {**(support or {}), app_offset: app_path}
         self.when_started()
-        files = {**(support or {}), app_offset: app_path}
         self.handed.append({place: (path, Path(path).read_bytes())
-                            for place, path in files.items()})
+                            for place, path in self.starting.items()})
         return self.code
 
     def written(self) -> list[dict]:
@@ -499,3 +501,258 @@ def test_a_copy_has_the_name_of_the_kept_file_for_a_tool_that_goes_by_its_ending
     handed = Path(started[0][-1])
     assert handed.name == kept_as and kept(kept_as).is_file()
     assert handed.parent != Path(downloads.folder()), "the copy, and not the kept file"
+
+
+# -- what cannot be copied -------------------------------------------------------------------------
+
+def not_copied(name: str, reason: str) -> str:
+    return (f"Nothing was written. {name} could not be copied for this flash. The system said: "
+            f"{reason}.")
+
+
+def gone(monkeypatch, path: str) -> str:
+    os.remove(path)
+    return os.strerror(errno.ENOENT)
+
+
+def not_readable(monkeypatch, path: str) -> str:
+    """The file is there, and the system does not let it be read: another program holds it, or
+    this account may not read it."""
+    import builtins
+
+    real_open = builtins.open
+
+    def opening(file, *args, **options):
+        if os.fspath(file) == path:
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real_open(file, *args, **options)
+
+    monkeypatch.setattr(builtins, "open", opening)
+    return "Permission denied"
+
+
+def no_room(monkeypatch, path: str) -> str:
+    real_copy = shutil.copyfile
+
+    def copying(source, target, *args, **options):
+        if os.fspath(source) == path:
+            raise OSError(errno.ENOSPC, "There is not enough space on the disk", target)
+        return real_copy(source, target, *args, **options)
+
+    monkeypatch.setattr(shutil, "copyfile", copying)
+    return "There is not enough space on the disk"
+
+
+FAULTS = {"a kept file that is gone": gone, "a kept file that cannot be read": not_readable,
+          "a disk with no room for the copy": no_room}
+
+
+def met_once_it_is_kept(monkeypatch, name: str, fault) -> list:
+    """Do *fault* to the kept file called *name* as soon as the store has kept it, and give the
+    list the system's reason is put in."""
+    real_keep, reason = downloads.keep, []
+
+    def keeping(source, path, *args, **options):
+        record = real_keep(source, path, *args, **options)
+        if os.path.basename(path) == name:
+            reason.append(fault(monkeypatch, path))
+        return record
+
+    monkeypatch.setattr(downloads, "keep", keeping)
+    return reason
+
+
+def the_build_for_esptool(monkeypatch):
+    firmwares, _profile = a_full_flash(monkeypatch)
+    return firmwares, {}, "fw.bin"
+
+
+def a_boot_file_of_the_tree(monkeypatch):
+    core, _expected = boot_files_of_the_firmwares_tree(monkeypatch)
+    return Firmwares(monkeypatch, first=core), {}, "first_esp32_bootloader.bin"
+
+
+def a_boot_file_out_of_the_archive(monkeypatch):
+    core, _expected = a_boot_chain_out_of_the_builds_archive(monkeypatch)
+    return Firmwares(monkeypatch, first=core), {}, "board_boot.bin"
+
+
+def the_file_of_another_tool(monkeypatch):
+    firmwares, profile = a_raw_binary_for_another_tool(monkeypatch)
+    return firmwares, profile, "fw.bin"
+
+
+#: Each file of a flash that is copied, with the chip its refusal names.
+COPIED = {
+    "the build for esptool": (the_build_for_esptool, "esp32"),
+    "a boot file of the firmware's tree": (a_boot_file_of_the_tree, "esp32"),
+    "a boot file out of the build's archive": (a_boot_file_out_of_the_archive, "esp32"),
+    "the file of a tool that is not esptool": (the_file_of_another_tool, ""),
+}
+
+
+@pytest.mark.parametrize("fault", sorted(FAULTS))
+@pytest.mark.parametrize("copied", sorted(COPIED))
+def test_a_file_that_cannot_be_copied_is_refused_with_the_systems_reason(
+        monkeypatch, copied, fault):
+    flash, chip = COPIED[copied]
+    firmwares, profile, name = flash(monkeypatch)
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+    reason = met_once_it_is_kept(monkeypatch, name, FAULTS[fault])
+
+    outcome = firmwares.flash("first", **profile)
+
+    words = not_copied(name, reason[0])
+    assert outcome == FlashOutcome(False, message=words, wrote=False, chip=chip)
+    assert firmwares.said["first"][-1] == words and firmwares.said["first"].count(words) == 1
+    assert started == [] and getattr(firmwares.cores["first"], "handed", []) == [], (
+        "no tool was started")
+
+
+@pytest.mark.parametrize("fault", ["a kept file that cannot be read",
+                                   "a disk with no room for the copy"])
+def test_a_file_of_ones_own_that_cannot_be_copied_is_refused_with_the_systems_reason(
+        monkeypatch, fault):
+    from src.core import firmware_files
+
+    shutil.rmtree(firmware_files.folder())
+    path = firmware_files.path_of(firmware_files.take("mine.bin", len(APP_FOR_AN_ESP32),
+                                                      io.BytesIO(APP_FOR_AN_ESP32).read))
+    reason = FAULTS[fault](monkeypatch, path)
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+
+    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
+
+    assert outcome == FlashOutcome(False, message=not_copied("mine.bin", reason), wrote=False)
+    assert started == []
+
+
+# -- a refused download, through the tools that are not esptool ------------------------------------
+
+#: What the store refuses before it asks for anything: a file called by the name of a device.
+A_DEVICE = "Nothing was written. 'COM3.bin' is not a name the app keeps a file under."
+
+
+def test_a_refused_download_through_another_tool_is_said_in_its_own_words_once(monkeypatch):
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
+    serve(monkeypatch, {})
+    firmwares = Firmwares(monkeypatch, first=Release(build("v1", RAW_OLDER, "COM3.bin")))
+
+    outcome = firmwares.flash("first", backend="hackrf_spiflash")
+
+    assert outcome == FlashOutcome(False, message=A_DEVICE, wrote=False)
+    assert firmwares.said["first"].count(A_DEVICE) == 1
+
+
+def test_a_refused_download_of_the_realtek_bundle_is_said_in_its_own_words_once(monkeypatch):
+    from src.core.backends import rtl8720_backend
+
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda *_a: "/opt/ImageTool")
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd",
+                        lambda *_a, **_o: pytest.fail("the tool was started"))
+    firmwares = Firmwares(monkeypatch, first=Release(
+        {"name": "km0_boot_all.bin", "url": address("v1", "km0_boot_all.bin")},
+        {"name": "COM3.bin", "url": address("v1", "COM3.bin")}))
+    serve(monkeypatch, {address("v1", "km0_boot_all.bin"): b"KM0" * 100})
+
+    outcome = firmwares.flash("first", backend="rtl8720")
+
+    assert outcome == FlashOutcome(False, message=A_DEVICE, wrote=False)
+    assert firmwares.said["first"].count(A_DEVICE) == 1
+
+
+# -- a newer file that takes the kept one's place --------------------------------------------------
+
+def same(one, other) -> bool:
+    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+
+
+def test_a_tool_finds_its_copy_while_a_newer_file_takes_the_kept_ones_place(monkeypatch):
+    """The store moves the older file aside before it puts the newer one in its place, so for
+    a moment the kept name names no file. The test makes that moment fall when esptool opens
+    what it was handed."""
+    older, newer = build("v1", OLDER), build("v2", NEWER)
+    serve(monkeypatch, {older["url"]: OLDER, newer["url"]: NEWER})
+    firmwares = Firmwares(monkeypatch, first=Core(older))
+    core, real_replace, found = firmwares.cores["first"], os.replace, []
+
+    def replace(source, target):
+        real_replace(source, target)
+        if same(source, kept()):
+            handed = Path(core.starting["0x0"])
+            found.append(handed.read_bytes() if handed.is_file() else None)
+
+    def a_newer_file_is_kept():
+        with monkeypatch.context() as moment:
+            moment.setattr(os, "replace", replace)
+            flash_core.download_to(downloads.Address.of(newer), downloads.folder(), "fw.bin",
+                                   lambda line: None)
+
+    core.when_started = a_newer_file_is_kept
+
+    outcome = firmwares.flash("first")
+
+    assert found == [OLDER], "while the older file was aside, the tool's copy was whole"
+    assert outcome.ok and core.written() == [{"0x0": OLDER}]
+    assert kept().read_bytes() == NEWER
+
+
+@pytest.mark.parametrize("asks_for", ["the newer one", "the older one"])
+def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_one_whole(
+        monkeypatch, asks_for):
+    """The newer file is put in place by another thread, which the test holds at the moment
+    the older file is aside. The flash asks for the file then, and waits for the store."""
+    import threading
+
+    older, newer = build("v1", OLDER), build("v2", NEWER)
+    serve(monkeypatch, {older["url"]: OLDER, newer["url"]: NEWER})
+    flash_core.download_to(downloads.Address.of(older), downloads.folder(), "fw.bin",
+                           lambda line: None)
+    asked = newer if asks_for == "the newer one" else older
+    firmwares = Firmwares(monkeypatch, first=Core(asked))
+    aside, go, flash_asks = threading.Event(), threading.Event(), threading.Event()
+    real_replace, real_lock, outcome = os.replace, flash_core._path_lock, []
+
+    def replace(source, target):
+        real_replace(source, target)
+        if threading.current_thread() is keeping and same(source, kept()):
+            aside.set()
+            go.wait(60)
+
+    class Asked:
+        """The store's lock of a path, which says when the flash asks for it."""
+
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            if threading.current_thread() is flashing:
+                flash_asks.set()
+            return self.lock.__enter__()
+
+        def __exit__(self, *failure):
+            return self.lock.__exit__(*failure)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(flash_core, "_path_lock", lambda path: Asked(real_lock(path)))
+    keeping = threading.Thread(target=lambda: flash_core.download_to(
+        downloads.Address.of(newer), downloads.folder(), "fw.bin", lambda line: None))
+    flashing = threading.Thread(target=lambda: outcome.append(firmwares.flash("first")))
+
+    keeping.start()
+    try:
+        assert aside.wait(60), "the newer file did not reach the moment the older one is aside"
+        flashing.start()
+        assert flash_asks.wait(60), "the flash did not ask for the file"
+    finally:
+        go.set()
+        keeping.join(60)
+        if flashing.ident:
+            flashing.join(60)
+
+    content = OLDER if asked is older else NEWER
+    assert outcome[0].ok and firmwares.cores["first"].written() == [{"0x0": content}]
+    record = downloads.record_of(str(kept()))
+    assert (record.address, record.sha256) == (asked["url"], hashlib.sha256(content).hexdigest())
