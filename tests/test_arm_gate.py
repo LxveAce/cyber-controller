@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core import arm_gate
+from src.core import arm_gate, safety
 from src.models import device as device_module
 from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
@@ -59,6 +59,17 @@ def test_a_code_with_any_other_step_is_refused_the_same_way(step):
         with pytest.raises(ValueError) as refused:
             arm_gate.command_for(step, code)
         assert str(refused.value) == CODE_WORDS
+
+
+@pytest.mark.parametrize("command", ["arm", "arm 5", "arm status", "disarm"])
+def test_the_gate_transmits_nothing_and_disarm_never_waits_on_a_question(command):
+    assert safety.command_danger(command, "lxveos") == ""
+
+
+def test_every_step_the_gate_writes_is_without_danger():
+    for step in arm_gate.STEPS:
+        line = arm_gate.command_for(step, "4294967295" if step == "confirm" else None)
+        assert safety.command_danger(line, "lxveos") == ""
 
 
 def test_which_firmware_arms():
