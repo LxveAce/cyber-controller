@@ -34,6 +34,8 @@ _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
 #: The most BLE reports the list keeps. A later one is not kept, until a person removes some.
 BLE_REPORTS_KEPT = 200
+BLE_REPORTS_FULL = ("The BLE report list is full: it keeps {:,} reports. Later ones are not kept "
+                    "until some are removed.")
 
 log = logging.getLogger(__name__)
 
@@ -276,6 +278,14 @@ class TargetIngestor:
         """
         with self._ble_lock:
             return [dict(row) for row in self._ble_history]
+
+    def ble_observations_state(self) -> dict:
+        """How many BLE reports the list keeps, its limit, how many later reports it did not
+        keep, and whether it is full."""
+        with self._ble_lock:
+            kept, not_kept = len(self._ble_history), self._ble_not_kept
+        return {"kept": kept, "limit": BLE_REPORTS_KEPT, "not_kept": not_kept,
+                "full": kept >= BLE_REPORTS_KEPT}
 
     def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> bool:
         data = getattr(ev, "data", None)

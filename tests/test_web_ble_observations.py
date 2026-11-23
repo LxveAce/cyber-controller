@@ -80,7 +80,9 @@ def test_existing_address_bearing_target_stays_separate(scan_app):
 
 def test_empty_collection_and_unavailable_collection_are_distinct(scan_app):
     app, client, _, _ = scan_app
-    assert client.get("/api/ble-observations").get_json() == {"available": True, "observations": []}
+    assert client.get("/api/ble-observations").get_json() == {
+        "available": True, "observations": [], "kept": 0, "limit": 200, "not_kept": 0,
+        "full": False}
     del app.config["cc_hub"]
     assert client.get("/api/ble-observations").get_json() == {"available": False, "observations": []}
 
