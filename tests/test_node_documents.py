@@ -3,9 +3,12 @@ the keys do not yet. Each is held against the code it describes, so a later chan
 change the other."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from src.core import node_crypto, node_link
 from src.core.device_manager import DeviceManager
@@ -51,6 +54,31 @@ def test_protocol_gives_the_two_labels_as_the_host_spells_them():
         assert label.decode("ascii") in text
     assert '"|node="' in text and "two bytes big-endian" in text
     assert "HKDF-SHA256" in text and "no salt" in text and "length 32" in text
+
+
+def _key_by_the_protocols_recipe(label: bytes, key: bytes, node_id: int) -> bytes:
+    """The key the section on the keys describes, built from what it says and from nothing else."""
+    text = _words("PROTOCOL.md")
+    info = re.search(
+        r'`info = label \| "(\|node=)" \| node_id as two bytes (big|little)-endian`', text)
+    length = re.search(
+        r"HKDF-SHA256 \(RFC 5869\) over the node's key, with no salt and length (\d+)", text)
+    assert info and length, "the section on the keys does not give the recipe in the usual words"
+    order = info.group(2)
+    return HKDF(
+        algorithm=hashes.SHA256(), length=int(length.group(1)), salt=None,
+        info=label + info.group(1).encode("ascii") + node_id.to_bytes(2, order),
+    ).derive(key)
+
+
+def test_the_key_the_protocol_describes_is_the_key_the_host_derives():
+    key = bytes(range(32))
+    for label in (node_link._LABEL_HOST_TO_NODE, node_link._LABEL_NODE_TO_HOST):
+        for node_id in (1, 258):                 # 258 is 0x0102, so the byte order shows
+            by_the_document = _key_by_the_protocols_recipe(label, key, node_id)
+            by_the_host = node_link._derive_dir_key(key, label, node_id)
+            same = by_the_document == by_the_host
+            assert same, (label, node_id)
 
 
 def test_protocol_says_the_sketches_do_not_derive_the_keys_yet():
