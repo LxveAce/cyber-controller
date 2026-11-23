@@ -797,3 +797,20 @@ def test_a_partition_the_app_does_not_write_may_begin_inside_a_sector():
 
     assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
         "ota_0", 0x11000, 0x100000, 0xF000)
+
+
+@pytest.mark.parametrize("record", [
+    VectorPartition("bootloader", 2, 0, 0x400000, 0x400000),
+    VectorPartition("partition_table", 3, 0, 0x400000, 0x400000),
+    VectorPartition("bootloader", 2, 0, 0x9000, 0x800000 - 0x9000),
+], ids=["the bootloader", "the table itself", "the bootloader, right after the table"])
+def test_either_of_the_two_records_at_0x9000_or_later_is_a_partition_like_any_other(record):
+    """ESP-IDF 5.5 allows bootloader and table records before 0x9000. The usual flash bounds
+    still apply.
+    """
+    assert flash_core.partitions_end(listing(record)) == 0x800000
+    assert read(listing(record)) == FirmwareFile(WHOLE, "esp32s3")
+
+
+def test_either_of_the_two_records_at_0x9000_or_later_holds_something_or_makes_no_table():
+    assert flash_core.partitions_end(listing(VectorPartition("bootloader", 2, 0, 0x9000, 0))) is None
