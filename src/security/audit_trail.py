@@ -16,7 +16,8 @@ The file has a limit. At ``MAX_BYTES`` it is set aside as ``<name>.1.jsonl`` and
 started, whose first record continues the chain from the last hash of the file before it. Once
 ``KEPT_FILES`` old files are there and the file is at its limit, the log is full: no file is
 deleted, and nothing more is written. What is not written is counted in ``<name>.unwritten``,
-and the action it would have recorded goes ahead. The first record written once there is room
+and the action it would have recorded goes ahead. When that file cannot be written, the count is
+kept in memory for the run. The first record written once there is room
 again comes after one that says how many were not written, and between which times. Room comes
 back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
 the log.
@@ -255,7 +256,9 @@ class AuditTrail:
         self._persist_path: Path | None = Path(persist_path) if persist_path else None
         self._max_bytes, self._kept_files = max_bytes, kept_files
         self._memory: list[AuditEntry] = []
-        self._unwritten: NotWritten | None = None    # a trail in memory keeps its count here
+        # The count of a trail in memory, and of one whose count file could not be written.
+        self._unwritten: NotWritten | None = None
+        self._not_on_disk: str | None = None     # what the system said when it could not
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -460,9 +463,9 @@ class AuditTrail:
     def not_written(self) -> NotWritten | None:
         """What the log counted while it was full and did not write. None when it counted
         nothing."""
-        if self._persist_path is None:
-            return self._unwritten
         with self._lock:
+            if self._persist_path is None or self._unwritten is not None:
+                return self._unwritten
             path = self._unwritten_path()
             try:
                 with open(path, "rb") as fh:
@@ -476,16 +479,31 @@ class AuditTrail:
                 log.debug("The count of records not written is in %s", path)
             return counted
 
-    def _keep_count(self, counted: NotWritten | None) -> None:
-        """Keep *counted*, or let the count go when it is None."""
+    def count_not_on_disk(self) -> str | None:
+        """What the system said when the count could not be written to its file, while it is
+        kept in memory for this run instead. None when it is not."""
+        return self._not_on_disk
+
+    def _keep_count(self, counted: NotWritten) -> None:
+        """Keep *counted* in its file, or in memory when the file cannot be written."""
         if self._persist_path is None:
             self._unwritten = counted
-        elif counted is None:
-            self._unwritten_path().unlink(missing_ok=True)
-        else:
+            return
+        try:
             # Replaced whole, so a crash leaves the count before or after, never half of it. A
             # new file in the log's folder is the account's alone, as the folder is.
             _atomic_write_bytes(self._unwritten_path(), json.dumps(counted).encode("utf-8"))
+        except OSError as failed:
+            self._unwritten, self._not_on_disk = counted, failed.strerror
+            return
+        self._unwritten = self._not_on_disk = None
+
+    def _drop_count(self) -> None:
+        """Let the count go, from its file and from memory. A folder where the file should be
+        holds no count, and is left as it is."""
+        if self._persist_path is not None and not self._unwritten_path().is_dir():
+            self._unwritten_path().unlink(missing_ok=True)
+        self._unwritten = self._not_on_disk = None
 
     @staticmethod
     def _now() -> str:
@@ -532,7 +550,7 @@ class AuditTrail:
             return self._count(action, details, self.not_written())
         counted = self.not_written()
         try:
-            self._keep_count(None)
+            self._drop_count()
         except OSError:
             if counted is None:
                 raise
@@ -747,7 +765,7 @@ class AuditTrail:
                 with self._locked():
                     gone = sum(1 for _ in self._lines())
                     try:
-                        self._keep_count(None)
+                        self._drop_count()
                     except OSError as held:
                         raise NotCleared(held.strerror) from held
                     for path in self.files():

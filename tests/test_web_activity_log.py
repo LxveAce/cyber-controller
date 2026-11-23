@@ -416,6 +416,26 @@ def test_a_name_with_a_folder_in_it_is_no_file_of_the_log(home, full, name):
     assert {file.name: file.read_bytes() for file in full.trail.files()} == before
 
 
+def test_the_page_is_told_when_the_count_cannot_be_kept_on_disk(home, monkeypatch):
+    (home.root / "audit-trail.jsonl.unwritten").mkdir(parents=True)
+    rig = full_rig(home, monkeypatch)
+    try:
+        shown = rig.log()
+
+        assert shown["full"] is True and shown["not_written"] == rig.trail.not_written()
+        assert re.fullmatch(
+            re.escape(activity_api.FULL + " The activity log cannot keep its count of unwritten "
+                      "records on disk. The system said: ") + r"[^:\\/]+\.", shown["message"])
+
+        after = delete(rig, "audit-trail.2.jsonl").get_json()
+
+        assert after["message"] is None and after["not_written"] is None
+        assert [record["action"] for record in after["records"][:2]] == [
+            "activity_log_file_deleted", audit_trail.UNWRITTEN]
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
 def test_a_name_that_is_no_file_of_the_log_is_not_found(home, full):
     answer = delete(full, "audit-trail.9.jsonl")
 

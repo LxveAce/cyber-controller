@@ -557,6 +557,30 @@ def test_a_count_the_system_holds_is_written_once_and_the_records_meanwhile_are_
     assert trail.verify_integrity() == (True, -1)
 
 
+def test_a_folder_where_the_count_should_be_leaves_the_count_in_memory_and_the_log_going(
+        path, caplog):
+    folder = path.with_name("audit-trail.jsonl.unwritten")
+    folder.mkdir(parents=True)
+    trail, given = full(path)
+    written = [entry for entry in trail.entries if entry.action == "flash"]
+    counted = {"records": 200 - len(written), "from": given[len(written)].timestamp,
+               "to": given[-1].timestamp}
+
+    assert caplog.text.count("Failed to append") == 0
+    assert trail.not_written() == counted and trail.count_not_on_disk()
+
+    delete(trail, "audit-trail.2.jsonl")
+    trail.record("app_start")
+
+    assert actions(trail)[-4:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN,
+                                   "activity_log_file_deleted", "app_start"]
+    assert trail.entries[-3].details == counted
+    assert trail.not_written() is None and trail.count_not_on_disk() is None
+    assert caplog.text.count("Failed to append") == 0 and folder.is_dir()
+    assert trail.verify_integrity() == (True, -1)
+    assert trail.clear() > 0 and actions(trail) == [audit_trail.CLEARED]
+
+
 def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
     trail = small(path)
     trail.record("app_start")
