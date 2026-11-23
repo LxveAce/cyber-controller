@@ -24,6 +24,9 @@ from src.models.capture import CaptureRecord
 
 log = logging.getLogger(__name__)
 
+#: How many captures the list keeps. A new capture past it is not kept.
+MOST = 5000
+
 
 class CaptureStore:
     """Thread-safe shared store of captured handshakes/PMKIDs (mirrors :class:`TargetPool`)."""
@@ -58,11 +61,12 @@ class CaptureStore:
 
     # ── Mutation ─────────────────────────────────────────────────────
 
-    def add(self, record: CaptureRecord) -> bool:
-        """Add or upsert a capture.
+    def add(self, record: CaptureRecord) -> bool | None:
+        """Add a new capture, or merge a capture of a key the list holds into its record.
 
         Returns:
-            True if this is a new capture, False if it updated an existing one.
+            True for a new capture, False for one merged in, and None for a new capture that
+            was not kept because the list holds ``MOST`` already.
         """
         updated_payload: dict | None = None
         added_payload: dict | None = None
@@ -71,6 +75,8 @@ class CaptureStore:
             if existing is not None:
                 existing.update_from(record)
                 updated_payload = existing.to_dict()
+            elif len(self._captures) >= MOST:
+                return None
             else:
                 self._captures[record.key] = record
                 # Snapshot the added payload INSIDE the lock too: a concurrent same-key add() could

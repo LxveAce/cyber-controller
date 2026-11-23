@@ -1,0 +1,54 @@
+"""The capture list keeps what it holds: a full list refuses a new capture, and nothing of the
+list is thrown away by the app on its own."""
+
+from __future__ import annotations
+
+from src.core import capture_store
+from src.core.capture_store import CaptureStore
+from src.core.cross_comm import EventBus
+from src.models.capture import CaptureRecord
+
+
+def _capture(n: int, **fields) -> CaptureRecord:
+    return CaptureRecord(bssid=f"02:00:00:{n >> 16 & 255:02x}:{n >> 8 & 255:02x}:{n & 255:02x}",
+                         capture_type="pmkid", **fields)
+
+
+def _full_store(bus: EventBus | None = None) -> CaptureStore:
+    store = CaptureStore(bus)
+    for n in range(capture_store.MOST):
+        assert store.add(_capture(n)) is True
+    return store
+
+
+# -- the limit ------------------------------------------------------------------------------------
+
+def test_the_list_keeps_five_thousand_captures():
+    assert capture_store.MOST == 5000
+
+
+def test_a_full_list_keeps_what_it_holds_and_refuses_a_new_capture():
+    store = _full_store()
+
+    assert store.add(_capture(capture_store.MOST)) is None
+    assert store.count == capture_store.MOST
+    assert store.get(_capture(0).key) is not None
+    assert store.get(_capture(capture_store.MOST).key) is None
+
+
+def test_a_capture_of_a_key_the_full_list_holds_is_merged_in():
+    store = _full_store()
+
+    assert store.add(_capture(0, ssid="LabNet")) is False
+    merged = store.get(_capture(0).key)
+    assert (merged.times_seen, merged.ssid) == (2, "LabNet")
+    assert store.count == capture_store.MOST
+
+
+def test_after_a_delete_the_list_has_room_for_the_next_new_capture():
+    store = _full_store()
+    assert store.remove(_capture(7).key) is not None
+
+    assert store.add(_capture(capture_store.MOST)) is True
+    assert store.get(_capture(capture_store.MOST).key) is not None
+    assert store.add(_capture(capture_store.MOST + 1)) is None
