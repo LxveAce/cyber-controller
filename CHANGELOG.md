@@ -91,6 +91,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Backups of a board's flash that the app takes by itself are kept in `backups` in its own folder, for your account only. `--list-backups` with no folder looks there. It used to look in a folder named for an older name of the app, which nothing filled.
 - esptool 5 is handed the names it gave its commands and options. The app wrote the older names, which esptool 5 still takes with a warning for each, so every flash log opened with several lines about deprecated names. An older esptool is handed the names it knows.
 - The final `flash_progress` event carries `not_read`: why the board could not be read (`no answer`, `no port`, `no tool`, `unknown chip` or `not read`), or an empty text.
+- A flash through a tool that is not esptool looks for the tool before it downloads anything. Each end before the tool is started says that nothing was written, and why. Once the tool was started, the final `flash_progress` event says that something was written, and nothing is called verified, because no tool's own word for it is read. This is so for qFlipper, the Realtek ImageTool, dfu-util, cc2538-bsl, hackrf_spiflash, nrfutil and a UF2 copy. The RayHunter install still does not say whether it wrote.
+- The final `flash_progress` event of a flash that ended well gives the engine's own last word where it has one, and "Flash complete" where it has none.
+- A Flipper firmware whose release has more than one package asks which one, where the first was taken.
+- The install hints of dfu-util, cc2538-bsl, hackrf_spiflash and nrfutil no longer name packages to install. Nobody had checked those names.
 
 ### Fixed
 - The bootloader of an ESP32-H21, an ESP32-E22 and an ESP32-S31 has its place in the flash from esptool now. The app had another place for the three, and a board flashed that way would not have started. No firmware in the list has a build for one of them yet.
@@ -176,6 +180,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - With esptool 4.7 or 4.8, a flash, an erase or a backup of an ESP32-S2 or S3 over the chip's own USB read as failed after it was done. That is how a Flipper WiFi dev board is flashed. Those versions cannot restart such a board and end with an error. It now counts as done, and the log says to press the board's reset button.
 - A board that could not be read says why. A port that could not be opened, an esptool that could not be started and a chip esptool does not know all read "The board did not answer", with the advice to hold BOOT. Each has its own words now, with what esptool or the system said about it, and holding BOOT is said only for a board that did not answer.
 - A backup and an erase no longer take a board that did not say what it is for an ESP32. They start nothing and say why. A backup reads the size of the flash in the same call as the chip, and a flash larger than 32 MB is read in full. It used to be cut to 4 MB.
+- A flash through a tool that is not esptool is handed the file its build names. A Meshtastic build for an nRF52840, RP2040 or RP2350 board names its UF2 file inside the zip of all such boards, and the whole zip went to the board's drive and read as "Flash complete". No page of the workspace starts such a flash.
+- dfu-util, cc2538-bsl, hackrf_spiflash, nrfutil, qFlipper and a UF2 copy are handed only a file of the kind they take, known by its bytes. A file of another kind is refused before the tool is started, for example "Nothing was written. cc2538-bsl takes an Intel HEX file, and "coordinator.zip" is an archive." cc2538-bsl takes any other file for a raw binary and writes it after it has erased the chip.
+- A build that was named for one of those tools has to be in the release. A default build was flashed in its place, and also where there were several builds and none was named.
+- A UF2 file is copied only to a drive that holds INFO_UF2.TXT, also where the profile names the drive. With two boards in bootloader mode nothing is written, and each drive is named with the Model and the Board-ID its file gives. The file used to go to the drive with the lowest letter. A copy that ended well says "Copied to <drive>. The app cannot see whether the board took the file."
 
 ## [2.0.1] — 2026-09-04
 
