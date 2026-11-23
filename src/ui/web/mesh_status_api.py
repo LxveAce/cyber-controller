@@ -11,10 +11,9 @@ merely compares equal. Report identity, power (101 means external power), region
 counts of known and directly heard neighbours. Use the app's clock for freshness. The node has
 no signal reading for itself and its own clock reads zero without network time.
 
-What the node does not measure is not shown: it records no signal of its own, and it stamps
-its own row by its own clock, 0 when it has no time from the network. Position fields are
-projected out before the mapper. Other nodes are only counted: no neighbour's identity, no
-channel, no key and no raw snapshot is ever in an answer.
+Status omits neighbour identities and channels. Only nodes_for lists nodes and active channels,
+and only when available. Strip positions before mapping. Never return position, altitude, keys
+or raw snapshots.
 """
 from __future__ import annotations
 
@@ -24,7 +23,12 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from src.core.mesh_metrics import node_to_readings
 from src.core.metrics import ReadingKind
 from src.protocols.meshtastic_proto import node_id_str
-from src.protocols.meshtastic_ref import hardware_model_name, modem_preset_name, region_name
+from src.protocols.meshtastic_ref import (
+    hardware_model_name,
+    modem_preset_name,
+    region_name,
+    role_name,
+)
 
 
 # Even a known field can hold a list or a non-finite number. Keep malformed values
@@ -152,21 +156,73 @@ def _freshness(last_word: Optional[int], now: Optional[int]) -> Dict[str, Any]:
             "read_at_epoch": now}
 
 
+def _port_of(hub: Any, port: Optional[str], now: Any) -> Tuple[Optional[str], Optional[Dict]]:
+    """The Meshtastic port asked for, or the only one, and ``None``; or ``None`` and the answer
+    that says why there is none to show."""
+    ports = hub.mesh_ports() if hub is not None else []
+    if port is None:
+        if not ports:
+            return None, _unavailable("no-mesh-node", now)
+        if len(ports) > 1:
+            return None, {**_unavailable("port-required", now), "ports": ports}
+        return ports[0], None
+    if port not in ports:
+        return None, _unavailable("not-a-mesh-port", now)
+    return port, None
+
+
 def status_for(hub: Any, port: Optional[str], *, now: Any) -> Dict[str, Any]:
     """Return status with the selected port. If omitted, use the only live Meshtastic port,
     report that none exist or list the choices. Never echo a port without a live node. The
     app may have no hub.
     """
-    ports = hub.mesh_ports() if hub is not None else []
-    if port is None:
-        if not ports:
-            return _unavailable("no-mesh-node", now)
-        if len(ports) > 1:
-            return {**_unavailable("port-required", now), "ports": ports}
-        port = ports[0]
-    elif port not in ports:
-        return _unavailable("not-a-mesh-port", now)
+    port, unavailable = _port_of(hub, port, now)
+    if unavailable is not None:
+        return unavailable
     return {**build_status(lambda: hub.mesh_snapshot(port), now=now), "port": port}
+
+
+NODE_NOTES = (
+    "snr_db is the signal of the last packet the node heard from that node, on its last hop.",
+    "last_heard_epoch is by the node's own clock, and is none when the node has no time.",
+)
+_CHANNEL_ROLES = {1: "PRIMARY", 2: "SECONDARY"}
+
+
+def nodes_for(hub: Any, port: Optional[str], *, now: Any) -> Dict[str, Any]:
+    """The nodes and the active channels that the node on *port* told the app of, its own row
+    among them. The port is chosen as for :func:`status_for`, and a node whose status is not
+    available gives that status, with no list. No position, no altitude and no key."""
+    port, unavailable = _port_of(hub, port, now)
+    if unavailable is not None:
+        return unavailable
+    snap = hub.mesh_snapshot(port)
+    status = build_status(lambda: snap, now=now)
+    if not status["available"]:
+        return {**status, "port": port}
+    return {"available": True, "port": port, "my_node_num": snap["my_node_num"],
+            "nodes": [_node(row) for row in snap["nodes"]],
+            "channels": [{"index": row["index"], "name": row["name"],
+                          "role": _CHANNEL_ROLES[row["role"]]}
+                         for row in snap["channels"] if row["role"] in _CHANNEL_ROLES],
+            "notes": list(NODE_NOTES)}
+
+
+def _node(row: Dict[str, Any]) -> Dict[str, Any]:
+    hw_model, role = row["hw_model"], row["role"]
+    return {"num": row["num"], "node_id": row["node_id"], "long_name": row["long_name"],
+            "short_name": row["short_name"],
+            "hardware": None if hw_model is None else hardware_model_name(hw_model),
+            "role": None if role is None else role_name(role),
+            "hops_away": row["hops_away"], "via_mqtt": row["via_mqtt"], "snr_db": row["snr"],
+            "last_heard_epoch": row["last_heard"] or None,
+            "battery": _battery(_readings(row).get(ReadingKind.BATTERY)),
+            "is_local": row["is_local"]}
+
+
+def _readings(row: Dict[str, Any]) -> Dict[Any, Any]:
+    """The readings of a row, by kind, from its allowed fields only."""
+    return {r.kind: r for r in node_to_readings(_AttrNode(_project_node(row)))}
 
 
 def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
@@ -219,7 +275,7 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
         return _unavailable("inventory-not-ready", now, transport)
 
     try:
-        readings = {r.kind: r for r in node_to_readings(_AttrNode(_project_node(owner_row)))}
+        readings = _readings(owner_row)
     except Exception:  # noqa: BLE001 — a malformed selected value is unavailable, never a crash
         return _unavailable("provider-error", now, transport)
 
