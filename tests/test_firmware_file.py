@@ -785,3 +785,37 @@ def test_an_esp8266_app_that_a_bootloader_starts_is_not_what_the_rom_loads():
         "the first byte over and over"])
 def test_what_is_no_image_for_an_esp8266_is_not_taken_for_one(file):
     assert read(file).kind != "esp8266 image" and read(file).chip != "esp8266"
+
+
+# -- a partition that begins inside a sector ------------------------------------------------------
+
+INSIDE_A_SECTOR = (", inside a sector of 0x1000 bytes, and a write there would erase what lies "
+                   "before the partition in that sector")
+
+
+@pytest.mark.parametrize("entries, said", [
+    ((VectorPartition("factory", 0, 0, 0x10800, 0x100000),),
+     "the partition factory of its table is said to begin at 0x10800"),
+    ((VectorPartition("ota_0", 0, 0x10, 0x10001, 0x100000),),
+     "the partition ota_0 of its table is said to begin at 0x10001"),
+    ((VectorPartition("factory", 0, 0, 0x10FFF, 0x100000),),
+     "the partition factory of its table is said to begin at 0x10fff"),
+    ((VectorPartition("otadata", 1, 0, 0xD800, 0x2000),
+      VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000)),
+     "the partition otadata of its table is said to begin at 0xd800"),
+], ids=["an app half a sector in", "an app a byte in", "an app a byte before the next sector",
+        "the slot data half a sector in"])
+def test_a_partition_the_app_writes_that_begins_inside_a_sector_gives_no_place(entries, said):
+    """esptool erases flash in sectors of 0x1000 bytes, from the start of the sector a write
+    begins in. What lies before such a partition in its sector is another partition's."""
+    assert firmware_file.app_place(table(*entries)) == firmware_file.NoPlace(
+        said + INSIDE_A_SECTOR)
+
+
+def test_a_partition_the_app_does_not_write_may_begin_inside_a_sector():
+    listed = table(VectorPartition("nvs", 1, 2, 0x9800, 0x5800),
+                   VectorPartition("otadata", 1, 0, 0xF000, 0x2000),
+                   VectorPartition("ota_0", 0, 0x10, 0x11000, 0x100000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "ota_0", 0x11000, 0x100000, 0xF000)

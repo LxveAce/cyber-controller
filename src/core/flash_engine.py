@@ -287,13 +287,9 @@ def _file_past_the_end(name: str, size: int, at: int, flash_mb: int) -> str:
             f"{flash_mb}MB of flash, which is {flash_mb * 1024 * 1024}.")
 
 
-#: esptool erases flash in sectors of this size (its ``FLASH_SECTOR_SIZE``).
-_SECTOR_BYTES = 0x1000
-
-
 def _no_place(place) -> str:
     return (f"Nothing was written. {place} is no place in a flash. A place is a whole number "
-            f"that is a multiple of {hex(_SECTOR_BYTES)}, as in 0x10000.")
+            f"that is a multiple of {hex(flash_core.SECTOR_BYTES)}, as in 0x10000.")
 
 
 def _no_flash_size_for_a_place(name: str, port: str, at: int) -> str:
@@ -320,7 +316,7 @@ def place_named(place) -> Optional[int]:
         at = place if type(place) is int else int(place, 0)
     except (TypeError, ValueError):
         raise NotAPlace(_no_place(place)) from None
-    if at < 0 or at % _SECTOR_BYTES:
+    if at < 0 or at % flash_core.SECTOR_BYTES:
         raise NotAPlace(_no_place(place))
     return at
 

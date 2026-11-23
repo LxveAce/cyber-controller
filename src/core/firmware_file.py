@@ -286,6 +286,8 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
     start from it: it ends as a table does, the partitions the app would use can be
     partitions, the data for the slot is as long as it always is, and no partition reaches
     past the flash. So no number of the board's is taken for a place or a length before then.
+    And the partitions the app writes begin at the start of a sector, so that the write
+    erases nothing of the partition before them.
     """
     records = partitions(table)
     if not records:
@@ -306,6 +308,11 @@ def app_place(table: bytes, flash_bytes: Optional[int] = None) -> Union[AppPlace
                            f"{hex(used.offset)} and to hold {used.size} bytes, and a partition "
                            f"begins at {hex(flash_core._PARTITIONS_FROM)} or later and holds "
                            "something")
+        if used.offset % flash_core.SECTOR_BYTES:
+            return NoPlace(f"the partition {used.name} of its table is said to begin at "
+                           f"{hex(used.offset)}, inside a sector of "
+                           f"{hex(flash_core.SECTOR_BYTES)} bytes, and a write there would erase "
+                           "what lies before the partition in that sector")
     if which and which.size != SLOT_DATA_BYTES:
         return NoPlace(f"the partition {which.name} of its table, which says which slot is "
                        f"started, is said to hold {which.size} bytes, and it always holds "

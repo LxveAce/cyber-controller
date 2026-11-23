@@ -211,6 +211,9 @@ _PARTITION_TABLE_BYTES = 0xC00
 _PARTITION_RECORD = 32
 #: Where the first partition can begin: after the sector that holds the table.
 _PARTITIONS_FROM = 0x9000
+#: esptool erases flash in sectors of this size (its ``FLASH_SECTOR_SIZE``), from the start of
+#: the sector a write begins in.
+SECTOR_BYTES = 0x1000
 #: The type and subtype of the two records that begin before that, in a table that lists its
 #: bootloader and itself: ESP-IDF's tool lets a table do so from 5.5 on (``gen_esp32part.py``,
 #: ``BOOTLOADER_TYPE`` and ``PARTITION_TABLE_TYPE``, each with the subtype ``primary``).

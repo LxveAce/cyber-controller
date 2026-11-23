@@ -948,3 +948,27 @@ def test_a_whole_image_that_fits_the_board_is_written_at_the_start_as_it_is(benc
 
     assert b.flash(place="0x0") == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
     assert b.ran == [written_as_it_is(b.copy, "0x0")]
+
+
+@pytest.mark.parametrize("entries, said", [
+    ((VectorPartition("nvs", 1, 2, 0x9000, 0x7800),
+      VectorPartition("factory", 0, 0, 0x10800, 0x100000)),
+     "the partition factory of its table is said to begin at 0x10800"),
+    ((VectorPartition("nvs", 1, 2, 0x9000, 0x4800),
+      VectorPartition("otadata", 1, 0, 0xD800, 0x2000),
+      VectorPartition("ota_0", 0, 0x10, 0x10000, 0x100000)),
+     "the partition otadata of its table is said to begin at 0xd800"),
+], ids=["the app's partition", "the slot data"])
+def test_nothing_is_written_into_a_partition_that_begins_inside_a_sector(bench, entries, said):
+    """esptool would erase the end of the partition before it, from the start of the sector,
+    and say so only in a warning."""
+    kept(app(9))
+    b = bench(table=binary_partition_table(4 * MIB, entries=entries))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. An app alone would not start on the board on {PORT}: {said}, "
+        "inside a sector of 0x1000 bytes, and a write there would erase what lies before the "
+        "partition in that sector. Flash a whole image to it first."))
+    assert len(b.ran) == 1 and "read_flash" in b.ran[0]
