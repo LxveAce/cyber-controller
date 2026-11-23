@@ -251,6 +251,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Z-Stack zip is flashed as the one .hex it holds. One that holds no .hex, or more than one, is refused before cc2538-bsl starts, for example "Nothing was written. CC2652R7_coordinator_20250321.zip holds no file that ends in .hex."
 - Z-Stack's first board is the SONOFF Zigbee 3.0 USB Dongle Plus (ZBDongle-P, CC2652P), as cc2538-bsl's README calls the CC2652P dongle, also in the README. It was called the ZBDongle-E.
 - A download for a tool that is not esptool that the app refused ends with the refusal's own words. They came after "could not be downloaded", with "Nothing was written." twice.
+- A build named by part of its name is taken only where that part fits one build. A name is the whole name of a build, the chip of builds, or whole pieces of a build's name, where a piece ends at `_`, `-`, `.` or the name's end. "CC2652R" took Z-Stack's CC2652R7 zip, which cc2538-bsl would have written after its erase, and a part that fitted several builds took the first GitHub listed. Such a name is now refused with the builds it fits, "Nothing was written. cyd_2432S028 fits more than one build of this firmware. Choose one.", and a build's label no longer names it.
+- WHAD ButteRFly's one build, the Nordic dongle's package, is no longer flashed where no build is named. The profile also names the Makerdiary MDK dongle, an nRF52840 that takes another file with another tool. The flash now says "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle (PCA10059). Name it to flash it." and offers that build.
 
 ## [2.0.1] — 2026-09-04
 
