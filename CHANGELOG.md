@@ -230,7 +230,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 - A settings file that cannot be read is no longer written over by the next save. It is moved to `settings.unreadable-<time>.json` beside it, kept to your account, and the defaults are used. Before, one save after a damaged `settings.json` replaced every preference and the WiGLE token with the defaults. `GET /api/settings` carries a `problem` line, with the name the file was kept under, for as long as the run has one set aside.
-- A settings file that the system will not open is no longer written over either. A save answers 409 with the system's reason, and the file is left as it was, for every route that saves.
+- A settings file that the system will not open is no longer written over either. What you accept or set then, the first-run notice included, holds until the app closes, and the answer of the notice and of every settings save, and `GET /api/settings`, say why in the system's words as `problem`. The notice can be accepted and the workspace opens.
 
 ## [2.0.1] — 2026-09-04
 
