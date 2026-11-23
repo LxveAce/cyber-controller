@@ -27,6 +27,7 @@ from src.models.device import Device
 from src.ui.web import app as web_app
 from src.ui.web import server_lifecycle
 from src.ui.web.app import create_app
+from tests.held_clock import HeldClock
 
 PORT = "PORT-OF-A-TEST"
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -249,7 +250,8 @@ def test_a_request_without_the_token_or_a_session_is_refused(path, more):
 
 
 def test_the_limit_on_requests_holds_for_these_routes(rig):
-    r = rig(board=flash_core.Board("esp32", 4))
+    clock = HeldClock()
+    r = rig({"clock": clock}, board=flash_core.Board("esp32", 4))
 
     answers = [r.post("/api/board", port=PORT).status_code for _ in range(61)]
 
@@ -259,6 +261,8 @@ def test_the_limit_on_requests_holds_for_these_routes(rig):
     assert r.post("/api/restore", port=PORT, name="x.bin", confirm=True).status_code == 429
     over = r.post("/api/flash-file", port=PORT, name="x.bin")
     assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
+    clock.now += 11
+    assert r.post("/api/board", port=PORT).status_code == 200
 
 
 def test_a_backup_is_started_and_its_events_say_whose_they_are(rig):

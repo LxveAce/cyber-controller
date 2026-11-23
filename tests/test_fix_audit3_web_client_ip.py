@@ -11,6 +11,7 @@ app_mod = pytest.importorskip("src.ui.web.app")
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
+from tests.held_clock import HeldClock  # noqa: E402
 
 _resolve = app_mod._resolve_client_ip
 
@@ -55,7 +56,7 @@ def _basic(user: str, pw: str) -> dict[str, str]:
     return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
 
 
-def _client_trusting_localhost(monkeypatch, tmp_path):
+def _client_trusting_localhost(monkeypatch, tmp_path, clock):
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     # This test makes failed sign-ins, and the web login counts those in a file beside the
@@ -69,13 +70,14 @@ def _client_trusting_localhost(monkeypatch, tmp_path):
     bus = EventBus()
     pool = TargetPool(bus)
     # Trust the test client's loopback peer as the proxy.
-    app, _sio = app_mod.create_app(dm, fe, bus, pool, trusted_proxies=["127.0.0.1"])
+    app, _sio = app_mod.create_app(dm, fe, bus, pool, trusted_proxies=["127.0.0.1"], clock=clock)
     app.config.update(TESTING=True)
     return app.test_client()
 
 
 def test_ratelimit_is_per_real_client_behind_trusted_proxy(monkeypatch, tmp_path):
-    client = _client_trusting_localhost(monkeypatch, tmp_path)
+    clock = HeldClock()
+    client = _client_trusting_localhost(monkeypatch, tmp_path, clock)
     hdr_a = {**_basic("admin", "wrong"), "X-Forwarded-For": "198.51.100.10"}
     hdr_b = {**_basic("admin", "wrong"), "X-Forwarded-For": "198.51.100.99"}
 
@@ -85,3 +87,7 @@ def test_ratelimit_is_per_real_client_behind_trusted_proxy(monkeypatch, tmp_path
 
     # A different client behind the same proxy still has its own budget.
     assert client.get("/", headers=hdr_b).status_code == 401
+
+    # The budget is per minute: a minute on, client A may try again.
+    clock.now += 61
+    assert client.get("/", headers=hdr_a).status_code == 401
