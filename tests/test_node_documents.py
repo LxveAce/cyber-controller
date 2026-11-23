@@ -1,0 +1,71 @@
+"""The documents that describe the wireless nodes say what is so: the frame matches the host, and the
+keys do not yet. Each is held against the code it describes, so a later change to one has to change
+the other."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from src.core import node_crypto, node_link
+from src.core.device_manager import DeviceManager
+from src.core.nodes_controller import NodesController
+
+FIRMWARE = Path(__file__).resolve().parent.parent / "firmware"
+
+
+def _words(path: str) -> str:
+    return " ".join((FIRMWARE / path).read_text(encoding="utf-8").split())
+
+
+def _why_now() -> str:
+    return NodesController(DeviceManager()).readiness()["why"]
+
+
+def test_readme_opens_with_the_status_the_app_gives():
+    readme = (FIRMWARE / "README.md").read_text(encoding="utf-8")
+    first_section = readme.split("\n## ", 2)[1]
+    assert first_section.startswith("Status\n")
+    assert _why_now() in " ".join(first_section.split())
+
+
+def test_readme_names_both_causes_and_does_not_call_the_sketches_built():
+    text = _words("README.md")
+    assert "HKDF-SHA256" in text
+    assert "no way to write a key into a node" in text
+    assert "Written, not usable with the app yet" in text
+    assert "Built." not in text
+    assert "already ships" not in text
+
+
+def test_readme_does_not_send_a_person_to_a_key_the_app_never_gives():
+    assert "a real per-node key from the host" not in _words("README.md")
+    assert "no way yet to take a key out of the app" in _words("README.md")
+
+
+def test_protocol_gives_the_two_labels_as_the_host_spells_them():
+    text = _words("PROTOCOL.md")
+    assert "Keys, as the host uses them today" in text
+    for label in (node_link._LABEL_HOST_TO_NODE, node_link._LABEL_NODE_TO_HOST):
+        assert label.decode("ascii") in text
+    assert '"|node="' in text and "two bytes big-endian" in text
+    assert "HKDF-SHA256" in text and "no salt" in text and "length 32" in text
+
+
+def test_protocol_says_the_sketches_do_not_derive_the_keys_yet():
+    text = _words("PROTOCOL.md")
+    assert "The sketches in this folder do not do this yet" in text
+
+
+def test_protocol_keeps_byte_for_byte_for_the_frame_only():
+    for line in (FIRMWARE / "PROTOCOL.md").read_text(encoding="utf-8").splitlines():
+        if "byte-for-byte" in line or "byte for byte" in line:
+            assert "frame" in line.lower(), line
+
+
+def test_protocol_does_not_say_a_key_is_written_onto_a_node():
+    assert "flashed onto each node" not in _words("PROTOCOL.md")
+
+
+def test_node_crypto_says_an_oversize_payload_is_refused():
+    doc = node_crypto.__doc__
+    assert "fragments above that" not in doc
+    assert "refuses a payload above that" in doc
