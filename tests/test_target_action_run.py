@@ -304,6 +304,17 @@ def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
     assert board.wire == []
 
 
+@pytest.mark.parametrize("said", ["false", "no", 1])
+def test_only_a_literal_true_confirms_a_dangerous_action(bench, said):
+    board = bench.plug()
+
+    # What a caller might hand on from a request without looking at it.
+    run = bench.run(confirmed=said)
+
+    assert (run.outcome, run.written) == ("needs_confirm", 0)
+    assert board.wire == []
+
+
 def test_an_illegal_action_is_asked_about_in_the_words_for_it(bench, monkeypatch):
     bench.with_table(monkeypatch, TargetAction(
         "Start", "START", "Start the board's run", ActionCategory.UTILITY))

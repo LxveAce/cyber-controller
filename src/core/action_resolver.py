@@ -320,8 +320,9 @@ def run_target_action(
     lines are still *lines*, the ones the person was shown.
 
     Every check is made before anything is written: the board still offers the action, its lines
-    are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed* where
-    *settings* ask for that, and the port has a live connection. Then each line goes through
+    are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed*, by
+    a literal ``True``, where *settings* ask for that, the port has a live connection, and no
+    other run holds it. Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. A board the app has not identified is given time to answer
     each line before the next (:meth:`DeviceManager.wait_for_answer`), so a Dead Man's Switch
@@ -350,7 +351,7 @@ def run_target_action(
                                   "Look at the list again.")
     if busy is not None and busy(port):
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
-    if safety.confirmation_required(offered.danger, settings) and not confirmed:
+    if safety.confirmation_required(offered.danger, settings) and confirmed is not True:
         return not_run("needs_confirm", safety.lab_only_warning_text(
             " ; ".join(offered.lines), offered.danger))
     binding = dm.bind(port)
