@@ -587,3 +587,42 @@ def test_an_erase_among_the_options_of_a_profile_is_kept_for_a_full_flash(bench)
 
     assert outcome.ok and outcome.mode == "full"
     assert b.writes[0].count("--erase-all") == 1
+
+
+C5_BUILDS = ("esp32c5devkitc1", "xiao_esp32c5", "t_dongle_c5", "pancake", "ws_c5_35", "poom", "v8",
+             "mini_v3", "dual_mini_c5")
+
+
+def test_the_app_alone_with_no_build_named_on_a_c5_asks_which_of_the_nine(bench):
+    """Nine builds are for an ESP32-C5 and the app cannot know which board this is. Nothing is
+    downloaded, no table is read and nothing is written."""
+    b = bench(board=("esp32c5", 8), builds={part: build(C5) for part in C5_BUILDS})
+
+    outcome = b.flash(flash_mode="app", variant="")
+
+    assert outcome.ok is False and outcome.wrote is False and outcome.chip == "esp32c5"
+    assert outcome.message == (
+        "Nothing was written yet. This firmware has 9 builds for an ESP32-C5. Choose the one "
+        "for your board and press Flash again.")
+    assert {choice["name"] for choice in outcome.choose_from} == {
+        f"{RELEASE}{part}.bin" for part in C5_BUILDS}
+    assert all(choice["label"] for choice in outcome.choose_from)
+    assert b.downloaded == [] and b.ran == []
+    assert b.said[-1] == (0, outcome.message)
+
+
+@pytest.mark.parametrize("extra_args, options", [
+    ([], ["--erase-all"]),
+    (["-e"], ["-e"]),
+    (["--erase-all"], ["--erase-all"]),
+], ids=["only erase_first", "an -e among the options", "an --erase-all among the options"])
+def test_a_full_flash_that_erases_has_one_erase_in_its_write(bench, extra_args, options):
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32)})
+
+    outcome = b.flash(flash_mode="full", erase_first=True, extra_args=extra_args,
+                      variant="old_hardware")
+
+    assert outcome.ok and outcome.mode == "full"
+    assert [word for word in b.writes[0] if word in ("--erase-all", "-e")] == options
+    assert ("[erase] the whole flash is erased before the write, in the same esptool call" in b.lines
+            ) is (extra_args == [])
