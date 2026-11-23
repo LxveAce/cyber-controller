@@ -770,6 +770,23 @@ def test_the_image_the_rom_of_an_esp8266_loads_is_bytes_at_any_other_place(bench
     assert b.ran == [written_as_it_is(b.copy, place, chip="esp8266")]
 
 
+@pytest.mark.parametrize("content", [BEHIND_A_BOOTLOADER, MAPPED_FROM_FLASH, b"Z" * 4096],
+                         ids=["an image a bootloader loads", "an image mapped from flash",
+                              "bytes with nothing in them to say what they are"])
+def test_a_file_that_is_not_the_image_the_rom_of_an_esp8266_loads_is_bytes_at_0x0(
+        bench, content):
+    """It keeps the file's header, as at any place, and is not taken for the image that goes to
+    the start of the flash."""
+    kept(content)
+    b = bench(board=("esp8266", 4))
+
+    outcome = b.flash(place="0x0")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp8266")
+    assert b.ran == [written_as_it_is(b.copy, "0x0", chip="esp8266")]
+    assert b.written == {"0x0": content}
+
+
 def test_the_image_the_rom_of_an_esp8266_loads_is_held_to_its_size_at_0x0_as_without_a_place(
         bench):
     """Past the end of the board's flash, with a place as without one."""
