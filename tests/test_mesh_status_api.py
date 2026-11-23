@@ -41,7 +41,8 @@ def _cfg(**over: Any) -> Dict[str, Any]:
 
 def _snap(**over: Any) -> Dict[str, Any]:
     snap = {"my_node_num": 7, "config_complete": True, "config_status": _cfg(), "retired": False,
-            "nodes": [_row()], "bootstrap_status": {"publication_admitted": True}, "transport_status": _tp()}
+            "nodes": [_row()], "bootstrap_status": {"publication_admitted": True},
+            "transport_status": _tp(), "last_word_epoch": NOW - 30}
     snap.update(over)
     return snap
 
@@ -93,10 +94,8 @@ def test_healthy_admitted_ready_owner_is_available_with_real_shapes():
     assert r["battery"] == {"state": "percent", "percent": 84, "voltage": 4.02}
     assert "link" not in r                  # a node measures no signal of its own
     assert r["readiness"] == {"config_complete": True, "publication_admitted": True, "transport": "bound"}
-    assert r["freshness"]["last_heard_age_s"] == 30
-    assert r["freshness"]["telemetry_age"] == "unknown"          # battery/link have no own timestamp
-    assert r["freshness"]["read_at_is"] == "request-time"        # not a provider capture time
-    assert r["freshness"]["clock"] == "ok"
+    # By the app's clock: when the app last heard from the node, and when it read this.
+    assert r["freshness"] == {"last_word_epoch": NOW - 30, "age_s": 30, "read_at_epoch": NOW}
 
 
 # ── MS-1: real transport dict + admission/config gating WITHHOLDS telemetry ──────────────────────────
@@ -183,19 +182,26 @@ def test_battery_101_external_and_missing_battery_unknown():
         "state": "unknown", "percent": None, "voltage": None}
 
 
-# ── MS-2: last-heard age is not measurement age; future = clock ambiguity, not 0 ─────────────────────
+# ── freshness is the app's clock, never the node's ─────────────────────────────────────────────
 
-def test_missing_last_heard_age_unknown_clock_unknown():
-    f = build_status(_p(_snap(nodes=[_row(last_heard=None)])), now=NOW)["freshness"]
-    assert f["last_heard_epoch"] is None and f["last_heard_age_s"] == "unknown" and f["clock"] == "unknown"
-    assert f["telemetry_age"] == "unknown"
+def test_nothing_heard_yet_is_an_unknown_age():
+    f = build_status(_p(_snap(last_word_epoch=None)), now=NOW)["freshness"]
+    assert f == {"last_word_epoch": None, "age_s": "unknown", "read_at_epoch": NOW}
 
 
-def test_future_last_heard_is_clock_ambiguous_not_zero_age():
-    f = build_status(_p(_snap(nodes=[_row(last_heard=NOW + 500)])), now=NOW)["freshness"]
-    assert f["last_heard_age_s"] == "unknown"    # never a fabricated 0
-    assert f["clock"] == "ambiguous"
-    assert f["last_heard_epoch"] == NOW + 500
+def test_a_word_after_the_read_is_an_unknown_age_not_zero():
+    # Only a clock set back between the two gives this. It is no fresh 0.
+    f = build_status(_p(_snap(last_word_epoch=NOW + 500)), now=NOW)["freshness"]
+    assert f == {"last_word_epoch": NOW + 500, "age_s": "unknown", "read_at_epoch": NOW}
+    f = build_status(_p(_snap(last_word_epoch=NOW)), now=NOW)["freshness"]
+    assert f["age_s"] == 0
+
+
+@pytest.mark.parametrize("last_heard", [None, 0, NOW - 5, NOW + 500])
+def test_the_nodes_own_last_heard_is_never_read(last_heard):
+    # The node stamps its own row by its own clock, 0 when it has no time from the network.
+    f = build_status(_p(_snap(nodes=[_row(last_heard=last_heard)])), now=NOW)["freshness"]
+    assert f == {"last_word_epoch": NOW - 30, "age_s": 30, "read_at_epoch": NOW}
 
 
 # ── MS-3: position projected out BEFORE the mapper — never a GPS map, never a crash ──────────────────
@@ -259,12 +265,12 @@ def test_malformed_voltage_becomes_none_not_passthrough():
     assert r["battery"] == {"state": "percent", "percent": 84, "voltage": None}
 
 
-# ── V2-2: non-finite / malformed last_heard does not raise; returns unknown ───────────────────────────
+# ── V2-2: a non-finite / malformed time does not raise; returns unknown ──────────────────────────
 
 @pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), True, {"x": 1}, [1], "1000", 10 ** 20])
-def test_nonfinite_or_malformed_last_heard_is_unknown_not_a_crash(bad):
-    f = build_status(_p(_snap(nodes=[_row(last_heard=bad)])), now=NOW)["freshness"]
-    assert f["last_heard_epoch"] is None and f["last_heard_age_s"] == "unknown"
+def test_nonfinite_or_malformed_last_word_is_unknown_not_a_crash(bad):
+    f = build_status(_p(_snap(last_word_epoch=bad)), now=NOW)["freshness"]
+    assert f["last_word_epoch"] is None and f["age_s"] == "unknown"
 
 
 # ── inert Flask-test-client route/JSON path (no server) ─────────────────────────────────────────────
@@ -423,6 +429,24 @@ def test_the_owned_node_says_what_the_node_measures(live_hub):
     for other in ("Heard Directly", "Over The Internet", "Two Hops Away", "Hops Not Reported",
                   "!00001001", "4097", "LongFast", "40.7"):
         assert other not in text
+
+
+def test_an_own_row_without_signal_or_time_is_aged_by_the_apps_clock(live_hub):
+    # What a node with no time from the network sends for itself: no SNR, no last-heard.
+    hub, conn = live_hub
+    _burst(conn, own=_node_frame(OWN, "Base Station", battery=80))
+    heard = hub.mesh_snapshot("COM-MESH")["last_word_epoch"]
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=heard + 12)
+    assert r["available"] is True and "link" not in r
+    assert r["freshness"] == {"last_word_epoch": heard, "age_s": 12, "read_at_epoch": heard + 12}
+
+
+def test_an_own_row_stamped_by_the_nodes_clock_is_still_aged_by_the_apps(live_hub):
+    hub, conn = live_hub
+    _burst(conn, own=_node_frame(OWN, "Base Station", snr=0.0, last_heard=1))
+    heard = hub.mesh_snapshot("COM-MESH")["last_word_epoch"]
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=heard + 3)
+    assert r["freshness"]["age_s"] == 3 and "link" not in r
 
 
 def test_a_node_that_reports_no_radio_settings_has_none(live_hub):

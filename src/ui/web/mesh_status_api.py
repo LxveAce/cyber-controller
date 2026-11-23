@@ -58,8 +58,8 @@ def _bounded_text(value: Any, *, limit: int = 256) -> Optional[str]:
 
 
 def _epoch(value: Any) -> Optional[int]:
-    """A finite epoch second as an int (floored); non-finite / bool / non-number -> None. Used for the node's
-    last-heard and the request time — never raises (a non-finite provider value can't OverflowError here)."""
+    """A finite epoch second as an int (floored); non-finite / bool / non-number -> None.
+    Used for the app's last word from the node and the request time. Never raises."""
     number = _finite_number(value, minimum=0, maximum=0xFFFFFFFFFF)
     return int(number) if number is not None else None
 
@@ -145,17 +145,13 @@ def _transport(td: Any) -> Tuple[str, bool]:
     return ("bound", True)
 
 
-def _freshness(last_heard: Optional[int], now: Optional[int]) -> Dict[str, Any]:
-    """Last-HEARD age only (time since the node's last packet) — never a battery/link *measurement* age, which
-    the snapshot carries no timestamp for. A future/invalid last-heard is clock ambiguity, not a fresh 0.
-    ``read_at_epoch`` is the request/render time, not a provider capture time (the provider supplies none)."""
-    base = {"last_heard_epoch": last_heard, "telemetry_age": "unknown",
-            "read_at_epoch": now, "read_at_is": "request-time"}
-    if last_heard is None or now is None:
-        return {**base, "last_heard_age_s": "unknown", "clock": "unknown"}
-    if last_heard > now:
-        return {**base, "last_heard_age_s": "unknown", "clock": "ambiguous"}
-    return {**base, "last_heard_age_s": now - last_heard, "clock": "ok"}
+def _freshness(last_word: Optional[int], now: Optional[int]) -> Dict[str, Any]:
+    """How long ago the app last heard from the node, all by the app's clock. The node's own
+    last-heard is its clock, 0 when it has no time from the network, and is not read. Nothing
+    heard yet, or a word after the read (a clock set back), is an unknown age, never 0."""
+    known = last_word is not None and now is not None and last_word <= now
+    return {"last_word_epoch": last_word, "age_s": now - last_word if known else "unknown",
+            "read_at_epoch": now}
 
 
 def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str, Any]:
@@ -222,7 +218,7 @@ def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str
         "battery": _battery(readings.get(ReadingKind.BATTERY)),
         "mesh": _mesh(rows, my_num),
         "radio": _radio(snap.get("lora_config")),
-        "freshness": _freshness(_epoch(owner_row.get("last_heard")), _epoch(now)),
+        "freshness": _freshness(_epoch(snap.get("last_word_epoch")), _epoch(now)),
         "readiness": {"config_complete": True, "publication_admitted": True, "transport": transport},
     }
 
