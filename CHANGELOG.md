@@ -327,6 +327,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Meshtastic node whose first answer came too late, or carried a frame the app could not read, is no longer said to be still sending its settings for the rest of the connection. The mesh status says that the app could not read the node's settings and its node list, and to disconnect the node and connect it again. The app does not ask the node again by itself.
 - A Meshtastic node on the preset LONG_FAST, or with no region chosen, has its preset and region in the mesh status. A node does not send a setting that is at its default, and the app read such a one as not reported. A node that runs modem settings of its own has no preset named, and `radio.custom` says so.
 - A message that a connected Meshtastic node hands in is kept by the app. The app decoded it and then dropped it, so a message sent to your node while it was on the app was lost to the app.
+- A signal that is not a number, hops past 255 or a name of more than 256 characters, sent by another node on the mesh, no longer breaks the list of nodes or the list of messages. Each is none in the answer, as the status already had it, and the answers stay readable as JSON.
 
 ## [2.0.1] — 2026-09-04
 
