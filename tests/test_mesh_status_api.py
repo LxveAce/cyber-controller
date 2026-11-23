@@ -4,10 +4,13 @@ input_lost}, and the config_status envelope. Synthetic dicts + a frozen clock; n
 """
 from __future__ import annotations
 
+import struct
 from typing import Any, Dict
 
 import pytest
 
+from src.protocols import meshtastic_proto as mp
+from src.protocols.stream_framer import StreamFramer
 from src.ui.web.mesh_status_api import build_status
 
 NOW = 1_000_000  # frozen clock (epoch seconds)
@@ -277,3 +280,99 @@ def test_valid_integer_owner_is_still_selected_and_emitted():
     # regression: a genuine integer owner id with a matching integer row num is selected and emits that identity
     r = build_status(_p(_snap(my_node_num=1, nodes=[_row(num=1, long_name="Owner One")])), now=NOW)
     assert r["available"] is True and r["identity"] == {"num": 1, "name": "Owner One · direct"}
+
+
+# ── the hub's own snapshot, after a node's config burst ──────────────────────────────────────────
+
+OWN = 0x043AE298
+
+
+def _float(field_no, value):
+    return mp._tag(field_no, mp.WT_I32) + struct.pack("<f", value)
+
+
+def _node_frame(num, name, *, hw=43, battery=None, voltage=None, snr=None, last_heard=None,
+                hops=None, mqtt=False, position=False):
+    user = (mp.field_bytes(1, mp.node_id_str(num).encode()) + mp.field_bytes(2, name.encode())
+            + mp.field_varint(5, hw))
+    ni = mp.field_varint(1, num) + mp.field_bytes(2, user)
+    if position:
+        ni += mp.field_bytes(3, mp.field_fixed32(1, 407000000) + mp.field_fixed32(2, -740000000))
+    if snr is not None:
+        ni += _float(4, snr)
+    if last_heard is not None:
+        ni += mp.field_fixed32(5, last_heard)
+    metrics = b""
+    if battery is not None:
+        metrics += mp.field_varint(1, battery)
+    if voltage is not None:
+        metrics += _float(2, voltage)
+    if metrics:
+        ni += mp.field_bytes(6, metrics)
+    if mqtt:
+        ni += mp.field_varint(8, 1)
+    if hops is not None:
+        ni += mp.field_varint(9, hops)
+    return StreamFramer.frame(mp.field_bytes(4, ni))
+
+
+def _channel_frame(index, name, role):
+    settings = mp.field_bytes(2, b"\x01" * 16) + mp.field_bytes(3, name.encode())
+    ch = mp.field_varint(1, index) + mp.field_bytes(2, settings) + mp.field_varint(3, role)
+    return StreamFramer.frame(mp.field_bytes(10, ch))
+
+
+def _lora_frame(region=1, preset=0):
+    lora = mp.field_varint(1, 1) + mp.field_varint(2, preset) + mp.field_varint(7, region)
+    return StreamFramer.frame(mp.field_bytes(5, mp.field_bytes(6, lora)))
+
+
+def _burst(conn, *, own=None, others=None, lora=True):
+    """A node's answer to the config request: its number, its own row, the others, the end."""
+    requested_id = mp.parse(StreamFramer().feed(conn.written[-1])[0])[3][0]
+    frames = StreamFramer.frame(mp.field_bytes(3, mp.field_varint(1, OWN)))
+    frames += own if own is not None else _node_frame(OWN, "Base Station", battery=101, voltage=4.2)
+    if lora:
+        frames += _lora_frame()
+    frames += _channel_frame(0, "LongFast", 1)
+    for frame in (others if others is not None else []):
+        frames += frame
+    conn.feed(frames + StreamFramer.frame(mp.field_varint(7, requested_id)))
+
+
+@pytest.fixture
+def live_hub(request):
+    from tests.test_meshtastic_hub_wireup import _bare_hub, _plug
+
+    hub = _bare_hub(request)
+    return hub, _plug(hub, "COM-MESH")
+
+
+def test_the_hubs_snapshot_after_a_config_burst_is_available(live_hub):
+    hub, conn = live_hub
+    _burst(conn)
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
+    assert r["available"] is True
+    assert r["identity"]["num"] == OWN and r["identity"]["name"].startswith("Base Station")
+    assert r["battery"] == {"state": "external", "percent": None, "voltage": pytest.approx(4.2)}
+
+
+def test_a_standalone_snapshot_is_admitted_by_its_confirmed_inventory():
+    standalone = _snap(config_status=_cfg(inventory_confirmed=True))
+    del standalone["bootstrap_status"]
+    assert build_status(_p(standalone), now=NOW)["available"] is True
+    for confirmed in (False, None, 1, "yes"):
+        standalone["config_status"] = _cfg(inventory_confirmed=confirmed)
+        assert build_status(_p(standalone), now=NOW)["reason"] == "owner-not-admitted"
+
+
+def test_a_managed_snapshot_keeps_its_own_admission():
+    managed = _snap(config_status=_cfg(inventory_confirmed=True),
+                    bootstrap_status={"publication_admitted": False})
+    assert build_status(_p(managed), now=NOW)["reason"] == "owner-not-admitted"
+
+
+def test_the_hubs_snapshot_before_the_node_answers_withholds_telemetry(live_hub):
+    hub, _ = live_hub
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
+    assert r["available"] is False and "battery" not in r and "identity" not in r
