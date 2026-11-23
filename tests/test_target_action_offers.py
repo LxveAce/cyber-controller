@@ -7,8 +7,8 @@ import types
 
 import pytest
 
-from src.core import action_resolver
-from src.core.action_resolver import ActionResolver
+from src.core import action_resolver, safety
+from src.core.action_resolver import ActionResolver, action_danger
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.models.action import ActionCategory, TargetAction
@@ -100,6 +100,44 @@ def test_an_offer_carries_what_its_table_says_of_the_action(monkeypatch):
     assert replay.lines == ("channel 6", f"replay {BSSID}")
     assert replay.needs_argument is True
     assert replay.chain_events == ("capture_added",)
+
+
+def test_an_attack_is_lab_only_even_when_nothing_else_says_it_is_dangerous(monkeypatch):
+    # Flipper's catalog and the app's own reading both call a bare "subghz tx" dangerous today.
+    # The action is an attack in its table, and that alone keeps it lab-only.
+    monkeypatch.setattr(safety, "command_danger", lambda command, firmware="": safety.SAFE)
+    signal = Target(mac="433920000", target_type=TargetType.SUBGHZ, device_source="COM5")
+
+    (offer,) = ActionResolver(_boards(("COM5", "flipper"))).offers(signal)
+
+    (replay,) = offer.actions
+    assert replay.lines == ("subghz tx",)
+    assert replay.category is ActionCategory.ATTACK
+    assert replay.danger == "lab-only"
+
+
+def test_an_action_is_as_dangerous_as_the_worst_of_its_lines():
+    assert action_danger(("channel -s 6", "sniffpmkid"), ActionCategory.CAPTURE, "marauder") == ""
+    # A safe command after a dangerous pre-command.
+    assert action_danger(
+        ("attack -t deauth", "sniffpmkid"), ActionCategory.CAPTURE, "marauder") == "lab-only"
+    assert action_danger(
+        ("sniffpmkid", "attack -t deauth"), ActionCategory.CAPTURE, "marauder") == "lab-only"
+
+
+def test_an_action_is_judged_by_the_firmware_it_goes_to():
+    assert action_danger(("START",), ActionCategory.UTILITY, "marauder") == ""
+    assert action_danger(("START",), ActionCategory.UTILITY, "bluestress") == "illegal-tx"
+
+
+def test_the_floor_of_an_attack_never_lowers_its_danger():
+    assert action_danger(("START",), ActionCategory.ATTACK, "bluestress") == "illegal-tx"
+
+
+@pytest.mark.parametrize("category", [c for c in ActionCategory if c is not ActionCategory.ATTACK])
+def test_only_an_attack_has_a_floor(category):
+    assert action_danger(("sniffpmkid",), category, "marauder") == ""
+    assert action_danger(("sniffpmkid",), ActionCategory.ATTACK, "marauder") == "lab-only"
 
 
 def test_what_is_offered_cannot_be_changed_by_whoever_holds_it():

@@ -114,7 +114,7 @@ class ActionResolver:
             category=action.category,
             description=action.description,
             lines=lines,
-            danger=safety.worst_of(*(safety.command_danger(line, firmware) for line in lines)),
+            danger=action_danger(lines, action.category, firmware),
             needs_argument=action.needs_argument,
             uses_index=self._uses_index(action),
             chain_events=tuple(action.chain_events),
@@ -168,6 +168,14 @@ class ActionResolver:
             safe_val = _CTRL_RE.sub("", val)[:64].replace("{", "").replace("}", "")
             result = result.replace("{" + key + "}", safe_val)
         return result
+
+
+def action_danger(lines: tuple[str, ...], category: ActionCategory, firmware: str) -> str:
+    """The danger of an action that writes *lines* to a board running *firmware*: the worst that
+    firmware's reading gives any one line (:func:`safety.command_danger`, as every send of the
+    web judges), and at least lab-only for an attack, whatever its words."""
+    floor = safety.LAB_ONLY if category is ActionCategory.ATTACK else safety.SAFE
+    return safety.worst_of(floor, *(safety.command_danger(line, firmware) for line in lines))
 
 
 def _echo_routed(device_port: str, cmd: str) -> None:
