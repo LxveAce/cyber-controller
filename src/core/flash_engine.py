@@ -2682,7 +2682,13 @@ class FlashEngine:
                     "--chip", chip, "--port", port, "--baud", str(baud),
                     "read_flash", "0x0", size, str(output_path),
                 )
-                rc = flash_core._run_stream(argv, on_line)
+                said: list[str] = []
+
+                def capture(line: str) -> None:
+                    said.append(line)
+                    on_line(line)
+
+                rc = flash_core._run_stream(argv, capture)
                 ok = rc == 0
                 if ok:
                     # Drop a self-documenting sidecar next to the .bin so the image isn't an opaque blob:
@@ -2690,8 +2696,11 @@ class FlashEngine:
                     # and a SHA-256 — enough for a listing/restore flow to identify and safely reuse it.
                     self._write_backup_meta(str(output_path), chip=chip, port=port,
                                             flash_size=size, size_detected=size_detected, on_line=on_line)
+                cut = _cut_short(said, "backup")
                 if progress_callback:
-                    if ok and not size_detected:
+                    if cut:
+                        progress_callback(0, cut[0])
+                    elif ok and not size_detected:
                         progress_callback(100, "Backup complete — ⚠ flash size not detected (assumed 4 MB, "
                                                "may be truncated on a larger board)")
                     else:

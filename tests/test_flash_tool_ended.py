@@ -174,6 +174,17 @@ def test_a_backup_the_app_ended_leaves_nothing_in_the_store(monkeypatch):
     assert os.listdir(backup.folder()) == [] and backup.known() == []
 
 
+def test_a_backup_to_a_file_the_app_ended_says_so_and_to_press_reset(monkeypatch, tmp_path):
+    """It said only "Backup failed", and the chip stays in esptool's loader until it is reset.
+    esptool 4.7.0 draws the progress of a read on one line that ends when the read does."""
+    esptool = Esptool(monkeypatch, (READ, 0), (["Reading at 0x00010000... (25 %)"], CUT))
+
+    made = esptool.engine.backup(PORT, tmp_path / "the backup.bin", esptool.progress)
+
+    assert made is False
+    assert esptool.said[-1] == (0, f"{SILENT} No backup was made. {RESET}")
+
+
 @pytest.mark.parametrize("lines, wrote", [
     ([], False), (BEFORE_THE_WRITE, False), (BEFORE_THE_WRITE + [WRITING_5], True),
     (BEFORE_THE_WRITE + [WRITING_4], True), ([ROM_ERASES], True)],
