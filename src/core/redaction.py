@@ -234,6 +234,12 @@ _AUTHORIZATION = re.compile(r"(?<![\w-])(?:Basic|Bearer)[ \t]+[A-Za-z0-9._~+/=-]
                             re.IGNORECASE)
 _URL_USER = re.compile(r"://(?P<v>[^\s/?#@]+)@")
 _EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+#: A key a crack found, as the app writes it (``KEY RECOVERED for <ssid>: <key>``,
+#: ``RECOVERED -> <ssid>: <key>``, ``KEY FOUND for <ssid>: <key>``) and as aircrack-ng prints it
+#: (``KEY FOUND! [ <key> ]``): from the first ``:`` or ``[`` to the end of the line, since a key
+#: may hold either.
+_CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\[][ \t]*"
+                      r"(?P<v>\S[^\r\n]*)")
 _HASH_LINE = re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")
 
 _BEFORE_NAMES: tuple[Rule, ...] = (
@@ -241,6 +247,7 @@ _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("github-token", _GITHUB_TOKEN),
     _marking("secret", _AUTHORIZATION),
     _marking("secret", _URL_USER),
+    _marking("secret", _CRACKED),
     _commands,
     _secret_words,
     _marking("email", _EMAIL),

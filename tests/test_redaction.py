@@ -290,6 +290,21 @@ def test_the_password_of_a_command_the_app_knows_goes_to_the_end_of_its_line(tex
     check(text, Known(), out, {"secret": 1})
 
 
+@pytest.mark.parametrize("text, out", [
+    ("[crack] KEY RECOVERED for HomeNet: hunter2 two",
+     "[crack] KEY RECOVERED for HomeNet: <secret>"),
+    ("[crack] KEY RECOVERED: hunter2 two", "[crack] KEY RECOVERED: <secret>"),
+    ("RECOVERED -> HomeNet: not text, bytes in hex: 6869", "RECOVERED -> HomeNet: <secret>"),
+    ("RECOVERED → HomeNet : hunter2", "RECOVERED → HomeNet : <secret>"),
+    ("                 KEY FOUND! [ hun]ter2 ]", "                 KEY FOUND! [ <secret>"),
+    ("[native] KEY FOUND for Home: Net: hunter2 (from the list)",
+     "[native] KEY FOUND for Home: <secret>"),
+    ("KEY RECOVERED for HomeNet: hunter2\nnext", "KEY RECOVERED for HomeNet: <secret>\nnext"),
+])
+def test_a_key_the_crack_lines_name_goes_to_the_end_of_its_line(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
 @pytest.mark.parametrize("firmware, entry", WITH_A_PASSWORD,
                          ids=[f"{firmware}: {entry}" for firmware, entry in WITH_A_PASSWORD])
 def test_every_command_of_the_tables_that_carries_a_password_loses_it(firmware, entry):
@@ -323,6 +338,7 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "WPA*03*not a hash line",
     "ProBasic setup",
     "http://cam.example/u@v",
+    "recovered: a crack of nothing, KEY FOUNDRY: x, UNRECOVERED: y, xKEY FOUND! [ z ]",
 ])
 def test_what_no_pattern_names_stays(text):
     check(text, Known(), text, {})
@@ -485,12 +501,13 @@ _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" *
          ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000, "a@" * 20000,
          "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000,
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
-         "zzzz000" * 6000, "join " * 8000, "join=" * 8000]
+         "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
                "-----BEGIN PRIVATE KEY", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
                "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
                "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
-               "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a"]
+               "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a",
+               "KEY FOUND!", "RECOVERED"]
 
 
 def _near_misses() -> str:
