@@ -77,6 +77,39 @@ def test_a_piece_ends_at_a_dash_a_dot_an_underscore_or_the_end_of_the_name():
     assert _resolve(names, "hackrf2") is None
 
 
+def test_a_piece_ends_at_a_dash_inside_a_name():
+    assert _resolve(["fw-hackrf-one.bin", "fw-hackrfx.bin"], "hackrf")["name"] == (
+        "fw-hackrf-one.bin")
+
+
+def test_a_dot_in_the_name_asked_is_a_dot():
+    assert _resolve(["fw_v2x4.bin", "fw_v2.4.bin"], "v2.4")["name"] == "fw_v2.4.bin"
+
+
+def test_the_whole_name_is_taken_before_the_names_it_is_a_piece_of():
+    names = ["x_FW.bin", "FW.bin"]
+
+    assert _resolve(names, "fw.bin")["name"] == "FW.bin"
+
+
+def test_the_whole_name_is_taken_before_a_chip_of_that_name():
+    chips = {"cc2652r": "x", "b.zip": "cc2652r"}
+
+    assert _resolve(["b.zip", "cc2652r"], "cc2652r", chips)["name"] == "cc2652r"
+
+
+def test_a_chip_that_is_no_piece_of_a_name_names_the_builds_of_that_chip():
+    chips = {"fw-one.zip": "lpc43xx", "fw-two.zip": "lpc43xx", "fw-three.zip": "nrf52840"}
+
+    picked = _resolve(list(chips), "lpc43xx", chips)
+
+    assert [build["name"] for build in picked.choose_from] == ["fw-one.zip", "fw-two.zip"]
+
+
+def test_a_chip_is_found_whatever_its_case():
+    assert _resolve(["a.zip", "b.zip"], "cc2652r", {"b.zip": "CC2652R"})["name"] == "b.zip"
+
+
 def test_the_label_names_no_build():
     builds = [{"name": "fw-a.bin", "label": "CYD 2.8 inch", "chip": "esp32"}]
 

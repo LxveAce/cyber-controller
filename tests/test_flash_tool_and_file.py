@@ -1696,6 +1696,33 @@ def test_a_profile_that_cannot_tell_which_file_reaches_no_tool(rig, monkeypatch,
     assert (0, f"[{backend}] resolver_params.assets: {CANNOT_TELL}") in heard
 
 
+def test_the_one_build_for_two_boards_and_not_a_third_names_both(rig):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    boards = [{"name": "Pico", "chip": "rp2040"}, {"name": "Tiny", "chip": "rp2040"},
+              {"name": "Feather", "chip": "rp2040", "backend": "uf2"}]
+    said = ("Nothing was written. This firmware's one build here is for Pico or Tiny. Name it to "
+            "flash it.")
+
+    outcome, heard = flash_seen(rig, "dfu", boards=boards)
+
+    assert outcome == FlashOutcome(False, message=said, wrote=False, chip="rp2040",
+                                   choose_from=({"name": "fw.dfu", "label": "fw.dfu"},))
+    assert (0, "[variant] fw.dfu is for Pico, Tiny, and not for Feather") in heard
+    assert heard[-1] == (0, said) and rig.nothing_happened()
+
+
+def test_a_name_that_fits_several_builds_of_the_profiles_chip_names_the_chip(rig):
+    builds = three_builds(rig)
+
+    outcome = rig.flash("dfu", variant="fw")
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. fw fits more than one build of this firmware. "
+                       "Choose one.", wrote=False, chip="rp2040", choose_from=as_offered(builds))
+    assert rig.nothing_happened()
+
+
 def test_a_download_refused_by_its_own_rule_ends_in_its_own_words(rig, monkeypatch):
     rig.programs["dfu-util"] = "/usr/bin/dfu-util"
     rig.build("fw.dfu", dfuse_file())

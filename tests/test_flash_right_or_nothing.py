@@ -305,10 +305,11 @@ def test_esptool_does_not_ask_whether_a_profile_can_find_a_file(rig, monkeypatch
 def test_a_build_is_not_named_by_its_label(rig):
     r = rig()
 
-    outcome = r.flash(variant="Cheap Yellow")
+    outcome = r.flash(variant="Cheap Yellow Display")
 
     assert outcome.wrote is False and outcome.message.startswith(
-        "Nothing was written. Cheap Yellow is not in the latest release of this firmware.")
+        "Nothing was written. Cheap Yellow Display is not in the latest release of this "
+        "firmware.")
     assert r.nothing_happened()
 
 
