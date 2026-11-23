@@ -52,6 +52,7 @@ def signed_in(app, **environ):
         client.environ_base.update(environ)
     with client.session_transaction() as sess:
         sess["authenticated"] = True
+        sess["user"] = "alice"
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
     return client
@@ -185,3 +186,39 @@ def test_an_unhandled_exception_of_another_method_names_it_other(app, lines):
     (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
     assert error.getMessage() == "Exception on /brew/<value> [OTHER]"
     assert "\x1b" not in everything(lines)
+
+
+# The lines of a Socket.IO connection.
+
+def socket(app, client, csrf="tok"):
+    return app.extensions["socketio"].test_client(app, flask_test_client=client,
+                                                  auth={"csrf": csrf})
+
+
+def test_a_socket_that_is_not_signed_in_is_refused_without_its_address(app, lines):
+    client = app.test_client()
+    client.environ_base["REMOTE_ADDR"] = "192.168.1.51"
+
+    assert not socket(app, client).is_connected()
+    assert [(r.levelno, r.getMessage()) for r in lines.records if "WebSocket" in r.getMessage()] \
+        == [(logging.WARNING, "Rejected unauthenticated WebSocket from the network")]
+    assert "192.168.1.51" not in everything(lines)
+
+
+def test_a_socket_with_a_wrong_token_is_refused_without_its_address(app, lines):
+    client = signed_in(app, REMOTE_ADDR="192.168.1.51")
+
+    assert not socket(app, client, csrf="not-it").is_connected()
+    assert [(r.levelno, r.getMessage()) for r in lines.records if "WebSocket" in r.getMessage()] \
+        == [(logging.WARNING, "Rejected WebSocket with bad CSRF from the network")]
+    assert "192.168.1.51" not in everything(lines)
+
+
+def test_a_socket_that_connects_names_its_user_only_at_debug(app, lines):
+    sock = socket(app, signed_in(app))
+
+    assert sock.is_connected()
+    said = [(r.levelno, r.getMessage()) for r in lines.records if "WebSocket" in r.getMessage()]
+    assert said == [(logging.INFO, "WebSocket client authenticated here"),
+                    (logging.DEBUG, "WebSocket client authenticated as alice")]
+    sock.disconnect()
