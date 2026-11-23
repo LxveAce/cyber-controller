@@ -533,6 +533,9 @@ def test_a_first_write_the_port_took_none_of_is_a_refusal_in_its_own_words(bench
     (1, timed_out("select -a 3"), "Write timeout"),
     # A link that says nothing of its bytes.
     (2, OSError("the port went away"), "the port went away"),
+    # Words of the system's own, which end with a period.
+    (2, OSError(22, "The device does not recognize the command."),
+     "[Errno 22] The device does not recognize the command"),
 ])
 def test_a_write_the_board_may_have_taken_is_said_to_be_unknown(bench, windows, at, failure,
                                                                  words):
