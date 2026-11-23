@@ -14,6 +14,7 @@ so a missing dep SKIPS rather than errors. ``cryptography`` / ``requests`` /
 from __future__ import annotations
 
 import contextlib
+import functools
 import gc
 import importlib.util
 import logging
@@ -29,6 +30,36 @@ import pytest
 
 #: ``CC_LIVE_PORT`` is how a developer opts in to the tests that talk to a real board.
 _KEPT_ENVIRONMENT = ("CC_TEST_HOME", "CC_LIVE_PORT")
+
+
+def _temp_folder_of_the_run() -> dict:
+    """Give the whole run a temp folder of its own, before any test runs and before any ``src``
+    module is imported: the folder the run was started with is ``outer``, its own is ``run``.
+
+    A flash removes the folders of the app's names that earlier flashes left in the temp
+    folder, and tests leave folders behind. Neither is for the temp folder of the machine. So
+    the run makes a folder of its own in the one it was started with, and from here on
+    ``tempfile`` and every process the run starts (``TMP``, ``TEMP``, ``TMPDIR``) use that. The
+    run removes it when it ends (``pytest_sessionfinish``), and nothing else is made or removed
+    in the outer folder (``_guard_the_outer_temp_folder``).
+
+    This file is imported twice in one run (see ``_isolate_home``), so the record is kept on
+    ``sys``, where the second import finds what the first one made. Another process (a worker
+    of pytest-xdist, a Python a test starts) is started with the run's folder for its temp
+    folder, and makes a folder of its own in it.
+    """
+    record = getattr(sys, "_cc_temp_folders", None)
+    if record is None:
+        outer = os.path.realpath(tempfile.gettempdir())
+        run = os.path.realpath(tempfile.mkdtemp(prefix="cc-tests-", dir=outer))
+        for name in ("TMP", "TEMP", "TMPDIR"):
+            os.environ[name] = run
+        tempfile.tempdir = run
+        record = sys._cc_temp_folders = {"outer": outer, "run": run}
+    return record
+
+
+_temp_folder_of_the_run()
 
 
 def _isolate_home() -> Path:
@@ -50,6 +81,8 @@ def _isolate_home() -> Path:
     ``from conftest import ...``. The second import must reuse the first home, so the choice is
     recorded in ``CC_TEST_HOME`` together with the process id. A different process (an xdist
     worker, a child interpreter) gets a home of its own.
+
+    The home lies in the run's temp folder (``_temp_folder_of_the_run``), and goes with it.
     """
     owner, _, recorded = os.environ.get("CC_TEST_HOME", "").partition("|")
     if owner == str(os.getpid()) and recorded and Path.home().resolve() == Path(recorded):
@@ -396,11 +429,51 @@ def _guard_drive_copies(record: dict) -> None:
         setattr(shutil, name, holding(name))
 
 
+def _guard_the_outer_temp_folder(record: dict) -> None:
+    """Keep every test from making or removing anything in the temp folder the run was started
+    with (``outer`` of ``_temp_folder_of_the_run``), for the whole run.
+
+    Every way ``tempfile`` makes a file or a folder decides the folder in ``_sanitize_params``,
+    and one made in the outer folder is refused there, before it exists. So is a
+    ``shutil.rmtree`` of the outer folder or of anything directly in it, and the test fails
+    when it ends. The run removes its own folder with the ``rmtree`` kept in the record as it
+    was. What the guard cannot hold: a file made or removed by hand, with ``open``, ``os.mkdir``
+    or ``os.remove``, and what another program does.
+    """
+    remove, decide = shutil.rmtree, tempfile._sanitize_params
+    record["rmtree"] = remove
+
+    def is_outer(folder) -> bool:
+        return (os.path.normcase(os.path.realpath(os.fsdecode(folder)))
+                == os.path.normcase(_temp_folder_of_the_run()["outer"]))
+
+    def refused(what: str) -> OSError:
+        record["temp"].append(what)
+        return OSError("the test suite makes or removes nothing in the temp folder it was "
+                       f"started with: {what}")
+
+    def deciding(prefix, suffix, folder):
+        decided = decide(prefix, suffix, folder)
+        if is_outer(decided[2]):
+            raise refused(f"tempfile in {os.fsdecode(decided[2])}")
+        return decided
+
+    @functools.wraps(remove)
+    def removing(path, *args, **kwargs):
+        at = os.path.abspath(os.fsdecode(path))
+        if is_outer(at) or is_outer(os.path.dirname(at)):
+            raise refused(f"rmtree {at}")
+        return remove(path, *args, **kwargs)
+
+    tempfile._sanitize_params, shutil.rmtree = deciding, removing
+
+
 #: What each guard holds against a test, by the list it notes it in.
 _GUARDED = {
     "started": "started a tool that reaches a device",
     "opened": "opened a serial port of this machine",
     "raw": "wrote to a drive of this machine",
+    "temp": "made or removed something in the temp folder the run was started with",
 }
 
 
@@ -416,6 +489,7 @@ def _device_guards() -> dict:
                   **{kind: [] for kind in _GUARDED}}
         #: Where a thing is noted while no test is running.
         record["unwatched"] = {kind: record[kind] for kind in _GUARDED}
+        _guard_the_outer_temp_folder(record)
         _guard_process_starts(record)
         _guard_serial_ports(record)
         _guard_drive_copies(record)
@@ -479,6 +553,20 @@ def refusing_raw_writes():
     Gives the list of the drives that were tried, for the one test that is meant to try.
     """
     yield from _watching("raw")
+
+
+def refusing_the_temp_folder_the_run_was_given():
+    """Fail at the end if something was made or removed in the temp folder the run was started
+    with since this began (``_guard_the_outer_temp_folder``). Gives the list of what was, for
+    the one test that is meant to try."""
+    yield from _watching("temp")
+
+
+@pytest.fixture(autouse=True)
+def _nothing_in_the_temp_folder_the_run_was_given():
+    """No test makes or removes anything in the temp folder the run was started with: see
+    ``refusing_the_temp_folder_the_run_was_given``."""
+    yield from refusing_the_temp_folder_the_run_was_given()
 
 
 @pytest.fixture(autouse=True)
@@ -797,7 +885,8 @@ def threads_still_running() -> str:
 def pytest_sessionfinish(session, exitstatus):
     """Stash the real exit code so :func:`pytest_unconfigure` can force a clean Qt exit with it.
 
-    Also removes the throwaway home here, because the forced Qt exit skips ``atexit``.
+    Also removes the run's temp folder, with the throwaway home in it, here, because the forced
+    Qt exit skips ``atexit``. What cannot be removed is left.
 
     A run in which something reached for a device after its last test does not end well. A
     worker of pytest-xdist hands what it has to the main process, which says it.
@@ -816,7 +905,7 @@ def pytest_sessionfinish(session, exitstatus):
     if still and reporter:
         reporter.write_line(still, yellow=True)
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
-    shutil.rmtree(TEST_HOME, ignore_errors=True)
+    _device_guards()["rmtree"](_temp_folder_of_the_run()["run"], ignore_errors=True)
 
 
 @pytest.hookimpl(trylast=True)

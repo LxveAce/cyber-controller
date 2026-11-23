@@ -247,7 +247,7 @@ def test_what_a_test_tried_itself_is_not_taken_for_that(_no_tool_near_a_device):
 
 
 def _nothing_left(**left) -> dict:
-    return {"started": [], "opened": [], "raw": [], **left}
+    return {"started": [], "opened": [], "raw": [], "temp": [], **left}
 
 
 def test_what_was_tried_after_the_last_test_is_said_when_the_run_ends(monkeypatch):
@@ -289,10 +289,10 @@ class _Session:
 
 @pytest.fixture
 def run_end(monkeypatch):
-    """The end of a run in which a port was tried after the last test. The home is not removed
-    here, which is the other thing the end of a run does."""
+    """The end of a run in which a port was tried after the last test. The run's temp folder is
+    not removed here, which is the other thing the end of a run does."""
     monkeypatch.setitem(sys._cc_device_guards, "unwatched", _nothing_left(opened=[PORT]))
-    monkeypatch.setattr(conftest.shutil, "rmtree", lambda *args, **kwargs: None)
+    monkeypatch.setitem(sys._cc_device_guards, "rmtree", lambda *args, **kwargs: None)
     return f"something opened a serial port of this machine after the last test: {PORT}"
 
 
@@ -337,7 +337,7 @@ def test_a_worker_hands_what_it_has_to_the_main_process(run_end, monkeypatch):
 
 
 def test_a_run_that_ends_well_ends_well(monkeypatch):
-    monkeypatch.setattr(conftest.shutil, "rmtree", lambda *args, **kwargs: None)
+    monkeypatch.setitem(sys._cc_device_guards, "rmtree", lambda *args, **kwargs: None)
     session = _Session(worker=False)
 
     conftest.pytest_sessionfinish(session, 0)
