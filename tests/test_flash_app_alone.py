@@ -310,6 +310,37 @@ def test_the_ble_collector_that_cannot_go_onto_a_board_sends_the_person_to_its_i
     assert b.writes == []
 
 
+# -- a table that cuts into another partition -------------------------------------------------
+
+#: The partition factory ends at 0x20800, in the sector 0x20000 to 0x21000, and storage begins
+#: in it: a write into factory erases the start of storage.
+CUT_INTO = binary_partition_table(4 * MIB, entries=(
+    VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+    VectorPartition("storage", 1, 0x81, 0x20800, 0x1000)))
+CUT_INTO_WHY = ("the partition storage of its table is said to begin at 0x20800, inside the "
+                "last sector of the partition factory, and a write into factory would erase "
+                "the start of storage")
+
+
+@pytest.mark.parametrize("profile, board, builds, variant, then, try_mode", [
+    ("marauder", ("esp32c5", 8), {"v8": build(C5)}, "v8", INSTALLER_FIRST, ""),
+    ("marauder", ("esp32", 4), {"old_hardware": build(ESP32)}, "old_hardware", FULL_FIRST,
+     "full"),
+    ("ble_collector", ("esp32", 16), None, "M5Core2", INSTALLER_FIRST, ""),
+], ids=["a C5, which has no full flash", "a classic ESP32, which has one", "the BLE collector"])
+def test_the_app_alone_is_not_written_where_the_table_would_erase_the_start_of_another_partition(
+        bench, profile, board, builds, variant, then, try_mode):
+    b = bench(board=board, builds=builds, table=CUT_INTO)
+
+    outcome = b.flash(profile=profile, flash_mode="app", variant=variant)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="app",
+                                   try_mode=try_mode, message=(
+        f"Nothing was written. An app alone would not start on the board on {PORT}: "
+        f"{CUT_INTO_WHY}. {then}"))
+    assert b.writes == [] and b.said[-1] == (0, outcome.message)
+
+
 # -- the app alone and the erase of the whole flash -----------------------------------------------
 
 NO_ERASE = ("Nothing was written. An app alone cannot be flashed with the whole flash erased "
