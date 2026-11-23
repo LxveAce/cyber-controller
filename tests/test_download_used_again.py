@@ -266,7 +266,7 @@ def test_a_pinned_build_is_used_again_when_the_kept_file_has_the_pins_sha256(mon
 
 def test_a_pinned_build_is_fetched_again_when_the_kept_file_has_not_the_pins(monkeypatch):
     serve(monkeypatch, {FILE: b"WHAT THE ADDRESS GAVE THEN"})
-    of_build(build(sha256=sha256(b"PINNED")))
+    plain(FILE)
     github = serve(monkeypatch, {FILE: b"PINNED"})
 
     path = of_build(build(sha256=sha256(b"PINNED")))

@@ -137,3 +137,29 @@ def test_a_file_whose_digest_differs_in_its_last_sign_only_is_refused(monkeypatc
 
     assert str(refused.value) == not_the_file("fw.bin")
     assert in_the_store() == []
+
+
+# -- a pinned build -------------------------------------------------------------------------------
+
+def test_a_pinned_build_that_arrives_with_other_bytes_takes_no_files_place(monkeypatch):
+    serve(monkeypatch, {FILE: LISTED})
+    path = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin", lambda line: None)
+    record = Path(path + ".meta").read_bytes()
+    github = serve(monkeypatch, {FILE: SERVED})
+    pin = hashlib.sha256(b"THE FILE THE PROFILE PINS").hexdigest()
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(sha256=pin.upper()))
+
+    assert github.asked == [FILE]
+    assert str(refused.value) == not_the_file("fw.bin")
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"], "nothing of what arrived is left"
+    assert Path(path).read_bytes() == LISTED and Path(path + ".meta").read_bytes() == record
+
+
+def test_a_pinned_build_that_arrives_with_its_pins_bytes_is_kept(monkeypatch):
+    serve(monkeypatch, {FILE: LISTED})
+
+    path = of_build(build(sha256=hashlib.sha256(LISTED).hexdigest()))
+
+    assert Path(path).read_bytes() == LISTED and in_the_store() == ["fw.bin", "fw.bin.meta"]
