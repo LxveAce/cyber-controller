@@ -990,3 +990,47 @@ def test_a_whole_image_whose_table_lists_either_record_past_the_flash_is_not_wri
                                  "has 4MB, so it would not boot. Choose a build made for a 4MB "
                                  "board.")
     assert b.ran == []
+
+
+# -- the words fit what happens -------------------------------------------------------------------
+
+@pytest.mark.parametrize("content, found", [
+    (b"\x00" * 4096, "no image of the ESP32 family at its start, and no partition table"),
+    (app(77), "an app for a chip with the number 77, which this app does not know"),
+], ids=["noise", "an app for a chip that is not known"])
+def test_a_file_that_is_not_known_is_offered_no_place_where_a_place_would_be_refused(
+        bench, content, found):
+    """A board that did not say how large its flash is gets nothing at a place."""
+    kept(content)
+    b = bench(board=("esp32", None))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", message=(
+        f"Nothing was written. mine.bin is not known for what it is: {found}. It is not written "
+        f"at a place either: the board on {PORT} did not say how large its flash is."))
+    assert b.flash(place="0x10000").message.startswith(
+        f"Nothing was written. The board on {PORT} did not say how large its flash is")
+    assert b.ran == []
+
+
+@pytest.mark.parametrize("content, place", [
+    (b"\x00" * 8192, hex(4 * MIB - 4096)), (declaring(4, whole("esp32s3", 4 * MIB)), "0x0")],
+    ids=["a file that would end past the flash", "a whole image for a larger flash"])
+def test_a_file_at_a_place_that_is_refused_is_not_said_to_be_written(bench, content, place):
+    kept(content)
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(place=place)
+
+    assert outcome.wrote is False and b.ran == [] and b.said[-1] == (0, outcome.message)
+    assert [line for line in b.lines if "written as it is" in line] == []
+
+
+def test_a_file_at_a_place_is_said_to_be_written_when_its_write_begins(bench):
+    kept(FACTORY_ONLY)
+    b = bench(table=None)
+
+    assert b.flash(place="0x9000").ok is True
+    begins = b.lines.index("[file] mine.bin is written as it is, from 0x9000 on")
+    assert b.lines[begins + 1] == f"Writing at 0x00009000 [{' ' * 30}]   0.0% 0/3072 bytes... "

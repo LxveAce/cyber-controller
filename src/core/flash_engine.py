@@ -270,9 +270,15 @@ def _file_for_another_chip(name: str, built_for: str, port: str, chip: str) -> s
             f"and the board on {port} is an {flash_core.chip_label(chip)}.")
 
 
-def _file_not_known(name: str, found: str) -> str:
-    return (f"Nothing was written. {name} is not known for what it is: {found}. It can be "
-            "written as it is, at a place you name.")
+def _file_not_known(name: str, found: str, port: str, flash_mb: Optional[int]) -> str:
+    """The words for a file that is not known, with a place offered only where one would be
+    taken: a board that did not say how large its flash is gets nothing at a place."""
+    if flash_mb:
+        then = "It can be written as it is, at a place you name."
+    else:
+        then = (f"It is not written at a place either: the board on {port} did not say how "
+                "large its flash is.")
+    return f"Nothing was written. {name} is not known for what it is: {found}. {then}"
 
 
 def _file_in_intel_hex(name: str) -> str:
@@ -2089,20 +2095,23 @@ class FlashEngine:
             # esptool holds no file against a flash whose size it could not read.
             if not board.flash_mb:
                 return refused(_no_flash_size_for_a_place(name, port, at), chip=chip)
-            on_line(f"[file] {name} is written as it is, from {hex(at)} on")
             image = None
             if at == 0 and what.kind == firmware_file.WHOLE:
                 # Written as it is, its bootloader's header keeps the size it was made for.
                 image = flash_core.read_merged_image(head, chip)._replace(
                     header_is_set_in_the_write=False)
-            return write(image, {}, at, lambda capture: flash_core._run_stream(
-                flash_core.esptool_argv(
+
+            def as_it_is(capture: Callable[[str], None]) -> int:
+                on_line(f"[file] {name} is written as it is, from {hex(at)} on")
+                return flash_core._run_stream(flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
-                    "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), capture))
+                    "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), capture)
+
+            return write(image, {}, at, as_it_is)
         if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
             return write(flash_core.read_merged_image(head, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
-            return refused(_file_not_known(name, what.found), chip=chip)
+            return refused(_file_not_known(name, what.found, port, board.flash_mb), chip=chip)
 
         def of_the_table(line: str) -> None:
             """Send a line of the table's read on. esptool counts that read up to 100, and the
