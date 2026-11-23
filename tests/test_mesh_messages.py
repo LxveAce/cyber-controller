@@ -862,22 +862,155 @@ def test_a_node_that_says_ready_and_not_confirmed_is_not_taken_for_ready():
         "The node is still sending its settings and its node list. Nothing was sent.")
 
 
-def test_two_messages_that_arrive_at_once_for_the_last_place_take_one():
-    def a_slow_clock():
-        time.sleep(0.05)
+def test_two_messages_that_arrive_at_once_for_the_last_place_take_one(monkeypatch):
+    real_lock = threading.Lock
+    first_is_inside, second_is_waiting = threading.Event(), threading.Event()
+    clock_calls: list = []
+
+    class LockThatSaysWhenAThreadWaits:
+        def __init__(self) -> None:
+            self._lock = real_lock()
+
+        def __enter__(self):
+            if not self._lock.acquire(blocking=False):
+                second_is_waiting.set()
+                self._lock.acquire()
+
+        def __exit__(self, *exc) -> None:
+            self._lock.release()
+
+    def a_clock_that_holds_the_first():
+        clock_calls.append(1)
+        if len(clock_calls) == 1:
+            first_is_inside.set()
+            second_is_waiting.wait(timeout=5)
         return 1_700_000_000.0
 
-    store = MeshMessages(limit=1, clock=a_slow_clock)
-    gate = threading.Barrier(2)
-
-    def arrive(packet_id):
-        gate.wait()
-        store.heard(an_event(packet_id=packet_id))
-
-    threads = [threading.Thread(target=arrive, args=(n,)) for n in (1, 2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with monkeypatch.context() as patched:
+        patched.setattr(threading, "Lock", LockThatSaysWhenAThreadWaits)
+        store = MeshMessages(limit=1, clock=a_clock_that_holds_the_first)
+    first = threading.Thread(target=store.heard, args=(an_event(packet_id=1),))
+    second = threading.Thread(target=store.heard, args=(an_event(packet_id=2),))
+    first.start()
+    assert first_is_inside.wait(timeout=5)
+    second.start()
+    first.join()
+    second.join()
     seen = store.messages(PORT)
     assert (seen["kept"], seen["not_kept"]) == (1, 1)
+
+
+def test_a_store_with_no_clock_given_stamps_the_real_time_in_whole_seconds():
+    at = MeshMessages().heard(an_event())["at"]
+    assert type(at) is int
+    assert abs(at - time.time()) < 5
+
+
+def test_no_two_messages_of_the_run_share_an_id_across_ports_deletes_and_clears():
+    store = a_store()
+    made = [store.heard(an_event(port="COM-A", packet_id=n))["id"] for n in (1, 2, 3)]
+    made.append(store.heard(an_event(port="COM-B"))["id"])
+    store.delete("COM-A", made[1])
+    made.append(store.heard(an_event(port="COM-A", packet_id=4))["id"])
+    store.clear("COM-B")
+    made.append(store.heard(an_event(port="COM-B", packet_id=9))["id"])
+    assert len(set(made)) == len(made)
+    kept = [m["id"] for port in ("COM-A", "COM-B") for m in store.messages(port)["messages"]]
+    assert len(set(kept)) == len(kept) == 4
+
+
+def test_a_message_that_went_out_has_an_id_of_its_own_among_those_that_came_in():
+    rig = a_rig()
+    ids = [rig.store.heard(an_event(packet_id=1))["id"], rig.send()["id"],
+           rig.store.heard(an_event(packet_id=2))["id"], rig.send()["id"]]
+    assert len(set(ids)) == 4
+
+
+def test_a_clear_while_a_message_is_written_leaves_the_message_and_never_overfills_the_list():
+    rig = a_rig(limit=2)
+    rig.dm.before_write = lambda: rig.store.clear(PORT)
+    rig.send("goes out")
+    rig.dm.before_write = None
+    assert rig.store.heard(an_event(packet_id=1)) is not None
+    assert rig.store.heard(an_event(packet_id=2)) is None
+    seen = rig.store.messages(PORT)
+    assert [m["text"] for m in seen["messages"]][0] == "goes out"
+    assert (seen["kept"], seen["not_kept"]) == (2, 1)
+
+
+def test_a_delete_while_a_message_is_written_leaves_the_message_and_its_place():
+    rig = a_rig(limit=2)
+    old = rig.store.heard(an_event(packet_id=1))
+    rig.dm.before_write = lambda: rig.store.delete(PORT, old["id"])
+    rig.send("goes out")
+    rig.dm.before_write = None
+    assert rig.store.heard(an_event(packet_id=2)) is not None
+    assert rig.store.heard(an_event(packet_id=3)) is None
+    assert [m["text"] for m in rig.store.messages(PORT)["messages"]][0] == "goes out"
+
+
+def test_a_named_channel_0_is_used_as_named_and_is_not_taken_for_none_named():
+    rig = a_rig(channels=((0, "Old", 2), (3, "Main", 1)))
+    rig.send(channel=0)
+    assert what_went_out(rig)["packet"][3] == (mp.WT_VARINT, 0)
+    assert rig.store.messages(PORT)["messages"][0]["channel"] == 0
+
+
+def test_a_named_channel_0_that_is_not_set_up_is_refused_not_sent_on_the_primary():
+    rig = a_rig(channels=((3, "Main", 1),))
+    assert refused(rig, channel=0) == "Channel 0 is not set up on this node. Nothing was sent."
+
+
+def test_a_named_node_0_is_refused_as_not_in_the_list_not_sent_to_everyone():
+    assert refused(a_rig(), to=0) == (
+        "Node !00000000 is not in this node's list. Nothing was sent.")
+
+
+HALF_AN_EMOJI = "hi " + chr(0xD83D)
+WRONG_CHANNEL = {"channel": 5}
+WRONG_NODE = {"to": 0x12345678}
+
+
+@pytest.mark.parametrize("rig, text, kw, begins", [
+    (a_full_rig, " " * 300, {}, "Type a message first."),
+    (a_full_rig, " " * 300, WRONG_CHANNEL, "Type a message first."),
+    (a_full_rig, "a" * 300, WRONG_CHANNEL, "A message holds at most 233 bytes. This one has 300."),
+    (a_full_rig, "a" * 300, WRONG_NODE, "A message holds at most 233 bytes. This one has 300."),
+    (a_full_rig, "a" * 300, {}, "A message holds at most 233 bytes. This one has 300."),
+    (a_full_rig, HALF_AN_EMOJI, WRONG_CHANNEL, "That text holds a character"),
+    (a_full_rig, HALF_AN_EMOJI, WRONG_NODE, "That text holds a character"),
+    (a_full_rig, HALF_AN_EMOJI, {}, "That text holds a character"),
+    (lambda: a_full_rig(confirmed=False), HALF_AN_EMOJI, {}, "The node is still sending"),
+    (lambda: a_full_rig(confirmed=False), "a" * 300, {}, "The node is still sending"),
+    (lambda: a_full_rig(neighbors=(PEER, 2)), "hi", {"to": 2}, "Node !00000002 cannot be written"),
+    (a_full_rig, "hi", {"to": 2}, "Node !00000002 is not in this node's list."),
+    (a_full_rig, "hi", {"to": OWN, "channel": 5}, "Channel 5 is not set up"),
+    (a_full_rig, "hi", {"to": OWN}, "That is this node's own number."),
+], ids=[
+    "blank before a full list", "blank before a channel", "bytes before a channel",
+    "bytes before a node", "bytes before a full list", "unsendable before a channel",
+    "unsendable before a node", "unsendable before a full list", "unfinished before unsendable",
+    "unfinished before bytes", "a low node before a full list", "not in the list before a low node",
+    "a channel before the node's own number", "the node's own number before a full list",
+])
+def test_the_checks_of_a_send_run_in_their_order(rig, text, kw, begins):
+    assert refused(rig(), text, **kw).startswith(begins)
+
+
+def test_a_text_packet_of_a_real_backend_is_kept_as_the_hub_publishes_it():
+    events: list = []
+    backend = MeshtasticBackend(lambda frame: None, on_event=lambda kind, data: events.append(
+        (kind, data)))
+    data = mp.field_varint(1, mp.TEXT_MESSAGE_APP) + mp.field_bytes(2, b"hi there")
+    packet = (mp.field_fixed32(1, PEER) + mp.field_fixed32(2, OWN) + mp.field_varint(3, 1)
+              + mp.field_bytes(4, data) + mp.field_fixed32(6, 4711))
+    backend.feed_bytes(StreamFramer.frame(mp.field_bytes(2, packet)))
+    [(kind, payload)] = [event for event in events if event[0] == "mesh_text"]
+    published = {**payload, "port": PORT, "session_id": backend.session_id}
+    assert "mesh." + kind[5:] == "mesh.text"
+    record = MeshMessages().heard(published)
+    assert (record["from_num"], record["from_id"], record["to_num"], record["to_id"]) == (
+        PEER, "!1ba746ac", OWN, "!043ae298")
+    assert (record["direct"], record["channel"], record["text"], record["packet_id"]) == (
+        True, 1, "hi there", 4711)
+    assert (record["port"], record["session_id"]) == (PORT, backend.session_id)
