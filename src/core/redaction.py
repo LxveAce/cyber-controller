@@ -111,9 +111,10 @@ def _commands(text: str) -> Iterator[Found]:
 
 
 _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
-#: An IPv6 address starts where no word, colon or dot goes before it, or after a word and a
-#: colon, as in ``from:fe80::1``.
-_V6 = (r"(?:(?<![\w:.])|(?<=\w:))[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
+#: An IPv6 address starts where no word or dot goes before it, also after a colon, as in
+#: ``from:fe80::1``, and it starts with a group or with ``::``. A lone colon before it is no part
+#: of it.
+_V6 = (r"(?<![\w.])(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
        r"(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 
