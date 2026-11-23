@@ -279,10 +279,41 @@ def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, 
     bounded(lambda: psutil.Process(child).wait() if running(child) else None)
 
 
+def the_page_went_away(line: str) -> None:
+    """What reads the lines of a tool that prints "done" fails on that line."""
+    if line == "done":
+        raise RuntimeError("the page went away")
+
+
+def refuse_to_take_a_tool_into_a_job(monkeypatch) -> None:
+    import ctypes
+
+    def refused(*_args):
+        ctypes.set_last_error(8)
+        return 0
+
+    monkeypatch.setattr(tool_process._kernel32, "AssignProcessToJobObject", refused)
+
+
+#: How a run ends: what is done to it first, what reads its lines, and what it answers.
+ENDS = {
+    "it ended": (lambda monkeypatch: None, lambda line: None, 0),
+    "the job did not take it": (refuse_to_take_a_tool_into_a_job, lambda line: None, 127),
+    "what read it raised": (lambda monkeypatch: None, the_page_went_away, -1),
+}
+by_how_it_ends = pytest.mark.parametrize("how", [
+    "it ended", pytest.param("the job did not take it", marks=windows_only),
+    "what read it raised"])
+
+
 @windows_only
-def test_a_run_leaves_no_handle_of_the_system_open():
+@by_how_it_ends
+def test_a_run_leaves_no_handle_of_the_system_open(monkeypatch, how):
+    first, on_line, answer = ENDS[how]
+    first(monkeypatch)
+
     def run():
-        assert flash_core._run_stream(tool("print('done')"), lambda line: None) == 0
+        assert flash_core._run_stream(tool("print('done')"), on_line) == answer
 
     run()
     before = psutil.Process().num_handles()
@@ -292,18 +323,37 @@ def test_a_run_leaves_no_handle_of_the_system_open():
     assert psutil.Process().num_handles() - before < 5, "a job or a pipe of each run is left"
 
 
-def test_a_run_closes_the_pipe_it_read_the_tool_from():
+@by_how_it_ends
+def test_a_run_closes_the_pipe_it_read_the_tool_from(monkeypatch, how):
     """Python warns when it has to close an abandoned file."""
     import gc
     import warnings
 
+    first, on_line, answer = ENDS[how]
+    first(monkeypatch)
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always", ResourceWarning)
-        assert flash_core._run_stream(tool("print('done')"), lambda line: None) == 0
+        assert flash_core._run_stream(tool("print('done')"), on_line) == answer
         gc.collect()
 
     assert [str(warning.message) for warning in seen
             if issubclass(warning.category, ResourceWarning)] == []
+
+
+def test_a_tool_is_given_no_input(bounded, monkeypatch):
+    """Inheriting the app's input can leave a tool waiting indefinitely."""
+    handed = []
+    start = subprocess.Popen
+
+    def popen(*args, **options):
+        handed.append(options.get("stdin"))
+        return start(*args, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    assert bounded(lambda: flash_core._run_stream(
+        tool("import sys; print(repr(sys.stdin.read()))"), bounded.lines.append)) == 0
+    assert bounded.lines[1] == "''" and handed == [subprocess.DEVNULL]
 
 
 def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded, cut_after):
