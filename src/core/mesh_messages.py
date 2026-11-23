@@ -29,8 +29,9 @@ class MeshMessages:
         self._ports: dict[str, _Port] = {}
         self._made = 0
 
-    def heard(self, event: dict) -> dict:
-        """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record."""
+    def heard(self, event: dict) -> dict | None:
+        """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
+        or ``None`` when this packet is already kept."""
         to_num = event["to_num"]
         record = {
             "direction": "in", "port": event["port"],
@@ -42,11 +43,24 @@ class MeshMessages:
             "rx_snr": event["rx_snr"], "rx_rssi": event["rx_rssi"],
             "packet_id": event["packet_id"], "session_id": event["session_id"],
         }
-        return self._keep(record)
-
-    def _keep(self, record: dict) -> dict:
         with self._lock:
-            self._made += 1
-            record = {"id": str(self._made), **record, "at": int(self._clock())}
-            self._ports.setdefault(record["port"], _Port()).records.append(record)
-            return dict(record)
+            port = self._ports.setdefault(record["port"], _Port())
+            if _heard_before(port, record):
+                return None
+            return self._append_locked(port, record)
+
+    def _append_locked(self, port: _Port, record: dict) -> dict:
+        self._made += 1
+        record = {"id": str(self._made), **record, "at": int(self._clock())}
+        port.records.append(record)
+        return dict(record)
+
+
+def _heard_before(port: _Port, record: dict) -> bool:
+    """A packet is told apart by its sender and its number within one session of the node.
+    A packet number of 0 or none says nothing, so it never matches."""
+    if not record["packet_id"]:
+        return False
+    same = ("session_id", "from_num", "packet_id")
+    return any(old["direction"] == "in" and all(old[key] == record[key] for key in same)
+               for old in port.records)
