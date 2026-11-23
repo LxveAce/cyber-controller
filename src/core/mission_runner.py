@@ -30,6 +30,7 @@ from enum import Enum
 
 from src.core import safety
 from src.core.device_manager import Origin
+from src.core.diagnostics import first_word
 from src.core.mission_planner import (
     MissionContext,
     MissionPlan,
@@ -153,7 +154,9 @@ class MissionRunner:
             danger = self._classify(command)
             if danger and not self._is_armed(port):
                 log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
-                         plan.mission_name, danger, port, command)
+                         plan.mission_name, danger, port, first_word(command))
+                log.debug("mission '%s': the refused command in full: %s",
+                          plan.mission_name, command)
                 results.append(
                     StepResult(
                         pstep,

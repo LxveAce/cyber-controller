@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
 from src.core.device_manager import Origin, PortRunning, SendRefused
+from src.core.diagnostics import first_word
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target
@@ -230,8 +231,7 @@ def _echo_routed(device_port: str, cmd: str) -> None:
 def _log_sent(what: str, port: str, line: str) -> None:
     """Write that *line* went to *port*. The line carries the target's values, a network's name
     among them, and INFO reaches the log file and the recent-log buffer: it gets the first word."""
-    first_word = line.partition(" ")[0]
-    log.info("%s sent to %s: %s", what, port, first_word)
+    log.info("%s sent to %s: %s", what, port, first_word(line))
     log.debug("%s sent to %s in full: %s", what, port, line)
 
 

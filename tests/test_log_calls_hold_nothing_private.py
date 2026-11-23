@@ -24,13 +24,9 @@ ALLOWED = [
      """log.warning("Dead Man's Switch auth failed: %s", line.strip())""",
      "The gate's own refusal or erase question, which gate_line read from the line's start. "
      "The firmware writes it whole, and it holds no password."),
-    ("src/core/mission_runner.py",
-     """log.info("mission '%s': refusing %s on un-ARMED %s (%s)", plan.mission_name, danger, """
-     """port, command)""",
-     "Not right: a mission step's whole command, which may name a network, at INFO. It is "
-     "listed until the mission runner writes its first word only, so that this test holds "
-     "every other call meanwhile."),
 ]
+#: Functions that hand on less than they are given: what goes into them is not read.
+WRITES_LESS = {"first_word"}
 
 
 def _named(node: ast.AST) -> str:
@@ -56,6 +52,16 @@ def _handed_over(call: ast.Call) -> list[ast.AST]:
     return values
 
 
+def _names_in(node: ast.AST):
+    """Each name and attribute inside *node*, but not inside a call of WRITES_LESS."""
+    if isinstance(node, ast.Call) and _named(node) in WRITES_LESS:
+        return
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        yield node
+    for inner in ast.iter_child_nodes(node):
+        yield from _names_in(inner)
+
+
 def private_calls(root: Path) -> list[tuple[str, str]]:
     """Each log call at INFO or above under *root*/src that hands over a private name, as
     (file, the call's text)."""
@@ -70,7 +76,7 @@ def private_calls(root: Path) -> list[tuple[str, str]]:
                     and node.func.attr in LEVELS and "log" in _named(node.func.value).lower()):
                 continue
             if any(_named(inner) in PRIVATE for value in _handed_over(node)
-                   for inner in ast.walk(value) if isinstance(inner, (ast.Name, ast.Attribute))):
+                   for inner in _names_in(value)):
                 found.append((file, " ".join(ast.get_source_segment(source, node).split())))
     return found
 
@@ -108,6 +114,7 @@ def test_a_name_after_the_format_and_a_value_in_an_f_string_are_found(tmp_path):
         '    log.error("to %s: %s", port, target.ssid)\n'
         '    log.critical("%s", cmd.strip())\n'
         '    log.info("sent to %s", port)\n'
+        '    log.info("sent: %s", first_word(cmd))\n'
         '    log.debug("%s", cmd)\n'
         '    print("%s", ssid)\n'
     )})

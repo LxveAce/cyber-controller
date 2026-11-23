@@ -6,6 +6,8 @@ safety.py's keyword list. Two tests use the REAL default classifier to prove the
 """
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from src.core.mission_planner import MissionContext, plan_mission
@@ -107,6 +109,18 @@ def test_offensive_verb_refused_on_unarmed_port():
     assert run.refused[0].command == "deauth 0"
     # A refusal is a safety outcome, not a failure.
     assert run.ok
+
+
+def test_a_refused_step_is_logged_by_its_first_word_and_whole_only_at_debug(caplog):
+    caplog.set_level(logging.DEBUG, logger="src.core.mission_runner")
+    mission = _mission(MissionStep("COM3", 'ssid -a -n "Home Net 5G"'))
+
+    _run(mission, classify=lambda cmd: "lab-only")
+
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO] == [
+        "mission 'm': refusing lab-only on un-ARMED COM3 (ssid)"]
+    assert any('ssid -a -n "Home Net 5G"' in r.getMessage()
+               for r in caplog.records if r.levelno == logging.DEBUG)
 
 
 def test_offensive_verb_runs_when_port_armed():

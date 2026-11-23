@@ -45,6 +45,12 @@ class LogLineFormatter(logging.Formatter):
         return line if self._colour else _TERMINAL_COLOUR.sub("", line)
 
 
+def first_word(command: str) -> str:
+    """What a log line at INFO says of a command sent to a board: its first word. The rest may
+    hold a target's values, a network's name among them."""
+    return next(iter(command.split(maxsplit=1)), "")
+
+
 class RingLogHandler(logging.Handler):
     """A logging handler that keeps the most recent formatted records in a fixed-size ring."""
 
