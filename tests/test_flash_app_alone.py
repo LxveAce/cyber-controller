@@ -471,3 +471,93 @@ def test_a_profile_says_whether_it_has_a_boot_chain_for_a_chip_without_fetching(
 def test_the_boot_chain_of_a_chip_with_none_is_still_refused_where_it_is_fetched():
     with pytest.raises(RuntimeError, match="No auto support-file mapping for esp32c5"):
         flash_core.get_profile("marauder").support_files("esp32c5", "unused", lambda line: None)
+
+
+# -- where a table puts the app, how fast it is written, and what is not an app ---------------
+
+def test_the_app_alone_goes_where_the_table_puts_it_and_the_data_for_the_slot(bench):
+    """Not every table has its first slot at 0x10000 and the data for it at 0xe000."""
+    table = binary_partition_table(8 * MIB, entries=(
+        VectorPartition("nvs", 1, 2, 0x9000, 0x6000),
+        VectorPartition("otadata", 1, 0, 0xF000, 0x2000),
+        VectorPartition("ota_0", 0, 0x10, 0x20000, 0x2A0000),
+        VectorPartition("ota_1", 0, 0x11, 0x2C0000, 0x2A0000)))
+    b = bench(board=("esp32c5", 8), table=table)
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
+    assert b.written == {"0xf000": b"\xff" * 0x2000, "0x20000": build(C5, V8_BYTES)}
+    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition ota_0 at 0x20000" in (
+        b.lines)
+
+
+def test_the_app_alone_is_written_at_the_baud_rate_of_the_profile(bench):
+    b = bench(board=("esp32c5", 8), table=DEFAULT_8MB)
+
+    outcome = b.flash(flash_mode="app", variant="v8", baud=115200)
+
+    assert outcome.ok and len(b.writes) == 1
+    assert b.writes[0][b.writes[0].index("--baud") + 1] == "115200"
+
+
+def test_a_whole_image_for_the_board_is_not_written_as_the_app_alone(bench):
+    """It names the board's own chip, so the header does not refuse it, and it is no app."""
+    whole = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
+    b = bench(board=("esp32", 4), builds={"old_hardware": whole})
+
+    outcome = b.flash(flash_mode="app", variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="app", message=(
+        f"Nothing was written. {RELEASE}old_hardware.bin is not an app alone, and an app alone "
+        "is what goes into the board's app partition. It is a whole image."))
+    assert b.ran == [] and b.writes == []
+
+
+def test_a_mode_that_is_neither_the_app_alone_nor_full_is_a_flash_in_full(bench):
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32, 0x1000)})
+
+    outcome = b.flash(flash_mode="both", variant="old_hardware")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32", mode="full")
+    assert sorted(b.written) == ["0x1000", "0x10000", "0x8000", "0xe000"]
+
+
+def test_a_boot_chain_that_cannot_be_fetched_ends_the_full_flash_and_says_why(
+        bench, monkeypatch):
+    """A chip the firmware has files for, and a download that fails: the app alone is not
+    written in their place."""
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32, 0x1000)})
+
+    def no_network(url, cache, name, on_line):
+        raise OSError("the network is down")
+
+    monkeypatch.setattr(flash_core, "download_to", no_network)
+
+    outcome = b.flash(variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32")
+    assert b.ran == [] and b.said[-1] == (0, "Flash failed")
+    assert ("[error] support files unavailable (the network is down); aborting full flash — "
+            "writing the app alone would leave a non-booting board. Fix the "
+            "download/connection and retry.") in b.lines
+
+
+@pytest.mark.parametrize("cfg, chip, has", [
+    ({}, "esp32c5", False),
+    ({"support_files": {"source": "repo_tree"}}, "esp32c5", True),
+    ({"support_files": {"source": "repo_tree", "support_dir_by_chip": {"esp32": "A"}}},
+     "esp32", True),
+    ({"support_files": {"source": "repo_tree", "support_dir_by_chip": {"esp32": "A"}}},
+     "esp32c5", False),
+    ({"support_files": {"source": "pinned"}}, "esp32c5", True),
+    ({"support_files": {"source": "somewhere else"}}, "esp32c5", False),
+    ({"resolver_params": {"asset_match": {"expand": "per_board_zip"}}}, "esp32c5", True),
+    ({"resolver_params": {"asset_match": {"expand": "a zip"}}}, "esp32c5", False),
+    ({"resolver_params": {"asset_match": {"include_suffixes": [".bin"]}}}, "esp32c5", False),
+    ({"image_model": flash_core.IMAGE_MERGED}, "esp32c5", True),
+], ids=["no files", "tree of no chips", "tree with the chip", "tree without the chip", "pinned",
+        "another source", "zip of a board", "another zip", "a match with no zip", "whole image"])
+def test_a_profile_made_of_a_config_says_whether_it_has_a_boot_chain(cfg, chip, has):
+    """Each way the config can name where the boot chain comes from, or name none."""
+    assert flash_core.GenericProfile({"id": "test-fw", **cfg}).has_boot_chain(chip) is has

@@ -92,3 +92,14 @@ def test_the_list_of_builds_offers_the_build_for_the_esp32_c6(builds, monkeypatc
     assert problem == ""
     assert "esp32_marauder_v1_20_0_20261028_m5nanoc6.bin" in {build["name"] for build in listed}
     assert len(listed) == 30
+
+
+@pytest.mark.parametrize("suffix", ["marauder_dev_board_pro", "esp32c5devkitc1"])
+def test_the_older_class_of_the_firmware_labels_a_bffb_as_the_profile_does(builds, suffix):
+    """tests/test_generic_equiv.py holds the two to each other for the builds of its own canned
+    release, which has the build of the BFFB v2 and not the one of the Marauder Dev Board Pro."""
+    name = asset({"assetSuffix": suffix})
+
+    _tag, older = flash_core.MarauderProfile().latest_release()
+
+    assert {build["name"]: build["label"] for build in older}[name] == builds[name]["label"]

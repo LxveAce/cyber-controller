@@ -398,3 +398,26 @@ def test_a_flash_with_no_mode_to_say_sends_empty_words_for_both():
     done = _final_flash_event(_EndsWith(FlashOutcome(True, wrote=True)))
 
     assert (done["mode"], done["try_mode"]) == ("", "")
+
+
+def test_a_profile_that_asks_for_the_app_alone_is_flashed_in_full_when_that_is_asked_for():
+    engine = _NotesTheMode()
+
+    response, _events, records = _post_a_flash(
+        engine, profile_id="ESP32 BLE Collector", mode="full")
+
+    assert response.status_code == 200 and engine.modes == ["full"]
+    assert records == [("flash", {"user": "admin", "port": PORT,
+                                  "profile": "ESP32 BLE Collector", "mode": "full"})]
+
+
+def test_a_mode_that_is_wrong_is_refused_also_when_the_port_is_busy():
+    class _Busy(_NotesTheMode):
+        def is_port_busy(self, port):
+            return True
+
+    wrong, _events, records = _post_a_flash(_Busy(), mode="both")
+    right, _events, _records = _post_a_flash(_Busy(), mode="app")
+
+    assert wrong.status_code == 400 and records == []
+    assert right.status_code == 409, "the busy port is what ends a right mode"
