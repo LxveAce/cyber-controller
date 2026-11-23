@@ -391,3 +391,17 @@ class LxveOSProtocol(BaseProtocol):
             return True
         low = line.lower()
         return "authorized-use terms" in low or "responsible-use.md" in low
+
+
+# The bridge starts disabled and must be on for structured scan results. Disarming alone leaves
+# the portal and BLE keyboard running, so STOP ALL must stop both first. The broadcast map
+# includes no attacks.
+from src.core.broadcast import BroadcastVerb  # noqa: E402  (bottom import avoids a cycle)
+
+BROADCAST_CAPABILITIES = {
+    BroadcastVerb.FIND_APS:           (("bridge on",), "scan"),
+    BroadcastVerb.SCAN_STATIONS:      (("bridge on",), "stations"),
+    BroadcastVerb.BLE_SCAN:           (("bridge on",), "blescan"),
+    BroadcastVerb.CAPTURE_HANDSHAKES: (("bridge on",), "capture"),
+    BroadcastVerb.STOP_ALL:           (("evilportal stop", "badble stop"), "disarm"),
+}
