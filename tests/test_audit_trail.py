@@ -309,13 +309,16 @@ def full(path, records=200) -> tuple[AuditTrail, list]:
     return trail, [trail.record("flash", {"n": number}) for number in range(records)]
 
 
-def test_a_full_log_counts_what_it_did_not_write_and_when(path):
+def test_a_full_log_counts_what_it_did_not_write_and_when(path, caplog):
     trail, given = full(path)
+    assert "could not be read" not in caplog.text, "a count that can be read was warned of"
 
     written = [entry for entry in trail.entries if entry.action == "flash"]
     first, *_, last = given[len(written):]
     assert trail.not_written() == {"records": 200 - len(written), "from": first.timestamp,
                                    "to": last.timestamp}
+    assert {entry.prev_hash for entry in given[len(written):]} == {"0" * 64}, (
+        "a record that was not written is given back as if it were in the chain")
     assert [entry.details for entry in given] == [{"n": number} for number in range(200)], (
         "a record that was not written is still given back")
 
@@ -333,11 +336,59 @@ def test_the_count_is_kept_in_a_file_of_its_own_and_survives_a_new_start(path, m
     assert AuditTrail(path, max_bytes=2000, kept_files=2).not_written() == counted
 
 
-def test_a_log_with_room_has_counted_nothing(path):
+def test_a_log_with_room_has_counted_nothing(path, caplog):
     trail = small(path)
     trail.record("flash")
 
     assert trail.not_written() is None and AuditTrail().not_written() is None
+    assert "could not be read" not in caplog.text, "a count that is not there was warned of"
+
+
+def test_a_count_the_system_will_not_let_be_read_is_none_and_is_warned_of(path, caplog):
+    trail = small(path)
+    trail.record("flash")
+    path.with_name("audit-trail.jsonl.unwritten").mkdir()
+
+    assert trail.not_written() is None and "could not be read" in caplog.text
+
+
+def test_a_file_exactly_at_its_limit_is_set_aside_or_is_full(path):
+    AuditTrail(path).record("app_start")
+    limit = path.stat().st_size
+
+    at_the_limit = AuditTrail(path, max_bytes=limit, kept_files=1)
+    assert at_the_limit.full is False
+    at_the_limit.record("flash")
+    assert [file.name for file in at_the_limit.files()] == ["audit-trail.1.jsonl",
+                                                            "audit-trail.jsonl"]
+
+    path.write_bytes(path.with_name("audit-trail.1.jsonl").read_bytes())
+    assert AuditTrail(path, max_bytes=limit, kept_files=1).full is True
+
+
+def test_a_log_whose_file_was_removed_by_hand_starts_it_again(path):
+    trail = small(path)
+    trail.record("app_start")
+    path.unlink()
+
+    trail.record("flash")
+
+    assert actions(trail) == ["flash"] and trail.verify_integrity() == (True, -1)
+
+
+def test_a_file_that_goes_while_the_files_are_described_is_left_out(path, monkeypatch):
+    trail, _given = full(path)
+    real = audit_trail._lines_from_the_end
+
+    def gone(file):
+        if file.name == "audit-trail.1.jsonl":
+            raise FileNotFoundError(2, "No such file", str(file))
+        return real(file)
+
+    monkeypatch.setattr(audit_trail, "_lines_from_the_end", gone)
+
+    assert [file["name"] for file in trail.described_files()] == [
+        "audit-trail.2.jsonl", "audit-trail.jsonl"]
 
 
 @pytest.mark.parametrize("kept", [b"", b"not json", b"[1]",
@@ -421,6 +472,15 @@ def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
     assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": held}
     assert json.loads(oldest.read_bytes().split(b"\n")[0])["action"] == audit_trail.CONTINUED
     assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_blank_line_of_a_deleted_file_is_not_counted_as_a_record(path):
+    trail, _given = full(path)
+    oldest = path.parent / "audit-trail.2.jsonl"
+    held = lines_of(oldest)
+    oldest.write_bytes(oldest.read_bytes().replace(b"\n", b"\n\n", 1))
+
+    assert trail.delete_oldest("audit-trail.2.jsonl") == held
 
 
 def test_only_the_oldest_older_file_is_deleted(path):
