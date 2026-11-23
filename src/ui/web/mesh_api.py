@@ -21,10 +21,20 @@ from src.ui.web import mesh_status_api
 
 
 def register(app, *, hub: Callable[[], Any], requires_auth, now: Callable[[], float],
-             store: MeshMessages) -> Callable[[str, dict], None]:
+             store: MeshMessages, known_port: Callable[[str], bool]) -> Callable[[str, dict], None]:
     """Add the routes to *app*. *hub* gives the app's hub, or ``None`` when it has none, *now*
-    gives the app's clock in epoch seconds, and *store* is the app's message list. Gives the
-    handler of the bus topic ``mesh.text``, for the app to subscribe."""
+    gives the app's clock in epoch seconds, *store* is the app's message list and *known_port*
+    says whether the app knows a port. Gives the handler of the bus topic ``mesh.text``, for the
+    app to subscribe."""
+
+    def port_asked(value: Any):
+        """The port a request names, or the answer that says what is wrong with it."""
+        port = "" if value is None else str(value)
+        if not port:
+            return None, (jsonify({"error": "port is required"}), 400)
+        if not known_port(port):
+            return None, (jsonify({"error": f"Unknown/unregistered port: {port}"}), 400)
+        return port, None
 
     @app.route("/api/mesh/status")
     @requires_auth
@@ -40,6 +50,15 @@ def register(app, *, hub: Callable[[], Any], requires_auth, now: Callable[[], fl
         only one."""
         port = request.args.get("port") or None
         return jsonify(mesh_status_api.nodes_for(hub(), port, now=now()))
+
+    @app.route("/api/mesh/messages")
+    @requires_auth
+    def api_mesh_messages():
+        """The messages of a port, oldest first, with how many are kept and how many were not."""
+        port, wrong = port_asked(request.args.get("port"))
+        if wrong:
+            return wrong
+        return jsonify(store.messages(port))
 
     def heard(_topic: str, event: dict) -> None:
         store.heard(event)

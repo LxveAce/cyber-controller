@@ -635,7 +635,7 @@ def create_app(
     # One message list for the app. It hears the hub's decoded text until the app closes.
     heard = mesh_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time,
-        store=mesh_messages.MeshMessages())
+        store=mesh_messages.MeshMessages(), known_port=lambda port: _known_port(port))
     callbacks.register(lambda cb: event_bus.subscribe("mesh.text", cb),
                        lambda cb: event_bus.unsubscribe("mesh.text", cb), heard)
 

@@ -97,6 +97,47 @@ def test_the_app_makes_one_message_list_and_it_keeps_what_the_node_hands_in(rig)
     assert (message["rx_snr"], message["rx_rssi"], message["packet_id"]) == (6.25, -90, 7)
 
 
+def the_list(rig, port=PORT):
+    response = rig.client.get("/api/mesh/messages", query_string={"port": port})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    return response.get_json()
+
+
+def test_the_list_of_a_port_is_read_oldest_first_with_its_counts(rig):
+    conn = _plug(rig.hub, PORT)
+    for n, text in enumerate(["first", "second", "third"], start=1):
+        conn.feed(a_text(text, packet_id=n))
+    r = the_list(rig)
+    assert [m["text"] for m in r["messages"]] == ["first", "second", "third"]
+    assert {key: r[key] for key in ("port", "limit", "kept", "not_kept")} == {
+        "port": PORT, "limit": 1000, "kept": 3, "not_kept": 0}
+    assert r == rig.store.messages(PORT)
+
+
+def test_a_port_the_app_knows_with_no_message_has_an_empty_list(rig):
+    _plug(rig.hub, PORT)
+    assert the_list(rig) == {"port": PORT, "messages": [], "limit": 1000, "kept": 0,
+                             "not_kept": 0}
+
+
+def test_a_port_the_app_does_not_know_is_refused_as_the_other_routes_refuse_it(rig):
+    _plug(rig.hub, PORT)
+    response = rig.client.get("/api/mesh/messages", query_string={"port": "COM-NOWHERE"})
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Unknown/unregistered port: COM-NOWHERE"}
+    for query in ({}, {"port": ""}):
+        response = rig.client.get("/api/mesh/messages", query_string=query)
+        assert response.status_code == 400
+        assert response.get_json() == {"error": "port is required"}
+
+
+def test_the_list_needs_a_signed_in_session(rig):
+    _plug(rig.hub, PORT)
+    response = rig.app.test_client().get("/api/mesh/messages", query_string={"port": PORT})
+    assert response.status_code == 401
+
+
 def test_after_the_app_closes_a_message_is_no_longer_kept(rig):
     conn = _plug(rig.hub, PORT)
     conn.feed(a_text("before", packet_id=1))

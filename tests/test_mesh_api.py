@@ -127,7 +127,7 @@ def test_every_answer_of_the_route_is_read_at_the_clock_it_was_handed(request):
     clock = {"now": 1_000_000.6}
     app = Flask(__name__)
     mesh_api.register(app, hub=lambda: hub, requires_auth=lambda view: view,
-                      now=lambda: clock["now"], store=MeshMessages())
+                      now=lambda: clock["now"], store=MeshMessages(), known_port=lambda _: True)
     client = app.test_client()
 
     def answer(query=""):
