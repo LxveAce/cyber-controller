@@ -182,3 +182,34 @@ def test_a_download_that_fails_with_a_value_error_of_no_refusal_goes_on_to_the_k
     assert outcome.ok and outcome.wrote
     assert flash.core.written == []
     assert flash.kept_copy.written == ["kept-for-a-flash-without-the-network.bin"]
+
+
+def test_a_disk_that_is_full_when_the_file_is_closed_takes_no_kept_copy(monkeypatch, tmp_path):
+    class FullWhenClosed:
+        def __init__(self, real):
+            self.real = real
+
+        def write(self, piece):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def close(self):
+            self.real.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *failure):
+            self.close()
+
+    serve(monkeypatch, {FILE: BODY})
+    monkeypatch.setattr(downloads, "open", lambda path, how: FullWhenClosed(open(path, how)),
+                        raising=False)
+    flash = Flash(monkeypatch, tmp_path, build())
+
+    outcome = flash.outcome()
+
+    words = ("Nothing was written. fw.bin could not be kept on this computer. The system said: "
+             "No space left on device.")
+    assert outcome == FlashOutcome(False, message=words, wrote=False, chip="esp32")
+    assert flash.core.written == [] and flash.kept_copy.written == []

@@ -16,6 +16,7 @@ functions that fetch and that decide are the flash core's (``flash_core.download
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -325,7 +326,6 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
             on_line(f"[arriving] {name}: {come // MIB} MB {of}")
     if expected is not None and come != expected:
         raise Refused(_ended_early(name))
-    _on_disk(name, out.flush)
     return come, digest.hexdigest()
 
 
@@ -369,9 +369,18 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
     not_to_be_left = [arriving]
     try:
-        with source() as answer, _on_disk(name, open, arriving, "wb") as out:
-            kept_files.secure_file(arriving)
-            size, sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
+        with source() as answer:
+            out = _on_disk(name, open, arriving, "wb")
+            try:
+                kept_files.secure_file(arriving)
+                size, sha256 = _arrive(answer, out, name, said.size, most, room, on_line)
+            except BaseException:
+                # The close writes what the file still holds, and on a full disk it fails
+                # again. What ended the download is what is said, and not that.
+                with contextlib.suppress(OSError):
+                    out.close()
+                raise
+            _on_disk(name, out.close)
         if said.digest and said.digest != "sha256:" + sha256 or said.pin and said.pin != sha256:
             raise Refused(_not_the_file_listed(name))
         try:

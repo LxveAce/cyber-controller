@@ -550,11 +550,18 @@ class NoRoom:
     def flush(self) -> None:
         self.real.flush()
 
+    def close(self) -> None:
+        # As a buffered file's close does: what it still holds is written first.
+        try:
+            self.flush()
+        finally:
+            self.real.close()
+
     def __enter__(self):
         return self
 
     def __exit__(self, *failure):
-        self.real.close()
+        self.close()
 
 
 NOT_KEPT = ("Nothing was written. fw.bin could not be kept on this computer. The system said: "
@@ -876,3 +883,49 @@ def test_a_disk_that_fails_when_the_last_of_a_file_is_written_is_said_the_same_w
 
     assert str(refused.value) == NOT_KEPT
     assert in_the_store() == []
+
+
+# -- a disk that is full when the file is closed ---------------------------------------------------
+
+class FullWhenClosed:
+    """A file on a disk that fills up. Its close writes what it still holds, as a buffered file
+    does, and is refused. Its writes are refused too when *writes* is False."""
+
+    def __init__(self, real, writes: bool):
+        self.real, self.writes = real, writes
+
+    def write(self, piece: bytes) -> int:
+        if not self.writes:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return self.real.write(piece)
+
+    def flush(self) -> None:
+        self.real.flush()
+
+    def close(self) -> None:
+        self.real.close()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        self.close()
+
+
+@pytest.mark.parametrize("writes, listed, words", [
+    (False, None, NOT_KEPT),
+    (True, None, NOT_KEPT),
+    (True, 20_000, "Nothing was written. The download of fw.bin ended early. Try again."),
+])
+def test_a_refusal_is_not_replaced_by_what_the_close_of_the_file_raises(
+        monkeypatch, writes, listed, words):
+    serve(monkeypatch, {FILE: Answer(bytes(10_000), piece=1000)})
+    monkeypatch.setattr(downloads, "open",
+                        lambda path, how: FullWhenClosed(open(path, how), writes), raising=False)
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(size=listed))
+
+    assert str(refused.value) == words
+    assert in_the_store() == [], "the half file is removed"
