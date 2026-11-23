@@ -499,9 +499,11 @@ def _decode_packet(data) -> FromRadioResult:
 
 
 def encode_want_config(config_id: int) -> bytes:
-    """A ToRadio{want_config_id} — the on-connect handshake request."""
-    if config_id == NODELESS_WANT_CONFIG_ID:
-        config_id += 1
+    """Request configuration on connect. Avoid both reserved want_config_id values
+    because each requests only part of the data (config or nodes).
+    """
+    if config_id in (NODELESS_WANT_CONFIG_ID, NODES_ONLY_WANT_CONFIG_ID):
+        raise ValueError("69420 and 69421 ask the node for part of its config")
     return field_varint(3, config_id & 0xFFFFFFFF)
 
 
