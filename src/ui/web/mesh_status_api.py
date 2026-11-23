@@ -185,10 +185,14 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
     cfg = snap.get("config_status")
     if not isinstance(cfg, dict):
         cfg = {}
-    # A backend that lost input reads nothing more until the connection is new, and a read of
-    # the node that failed is not asked again by itself: neither is waiting for the node.
+    # Lost input takes priority because the backend needs a new connection.
+    # Check transport before reporting a failed settings read, which won't retry itself.
     if cfg.get("resync_required"):
         return _unavailable("resync-required", now, transport)
+    if bool(snap.get("retired")):
+        return _unavailable("transport-retired", now, transport)
+    if not transport_healthy:
+        return _unavailable("transport-uncertain", now, transport)
     if cfg.get("state") == "sync_failed":
         return _unavailable("settings-not-read", now, transport)
     # Check both IDs before comparing them. True and 1.0 would both match node 1.
@@ -201,12 +205,6 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
     owner_row = next((r for r in rows if isinstance(r, dict) and _node_id(r.get("num")) == my_num), None)
     if owner_row is None:
         return _unavailable("owner-not-admitted", now, transport)
-
-    # Readiness — admission, inventory readiness, and transport are separate layers.
-    if bool(snap.get("retired")):
-        return _unavailable("transport-retired", now, transport)
-    if not transport_healthy:
-        return _unavailable("transport-uncertain", now, transport)
     # For a standalone hub, confirming its own config request admits the node.
     if "bootstrap_status" in snap:
         boot = snap["bootstrap_status"]
