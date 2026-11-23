@@ -9,7 +9,9 @@ store takes, is answered before one byte is read.
 
 The next bytes of a file are waited for half a minute and no longer. A sender that goes away
 without closing its connection would otherwise hold the request, its half of a file and the
-app's close without end. One that keeps bringing bytes, however slowly, is not ended.
+app's close without end. One that keeps bringing bytes, however slowly, is not ended. The limit
+is set before anything is answered: after a refusal, which reads nothing, the server reads off
+what the sender still sends, and that waits no longer either.
 
 Each route is held to a signed-in session and the request token. The token of the route that
 takes a file is looked for in the request's header only, so that the body is not read to find
@@ -22,6 +24,7 @@ choosing it could put anything on a board that is plugged into this computer.
 """
 from __future__ import annotations
 
+import functools
 from typing import Callable, Optional
 
 from flask import jsonify, request, session
@@ -53,6 +56,21 @@ def declared_length(raw, most: int) -> Optional[int]:
     return int(digits)
 
 
+def _waits_for_no_piece_without_end(view):
+    """Set the limit on the request's socket before anything of *view* can answer. The server
+    the app runs on reads a body with no limit of time, and hands the request's socket in. The
+    limit stays on the socket afterwards: that server closes every connection once it has
+    answered."""
+    @functools.wraps(view)
+    def limited(*args, **kwargs):
+        connection = request.environ.get("werkzeug.socket")
+        if connection is not None:
+            connection.settimeout(_SECONDS_FOR_A_PIECE)
+        return view(*args, **kwargs)
+
+    return limited
+
+
 def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
              audit: Callable[..., None], limited: Callable[[], bool],
              local_only: bool, behind_proxy: bool) -> None:
@@ -63,6 +81,7 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
         return jsonify({"error": f"There is no firmware file called {name}."}), 404
 
     @app.route("/api/firmware-files", methods=["POST"])
+    @_waits_for_no_piece_without_end
     @requires_auth
     @requires_csrf_header
     @refusals
@@ -81,12 +100,6 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
             return jsonify({"error": "The file is larger than "
                                      f"{firmware_files.MOST_BYTES // (1024 * 1024)} MB, the "
                                      "largest that is taken."}), 413
-        # The server the app runs on reads a body with no limit of time, and hands the
-        # request's socket in. The limit stays on the socket afterwards: that server closes
-        # every connection once it has answered.
-        connection = request.environ.get("werkzeug.socket")
-        if connection is not None:
-            connection.settimeout(_SECONDS_FOR_A_PIECE)
         try:
             name = firmware_files.take(request.args.get("name", ""), length,
                                        request.environ["wsgi.input"].read)

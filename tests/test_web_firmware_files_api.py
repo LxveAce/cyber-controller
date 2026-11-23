@@ -550,3 +550,50 @@ def test_on_windows_a_file_that_is_open_is_not_deleted_until_it_is_let_go_of(rig
 ])
 def test_the_length_a_request_declares_is_read_strictly(raw, length):
     assert firmware_files_api.declared_length(raw, 100) == length
+
+
+# -- a sender that is refused and goes silent -----------------------------------------------------
+
+@pytest.mark.parametrize("signed_in, headers, environ, status", [
+    (False, None, {}, 401),
+    (True, BYTES, {}, 403),
+    (True, None, {"REMOTE_ADDR": "192.168.1.50"}, 403),
+    (True, {**TOKEN, "Content-Type": "text/plain"}, {}, 415),
+    (True, None, {"CONTENT_LENGTH": ""}, 411),
+    (True, None, {"CONTENT_LENGTH": str(firmware_files.MOST_BYTES + 1)}, 413),
+], ids=["not signed in", "no token", "from another computer", "not sent as bytes",
+        "no length", "too large"])
+def test_the_wait_for_the_next_bytes_is_limited_before_anything_is_answered(
+        rig, signed_in, headers, environ, status):
+    """Each of these answers leaves the body unread, and after it the server reads off what the
+    sender still sends."""
+    r, connection = rig(signed_in=signed_in), Connection()
+
+    answer = r.send(b"x", headers=headers, environ_overrides={
+        "werkzeug.socket": connection, "wsgi.input": NotToBeRead(), **environ})
+
+    assert answer.status_code == status and connection.limit == 30
+
+
+def test_on_the_real_server_a_refused_sender_that_goes_silent_is_let_go_of(rig, monkeypatch):
+    """The sender says its file is larger than the store takes, sends part of it, and then
+    nothing, and stays. The server answers, reads off what came, and lets the sender go when
+    nothing more comes for as long as it waits for the next bytes of a file."""
+    monkeypatch.setattr(firmware_files_api, "_SECONDS_FOR_A_PIECE", 0.5)
+    r = rig()
+    session = r.client.get_cookie("session").value
+    head = (f"POST {FILES}?name=fw.bin HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            f"Content-Type: application/octet-stream\r\nContent-Length: 90000000\r\n"
+            f"X-CSRF-Token: tok\r\nCookie: session={session}\r\n\r\n").encode("ascii")
+
+    with served(r.app) as port:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sender:
+            sender.sendall(head + b"x" * 64 * KIB)
+            said = b""
+            try:
+                while heard := sender.recv(65536):
+                    said += heard
+            except TimeoutError:
+                pytest.fail("the server went on reading after its answer and did not let go")
+
+    assert said.split()[1] == b"413" and in_the_store() == []
