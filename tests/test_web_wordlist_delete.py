@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 
 import pytest
 
@@ -51,6 +50,8 @@ class Rig:
         self.app, self.socketio = create_app(
             DeviceManager(), FlashEngine(), EventBus(), TargetPool(), audit=self.records,
             capture_store=capture_store)
+        self.work = []
+        self.socketio.start_background_task = self._start_work
         self.client = self.app.test_client()
         if signed_in:
             with self.client.session_transaction() as sess:
@@ -58,6 +59,17 @@ class Rig:
                 sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
                 sess["csrf"] = "tok"
                 sess["user"] = "admin"
+
+    def _start_work(self, target, *args, **how):
+        """Background work on a thread the test keeps, so that it can wait for it to end."""
+        thread = threading.Thread(target=target, args=args, kwargs=how)
+        thread.start()
+        self.work.append(thread)
+        return thread
+
+    def wait_for_work(self):
+        for thread in self.work:
+            thread.join()
 
     def delete(self, name, headers=TOKEN):
         return self.client.delete(f"/api/wordlists/{name}", headers=headers)
@@ -239,9 +251,8 @@ def test_a_list_a_crack_is_reading_is_409_until_the_crack_ends(folder, rig, monk
     assert another.status_code == 200, "a list the crack does not read goes"
 
     crack.let_go.set()
-    deadline = time.time() + 10
-    while time.time() < deadline and (answer := one.delete("mine.txt")).status_code == 409:
-        time.sleep(0.05)
+    one.wait_for_work()
+    answer = one.delete("mine.txt")
     assert answer.status_code == 200 and os.listdir(folder) == []
 
 
@@ -259,6 +270,7 @@ def test_a_crack_that_reads_a_list_by_another_spelling_of_its_path_holds_it(
     assert one.delete("mine.txt").status_code == 409
 
     crack.let_go.set()
+    one.wait_for_work()
 
 
 def test_a_crack_that_reads_a_list_of_the_same_name_elsewhere_does_not_hold_this_one(
@@ -277,3 +289,69 @@ def test_a_crack_that_reads_a_list_of_the_same_name_elsewhere_does_not_hold_this
     assert (elsewhere / "mine.txt").is_file()
 
     crack.let_go.set()
+    one.wait_for_work()
+
+
+def test_a_name_the_folder_does_not_hold_is_404_while_a_crack_runs(folder, rig, monkeypatch):
+    (folder / "mine.txt").write_text("one\n", encoding="utf-8")
+    store = _store()
+    one = rig(capture_store=store)
+    crack = StandInCrack(monkeypatch)
+    assert _start(one, store, folder / "mine.txt").status_code == 202
+    assert crack.reading.wait(10)
+
+    assert one.delete("absent.txt").status_code == 404
+
+    crack.let_go.set()
+    one.wait_for_work()
+
+
+#: How long a crack that is asked to start is given to claim the crack lock while a delete holds it.
+#: Nothing is waited for when the lock is held: the time is the most a missing lock is let through.
+START_GIVEN = 1.0
+
+
+def test_a_crack_cannot_start_between_the_check_and_the_delete(folder, rig, monkeypatch):
+    (folder / "mine.txt").write_text("one\n", encoding="utf-8")
+    store = _store()
+    one = rig(capture_store=store)
+    crack = StandInCrack(monkeypatch)
+    started, answers = threading.Event(), []
+    real_delete = wl.delete_installed
+
+    def start_a_crack():
+        answers.append(_start(one, store, folder / "mine.txt"))
+        started.set()
+
+    def delete_while_a_crack_asks_to_start(name):
+        threading.Thread(target=start_a_crack).start()
+        answers.append(started.wait(START_GIVEN))
+        return real_delete(name)
+
+    monkeypatch.setattr(wl, "delete_installed", delete_while_a_crack_asks_to_start)
+
+    deleted = one.delete("mine.txt")
+
+    assert deleted.status_code == 200
+    assert answers[0] is False, "a crack started while the list was being deleted"
+    assert started.wait(10), "the crack never got to start"
+    assert answers[1].status_code == 202
+    assert crack.reading.wait(10)
+    crack.let_go.set()
+    one.wait_for_work()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that is open")
+def test_on_windows_a_list_that_is_open_is_409_in_use_with_the_systems_words(folder, rig):
+    path = folder / "mine.txt"
+    path.write_text("one\n", encoding="utf-8")
+    one = rig()
+
+    with open(path, "rb"):
+        answer = one.delete("mine.txt")
+
+    assert answer.status_code == 409
+    assert answer.get_json()["error"].startswith(
+        "mine.txt is in use, so it was not deleted. It can be deleted when that is done. "
+        "The system said: ")
+    assert path.is_file() and one.records.made == []
