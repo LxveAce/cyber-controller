@@ -1538,8 +1538,8 @@ class FlashEngine:
 
         Look for the tool and resolve the Intel-HEX image (``_tool_and_file``). The tool can go
         by the ending of a file's name, so an Intel HEX file under another ending is refused.
-        Then shell ``cc2538-bsl`` through the proven ``flash_core._run_stream``. The BSL entry trigger
-        comes from ``profile.raw['bsl_trigger']`` (default the Sonoff USB auto-trigger
+        Then shell ``cc2538-bsl`` through the proven ``flash_core._run_stream``. The BSL entry
+        trigger comes from ``profile.raw['bsl_trigger']`` (default the Sonoff USB auto-trigger
         ``--bootloader-sonoff-usb``); ``-ewv`` = erase+write+verify. We NEVER report success when
         ``cc2538-bsl`` is missing or nothing was flashed.
         """
