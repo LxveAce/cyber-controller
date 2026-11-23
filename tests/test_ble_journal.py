@@ -705,26 +705,65 @@ def test_a_delete_that_leaves_the_folder_full_keeps_a_running_journal_refusing(
         assert j.counters()["full"] is True and j.submit(_fact()) == "rejected:full"
 
 
-def test_ble_journal_removes_a_file_only_in_delete_segment():
-    import ast
-    import inspect
+_REMOVERS = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "rename", "renames", "replace",
+             "truncate"}
 
-    tree = ast.parse(inspect.getsource(bj))
-    removers = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "rename", "replace"}
+
+def _removals(source):
+    """Each call, import or lookup by name of something that removes, moves or cuts a file, with the
+    function it stands in. The thing it is called on does not matter: a Path, an alias of os, a name
+    imported from os, and a getattr all count."""
+    import ast
+
     found = []
+
+    def name_of(node):
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        return node.id if isinstance(node, ast.Name) else None
 
     def walk(node, inside):
         for child in ast.iter_child_nodes(node):
             where = child.name if isinstance(child, ast.FunctionDef) else inside
-            if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
-                    and isinstance(child.func.value, ast.Name)
-                    and child.func.value.id in ("os", "shutil")
-                    and child.func.attr in removers):
-                found.append((child.func.attr, inside))
+            if isinstance(child, ast.Call):
+                name = name_of(child.func)
+                if name in _REMOVERS:
+                    found.append((name, inside))
+                if (name == "getattr" and len(child.args) > 1
+                        and isinstance(child.args[1], ast.Constant)
+                        and child.args[1].value in _REMOVERS):
+                    found.append((child.args[1].value, inside))
+            if isinstance(child, ast.ImportFrom):
+                found.extend((alias.name, inside) for alias in child.names
+                             if alias.name in _REMOVERS)
             walk(child, where)
 
-    walk(tree, None)
-    assert found == [("remove", "delete_segment")]
+    walk(ast.parse(source), None)
+    return found
+
+
+def test_ble_journal_removes_a_file_only_in_delete_segment():
+    import inspect
+
+    assert _removals(inspect.getsource(bj)) == [("remove", "delete_segment")]
+
+
+@pytest.mark.parametrize("code", [
+    "def f(p):\n    os.remove(p)\n",
+    "def f(p):\n    Path(p).unlink()\n",
+    "def f(p):\n    pathlib.Path(p).rename(p + 'x')\n",
+    "import os as o\ndef f(p):\n    o.replace(p, p)\n",
+    "from os import remove\ndef f(p):\n    pass\n",
+    "from shutil import rmtree as gone\n",
+    "def f(p):\n    getattr(os, 'unlink')(p)\n",
+    "def f(p):\n    os.truncate(p, 0)\n",
+])
+def test_the_scan_for_removals_sees_a_removal_however_it_is_made(code):
+    assert _removals(code)
+
+
+def test_the_scan_for_removals_leaves_the_calls_that_are_no_removal():
+    assert _removals("def f(p):\n    os.open(p, 0)\n    os.fsync(1)\n    p.strip()\n") == []
 
 
 def test_the_counters_name_what_the_journal_does_and_nothing_it_no_longer_does():
@@ -779,19 +818,84 @@ def test_clear_of_a_history_on_disk_raises_and_changes_no_file(tmp_path):
         assert len(j.read().rows) == 1
 
 
-def test_nothing_under_src_core_clears_a_history():
+_CONTAINERS = {"dict", "list", "set", "frozenset", "deque", "OrderedDict", "defaultdict", "Event"}
+
+
+def _clears_of_what_is_not_a_container(source):
+    """Each ``.clear()`` of the module whose receiver is not a name that the module only ever makes
+    from a container, and each ``getattr(x, "clear")``. A journal called j, or kept in an attribute
+    under any name, is such a receiver."""
     import ast
+
+    def last(node):
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        return node.id if isinstance(node, ast.Name) else None
+
+    def is_container(value, annotation=None):
+        if isinstance(value, (ast.Dict, ast.List, ast.Set, ast.DictComp, ast.ListComp,
+                              ast.SetComp)):
+            return True
+        if isinstance(value, ast.Call) and last(value.func) in _CONTAINERS | {"field"}:
+            return True
+        if isinstance(annotation, ast.Subscript):
+            annotation = annotation.value
+        return (last(annotation) or "").lower() in {name.lower() for name in _CONTAINERS}
+
+    tree = ast.parse(source)
+    made_from = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                made_from.setdefault(last(target), []).append(is_container(node.value))
+        elif isinstance(node, ast.AnnAssign):
+            made_from.setdefault(last(node.target), []).append(
+                is_container(node.value, node.annotation))
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "clear":
+            kinds = made_from.get(last(node.func.value))
+            if not (kinds and all(kinds)):
+                found.append(ast.unparse(node.func.value))
+        elif (last(node.func) == "getattr" and len(node.args) > 1
+              and isinstance(node.args[1], ast.Constant) and node.args[1].value == "clear"):
+            found.append("getattr")
+    return found
+
+
+def test_nothing_under_src_core_clears_a_history():
     import pathlib
 
     calls = []
-    for path in pathlib.Path(bj.__file__).parent.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "clear"):
-                receiver = ast.unparse(node.func.value).lower()
-                if any(word in receiver for word in ("journal", "history", "sink")):
-                    calls.append((path.name, receiver))
+    for path in sorted(pathlib.Path(bj.__file__).parent.rglob("*.py")):
+        calls += [(path.name, receiver) for receiver in
+                  _clears_of_what_is_not_a_container(path.read_text(encoding="utf-8"))]
     assert calls == []
+
+
+@pytest.mark.parametrize("code", [
+    "def f():\n    j = BleJournal()\n    j.clear()\n",
+    "def f(j):\n    j.clear()\n",
+    "class A:\n    def f(self, j2):\n        self._mem2 = j2\n        self._mem2.clear()\n",
+    "class A:\n    def f(self):\n        self._store.clear()\n",
+    "def f(j):\n    getattr(j, 'clear')()\n",
+    "class A:\n    def f(self):\n        self._x = []\n        self._x = Journal()\n"
+    "        self._x.clear()\n",
+])
+def test_the_scan_for_clears_sees_a_clear_of_a_journal_however_it_is_named(code):
+    assert _clears_of_what_is_not_a_container(code)
+
+
+@pytest.mark.parametrize("code", [
+    "class A:\n    def f(self):\n        self._rows = []\n        self._rows.clear()\n",
+    "def f():\n    seen = set()\n    seen.clear()\n",
+    "class A:\n    pending: list = field(default_factory=list)\n    def f(self, o):\n"
+    "        o.pending.clear()\n",
+])
+def test_the_scan_for_clears_leaves_the_clear_of_a_container(code):
+    assert _clears_of_what_is_not_a_container(code) == []
 
 
 # ── competing owner ────────────────────────────────────────────────────────────────────────────────────
