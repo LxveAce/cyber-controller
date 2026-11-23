@@ -542,7 +542,7 @@ def test_a_name_that_only_looks_like_one_of_those_is_kept(monkeypatch, name):
     assert Path(path).read_bytes() == BODY and in_the_store() == sorted([name, name + ".meta"])
 
 
-# -- the older file and its record, or the newer file and its record --------------------------------
+# -- the older file and its record, or the newer file and its record -------------------------------
 
 NEWER = b"THE FILE OF THE NEXT RELEASE" * 100
 
