@@ -60,6 +60,9 @@ class Core:
     def support_files(self, chip, cache, on_line):
         return None
 
+    def has_boot_chain(self, chip):
+        return True
+
     def app_offset(self, chip):
         return "0x0"
 

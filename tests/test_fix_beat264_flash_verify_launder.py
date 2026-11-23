@@ -32,6 +32,9 @@ _VARIANT = {"name": "app.bin", "url": "https://example/app.bin", "chip": "esp32"
 
 
 class _FakeCore:
+    def has_boot_chain(self, chip):
+        return True
+
     def latest_release(self):
         return ("v1", [_VARIANT])
 

@@ -28,6 +28,9 @@ class _FakeCore:
     def __init__(self, assets):
         self._assets = assets
 
+    def has_boot_chain(self, chip):
+        return True
+
     def latest_release(self):
         return ("v3.7.2", [dict(a) for a in self._assets])
 

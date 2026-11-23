@@ -548,6 +548,12 @@ _NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed wit
                         "erased first. Ask for a full flash, or leave the erase out.")
 
 
+def _no_full_flash(chip: str) -> str:
+    return (f"Nothing was written. This firmware cannot be flashed in full to an "
+            f"{flash_core.chip_label(chip)} from here. On a board that already runs it, the app "
+            "alone can be flashed.")
+
+
 @dataclass
 class FirmwareProfile:
     """A firmware flash profile loaded from JSON.
@@ -969,6 +975,9 @@ class FlashEngine:
                 try_mode="full" if core.has_boot_chain(chip) else "")
         if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
             return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
+        if mode == "full" and not core.has_boot_chain(chip):
+            return self._refused(progress, _no_full_flash(chip), chip=chip, mode="full",
+                                 try_mode="app")
 
         # The full erase a profile asks for (erase_first) is part of the write. A flash that is
         # refused here, or that esptool refuses, has erased nothing.
@@ -1103,16 +1112,9 @@ class FlashEngine:
             except Exception as exc:
                 # Do NOT silently downgrade to app-only and report success (the old behavior wrote a
                 # dead board yet showed "Flash complete"). Abort loudly so the failure is visible.
-                if "no auto support-file mapping" in str(exc).lower():
-                    # Permanent gap: this firmware ships no bootloader/partition files for this chip
-                    # upstream (e.g. Marauder on ESP32-C5). Retrying won't help — say so plainly instead
-                    # of implying a connection problem.
-                    on_line(f"[error] {chip}: this firmware has no full-flash support for this chip yet — "
-                            f"no bootloader/partition files are published for it upstream. Not a connection "
-                            f"error; retrying won't help. Choose a supported board/chip. ({exc})")
-                else:
-                    on_line(f"[error] support files unavailable ({exc}); aborting full flash — writing the "
-                            f"app alone would leave a non-booting board. Fix the download/connection and retry.")
+                on_line(f"[error] support files unavailable ({exc}); aborting full flash — writing "
+                        "the app alone would leave a non-booting board. Fix the "
+                        "download/connection and retry.")
                 if progress:
                     progress(0, "Flash failed")
                 return unwritten

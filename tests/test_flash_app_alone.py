@@ -414,3 +414,60 @@ def test_an_app_for_a_chip_with_a_number_nobody_knows_is_left_to_esptool(bench):
     assert outcome == FlashOutcome(False, wrote=True, chip="esp32c5", mode="app")
     assert b.written == {}
     assert any("is not an an ESP32-C5 image" in line for line in b.lines)
+
+
+# -- a full flash on a chip the firmware has no boot chain for ------------------------------------
+
+@pytest.mark.parametrize("board, builds, label", [
+    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "ESP32-C5"),
+    (("esp32c6", 4), {"m5nanoc6": build(C6, 1_626_416)}, "ESP32-C6"),
+], ids=["an ESP32-C5", "an ESP32-C6"])
+@pytest.mark.parametrize("asked", [{"flash_mode": "full"}, {}], ids=["full", "no mode named"])
+def test_a_full_flash_with_no_boot_chain_for_the_chip_ends_before_anything_is_fetched(
+        bench, board, builds, label, asked):
+    b = bench(board=board, builds=builds)
+
+    outcome = b.flash(variant=next(iter(builds)), **asked)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="full", try_mode="app",
+                                   message=(
+        f"Nothing was written. This firmware cannot be flashed in full to an {label} from here. "
+        "On a board that already runs it, the app alone can be flashed."))
+    assert b.fetched == 0 and b.downloaded == [] and b.boot_files == [] and b.ran == []
+    assert b.said[-1] == (0, outcome.message)
+
+
+def test_a_full_flash_on_a_classic_esp32_writes_the_boot_chain_and_the_build(bench):
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32, 0x1000)})
+
+    outcome = b.flash(variant="old_hardware")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32", mode="full")
+    write = b.writes[0]
+    assert write[-8::2] == ["0x1000", "0x8000", "0xe000", "0x10000"]
+    assert b.written["0x10000"] == build(ESP32, 0x1000)
+    assert [url.rsplit("/", 2)[-2:] for url in b.boot_files] == [
+        ["MarauderV4", "esp32_marauder.ino.bootloader.bin"],
+        ["MarauderV4", "esp32_marauder.ino.partitions.bin"],
+        ["FlipperZeroMultiBoardS3", "boot_app0.bin"]]
+
+
+@pytest.mark.parametrize("profile, chip, has", [
+    ("marauder", "esp32", True), ("marauder", "esp32s2", True), ("marauder", "esp32s3", True),
+    ("marauder", "esp32c5", False), ("marauder", "esp32c6", False),
+    ("m5gotchi", "esp32s3", True), ("m5gotchi", "esp32c5", True),
+    ("rnode", "esp32c5", True), ("esp32_wardriver", "esp32c5", True),
+    ("ble_collector", "esp32", False),
+], ids=lambda value: str(value))
+def test_a_profile_says_whether_it_has_a_boot_chain_for_a_chip_without_fetching(
+        monkeypatch, profile, chip, has):
+    """A whole image carries its own, and so does a build of RNode. Marauder's come from its
+    tree, one folder a chip. Pinned files are the firmware's own."""
+    monkeypatch.setattr(flash_core, "download_to", lambda *_args: pytest.fail("fetched"))
+
+    assert flash_core.get_profile(profile).has_boot_chain(chip) is has
+
+
+def test_the_boot_chain_of_a_chip_with_none_is_still_refused_where_it_is_fetched():
+    with pytest.raises(RuntimeError, match="No auto support-file mapping for esp32c5"):
+        flash_core.get_profile("marauder").support_files("esp32c5", "unused", lambda line: None)
