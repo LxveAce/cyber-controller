@@ -47,6 +47,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
 - The image an ESP8266's ROM loads, written at a place of 0, is written as it is without a place: esptool sets the size in its header to the board's. Before, a place of 0 kept the size the file was built for. At any other place the file is still written as bytes.
 - An app of your own is not written by a table in which another partition begins in the last sector of the app's partition. esptool erases whole sectors up to the end of what it writes, and would cut off the first bytes of that partition. The answer names the partition.
+- An LxveOS board in `/api/devices` carries `tx` in its `telemetry`, from its status line: whether its build can transmit attacks at all.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -256,6 +257,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A build named by part of its name is taken only where that part fits one build. A name is the whole name of a build, the chip of builds, or whole pieces of a build's name, where a piece ends at `_`, `-`, `.` or the name's end. "CC2652R" took Z-Stack's CC2652R7 zip, which cc2538-bsl would have written after its erase, and a part that fitted several builds took the first GitHub listed. Such a name is now refused with the builds it fits, "Nothing was written. cyd_2432S028 fits more than one build of this firmware. Choose one.", and a build's label no longer names it.
 - WHAD ButteRFly's one build, the Nordic dongle's package, is no longer flashed where no build is named. The profile also names the Makerdiary MDK dongle, an nRF52840 that takes another file with another tool. The flash now says "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle (PCA10059). Name it to flash it." and offers that build.
 - A file of your own that is the image an ESP8266's ROM loads, at a place of 0, is no longer asked about as written as it is, and the activity log no longer says so. esptool sets the size in its header there, so it is written as a file with no place is, and nothing is asked at a place of 0 for it.
+- LxveOS: a board that answers Disarm is shown as SAFE also when its event lines are off, as they are after every start. It stayed ARMED in the app.
+- LxveOS: after a wrong or late arm code the board is shown in the state it names, SAFE. It stayed waiting for a code in the app.
 
 ## [2.0.1] — 2026-09-04
 
