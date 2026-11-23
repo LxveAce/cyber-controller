@@ -29,6 +29,10 @@ _LONGEST_NAME = 80
 _ARRIVING = ".part"
 #: How long what an interrupted arrival left is kept before the next arrival removes it.
 _ARRIVING_KEPT_SECONDS = 3600
+#: The files this run of the app is writing as they arrive. A slow sender leaves its file
+#: unchanged for long, so it is never removed as one an interrupted arrival left, however old
+#: it looks.
+_ARRIVING_HERE: set = set()
 
 
 class NotTaken(Exception):
@@ -116,7 +120,8 @@ def _remove_what_an_interrupted_arrival_left(here: str, now: float) -> None:
     for name in names:
         path = os.path.join(here, name)
         try:
-            if name.endswith(_ARRIVING) and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS:
+            if (name.endswith(_ARRIVING) and path not in _ARRIVING_HERE
+                    and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS):
                 os.remove(path)
         except OSError:
             pass
@@ -158,6 +163,7 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
         here = folder()
     _remove_what_an_interrupted_arrival_left(here, time.time())
     arriving = os.path.join(here, secrets.token_hex(8) + _ARRIVING)
+    _ARRIVING_HERE.add(arriving)
     try:
         with _on_the_disk():
             f = open(arriving, "wb")
@@ -191,4 +197,6 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
         except OSError:
             pass
         raise
+    finally:
+        _ARRIVING_HERE.discard(arriving)
     return os.path.basename(kept)

@@ -495,3 +495,47 @@ def test_a_sweep_the_system_refuses_does_not_stop_a_file_from_being_taken(monkey
 
     assert name == "fw.bin" and in_the_store() == ["fw.bin"]
     assert Path(firmware_files.path_of(name)).read_bytes() == b"what arrived"
+
+
+# -- an arrival that is still going on ------------------------------------------------------------
+
+def aged(path: str, hours: float) -> None:
+    then = time.time() - hours * 3600
+    os.utime(path, (then, then))
+
+
+def test_an_arrival_of_this_program_is_not_swept_however_old_its_half_looks(monkeypatch):
+    """A sender that brings a byte now and then leaves its half unchanged for long, because
+    the file holds back what it is given until it has a piece to write. Windows does not let a
+    half that is open be removed, so what the sweep asks to remove is noted."""
+    remove, asked = os.remove, []
+
+    def noted(path):
+        asked.append(os.path.basename(path))
+        remove(path)
+
+    monkeypatch.setattr(firmware_files.os, "remove", noted)
+    first, halves, names = io.BytesIO(b"the first"), [], []
+
+    def read(most: int) -> bytes:
+        if not halves:
+            halves.extend(name for name in in_the_store() if name.endswith(".part"))
+            aged(os.path.join(firmware_files.folder(), halves[0]), hours=2)
+            names.append(take("second.bin", b"the second"))
+        return first.read(most)
+
+    names.append(firmware_files.take("first.bin", 9, read))
+
+    assert names == ["second.bin", "first.bin"] and halves[0] not in asked
+    assert Path(firmware_files.path_of("first.bin")).read_bytes() == b"the first"
+
+
+def test_a_half_this_program_could_not_remove_is_swept_once_its_arrival_has_ended(monkeypatch):
+    with monkeypatch.context() as refusing:
+        refusing.setattr(firmware_files.os, "remove", lambda path: no_room(path))
+        with pytest.raises(NotTaken):
+            take("fw.bin", b"x" * 10, length=20)
+    (half,) = in_the_store()
+    aged(os.path.join(firmware_files.folder(), half), hours=2)
+
+    assert take("fw.bin", b"x") == "fw.bin" and in_the_store() == ["fw.bin"]
