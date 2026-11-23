@@ -726,18 +726,18 @@ def chip_match(connected_chip: str | None, profile: FirmwareProfile) -> str:
 
 
 def _support_from_zip_members(variant: dict, cache: str, on_line: Callable[[str], None]) -> dict:
-    """Build the full-flash `support` map (offset -> extracted path) for a per-board-zip firmware
-    (RNode): every boot-chain member lives in the SAME per-board zip as the app, so each is pulled
-    from that one (already-cached) archive and mapped to its flash offset. A member marked
-    ``optional`` that isn't in the zip is skipped (e.g. the SPIFFS console_image — the fw boots
-    without it); a missing REQUIRED member raises, so the caller aborts rather than write a
-    non-booting board. See flash_core._expand_per_board_zip for where support_members is built."""
+    """Map offsets to files from the same cached board zip as the app.
+    ``flash_core._expand_per_board_zip`` lists the support members. Skip only an absent
+    optional member such as the SPIFFS console image, which the board can boot without.
+    Missing required files could leave the board unbootable. Raise for those and for all
+    other failures, including a refused download of a present optional file.
+    """
     support: dict = {}
     asset_name = variant.get("zip_name") or variant["name"]
     for m in variant["support_members"]:
         try:
             path = flash_core.download_and_extract(variant["url"], cache, asset_name, m["member"], on_line)
-        except Exception:  # noqa: BLE001 — an optional member may legitimately be absent
+        except flash_core.NotInTheArchive:
             if m.get("optional"):
                 on_line(f"[info] optional member {m['member']} not in the zip; skipping")
                 continue
