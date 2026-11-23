@@ -45,6 +45,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
+- `/api/mesh/status` takes `?port=` and answers for that port's Meshtastic node. Without a port it answers for the only one, or says that none is connected and identified, or that there are several and lists their ports.
+- The mesh status of a node says how many other nodes it knows and how many of them it heard directly, as counts only, and its region and preset by name. Its identity gives the node's id and hardware model.
+- Each answer of `/api/mesh/status` that withholds the node's state says why in words, in `message`. A node whose backend lost part of what it sent says to disconnect it and connect it again.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -110,6 +113,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The app alone of a firmware goes where the board's own partition table puts it, as a file of your own does: into the partition the table gives for an app, with the data that says which slot to start emptied, in one write. A board with no table, a table that could not be read and an app too large for its partition are refused before anything is written. The BLE Collector, whose profile asks for the app alone, goes this way too.
 - A full flash of a firmware that has no bootloader and partition table for the board's chip ends right after the board is read, before anything is downloaded, and says that the app alone can be flashed to a board that already runs it. ESP32 Marauder on an ESP32-C5 or an ESP32-C6 is such a case. It used to download the build and end with "Flash failed" and no reason.
 - ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
+- The mesh status no longer gives a link SNR for the node itself, which a node never measures for its own row. Its freshness is the time since the app last heard from the node, by the app's clock. The node's own last-heard, which is 0 without network time, is not read.
+- The config request of a Meshtastic node refuses the two special nonces, 69420 and 69421, which ask the node for part of its state. 69420 used to be sent as 69421.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -228,6 +233,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- The Mesh card shows a connected and identified Meshtastic node. It always said no reader was available: its route read a provider nothing passed, while the app decoded the node for nobody.
 
 ## [2.0.1] — 2026-09-04
 
