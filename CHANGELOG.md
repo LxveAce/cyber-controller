@@ -266,6 +266,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: Deauth AP, Probe Flood and the client's deauth say that Marauder's `select` switches a network's mark, so a network marked before is unmarked and the attack goes to every network still marked. Evil Portal says that it leaves its network marked.
 - ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
 - Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
+- Flipper Zero: the action called SubGHz Replay is now SubGHz Test Signal. Sent with nothing after it, `subghz tx` does not replay a captured signal. It sends the Flipper's own test signal, a fixed Princeton key at 433.92 MHz, ten times, and its words and the command's entry in the Flipper's list now say so. It is still offered, still an attack and still lab-only.
 
 ## [2.0.1] — 2026-09-04
 
