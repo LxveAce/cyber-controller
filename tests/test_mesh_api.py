@@ -113,6 +113,17 @@ def test_the_readme_says_what_the_app_does_with_a_meshtastic_node_and_what_not(r
         assert not_done in row, not_done
 
 
+def test_no_other_line_of_the_readme_calls_the_mesh_unfinished(repo_root):
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    for unfinished in ("Mesh integration", "Mesh provider"):
+        assert unfinished not in readme, unfinished
+    observe = next(line for line in readme.splitlines()
+                   if line.startswith("| **Observe connected devices** |"))
+    assert "Meshtastic node" in observe and "no page" in observe
+    ahead = readme[readme.index("Current development priorities"):]
+    assert "A page for the Meshtastic node list and messages" in ahead
+
+
 def test_the_app_reads_the_status_by_its_own_clock(mesh_app):
     _, client, hub = mesh_app
     before = int(time.time())
