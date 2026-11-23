@@ -41,7 +41,8 @@ def _by_name(offer) -> dict:
 
 def test_an_action_needs_no_argument_unless_it_says_so():
     plain = TargetAction("Sniff PMKID", "sniffpmkid", "Capture PMKID handshakes")
-    bare = TargetAction("SubGHz Replay", "subghz tx", "Replay a signal", needs_argument=True)
+    bare = TargetAction("SubGHz Replay", "subghz tx_from_file", "Replay a saved signal",
+                        needs_argument=True)
     assert plain.needs_argument is False
     assert bare.needs_argument is True
 
