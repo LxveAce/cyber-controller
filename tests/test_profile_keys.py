@@ -36,25 +36,6 @@ NOT_READ_YET = {
     ("marauder", "support_files", "bootloader_offset_rule"),
     ("meshtastic", "chip_uf2_boards", "backend"),
     ("meshtastic", "chip_uf2_boards", "emit"),
-    ("catsniffer", "github_release", "exclude_regex"),
-    ("catsniffer", "github_release", "rp2040_bridge_asset"),
-    ("catsniffer", "github_release", "sha256"),
-    ("mayhem", "github_release", "flash_cmd"),
-    ("mayhem", "github_release", "sha256"),
-    ("mayhem", "github_release", "verify_sha256"),
-    ("mayhem", "support_files", "dfu_unbrick"),
-    ("mayhem", "support_files", "factory_restore"),
-    ("nrf802154_sniffer", "nrf_dfu_pkg_generate", "application"),
-    ("nrf802154_sniffer", "pinned_release", "pinned_commit"),
-    ("nrf802154_sniffer", "pinned_release", "support_files"),
-    ("rnode_nrf", "github_release", "package_is_zip"),
-    ("rnode_nrf", "github_release", "sha256"),
-    ("sniffle", "github_release", "sha256"),
-    ("sniffle", "support_files", "cc2538_bsl"),
-    ("zstack_coordinator", "github_release", "post_step"),
-    ("zstack_coordinator", "github_release", "sha256"),
-    ("zstack_coordinator", "github_release", "variants"),
-    ("zstack_coordinator", "support_files", "cc2538_bsl"),
 }
 
 
@@ -94,6 +75,13 @@ def stale(listed: set, profiles: dict) -> set:
 
 def test_every_key_of_a_shipped_profile_is_read_by_the_code():
     assert not_read(shipped()) - NOT_READ_YET == set()
+
+
+def test_the_seven_profiles_of_the_other_tools_have_no_key_that_nothing_reads():
+    profiles = shipped()
+
+    assert not_read({pid: profiles[pid] for pid in THE_SEVEN}) == set()
+    assert {entry for entry in NOT_READ_YET if entry[0] in THE_SEVEN} == set()
 
 
 def test_a_key_listed_as_read_by_nothing_is_still_in_its_profile():

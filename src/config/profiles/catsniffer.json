@@ -27,10 +27,7 @@
   "resolver_params": {
     "api_url": "https://api.github.com/repos/ElectronicCats/CatSniffer-Firmware/releases/latest",
     "asset_match": {"include_regex": "^sniffer_fw_Catsniffer_v3\\.x\\.hex$"},
-    "exclude_regex": "airtag_spoofer|airtag_scanner|justworks",
-    "rp2040_bridge_asset": "catsniffer-v3.1.0.1.uf2",
-    "chip_map": {"strategy": "fixed", "chip": "cc1352p7"},
-    "sha256": "verify:"
+    "chip_map": {"strategy": "fixed", "chip": "cc1352p7"}
   },
-  "note": "Two-chip device: CC1352P7 sniffer via cc2538_bsl (BOTH chips must be flashed for a functional sniffer). asset_match is TIGHTLY scoped to sniffer_fw_Catsniffer_v3.x.hex; exclude_regex drops the bundled airtag_spoofer (active TX), airtag_scanner, and justworks builds. License is README-declared AGPL-3.0 (copyleft) despite the API's NOASSERTION -> resolve before mirroring; prefer sourcing the Sniffle BLE build from nccgroup's clean GPL-3.0 asset instead of this hub. A real SHA256SUMS.txt ships but keep verify: until a real CatSniffer flash. RP2040 bridge .uf2 uses CC's existing uf2 backend. Third consumer of cc2538_bsl."
+  "note": "Two-chip device: CC1352P7 sniffer via cc2538_bsl (BOTH chips must be flashed for a functional sniffer). asset_match is TIGHTLY scoped to sniffer_fw_Catsniffer_v3.x.hex, so the bundled airtag_spoofer (active TX), airtag_scanner and justworks builds are never taken. License is README-declared AGPL-3.0 (copyleft) despite the API's NOASSERTION -> resolve before mirroring; prefer sourcing the Sniffle BLE build from nccgroup's clean GPL-3.0 asset instead of this hub. A real SHA256SUMS.txt ships but the SHA-256 is not pinned until a real CatSniffer flash. RP2040 bridge .uf2 (catsniffer-v3.1.0.1.uf2 in v3.1.0.1; its name carries the version) uses CC's existing uf2 backend. Third consumer of cc2538_bsl."
 }

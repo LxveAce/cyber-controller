@@ -26,11 +26,9 @@
     "repo": "https://github.com/Koenkk/Z-Stack-firmware",
     "latest": "https://github.com/Koenkk/Z-Stack-firmware/releases"
   },
-  "support_files": {"cc2538_bsl": "JelmerT/cc2538-bsl (pip package) or sultanqasim fork"},
   "resolver_params": {
     "api_url": "https://api.github.com/repos/Koenkk/Z-Stack-firmware/releases/latest",
     "asset_match": {"include_regex": "^(CC1352P2_CC2652P_launchpad|CC1352P2_CC2652P_other|CC1352P7|CC2652R7|CC2652RB|CC2652R)_coordinator_\\d+\\.zip$"},
-    "post_step": "unzip -> single *.hex",
     "chip_map": {
       "strategy": "fragments",
       "rules": [
@@ -41,9 +39,7 @@
         ["cc2652r_", "cc2652r"]
       ]
     },
-    "emit": {"zip_member_ending": ".hex"},
-    "variants": ["coordinator", "router"],
-    "sha256": "verify:"
+    "emit": {"zip_member_ending": ".hex"}
   },
-  "note": "Every release asset is a .zip wrapping ONE .hex (verified: CC2652R7_coordinator_20250321.zip -> one 506630 B .hex). Resolver MUST unzip before flashing (no raw .hex in-tree). BSL entry differs per dongle (Sonoff vs ZigStar vs bare LaunchPad) -> per-board bootloader-trigger param; LaunchPads are XDS110/UniFlash-only (out of scope). app_offset (full-image mass-erase, likely 0x0) + BSL baud kept verify: until a real CC2652 flash. Second consumer of the cc2538_bsl backend. danger '' -- a coordinator is a legit-protocol TX radio, not an attack tool. Compiled binary carries TI's SimpleLink SDK binary license -- flag before any LxveLabs mirror."
+  "note": "Every release asset is a .zip wrapping ONE .hex (verified: CC2652R7_coordinator_20250321.zip -> one 506630 B .hex). The app takes the one .hex out of the zip before flashing (no raw .hex in-tree). Z-Stack also builds router firmware; only the coordinator zips are taken. SHA-256 not pinned. cc2538-bsl: JelmerT/cc2538-bsl or the sultanqasim fork. BSL entry differs per dongle (Sonoff vs ZigStar vs bare LaunchPad) -> per-board bootloader-trigger param; LaunchPads are XDS110/UniFlash-only (out of scope). app_offset (full-image mass-erase, likely 0x0) + BSL baud kept verify: until a real CC2652 flash. Second consumer of the cc2538_bsl backend. danger '' -- a coordinator is a legit-protocol TX radio, not an attack tool. Compiled binary carries TI's SimpleLink SDK binary license -- flag before any LxveLabs mirror."
 }

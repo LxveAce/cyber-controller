@@ -24,7 +24,6 @@
     "repo": "https://github.com/nccgroup/Sniffle",
     "latest": "https://github.com/nccgroup/Sniffle/releases/latest"
   },
-  "support_files": {"cc2538_bsl": "sultanqasim fork (CC2652P reset fix)"},
   "resolver_params": {
     "api_url": "https://api.github.com/repos/nccgroup/Sniffle/releases/latest",
     "asset_match": {"include_regex": "^sniffle_(cc1352p1_cc2652p1|cc1352p7|cc2652rb|cc2652r1|cc2652r7|cc1352r1|cc1354p10|cc2651p3)\\.hex$"},
@@ -40,8 +39,7 @@
         ["sniffle_cc1354p10.hex", "cc1354p10"],
         ["sniffle_cc2651p3.hex", "cc2651p3"]
       ]
-    },
-    "sha256": "verify:"
+    }
   },
-  "note": "Intel-HEX carries its own load addresses (app_offset not an esptool offset -> verify:). Do NOT set default_baud from the _1M asset suffix (that is the Sniffle HOST-comms runtime baud, not the flash baud); cc2538-bsl flash baud typ. 500000 -> keep verify:. Flash path: cc2538-bsl -p PORT --bootloader-sonoff-usb -ewv sniffle_cc1352p1_cc2652p1.hex (Sonoff); CatSniffer V3 via catnip_uploader/RP2040 bridge. TI LaunchPads are JTAG/UniFlash-only and OUT of cc2538_bsl scope -- do NOT claim CC flashes LaunchPads. FIRST shipped consumer of the new cc2538_bsl backend (bench-gated). danger lab-only (active scan + connection-follow + link-layer relay/MITM are active manipulation, like whad_butterfly; labelled, never blocked). Per-asset SHA-256 is in the API but kept verify: until confirmed on a real Sonoff CC2652P dongle."
+  "note": "Intel-HEX carries its own load addresses (app_offset not an esptool offset -> verify:). Do NOT set default_baud from the _1M asset suffix (that is the Sniffle HOST-comms runtime baud, not the flash baud); cc2538-bsl flash baud typ. 500000 -> keep verify:. Flash path: cc2538-bsl -p PORT --bootloader-sonoff-usb -ewv sniffle_cc1352p1_cc2652p1.hex (Sonoff); CatSniffer V3 via catnip_uploader/RP2040 bridge. TI LaunchPads are JTAG/UniFlash-only and OUT of cc2538_bsl scope -- do NOT claim CC flashes LaunchPads. FIRST shipped consumer of the new cc2538_bsl backend (bench-gated). danger lab-only (active scan + connection-follow + link-layer relay/MITM are active manipulation, like whad_butterfly; labelled, never blocked). Per-asset SHA-256 is in the API but not pinned until confirmed on a real Sonoff CC2652P dongle. cc2538-bsl: the sultanqasim fork carries the CC2652P reset fix."
 }
