@@ -627,3 +627,21 @@ def test_the_record_an_interrupted_download_left_is_removed_with_it(monkeypatch,
     of_build(build())
 
     assert left.exists() is not removed
+
+
+def test_a_file_kept_before_that_cannot_be_removed_does_not_end_the_download(monkeypatch):
+    path, _record = a_file_kept_before(monkeypatch)
+    flash_core._downloaded_paths.clear()
+    remove = os.remove
+
+    def read_only(gone):
+        if re.fullmatch(r"[0-9a-f]{16}\.part", os.path.basename(gone)):
+            raise PermissionError(errno.EACCES, "Access is denied")
+        remove(gone)
+
+    monkeypatch.setattr(downloads.os, "remove", read_only)
+
+    of_build(build(digest="sha256:" + sha256(NEWER)))
+
+    assert Path(path).read_bytes() == NEWER
+    assert downloads.record_of(path).sha256 == sha256(NEWER)

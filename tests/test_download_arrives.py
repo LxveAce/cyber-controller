@@ -1084,3 +1084,50 @@ def test_the_file_whose_place_a_download_takes_is_left_out_by_its_folder(monkeyp
 
     with pytest.raises(Refused, match="would go over it"):
         download()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a path is written in other ways on Windows")
+def test_the_file_whose_place_a_download_takes_is_left_out_however_its_folder_is_written(
+        monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("fw.bin", bytes(4000))
+    serve(monkeypatch, {FILE: bytes(3000)})
+    written_otherwise = downloads.folder().replace(os.sep, "/").upper()
+
+    path = flash_core.download_to(FILE, written_otherwise, "fw.bin", lambda line: None)
+
+    assert os.path.getsize(path) == 3000
+
+
+def test_an_answer_that_declares_more_than_the_room_left_is_refused_before_its_body_is_read(
+        monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("another.bin", bytes(3000))
+    answer = Answer(bytes(2001))
+    serve(monkeypatch, {FILE: answer})
+
+    with pytest.raises(Refused, match="would go over it"):
+        download()
+
+    assert answer.asked_for == [] and in_the_store() == ["another.bin"]
+
+
+def test_a_download_into_a_folder_of_the_store_removes_what_was_left_in_the_store(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    left = kept("00112233445566aa.part", bytes(4000), age=7200)
+    bundle = os.path.dirname(in_a_bundle("other.bin", bytes(10)))
+    serve(monkeypatch, {FILE: bytes(2000)})
+
+    flash_core.download_to(FILE, bundle, "km0_boot_all.bin", lambda line: None)
+
+    assert not os.path.exists(left)
+
+
+def test_a_percent_sign_in_the_name_of_a_download_is_said_as_the_wide_one(monkeypatch):
+    named = FILE.replace("fw.bin", "fw-50%.bin")
+    serve(monkeypatch, {named: b"x"})
+    lines: list = []
+
+    flash_core.download_to(named, flash_core.cache_dir(), "fw-50%.bin", lines.append)
+
+    assert lines == ["[download] fw-50％.bin", "[download] 1 bytes -> fw-50％.bin"]
