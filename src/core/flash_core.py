@@ -519,19 +519,20 @@ def _tool_environment() -> Dict[str, str]:
             "PYTHONUNBUFFERED": "1"}
 
 
+def _runs_esptool(argv) -> bool:
+    """Whether *argv* runs esptool, in one of the two shapes ``esptool_argv`` builds."""
+    return list(argv[1:3]) == ["-m", "esptool"] or list(argv[1:2]) == ["--_run-esptool"]
+
+
 def _run_stream(argv: List[str], on_line: Line) -> int:
     """Run a tool, pass each line it prints on without the codes of a terminal, and give its
     exit code.
 
-    The tool runs on ``tool_process.run``, which ends it with everything it started when
-    *on_line* raises, so that nothing keeps holding the serial port. The run then answers -1,
-    or raises a ``BaseException`` on. Every program that could not be started answers
-    ``tool_process.NOT_STARTED``, which is 127, whatever the system's reason.
-
-    On a failed esptool run whose output shows the chip never entered download mode, appends a
-    concrete "hold BOOT" recovery hint — the single most common flashing snag on non-auto-reset boards.
+    If esptool failed to enter download mode, include the hold BOOT hint for boards
+    without auto-reset.
     """
-    if len(argv) >= 3 and argv[1] == "-m" and argv[2] == "esptool":
+    esptool = _runs_esptool(argv)
+    if esptool:
         _warn_esptool_version_once(on_line)
     saw_download_mode_fail = False
     stays_in_download_mode = False
@@ -546,7 +547,11 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
         on_line(text)
 
     try:
-        code = tool_process.run(argv, heard, echo="$ " + " ".join(argv), env=_tool_environment())
+        code = tool_process.run(
+            argv, heard, echo="$ " + " ".join(argv),
+            name="esptool" if esptool else os.path.basename(argv[0]),
+            silence=tool_process.ESPTOOL_SILENCE if esptool else tool_process.TOOL_SILENCE,
+            env=_tool_environment())
     except Exception as e:
         on_line(f"[error] {e}")
         return -1
