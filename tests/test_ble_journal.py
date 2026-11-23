@@ -349,6 +349,170 @@ def test_a_start_in_a_full_folder_gives_up_the_store_lock(tmp_path):
     assert other.release() is True
 
 
+# ── deleting one segment by its name ───────────────────────────────────────────────────────────────────
+
+def test_delete_segment_removes_one_by_its_name_and_the_next_start_records_again(tmp_path):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    oldest = sorted(before)[0]
+    keeper = bj.BleJournal(persist_path=d)
+    assert keeper.delete_segment(oldest) is True
+    assert keeper.counters()["segments_deleted"] == 1
+    assert _segment_names(d) == sorted(before)[1:]
+    with bj.BleJournal(persist_path=d) as j:
+        assert j.submit(_fact(label="again")) == "queued"
+        _drain(j)
+        assert [r["label"] for r in j.read(max_rows=256).rows][-1] == "again"
+    assert sorted(before)[1:] == [n for n in _segment_names(d) if n in before]
+
+
+def test_delete_segment_of_a_store_owned_by_another_is_refused(tmp_path):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    with bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_data_segments=5)) as owner:
+        with pytest.raises(bj.JournalUnavailable):
+            bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+        assert owner.delete_segment(sorted(before)[0]) is True
+
+
+def test_delete_segment_gives_the_store_lock_back(tmp_path):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    assert bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0]) is True
+    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
+    other.acquire()
+    assert other.release() is True
+
+
+def test_delete_segment_never_removes_the_active_segment(tmp_path):
+    d = str(tmp_path / "store")
+    with bj.BleJournal(persist_path=d) as j:
+        active = _segment_names(d)[0]
+        with pytest.raises(bj.JournalStateError):
+            j.delete_segment(active)
+        assert _segment_names(d) == [active]
+        assert j.counters()["segments_deleted"] == 0
+
+
+@pytest.mark.parametrize("name", [
+    "sub/ble-000000001-aaaaaaaaaaaa.jsonl",
+    "sub" + os.sep + "ble-000000001-aaaaaaaaaaaa.jsonl",
+    "../ble-000000001-aaaaaaaaaaaa.jsonl",
+    "sub/",
+])
+def test_delete_segment_refuses_a_name_with_a_folder_in_it(tmp_path, name):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    with pytest.raises(ValueError):
+        bj.BleJournal(persist_path=d).delete_segment(name)
+    assert _segment_names(d) == sorted(before)
+
+
+@pytest.mark.parametrize("name", [
+    "ble-000000009-bbbbbbbbbbbb.jsonl",     # a segment's name that is not there
+    "ble-journal.lock",                     # a file of the folder that is no segment
+    "notes.txt",
+    "",
+    "..",
+    ".",
+])
+def test_delete_segment_of_no_segment_is_false(tmp_path, name):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    j = bj.BleJournal(persist_path=d)
+    assert j.delete_segment(name) is False
+    assert j.counters()["segments_deleted"] == 0
+    assert _segment_names(d) == sorted(before)
+
+
+def test_delete_segment_of_a_memory_history_or_a_missing_folder_is_false(tmp_path):
+    assert bj.BleJournal(persist_path=None).delete_segment("ble-000000001-aaaaaaaaaaaa.jsonl") is False
+    gone = str(tmp_path / "never-made")
+    assert bj.BleJournal(persist_path=gone).delete_segment("ble-000000001-aaaaaaaaaaaa.jsonl") is False
+    assert not os.path.exists(gone)
+
+
+def test_the_systems_refusal_is_raised_with_its_reason_and_no_path(tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    name = sorted(before)[0]
+
+    def refuse(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(os, "remove", refuse)
+    j = bj.BleJournal(persist_path=d)
+    with pytest.raises(bj.JournalUnavailable) as caught:
+        j.delete_segment(name)
+    assert "Access is denied" in str(caught.value)
+    assert str(tmp_path) not in str(caught.value) and name not in str(caught.value)
+    assert j.counters()["segments_deleted"] == 0
+    assert _segment_names(d) == sorted(before)
+
+
+def _wait_until(test, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if test():
+            return True
+        time.sleep(0.01)
+    return test()
+
+
+def test_a_running_journal_that_found_its_folder_full_admits_again_after_a_delete(tmp_path):
+    d = str(tmp_path / "store")
+    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
+    with bj.BleJournal(persist_path=d, limits=lim) as j:
+        for i in range(40):
+            j.submit(_fact(label=f"row-{i:03d}"))
+        _drain(j)
+        assert j.counters()["full"] is True and j.submit(_fact(label="x")) == "rejected:full"
+        oldest = _segment_names(d)[0]
+        assert j.delete_segment(oldest) is True
+        assert _wait_until(lambda: j.counters()["full"] is False)
+        assert j.submit(_fact(label="after")) == "queued"
+        _drain(j)
+        labels = [r["label"] for r in j.read(max_rows=256).rows]
+        assert labels[-1] == "after" and "row-000" not in labels
+        assert j.counters()["worker_failed"] is False and j.counters()["degraded"] is False
+
+
+def test_a_delete_that_leaves_the_folder_full_keeps_a_running_journal_refusing(tmp_path):
+    d = str(tmp_path / "store")
+    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
+    with bj.BleJournal(persist_path=d, limits=lim) as j:
+        for i in range(40):
+            j.submit(_fact(label=f"row-{i:03d}"))
+        _drain(j)
+        extra = os.path.join(d, "ble-000000900-cccccccccccc.jsonl")
+        open(extra, "wb").close()
+        assert len(_segment_names(d)) == 4
+        assert j.delete_segment(_segment_names(d)[0]) is True      # 3 left of a limit of 3
+        time.sleep(0.2)
+        assert j.counters()["full"] is True and j.submit(_fact()) == "rejected:full"
+
+
+def test_ble_journal_removes_a_file_only_in_delete_segment():
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(bj))
+    removers = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "rename", "replace"}
+    found = []
+
+    def walk(node, inside):
+        for child in ast.iter_child_nodes(node):
+            where = child.name if isinstance(child, ast.FunctionDef) else inside
+            if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
+                    and isinstance(child.func.value, ast.Name) and child.func.value.id in ("os", "shutil")
+                    and child.func.attr in removers):
+                found.append((child.func.attr, inside))
+            walk(child, where)
+
+    walk(tree, None)
+    assert found == [("remove", "delete_segment")]
+
+
 # ── competing owner ────────────────────────────────────────────────────────────────────────────────────
 
 def test_competing_owner_is_rejected(tmp_path):

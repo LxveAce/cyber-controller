@@ -283,7 +283,7 @@ class _StoreLock:
 _COUNTER_NAMES = (
     "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
     "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected",
-    "full_unwritten",
+    "full_unwritten", "segments_deleted",
 )
 
 _SEG_PREFIX = "ble-"
@@ -322,6 +322,7 @@ class BleJournal:
         self._fenced = False
         self._degraded = False
         self._full = False                   # the folder has no room for the next segment: admit nothing
+        self._retry_rotation = False         # a segment was deleted: the writer tries its next segment again
         self._unresolved = False
         self._worker_failed = False
         self._worker_exc: Optional[str] = None
@@ -428,12 +429,13 @@ class BleJournal:
         seg_id = secrets.token_hex(6)
         name = f"{_SEG_PREFIX}{ordering:09d}-{seg_id}{_SEG_SUFFIX}"
         path = os.path.join(self._dir, name)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
-        os.close(fd)
-        self._active_path = path
-        self._active_ordering = ordering
-        self._active_seg_id = seg_id
-        self._active_bytes = 0
+        with self._admit_lock:                          # a delete never sees a segment that is not yet active
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+            os.close(fd)
+            self._active_path = path
+            self._active_ordering = ordering
+            self._active_seg_id = seg_id
+            self._active_bytes = 0
 
     # ── admission ─────────────────────────────────────────────────────────────────────────────────────
     def _is_full(self) -> bool:
@@ -486,18 +488,28 @@ class BleJournal:
                 with self._admit_lock:
                     if self._degraded:
                         return                          # stop draining: queued rows remain undrained
-                    while not self._queue and not self._fenced:
+                    while not self._queue and not self._fenced and not self._retry_rotation:
                         self._not_empty.wait()
                     if self._degraded:
                         return
-                    if not self._queue:
+                    if self._retry_rotation:
+                        self._retry_rotation = False
+                        if self._full:
+                            item = None
+                        else:
+                            continue
+                    elif not self._queue:
                         if self._fenced:
                             return
                         continue
-                    item = self._queue.pop(0)
-                    self._queue_bytes -= len(item[2].encode("utf-8")) + 1
-                    self._active_row = item
-                self._write_one(item)
+                    else:
+                        item = self._queue.pop(0)
+                        self._queue_bytes -= len(item[2].encode("utf-8")) + 1
+                        self._active_row = item
+                if item is None:
+                    self._make_room_after_full()
+                else:
+                    self._write_one(item)
         except BaseException:                           # noqa: BLE001 — an UNEXPECTED worker death must fence
             # Terminal worker-failure transition (BJT-03): reject new admission, keep the in-flight row as
             # uncertain (never confirmed), notify waiters and record a CONSTANT diagnostic — never format the
@@ -554,6 +566,18 @@ class BleJournal:
             self._active_row = None
             self._full = True
 
+    def _make_room_after_full(self) -> None:
+        try:
+            self._rotate()
+        except JournalFull:
+            return
+        except (OSError, JournalUnavailable):
+            with self._admit_lock:
+                self._degraded = True
+            return
+        with self._admit_lock:
+            self._full = False
+
     def _enter_degraded(self, seq: int) -> None:
         # Keep the uncertain row charged (active_row stays set) so it is counted undrained, not discarded or
         # confirmed. Stop durable writing; a deliberate reopen is required.
@@ -565,6 +589,38 @@ class BleJournal:
     def _rotate(self) -> None:
         self._reserve_capacity()
         self._open_new_segment((self._active_ordering or 0) + 1)
+
+    def delete_segment(self, name: str) -> bool:
+        """Delete one segment of this store by its file name, never the one being written. False for a name that
+        is no segment of the store. A journal that is not running takes the store's lock for the call."""
+        if self._dir is None or not os.path.isdir(self._dir):
+            return False
+        if os.path.basename(name) != name:
+            raise ValueError("A segment is named by its file name, with no folder in it.")
+        lock = None
+        if self._lock is None or not self._lock.held():
+            lock = _StoreLock(os.path.join(self._dir, _LOCK_NAME))
+            lock.acquire()
+        try:
+            with self._admit_lock:
+                path = next((p for _o, _s, p in self._list_segments_checked() if os.path.basename(p) == name),
+                            None)
+                if path is None:
+                    return False
+                if path == self._active_path and self._state in ("started", "closing"):
+                    raise JournalStateError("The segment being written cannot be deleted.")
+                try:
+                    os.remove(path)
+                except OSError as exc:
+                    reason = exc.strerror or "the system refused"
+                    raise JournalUnavailable(f"The segment could not be deleted: {reason}.") from None
+                self._counts["segments_deleted"] += 1
+                self._retry_rotation = True
+                self._not_empty.notify()
+                return True
+        finally:
+            if lock is not None:
+                lock.release()
 
     # ── flush / counters / read ─────────────────────────────────────────────────────────────────────────
     def flush(self, timeout: float = 5.0) -> FlushResult:
