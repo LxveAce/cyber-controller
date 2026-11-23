@@ -1003,6 +1003,24 @@ def test_nothing_is_written_into_a_partition_that_begins_inside_a_sector(bench, 
     assert len(b.ran) == 1 and "read_flash" in b.ran[0]
 
 
+def test_nothing_is_written_into_a_partition_whose_last_sector_holds_the_start_of_another(bench):
+    """esptool erases whole sectors up to the end of what it writes, and the table has the next
+    partition begin in the last of them."""
+    kept(app(9))
+    b = bench(table=binary_partition_table(4 * MIB, entries=(
+        VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+        VectorPartition("storage", 1, 0x81, 0x20800, 0x1000))))
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. An app alone would not start on the board on {PORT}: the "
+        "partition storage of its table is said to begin at 0x20800, inside the last sector of "
+        "the partition factory, and a write into factory would erase the start of storage. Flash "
+        "a whole image to it first."))
+    assert len(b.ran) == 1 and "read_flash" in b.ran[0]
+
+
 @pytest.mark.parametrize("record", [VectorPartition("bootloader", 2, 0, 0x400000, 0x400000),
                                     VectorPartition("partition_table", 3, 0, 0x400000, 0x400000)],
                          ids=["the bootloader", "the table itself"])

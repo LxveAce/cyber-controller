@@ -831,6 +831,60 @@ def test_a_partition_the_app_does_not_write_may_begin_inside_a_sector():
         "ota_0", 0x11000, 0x100000, 0xF000)
 
 
+# -- a partition that begins in the last sector the app's write erases ----------------------------
+
+@pytest.mark.parametrize("begins", [0x20800, 0x20001, 0x20FFF],
+                         ids=["half a sector in", "a byte in", "a byte before the next sector"])
+def test_a_table_in_which_another_partition_begins_inside_the_last_sector_of_the_app_gives_no_place(
+        begins):
+    """esptool erases whole sectors up to the end of what it writes, and the app's partition
+    ends at 0x20800. What begins in the sector it ends in would lose its first bytes."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("storage", 1, 0x81, begins, 0x1000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        f"the partition storage of its table is said to begin at {hex(begins)}, inside the last "
+        "sector of the partition factory, and a write into factory would erase the start of "
+        "storage")
+
+
+def test_the_last_sector_is_the_one_the_partition_ends_in_and_not_the_one_after_it():
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("storage", 1, 0x81, 0x21000, 0x1000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x10800, None)
+
+
+@pytest.mark.parametrize("size, begins", [(0x10000, 0x20000), (0x1, 0x11000)],
+                         ids=["a partition that ends where a sector ends",
+                              "one that holds a byte"])
+def test_another_partition_that_begins_where_a_sector_begins_after_the_app_is_left_alone(
+        size, begins):
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, size),
+                   VectorPartition("storage", 1, 0x81, begins, 0x1000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, size, None)
+
+
+def test_a_partition_before_the_app_does_not_matter_to_where_the_app_ends():
+    listed = table(VectorPartition("nvs", 1, 2, 0x9000, 0x6000),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10800))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x10800, None)
+
+
+def test_the_app_is_not_the_partition_that_it_would_cut_into():
+    """The slot the app is written to is one of the table's records and is never another."""
+    listed = table(VectorPartition("ota_0", 0, 0x10, 0x10000, 0x10800),
+                   VectorPartition("ota_1", 0, 0x11, 0x21000, 0x10800))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "ota_0", 0x10000, 0x10800, None)
+
+
 # -- the records for the bootloader and the table, where they cannot lie --------------------------
 
 @pytest.mark.parametrize("record", [
