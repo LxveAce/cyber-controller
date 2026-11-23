@@ -28,6 +28,21 @@ def test_the_gate_log_line_of_a_disarm_reads_safe():
     assert _arm_state(DISARMED_LOG) == "safe"
 
 
+def test_disarmed_is_read_only_as_a_word_of_its_own_in_small_letters():
+    for line in ("DISARMED", "Disarmed", "undisarmed", "disarmedness"):
+        assert _arm_state(line) is None, line
+
+
+def test_disarmed_counts_before_armed_in_one_line():
+    assert _arm_state("was ARMED, now disarmed") == "safe"
+
+
+def test_state_now_is_read_only_after_a_failed_confirm():
+    for line in ("state now armed", "arm failed — state now armed",
+                 "confirm failed — state now armed"):
+        assert _arm_state(line) is None, line
+
+
 def test_arm_on_an_armed_board_reads_armed_though_it_names_disarm():
     assert _arm_state(
         "already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
