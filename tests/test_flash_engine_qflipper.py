@@ -1,8 +1,8 @@
-"""FlashEngine._flash_qflipper — the Flipper (Momentum/Unleashed/RogueMaster) path must download the
-real package and hand its firmware to qFlipper-cli, and must NEVER report success without one.
+"""FlashEngine._flash_qflipper — the Flipper (Momentum/Unleashed/RogueMaster) path must download
+the real package and hand its firmware to qFlipper-cli, and must NEVER report success without one.
 Regression for the bug where the shipped download profiles (local_path="") launched a bare qFlipper
-and returned rc 0 (and the later one where qFlipper.exe --install, a non-existent flag, opened the GUI
-and flashed nothing).
+and returned rc 0 (and the later one where qFlipper.exe --install, a non-existent flag, opened the
+GUI and flashed nothing).
 
 No hardware / network — the release, the download, qFlipper's place and the start of qFlipper-cli
 are stubbed. The package is built by the test from its layout."""

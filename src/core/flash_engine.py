@@ -680,8 +680,8 @@ class FlashEngine:
         # all surfaces are protected at once; different ports still run in parallel (multi-board flashing).
         self._busy_ports: set[str] = set()
         # Backend registry: profile.backend -> flash handler. Adding a new flash tool / hardware is now
-        # "write a _flash_<x>(port, profile, progress) method + register it here", with its record in
-        # flash_backends (Stage 2 of the flasher-consolidation — ease-of-growth for backends,
+        # "write a _flash_<x>(port, profile, progress) method + register it here", with its record
+        # in flash_backends (Stage 2 of the flasher-consolidation — ease-of-growth for backends,
         # mirroring the data-driven profile model).
         self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
                                            "bool | FlashOutcome"]] = {
@@ -1788,7 +1788,8 @@ class FlashEngine:
             "serial Flash path only has a port. SD imaging needs an explicit removable target "
             "drive + confirmation. Pick an asset with FlashEngine.discover_sd_images(profile_id), "
             "then write it with FlashEngine.flash_sd_image(profile_id, asset, device, "
-            "confirmed=True) — the same removable-only, verified writer the OS/USB imaging flow uses."))
+            "confirmed=True) — the same removable-only, verified writer the OS/USB imaging "
+            "flow uses."))
 
     def discover_sd_images(
         self, profile_id: str, progress_callback: ProgressCallback | None = None
