@@ -129,6 +129,7 @@ def test_every_answer_of_the_route_is_read_at_the_clock_it_was_handed(request):
     mesh_api.register(app, hub=lambda: hub, requires_auth=lambda view: view,
                       requires_csrf=lambda view: view, now=lambda: clock["now"],
                       store=MeshMessages(), device_manager=hub.dm, emit=print, body=dict,
+                      audit=print,
                       limited=lambda: False, known_port=lambda _: True)
     client = app.test_client()
 

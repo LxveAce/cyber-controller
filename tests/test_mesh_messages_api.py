@@ -500,6 +500,53 @@ def test_after_the_app_closes_no_message_goes_out(rig):
     assert mesh_events(rig) == []
 
 
+# -- the activity log and the server's log ---------------------------------------------------------
+
+
+def test_a_send_is_recorded_with_its_port_channel_and_kind_and_never_its_text(rig):
+    rig.ready()
+    rig.send(text="SECRET-WORDS everyone")
+    rig.send(text="SECRET-WORDS for you", to="!1ba746ac", channel=1)
+    rig.writes.raises = OSError("the port went away")
+    rig.send(text="SECRET-WORDS maybe")
+    rig.writes.raises = None
+    rig.send(text="SECRET-WORDS " * 30)               # refused: no record
+    rig.send(text="SECRET-WORDS", channel=2)          # refused: no record
+    assert rig.records.made == [
+        ("mesh_message_sent", {"user": "admin", "port": PORT, "channel": 0, "direct": False,
+                               "state": "sent"}),
+        ("mesh_message_sent", {"user": "admin", "port": PORT, "channel": 1, "direct": True,
+                               "state": "sent"}),
+        ("mesh_message_sent", {"user": "admin", "port": PORT, "channel": 0, "direct": False,
+                               "state": "uncertain"})]
+    assert "SECRET" not in repr(rig.records.made) and "1ba746ac" not in repr(rig.records.made)
+
+
+def test_a_clear_is_recorded_with_its_port_and_count(rig):
+    two_messages(rig)
+    clear(rig, port=PORT)                             # not meant: no record
+    clear(rig, port=PORT, confirm=True)
+    clear(rig, port="COM-GONE", confirm=True)
+    assert rig.records.made == [
+        ("mesh_messages_cleared", {"user": "admin", "port": PORT, "count": 2}),
+        ("mesh_messages_cleared", {"user": "admin", "port": "COM-GONE", "count": 0})]
+
+
+def test_no_text_of_a_message_reaches_the_servers_log(rig, caplog):
+    caplog.set_level("DEBUG")
+    conn = rig.ready()
+    conn.feed(a_text("SECRET-WORDS in", packet_id=1))
+    rig.send(text="SECRET-WORDS out")
+    rig.send(text="SECRET-WORDS " * 30)
+    rig.send(text="SECRET-WORDS \ud83d")
+    rig.writes.raises = PortGated(PORT)
+    rig.send(text="SECRET-WORDS gated")
+    rig.writes.raises = OSError("the port went away")
+    rig.send(text="SECRET-WORDS maybe")
+    assert len(rig.store.messages(PORT)["messages"]) == 3
+    assert "SECRET" not in caplog.text
+
+
 def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
     first, _ = two_messages(rig)
     for port in ("", None):

@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 
 from src.core.mesh_messages import MeshMessages, MessageRefused, send
 from src.ui.web import mesh_status_api
@@ -48,14 +48,18 @@ def node_named(value: Any) -> int | None:
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              now: Callable[[], float], store: MeshMessages, device_manager,
              emit: Callable[[str, dict], None], body: Callable[[], dict],
-             limited: Callable[[], bool],
+             audit: Callable[..., None], limited: Callable[[], bool],
              known_port: Callable[[str], bool]) -> Callable[[str, dict], None]:
     """Add the routes to *app*. Everything they need of the app is handed in: *hub* gives the
     app's hub, or ``None`` when it has none, *now* gives the app's clock in epoch seconds, *store*
     is the app's message list, *emit* sends a socket event to every page, *body* gives the
-    request's JSON object, *limited* says whether a request is past the limit on requests and
-    *known_port* whether the app knows a port. Gives the handler of the bus topic ``mesh.text``,
-    for the app to subscribe.
+    request's JSON object, *audit* writes a line of the activity log, *limited* says whether a
+    request is past the limit on requests and *known_port* whether the app knows a port. Gives
+    the handler of the bus topic ``mesh.text``, for the app to subscribe.
+
+    A send and a clear each write a line of the activity log: the port, and the channel, whether
+    it went to one node and what the app knows of it, or how many messages were removed. Never
+    the text and never the other node.
 
     Each message kept, that came in or went out, goes to every page as ``mesh_message`` with its
     port. A message a full list did not keep goes as ``mesh_message_not_kept`` with the port and
@@ -125,6 +129,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                 return jsonify({"error": str(refusal), "gated": True}), 409
             return jsonify({"error": str(refusal)}), 400
         words = sent.pop("words")
+        audit("mesh_message_sent", user=session.get("user"), port=port, channel=sent["channel"],
+              direct=sent["direct"], state=sent["state"])
         emit("mesh_message", {"port": port, "message": sent})
         return jsonify({"state": sent["state"], "message": sent, "words": words})
 
@@ -153,7 +159,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": "confirm_required", "what": "clear-messages", "message": (
                 f"This removes every message of {port} from the app. "
                 "Send it again with confirm to go on.")}), 409
-        return jsonify({"removed": store.clear(port)})
+        removed = store.clear(port)
+        audit("mesh_messages_cleared", user=session.get("user"), port=port, count=removed)
+        return jsonify({"removed": removed})
 
     def heard(_topic: str, event: dict) -> None:
         """Keep a message the hub decoded and say so to every page: the message, or, when a
