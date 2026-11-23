@@ -1598,8 +1598,12 @@ class FlashEngine:
         if isinstance(ready, FlashOutcome):
             return ready
         target = profile.raw.get("uf2_target")
-        boards = [drive for drive in ([target] if target else self._uf2_candidate_volumes())
-                  if os.path.isfile(os.path.join(drive, _UF2_INFO))]
+        # Resolve mount aliases so one board can't appear twice.
+        found: dict[str, str] = {}
+        for drive in [target] if target else self._uf2_candidate_volumes():
+            if os.path.isfile(os.path.join(drive, _UF2_INFO)):
+                found.setdefault(os.path.realpath(drive), drive)
+        boards = list(found.values())
         if not boards:
             return self._refused(progress, NO_UF2_BOARD)
         if len(boards) > 1:
