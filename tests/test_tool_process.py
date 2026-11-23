@@ -456,11 +456,34 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     assert answer.status_code == 200 and (body["ok"], body["rc"]) == (False, -1)
     assert body["log"][1:] == [
         "Logging in...", f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.",
-        "[error] rayhunter installer exited -1 - not installed"]
+        INSTALL_ENDED]
     assert body["log"][0] == (f"$ {PYTHON} orbic --admin-ip 192.168.1.1 "
                               "--admin-username admin --admin-password ***"), (
         "one prompt, and the password masked")
     assert PASSWORD not in str(body)
+
+
+#: What the app says of an install whose installer it ended.
+INSTALL_ENDED = ("[error] The app ended the install because the installer printed nothing for "
+                 "too long. What it had already changed on the device is not known.")
+
+
+def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypatch):
+    """The installer may have logged in to the device and changed its files before it went
+    silent, and the install was said not to have happened."""
+    from src.core.backends import adb_backend
+
+    monkeypatch.setattr(adb_backend, "find_installer", lambda *args, **kw: "installer")
+
+    def runner(argv, on_line):
+        on_line("[install] uploading rayhunter-daemon")
+        return tool_process.ended_silent(on_line, "installer", tool_process.TOOL_SILENCE)
+
+    lines: list = []
+
+    assert adb_backend.install_orbic_network(PASSWORD, lines.append, runner=runner) == -1
+    assert lines[1:] == [
+        "[ended] installer printed nothing for 10 minutes, so the app ended it.", INSTALL_ENDED]
 
 
 @pytest.mark.parametrize("code", [0, 3, 127])

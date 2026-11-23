@@ -1198,7 +1198,10 @@ def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str =
     if reset_config:
         argv.append("--reset-config")
     rc = run(argv, on_line)
-    if rc != 0:
+    if rc is tool_process.SILENT:
+        on_line("[error] The app ended the install because the installer printed nothing for "
+                "too long. What it had already changed on the device is not known.")
+    elif rc != 0:
         on_line("[error] rayhunter installer exited " + str(rc) + " - not installed")
     return rc
 
