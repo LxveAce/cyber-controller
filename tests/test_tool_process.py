@@ -634,6 +634,18 @@ def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypa
         "[ended] installer printed nothing for 10 minutes, so the app ended it.", INSTALL_ENDED]
 
 
+def test_an_installer_that_ended_with_minus_one_by_itself_was_not_ended_by_the_app(monkeypatch):
+    """On POSIX a tool that a hang-up ended answers -1, the number of a run the app ended."""
+    from src.core.backends import adb_backend
+
+    monkeypatch.setattr(adb_backend, "find_installer", lambda *args, **kw: "installer")
+    lines: list = []
+
+    assert adb_backend.install_orbic_network(PASSWORD, lines.append,
+                                             runner=lambda argv, on_line: -1) == -1
+    assert lines == ["[error] rayhunter installer exited -1 - not installed"]
+
+
 @pytest.mark.parametrize("code", [0, 3, 127])
 def test_an_installer_that_ends_by_itself_answers_as_before(code, tmp_path):
     """Its own code, also one that is the number a start that failed answers."""
