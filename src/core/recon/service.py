@@ -142,6 +142,9 @@ class ReconService:
             "radio": {"available": bool(self.boards()), "boards": [
                 {"port": board.port, "version": board.version}
                 for board in self.boards()], "services": dict(radio_net.SERVICES)},
+            # Scans that ended and could not be saved. They are held until they are saved or
+            # the app closes, and a scan holds no more than it could while it ran.
+            "unsaved_scans": len(self._unsaved),
         }
 
     def boards(self) -> list[radio.BoardInfo]:

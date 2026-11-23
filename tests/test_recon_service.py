@@ -463,7 +463,8 @@ def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):
     assert service.engines("") == {"nmap": {"available": False, "path": "", "version": ""},
                                    "builtin": {"available": True},
                                    "radio": {"available": False, "boards": [],
-                                             "services": service_module.radio_net.SERVICES}}
+                                             "services": service_module.radio_net.SERVICES},
+                                   "unsaved_scans": 0}
     assert service.engines(NMAP.path)["nmap"] == {
         "available": True, "path": NMAP.path, "version": "7.95"}
     assert asked == [None, NMAP.path]
@@ -702,6 +703,25 @@ def test_only_a_scan_that_is_kept_in_memory_can_be_saved_again(tmp_path, engine,
     for scan_id in (saved.id, kept_id, "20260101-000000-abcd", "..", "a" * 300):
         assert service.save_again(scan_id) is None
     assert len(writes.handed) == tries, "nothing was written"
+
+
+def test_the_status_counts_the_scans_that_could_not_be_saved_and_none_is_dropped(
+        tmp_path, engine, waits):
+    service, first, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    assert service.engines("")["unsaved_scans"] == 1
+
+    later = []
+    for _ in range(3):
+        later.append(start_builtin(service).id)
+        wait_for(service, later[-1], "done")
+
+    held = {scan.id: scan.saved for scan in service.list()}
+    assert held == {scan_id: False for scan_id in (first, *later)}, (
+        "more than the scans that may run at once, and none was put out to make room")
+    assert service.engines("")["unsaved_scans"] == 4
+    writes.refuse = ()
+    service.save_again(first)
+    assert service.engines("")["unsaved_scans"] == 3
 
 
 def test_closing_saves_a_kept_scan_once_when_the_disk_takes_it(tmp_path, engine, waits):

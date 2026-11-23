@@ -191,7 +191,8 @@ def test_engines_says_what_this_computer_has(rig):
     assert rig.get("/api/recon/engines").get_json() == {
         "nmap": {"available": True, "path": NMAP.path, "version": "7.95"},
         "builtin": {"available": True},
-        "radio": {"available": False, "boards": [], "services": SERVICES}}
+        "radio": {"available": False, "boards": [], "services": SERVICES},
+        "unsaved_scans": 0}
     rig.nmap = None
     assert rig.get("/api/recon/engines").get_json()["nmap"] == {
         "available": False, "path": "", "version": ""}
@@ -383,6 +384,7 @@ def test_a_person_can_ask_for_a_scan_that_was_not_saved_to_be_saved_again(rig, m
     scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
     path, tries = f"/api/recon/scans/{scan['id']}/save", len(writes.handed)
 
+    assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 1
     refused = rig.post(path)
 
     assert refused.status_code == 200 and len(writes.handed) == tries + 1
@@ -399,6 +401,7 @@ def test_a_person_can_ask_for_a_scan_that_was_not_saved_to_be_saved_again(rig, m
     assert (answer["state"], answer["saved"], answer["problem"]) == ("done", True, "")
     assert rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]["saved"] is True
     assert rig.post(path).status_code == 404, "it is no longer held in memory"
+    assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 0
 
 
 def test_a_scan_that_is_saved_cannot_be_saved_again(rig):
