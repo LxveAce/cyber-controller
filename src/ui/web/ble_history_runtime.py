@@ -47,6 +47,7 @@ _REASON_UNAVAILABLE = "unavailable"
 # Bounded admission-counter keys surfaced in status (observations, never durability).
 _COUNTER_KEYS = (
     "admitted", "confirmed", "invalid", "queue_full", "degraded_rejected", "closing_rejected",
+    "full_rejected",
 )
 
 
@@ -68,6 +69,7 @@ class BleHistoryRuntime:
         self._started = False
         self._start_failed = False
         self._run_id: Optional[str] = None
+        self._limit = 0
 
     # ── lifecycle ──────────────────────────────
     def start(self) -> None:
@@ -77,7 +79,9 @@ class BleHistoryRuntime:
         journal. Call once."""
         if self._decision.selected != MODE_MEMORY:
             return
-        journal = BleJournal(persist_path=None, limits=JournalLimits())
+        limits = JournalLimits()
+        self._limit = limits.max_mem_rows
+        journal = BleJournal(persist_path=None, limits=limits)
         self._journal = journal   # retained BEFORE start(), so a failed start stays owned
         try:
             journal.start()
@@ -130,12 +134,19 @@ class BleHistoryRuntime:
 
     def status(self) -> dict:
         """Full status for a live/successful read: finite metadata plus the STARTED journal's
-        bounded admission counters. Counters are a live journal read, so a rejection path uses
-        ``_status_metadata()`` instead (no journal access)."""
+        bounded admission counters, and whether the history is full. Counters are a live journal
+        read, so a rejection path uses ``_status_metadata()`` instead (no journal access)."""
         status = self._status_metadata()
         if self._started and self._journal is not None:
             counts = self._journal.counters()
             status["counters"] = {k: counts.get(k, 0) for k in _COUNTER_KEYS}
+            status["full"] = counts["full"]
+            status["kept"] = counts["mem_rows"]
+            status["limit"] = self._limit
+            if counts["full"]:
+                status["reason"] = (
+                    f"The BLE history is full: it keeps {self._limit:,} reports this run. "
+                    "Later reports are not kept.")
         return status
 
     # ── read ───────────────────────────────────

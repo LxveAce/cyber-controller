@@ -192,6 +192,22 @@ def test_cursor_of_this_run_reads_when_the_history_is_full(full_runtime):
         assert [row["seq"] for row in res.body["rows"]] == list(range(seq + 1, seq + 6))
 
 
+def test_status_of_a_history_with_room_says_what_it_keeps():
+    st = _ready(2).status()
+    assert st["full"] is False and st["kept"] == 2 and st["limit"] == 4096
+    assert st["reason"] is None and st["counters"]["full_rejected"] == 0
+
+
+def test_status_of_a_full_history_gives_its_reason(full_runtime):
+    full_runtime.sink.submit(project_addressed({"mac": "aa:bb:cc:dd:ee:ff", "rssi": -50}, _SRC))
+    st = full_runtime.status()
+    assert st["full"] is True and st["kept"] == 4096 and st["limit"] == 4096
+    assert st["reason"] == ("The BLE history is full: it keeps 4,096 reports this run. "
+                            "Later reports are not kept.")
+    assert st["counters"]["full_rejected"] >= 1
+    assert full_runtime.read_page(limit="1").body["status"] == st
+
+
 def test_detached_rows_cannot_mutate_retained_state():
     rt = _ready(1)
     rt.read_page().body["rows"][0]["label"] = "TAMPERED"

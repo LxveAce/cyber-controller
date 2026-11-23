@@ -125,6 +125,23 @@ def test_route_returns_rows_no_store_and_honest_status(route_client):
     assert body["status"]["durable"] is False
 
 
+def test_route_of_a_full_history_says_so_and_never_answers_410(route_client):
+    history = _started()
+    for i in range(4096):
+        fact = project_addressed(
+            {"mac": f"aa:bb:cc:dd:{i >> 8:02x}:{i & 0xff:02x}", "rssi": -50}, _SRC)
+        assert history.sink.submit(fact) == "queued"
+    _, client = route_client(history)
+    cursor = f"0:{history._run_id}:1:0"
+    resp = client.get(f"/api/ble-history?cursor={cursor}&limit=1")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert [row["seq"] for row in body["rows"]] == [2]
+    status = body["status"]
+    assert status["full"] is True and status["kept"] == status["limit"] == 4096
+    assert status["reason"].startswith("The BLE history is full: it keeps 4,096 reports")
+
+
 def test_route_pages_through_returned_rows(route_client):
     _, client = route_client(_started(rows=3))
     p1 = client.get("/api/ble-history?limit=2").get_json()
