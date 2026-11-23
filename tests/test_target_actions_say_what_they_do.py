@@ -152,6 +152,13 @@ def test_beacon_clone_says_that_it_spams_the_whole_list():
         "list, including ones added before.")
 
 
+def test_a_name_with_an_apostrophe_in_it_still_gets_beacon_clone():
+    # CommandLine.cpp:90-120: inside double quotes an apostrophe is a plain character.
+    clone = _offered(_network(ssid="Bob's WiFi"))["COM3"]["Beacon Clone"]
+
+    assert clone.lines == ("ssid -a -n \"Bob's WiFi\"", "attack -t beacon -l")
+
+
 def test_a_name_with_a_quote_in_it_gets_no_beacon_clone():
     # CommandLine.cpp:96-102: a `"` inside the name would end the quotes there.
     said = _network(ssid='Say "hi"')
@@ -170,6 +177,26 @@ def test_a_long_name_is_cut_to_64_characters_inside_the_quotes():
     clone = _offered(_network(ssid=name))["COM3"]["Beacon Clone"]
 
     assert clone.lines[0] == f'ssid -a -n "{name[:64]}"'
+
+
+# ── What each action is, and how dangerous ────────────────────────────
+
+def test_the_actions_that_send_into_the_air_are_attacks_and_lab_only():
+    offered = _offered(_network())["COM3"]
+    offered.update(_offered(Target(mac="11:22:33:44:55:66", target_type=TargetType.CLIENT,
+                                   device_source="COM3", extra={"index": 0}))["COM3"])
+
+    for name in ("Deauth AP", "Beacon Clone", "Probe Flood", "Evil Portal",
+                 "Deauth Client's AP"):
+        assert offered[name].category is ActionCategory.ATTACK, name
+        assert offered[name].danger == safety.LAB_ONLY, name
+
+
+def test_deauth_of_an_access_point_is_followed_for_the_deauths_it_causes():
+    deauth = _offered(_network(index=3))["COM3"]["Deauth AP"]
+
+    assert deauth.lines == ("select -a 3", "attack -t deauth")
+    assert deauth.chain_events == ("deauth_detected",)
 
 
 # ── A verb sent without what it needs ─────────────────────────────────
@@ -210,6 +237,8 @@ def test_a_verb_sent_bare_says_that_the_board_only_prints_how_to_use_it():
         assert action.lines == (line,), name
         assert action.needs_argument is True, name
         assert action.description.endswith(". " + PRINTS_USAGE), name
+        assert action.category is ActionCategory.ATTACK, name
+        assert action.danger == safety.LAB_ONLY, name
 
 
 def test_a_verb_sent_bare_is_still_sent_when_confirmed():
@@ -308,3 +337,38 @@ def test_a_refused_character_cut_off_with_the_end_of_a_long_value_is_no_reason(m
     (added,) = _offered(_network(ssid=name))["COM3"].values()
 
     assert added.lines == (f'ssid -a -n "{"N" * 64}"', "ssid -l")
+
+
+def test_a_value_that_cannot_be_sent_and_a_number_that_is_missing_each_leave_an_action_out(
+        monkeypatch):
+    # The refusal and the number are two reasons, and either one is enough.
+    _with_table(monkeypatch, TargetAction(
+        "Mark", "attack -t probe", "Mark and flood", ActionCategory.ATTACK,
+        pre_commands=["select -a {index}", 'ssid -a -n "{ssid}"'], refuse_value='"'))
+
+    assert _offered(_network(ssid='Say "hi"', index=2)) == {}
+    assert _offered(_network(ssid="Lab", index=None)) == {}
+    assert _offered(_network(ssid="Lab", index=2, source="COM3"), ("COM3", "marauder"),
+                    ("COM4", "marauder"))["COM3"]["Mark"].lines == (
+        "select -a 2", 'ssid -a -n "Lab"', "attack -t probe")
+    elsewhere = _offered(_network(ssid="Lab", index=2), ("COM3", "marauder"),
+                         ("COM4", "marauder"))
+    assert "COM4" not in elsewhere
+
+
+def test_a_refused_character_that_only_the_template_loses_is_no_reason(monkeypatch):
+    # The template's own braces are what the substitution takes out; the line holds fewer of
+    # them than the template, which is no value brought in.
+    _with_table(monkeypatch, TargetAction("Track", "track {mac}", "Track this network",
+                                          ActionCategory.MONITOR, refuse_value="{"))
+
+    assert _offered(_network())["COM3"]["Track"].lines == (f"track {BSSID}",)
+
+
+def test_the_filter_looks_at_the_lines_and_not_at_the_target_s_name(monkeypatch):
+    _with_table(monkeypatch, TargetAction("Track", "track {mac}", "Track this network",
+                                          ActionCategory.MONITOR, refuse_value='"'),
+                QUOTED)
+    said = _network(ssid='Say "hi"')
+
+    assert list(_offered(said)["COM3"]) == ["Track"]
