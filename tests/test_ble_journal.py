@@ -513,6 +513,19 @@ def test_ble_journal_removes_a_file_only_in_delete_segment():
     assert found == [("remove", "delete_segment")]
 
 
+def test_the_counters_name_what_the_journal_does_and_nothing_it_no_longer_does():
+    with bj.BleJournal(persist_path=None) as j:
+        c = j.counters()
+    assert {k: c[k] for k in ("full_rejected", "full_unwritten", "segments_deleted")} == {
+        "full_rejected": 0, "full_unwritten": 0, "segments_deleted": 0}
+    assert not [k for k in c if k.startswith("retention")]
+    assert set(c) == {
+        "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
+        "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected", "full_unwritten",
+        "segments_deleted", "undrained", "degraded", "unresolved", "worker_failed", "worker_exc",
+        "confirmed_seq", "run_id", "full", "mem_rows"}
+
+
 # ── competing owner ────────────────────────────────────────────────────────────────────────────────────
 
 def test_competing_owner_is_rejected(tmp_path):
