@@ -104,6 +104,7 @@ def _project_node(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _STILL_SENDING = "The node is still sending its settings and its node list."
+_CONNECT_AGAIN = "Disconnect the node and connect it again."
 
 _MESSAGES = {
     "no-mesh-node": "No Meshtastic node is connected and identified.",
@@ -114,8 +115,9 @@ _MESSAGES = {
     "transport-retired": "The connection to the node has closed.",
     "owner-not-admitted": _STILL_SENDING,
     "inventory-not-ready": _STILL_SENDING,
-    "resync-required": ("The app lost part of what the node sent. "
-                        "Disconnect the node and connect it again."),
+    "resync-required": "The app lost part of what the node sent. " + _CONNECT_AGAIN,
+    "settings-not-read": ("The app could not read the node's settings and its node list. "
+                          + _CONNECT_AGAIN),
 }
 
 
@@ -180,6 +182,15 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
 
     # Include transport status even if the readings are unavailable.
     transport, transport_healthy = _transport(snap.get("transport_status"))
+    cfg = snap.get("config_status")
+    if not isinstance(cfg, dict):
+        cfg = {}
+    # A backend that lost input reads nothing more until the connection is new, and a read of
+    # the node that failed is not asked again by itself: neither is waiting for the node.
+    if cfg.get("resync_required"):
+        return _unavailable("resync-required", now, transport)
+    if cfg.get("state") == "sync_failed":
+        return _unavailable("settings-not-read", now, transport)
     # Check both IDs before comparing them. True and 1.0 would both match node 1.
     # Never substitute a neighbor for a missing owner.
     my_num = _node_id(snap.get("my_node_num"))
@@ -196,9 +207,6 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
         return _unavailable("transport-retired", now, transport)
     if not transport_healthy:
         return _unavailable("transport-uncertain", now, transport)
-    cfg = snap.get("config_status")
-    if not isinstance(cfg, dict):
-        cfg = {}
     # For a standalone hub, confirming its own config request admits the node.
     if "bootstrap_status" in snap:
         boot = snap["bootstrap_status"]
@@ -207,9 +215,6 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
         admitted = cfg.get("inventory_confirmed") is True
     if not admitted:
         return _unavailable("owner-not-admitted", now, transport)
-    # A backend that lost input reads nothing more until the connection is new.
-    if cfg.get("resync_required"):
-        return _unavailable("resync-required", now, transport)
     config_ready = (bool(snap.get("config_complete")) and cfg.get("state") == "ready"
                     and not cfg.get("inventory_stale"))
     if not config_ready:
