@@ -691,8 +691,9 @@ class AuditTrail:
 
     def clear(self) -> int:
         """Delete every record and start again. Returns how many there were. One record is left,
-        which says that the log was cleared and how many records went. A trail in memory keeps
-        the count of what it did not write, and writes it before that record."""
+        which says that the log was cleared and how many records went. The count of what a full
+        log did not write goes with the files. A trail in memory keeps it, and writes it before
+        that record."""
         with self._lock:
             if self._persist_path is None:
                 gone = len(self._memory)
@@ -705,6 +706,7 @@ class AuditTrail:
                             path.unlink(missing_ok=True)
                     _atomic_write_bytes(self._persist_path, b"")
                     self._harden_perms(self._persist_path)
+                    self._keep_count(None)
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)
