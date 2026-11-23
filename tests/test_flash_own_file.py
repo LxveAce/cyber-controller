@@ -761,6 +761,15 @@ def test_the_image_the_rom_of_an_esp8266_loads_is_written_at_0x0_as_without_a_pl
     assert not [line for line in b.lines if "written as it is" in line]
 
 
+@pytest.mark.parametrize("place", ["0x1000", "0x3000", "0x40000"])
+def test_the_image_the_rom_of_an_esp8266_loads_is_bytes_at_any_other_place(bench, place):
+    kept(arduino_esp8266_bytes())
+    b = bench(board=("esp8266", 4))
+
+    assert b.flash(place=place).ok is True
+    assert b.ran == [written_as_it_is(b.copy, place, chip="esp8266")]
+
+
 def test_the_image_the_rom_of_an_esp8266_loads_is_held_to_its_size_at_0x0_as_without_a_place(
         bench):
     """Past the end of the board's flash, with a place as without one."""
