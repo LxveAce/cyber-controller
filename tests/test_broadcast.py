@@ -479,6 +479,88 @@ def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):
     assert boards["COM2"].wire == ["scanap"]
 
 
+@pytest.fixture
+def joined_to_the_end(monkeypatch) -> None:
+    """A broadcast's wait for a board lasts until the board's thread has ended, whatever its
+    limit: what the thread decided is in the account, and no clock decides it."""
+
+    class ToTheEnd(threading.Thread):
+        def join(self, timeout=None) -> None:
+            super().join()
+
+    monkeypatch.setattr(threading, "Thread", ToTheEnd)
+
+
+def test_stop_all_waits_for_a_port_another_run_holds_and_goes_after_its_last_line(
+        bench, monkeypatch):
+    board = bench.plug("COM1", "marauder")
+    # The limit is handed in, and it is never reached here: the stop waits for the run.
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
+    settled = threading.Event()
+
+    class Watched(threading.Condition):
+        """The manager's word that a run let go of a port. It says when someone waits for it."""
+
+        def wait(self, timeout=None):
+            settled.set()
+            return super().wait(timeout)
+
+    bench.dm._released = Watched(bench.dm._lock)
+    eng = BroadcastEngine(bench.dm, _Bus())
+    stops: list = []
+
+    def stop_all() -> None:
+        try:
+            stops.append(eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON))
+        finally:
+            settled.set()
+
+    stopping = threading.Thread(target=stop_all)
+
+    def stop_pressed_after_the_select() -> None:
+        # The run goes on once the stop waits for the port, or has given its account.
+        stopping.start()
+        settled.wait()
+
+    board.on_write = stop_pressed_after_the_select
+
+    first = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+    stopping.join()
+
+    assert [(r.status, r.written) for r in first] == [("sent", 2)]
+    assert [(r.port, r.status, r.detail, r.written, r.of) for r in stops[0]] == [
+        ("COM1", "sent", "", 1, 1)]
+    # The stop came after the attack it stops, and nothing of the run came after it.
+    assert board.wire == ["select -a all", "attack -t deauth", "stopscan"]
+
+
+def test_a_stop_all_that_another_run_holds_the_port_from_for_the_whole_wait_did_not_go(
+        bench, monkeypatch, joined_to_the_end):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
+    stops: list = []
+
+    def heard(_port: str, command: str) -> None:
+        if command == "select -a all" and not stops:
+            stops.append(eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON))
+
+    bench.dm.on_command_sent(heard)
+
+    eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL, ports=["COM1"]), confirmed=True,
+                 origin=PERSON)
+
+    assert [(r.port, r.status, r.detail, r.written, r.of) for r in stops[0]] == [
+        ("COM1", "failed", "STOP ALL did not go to COM1: another action held it for the whole "
+                           "0 seconds. Send it again.", 0, 1),
+        ("COM2", "sent", "", 1, 1)]
+    assert completed(bus)[0] == {"verb": "stop_all", "label": "STOP ALL",
+                                 "sent": 1, "failed": 1, "unknown": 0, "skipped": 0}
+    assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
+    assert boards["COM2"].wire == ["stop"]
+
+
 def test_a_board_the_app_has_not_identified_gets_each_line_after_the_settle_time(bench, waits):
     unknown = bench.plug("COM1", "marauder", known=False)
     known = bench.plug("COM2", "ghost-esp")
@@ -556,11 +638,10 @@ def test_a_broadcast_waits_ten_seconds_for_its_boards():
     assert broadcast.WAIT_SECONDS == 10.0
 
 
-@pytest.mark.parametrize(("limit", "waits"), [(5.0, [2.0, 2.0]), (2.0, [0.0, 0.0])])
-def test_every_board_is_waited_for_until_one_deadline_the_limit_after_the_start(
-        bench, monkeypatch, limit, waits):
+def joins_given(bench, monkeypatch, verb: BroadcastVerb, limit: float) -> list:
+    """How long a broadcast of *verb* to a Marauder and a GhostESP board waited for each, with
+    *limit* handed in and a clock that reads 100 s when the deadline is taken and 103 s after."""
     plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
-    # The clock is handed in: it reads 100 s when the deadline is taken and 103 s after.
     readings = iter([100.0])
     monkeypatch.setattr(broadcast, "time",
                         types.SimpleNamespace(monotonic=lambda: next(readings, 103.0)))
@@ -580,12 +661,51 @@ def test_every_board_is_waited_for_until_one_deadline_the_limit_after_the_start(
     monkeypatch.setattr(threading, "Thread", Counted)
     eng = BroadcastEngine(bench.dm, _Bus())
 
-    eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+    eng.dispatch(eng.plan(verb), confirmed=True, origin=PERSON)
     waited = list(given)
     for thread in started:
         thread.join()
+    return waited
 
-    assert waited == waits
+
+@pytest.mark.parametrize(("limit", "waits"), [(5.0, [2.0, 2.0]), (2.0, [0.0, 0.0])])
+def test_every_board_is_waited_for_until_one_deadline_the_limit_after_the_start(
+        bench, monkeypatch, limit, waits):
+    assert joins_given(bench, monkeypatch, BroadcastVerb.FIND_APS, limit) == waits
+
+
+def test_stop_all_waits_for_its_boards_as_long_again_for_a_port_another_run_holds(
+        bench, monkeypatch):
+    assert joins_given(bench, monkeypatch, BroadcastVerb.STOP_ALL, 5.0) == [7.0, 7.0]
+
+
+def test_a_stop_still_writing_at_the_deadline_is_said_after_the_whole_time_waited(
+        bench, monkeypatch):
+    stuck = bench.plug("COM1", "marauder", board=StuckBoard("COM1"))
+    # The clock is handed in: the deadline is past as soon as it is taken.
+    readings = iter([100.0])
+    monkeypatch.setattr(broadcast, "time",
+                        types.SimpleNamespace(monotonic=lambda: next(readings, 200.0)))
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 5.0)
+    started: list[threading.Thread] = []
+
+    class Kept(threading.Thread):
+        def start(self) -> None:
+            started.append(self)
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", Kept)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    try:
+        results = eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+    finally:
+        stuck.let_go.set()
+    for thread in started:
+        thread.join()
+
+    assert [(r.status, r.detail) for r in results] == [
+        ("unknown", "the write had not finished after 10 s and may still reach the board")]
 
 
 # ── a plan shown and named ────────────────────────────────────────────

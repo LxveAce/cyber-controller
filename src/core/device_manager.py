@@ -193,8 +193,9 @@ class DeviceManager:
         self._wires: dict[str, _Wire] = {}
         # The write lock for a connection with no serial port of its own behind it.
         self._unwired_lock = threading.RLock()
-        # Ports a run of several lines holds (see hold()).
+        # Ports a run of several lines holds (see hold()), and the word that a run let one go.
         self._held: set[str] = set()
+        self._released = threading.Condition(self._lock)
 
         # Callbacks
         self._callback_lock = threading.Lock()
@@ -614,17 +615,18 @@ class DeviceManager:
         return ConnectionBinding(conn, wire, wire.epoch if wire is not None else 0)
 
     @contextmanager
-    def hold(self, port: str, bound: ConnectionBinding) -> Iterator[None]:
+    def hold(self, port: str, bound: ConnectionBinding, *, wait: float = 0.0) -> Iterator[None]:
         """Hold *port* for a run of several lines on the connection *bound* was made on, from
         its first line to its last. Any other write to that connection meanwhile, a typed line,
         a routing rule, a probe, waits until the run lets go and then goes as it would have. A
-        second run on *port* is refused at once.
+        second run on *port* waits up to *wait* seconds for the first to let go, and is refused
+        if it has not.
 
         Raises:
-            PortRunning: Another run holds *port*. Nothing was written.
+            PortRunning: Another run held *port* for the whole of *wait*. Nothing was written.
         """
-        with self._lock:
-            if port in self._held:
+        with self._released:
+            if not self._released.wait_for(lambda: port not in self._held, wait):
                 raise PortRunning(port)
             self._held.add(port)
         try:
@@ -633,8 +635,9 @@ class DeviceManager:
             with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
                 yield
         finally:
-            with self._lock:
+            with self._released:
                 self._held.discard(port)
+                self._released.notify_all()
 
     def _wire_for(self, port: str) -> _Wire | None:
         """The entry for the serial port a write to *port* lands on: its own, or for a node link

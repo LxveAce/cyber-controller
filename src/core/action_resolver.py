@@ -255,15 +255,17 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
 
 
 def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
-              lines: tuple[str, ...], origin: Origin) -> tuple[RunOutcome, int, str]:
+              lines: tuple[str, ...], origin: Origin, *,
+              wait: float = 0.0) -> tuple[RunOutcome, int, str]:
     """Hold *port* and write *lines* to it in order, bound to *binding*, until one is not
-    written (see :meth:`DeviceManager.hold` and :func:`_write_lines`).
+    written (see :meth:`DeviceManager.hold` and :func:`_write_lines`). A port another run
+    holds is waited for up to *wait* seconds.
 
-    Gives what became of them (``busy``: another run holds the port and nothing was written;
+    Gives what became of them (``busy``: another run held the port and nothing was written;
     else ``refused``, ``partly``, ``sent`` or ``unknown``), how many lines the app saw written,
     and in plain words why the rest were not, empty when every line went."""
     try:
-        with dm.hold(port, binding):
+        with dm.hold(port, binding, wait=wait):
             written, stop, uncertain = _write_lines(dm, port, binding, lines, origin)
     except PortRunning as running:
         return "busy", 0, str(running)

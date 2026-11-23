@@ -143,8 +143,9 @@ class BroadcastResult:
     port: str
     firmware: str
     command: str
-    #: "sent", "failed" (a line was refused or not written), "unknown" (a write that may have
-    #: reached the board), "skipped" (another run holds the port), or "needs-confirm".
+    #: "sent", "failed" (a line was refused or not written, or STOP ALL found the port held to
+    #: the end of its wait), "unknown" (a write that may have reached the board), "skipped"
+    #: (another run holds the port), or "needs-confirm".
     status: str
     detail: str = ""
     written: int = 0
@@ -152,6 +153,7 @@ class BroadcastResult:
 
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
+#: STOP ALL first waits as long again for a port that another action holds.
 WAIT_SECONDS = 10.0
 
 #: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
@@ -319,10 +321,14 @@ class BroadcastEngine:
         paced on a board the app has not identified (:func:`action_resolver.send_held`). A board
         that was replaced, gated or refused part way stops there and says how many lines went. A
         write that may have reached the board is "unknown", never "failed". A port that another
-        run holds is skipped. The results are in the order of the plan."""
+        run holds is skipped, but STOP ALL waits up to :data:`WAIT_SECONDS` for it, so that it
+        stops what that run started and no line of the run comes after it, and says that it did
+        not go if the port stays held. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
         if plan.worst_danger and not confirmed:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
+        stop = plan.action.verb is BroadcastVerb.STOP_ALL
+        wait = WAIT_SECONDS if stop else 0.0
 
         self._publish("broadcast.started", {
             "verb": plan.action.verb.value, "label": plan.action.label,
@@ -339,9 +345,14 @@ class BroadcastEngine:
             if binding is None:
                 status, written, detail = "failed", 0, "no live connection"
             else:
-                outcome, written, detail = send_held(self._dm, cc.port, binding, cc.lines, origin)
+                outcome, written, detail = send_held(self._dm, cc.port, binding, cc.lines, origin,
+                                                     wait=wait)
                 status = _STATUS[outcome]
-                if outcome == "busy":
+                if outcome == "busy" and stop:
+                    status, detail = "failed", (
+                        f"STOP ALL did not go to {cc.port}: another action held it for the "
+                        f"whole {wait:g} seconds. Send it again.")
+                elif outcome == "busy":
                     detail = "running another action"
             res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
                                   len(cc.lines))
@@ -362,16 +373,18 @@ class BroadcastEngine:
                    for at, cc in enumerate(plan.concrete)]
         for t in threads:
             t.start()
-        # ONE total deadline (not 10s per thread). A board whose thread has not returned by then
-        # is in the account as not known: its write may still reach it.
-        deadline = time.monotonic() + WAIT_SECONDS
+        # ONE total deadline (not 10s per thread), after any wait for a held port. A board whose
+        # thread has not returned by then is in the account as not known: its write may still
+        # reach it.
+        limit = wait + WAIT_SECONDS
+        deadline = time.monotonic() + limit
         for t in threads:
             t.join(timeout=max(0.0, deadline - time.monotonic()))
         with lock:
             finalized = True
             done = [res or BroadcastResult(
                         cc.port, cc.firmware, cc.command, "unknown",
-                        f"the write had not finished after {WAIT_SECONDS:g} s and may still "
+                        f"the write had not finished after {limit:g} s and may still "
                         "reach the board", 0, len(cc.lines))
                     for res, cc in zip(results, plan.concrete)]
         counts = Counter(r.status for r in done)
