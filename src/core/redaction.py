@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import socket
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 
@@ -54,9 +55,49 @@ class Redacted:
     ports: tuple[str, ...]
 
 
+#: A place in a text that a rule takes out: where it starts and ends, the mark put in its place,
+#: and the kind the mark is counted under.
+Found = tuple[int, int, str, str]
+Rule = Callable[[str], Iterator[Found]]
+
+
+def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
+    """A rule that puts ``<kind>`` in the place of each match of *pattern*, or of its group
+    ``v`` where it has one."""
+    def rule(text: str) -> Iterator[Found]:
+        for found in pattern.finditer(text):
+            part = "v" if "v" in pattern.groupindex else 0
+            yield found.start(part), found.end(part), f"<{kind}>", kind
+    return rule
+
+
+_HEX = "[0-9A-Fa-f]"
+_RULES: tuple[Rule, ...] = (
+    _marking("github-token",
+             re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
+    _marking("secret", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+")),
+    _marking("secret", re.compile(
+        r"(?i)\b(?:token|password|passwd|secret|api[_-]?key)\b\s*[=:]\s*(?P<v>\S+)")),
+    _marking("email", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    _marking("mac", re.compile(rf"\b(?:{_HEX}{_HEX}[:-]){{5}}{_HEX}{_HEX}\b")),
+)
+
+
 def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
-    return Redacted(text, {}, {}, ports)
+    removed: dict[str, int] = {}
+    for rule in _RULES:
+        text = _apply(rule, text, removed)
+    return Redacted(text, removed, {}, ports)
+
+
+def _apply(rule: Rule, text: str, removed: dict[str, int]) -> str:
+    out, at = [], 0
+    for start, end, mark, kind in rule(text):
+        out += [text[at:start], mark]
+        removed[kind] = removed.get(kind, 0) + 1
+        at = end
+    return "".join(out) + text[at:]
 
 
 def _login() -> str:

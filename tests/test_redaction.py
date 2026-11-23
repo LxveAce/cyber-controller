@@ -10,7 +10,11 @@ from __future__ import annotations
 import getpass
 import os
 import platform
+import re
 import socket
+from collections import Counter
+
+import pytest
 
 from src.core import redaction
 from src.core.redaction import Known, Redacted, redact
@@ -83,3 +87,33 @@ def test_a_text_with_nothing_to_take_out_comes_back_whole():
     assert redact(text, Known()).text == text
     assert redact("", Known()).text == ""
     assert redaction.redact(text, Known()).removed == {}
+
+
+#: A mark in a text: its kind, from ``<kind>`` or ``<port-N>``, and ``~`` for the home folder.
+_MARK = re.compile(r"<(?P<kind>[a-z]+(?:-[a-z]+)*?)(?:-\d+)?>|(?P<home>~)")
+GH_TOKEN = "ghp_" + "Zq7" * 9
+
+
+def marks_in(text: str) -> dict[str, int]:
+    return dict(Counter("home" if found["home"] else found["kind"]
+                        for found in _MARK.finditer(text)))
+
+
+def check(text: str, known: Known, out: str, counts: dict[str, int]) -> Redacted:
+    done = redact(text, known)
+    assert done.text == out
+    assert done.removed == counts
+    assert marks_in(done.text) == counts
+    return done
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    (f"auth with {GH_TOKEN} failed", "auth with <github-token> failed", {"github-token": 1}),
+    ("github_pat_" + "x1" * 15, "<github-token>", {"github-token": 1}),
+    ("Authorization: Bearer eyJ0.eyJz.c2ln", "Authorization: <secret>", {"secret": 1}),
+    ("write to dana.ortiz@example.org now", "write to <email> now", {"email": 1}),
+    ("token=abc123 sent", "token=<secret> sent", {"secret": 1}),
+    ("ap AA:BB:CC:0D:0E:0F and a0-b1-c2-d3-e4-f5", "ap <mac> and <mac>", {"mac": 2}),
+])
+def test_each_kind_has_its_own_mark_and_is_counted(text, out, counts):
+    check(text, Known(), out, counts)
