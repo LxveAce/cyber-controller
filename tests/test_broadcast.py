@@ -626,3 +626,30 @@ def test_another_board_another_line_or_another_intent_gives_another_signature(
     signatures = {p.signature for p in (plan, stations, more, other_line, other_firmware,
                                         other_port)}
     assert len(signatures) == 6
+
+
+SELECT_ALL_SWITCHES = (
+    "Marauder's select -a all switches the mark of every network. Networks marked before are "
+    "unmarked, and the attack goes to the others.")
+
+
+def test_deauth_all_on_marauder_says_that_select_all_switches_every_mark(bench):
+    plugged(bench, ("COM1", "marauder"), ("COM2", "Marauder"), ("COM3", "bw16"))
+
+    words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()["words"]
+
+    assert words == safety.lab_only_warning_text(
+        "Deauth All\n"
+        "COM1 (marauder): select -a all ; attack -t deauth\n"
+        "COM2 (Marauder): select -a all ; attack -t deauth\n"
+        "COM3 (bw16): AT+DEAUTHIDX=ALL\n"
+        "\n" + SELECT_ALL_SWITCHES, "lab-only")
+
+
+def test_no_other_board_is_said_to_switch_its_marks(bench):
+    # GhostESP sends select -a all too. What its select does was not read.
+    plugged(bench, ("COM1", "ghost-esp"), ("COM2", "bw16"))
+
+    words = BroadcastEngine(bench.dm, _Bus()).plan(BroadcastVerb.DEAUTH_ALL).to_dict()["words"]
+
+    assert words and "switches the mark" not in words

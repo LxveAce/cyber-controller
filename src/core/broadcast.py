@@ -85,6 +85,13 @@ class ConcreteCommand:
         return (*self.pre_commands, self.command)
 
 
+#: Marauder's ``select -a all`` turns the mark of every network it listed over, and its attack
+#: goes to the networks marked (CommandLine.cpp, v1.20.0: ``select``, ``attack -t deauth``).
+_MARAUDER_SELECT_ALL = (
+    "Marauder's select -a all switches the mark of every network. Networks marked before are "
+    "unmarked, and the attack goes to the others.")
+
+
 @dataclass
 class BroadcastPlan:
     """The full per-device plan for one broadcast, BEFORE anything is sent."""
@@ -109,9 +116,13 @@ class BroadcastPlan:
         """The plan as a page shows it before anything is sent. *words* are what a person is
         asked with, naming every board's lines, and are empty when the plan is safe."""
         from src.core import safety
+        from src.protocols import resolve_protocol_name
         danger = self.worst_danger
         to_send = "\n".join([self.action.label, *(
             f"{c.port} ({c.firmware}): {' ; '.join(c.lines)}" for c in self.concrete)])
+        if any(resolve_protocol_name(c.firmware) == "marauder" and "select -a all" in c.pre_commands
+               for c in self.concrete):
+            to_send += "\n\n" + _MARAUDER_SELECT_ALL
         return {
             "verb": self.action.verb.value,
             "label": self.action.label,
