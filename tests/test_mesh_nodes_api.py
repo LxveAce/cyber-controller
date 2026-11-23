@@ -37,7 +37,9 @@ def a_node(num, long_name, short_name, *, hw=43, role=None, snr=None, last_heard
            battery=None, voltage=None, hops=None, mqtt=False):
     """A NodeInfo as a node sends it, with a position and an altitude."""
     user = (mp.field_bytes(1, mp.node_id_str(num).encode()) + mp.field_bytes(2, long_name.encode())
-            + mp.field_bytes(3, short_name.encode()) + mp.field_varint(5, hw))
+            + mp.field_bytes(3, short_name.encode()))
+    if hw is not None:
+        user += mp.field_varint(5, hw)
     if role is not None:
         user += mp.field_varint(7, role)
     position = (mp.field_fixed32(1, LAT) + mp.field_fixed32(2, LON & 0xFFFFFFFF)
@@ -70,7 +72,7 @@ def a_keyed_channel(index, name, role):
 OWN_ROW = a_node(OWN, "Base Station", "BASE", battery=101, voltage=4.5, last_heard=0)
 NEAR = a_node(PEER, "Hill Relay", "HR", hw=9, role=2, snr=6.75, last_heard=1_700_000_123,
               battery=85, voltage=3.5, hops=0)
-RELAYED = a_node(FAR, "Far Away", "FAR", role=0, snr=-11.5, hops=3, mqtt=True)
+RELAYED = a_node(FAR, "Far Away", "FAR", hw=None, role=0, snr=-11.5, hops=3, mqtt=True)
 CHANNELS = [a_keyed_channel(1, "Friends", 2), a_keyed_channel(2, "Unused", 0),
             a_keyed_channel(3, "", 2)]
 
@@ -94,6 +96,7 @@ def test_a_node_alone_lists_itself(mesh_app):
         "battery": {"state": "external", "percent": None, "voltage": 4.5}, "is_local": True}]
     assert r["channels"] == [{"index": 0, "name": "LongFast", "role": "PRIMARY"}]
     assert r["notes"] == NOTES
+    assert _nodes(client, "?port=") == r              # an empty port is no port
 
 
 def test_each_field_of_a_node_heard_directly_and_of_one_relayed(mesh_app):
@@ -108,7 +111,7 @@ def test_each_field_of_a_node_heard_directly_and_of_one_relayed(mesh_app):
         "battery": {"state": "percent", "percent": 85, "voltage": 3.5}, "is_local": False}
     assert far == {
         "num": FAR, "node_id": "!0000beef", "long_name": "Far Away", "short_name": "FAR",
-        "hardware": "HELTEC_V3", "role": "CLIENT", "hops_away": 3, "via_mqtt": True,
+        "hardware": None, "role": "CLIENT", "hops_away": 3, "via_mqtt": True,
         "snr_db": -11.5, "last_heard_epoch": None,
         "battery": {"state": "unknown", "percent": None, "voltage": None}, "is_local": False}
 
