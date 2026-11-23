@@ -1745,7 +1745,7 @@ def create_app(
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
                 "crackable": crackable,
             })
-        return jsonify({"captures": out})
+        return jsonify({"captures": out, **capture_store.state()})
 
     @app.route("/api/captures/export")
     @requires_auth

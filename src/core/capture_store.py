@@ -41,6 +41,10 @@ class CaptureStore:
         # list last had room.
         self._refused = 0
         self._full_said = False
+        # Rows of the saved file that could not be read: never shown, written back as they were.
+        self._unread: list = []
+        self._saved = True
+        self._problem = ""
         self.bus = bus or EventBus()
         # Opt-in durability: given a path, the library survives across sessions — loaded on
         # construction and rewritten atomically after every mutation. Left None (the default, and
@@ -64,6 +68,15 @@ class CaptureStore:
     def get(self, key: str) -> CaptureRecord | None:
         with self._lock:
             return self._captures.get(key)
+
+    def state(self) -> dict:
+        """What the list is: the captures it keeps and its limit, the new captures it did not
+        keep, the rows of its file it could not read, whether its last save worked, and what
+        the person has to know about its file, in words ("" when nothing)."""
+        with self._lock:
+            kept = len(self._captures)
+            return {"kept": kept, "limit": MOST, "refused": self._refused, "full": kept >= MOST,
+                    "unread": len(self._unread), "saved": self._saved, "problem": self._problem}
 
     # ── Mutation ─────────────────────────────────────────────────────
 

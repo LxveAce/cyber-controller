@@ -94,6 +94,34 @@ def test_a_refusal_is_said_again_once_the_list_has_had_room_and_filled_again():
     assert said == [{"limit": 5000}, {"limit": 5000}]
 
 
+def test_a_list_says_what_it_is_in_one_call():
+    store = CaptureStore()
+    assert store.state() == {"kept": 0, "limit": 5000, "refused": 0, "full": False,
+                             "unread": 0, "saved": True, "problem": ""}
+
+    store.add(_capture(1))
+    store.add(_capture(1))
+    assert store.state()["kept"] == 1
+
+
+def test_a_full_list_says_it_is_full_and_counts_every_capture_it_did_not_keep():
+    store = _full_store()
+    assert store.state()["full"] is True
+    assert store.state()["refused"] == 0
+
+    for n in range(3):
+        store.add(_capture(capture_store.MOST + n))
+    store.add(_capture(0))
+
+    assert (store.state()["kept"], store.state()["refused"]) == (capture_store.MOST, 3)
+
+
+def test_a_list_one_short_of_full_is_not_full():
+    store = _full_store()
+    store.remove(_capture(0).key)
+    assert store.state()["full"] is False
+
+
 def test_a_refusal_never_raises_into_the_caller():
     bus = EventBus()
 
