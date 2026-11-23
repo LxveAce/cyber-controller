@@ -550,6 +550,15 @@ def test_a_gate_that_is_set_is_asked_again_before_a_file_is_deleted(home, full):
     assert right.status_code == 200 and first_of_the_oldest(home) == audit_trail.CONTINUED
 
 
+def test_a_delete_that_does_not_say_which_file_costs_no_attempt_at_the_gate(home, full):
+    access_gate._CURRENT_VAULT = home.with_password("p0")
+
+    answer = delete(full, "audit-trail.2.jsonl", {"current": "not the password", "first": ""})
+
+    assert answer.status_code == 400 and pk.lockout_status()["failed_attempts"] == 0
+    assert first_of_the_oldest(home) == "flash", "the first record of the log went"
+
+
 def test_deleting_a_file_takes_only_the_answer_to_the_gate_and_the_page_s_token(home, full):
     assert delete(full, "audit-trail.2.jsonl", {"current": "p0", "path": "C:/"}).status_code == 400
     no_token = full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json={})

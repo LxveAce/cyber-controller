@@ -581,6 +581,21 @@ def test_a_folder_where_the_count_should_be_leaves_the_count_in_memory_and_the_l
     assert trail.clear() > 0 and actions(trail) == [audit_trail.CLEARED]
 
 
+def test_a_count_goes_back_to_its_file_once_the_file_can_be_written(path):
+    folder = path.with_name("audit-trail.jsonl.unwritten")
+    folder.mkdir(parents=True)
+    trail, _given = full(path)
+    in_memory = trail.not_written()
+    folder.rmdir()
+
+    entry = trail.record("flash")
+
+    on_disk = {"records": in_memory["records"] + 1, "from": in_memory["from"],
+               "to": entry.timestamp}
+    assert json.loads(folder.read_bytes()) == on_disk
+    assert trail.not_written() == on_disk and trail.count_not_on_disk() is None
+
+
 def test_a_count_file_that_holds_no_count_and_is_held_stops_no_record(path, monkeypatch,
                                                                       caplog):
     trail = small(path)
@@ -672,6 +687,17 @@ def test_a_delete_names_the_file_that_was_seen_and_a_repeat_deletes_nothing_more
     assert {file.name: file.read_bytes() for file in trail.files()} == after
     assert actions(trail).count("activity_log_file_deleted") == 1
     assert trail.verify_integrity() == (True, -1)
+
+
+def test_an_oldest_file_with_no_record_is_not_the_one_that_was_seen(path):
+    trail, _given = full(path)
+    oldest = path.parent / "audit-trail.2.jsonl"
+    oldest.write_bytes(b"{damaged\n")
+
+    with pytest.raises(audit_trail.NoLongerTheOldest):
+        trail.delete_oldest("audit-trail.2.jsonl", "0" * 64)
+
+    assert oldest.read_bytes() == b"{damaged\n"
 
 
 def test_a_file_the_system_will_not_let_go_is_kept_and_not_said_to_be_deleted(path, monkeypatch):
