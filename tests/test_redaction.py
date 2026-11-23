@@ -189,3 +189,13 @@ def test_a_name_is_found_after_a_letter_that_is_longer_in_small_letters():
     known = Known(network_names=("Çay İstasyonu",), device_names=("Kite",))
     check("İİ joined ÇAY İSTASYONU with kite", known, "İİ joined <network-name> with <device-name>",
           {"network-name": 1, "device-name": 1})
+
+
+@pytest.mark.parametrize("text, known, out, counts", [
+    ("token=abc", Known(network_names=("secret",)), "token=<secret>", {"secret": 1}),
+    ("mail dana@example.org", Known(device_names=("email",)), "mail <email>", {"email": 1}),
+    ("token=k3y-9", Known(secrets=("k3y-9",)), "token=<secret>", {"secret": 1}),
+    ("ping cove@example.org", Known(network_names=("cove",)), "ping <email>", {"email": 1}),
+])
+def test_a_mark_is_never_matched_again(text, known, out, counts):
+    check(text, known, out, counts)
