@@ -395,21 +395,47 @@ ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "r
     ("/home/robin//media/x", "~//media/x", {"home": 1}),
     ("C:\\Users\\Robin\\x by Robin", "~\\x by <user>", {"home": 1, "user": 1}),
     ("D:\\Users\\Other\\fw.bin", "<path>.bin", {"path": 1}),
-    ("/home/other/cap.tar.gz:12", "<path>.gz:12", {"path": 1}),
+    ("/home/other/cap.tar.gz:12", "<path>:12", {"path": 1}),
     ("C:\\Users\\Robinson\\x", "<path>", {"path": 1}),
-    ("/Volumes/CARD/a, /run/media/q/STICK; /mnt/c/x", "<path>, <path>; <path>", {"path": 3}),
-    ("/media/q/ (/Users/other/y.py)", "<path> (<path>.py)", {"path": 2}),
+    ("/Volumes/CARD/a,\n/run/media/q/STICK;\n/mnt/c/x", "<path>,\n<path>;\n<path>",
+     {"path": 3}),
+    ("/media/q/ (\n/Users/other/y.py)", "<path> (\n<path>.py)", {"path": 2}),
     ("\\\\nas\\share\\x.pcap", "<path>.pcap", {"path": 1}),
-    ("file:///C:/Users/Other/x and file:///home/other/y", "file:///<path> and file://<path>",
+    ("file:///C:/Users/Other/x and\nfile:///home/other/y", "file:///<path> and\nfile://<path>",
      {"path": 2}),
     ("D:\\captures\\Lantern Cove.pcap", "<path><network-name>.pcap",
      {"path": 1, "network-name": 1}),
     ("C:\\fw\\build.longextension", "<path>", {"path": 1}),
-    ("C:\\fw\\a.firmwarex and C:\\fw\\b.firmware", "<path> and <path>.firmware", {"path": 2}),
-    ("/users/other/x and /VOLUMES/CARD", "<path> and <path>", {"path": 2}),
+    ("C:\\fw\\a.firmware", "<path>", {"path": 1}),
+    ("/users/other/x\n/VOLUMES/CARD", "<path>\n<path>", {"path": 2}),
 ])
 def test_the_home_folder_becomes_a_tilde_and_other_folders_a_path(text, out, counts):
     check(text, ROBIN, out, counts)
+
+
+@pytest.mark.parametrize("text, out", [
+    ("flashing D:\\Firmware\\Jane Doe\\marauder.bin to the board",
+     "flashing <path>.bin to the board"),
+    ("E:\\Smith, Jane\\fw.bin", "<path>.bin"),
+    ("/media/q/Jane Doe (old)/a.zip", "<path>.zip"),
+    ('File "D:\\app\\Jane Doe.py", line 3', 'File "<path>.py", line 3'),
+    ("open('D:\\fw\\Jane Doe.bin')", "open('<path>.bin')"),
+    ('"D:\\fw\\Jane Doe', '"<path>'),
+    ("/home/jane.doe", "<path>"),
+    ("C:\\Users\\john.smith", "<path>"),
+    ("/home/jane.doe/", "<path>"),
+    ("D:\\fw\\A.BIN", "<path>.BIN"),
+    ("D:\\fw\\a.tar.gz", "<path>"),
+    ("D:\\fw\\a.uf2 and \\\\nas\\q\\b.hex\nnext", "<path>.hex\nnext"),
+])
+def test_a_path_loses_every_folder_and_keeps_only_a_file_ending_the_app_deals_in(text, out):
+    check(text, Known(), out, {"path": 1})
+
+
+@pytest.mark.parametrize("ending", ["bin", "uf2", "hex", "zip", "json", "log", "txt", "pcap",
+                                    "pcapng", "csv", "py"])
+def test_each_file_ending_the_app_deals_in_is_kept(ending):
+    check(f"D:\\fw\\a.{ending}", Known(), f"<path>.{ending}", {"path": 1})
 
 
 @pytest.mark.parametrize("text", [

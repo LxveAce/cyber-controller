@@ -184,20 +184,39 @@ def _written(folder: str) -> str:
     return rf"(?<![\\/])[\\/]+{way}" if folder[0] in "\\/" else way
 
 
-#: A path on a drive or a share, or under a folder of a person or of a drive that was put in,
-#: up to a space, a quote or a sign that no path holds.
+#: Where a path starts: on a drive or a share, or under a folder of a person or of a drive that
+#: was put in.
 _PATH = re.compile(r"(?:(?<!\w)[A-Za-z]:[\\/]|(?<![\w\\])\\\\\w"
-                   r"|(?<![\w.])/(?:home|Users|media|mnt|run/media|Volumes)/)"
-                   r"[^\s\"'<>|*?,;:)\]}]*", re.IGNORECASE)
-_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+                   r"|(?<![\w.])/(?:home|Users|media|mnt|run/media|Volumes)/)", re.IGNORECASE)
+#: Where a path out of quotes stops looking for more folders: a quote or the end of the line.
+_OPEN_END = re.compile(r"[\"'\r\n]")
+#: Where a quoted path ends: its closing quote, or the end of the line.
+_CLOSING = {'"': re.compile(r"[\"\r\n]"), "'": re.compile(r"['\r\n]")}
+#: The last part of a path out of quotes, up to a space, a quote or a sign that no path holds.
+_LAST_PART = re.compile(r"[^\s\"'<>|*?,;:)\]}]*")
+#: The endings of the files the app deals in. Only these are kept after ``<path>``: the end of
+#: a folder's name, as in ``jane.doe``, is a part of the name.
+FILE_ENDINGS = frozenset({"bin", "uf2", "hex", "zip", "json", "log", "txt", "pcap", "pcapng",
+                          "csv", "py"})
 
 
 def _paths(text: str) -> Iterator[Found]:
-    """Each path, as ``<path>`` with the extension of its last part."""
-    for found in _PATH.finditer(text):
-        extension = _EXTENSION.search(found.group())
-        mark = "<path>" + (extension.group() if extension else "")
-        yield found.start(), found.end(), mark, "path"
+    """Each path, as ``<path>`` with its file's ending when the app deals in such files.
+
+    A quoted path goes to its closing quote. A path out of quotes goes on, across spaces and
+    signs, to the last separator before a quote or the end of its line, and then to the end of
+    that last part: a folder may have a space or a comma in its name."""
+    at = 0
+    while found := _PATH.search(text, at):
+        start = found.start()
+        quoted = start > 0 and text[start - 1] in "\"'"
+        stop = (_CLOSING[text[start - 1]] if quoted else _OPEN_END).search(text, found.end())
+        limit = stop.start() if stop else len(text)
+        last = max(text.rfind("\\", start, limit), text.rfind("/", start, limit))
+        at = limit if quoted else _LAST_PART.match(text, last + 1).end()
+        _name, dot, ending = text[last + 1:at].rpartition(".")
+        keep = dot and ending.lower() in FILE_ENDINGS
+        yield start, at, "<path>" + (dot + ending if keep else ""), "path"
 
 
 #: What is named as a serial port: ``COM`` and a number, and the names of a port on macOS and
