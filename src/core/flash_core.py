@@ -272,6 +272,12 @@ def header_was_kept(line: str) -> bool:
     return "so not changing" in (line or "") and "flash" in line
 
 
+#: The options of a write that leaves a file's bytes as they are. esptool changes the header of
+#: an image at the chip's bootloader place unless all three settings are ``keep``, and a setting
+#: that is not named it takes from ESPTOOL_FM, ESPTOOL_FF or ESPTOOL_FS where the computer has
+#: them (``add_spi_flash_options``, ``_update_image_flash_params``).
+AS_IT_IS = ("--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep")
+
 # esptool takes the last flag. A profile that overrides --flash_size detect could leave the
 # wrong size in the header and cause a boot loop.
 _RESERVED_EXTRA_FLAGS = frozenset({"--flash_size", "--flash-size"})
