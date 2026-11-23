@@ -76,6 +76,15 @@ def test_a_network_with_no_number_gets_no_numbered_action_from_any_board():
     assert offers and not any(action.uses_index for action in offers[0].actions)
 
 
+def test_a_board_with_no_firmware_is_read_by_the_name_it_was_given():
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM8", name="marauder", firmware="", connected=True))
+
+    (offer,) = ActionResolver(dm).offers(_network(source="COM8"))
+
+    assert (offer.port, offer.firmware) == ("COM8", "marauder")
+
+
 def test_a_board_that_offers_nothing_for_the_target_is_left_out():
     dm = _boards(("COM5", "flipper"), ("COM3", "marauder"), ("COM6", ""))
     dm.add_device(Device(port="COM7", firmware="marauder", connected=False))
@@ -128,6 +137,19 @@ def test_an_action_is_as_dangerous_as_the_worst_of_its_lines():
 def test_an_action_is_judged_by_the_firmware_it_goes_to():
     assert action_danger(("START",), ActionCategory.UTILITY, "marauder") == ""
     assert action_danger(("START",), ActionCategory.UTILITY, "bluestress") == "illegal-tx"
+
+
+def test_each_board_s_offer_is_judged_by_its_own_firmware(monkeypatch):
+    table = {TargetType.AP: [TargetAction(
+        "Start", "START", "Start the board's run", ActionCategory.UTILITY)]}
+    monkeypatch.setattr(action_resolver, "get_protocol_module",
+                        lambda name: types.SimpleNamespace(TARGET_ACTIONS=table))
+
+    offers = ActionResolver(_boards(("COM3", "marauder"), ("COM9", "bluestress"))).offers(
+        _network())
+
+    assert [(offer.port, offer.actions[0].danger) for offer in offers] == [
+        ("COM3", ""), ("COM9", "illegal-tx")]
 
 
 def test_the_floor_of_an_attack_never_lowers_its_danger():

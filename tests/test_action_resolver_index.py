@@ -56,6 +56,17 @@ def test_index_action_source_restricted(monkeypatch):
     assert "Deauth" not in [a.name for a in r.resolve(t).get("COM3", [])]
 
 
+def test_a_board_with_no_firmware_is_listed_by_the_name_it_was_given():
+    from src.core.action_resolver import ActionResolver
+    from src.core.device_manager import DeviceManager
+    from src.models.device import Device
+    from src.models.target import Target, TargetType
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM8", name="marauder", firmware="", connected=True))
+    t = Target(mac="AA:BB:CC:DD:EE:FF", target_type=TargetType.AP, device_source="COM8")
+    assert ActionResolver(dm).resolve(t).get("COM8")
+
+
 def test_render_strips_control_chars_from_ssid():
     # A scanned SSID with an embedded control char must not survive into a {ssid} command (it would trip
     # SerialConnection.write's injection guard). The resolver render path now strips control chars.

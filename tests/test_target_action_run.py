@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import types
 
 import pytest
 
 from src.config import settings as app_settings
+from src.core import action_resolver, safety
 from src.core import device_manager as dm_module
-from src.core import safety
 from src.core.action_resolver import ActionResolver, execute_action, run_target_action
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.cross_comm import EventBus, TargetPool
@@ -20,7 +21,7 @@ from src.core.device_manager import (
     PortGated,
     SendRefused,
 )
-from src.models.action import TargetAction
+from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from tests.support.sim_gate import PROMPT
@@ -44,8 +45,9 @@ class Board:
         self.wire: list[str] = []
         #: Called once, just after the next line reached the board.
         self.on_write = None
-        #: The number of the line that fails the way a write to a port that went away does.
+        #: The number of the write that fails the way a write to a port that went away does.
         self.fail_at: int | None = None
+        self._writes = 0
         self._listeners: list = []
 
     def on_line(self, cb) -> None:
@@ -69,7 +71,8 @@ class Board:
             cb(line)
 
     def write(self, text: str) -> None:
-        if self.fail_at == len(self.wire) + 1:
+        self._writes += 1
+        if self._writes == self.fail_at:
             raise OSError("the port went away")
         self.wire.append(text)
         if self.on_write is not None:
@@ -95,18 +98,23 @@ class Bench:
         self.dm.open_connection(port)
         return board
 
+    def replace(self, board: Board, replacement: Board) -> None:
+        """Unplug *board* and connect *replacement* on its port."""
+        self.dm.close_connection(board.port)
+        self._next[board.port] = replacement
+        self.dm.open_connection(board.port)
+
     def swap_after_first_line(self, board: Board) -> Board:
         """While its first line is written, the board is unplugged and another one is connected
         on its port. Returns the other one."""
         replacement = Board(board.port)
-
-        def swap() -> None:
-            self.dm.close_connection(board.port)
-            self._next[board.port] = replacement
-            self.dm.open_connection(board.port)
-
-        board.on_write = swap
+        board.on_write = lambda: self.replace(board, replacement)
         return replacement
+
+    def with_table(self, monkeypatch, *actions: TargetAction) -> None:
+        """Every board offers *actions* for an access point, and nothing else."""
+        table = types.SimpleNamespace(TARGET_ACTIONS={TargetType.AP: list(actions)})
+        monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
 
     def found(self, index: int = 3) -> Target:
         """The access point the board on COM3 found as number *index*, as the pool holds it now."""
@@ -191,6 +199,19 @@ def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
     assert run.reason == safety.lab_only_warning_text(
         "select -a 3 ; attack -t deauth", "lab-only")
     assert "Command:  select -a 3 ; attack -t deauth" in run.reason
+    assert board.wire == []
+
+
+def test_an_illegal_action_is_asked_about_in_the_words_for_it(bench, monkeypatch):
+    bench.with_table(monkeypatch, TargetAction(
+        "Start", "START", "Start the board's run", ActionCategory.UTILITY))
+    board = bench.plug("COM9", firmware="bluestress")
+
+    run = bench.run("Start", ("START",), port="COM9", confirmed=False)
+
+    assert (run.outcome, run.danger) == ("needs_confirm", "illegal-tx")
+    assert run.reason == safety.lab_only_warning_text("START", "illegal-tx")
+    assert run.reason.startswith("ILLEGAL TRANSMISSION WARNING")
     assert board.wire == []
 
 
@@ -322,6 +343,21 @@ def test_a_write_that_fails_stops_the_run(bench):
     assert board.wire == ["select -a 3"]
 
 
+def test_the_first_line_that_fails_ends_the_run(bench, monkeypatch):
+    bench.with_table(monkeypatch, TargetAction(
+        "Listen", "sniffpmkid", "Listen on this network's channel", ActionCategory.CAPTURE,
+        pre_commands=["channel -s {channel}", "stopscan"]))
+    board = bench.plug()
+    board.fail_at = 2
+
+    run = bench.run("Listen", ("channel -s 6", "stopscan", "sniffpmkid"))
+
+    assert (run.outcome, run.written) == ("partly", 1)
+    assert run.reason == (
+        "1 of 3 commands went to COM3. Then: the port went away. The rest were not sent.")
+    assert board.wire == ["channel -s 6"]
+
+
 def test_a_first_write_that_fails_is_a_refusal_in_its_own_words(bench):
     board = bench.plug()
     board.fail_at = 1
@@ -399,6 +435,24 @@ def test_the_qt_run_sends_nothing_to_a_board_connected_in_its_place(bench):
 
     assert board.wire == ["select -a 3"]
     assert replacement.wire == []
+
+
+def test_the_qt_run_sends_nothing_to_a_board_connected_the_moment_it_began(bench, monkeypatch):
+    board = bench.plug()
+    action = _deauth_as_resolved(bench)
+    replacement = Board("COM3")
+    bind = bench.dm.bind
+
+    def bind_then_swap(port):
+        binding = bind(port)
+        bench.replace(board, replacement)
+        return binding
+
+    monkeypatch.setattr(bench.dm, "bind", bind_then_swap)
+    with pytest.raises(SendRefused, match="is not the connection this was started on"):
+        execute_action(action, "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert board.wire == [] and replacement.wire == []
 
 
 def test_the_qt_run_says_no_for_a_board_whose_link_is_gone(bench):
