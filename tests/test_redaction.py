@@ -94,6 +94,14 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
     monkeypatch.setattr(os, "environ", {})
     done = redact("nothing private in this line", Known())
     assert done == Redacted("nothing private in this line", {}, {}, ())
+    # A text in which every rule finds something, so that a rule that read the host would.
+    done = redact("D:\\a\\b.bin and C:\\Users\\Robin\\x by Robin on COM5 from 10.1.2.3\n"
+                  "aa:bb:cc:dd:ee:ff at 37.77490,-122.41940 in Lantern Cove\n"
+                  f"dana@example.org {GH_TOKEN} https://u:p@cam.example\n"
+                  f"join -a 0 -p y\npassword=x\n{PEM}\nWPA*01*x", ROBIN)
+    assert set(done.removed) == {"path", "home", "user", "port", "address", "mac", "place",
+                                 "network-name", "email", "github-token", "secret",
+                                 "private-key", "hash-line"}
 
 
 def test_a_text_with_nothing_to_take_out_comes_back_whole():
@@ -289,6 +297,58 @@ def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
     check(text, Known(), out, {"place": 1})
 
 
+@pytest.mark.parametrize("text, out, counts", [
+    ("Connection to 2001:db8::7: timed out", "Connection to <address>: timed out",
+     {"address": 1}),
+    ("address:2001:db8::7 and from:fe80::1%eth0", "address:<address> and from:<address>",
+     {"address": 2}),
+    ("ipv6:2001:db8::7, src:fe80::2", "ipv6:<address>, src:<address>", {"address": 2}),
+    ("::2 and ::ffff:c0a8:109", "<address> and <address>", {"address": 2}),
+    ("token github_pat_" + "A1" * 11 + "_" + "B2" * 29 + " used", "token <github-token> used",
+     {"github-token": 1}),
+    ("_password=hunter2\n__token: abc\n2fa_token=x",
+     "_password=<secret>\n__token: <secret>\n2fa_token=<secret>", {"secret": 3}),
+    ('{"accessToken": "abc123", "clientSecret": "s3"}',
+     '{"accessToken": "<secret>", "clientSecret": "<secret>"}', {"secret": 2}),
+    ("wifiPassword=hunter2\nSSIDPassword: two words\nrefreshToken x",
+     "wifiPassword=<secret>\nSSIDPassword: <secret>\nrefreshToken x", {"secret": 2}),
+    ("lat = 37.77 lon : -122.4", "lat = <place> lon : <place>", {"place": 2}),
+    ("x0a1b.2c3d.4e5f", "x<mac>", {"mac": 1}),
+])
+def test_what_a_reading_of_the_rules_found_left_in(text, out, counts):
+    check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("stop", list(" \"'<>|*?,;:)]}"))
+def test_the_last_part_of_a_path_ends_at_a_sign_no_path_holds(stop):
+    check(f"C:\\fw\\a.bin{stop}x", Known(), f"<path>.bin{stop}x", {"path": 1})
+
+
+@pytest.mark.parametrize("home, slash", [("C:\\Users\\Bob (work)", "\\"), ("C:\\Users\\a+b", "\\"),
+                                         ("/home/C++", "/"), ("D:\\[x].y", "\\")])
+def test_a_home_folder_is_read_as_it_is_written_whatever_signs_it_holds(home, slash):
+    check(f"{home}{slash}x", Known(homes=(home,)), f"~{slash}x", {"home": 1})
+
+
+def test_a_home_that_names_no_folder_below_a_root_is_not_looked_for():
+    check("x /x \\y C:z", Known(homes=("", "/", "\\", "C:", "C:\\")), "x /x \\y C:z", {})
+
+
+def test_a_value_handed_in_under_several_kinds_is_marked_by_the_first():
+    known = Known(user_names=("Quill",), computer_names=("quill", "Cove"),
+                  network_names=("QUILL", "cove", "Tide"), device_names=("qUILL", "COVE", "tide"))
+    check("Quill, Cove and Tide", known, "<user>, <computer> and <network-name>",
+          {"user": 1, "computer": 1, "network-name": 1})
+
+
+def test_a_short_value_is_counted_once_under_the_first_kind_it_was_handed_in():
+    done = redact("x", Known(user_names=("QD", "qd"), computer_names=("qd", "PC"),
+                             network_names=("ab",), device_names=("AB", "xy"),
+                             secrets=("abc", "abc", "ABC")))
+    assert done.not_looked_for == {"user": 1, "computer": 1, "network-name": 1,
+                                   "device-name": 1, "secret": 2}
+
+
 @pytest.mark.parametrize("text, out", [
     ("aa:bb:cc:dd:ee:ff-capture.pcap", "<mac>pture.pcap"),
     ("aa:bb:cc:dd:ee:ff-lantern.pcap", "<mac>-lantern.pcap"),
@@ -375,6 +435,8 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "an odometer at 1037.77490,-122.41940",
     "WPA*03*not a hash line",
     "ProBasic setup",
+    'x"key"=1 and turnkey=2 and Monkey=3',
+    "abcd.1234.abcd.1234 and f0a1b.2c3d.4e5f",
     "http://cam.example/u@v",
     "recovered: a crack of nothing, KEY FOUNDRY: x, UNRECOVERED: y, xKEY FOUND! [ z ]",
 ])
@@ -387,6 +449,7 @@ def test_what_no_pattern_names_stays(text):
     ("basic mode on", "<secret> on", {"secret": 1}),
     ("auth: ok", "auth: <secret>", {"secret": 1}),
     ("token=  and more", "token=  <secret>", {"secret": 1}),
+    ("hasKey: true", "hasKey: <secret>", {"secret": 1}),
 ])
 def test_a_pattern_also_takes_out_something_harmless(text, out, counts):
     check(text, Known(), out, counts)
@@ -465,7 +528,7 @@ def test_each_file_ending_the_app_deals_in_is_kept(ending):
 
 
 @pytest.mark.parametrize("text", [
-    "/opt/x and /usr/lib/x.so", "./media/x and ../mnt/x", "relative\\path\\x.bin",
+    "/opt/x and /usr/lib/x.so", "./media/x and ../mnt/x", "relative\\path\\x.bin", "x\\\\nas\\y",
     "http://cam.example/live", "data:/x",
 ])
 def test_a_path_no_rule_names_stays(text):
@@ -586,13 +649,14 @@ def test_a_mebibyte_of_near_misses_with_the_most_values_is_done_in_time():
     secrets = tuple(f"zzzz{number:04}y" for number in range(redaction.MOST_VALUES // 2))
     known = Known(secrets=secrets, network_names=names, device_names=("Lantern Cove",),
                   homes=("/home/robin",), ports=("rfc2217://cove.example:4000",))
-    began = time.monotonic()
+    began = time.process_time()
     done = redact(text, known)
-    took = time.monotonic() - began
+    took = time.process_time() - began
     assert (len(text), done.removed, done.text == text) == (1 << 20, {}, True)
-    # About two seconds here. A rule that reads a run again from each of its places takes many
-    # times that.
-    assert took < 10, f"{took:.1f} s for 1 MiB"
+    # The time this process worked, not the time that passed: other work on the machine does not
+    # count. About two seconds here; a rule that reads a run again from each of its places takes
+    # minutes. The bound is far from both.
+    assert took < 60, f"{took:.1f} s of work for 1 MiB"
 
 
 @pytest.mark.parametrize("text", [

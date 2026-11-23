@@ -77,8 +77,11 @@ def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
 
 #: A name, in quotes or not, or a flag, and what joins it to its value: ``=`` or ``:``, or, after
 #: a flag, a space.
-_SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>[A-Za-z][\w-]*)(?P=q)"
+_SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>\w[\w-]*)(?P=q)"
                           r"(?P<joint>[ \t]*[=:][ \t]*|[ \t]+)")
+#: Where a name is cut into its parts: at ``_`` and ``-``, and where camelCase starts a word, as
+#: in ``accessToken`` and ``SSIDPassword``.
+_NAME_PARTS = re.compile(r"[_-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 #: The value after a secret's name: in quotes to the closing quote, or else to the end of the
 #: line, since a password may hold spaces and signs and where it ends cannot be told.
 _SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|(?P<c>[^\r\n]+)")
@@ -88,7 +91,7 @@ def _secret_words(text: str) -> Iterator[Found]:
     at = 0
     while found := _SECRET_NAME.search(text, at):
         at = found.end()
-        parts = re.split(r"[_-]+", found["name"].lower())
+        parts = {part.lower() for part in _NAME_PARTS.split(found["name"])}
         if SECRET_WORDS.isdisjoint(parts) or not (found["flag"] or found["joint"].strip()):
             continue
         if value := _SECRET_VALUE.match(text, at):
@@ -108,24 +111,29 @@ def _commands(text: str) -> Iterator[Found]:
 
 
 _V4 =r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
-_V6 = (r"(?<![\w:.])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
+#: An IPv6 address starts where no word, colon or dot goes before it, or after a word and a
+#: colon, as in ``from:fe80::1``.
+_V6 = (r"(?:(?<![\w:.])|(?<=\w:))[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
        r"(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 
 
 def _addresses(text: str) -> Iterator[Found]:
     """Each address that is not loopback or unspecified. An IPv4 address is read with any
-    leading zeros dropped."""
+    leading zeros dropped, and an IPv6 address without one colon after it, as in
+    ``2001:db8::7: timed out``."""
     for found in _ADDRESS.finditer(text):
-        written = found.group()
+        written, end = found.group(), found.end()
         if found["v4"]:
             written = ".".join(str(int(part)) for part in written.split("."))
+        elif written.endswith(":") and not written.endswith("::"):
+            written, end = written[:-1], end - 1
         try:
             address = ipaddress.ip_address(written)
         except ValueError:
             continue
         if not (address.is_loopback or address.is_unspecified):
-            yield found.start(), found.end(), "<address>", "address"
+            yield found.start(), end, "<address>", "address"
 
 
 _HEX = "[0-9A-Fa-f]"
@@ -177,7 +185,9 @@ def _on_earth(first: float, second: float) -> bool:
 def _home(homes: tuple[str, ...]) -> Rule:
     """A rule that puts ``~`` in the place of each home folder, in either slash and any case,
     the longer first. The separator after it goes into the mark, so that what is below the home
-    folder is not read again as a path of its own."""
+    folder is not read again as a path of its own. A home that is a drive, a root or nothing is
+    not looked for."""
+    homes = tuple(filter(_below_a_root, homes))
     ways = sorted(map(_written, homes), key=len, reverse=True)
     pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?!\w))", re.IGNORECASE)
 
@@ -313,20 +323,24 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
 
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
     """The secrets as they are and the names folded, each with its kind, and how many of each
-    kind are not looked for."""
+    kind are not looked for. A value handed in under several kinds, or twice, is looked for or
+    counted once, under the first."""
     secrets: dict[str, str] = {}
     names: dict[str, str] = {}
     not_looked_for: dict[str, int] = {}
+    passed: set[tuple[bool, str]] = set()
     handed = [(known.secrets, "secret"), (known.user_names, "user"),
               (known.computer_names, "computer"), (known.network_names, "network-name"),
               (known.device_names, "device-name")]
     for values, kind in handed:
-        into, least = (secrets, SECRET_LEAST) if kind == "secret" else (names, NAME_LEAST)
+        secret = kind == "secret"
+        into, least = (secrets, SECRET_LEAST) if secret else (names, NAME_LEAST)
         for value in filter(None, values):
-            key = value if into is secrets else _fold(value)
-            if key in into:
+            key = value if secret else _fold(value)
+            if key in into or (secret, key) in passed:
                 continue
             if len(value) < least or len(secrets) + len(names) >= MOST_VALUES:
+                passed.add((secret, key))
                 not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
             else:
                 into[key] = kind
