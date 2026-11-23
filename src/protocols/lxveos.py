@@ -365,6 +365,11 @@ class LxveOSProtocol(BaseProtocol):
               args="[ssid|karma|template <id>|templates|creds|stop]", danger="lab-only"),
             C("badble", "Offensive", "BLE HID keystroke injection (needs arm)",
               args='"<duckyscript>" | stop | status', danger="lab-only"),
+            # Each stop ends what its verb started, armed or not, and transmits nothing. An exact
+            # name wins over the verb's prefix, so these read safe and the rest of the verb
+            # does not.
+            C("evilportal stop", "Offensive", "Stop the evil portal"),
+            C("badble stop", "Offensive", "Stop BLE HID injection"),
         ]
 
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:
