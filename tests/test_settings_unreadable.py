@@ -321,6 +321,9 @@ def test_what_a_caller_changes_in_the_settings_it_got_is_not_what_is_held(path, 
     S.load_settings()["serial"].clear()
 
     assert S.load_settings()["serial"]["default_baud"] == 230400
+    S.patch_settings({"serial": {"ports": ["COM1"]}})
+    S.load_settings()["serial"]["ports"].append("COM2")
+    assert S.load_settings()["serial"]["ports"] == ["COM1"]
     given = {"serial": {"default_baud": 9600}}
     S.save_settings(given)
     given["serial"]["default_baud"] = 1
@@ -405,10 +408,39 @@ def test_a_refusal_for_one_file_is_not_a_refusal_for_another(path, monkeypatch):
     other.parent.mkdir()
     monkeypatch.setattr(S, "SETTINGS_PATH", other)
 
-    S.save_settings(S._defaults_copy())
+    S.save_settings({"serial": {"default_baud": 921600}})
 
-    assert other.is_file() and S.problem() is None and S.load_settings()["serial"][
-        "default_baud"] == 115200
+    assert other.is_file() and S.problem() is None
+    assert S.load_settings()["serial"]["default_baud"] == 921600
+    monkeypatch.setattr(S, "SETTINGS_PATH", path)
+    assert S.load_settings()["serial"]["default_baud"] == 115200
+
+
+def test_two_files_refused_for_different_reasons_each_hold_their_own_settings(
+        path, monkeypatch):
+    other = path.parent / "other" / "settings.json"
+    other.parent.mkdir()
+    for file in (path, other):
+        file.write_bytes(SAVED)
+    real_open = open
+
+    def opening(file, mode="r", *args, **how):
+        if file == path and "r" in mode:
+            raise PermissionError(13, "Permission denied", str(file))
+        if file == other and "r" in mode:
+            raise OSError(5, "Input/output error", str(file))
+        return real_open(file, mode, *args, **how)
+
+    monkeypatch.setattr(S, "open", opening, raising=False)
+    S.patch_settings({"serial": {"default_baud": 230400}})
+    monkeypatch.setattr(S, "SETTINGS_PATH", other)
+    S.patch_settings({"serial": {"default_baud": 460800}})
+
+    assert S.load_settings()["serial"]["default_baud"] == 460800
+    assert S.problem().endswith("The system said: Input/output error.")
+    monkeypatch.setattr(S, "SETTINGS_PATH", path)
+    assert S.load_settings()["serial"]["default_baud"] == 230400
+    assert S.problem().endswith("The system said: Permission denied.")
 
 
 def test_a_file_that_could_not_be_set_aside_is_held_and_not_written_over_either(
