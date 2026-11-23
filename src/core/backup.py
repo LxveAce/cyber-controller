@@ -97,7 +97,8 @@ def delete(name: str) -> bool:
 
 
 def list_backups(backup_dir: Optional[str] = None):
-    """Return list of available backup files with metadata."""
+    """Return list of available backup files with metadata. A backup that is deleted while the
+    list is made is left out of it."""
     d = backup_dir or folder()
     if not os.path.isdir(d):
         return []
@@ -107,7 +108,11 @@ def list_backups(backup_dir: Optional[str] = None):
         if not f.endswith(".bin"):
             continue
         path = os.path.join(d, f)
-        meta = {"file": f, "path": path, "size": os.path.getsize(path)}
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        meta = {"file": f, "path": path, "size": size}
         meta.update(_read_meta(path))
         backups.append(meta)
     return backups
