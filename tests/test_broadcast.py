@@ -2,16 +2,19 @@
 is sent and what the account says. Boards are stand-ins on ports of the real device manager."""
 from __future__ import annotations
 
+import threading
 import types
 
 import pytest
 
 from src.core import safety
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.deadman_auth import GateWatch
+from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated
 from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
 from tests.support.sim_gate import PROMPT
-from tests.test_target_action_run import Bench, Board
+from tests.test_target_action_run import Bench, Board, flush_failed, not_written
 
 #: Every firmware whose broadcast row has a STOP ALL, and that row.
 STOPS = {name: module.BROADCAST_CAPABILITIES[BroadcastVerb.STOP_ALL]
@@ -79,7 +82,7 @@ def test_dispatch_sends_pre_then_command_in_order(bench):
 
 def test_dispatch_isolates_failed_device(bench):
     boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
-    boards["COM1"].fails(1, OSError("port closed"))
+    boards["COM1"].fails(1, not_written("scanall"))
     eng = BroadcastEngine(bench.dm, _Bus())
     sent = eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
     res = {r.port: r.status for r in sent}
@@ -353,3 +356,130 @@ def test_a_board_with_no_firmware_is_named_when_it_is_skipped_for_its_port(bench
     plan = BroadcastEngine(bench.dm, _Bus(), busy=lambda port: True).plan(BroadcastVerb.FIND_APS)
 
     assert plan.skipped == [("COM3", "(unknown)", "busy with a flash")]
+
+
+# ── each board's run: bound to its connection, holding its port, paced ──
+
+@pytest.fixture
+def waits(monkeypatch) -> list[float]:
+    """How long each wait for a gate to show asked for. Nothing shows, and no time passes."""
+    asked: list[float] = []
+
+    def wait_for_prompt(watch, timeout: float) -> bool:
+        asked.append(timeout)
+        return False
+
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", wait_for_prompt)
+    return asked
+
+
+def test_a_board_replaced_after_its_pre_command_does_not_get_the_command(bench):
+    board = bench.plug("COM1", "marauder")
+    replacement = bench.swap_after_first_line(board)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+
+    assert replacement.wire == []
+    assert board.wire == ["select -a all"]
+    assert [(r.status, r.written, r.of) for r in results] == [("failed", 1, 2)]
+    assert results[0].detail == (
+        "1 of 2 commands went to COM1. The next was not sent: COM1 is not the connection this "
+        "was started on. The rest were not sent.")
+
+
+def test_a_board_replaced_before_its_run_began_gets_nothing(bench, monkeypatch):
+    board = bench.plug("COM1", "marauder")
+    replacement = Board("COM1")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+
+    class StartsLate(threading.Thread):
+        def start(self) -> None:
+            # Another board is plugged in on the port before the run's thread starts.
+            bench.replace(board, replacement)
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", StartsLate)
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert replacement.wire == [] and board.wire == []
+    assert [(r.status, r.written, r.of) for r in results] == [("failed", 0, 1)]
+    assert results[0].detail == (
+        "COM1 is not the connection this was started on. Nothing was sent.")
+
+
+def test_a_board_whose_link_went_after_the_plan_fails_and_gets_nothing(bench):
+    board = bench.plug("COM1", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.DEAUTH_ALL)
+    board.disconnect()
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.status, r.detail, r.written, r.of) for r in results] == [
+        ("failed", "no live connection", 0, 2)]
+    assert board.wire == []
+
+
+def test_a_gate_that_shows_after_the_plan_stops_that_board_in_its_words(bench):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.DEAUTH_ALL)
+    boards["COM1"].prints(PROMPT)
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.written, r.of) for r in results] == [
+        ("COM1", "failed", 0, 2), ("COM2", "sent", 2, 2)]
+    assert results[0].detail == str(PortGated("COM1"))
+    assert boards["COM1"].wire == []
+
+
+def test_a_write_the_board_may_have_taken_is_not_known(bench):
+    board = bench.plug("COM1", "marauder")
+    board.fails(2, flush_failed("attack -t deauth"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+
+    assert [(r.status, r.written, r.of) for r in results] == [("unknown", 1, 2)]
+    assert results[0].detail == (
+        "The app cannot tell whether command 2 of 2 reached COM1: Serial write did not complete "
+        "(serial_flush_error). Nothing after it was sent.")
+
+
+def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+    second: list = []
+
+    def heard(_port: str, command: str) -> None:
+        if command == "select -a all" and not second:
+            second.append(eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True,
+                                       origin=PERSON))
+
+    bench.dm.on_command_sent(heard)
+
+    first = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL, ports=["COM1"]), confirmed=True,
+                         origin=PERSON)
+
+    assert [(r.status, r.written) for r in first] == [("sent", 2)]
+    assert [(r.port, r.status, r.detail, r.written) for r in second[0]] == [
+        ("COM1", "skipped", "running another action", 0), ("COM2", "sent", "", 1)]
+    # Nothing came between the select and its attack.
+    assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
+    assert boards["COM2"].wire == ["scanap"]
+
+
+def test_a_board_the_app_has_not_identified_gets_each_line_after_the_settle_time(bench, waits):
+    unknown = bench.plug("COM1", "marauder", known=False)
+    known = bench.plug("COM2", "ghost-esp")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status) for r in results] == [("COM1", "sent"), ("COM2", "sent")]
+    assert waits == [GATE_SETTLE_SECONDS]
+    assert unknown.wire == ["select -a all", "attack -t deauth"]
+    assert known.wire == ["select -a all", "attack -d"]

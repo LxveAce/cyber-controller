@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from src.core.device_manager import Origin
+from src.core.device_manager import ConnectionBinding, Origin
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -97,12 +97,22 @@ class BroadcastPlan:
 
 @dataclass
 class BroadcastResult:
-    """Outcome of dispatching one device's concrete command."""
+    """Outcome of dispatching one device's concrete command. *written* counts the lines the app
+    saw written, of the *of* that board was to be sent."""
     port: str
     firmware: str
     command: str
-    status: str  # "sent" | "failed" | "skipped"
+    #: "sent", "failed" (a line was refused or not written), "unknown" (a write that may have
+    #: reached the board), "skipped" (another run holds the port), or "needs-confirm".
+    status: str
     detail: str = ""
+    written: int = 0
+    of: int = 0
+
+
+#: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
+_STATUS = {"sent": "sent", "refused": "failed", "partly": "failed", "unknown": "unknown",
+           "busy": "skipped"}
 
 
 # --- The frozen registry: the single source for the UI button row ---
@@ -260,9 +270,13 @@ class BroadcastEngine:
         """Send a pre-approved plan. If the plan is dangerous and not confirmed, sends nothing
         and returns a single needs-confirmation sentinel (the UI owns the dialog).
 
-        *origin* says who decided to broadcast. Each line goes through
-        :meth:`DeviceManager.send_text`, so a board at its Dead Man's Switch prompt, or one the
-        app would write to on its own before identifying it, fails on its own and is reported."""
+        *origin* says who decided to broadcast. Each board's lines go on a thread of their own,
+        bound to the connection the board had when the dispatch began, holding its port, and
+        paced on a board the app has not identified (:func:`action_resolver.send_held`). A board
+        that was replaced, gated or refused part way stops there and says how many lines went. A
+        write that may have reached the board is "unknown", never "failed". A port that another
+        run holds is skipped. The results are in the order of the plan."""
+        from src.core.action_resolver import send_held
         if plan.worst_danger and not confirmed:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
 
@@ -272,35 +286,36 @@ class BroadcastEngine:
             "skipped": [{"port": p, "firmware": f, "reason": r} for p, f, r in plan.skipped],
         })
 
-        results: list[BroadcastResult] = []
+        results: list[BroadcastResult | None] = [None] * len(plan.concrete)
         lock = threading.Lock()
         finalized = False  # set once we summarize; a slow worker must not append/publish after that
 
-        def _send(cc: ConcreteCommand) -> None:
+        def _send(at: int, cc: ConcreteCommand, binding: ConnectionBinding | None) -> None:
             nonlocal finalized
-            if self._dm.get_connection(cc.port) is None:
-                res = BroadcastResult(cc.port, cc.firmware, cc.command, "failed", "no active connection")
+            if binding is None:
+                status, written, detail = "failed", 0, "no live connection"
             else:
-                try:
-                    # send_text stamps the firmware's terminator: a CR-only firmware (Flipper)
-                    # ignores an LF-terminated command, so results would never converge.
-                    for pre in cc.pre_commands:
-                        self._dm.send_text(cc.port, pre, origin=origin)
-                    self._dm.send_text(cc.port, cc.command, origin=origin)
-                    res = BroadcastResult(cc.port, cc.firmware, cc.command, "sent")
-                except Exception as exc:  # isolate one device's failure from the rest
-                    res = BroadcastResult(cc.port, cc.firmware, cc.command, "failed", str(exc))
+                outcome, written, detail = send_held(self._dm, cc.port, binding, cc.lines, origin)
+                status = _STATUS[outcome]
+                if outcome == "busy":
+                    detail = "running another action"
+            res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
+                                  len(cc.lines))
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
-                results.append(res)
+                results[at] = res
                 payload = {
                     "port": cc.port, "firmware": cc.firmware, "command": cc.command,
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 }
             self._publish("action.executed", payload)
 
-        threads = [threading.Thread(target=_send, args=(cc,), daemon=True) for cc in plan.concrete]
+        # Each board is bound now, so a board plugged in on its port before its thread runs
+        # gets nothing.
+        threads = [threading.Thread(target=_send, args=(at, cc, self._dm.bind(cc.port)),
+                                    daemon=True)
+                   for at, cc in enumerate(plan.concrete)]
         for t in threads:
             t.start()
         # ONE total deadline (not 10s per thread); whatever hasn't finished by then counts as a timeout
@@ -310,7 +325,7 @@ class BroadcastEngine:
             t.join(timeout=max(0.0, deadline - time.monotonic()))
         with lock:
             finalized = True
-            done = list(results)  # snapshot — the caller's len() can't be mutated by a late worker
+            done = [res for res in results if res is not None]
         sent = sum(1 for r in done if r.status == "sent")
         timed_out = len(plan.concrete) - len(done)
         self._publish("broadcast.completed", {

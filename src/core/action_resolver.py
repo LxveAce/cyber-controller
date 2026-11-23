@@ -254,6 +254,34 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
     return written, "", False
 
 
+def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
+              lines: tuple[str, ...], origin: Origin) -> tuple[RunOutcome, int, str]:
+    """Hold *port* and write *lines* to it in order, bound to *binding*, until one is not
+    written (see :meth:`DeviceManager.hold` and :func:`_write_lines`).
+
+    Gives what became of them (``busy``: another run holds the port and nothing was written;
+    else ``refused``, ``partly``, ``sent`` or ``unknown``), how many lines the app saw written,
+    and in plain words why the rest were not, empty when every line went."""
+    try:
+        with dm.hold(port, binding):
+            written, stop, uncertain = _write_lines(dm, port, binding, lines, origin)
+    except PortRunning as running:
+        return "busy", 0, str(running)
+    total = len(lines)
+    if uncertain:
+        return "unknown", written, (
+            f"The app cannot tell whether command {written + 1} of {total} reached "
+            f"{port}: {stop.rstrip('.')}. Nothing after it was sent.")
+    if written == total:
+        return "sent", written, ""
+    if written == 0:
+        return "refused", written, stop
+    # A refusal says that nothing was sent, which is true only of the line it refused.
+    refused = " ".join(stop.replace("Nothing was sent.", "").split()).rstrip(".")
+    return "partly", written, (f"{written} of {total} commands went to {port}. "
+                               f"The next was not sent: {refused}. The rest were not sent.")
+
+
 def execute_action(
     action: TargetAction,
     device_port: str,
@@ -366,27 +394,7 @@ def run_target_action(
     binding = dm.bind(port)
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")
-    try:
-        with dm.hold(port, binding):
-            written, stop, uncertain = _write_lines(dm, port, binding, offered.lines, origin)
-    except PortRunning as running:
-        return not_run("busy", str(running))
-
-    total = len(offered.lines)
-    if uncertain:
-        outcome: RunOutcome = "unknown"
-        reason = (f"The app cannot tell whether command {written + 1} of {total} reached "
-                  f"{port}: {stop.rstrip('.')}. Nothing after it was sent.")
-    elif written == total:
-        outcome, reason = "sent", ""
-    elif written == 0:
-        outcome, reason = "refused", stop
-    else:
-        outcome = "partly"
-        # A refusal says that nothing was sent, which is true only of the line it refused.
-        refused = " ".join(stop.replace("Nothing was sent.", "").split()).rstrip(".")
-        reason = (f"{written} of {total} commands went to {port}. "
-                  f"The next was not sent: {refused}. The rest were not sent.")
+    outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
     if bus is not None and (written or outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,
