@@ -284,6 +284,16 @@ def test_each_pattern_takes_out_what_it_names(text, out, counts):
 
 
 @pytest.mark.parametrize("text, out", [
+    ("Bearer eyJ0.eyJz.c2ln", "<secret>"),
+    ("sent Bearer eyJ0.eyJz.c2ln to the camera", "sent <secret> to the camera"),
+    ('curl -H "bearer eyJ0.eyJz.c2ln" https://cam.example/live',
+     'curl -H "<secret>" https://cam.example/live'),
+])
+def test_credentials_after_bearer_go_where_no_word_before_them_names_a_secret(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("text, out", [
     ('127.0.0.1 - - [23/Nov/2026 10:00:00] "GET /api/map-tiles/osm/19/83861/202692.png '
      'HTTP/1.1" 502 -',
      '127.0.0.1 - - [23/Nov/2026 10:00:00] "GET /api/map-tiles/osm/<place>.png HTTP/1.1" 502 -'),
