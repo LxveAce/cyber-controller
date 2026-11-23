@@ -83,6 +83,44 @@ def test_the_state_is_not_full_below_the_limit():
         "kept": 199, "limit": 200, "not_kept": 0, "full": False}
 
 
+def test_one_report_is_removed_by_its_id_and_makes_room():
+    ingestor, connection = wired()
+    _feed(connection, 201)
+    second = ingestor.ble_observations()[1]["observation_id"]
+
+    assert ingestor.remove_ble_observation(second) is True
+    assert ingestor.remove_ble_observation(second) is False
+    _feed(connection, 1, start=500)
+
+    labels = [row["label"] for row in ingestor.ble_observations()]
+    assert labels[:2] == ["Label 0", "Label 2"]
+    assert labels[-1] == "Label 500"
+    assert ingestor.ble_observations_state() == {
+        "kept": 200, "limit": 200, "not_kept": 1, "full": True}
+
+
+def test_an_id_the_list_does_not_hold_removes_nothing():
+    ingestor, connection = wired()
+    _feed(connection, 3)
+
+    assert ingestor.remove_ble_observation("999") is False
+    assert ingestor.remove_ble_observation("") is False
+    assert len(ingestor.ble_observations()) == 3
+
+
+def test_a_clear_empties_the_list_and_its_count_not_kept():
+    ingestor, connection = wired()
+    _feed(connection, 205)
+
+    assert ingestor.clear_ble_observations() == 200
+
+    assert ingestor.ble_observations() == []
+    assert ingestor.ble_observations_state() == {
+        "kept": 0, "limit": 200, "not_kept": 0, "full": False}
+    _feed(connection, 1, start=900)
+    assert [row["label"] for row in ingestor.ble_observations()] == ["Label 900"]
+
+
 def test_a_report_the_list_does_not_keep_still_goes_to_the_history():
     history = History()
     ingestor, connection = wired(history)

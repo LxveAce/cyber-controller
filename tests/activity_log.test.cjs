@@ -147,6 +147,13 @@ test('a target that is removed by hand has its words', () => {
   assert.equal(says('target_removed', {}), 'Removed the target from the list.');
 });
 
+test('a BLE report removed by hand, and the BLE report list cleared, have their words', () => {
+  assert.equal(says('ble_report_removed', { observation_id: '7' }), 'Removed a BLE report from the list.');
+  assert.equal(says('ble_reports_cleared', { count: 200 }), 'The BLE report list was cleared (200 reports).');
+  assert.equal(says('ble_reports_cleared', { count: 1 }), 'The BLE report list was cleared (1 report).');
+  assert.equal(says('ble_reports_cleared', {}), 'The BLE report list was cleared.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');
