@@ -489,6 +489,10 @@ test('a target action says what ran where, what went, and how far a run that was
   assert.equal(says('target_action', { ...ran, command: '', written: 0, of: 1, not_known: 'join -a 3 -p [removed]',
     secret_removed: true }),
     where + '. 0 of 1' + cannotTell + 'join -a 3 -p [removed]. A password was left out of this record.');
+  assert.equal(says('target_action', { ...ran, command: 'select -a 3', written: 1, of: 2, not_known: true,
+    secret_removed: 'true' }), where + ': select -a 3. Only 1 of 2 commands were sent.');
+  assert.equal(says('target_action', { ...ran, command: 'select -a 3 ; attack -t deauth', written: 2, of: 1 }),
+    where + ': select -a 3 ; attack -t deauth.');
   assert.equal(says('target_action', {}), 'Ran an action.');
   assert.equal(says('target_action', { name: 'Deauth AP', written: 1, not_known: 'attack -t deauth' }),
     'Ran Deauth AP.');

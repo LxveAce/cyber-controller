@@ -122,9 +122,9 @@ def _action(board, name):
     return next(action for action in board["actions"] if action["name"] == name)
 
 
-def with_table(monkeypatch, *actions: TargetAction) -> None:
-    """Every board offers *actions* for an access point, and nothing else."""
-    table = types.SimpleNamespace(TARGET_ACTIONS={TargetType.AP: list(actions)})
+def with_table(monkeypatch, *actions: TargetAction, kind=TargetType.AP) -> None:
+    """Every board offers *actions* for a target of *kind*, and nothing else."""
+    table = types.SimpleNamespace(TARGET_ACTIONS={kind: list(actions)})
     monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
 
 
@@ -262,6 +262,25 @@ def test_an_action_that_needs_an_argument_is_listed_as_needing_one(ws, monkeypat
     [board] = ws.actions(ws.found()).get_json()["boards"]
 
     assert board["actions"][0]["needs_argument"] is True
+
+
+def test_a_device_asked_for_in_another_spelling_is_named_as_the_list_holds_it(ws, monkeypatch):
+    with_table(monkeypatch, TargetAction("Track", "track {mac}", "Follow this device",
+                                         ActionCategory.MONITOR), kind=TargetType.BLE)
+    conn = ws.board()
+    ws.start()
+    ws.pool.add(Target(mac="AA:BB:CC:DD:EE:02", target_type=TargetType.BLE, device_source="COM7"))
+    asked = "ble:AA:BB:CC:DD:EE:02"
+
+    listed = ws.actions(asked).get_json()
+    ran = ws.post("/api/targets/action", {"target": asked, "port": "COM7", "action": "Track",
+                                          "lines": ["track aa:bb:cc:dd:ee:02"]})
+
+    assert listed["target"] == "ble:aa:bb:cc:dd:ee:02"
+    assert ran.status_code == 200
+    assert conn.wire == ["track aa:bb:cc:dd:ee:02\n"]
+    [record] = records(ws)
+    assert record["target"] == "ble:aa:bb:cc:dd:ee:02"
 
 
 def test_only_the_board_that_found_a_network_offers_its_numbered_actions(ws):
@@ -432,6 +451,24 @@ def test_a_board_at_its_dead_man_s_switch_prompt_gets_nothing(ws):
     assert body["gated"] is True and "Dead Man's Switch" in body["error"]
     assert body["gate"]["prompt"] == PROMPT_LINE
     assert conn.wire == []
+
+
+def test_a_board_that_answers_the_first_line_with_its_prompt_gets_no_more(ws, monkeypatch):
+    # A board the app has not identified is given time to answer each line before the next.
+    # This one answers at once, so the wait ends on what it said and not on a clock.
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", lambda watch, timeout: watch.gated)
+    conn = ws.open(reply=(PROMPT_LINE,))
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 502
+    body = answer.get_json()
+    assert (body["status"], body["written"], body["of"]) == ("partly", 1, 2)
+    assert "gated" not in body and "Dead Man's Switch" in body["error"]
+    assert conn.wire == ["select -a 3\n"]
+    [record] = records(ws)
+    assert (record["command"], record["offensive"]) == ("select -a 3", False)
 
 
 def test_a_board_whose_link_went_down_is_refused_in_words(ws):
@@ -734,11 +771,13 @@ def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
     recorder = MacroRecorder(macros_dir=tmp_path / "macros")
     recorder.start_recording("COM7")
     ws.start(macro_recorder=recorder)
+    assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    assert recorder.recording_status()["steps"] == 1, "a typed command is recorded"
 
     assert ws.post("/api/targets/action", run_body(ws.found(), confirm=True)).status_code == 200
 
-    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
-    assert recorder.recording_status()["steps"] == 0
+    assert conn.wire == ["scanap\n", "select -a 3\n", "attack -t deauth\n"]
+    assert recorder.recording_status()["steps"] == 1
 
 
 # -- the record -------------------------------------------------------------------------------
