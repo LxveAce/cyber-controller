@@ -175,6 +175,51 @@ def test_a_repeat_of_a_kept_packet_at_the_limit_is_no_loss():
     assert store.messages(PORT)["not_kept"] == 0
 
 
+def test_a_message_that_is_there_is_deleted_and_the_others_stay():
+    store = a_store()
+    first, second, third = (store.heard(an_event(packet_id=n)) for n in (1, 2, 3))
+    assert store.delete(PORT, second["id"]) is True
+    assert store.messages(PORT)["messages"] == [first, third]
+
+
+def test_a_message_that_is_not_there_is_not_deleted():
+    store = a_store()
+    kept = store.heard(an_event())
+    assert store.delete(PORT, "no-such-id") is False
+    assert store.delete("COM-OTHER", kept["id"]) is False
+    assert store.messages(PORT)["messages"] == [kept]
+    assert store.delete(PORT, kept["id"]) is True
+    assert store.delete(PORT, kept["id"]) is False
+
+
+def test_a_deleted_message_leaves_room():
+    store = a_store(limit=2)
+    first = store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    assert store.heard(an_event(packet_id=3)) is None
+    store.delete(PORT, first["id"])
+    assert store.heard(an_event(packet_id=3)) is not None
+
+
+def test_clear_gives_the_count_it_removed_and_empties_the_count_not_kept():
+    store = a_store(limit=2)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    store.heard(an_event(packet_id=3))
+    store.heard(an_event(packet_id=4, port="COM-OTHER"))
+    assert store.clear(PORT) == 2
+    assert store.messages(PORT) == {
+        "port": PORT, "messages": [], "limit": 2, "kept": 0, "not_kept": 0}
+    assert store.messages("COM-OTHER")["kept"] == 1
+    assert store.clear(PORT) == 0
+
+
+def test_a_packet_that_was_deleted_is_kept_again_when_it_comes_again():
+    store = a_store()
+    store.delete(PORT, store.heard(an_event())["id"])
+    assert store.heard(an_event()) is not None
+
+
 def test_a_packet_with_no_number_is_never_taken_for_a_repeat():
     store = a_store()
     for packet_id in (0, None):
