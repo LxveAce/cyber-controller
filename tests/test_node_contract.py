@@ -1,46 +1,20 @@
-"""Verify the node firmware's protocol contract against the real host crypto (W1.0).
+"""The frame the node firmware speaks, held against the host's frame code (W1.0).
 
-firmware/node/node.ino can't be compiled here, so this models its logic in Python — the same AES-256-GCM
-envelope (via the real node_crypto) plus its strict-monotonic anti-replay — and proves a host↔node command
-and reply survive intact, that replays and stale counters are dropped, and that a frame under the wrong key
-is rejected. If this passes, the sketch's protocol behaviour is correct by construction (it ports these
-exact rules to mbedtls).
+firmware/node/node.ino can't be compiled here, so tests/node_firmware_model.py mirrors it rule by rule,
+and these tests prove that a command and a reply in the sketch's frame survive intact through the host's
+node_crypto, that replays and stale counters are dropped, and that a frame under the wrong key is
+rejected. They hold the frame format and not the keys: both ends here use one raw key, as the sketch does,
+and the host's NodeLink does not (see test_node_firmware_agreement.py).
 """
+import struct
+
 import pytest
 
 from src.core import node_crypto as nc
+from tests.node_firmware_model import NodeFirmwareModel as NodeModel
 
-HOST_KEY = bytes(range(32))     # the per-node key the host and this node share
+HOST_KEY = bytes(range(32))     # the key the host's frame code and the model share in these tests
 NODE_ID = 1
-
-
-class NodeModel:
-    """Mirror of node.ino: seal replies with a monotonic sealer, open commands with a strict-monotonic
-    (reject anything not strictly newer within the epoch) anti-replay rule."""
-
-    def __init__(self, key: bytes, node_id: int, tx_epoch: int = 1) -> None:
-        self.key = key
-        self.node_id = node_id
-        self._sealer = nc.FrameSealer(key, node_id, epoch=tx_epoch, counter=0)
-        self._have_rx = False
-        self._rx_epoch = 0
-        self._rx_highest = 0
-
-    def open(self, wire: bytes) -> bytes:
-        frame, pt = nc.unseal(self.key, wire)            # AuthenticationError on wrong key / tamper
-        if frame.node_id != self.node_id:
-            raise ValueError("frame addressed to another node")
-        e, c = frame.epoch, frame.counter
-        if not self._have_rx or e > self._rx_epoch:
-            self._have_rx, self._rx_epoch, self._rx_highest = True, e, c
-        elif e < self._rx_epoch or c <= self._rx_highest:
-            raise nc.ReplayError("stale epoch / replay / duplicate")
-        else:
-            self._rx_highest = c
-        return pt
-
-    def seal(self, pt: bytes) -> bytes:
-        return self._sealer.seal(pt)
 
 
 def test_host_command_reaches_the_node():
@@ -80,3 +54,50 @@ def test_node_rejects_a_frame_under_the_wrong_key():
     node = NodeModel(HOST_KEY, NODE_ID)
     with pytest.raises(nc.AuthenticationError):
         node.open(attacker.seal(b"reboot"))              # wrong key -> tag fails -> dropped
+
+
+# What the sketch does that a reader would not expect, held in the model so that the tests across it
+# and the host's NodeLink say what the sketch says.
+def _header_of(wire: bytes) -> tuple[int, int, int]:
+    node_id, epoch, counter = struct.unpack(">HIQ", wire[1:15])
+    return node_id, epoch, counter
+
+
+def test_node_seals_at_the_epoch_after_the_stored_one_and_counts_up():
+    node = NodeModel(HOST_KEY, NODE_ID, stored_epoch=4)
+    assert _header_of(node.seal(b"a")) == (NODE_ID, 5, 0)
+    assert _header_of(node.seal(b"b")) == (NODE_ID, 5, 1)
+
+
+def test_node_forgets_what_it_heard_when_it_boots():
+    host = nc.FrameSealer(HOST_KEY, NODE_ID)
+    wire = host.seal(b"reboot")
+    assert NodeModel(HOST_KEY, NODE_ID).open(wire) == b"reboot"
+    assert NodeModel(HOST_KEY, NODE_ID).open(wire) == b"reboot"      # a new boot takes it again
+
+
+def test_node_takes_a_command_whole_so_ping_with_a_line_ending_is_not_ping():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert node.reply_to(b"ping") == "node 1: pong"
+    assert node.reply_to(b"ping\n") == "node 1: ran 'ping\n'"
+    assert node.reply_to(b"reboot") == "node 1: ran 'reboot'"
+
+
+def test_node_answers_a_command_and_drops_a_frame_it_cannot_open_without_a_word():
+    host = nc.FrameSealer(HOST_KEY, NODE_ID)
+    node = NodeModel(HOST_KEY, NODE_ID)
+    replies = node.receive(host.seal(b"ping"))
+    assert len(replies) == 1
+    assert nc.unseal(HOST_KEY, replies[0])[1] == b"node 1: pong"
+    assert node.commands == [b"ping"]
+    assert node.receive(nc.FrameSealer(bytes([0xAA]) * 32, NODE_ID).seal(b"ping")) == []
+    assert node.receive(nc.FrameSealer(HOST_KEY, NODE_ID + 1).seal(b"ping")) == []
+    assert node.receive(b"short") == []
+    assert node.commands == [b"ping"]
+
+
+def test_node_refuses_to_seal_more_than_one_frame_holds():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert len(node.seal(b"x" * nc.max_plaintext(nc.ESP_NOW_MTU))) == nc.ESP_NOW_MTU
+    with pytest.raises(ValueError):
+        node.seal(b"x" * (nc.max_plaintext(nc.ESP_NOW_MTU) + 1))
