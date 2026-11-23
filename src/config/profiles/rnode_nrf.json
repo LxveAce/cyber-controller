@@ -30,7 +30,8 @@
   },
   "resolver_params": {
     "api_url": "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest",
-    "asset_match": {"per_board_zip": "rnode_firmware_{board}.zip"},
+    "asset_match": {"include_regex": "^rnode_firmware_(rak4631|techo|heltec_t114)\\.zip$"},
+    "chip_map": {"strategy": "fixed", "chip": "nrf52840"},
     "package_is_zip": true,
     "sha256": "verify:"
   },

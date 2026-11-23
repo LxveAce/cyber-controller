@@ -29,10 +29,7 @@
   },
   "resolver_params": {
     "api_url": "https://api.github.com/repos/whad-team/butterfly/releases/latest",
-    "assets": [
-      {"board": "nordic_nrf52840_dongle",  "asset_match": "butterfly-fwupgrade.zip",     "backend": "nrf_dfu", "sha256": "verify:"},
-      {"board": "makerdiary_mdk_dongle",   "asset_match": "butterfly-mdk-fwupgrade.uf2", "backend": "uf2",     "sha256": "verify:"}
-    ],
+    "asset_match": {"include_regex": "^butterfly-fwupgrade\\.zip$"},
     "chip_map": {"strategy": "fixed", "chip": "nrf52840"}
   },
   "note": "Two flash paths on two existing built-but-unused backends: Nordic dongle via nrf_dfu (adafruit-nrfutil dfu serial -pkg butterfly-fwupgrade.zip), Makerdiary MDK via uf2 drag-drop (butterfly-mdk-fwupgrade.uf2). Do NOT bundle whad-client (host tool) — pip/host dependency, out of CC flash scope. VERIFY on real HW: nrf_dfu path shares chameleon/rnode_nrf's bench gate (zero prior HW-validated nrf_dfu consumers). All four inject/hijack paths are active TX -> danger lab-only; label the injection, never block. SHAs known from API but verify:."

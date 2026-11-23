@@ -244,6 +244,66 @@ def test_each_mayhem_build_reaches_hackrf_spiflash_with_its_own_member(monkeypat
     assert handed == {argv[3]: MAYHEM_BYTES[word]}
 
 
+# -- WHAD ButteRFly and RNode on the nRF52840 ------------------------------------------------------
+
+RNODE_NRF = ("rnode_firmware_heltec_t114.zip", "rnode_firmware_rak4631.zip",
+             "rnode_firmware_techo.zip")
+
+
+def nrfutil_was_handed(tools, package: bytes) -> None:
+    [(argv, handed)] = tools.started
+    assert argv[:4] == ["/usr/bin/adafruit-nrfutil", "dfu", "serial", "-pkg"]
+    assert argv[5:] == ["-p", PORT, "-b", "115200", "-fc", "0"]
+    assert handed == {argv[4]: package}
+
+
+def test_whad_butterfly_finds_its_package_for_the_nordic_dongle_alone(monkeypatch):
+    found = builds(monkeypatch, "whad_butterfly")
+
+    assert [(build["name"], build["chip"]) for build in found] == [
+        ("butterfly-fwupgrade.zip", "nrf52840")]
+
+
+def test_whad_butterfly_hands_nrfutil_its_package(monkeypatch, tools, tmp_path):
+    from tests.tool_file_vectors import nrf_package
+
+    package = nrf_package(tmp_path / "made.zip").read_bytes()
+    serve(monkeypatch, served("whad_butterfly", {"butterfly-fwupgrade.zip": package}))
+
+    assert flash("whad_butterfly") == FlashOutcome(True, wrote=True)
+    nrfutil_was_handed(tools, package)
+
+
+def test_rnode_on_the_nrf52840_finds_the_three_packages_its_boards_name(monkeypatch):
+    found = builds(monkeypatch, "rnode_nrf")
+
+    assert sorted((build["name"], build["chip"]) for build in found) == [
+        (name, "nrf52840") for name in RNODE_NRF]
+
+
+def test_rnode_on_the_nrf52840_with_no_build_named_asks_for_one_of_the_three(monkeypatch, tools):
+    serve(monkeypatch, served("rnode_nrf", {}))
+
+    outcome = flash("rnode_nrf")
+
+    assert outcome.wrote is False and outcome.message == (
+        "Nothing was written yet. This firmware has 3 builds for NRF52840. Choose the one for "
+        "your board and press Flash again.")
+    assert sorted(build["name"] for build in outcome.choose_from) == list(RNODE_NRF)
+    assert tools.started == []
+
+
+def test_a_named_rnode_package_is_handed_to_nrfutil(monkeypatch, tools, tmp_path):
+    from tests.tool_file_vectors import nrf_package
+
+    package = nrf_package(tmp_path / "made.zip").read_bytes()
+    serve(monkeypatch, served("rnode_nrf", {"rnode_firmware_rak4631.zip": package}))
+
+    assert flash("rnode_nrf", "rak4631") == FlashOutcome(True, wrote=True)
+    nrfutil_was_handed(tools, package)
+    assert os.path.basename(tools.started[0][0][4]) == "rnode_firmware_rak4631.zip"
+
+
 def test_the_z_stack_dongle_is_named_as_the_tool_that_flashes_it_names_it():
     """cc2538-bsl's README calls the CC2652P dongle "SONOFF Zigbee 3.0 USB Dongle Plus" and
     its model "ZBDongle-P"."""
