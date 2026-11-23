@@ -221,7 +221,7 @@ const KEPT = { kept: true, path: 'C:\\Users\\ace\\.cyber-controller\\audit-trail
 test('the card says where the log is, how large, that it is not encrypted, and how much is shown', () => {
   assert.deepEqual(log.summary(KEPT), [
     'Kept in C:\\Users\\ace\\.cyber-controller\\audit-trail.jsonl',
-    'Size: 32 KB of at most 16 MB. When it is full, the oldest records go.',
+    'Size: 32 KB of at most 16 MB. When it is full, nothing more is written until its oldest file is deleted or it is cleared.',
     log.PLAIN,
     'Shown: all 1 record, newest first.']);
   assert.match(log.PLAIN, /not encrypted/);
