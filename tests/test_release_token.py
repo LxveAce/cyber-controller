@@ -121,3 +121,48 @@ def test_a_file_is_asked_for_with_no_token(monkeypatch, tmp_path):
     assert open(path, "rb").read() == b"THE FILE"
     assert wire.tokens() == [("github.com", None),
                              ("release-assets.githubusercontent.com", None)]
+
+
+def test_a_request_says_what_asks(monkeypatch):
+    wire = Wire(monkeypatch, {"api.github.com": answer("200 OK", b"{}")})
+
+    flash_core._http_get(API)
+
+    ((_host, headers),) = wire.sent
+    assert headers["User-Agent"] == flash_core._UA["User-Agent"]
+
+
+def test_the_token_of_github_goes_before_the_token_of_the_cli(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "the-first")
+    monkeypatch.setenv("GH_TOKEN", "the-second")
+    wire = Wire(monkeypatch, {"api.github.com": answer("200 OK", b"{}")})
+
+    flash_core._http_get(API)
+
+    assert wire.tokens() == [("api.github.com", "Bearer the-first")]
+
+
+def test_the_token_goes_to_no_address_that_only_names_the_api(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "a-token-of-a-test")
+    wire = Wire(monkeypatch, {"github.com": answer("200 OK", b"{}")})
+
+    flash_core._http_get("https://github.com/someone/firmware?from=api.github.com/repos")
+
+    assert wire.tokens() == [("github.com", None)]
+
+
+def test_a_request_waits_30_seconds_at_most(monkeypatch):
+    from tests.github_stand_in import Answer
+
+    waited: list = []
+
+    class Opener:
+        def open(self, request, timeout=None):
+            waited.append(timeout)
+            return Answer(b"{}")
+
+    monkeypatch.setattr(flash_core, "_OPENER", Opener())
+
+    flash_core._http_get(API)
+
+    assert waited == [30]
