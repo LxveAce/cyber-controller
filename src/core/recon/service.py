@@ -36,8 +36,8 @@ HOSTS_SAVE_INTERVAL_S = 5.0
 FINAL_SAVE_TRIES = 5
 FINAL_SAVE_PAUSE_S = 0.2
 #: The hosts and the sightings of a running scan are written from the thread that reads its
-#: engine's or its board's lines, so a refused write is tried again only this often and this
-#: far apart.
+#: engine's or its board's lines, so in an attempt a refused write is tried again only this
+#: often and this far apart.
 PERIODIC_SAVE_TRIES = 3
 PERIODIC_SAVE_PAUSE_S = 0.05
 
@@ -55,7 +55,7 @@ class _Live:
     scan: Scan
     output: BinaryIO
     began: float           # the service's clock when the scan started
-    saved_at: float        # the service's clock when the hosts were last written
+    tried_at: float        # the service's clock when the hosts were last tried to be written
     cancel: threading.Event = field(default_factory=threading.Event)
     progress: dict | None = None
     #: For a radio job: the port of its board, which takes no second job while this one runs.
@@ -289,25 +289,25 @@ class ReconService:
             return True
 
     def _save_now_and_then(self, live: _Live, what: str, save: Callable[[], None]) -> None:
-        """*save* writes what a running scan has found so far, once the time between two writes
-        has passed. A write the system refuses is tried again a few times with a short wait. One
-        that still fails is said in the log and loses nothing: what was found is in memory, and
-        the next write has it. The time of the last write stays, so that the next one comes at
-        the next thing found and not an interval later."""
-        if self._clock() - live.saved_at < HOSTS_SAVE_INTERVAL_S:
+        """*save* writes what a running scan has found so far, once in an interval, whether the
+        last write was made or not. A write the system refuses is tried again a few times with
+        a short wait, so a disk that keeps refusing costs those tries once in an interval and
+        not at every thing found. One that still fails is said in the log and loses nothing:
+        what was found is in memory, and the next attempt has it."""
+        now = self._clock()
+        if now - live.tried_at < HOSTS_SAVE_INTERVAL_S:
             return
+        live.tried_at = now
         for attempt in range(PERIODIC_SAVE_TRIES):
             try:
                 save()
+                return
             except OSError:
                 if attempt == PERIODIC_SAVE_TRIES - 1:
                     log.warning("scan %s: %s so far could not be saved", live.scan.id, what,
                                 exc_info=True)
                 else:
                     time.sleep(PERIODIC_SAVE_PAUSE_S)
-            else:
-                live.saved_at = self._clock()
-                return
 
     def _save_sightings(self, live: _Live) -> None:
         if live.survey is not None:

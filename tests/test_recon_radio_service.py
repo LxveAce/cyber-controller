@@ -401,8 +401,24 @@ def test_a_save_that_stays_refused_is_said_and_the_next_one_carries_what_it_miss
         wait_until(lambda: not service._live)
 
 
-def test_a_save_that_stays_refused_is_tried_again_at_the_next_row_and_not_an_interval_later(
-        tmp_path, boards, waits):
+def test_a_row_heard_after_a_save_waits_for_the_next_interval(tmp_path, boards, waits):
+    ticks = [0.0]
+    service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks)
+    try:
+        boards.hear("SIM7", *an_ap(3))          # the clock has not moved since the save
+        wait_until(lambda: len(seen(service, scan_id)) == 3)
+
+        assert saves.handed == [2], "no second write inside the interval"
+
+        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 4)
+
+        assert saves.written == [2, 4]
+    finally:
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+def test_a_save_that_stays_refused_is_tried_again_once_in_an_interval(tmp_path, boards, waits):
     ticks = [0.0]
     service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks, refuse=(2, 3, 4))
     try:
@@ -412,7 +428,13 @@ def test_a_save_that_stays_refused_is_tried_again_at_the_next_row_and_not_an_int
         boards.hear("SIM7", *an_ap(4))          # the clock has not moved since
         wait_until(lambda: len(seen(service, scan_id)) == 4)
 
-        assert saves.handed == [2, 3, 3, 3, 4] and saves.written == [2, 4]
+        assert saves.handed == [2, 3, 3, 3], "no try at all inside the interval"
+        assert waits == [0.05, 0.05]
+
+        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 5)
+
+        assert saves.handed == [2, 3, 3, 3, 5] and saves.written == [2, 5], (
+            "one try in the next interval, with every row heard since in it")
     finally:
         service.cancel_all()
         wait_until(lambda: not service._live)

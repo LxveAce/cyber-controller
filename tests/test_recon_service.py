@@ -338,23 +338,42 @@ def test_hosts_that_the_system_refuses_for_a_moment_are_written_on_a_later_try(
         wait_for(service, scan_id, "done")
 
 
-def test_hosts_that_stay_refused_are_said_and_the_next_host_is_written_at_once(
+def test_a_host_found_after_a_write_waits_for_the_next_interval(tmp_path, engine, waits):
+    service, writes, scan_id, ticks = a_scan_that_runs_on_a_clock_the_test_owns(tmp_path, engine)
+
+    an_engine_finds(service, scan_id, "10.0.0.1")
+    an_engine_finds(service, scan_id, "10.0.0.2")       # the clock has not moved since
+
+    assert writes.handed == [1], "one write, and none for the host that came in the same interval"
+    ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+    an_engine_finds(service, scan_id, "10.0.0.3")
+
+    assert writes.written == [1, 3]
+
+
+def test_hosts_that_stay_refused_are_said_and_tried_again_once_in_an_interval(
         tmp_path, engine, waits, caplog):
-    service, writes, scan_id, _ticks = a_scan_that_runs_on_a_clock_the_test_owns(
+    service, writes, scan_id, ticks = a_scan_that_runs_on_a_clock_the_test_owns(
         tmp_path, engine, refuse=(1, 2, 3))
     with caplog.at_level("WARNING", logger=service_module.log.name):
         an_engine_finds(service, scan_id, "10.0.0.1")
 
-    assert writes.handed == [1, 1, 1] and writes.written == []
-    assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
-    assert [r.getMessage() for r in caplog.records] == [
-        f"scan {scan_id}: hosts so far could not be saved"]
-    assert isinstance(caplog.records[0].exc_info[1], OSError)
+        assert writes.handed == [1, 1, 1] and writes.written == []
+        assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
+        assert [r.getMessage() for r in caplog.records] == [
+            f"scan {scan_id}: hosts so far could not be saved"]
+        assert isinstance(caplog.records[0].exc_info[1], OSError)
 
-    an_engine_finds(service, scan_id, "10.0.0.2")       # the clock has not moved since
+        an_engine_finds(service, scan_id, "10.0.0.2")       # the clock has not moved since
 
-    assert writes.handed == [1, 1, 1, 2] and writes.written == [2], (
-        "the time of the last write did not move, so this host was written at once, with the first")
+        assert writes.handed == [1, 1, 1], "no try at all inside the interval"
+        assert len(caplog.records) == 1 and waits == [0.05, 0.05]
+
+    ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+    an_engine_finds(service, scan_id, "10.0.0.3")
+
+    assert writes.handed == [1, 1, 1, 3] and writes.written == [3], (
+        "one try in the next interval, with the hosts found since in it")
     engine.release.set()
     wait_for(service, scan_id, "done")
 
