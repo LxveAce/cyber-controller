@@ -21,6 +21,8 @@ from src.ui.web.gate_api import asked_here, proved, refusals, sent
 SHOWN = 200
 FULL = ("The activity log is full. Nothing more is written to it until its oldest file is "
         "deleted or it is cleared.")
+NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on disk. The system "
+               "said: {}.")
 
 
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
@@ -30,12 +32,13 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
     def picture() -> dict:
         if trail is None:
             return {"kept": False}
-        full = trail.full
+        full, why = trail.full, trail.count_not_on_disk()
+        said = ([FULL] if full else []) + ([NOT_ON_DISK.format(why)] if why is not None else [])
         return {
             "files": trail.described_files(),
             "full": full,
             "not_written": trail.not_written(),
-            "message": FULL if full else None,
+            "message": " ".join(said) or None,
             "kept": True,
             "path": str(trail.path) if trail.path is not None else None,
             "bytes": trail.size(),
