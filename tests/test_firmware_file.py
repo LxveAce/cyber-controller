@@ -837,4 +837,6 @@ def test_either_of_the_two_records_at_0x9000_or_later_is_a_partition_like_any_ot
 
 
 def test_either_of_the_two_records_at_0x9000_or_later_holds_something_or_makes_no_table():
-    assert flash_core.partitions_end(listing(VectorPartition("bootloader", 2, 0, 0x9000, 0))) is None
+    empty = VectorPartition("bootloader", 2, 0, 0x9000, 0)
+
+    assert flash_core.partitions_end(listing(empty)) is None
