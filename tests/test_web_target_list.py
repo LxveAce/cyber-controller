@@ -80,6 +80,88 @@ def test_the_state_needs_a_session():
     assert rig.app.test_client().get("/api/targets/state").status_code == 401
 
 
+TOKEN = {"X-CSRF-Token": "tok"}
+
+
+def test_one_target_is_removed_by_its_key_and_recorded():
+    rig = Rig()
+    for n in range(3):
+        rig.pool.add(_ap(n))
+
+    answer = rig.client.delete(f"/api/targets/{_ap(1).key}", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"removed": _ap(1).key})
+    assert [t.key for t in rig.pool.all()] == [_ap(0).key, _ap(2).key]
+    assert rig.records.made == [("target_removed", {"user": "admin", "key": _ap(1).key})]
+
+
+def test_a_key_the_list_does_not_hold_is_404_with_words():
+    rig = Rig()
+    rig.pool.add(_ap(0))
+
+    answer = rig.client.delete(f"/api/targets/{_ap(5).key}", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (
+        404, {"error": f"There is no target {_ap(5).key}."})
+    assert rig.pool.count == 1
+    assert rig.records.made == []
+
+
+def test_a_removal_needs_the_request_token():
+    rig = Rig()
+    rig.pool.add(_ap(0))
+
+    answer = rig.client.delete(f"/api/targets/{_ap(0).key}")
+
+    assert answer.status_code == 403
+    assert rig.pool.count == 1
+    assert rig.records.made == []
+
+
+def test_a_removal_needs_a_session():
+    rig = Rig()
+    rig.pool.add(_ap(0))
+
+    answer = rig.app.test_client().delete(f"/api/targets/{_ap(0).key}", headers=TOKEN)
+
+    assert answer.status_code == 401
+    assert rig.pool.count == 1
+
+
+def test_a_key_in_another_case_removes_the_target_the_list_holds():
+    rig = Rig()
+    rig.pool.add(Target(mac="02:aa:bb:cc:dd:ee", target_type=TargetType.BLE))
+
+    answer = rig.client.delete("/api/targets/ble:02:AA:BB:CC:DD:EE", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"removed": "ble:02:aa:bb:cc:dd:ee"})
+    assert rig.pool.count == 0
+    assert rig.records.made == [("target_removed", {"user": "admin",
+                                                    "key": "ble:02:aa:bb:cc:dd:ee"})]
+
+
+def test_a_key_with_a_slash_in_it_is_removed():
+    rig = Rig()
+    rig.pool.add(Target(mac="idx:/dev/ttyUSB0:3", target_type=TargetType.AP))
+
+    answer = rig.client.delete("/api/targets/ap:idx:/dev/ttyUSB0:3", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"removed": "ap:idx:/dev/ttyUSB0:3"})
+    assert rig.pool.count == 0
+
+
+def test_a_removal_from_a_full_list_makes_room_for_the_next_target():
+    rig = Rig()
+    _fill(rig.pool)
+    rig.pool.add(_ap(5000))
+
+    rig.client.delete(f"/api/targets/{_ap(0).key}", headers=TOKEN)
+
+    assert rig.pool.add(_ap(5001)) is True
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": 5000, "limit": 5000, "refused": 1, "full": True, "message": FULL}
+
+
 def test_the_targets_are_still_a_list():
     rig = Rig()
     _fill(rig.pool)

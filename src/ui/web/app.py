@@ -3189,6 +3189,17 @@ def create_app(
             state["message"] = TARGETS_FULL.format(state["limit"])
         return jsonify(state)
 
+    @app.route("/api/targets/<path:key>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_target_remove(key: str):
+        """Remove one target from the list by its key, spelt as the list does or not."""
+        removed = target_pool.remove(key)
+        if removed is None:
+            return jsonify({"error": f"There is no target {key}."}), 404
+        _audit("target_removed", user=session.get("user"), key=removed.key)
+        return jsonify({"removed": removed.key})
+
     @app.route("/api/ble-observations")
     @requires_auth
     def api_ble_observations():
