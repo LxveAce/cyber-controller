@@ -225,16 +225,23 @@ def test_a_verb_sent_bare_is_still_sent_when_confirmed():
         assert port.wire == [line], name
 
 
-def test_flipper_s_bare_subghz_tx_is_not_said_to_only_print_its_usage():
+def test_flipper_s_bare_subghz_tx_is_offered_as_the_test_signal_it_sends():
     # Flipper subghz_cli.c:171-193: with no arguments `subghz tx` keeps its defaults (key
-    # 0x74BADE, 433.92 MHz) and transmits them; usage is printed only for arguments that fail.
+    # 0x74BADE, 433.92 MHz, te 403, repeat 10) and transmits them; usage is printed only for
+    # arguments that fail to parse. It replays nothing the app heard.
     signal = Target(mac="433920000", target_type=TargetType.SUBGHZ, device_source="COM5")
 
-    replay = _offered(signal, ("COM5", "flipper"))["COM5"]["SubGHz Replay"]
+    offered = _offered(signal, ("COM5", "flipper"))["COM5"]
 
-    assert replay.lines == ("subghz tx",)
-    assert PRINTS_USAGE not in replay.description
-    assert replay.needs_argument is False
+    assert list(offered) == ["SubGHz Test Signal"]
+    test_signal = offered["SubGHz Test Signal"]
+    assert test_signal.lines == ("subghz tx",)
+    assert test_signal.description == (
+        "Sends the Flipper's built-in test signal: a fixed Princeton key at 433.92 MHz, ten "
+        "times. It is not a replay of a captured signal.")
+    assert test_signal.category is ActionCategory.ATTACK
+    assert test_signal.danger == "lab-only"
+    assert test_signal.needs_argument is False
 
 
 # ── A value that cannot be sent ───────────────────────────────────────

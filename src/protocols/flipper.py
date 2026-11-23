@@ -299,7 +299,10 @@ class FlipperProtocol(BaseProtocol):
 
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.SUBGHZ: [
-        TargetAction("SubGHz Replay", "subghz tx", "Replay SubGHz signal via Flipper", ActionCategory.ATTACK),
+        TargetAction("SubGHz Test Signal", "subghz tx",
+                     "Sends the Flipper's built-in test signal: a fixed Princeton key at "
+                     "433.92 MHz, ten times. It is not a replay of a captured signal.",
+                     ActionCategory.ATTACK),
     ],
     # No NFC target action: nfc emulate no-ops as a one-liner (the flipper nfc CLI is an interactive
     # sub-REPL, nfc_cli.c:107). NFC is reached via the bare nfc REPL-entry command, not a target action.
