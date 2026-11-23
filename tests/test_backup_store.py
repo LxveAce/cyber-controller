@@ -277,3 +277,23 @@ def test_what_there_is_of_a_backup_that_failed_goes_with_its_name(what):
 
     assert os.listdir(backup.folder()) == []
     assert backup.new_path("esp32", now=A_TIME) == path
+
+
+# -- a backup that goes away ----------------------------------------------------------------------
+
+def test_a_backup_that_goes_away_while_the_list_is_made_is_left_out(monkeypatch):
+    """A delete, or a backup that failed and removes its own file, after the folder was read."""
+    a_backup("gone.bin", chip="esp32")
+    a_backup("stays.bin", chip="esp32")
+    listed = os.listdir
+
+    def meanwhile(path):
+        names = listed(path)
+        for gone in ("gone.bin", "gone.bin.meta"):
+            if gone in names:
+                os.remove(os.path.join(path, gone))
+        return sorted(names)
+
+    monkeypatch.setattr(backup.os, "listdir", meanwhile)
+
+    assert [row["name"] for row in backup.known()] == ["stays.bin"]
