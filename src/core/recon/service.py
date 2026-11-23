@@ -313,7 +313,8 @@ class ReconService:
         with self._lock:
             if live.survey.take(event_type, data, self._now().isoformat()) is None:
                 return False
-            self._save_now_and_then(live, "sightings", lambda: self._save_sightings(live))
+            self._save_now_and_then(
+                live, "sightings", lambda: self._save_sightings(live.scan.id, live.survey))
             return True
 
     def _save_now_and_then(self, live: _Live, what: str, save: Callable[[], None]) -> None:
@@ -331,17 +332,43 @@ class ReconService:
         for attempt in range(PERIODIC_SAVE_TRIES):
             try:
                 save()
-                return
             except OSError:
                 if attempt == PERIODIC_SAVE_TRIES - 1:
                     log.warning("scan %s: %s so far could not be saved", live.scan.id, what,
                                 exc_info=True)
                 else:
                     time.sleep(PERIODIC_SAVE_PAUSE_S)
+            else:
+                self._try_unsaved_scans()
+                return
 
-    def _save_sightings(self, live: _Live) -> None:
-        if live.survey is not None:
-            self.store.save_sightings(live.scan.id, live.survey.sightings, live.survey.not_kept)
+    def _save_sightings(self, scan_id: str, survey: SurveyLog | None) -> None:
+        if survey is not None:
+            self.store.save_sightings(scan_id, survey.sightings, survey.not_kept)
+
+    def _try_unsaved_scans(self) -> list[Scan]:
+        """One try for each scan that ended and could not be saved, now that a save of
+        another has been made. Nothing waits. Returns the scans that are still not saved."""
+        still = []
+        for scan_id in list(self._unsaved):
+            scan = self._try_unsaved(scan_id)
+            if not scan.saved:
+                still.append(scan)
+        return still
+
+    def _try_unsaved(self, scan_id: str) -> Scan:
+        """One try to save a scan that ended and could not be saved. A scan that is saved is no
+        longer held. The record comes back as it is after the try."""
+        held = self._unsaved[scan_id]
+        saved = replace(held.scan, saved=True, problem="")
+        try:
+            self._save_sightings(scan_id, held.survey)
+            self.store.save(saved)
+        except OSError as error:
+            held.scan = _not_saved(saved, error)
+            return self._copy(held)
+        del self._unsaved[scan_id]
+        return saved
 
     def _on_progress(self, live: _Live, value) -> None:
         with self._lock:
@@ -375,8 +402,9 @@ class ReconService:
             try:
                 for attempt in range(FINAL_SAVE_TRIES):
                     try:
-                        self._save_sightings(live)
+                        self._save_sightings(started.id, live.survey)
                         self.store.save(final)
+                        self._try_unsaved_scans()
                         break
                     except OSError as error:
                         if attempt == FINAL_SAVE_TRIES - 1:
@@ -472,6 +500,13 @@ class ReconService:
         with self._lock:
             for live in self._live.values():
                 live.cancel.set()
+
+    def close(self) -> None:
+        """Try once more to save each scan that could not be saved, as the app closes. What
+        still cannot be saved is said in the log, and is lost with the app."""
+        with self._lock:
+            for scan in self._try_unsaved_scans():
+                log.warning("scan %s: the result could not be saved when the app closed", scan.id)
 
     def delete(self, scan_id: str) -> None:
         with self._lock:

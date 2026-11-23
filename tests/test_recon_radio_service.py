@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -559,22 +560,25 @@ def test_a_deleted_survey_takes_its_sightings_with_it(service, boards, tmp_path)
 
 def a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards):
     """Two rows are heard and saved. Then the disk refuses every write, three more rows are
-    heard, and the survey is stopped. Returns the service and the scan's id once it has ended."""
+    heard, and the survey is stopped. Returns the service, the scan's id once it has ended, and
+    the stand-ins on its store's writes of the sightings and of the scan. Setting their
+    ``refuse`` to () has the disk take writes again."""
     ticks = [0.0]
-    service, saves, scan_id = a_survey_with_a_saved_file(
+    service, sightings, scan_id = a_survey_with_a_saved_file(
         tmp_path, boards, ticks, refuse=range(2, 10_000))
-    StoreWrites(service.store, "save", lambda scan, output=None: scan, refuse=range(1, 10_000))
+    scans = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                        refuse=range(1, 10_000))
     for number in (3, 4, 5):
         boards.hear("SIM7", *an_ap(number))
     wait_until(lambda: len(seen(service, scan_id)) == 5)
     assert service.cancel(scan_id) is True
     wait_until(lambda: scan_id not in service._live)
-    return service, scan_id
+    return service, scan_id, sightings, scans
 
 
 def test_a_survey_whose_last_save_is_refused_keeps_everything_it_heard(tmp_path, boards, waits):
-    service, scan_id = a_survey_that_ended_with_every_write_refused_after_the_first(
-        tmp_path, boards)
+    service, scan_id, _sightings, _scans = (
+        a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards))
 
     scan, progress = service.get(scan_id)
     assert (scan.state, scan.message, progress) == ("done", "", None)
@@ -583,3 +587,22 @@ def test_a_survey_whose_last_save_is_refused_keeps_everything_it_heard(tmp_path,
         f"02:00:00:aa:bb:{number:02x}" for number in (1, 2, 3, 4, 5)], (
         "not only the two rows of the last save that was made")
     assert [(listed.id, listed.state) for listed in service.list()] == [(scan_id, "done")]
+
+
+def test_a_survey_that_was_kept_is_saved_when_another_scan_is_saved(tmp_path, boards, waits):
+    service, scan_id, sightings, scans = (
+        a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards))
+    before = service.get(scan_id)[0]
+    sightings.refuse = scans.refuse = ()
+
+    other = service.start_radio_survey("SIM7", "wifi", None)
+    wait_until(lambda: boards.watched() == 1)
+    assert service.cancel(other.id) is True
+    wait_until(lambda: other.id not in service._live)
+
+    assert scan_id not in service._unsaved
+    again = ReconService(ScanStore(tmp_path / "scans"), boards=boards)
+    assert again.get(scan_id)[0] == replace(before, saved=True, problem="")
+    assert [one.address for one in again.sightings(scan_id)[0]] == [
+        f"02:00:00:aa:bb:{number:02x}" for number in (1, 2, 3, 4, 5)]
+    assert service.get(scan_id)[0].saved is True
