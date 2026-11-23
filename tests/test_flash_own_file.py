@@ -1034,3 +1034,26 @@ def test_a_file_at_a_place_is_said_to_be_written_when_its_write_begins(bench):
     assert b.flash(place="0x9000").ok is True
     begins = b.lines.index("[file] mine.bin is written as it is, from 0x9000 on")
     assert b.lines[begins + 1] == f"Writing at 0x00009000 [{' ' * 30}]   0.0% 0/3072 bytes... "
+
+
+# -- what the second run of the mutations asked for -----------------------------------------------
+
+def test_a_whole_image_for_a_classic_esp32_at_0x0_is_held_to_the_header_0x1000_into_it(bench):
+    """Its bootloader lies 0x1000 into the image, with a place as without one."""
+    kept(whole("esp32", 4 * MIB)[:0x1003] + bytes([(4 << 4) | 0x0F]) +
+         whole("esp32", 4 * MIB)[0x1004:])
+    b = bench(board=("esp32", 4))
+
+    outcome = b.flash(place="0x0")
+
+    assert (outcome.wrote, b.ran) == (False, [])
+    assert "needs 16MB of flash and the board has 4MB" in outcome.message
+
+
+def test_only_a_whole_image_at_0x0_is_held_against_the_board_and_any_other_file_is_bytes(bench):
+    """An app there says 16MB in the place where a bootloader's header says the size."""
+    kept(esp_image_bytes(kind="app", chip_id=9, flash_size_code=4))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash(place="0x0").ok is True
+    assert b.ran == [written_as_it_is(b.copy, "0x0")]
