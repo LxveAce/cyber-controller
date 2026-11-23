@@ -85,25 +85,6 @@ def classify(profile: dict) -> dict:
     }
 
 
-def schema_mismatch(profile: dict) -> str | None:
-    """Static: does a github_release profile use resolver_params the github_release resolver can't
-    handle? Such a profile resolves to zero assets (or crashes) NOT because the upstream is
-    source-only, but because its schema was authored for a different resolver. Telling this apart
-    from a genuinely assetless upstream is the lesson sniffle/zstack/whad_butterfly taught."""
-    if profile.get("resolver") != "github_release":
-        return None
-    p = profile.get("resolver_params", {})
-    if isinstance(p.get("assets"), list):
-        return "resolver_params has a per-board 'assets' array the github_release resolver ignores"
-    am = p.get("asset_match")
-    if am is not None and not isinstance(am, dict):
-        return f"asset_match is a {type(am).__name__}, not an object"
-    api = str(p.get("api_url", "")).rstrip("/")
-    if api.endswith("/releases"):
-        return "api_url points at /releases (a list) not /releases/latest or /releases/tags/<tag>"
-    return None
-
-
 def _head(url: str, timeout: float = 15.0) -> int:
     """HEAD a download URL (follows redirects to the CDN). Returns the HTTP status, 0 on error."""
     if not url:
@@ -124,6 +105,7 @@ def check_reachability(profile: dict) -> tuple[str, str]:
     # never needs CC deps. `import a.b.c as fc` would bind by attribute access and load the real
     # module even when a fake is in sys.modules.
     fc = importlib.import_module("src.core.flash_core")
+    from src.core import profile_loader
 
     resolver = profile.get("resolver")
     if resolver is None:
@@ -131,9 +113,11 @@ def check_reachability(profile: dict) -> tuple[str, str]:
     if resolver == "local":
         return ("LOCAL", "bundled/local asset")
     if resolver == "github_release":
-        mismatch = schema_mismatch(profile)
-        if mismatch:
-            return ("SCHEMA-MISMATCH", mismatch)
+        # A profile written for another resolver finds no file whatever upstream publishes, so it
+        # is told apart from an upstream that publishes none, and nothing is fetched for it.
+        no_file = profile_loader.why_no_file(profile)
+        if no_file:
+            return ("SCHEMA-MISMATCH", f"{no_file.key}: {no_file.reason}")
         try:
             tag, assets = fc._resolve_github(profile)
         except urllib.error.HTTPError as exc:

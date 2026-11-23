@@ -98,40 +98,57 @@ def test_all_real_profiles_classify_offline():
 
 
 # --------------------------------------------------------------------------- schema mismatch
+# A profile that can find no file of its release is told by the app's own check
+# (profile_loader.why_no_file), before any resolver is asked.
 
-def test_schema_mismatch_flags_per_board_assets_array():
-    # whad_butterfly class: a top-level per-board `assets` array under github_release.
-    reason = audit_mod.schema_mismatch(
-        {"resolver": "github_release", "resolver_params": {"api_url": "u", "assets": [{}]}})
-    assert reason and "assets" in reason
+WHICH_FILE = "The app cannot tell which file of the release to download for this firmware."
 
 
-def test_schema_mismatch_flags_string_asset_match():
-    # sniffle class: asset_match as a bare template string.
-    reason = audit_mod.schema_mismatch(
-        {"resolver": "github_release",
-         "resolver_params": {"api_url": "u/releases/latest", "asset_match": "sniffle_<chip>.hex"}})
-    assert reason and "asset_match" in reason
+def _no_resolver(monkeypatch):
+    def asked(cfg):
+        pytest.fail("the release was asked for")
+
+    _fake_flash_core(monkeypatch, github=asked, pinned=asked)
 
 
-def test_schema_mismatch_flags_releases_list_url():
-    # zstack class: api_url points at /releases (a list).
-    reason = audit_mod.schema_mismatch(
-        {"resolver": "github_release", "resolver_params": {"api_url": "https://x/repos/y/releases"}})
-    assert reason and "/releases" in reason
+@pytest.mark.parametrize("params, key", [
+    ({"api_url": "u/releases/latest", "assets": [{}]}, "resolver_params.assets"),
+    ({"api_url": "u/releases/latest", "asset_match": "sniffle_<chip>.hex"},
+     "resolver_params.asset_match"),
+    ({"api_url": "https://x/repos/y/releases"}, "resolver_params.api_url"),
+    ({"api_url": "u/releases/latest", "chip_map": {"cc2652p1": "sniffle_cc2652p1.hex"}},
+     "resolver_params.chip_map"),
+], ids=["a list of assets", "words for asset_match", "the list of releases",
+        "a table for chip_map"])
+def test_a_profile_that_can_find_no_file_is_a_schema_mismatch_without_network(
+        monkeypatch, params, key):
+    _no_resolver(monkeypatch)
+
+    verdict = audit_mod.check_reachability({"resolver": "github_release",
+                                            "resolver_params": params})
+
+    assert verdict == ("SCHEMA-MISMATCH", f"{key}: {WHICH_FILE}")
 
 
-def test_schema_mismatch_none_for_well_formed():
-    # A normal github_release profile (dict asset_match, /releases/latest) is NOT a mismatch.
+def test_a_well_formed_release_of_github_is_asked_for(monkeypatch):
+    _fake_flash_core(monkeypatch, github=lambda cfg: ("v3.7", [{"name": "fw.bin", "url": "u"}]))
     ok = {"resolver": "github_release",
           "resolver_params": {"api_url": "u/releases/latest",
                               "asset_match": {"include_suffixes": [".bin"]}}}
-    assert audit_mod.schema_mismatch(ok) is None
-    assert audit_mod.schema_mismatch({"resolver": "pinned_release"}) is None
+
+    assert audit_mod.check_reachability(ok) == ("OK", "1 asset(s) @ tag v3.7")
+    assert not hasattr(audit_mod, "schema_mismatch")
 
 
-def test_check_reachability_returns_schema_mismatch_without_network():
-    # A mismatched profile is caught statically -> no resolver call, no network.
-    verdict, _ = audit_mod.check_reachability(
-        {"resolver": "github_release", "resolver_params": {"api_url": "u", "assets": [{}]}})
-    assert verdict == "SCHEMA-MISMATCH"
+def test_over_the_shipped_profiles_the_mismatches_are_those_the_app_finds_no_file_for(
+        monkeypatch):
+    from src.core import profile_loader
+
+    _fake_flash_core(monkeypatch)
+    profiles = [p for p in audit_mod.load_profiles() if p.get("resolver") == "github_release"]
+
+    mismatched = {p["id"] for p in profiles
+                  if audit_mod.check_reachability(p)[0] == "SCHEMA-MISMATCH"}
+
+    assert mismatched == {p["id"] for p in profiles if profile_loader.why_no_file(p)}
+    assert mismatched == {"sniffle", "whad_butterfly", "zstack_coordinator"}
