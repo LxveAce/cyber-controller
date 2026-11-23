@@ -7,6 +7,9 @@ one-file build does with esptool.
 
 Every run is made on a thread of its own, so that a run that hangs fails its test and not the
 suite. Every process a tool says it started is ended when its test is over.
+
+No test waits for the machine's clock. A tool that goes silent is cut on the runner's clock,
+which the test holds, once the tool has printed what the test waits for.
 """
 from __future__ import annotations
 
@@ -16,14 +19,18 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import psutil
 import pytest
 
 from src.core import flash_core, tool_process
 
-#: What a child of a tool runs: it sleeps far longer than any test.
-SLEEPS = "import time; time.sleep(120)"
+#: How long a tool or its child sleeps here, far longer than ``bounded`` lets a run take: a run
+#: that waited for one fails its test.
+LONG = 600
+#: What a child of a tool runs.
+SLEEPS = f"import time; time.sleep({LONG})"
 #: The name the runner calls a tool that is a Python.
 PYTHON = os.path.basename(sys.executable)
 PORT = "PORT-OF-A-TEST"
@@ -55,14 +62,61 @@ def started(lines) -> list:
     return [int(number) for number in said[0].split()[1:]] if said else []
 
 
+class Clock:
+    """The runner's clock, in the test's hand: it stands still until the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(seconds)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    held = Clock()
+    monkeypatch.setattr(tool_process, "time", held)
+    return held
+
+
+@pytest.fixture
+def cut_after(monkeypatch, clock):
+    """``cut_after(pattern)``: once the tool has printed a line that *pattern* finds, the
+    runner's clock moves past every limit on silence the next time the runner finds nothing
+    to read. Before that it stands still. So the tool is cut after that line, and never
+    before it, however long the machine takes to start a Python."""
+    read = tool_process._bytes_from
+
+    def after(pattern: str) -> None:
+        heard = bytearray()
+
+        def bytes_from(output):
+            chunk = read(output)
+            if chunk:
+                heard.extend(chunk)
+            elif chunk is None and re.search(pattern, heard.decode("utf-8", "replace")
+                                             .replace("\r\n", "\n")):
+                clock.now += tool_process.TOOL_SILENCE
+            return chunk
+
+        monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+
+    return after
+
+
 @pytest.fixture
 def bounded():
     """``bounded(call, within)`` calls *call* on a thread of its own and gives what it gave,
-    or raises what it raised. A call that takes longer than *within* seconds fails the test.
-    Every process a line handed to ``bounded.lines`` names is ended at the end of the test."""
+    or raises what it raised. A call that takes longer than *within* seconds has hung, and
+    fails the test: no run here takes that long, however loaded the machine is. Every process
+    a line handed to ``bounded.lines`` names is ended at the end of the test."""
     lines: list = []
 
-    def call(function, within: float = 30.0):
+    def call(function, within: float = 120.0):
         result: dict = {}
 
         def target():
@@ -96,7 +150,7 @@ def test_a_tool_and_its_child_are_ended_when_what_reads_the_tool_fails(bounded):
         if line.startswith("started "):
             raise RuntimeError("the page went away")
 
-    code = bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"), on_line))
+    code = bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS), on_line))
 
     assert code == -1 and bounded.lines[-1] == "[error] the page went away"
     assert [running(pid) for pid in started(bounded.lines)] == [False, False]
@@ -110,21 +164,19 @@ def test_a_tool_and_its_child_are_ended_on_an_interrupt(bounded):
             raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"), on_line))
+        bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS), on_line))
 
     assert [running(pid) for pid in started(bounded.lines)] == [False, False]
 
 
 def test_a_child_that_holds_the_output_open_does_not_hold_the_run(bounded):
     """The tool ended. A child it started inherited its output and sleeps. The run used to read
-    until every holder of the output had closed it."""
-    began = time.monotonic()
-
+    until every holder of the output had closed it, and the child sleeps longer than
+    ``bounded`` lets the run take."""
     code = bounded(lambda: flash_core._run_stream(
-        starts_a_child(holding_the_output=True), bounded.lines.append), within=20)
+        starts_a_child(holding_the_output=True), bounded.lines.append))
 
     assert code == 0 and bounded.lines[-1] == "[exit 0]"
-    assert time.monotonic() - began < tool_process.LEFT_OPEN + 5
     tool_pid, child = started(bounded.lines)
     assert not running(child), "what the tool left holding its output is ended"
 
@@ -135,7 +187,7 @@ def test_what_a_tool_left_holding_its_output_is_said_when_it_was_not_seen_to_end
     monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
 
     code = bounded(lambda: flash_core._run_stream(
-        starts_a_child(holding_the_output=True), bounded.lines.append), within=20)
+        starts_a_child(holding_the_output=True), bounded.lines.append))
 
     assert code == 0
     assert bounded.lines[-2:] == [
@@ -180,9 +232,9 @@ def test_a_line_a_tool_prints_reaches_the_app_while_the_tool_goes_on(bounded):
         if line == "Erasing flash (this may take a while)...":
             raise RuntimeError("heard")
 
-    script = "import time\nprint('Erasing flash (this may take a while)...')\ntime.sleep(120)"
+    script = "print('Erasing flash (this may take a while)...')\n" + SLEEPS
 
-    assert bounded(lambda: flash_core._run_stream(tool(script), on_line), within=20) == -1
+    assert bounded(lambda: flash_core._run_stream(tool(script), on_line)) == -1
     assert flash_core._tool_environment()["PYTHONUNBUFFERED"] == "1"
 
 
@@ -195,15 +247,11 @@ def test_a_last_line_with_no_line_end_is_passed_on():
     assert lines[1:] == ["Hard resetting...", "[exit 0]"]
 
 
-def test_a_tool_whose_output_closed_as_it_ended_is_not_waited_for(bounded, monkeypatch):
+def test_a_tool_whose_output_closed_as_it_ended_is_not_waited_for(bounded, clock):
     """The wait for something a tool started that holds its output is for a tool whose
-    output is still open."""
-    monkeypatch.setattr(tool_process, "LEFT_OPEN", 60.0)
-    began = time.monotonic()
-
-    assert bounded(lambda: flash_core._run_stream(tool("print('done')"), bounded.lines.append),
-                   within=40) == 0
-    assert time.monotonic() - began < 20
+    output is still open. The runner's clock stands still here, so that wait would never end."""
+    assert bounded(lambda: flash_core._run_stream(tool("print('done')"),
+                                                  bounded.lines.append)) == 0
 
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="the job is Windows'")
@@ -262,48 +310,64 @@ def test_a_run_closes_the_pipe_it_read_the_tool_from():
 
 # -- the limit on silence -------------------------------------------------------------------------
 
-def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded, monkeypatch):
+def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded, cut_after):
     """A tool that hung held the port for good, and the work on it never ended."""
-    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    cut_after(r"started \d+ \d+\n")
 
-    code = bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"),
+    code = bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS),
                                                   bounded.lines.append))
 
     assert code is tool_process.SILENT and code == -1
     assert bounded.lines[-1] == (
-        f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.")
+        f"[ended] {PYTHON} printed nothing for 10 minutes, so the app ended it.")
     assert [running(pid) for pid in started(bounded.lines)] == [False, False]
 
 
-def test_bytes_with_no_line_end_are_no_silence(bounded, monkeypatch):
+def passed_on(monkeypatch, *reads):
+    """What ``_pass_on`` passes on, and whether it found the tool silent, for a tool whose
+    output gives *reads* one after the other: bytes, None for nothing yet, and b"" once it is
+    closed. The tool runs until the last read is made. The runner's clock moves on by nine
+    tenths of the limit each time bytes come, and at no other time."""
+    clock = Clock()
+    left = list(reads)
+
+    def bytes_from(output):
+        chunk = left.pop(0)
+        if chunk:
+            clock.now += 0.9 * tool_process.TOOL_SILENCE
+        return chunk
+
+    monkeypatch.setattr(tool_process, "time", clock)
+    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    tool_now = SimpleNamespace(output=None,
+                               process=SimpleNamespace(poll=lambda: None if left else 0))
+    lines: list = []
+    silent = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
+    return lines, silent
+
+
+def test_bytes_with_no_line_end_are_no_silence(monkeypatch):
     """esptool prints dots with no line end while it connects, and 4.7 draws the progress of a
-    read with backspaces and one line end when the read is over."""
-    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 2.0)
-    script = ("import sys, time\n"
-              "for _ in range(20):\n"
-              "    sys.stdout.write('.'); sys.stdout.flush(); time.sleep(0.2)\n"
-              "print(' connected')")
+    read with backspaces and one line end when the read is over. Here a whole limit and more
+    passes between two lines, and never between two bytes."""
+    lines, silent = passed_on(monkeypatch, *[b".", None] * 3, b" connected\n", b"")
 
-    code = bounded(lambda: flash_core._run_stream(tool(script), bounded.lines.append))
-
-    assert code == 0 and bounded.lines[1:] == ["." * 20 + " connected", "[exit 0]"]
+    assert (lines, silent) == (["... connected"], False)
 
 
 def test_a_tool_ended_for_its_silence_is_not_read_for_what_its_words_would_mean(
-        bounded, monkeypatch):
+        bounded, cut_after):
     """A tool the app ends answers 1 on Windows, and esptool's 1 after these words was read as
     work that was done. Nor is the board said not to have entered download mode."""
-    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
-    script = ("import time\n"
-              "print('A fatal error occurred: Failed to connect to ESP32: No serial data "
-              "received.')\n"
-              "print('esptool.py can not exit the download mode over USB.')\n"
-              "time.sleep(120)")
+    fatal = "A fatal error occurred: Failed to connect to ESP32: No serial data received."
+    cut_after("can not exit the download mode over USB.\n")
+    script = (f"print({fatal!r})\n"
+              "print('esptool.py can not exit the download mode over USB.')\n" + SLEEPS)
 
     code = bounded(lambda: flash_core._run_stream(tool(script), bounded.lines.append))
 
     assert code is tool_process.SILENT
-    assert bounded.lines[-1].startswith("[ended] ")
+    assert fatal in bounded.lines and bounded.lines[-1].startswith("[ended] ")
     assert not [line for line in bounded.lines if line.startswith(("[exit", "[note]", "[hint]"))]
 
 
@@ -312,7 +376,7 @@ def test_a_tree_that_was_not_seen_to_end_is_said_with_its_silence(bounded, monke
     monkeypatch.setattr(tool_process, "GONE_WAIT", 0.2)
     monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
 
-    code = bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"),
+    code = bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS),
                                                   bounded.lines.append))
 
     assert code is tool_process.SILENT
@@ -413,11 +477,11 @@ def client(monkeypatch, tmp_path):
 
 
 def test_a_flipper_operation_that_hangs_ends_the_request_with_its_answer(bounded, client,
-                                                                         monkeypatch):
+                                                                         monkeypatch, cut_after):
     """qFlipper-cli waits for a Flipper with no limit of its own, and the request with it."""
     from src.core import qflipper_tool
 
-    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    cut_after("Waiting for devices...\n")
     monkeypatch.setattr(qflipper_tool, "find_qflipper",
                         lambda: qflipper_tool.QFlipperTools(sys.executable, None, "PATH"))
     monkeypatch.setattr(qflipper_tool, "build_erase_argv",
@@ -430,18 +494,18 @@ def test_a_flipper_operation_that_hangs_ends_the_request_with_its_answer(bounded
     assert answer.status_code == 200
     assert (body["ok"], body["op"], body["rc"]) == (False, "erase", -1)
     assert body["log"][1:] == [
-        "Waiting for devices...", f"[ended] {PYTHON} printed nothing for 1 second, so the app "
+        "Waiting for devices...", f"[ended] {PYTHON} printed nothing for 10 minutes, so the app "
         "ended it."]
 
 
 def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, client, monkeypatch,
-                                                                  tmp_path):
+                                                                  tmp_path, cut_after):
     """The Rayhunter installer was read inside the request with no limit, and the page said
     "Installing..." for good. The Python here runs a script named as the installer's first
     word, so that it is handed the same words the installer is."""
     from src.core.backends import adb_backend
 
-    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    cut_after("Logging in...\n")
     monkeypatch.setattr(adb_backend, "find_installer", lambda *args, **kw: sys.executable)
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {"conflict": False})
     (tmp_path / "orbic").write_text("print('Logging in...', flush=True)\n" + SLEEPS,
@@ -455,7 +519,7 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     body = answer.get_json()
     assert answer.status_code == 200 and (body["ok"], body["rc"]) == (False, -1)
     assert body["log"][1:] == [
-        "Logging in...", f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.",
+        "Logging in...", f"[ended] {PYTHON} printed nothing for 10 minutes, so the app ended it.",
         INSTALL_ENDED]
     assert body["log"][0] == (f"$ {PYTHON} orbic --admin-ip 192.168.1.1 "
                               "--admin-username admin --admin-password ***"), (
