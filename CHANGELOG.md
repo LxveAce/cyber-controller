@@ -113,6 +113,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
 - The capture list keeps 5,000 captures. A new capture past that is not kept, and the first one while the list is full says so in the log and in a `capture.refused` event. A capture of a network the list holds is still merged into its record. The list's file and its folder are kept to your account, as backups are, since the file holds every recovered key.
 - A delete of a capture that could not be saved says so: the answer carries `saved` and `problem` of the list, and the activity log adds that the capture is back when the app starts again. A full capture list counts each capture it did not keep once, however often a board reports it, and the file a board saved for such a capture is given to no other capture.
+- The BLE history says when it is full. Its status in `/api/ble-history` gives `full`, `kept` and `limit`, and while it is full a reason: "The BLE history is full: it keeps 4,096 reports this run. Later reports are not kept." Its counters have `full_rejected`, the reports it refused.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -237,6 +238,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Two saved rows of one network are read as one capture, and the row with a recovered key keeps it. The later row used to take the place of the earlier, and the next save lost it. A saved row with a time that is no text is held apart as a row that cannot be read; it used to stop every save for the rest of the run.
 - A crack started just as its capture was deleted is refused. It used to run for a capture that was gone, and its result was kept nowhere. A delete no longer keeps a stop of the crack, or the app's close, waiting while the list is saved.
 - A reason the system gave no words for is said by what it was raised with, and no longer as "The system said: None."
+- The BLE history in memory no longer drops its oldest report to take a new one. At 4,096 reports it keeps what it has and refuses the rest, and a position read before is still there for the whole run. Before, a page that had read an early report was told that older reports had aged out.
 
 ## [2.0.1] — 2026-09-04
 
