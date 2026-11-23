@@ -266,7 +266,7 @@ def test_a_backup_whose_record_cannot_be_written_is_removed(bench, monkeypatch):
 
     assert outcome == BackupOutcome(False, chip="esp32", message=(
         "Backup failed. The record of the backup could not be written, so the backup was "
-        "removed. The system said: [Errno 28] No space left on device"))
+        "removed. The system said: No space left on device."))
     assert os.listdir(backup.folder()) == [] and b.said[-1] == (0, outcome.message)
     assert b.engine.status == FlashStatus.ERROR
 
@@ -682,4 +682,46 @@ def test_a_clean_up_the_system_refuses_does_not_hide_why_the_backup_failed(bench
 
     assert outcome == BackupOutcome(False, chip="esp32", message=(
         "Backup failed. esptool said: Failed to connect to ESP32: No serial data received."))
+    assert b.said[-1] == (0, outcome.message) and b.engine.status == FlashStatus.ERROR
+
+
+# -- what the system refuses, in its own words ----------------------------------------------------
+
+#: A path of the computer, as the system gives it with its reason.
+A_PATH = "C:\\Users\\someone\\.cyber-controller\\backups\\esp32_20261113_102030.bin"
+
+
+def test_a_record_the_system_refuses_is_said_in_its_words_and_without_the_path(
+        bench, monkeypatch):
+    """Every page that follows the work is sent these words, also one on the network."""
+    b = bench(reads=b"\x00" * MB)
+
+    def refused(path, **_what):
+        raise PermissionError(13, "Permission denied", A_PATH + ".meta")
+
+    monkeypatch.setattr(backup, "write_meta", refused)
+
+    outcome = b.engine.backup_outcome(PORT, b.progress)
+
+    assert outcome == BackupOutcome(False, chip="esp32", message=(
+        "Backup failed. The record of the backup could not be written, so the backup was "
+        "removed. The system said: Permission denied."))
+    assert os.listdir(backup.folder()) == [] and b.said[-1] == (0, outcome.message)
+
+
+def test_a_store_the_system_refuses_is_said_in_its_words_and_the_flash_is_not_read(
+        bench, monkeypatch):
+    b = bench(reads=b"\x00" * MB)
+
+    def refused(path, how):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(backup.kept_files, "open", refused, raising=False)
+
+    outcome = b.engine.backup_outcome(PORT, b.progress)
+
+    assert outcome == BackupOutcome(False, chip="esp32", message=(
+        "No backup was made. The store of backups could not be written to, so the board's "
+        "flash was not read. The system said: Access is denied."))
+    assert b.ran == [] and os.listdir(backup.folder()) == []
     assert b.said[-1] == (0, outcome.message) and b.engine.status == FlashStatus.ERROR

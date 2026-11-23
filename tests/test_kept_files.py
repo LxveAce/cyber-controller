@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -53,6 +54,14 @@ def kept(name: str, content: bytes = b"x") -> str:
     path = os.path.join(KEPT.folder(), name)
     Path(path).write_bytes(content)
     return path
+
+
+def in_use(path: str) -> PermissionError:
+    """What Windows raises when it is asked to delete a file that a program has open: the code
+    32 with its words. On another system the code is set by hand."""
+    refused = PermissionError(13, IN_USE, path)
+    refused.winerror = 32
+    return refused
 
 
 @pytest.fixture
@@ -310,7 +319,7 @@ def test_a_file_the_system_keeps_hold_of_is_not_deleted_and_the_refusal_says_why
     Path(path + ".meta").write_bytes(b"x")
 
     def refuse(asked):
-        raise PermissionError(13, IN_USE, asked)
+        raise in_use(asked)
 
     monkeypatch.setattr(kept_files.os, "remove", refuse)
 
@@ -466,3 +475,39 @@ def test_a_folder_that_cannot_be_read_for_old_markers_does_not_stop_the_taking(m
     monkeypatch.setattr(kept_files.os, "listdir", refused)
 
     assert KEPT.take_name("mine") == os.path.join(folder, "mine.bin")
+
+
+# -- what the system says when a file is not deleted ----------------------------------------------
+
+@pytest.mark.parametrize("code", [5, None])
+def test_a_file_the_system_refuses_for_another_reason_is_not_said_to_be_in_use(monkeypatch, code):
+    """Windows gives the code 5 for a file it does not let anyone delete. Waiting does not help
+    then."""
+    path = kept("mine.bin")
+
+    def refuse(asked):
+        refused = PermissionError(13, "Access is denied", asked)
+        refused.winerror = code
+        raise refused
+
+    monkeypatch.setattr(kept_files.os, "remove", refuse)
+
+    with pytest.raises(kept_files.NotDeleted) as refused:
+        KEPT.delete("mine.bin")
+
+    assert str(refused.value) == "mine.bin was not deleted. The system said: Access is denied."
+    assert os.path.isfile(path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that may not be written")
+def test_on_windows_a_file_that_may_not_be_written_is_not_said_to_be_in_use():
+    path = kept("mine.bin")
+    os.chmod(path, stat.S_IREAD)
+    try:
+        with pytest.raises(kept_files.NotDeleted) as refused:
+            KEPT.delete("mine.bin")
+    finally:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+
+    assert str(refused.value) == "mine.bin was not deleted. The system said: Access is denied."
+    assert os.path.isfile(path)

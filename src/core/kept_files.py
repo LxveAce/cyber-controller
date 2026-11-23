@@ -20,6 +20,9 @@ _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u0
 _MARKER = ".taken"
 #: How old a marker is before it is taken for one that a program which ended left behind.
 _MARKER_KEPT_SECONDS = 24 * 3600
+#: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
+#: cannot access the file because it is being used by another process".
+_IN_USE = 32
 
 
 #: The folders this run of the app has kept to the person's account already.
@@ -180,7 +183,8 @@ class Kept(NamedTuple):
 
         Raises ``NotDeleted`` when the system does not let the file go, and then nothing is
         removed. Windows refuses for as long as a program has the file open, and esptool
-        keeps a file open until it has written it to a board.
+        keeps a file open until it has written it to a board. Only then do the words say that
+        it is in use and can be deleted later.
         """
         path = self.path_of(name)
         if path is None:
@@ -190,8 +194,10 @@ class Kept(NamedTuple):
         except FileNotFoundError:
             return False
         except OSError as refused:
-            raise NotDeleted(f"{name} is in use, so it was not deleted. It can be deleted when "
-                             f"that is done. The system said: {refused.strerror}.") from None
+            why = (f"{name} is in use, so it was not deleted. It can be deleted when that is done."
+                   if getattr(refused, "winerror", None) == _IN_USE else
+                   f"{name} was not deleted.")
+            raise NotDeleted(f"{why} The system said: {refused.strerror}.") from None
         for ending in beside:
             try:
                 os.remove(path + ending)

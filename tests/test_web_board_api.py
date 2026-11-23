@@ -441,7 +441,9 @@ def test_a_backup_the_system_keeps_hold_of_is_not_deleted_and_the_answer_says_so
     in_use = "The process cannot access the file because it is being used by another process"
 
     def refuse(path):
-        raise PermissionError(13, in_use, path)
+        refused = PermissionError(13, in_use, path)
+        refused.winerror = 32
+        raise refused
 
     kept("a.bin")
     r = rig()

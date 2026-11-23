@@ -107,9 +107,14 @@ def _stem(name) -> str:
     return stem.strip(".")[:_LONGEST_NAME] or "firmware"
 
 
-def _remove_what_an_interrupted_arrival_left(now: float) -> None:
-    for name in os.listdir(folder()):
-        path = os.path.join(folder(), name)
+def _remove_what_an_interrupted_arrival_left(here: str, now: float) -> None:
+    """What the system refuses here is left for a later arrival."""
+    try:
+        names = os.listdir(here)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(here, name)
         try:
             if name.endswith(_ARRIVING) and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS:
                 os.remove(path)
@@ -140,17 +145,19 @@ def take(name, length: int, read: Callable[[int], bytes]) -> str:
 
     Raises ``NotTaken``, with nothing read, for a file of no bytes and for one larger than
     ``MOST_BYTES``. Raises it for a file that stops before its end, and for a reader that
-    gives what it was not asked for. Raises ``NotWritten`` when the disk refuses what
-    arrived, a full one for example. What *read* itself raises is handed on as it is. In
-    each case nothing of the file is left in the store.
+    gives what it was not asked for. Raises ``NotWritten`` when the system refuses the store's
+    folder or what arrived, a full disk for example. What *read* itself raises is handed on as
+    it is. In each case nothing of the file is left in the store.
     """
     if type(length) is not int or length <= 0:
         raise NotTaken("The file is empty.")
     if length > MOST_BYTES:
         raise NotTaken(f"The file has {length} bytes. The largest that is taken has "
                        f"{MOST_BYTES}, which is {MOST_BYTES // (1024 * 1024)} MB.")
-    _remove_what_an_interrupted_arrival_left(time.time())
-    arriving = os.path.join(folder(), secrets.token_hex(8) + _ARRIVING)
+    with _on_the_disk():
+        here = folder()
+    _remove_what_an_interrupted_arrival_left(here, time.time())
+    arriving = os.path.join(here, secrets.token_hex(8) + _ARRIVING)
     try:
         with _on_the_disk():
             f = open(arriving, "wb")

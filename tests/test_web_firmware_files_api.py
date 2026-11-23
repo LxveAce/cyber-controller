@@ -507,7 +507,9 @@ def test_a_file_the_system_keeps_hold_of_is_not_deleted_and_the_answer_says_so(r
     in_use = "The process cannot access the file because it is being used by another process"
 
     def refuse(path):
-        raise PermissionError(13, in_use, path)
+        refused = PermissionError(13, in_use, path)
+        refused.winerror = 32
+        raise refused
 
     r = rig()
     r.send(b"x", name="a.bin")
@@ -597,3 +599,40 @@ def test_on_the_real_server_a_refused_sender_that_goes_silent_is_let_go_of(rig, 
                 pytest.fail("the server went on reading after its answer and did not let go")
 
     assert said.split()[1] == b"413" and in_the_store() == []
+
+
+# -- what the system refuses, in its own words ----------------------------------------------------
+
+def test_a_store_whose_folder_the_system_refuses_is_answered_in_words_and_no_path(
+        rig, monkeypatch):
+    def refused(path, *_how, **_more):
+        raise PermissionError(13, "Access is denied", path)
+
+    r = rig()
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(firmware_files.os, "makedirs", refused)
+        answer = r.send(b"x")
+
+    assert answer.status_code == 500 and r.records.made == []
+    assert answer.get_json() == {"error": (
+        "The file could not be written to the disk, so nothing of it was kept. The system said: "
+        "Access is denied.")}
+
+
+def test_a_file_the_system_does_not_let_anyone_delete_is_not_said_to_be_in_use(rig, monkeypatch):
+    def refuse(path):
+        refused = PermissionError(13, "Access is denied", path)
+        refused.winerror = 5
+        raise refused
+
+    r = rig()
+    r.send(b"x", name="a.bin")
+
+    with monkeypatch.context() as held:
+        held.setattr(firmware_files.os, "remove", refuse)
+        answer = r.client.delete(f"{FILES}/a.bin", headers=TOKEN)
+
+    assert answer.status_code == 409 and in_the_store() == ["a.bin"]
+    assert answer.get_json() == {
+        "error": "a.bin was not deleted. The system said: Access is denied."}

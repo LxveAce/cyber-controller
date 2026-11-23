@@ -466,3 +466,32 @@ def test_a_name_an_arrival_held_when_the_program_was_stopped_is_free_again_after
 
     assert take("fw.bin", b"x") == os.path.basename(left) == "fw.bin"
     assert in_the_store() == ["fw.bin"]
+
+
+# -- what the system refuses before the file is opened --------------------------------------------
+
+def test_a_folder_the_system_does_not_let_be_made_refuses_the_file_in_words(monkeypatch):
+    """The store's folder is made on first use, and again when it has gone."""
+    def refused(path, *_how, **_more):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(firmware_files.os, "makedirs", refused)
+
+    with pytest.raises(NotWritten) as refusal:
+        take("fw.bin", b"x")
+
+    assert str(refusal.value) == (
+        "The file could not be written to the disk, so nothing of it was kept. The system said: "
+        "Access is denied.")
+
+
+def test_a_sweep_the_system_refuses_does_not_stop_a_file_from_being_taken(monkeypatch):
+    def refused(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(firmware_files.os, "listdir", refused)
+        name = take("fw.bin", b"what arrived")
+
+    assert name == "fw.bin" and in_the_store() == ["fw.bin"]
+    assert Path(firmware_files.path_of(name)).read_bytes() == b"what arrived"
