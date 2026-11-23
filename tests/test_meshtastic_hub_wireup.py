@@ -338,6 +338,30 @@ def test_mesh_snapshot_of_a_new_connection_has_heard_nothing_yet(request, app_cl
     assert hub.mesh_snapshot("COM-LIVE")["last_word_epoch"] is None
 
 
+def test_a_port_disconnected_keeps_no_last_word(request, app_clock):
+    from src.core.serial_handler import ConnectionState
+
+    hub = _bare_hub(request)
+    conn = _plug(hub, "COM-LIVE")
+    _answer_the_config_request(conn)
+    assert "COM-LIVE" in hub._mesh_heard
+    conn.fire_state(ConnectionState.DISCONNECTED)
+    assert "COM-LIVE" not in hub._mesh_heard
+
+
+def test_a_late_event_of_a_replaced_backend_does_not_move_the_last_word(request, app_clock):
+    from src.core.serial_handler import ConnectionState
+
+    hub = _bare_hub(request)
+    first = _plug(hub, "COM-LIVE")
+    old = hub.mesh_backend("COM-LIVE")
+    first.fire_state(ConnectionState.DISCONNECTED)
+    _answer_the_config_request(_plug(hub, "COM-LIVE"))
+    app_clock.now = 1_700_000_090.0
+    old._on_event("mesh_node", {"num": 0xDEADBEEF})   # an event that was on its way
+    assert hub.mesh_snapshot("COM-LIVE")["last_word_epoch"] == 1_700_000_000
+
+
 def test_mesh_snapshot_says_when_the_port_is_no_longer_identified(request):
     hub = _bare_hub(request)
     _plug(hub, "COM-LIVE")

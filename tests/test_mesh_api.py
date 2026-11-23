@@ -5,6 +5,8 @@ node sends after the config request. No port is opened and nothing is written by
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 pytest.importorskip("flask")
@@ -103,6 +105,44 @@ def test_the_readme_says_what_the_card_shows(repo_root):
     row = next(line for line in readme.splitlines() if line.startswith("| **Mesh status card** |"))
     assert "link SNR" not in row and "no production transport provider" not in row
     assert "Messages are not in it" in row
+
+
+def test_the_app_reads_the_status_by_its_own_clock(mesh_app):
+    _, client, hub = mesh_app
+    before = int(time.time())
+    for r in (_status(client), _status(client, "?port=COM-NOWHERE")):
+        assert before <= r["read_at_epoch"] <= time.time()
+    _burst(_plug(hub, "COM-MESH"))
+    f = _status(client)["freshness"]
+    assert before <= f["last_word_epoch"] <= f["read_at_epoch"] <= time.time()
+
+
+def test_every_answer_of_the_route_is_read_at_the_clock_it_was_handed(request):
+    from flask import Flask
+
+    from src.ui.web import mesh_api
+
+    hub = _bare_hub(request)
+    clock = {"now": 1_000_000.6}
+    app = Flask(__name__)
+    mesh_api.register(app, hub=lambda: hub, requires_auth=lambda view: view,
+                      now=lambda: clock["now"])
+    client = app.test_client()
+
+    def answer(query=""):
+        return client.get("/api/mesh/status" + query).get_json()
+
+    for r in (answer(), answer("?port=COM-NOWHERE")):
+        assert (r["read_at_epoch"], r["transport"]) == (1_000_000, "unknown")
+    _burst(_plug(hub, "COM-A"))
+    _plug(hub, "COM-B")
+    r = answer()
+    assert (r["reason"], r["read_at_epoch"], r["transport"]) == ("port-required", 1_000_000,
+                                                                 "unknown")
+    heard = hub.mesh_snapshot("COM-A")["last_word_epoch"]
+    clock["now"] = heard + 7.5
+    assert answer("?port=COM-A")["freshness"] == {
+        "last_word_epoch": heard, "age_s": 7, "read_at_epoch": heard + 7}
 
 
 def test_the_route_needs_a_signed_in_session_and_writes_nothing(mesh_app):

@@ -557,6 +557,25 @@ def test_a_managed_snapshot_keeps_its_own_admission():
     assert build_status(_p(managed), now=NOW)["reason"] == "owner-not-admitted"
 
 
+@pytest.mark.parametrize("boot", [None, "yes", True, 1, [], ["publication_admitted"]])
+def test_a_managed_bootstrap_that_is_no_dict_is_not_admitted(boot):
+    managed = _snap(config_status=_cfg(inventory_confirmed=True), bootstrap_status=boot)
+    r = build_status(_p(managed), now=NOW)
+    assert (r["reason"], r["message"]) == ("owner-not-admitted", STILL_SENDING)
+
+
+def test_entries_among_the_nodes_that_are_no_rows_are_not_counted():
+    rows = [_row(), None, "x", 5, [8], _row(num=8, hops_away=0)]
+    r = build_status(_p(_snap(nodes=rows)), now=NOW)
+    assert r["available"] is True and r["mesh"] == {"nodes_known": 1, "heard_directly": 1}
+
+
+@pytest.mark.parametrize("hw_model", [True, "9", 9.5, -1, None])
+def test_a_hardware_code_that_is_no_code_has_no_name(hw_model):
+    r = build_status(_p(_snap(nodes=[_row(hw_model=hw_model)])), now=NOW)
+    assert r["available"] is True and r["identity"]["hardware"] is None
+
+
 def test_a_backend_driven_past_its_event_limit_asks_to_be_connected_again(live_hub):
     from src.protocols.meshtastic_stream import ConfigLimits
 
@@ -575,7 +594,8 @@ def test_a_backend_driven_past_its_event_limit_asks_to_be_connected_again(live_h
 def test_the_hubs_snapshot_before_the_node_answers_withholds_telemetry(live_hub):
     hub, _ = live_hub
     r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
-    assert r["available"] is False and "battery" not in r and "identity" not in r
+    assert r == {"available": False, "reason": "owner-not-admitted", "message": STILL_SENDING,
+                 "transport": "bound", "read_at_epoch": NOW}
 
 
 def test_an_answer_the_app_could_not_read_says_so_and_nothing_is_asked_again(live_hub):
