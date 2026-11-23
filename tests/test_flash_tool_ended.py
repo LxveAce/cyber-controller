@@ -108,8 +108,10 @@ def whole_image() -> bytes:
 
 #: Each piece of work on a board, started, and what did not happen when its reading was cut.
 WORKS = {
-    "flash": (lambda e: e.engine.flash_outcome(PORT, FirmwareProfile(local_path="fw.bin"),
-                                               e.progress), "Nothing was written."),
+    "flash": (lambda e: e.engine.flash_outcome(
+        PORT, FirmwareProfile(local_path=firmware_files.path_of(kept_file(whole_image()))),
+        e.progress),
+        "Nothing was written."),
     "file": (lambda e: e.engine.flash_file_outcome(PORT, kept_file(whole_image()), e.progress),
              "Nothing was written."),
     "backup": (lambda e: e.engine.backup_outcome(PORT, e.progress), "No backup was made."),
@@ -143,12 +145,14 @@ def test_work_whose_reading_was_cut_ends_in_the_words_of_the_cut(monkeypatch, wo
 
 @pytest.mark.parametrize("work", sorted(WORKS))
 def test_work_whose_esptool_ended_by_itself_was_not_stopped(monkeypatch, work):
+    """Each work gets as far as esptool's run after the reading, which ends with 2."""
     kept_backup()
     esptool = Esptool(monkeypatch, (READ, 0), ([], 2))
 
     outcome = WORKS[work][0](esptool)
 
     assert not outcome.ok and outcome.stopped == ""
+    assert len(esptool.ran) == 2, outcome.message
 
 
 @pytest.mark.parametrize("before", [[], CHIP], ids=["before anything", "after the chip"])
