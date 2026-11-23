@@ -705,30 +705,25 @@ def test_a_leftover_that_cannot_be_removed_does_not_end_the_next_download(monkey
     assert in_the_store() == ["00112233445566aa.part", "fw.bin", "fw.bin.meta"]
 
 
-class Entry:
-    """What a scan of a folder gives for one thing in it."""
-
-    def __init__(self, name: str, size: int, is_file: bool = True, error=None):
-        self.name, self.size, self._is_file, self.error = name, size, is_file, error
-
-    def is_file(self) -> bool:
-        return self._is_file
-
-    def stat(self):
-        if self.error:
-            raise self.error
-        return type("Stat", (), {"st_size": self.size})
-
-
 @pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
-def test_a_folder_has_the_files_in_it_and_no_folder_and_nothing_that_cannot_be_read(
-        monkeypatch, error):
-    monkeypatch.setattr(downloads.os, "scandir", lambda folder: [
-        Entry("a.bin", 100), Entry("a folder", 4096, is_file=False),
-        Entry("gone.bin", 7, error=error(errno.ENOENT, "it went away")), Entry("b.bin", 200),
-        Entry("fw.bin", 50)])
+def test_a_folder_has_the_files_under_it_and_nothing_that_cannot_be_read(
+        monkeypatch, tmp_path, error):
+    for name, size in [("a.bin", 100), ("gone.bin", 7), ("fw.bin", 50),
+                       ("a folder/b.bin", 200), ("a folder/fw.bin", 400)]:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(bytes(size))
+    getsize = os.path.getsize
 
-    assert downloads._kept_bytes("a folder of nothing", "fw.bin") == 300
+    def unreadable(path):
+        if os.path.basename(path) == "gone.bin":
+            raise error(errno.ENOENT, "it went away")
+        return getsize(path)
+
+    monkeypatch.setattr(downloads.os.path, "getsize", unreadable)
+
+    assert downloads._kept_bytes(str(tmp_path), (str(tmp_path / "fw.bin"),)) == 700
+    assert downloads._kept_bytes(str(tmp_path), (str(tmp_path / "fw.bin"),
+                                                 str(tmp_path / "a folder" / "b.bin"))) == 500
 
 
 # -- how a body is held to a length ---------------------------------------------------------------
@@ -1032,3 +1027,60 @@ def test_no_line_of_a_download_moves_the_percent_of_the_flash_whatever_the_file_
     assert any(line.startswith("[arriving] fw-50") for line in lines)
     assert any(line.startswith("[cache] reusing board 7") for line in lines)
     assert {percent for percent, _line in progress} == {0}, lines
+
+
+# -- all that is kept, in every folder of the store -----------------------------------------------
+
+def in_a_bundle(name: str, content: bytes = b"x", age: float = 0.0) -> str:
+    bundle = os.path.join(downloads.folder(), "rtl8720_bundle")
+    os.makedirs(bundle, exist_ok=True)
+    path = os.path.join(bundle, name)
+    Path(path).write_bytes(content)
+    then = time.time() - age
+    os.utime(path, (then, then))
+    return path
+
+
+@pytest.mark.parametrize("bundled, taken", [(2000, True), (2001, False)])
+def test_the_limit_for_all_that_is_kept_counts_the_folders_of_the_store(
+        monkeypatch, bundled, taken):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    in_a_bundle("km0_boot_all.bin", bytes(bundled))
+    serve(monkeypatch, {FILE: bytes(3000)})
+
+    if taken:
+        assert os.path.getsize(download()) == 3000
+    else:
+        with pytest.raises(Refused, match="would go over it"):
+            download()
+        assert in_the_store() == ["rtl8720_bundle"]
+
+
+def test_a_download_into_a_folder_of_the_store_counts_all_the_store_keeps(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("another.bin", bytes(3000))
+    bundle = os.path.dirname(in_a_bundle("other.bin", bytes(10)))
+    serve(monkeypatch, {FILE: bytes(2000)})
+
+    with pytest.raises(Refused, match="would go over it"):
+        flash_core.download_to(FILE, bundle, "km0_boot_all.bin", lambda line: None)
+
+    assert sorted(os.listdir(bundle)) == ["other.bin"]
+
+
+def test_what_an_interrupted_download_left_in_a_folder_of_the_store_takes_no_room(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    left = in_a_bundle("00112233445566aa.part", bytes(4000), age=7200)
+    serve(monkeypatch, {FILE: bytes(3000)})
+
+    assert os.path.getsize(download()) == 3000 and not os.path.exists(left)
+
+
+def test_the_file_whose_place_a_download_takes_is_left_out_by_its_folder(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    in_a_bundle("fw.bin", bytes(3001))
+    kept("fw.bin", bytes(3000))
+    serve(monkeypatch, {FILE: bytes(2000)})
+
+    with pytest.raises(Refused, match="would go over it"):
+        download()

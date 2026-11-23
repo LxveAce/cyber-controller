@@ -6,7 +6,7 @@ as a folder of the app's own is ``kept_files``.
 
 A download is written as it arrives and is never held whole. It has a file's name only once
 every byte has come, and one that is refused or that fails leaves nothing. What is taken has
-limits: one file, an archive, a member that is taken out of one, and all a folder keeps.
+limits: one file, an archive, a member that is taken out of one, and all the store keeps.
 
 Beside each kept download lies a record: where it came from, the SHA-256 of what arrived, and
 what its release listed for it. A kept download is used again only by that record (``fits``),
@@ -40,7 +40,7 @@ MOST_ARCHIVE_BYTES = 256 * MIB
 MOST_MEMBER_BYTES = 64 * MIB
 #: The largest answer that is read whole: a release's list of its files.
 MOST_JSON_BYTES = 4 * MIB
-#: All that one folder of downloads keeps.
+#: All that the store keeps, in its folders too.
 MOST_KEPT_BYTES = 2048 * MIB
 
 _PIECE_BYTES = 64 * 1024
@@ -266,32 +266,39 @@ def _on_disk(name: str, do: Callable, *what):
         raise Refused((_in_use if in_use else _not_kept)(name, exc.strerror)) from exc
 
 
-def _kept_bytes(folder_: str, but: Tuple[str, ...]) -> int:
-    """How many bytes the files in *folder_* have together, without those called by a name in
-    *but*: the one whose place a new download takes, and that download itself."""
-    total = 0
-    for entry in os.scandir(folder_):
+def _files_under(root: str):
+    """The path of every file under *root*, in its folders too."""
+    for folder_, _folders, names in os.walk(root):
+        for name in names:
+            yield os.path.join(folder_, name)
+
+
+def _kept_bytes(root: str, but: Tuple[str, ...]) -> int:
+    """How many bytes the files under *root* have together, in its folders too, without those
+    at a path in *but*: the one whose place a new download takes, and that download itself."""
+    left_out, total = {_as_written(path) for path in but}, 0
+    for path in _files_under(root):
         try:
-            if entry.name not in but and entry.is_file():
-                total += entry.stat().st_size
+            if _as_written(path) not in left_out:
+                total += os.path.getsize(path)
         except OSError:
             pass  # it went away while the folder was read
     return total
 
 
-def _room(folder_: str, *but: str) -> int:
-    """How many bytes *folder_* still has room for: what ``MOST_KEPT_BYTES`` leaves of the
-    files in it, those called *but* left out. A folder that is over its limit already has no
-    room, and not less than none, so that a download of nothing is taken whether it is listed
-    so or only turns out so."""
-    return max(MOST_KEPT_BYTES - _kept_bytes(folder_, but), 0)
+def _room(*but: str) -> int:
+    """How many bytes the store still has room for: what ``MOST_KEPT_BYTES`` leaves of all that
+    is kept under its folder, the files at *but* left out. A store that is over its limit
+    already has no room, and not less than none, so that a download of nothing is taken
+    whether it is listed so or only turns out so."""
+    return max(MOST_KEPT_BYTES - _kept_bytes(folder(), but), 0)
 
 
-def _remove_what_an_interrupted_download_left(folder_: str, now: float) -> None:
-    for name in os.listdir(folder_):
-        path = os.path.join(folder_, name)
+def _remove_what_an_interrupted_download_left(root: str, now: float) -> None:
+    for path in _files_under(root):
         try:
-            if _ARRIVING.fullmatch(name) and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS:
+            if (_ARRIVING.fullmatch(os.path.basename(path))
+                    and now - os.path.getmtime(path) > _ARRIVING_KEPT_SECONDS):
                 os.remove(path)
         except OSError:
             pass
@@ -309,7 +316,7 @@ def _taken_for_another(name: str, recorded: bool) -> bool:
 
 def _held_to_the_limits(name: str, size: int, most: int, room: int) -> None:
     """Refuse a download that is known to have *size* bytes when that is more than one download
-    may have, or more than its folder still has room for."""
+    may have, or more than the store still has room for."""
     if size > most:
         raise Refused(_too_large(name, most, size))
     if size > room:
@@ -329,7 +336,7 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
     The body is held against the *listed* length, and where none is listed against the length
     the answer declares for itself: a read in pieces does not say that a body ended before its
     declared end (``http.client``). It has to be exactly that long. With neither it may have
-    *most* bytes and what its folder has *room* for. The bytes that were really read are
+    *most* bytes and what the store has *room* for. The bytes that were really read are
     counted in every case, and no more than one byte over what is allowed is read.
     """
     expected = listed
@@ -378,7 +385,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     *source* opens what is read: an answer of the network, or a member of an archive. It is
     opened only when the size that *said* lists is within the limits, so a download that is
     listed as too large costs no request. The limits are *most* bytes for this download, and
-    ``MOST_KEPT_BYTES`` for all its folder keeps, the file whose place it takes left out.
+    ``MOST_KEPT_BYTES`` for all the store keeps, the file whose place it takes left out.
 
     The bytes go into a file of another name in the same folder, for the person's account
     only. In the store its record is written beside it under that name: *address*, what
@@ -397,8 +404,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     recorded = keeps_records(folder_)
     if _taken_for_another(name, recorded):
         raise Refused(not_a_name(name))
-    _remove_what_an_interrupted_download_left(folder_, time.time())
-    room = _room(folder_, name)
+    _remove_what_an_interrupted_download_left(folder(), time.time())
+    room = _room(path)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
     arriving = _arriving_in(folder_)
@@ -419,7 +426,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
             raise Refused(_not_the_file_listed(name))
         # Downloads that ran beside this one may have taken room since it was counted. What
         # they kept is counted again, and what is still arriving beside it as well.
-        if size > _room(folder_, name, os.path.basename(arriving)):
+        if size > _room(path, arriving):
             raise Refused(_over_the_whole(name))
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive)
