@@ -22,20 +22,9 @@ class TargetAction:
     target selected first. pre_commands run before the main command. chain_events lists
     possible EventBus events for downstream automation.
 
-    Attributes:
-        name: Human-readable action name (e.g. "Deauth", "Beacon Clone").
-        command_template: Serial command with optional placeholders
-            (e.g. "attack -t deauth" or "deauth {mac}").
-        description: Human-readable description of what the action does.
-        category: Functional category of the action.
-        requires_selection: Whether the target must be "selected" first
-            on the device (e.g. Marauder's ``select -a`` step).
-        pre_commands: Commands to run before the main command
-            (e.g. ``["select -a {index}"]``).
-        chain_events: Event types this action might produce on the
-            EventBus, enabling downstream automation.
-        needs_argument: The command as written makes the board print its
-            usage, because it needs a file or a key the app does not fill in.
+    With needs_argument, the board prints usage because the app supplies no file or key.
+    Don't offer the action if a substituted value would introduce any refuse_value
+    character.
     """
 
     name: str
@@ -46,3 +35,4 @@ class TargetAction:
     pre_commands: list[str] = field(default_factory=list)
     chain_events: list[str] = field(default_factory=list)
     needs_argument: bool = False
+    refuse_value: str = ""
