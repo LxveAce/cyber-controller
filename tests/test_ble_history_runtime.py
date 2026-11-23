@@ -164,6 +164,50 @@ def test_foreign_run_cursor_is_expired_not_rebased():
     rt = _ready(2)
     res = rt.read_page(cursor="0:ffffffffffffffff:1:0")
     assert res.outcome == hr.OUTCOME_EXPIRED and res.body["reason"] == "cursor_expired"
+    assert "rows" not in res.body and res.body["earliest_seq"] is None
+
+
+def _run_before_the_watermark_is_read(rt, action):
+    """Make *action* happen inside read_page, just before the journal's counters are read."""
+    journal = rt._journal
+
+    def counters_after_the_action():
+        del journal.counters
+        action()
+        return journal.counters()
+
+    journal.counters = counters_after_the_action
+
+
+def _run_after_the_watermark_is_read(rt, action):
+    """Make *action* happen inside read_page, just after the journal's counters are read."""
+    journal = rt._journal
+
+    def counters_before_the_action():
+        del journal.counters
+        seen = journal.counters()
+        action()
+        return seen
+
+    journal.counters = counters_before_the_action
+
+
+def test_a_cursor_of_a_history_cleared_while_it_is_read_is_expired():
+    rt = _ready(5)
+    cursor = rt.read_page(limit="3").body["cursor"]
+    _run_after_the_watermark_is_read(rt, lambda: (rt.clear(), _submit(rt, 5)))
+    res = rt.read_page(cursor=cursor)
+    assert res.outcome == hr.OUTCOME_EXPIRED and res.body["reason"] == "cursor_expired"
+    assert "rows" not in res.body and res.body["earliest_seq"] == 1
+
+
+def test_a_cursor_of_a_history_cleared_before_its_position_is_checked_is_expired_not_future():
+    rt = _ready(5)
+    cursor = rt.read_page(limit="3").body["cursor"]
+    _run_before_the_watermark_is_read(rt, rt.clear)
+    res = rt.read_page(cursor=cursor)
+    assert res.outcome == hr.OUTCOME_EXPIRED and res.body["reason"] == "cursor_expired"
+    assert "rows" not in res.body
 
 
 @pytest.fixture(scope="module")

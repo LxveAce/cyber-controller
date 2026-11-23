@@ -199,10 +199,12 @@ class BleHistoryRuntime:
             cur_run, req_seq = match.group(1), int(match.group(2))
             if cur_run != self._run_id:   # run identity first: an old lifetime is expired
                 return self._expired()
-            watermark = max(0, journal.counters().get("confirmed_seq", -1))
-            if req_seq > watermark:
+            counts = journal.counters()
+            if counts["run_id"] != cur_run:   # a clear began a new run since the check above
+                return self._expired()
+            if req_seq > max(0, counts["confirmed_seq"]):
                 return self._bad_request("cursor_future_offset")
-            parsed = Cursor(0, self._run_id, req_seq)
+            parsed = Cursor(0, cur_run, req_seq)   # the run that was checked, never a later one
 
         page = journal.read(parsed, max_rows=max_rows, max_bytes=_PAGE_BYTES)
         if page.expired:
