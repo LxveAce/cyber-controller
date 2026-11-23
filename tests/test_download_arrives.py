@@ -929,3 +929,18 @@ def test_a_refusal_is_not_replaced_by_what_the_close_of_the_file_raises(
 
     assert str(refused.value) == words
     assert in_the_store() == [], "the half file is removed"
+
+
+# -- what an interrupted download left takes no room ----------------------------------------------
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_what_an_interrupted_download_left_is_removed_before_the_room_is_counted(
+        monkeypatch, listed):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("00112233445566aa.part", bytes(4000), age=7200)
+    github = serve(monkeypatch, {FILE: Answer(bytes(3000), declares=None)})
+
+    path = of_build(build(size=3000) if listed else build())
+
+    assert os.path.getsize(path) == 3000 and github.asked == [FILE]
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
