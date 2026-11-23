@@ -424,11 +424,10 @@ class AutoRouter:
                 self._bus.publish("route.refused", {
                     "rule": rule.name, "port": rule.device_port, "reason": refusal})
                 continue
-            # Log the match at INFO with only rule + target key (whose MAC diagnostics.redact scrubs in any
-            # bug bundle). The rendered command carries the substituted SSID — an arbitrary string that
-            # can't be regex-redacted — so keep it at DEBUG only, out of the INFO ring that reports dump.
-            log.info("AutoRouter: rule %r matched target %s", rule.name, target_key)
-            log.debug("AutoRouter: rule %r -> %s", rule.name, cmd)
+            # INFO reaches the log file and the recent-log buffer. The target key is a MAC for a
+            # Wi-Fi target, and the rendered command carries the SSID, so both are at DEBUG only.
+            log.info("AutoRouter: rule %r matched a target", rule.name)
+            log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key, cmd)
             try:
                 unsent = self._send(rule.device_port, cmd)
             except Exception:

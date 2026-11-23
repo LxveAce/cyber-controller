@@ -54,6 +54,25 @@ def test_a_network_s_name_is_written_only_at_debug(caplog):
     assert any("attack -t beacon -l" in message for message in debug)
 
 
+def test_a_routed_target_is_named_only_at_debug(caplog):
+    from src.core import cross_comm
+
+    caplog.set_level(logging.DEBUG, logger="src.core.cross_comm")
+    router = cross_comm.AutoRouter(cross_comm.EventBus(), lambda port, cmd: None)
+    router.add_rule(cross_comm.RoutingRule(
+        name="r", target_type=None, ssid_pattern="", min_rssi=-100, device_port="COM3",
+        command_template="deauth {mac}", cooldown=0.0, enabled=True))
+    caplog.clear()
+
+    router._on_target("target.added", {"target_type": "ap", "mac": "AA:BB:CC:DD:EE:01",
+                                       "ssid": NAME, "rssi": 0, "channel": 0})
+
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO] == [
+        "AutoRouter: rule 'r' matched a target"]
+    assert any("AA:BB:CC:DD:EE:01" in r.getMessage()
+               for r in caplog.records if r.levelno == logging.DEBUG)
+
+
 class FailsAt(StandIn):
     """Stands in for the device manager whose write of line number *at* fails."""
 
