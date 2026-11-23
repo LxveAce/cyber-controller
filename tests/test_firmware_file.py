@@ -896,9 +896,10 @@ def test_the_path_knows_what_the_head_knows(tmp_path):
     assert firmware_file.read_path(written(tmp_path, app(9), "app.bin")) == read(app(9))
 
 
-def test_a_file_that_cannot_be_read_is_not_known(tmp_path):
-    assert firmware_file.read_path(tmp_path / "gone") == FirmwareFile(
-        UNKNOWN, found="a file that cannot be read")
+def test_a_file_that_cannot_be_read_is_no_file_of_any_kind(tmp_path):
+    """Not known would let it pass for a raw binary, which has no mark."""
+    with pytest.raises(FileNotFoundError):
+        firmware_file.read_path(tmp_path / "gone")
 
 
 def test_a_dfuse_file_is_known_by_its_start_and_its_end(tmp_path):
@@ -1029,8 +1030,8 @@ def test_the_mark_of_a_tar_inside_an_image_does_not_make_it_an_archive():
 
 
 def test_a_folder_is_a_file_that_cannot_be_read(tmp_path):
-    assert firmware_file.read_path(tmp_path) == FirmwareFile(
-        UNKNOWN, found="a file that cannot be read")
+    with pytest.raises(OSError):
+        firmware_file.read_path(tmp_path)
 
 
 @pytest.mark.parametrize("file", [b"", b"abc", b"DfuSe\x01"],

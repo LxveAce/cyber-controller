@@ -1414,3 +1414,42 @@ def test_a_scratch_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
     assert len(left) == 1
     assert [record.getMessage() for record in caplog.records] == [
         f"the folder {left[0]} of a flash could not be removed, and is left"]
+
+
+# -- a file the app cannot read -------------------------------------------------------------------
+
+@pytest.mark.parametrize("backend", sorted(TAKES))
+def test_a_file_that_has_bytes_and_cannot_be_read_reaches_no_tool(rig, monkeypatch, backend):
+    """A file another program holds, or one this user may not read, has a size all the same."""
+    import builtins
+
+    all_tools(rig)
+    drive = a_drive(rig, monkeypatch)
+    given = rig.tmp / named_as(TAKEN[backend])
+    given.write_bytes(file_of(TAKEN[backend], rig.tmp))
+    real_open = builtins.open
+
+    def opening(file, *args, **options):
+        if os.fspath(file) == str(given):
+            raise PermissionError(13, "Permission denied", str(given))
+        return real_open(file, *args, **options)
+
+    monkeypatch.setattr(builtins, "open", opening)
+
+    outcome = rig.flash(backend, local_path=str(given))
+
+    assert outcome == refused(f"Nothing was written. {given.name} is empty or cannot be read, so "
+                              "there is nothing in it to write.")
+    assert rig.started == [] and os.listdir(drive) == ["INFO_UF2.TXT"]
+
+
+def test_a_folder_given_as_the_file_reaches_no_tool(rig):
+    """A folder has a size on Linux and macOS, and cannot be read as a file anywhere."""
+    all_tools(rig)
+    folder = rig.tmp / "fw.bin"
+    folder.mkdir()
+
+    assert rig.flash("hackrf_spiflash", local_path=str(folder)) == refused(
+        "Nothing was written. fw.bin is empty or cannot be read, so there is nothing in it to "
+        "write.")
+    assert rig.started == []

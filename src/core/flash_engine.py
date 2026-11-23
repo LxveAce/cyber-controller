@@ -1335,8 +1335,8 @@ class FlashEngine:
         The file is the build's own: a build that names a member of an archive gets that member
         (``flash_core.download_variant_image``), and the SHA-256 a build pins is held against
         it. A file the profile names in ``local_path`` is checked as a download is. The file is
-        known by its bytes (``firmware_file.read_path``), and one that is no kind the backend
-        takes, or *also*, is refused before the tool is started.
+        known by its bytes (``firmware_file.read_path``), and one that is empty, cannot be read
+        or is no kind the backend takes, or *also*, is refused before the tool is started.
         """
         record = flash_backends.BACKENDS[backend]
         tool = ""
@@ -1384,9 +1384,13 @@ class FlashEngine:
                 except (OSError, ValueError) as exc:
                     on_line(f"[{backend}] {exc}")
                     return self._refused(progress, _not_the_pinned_file(name))
-        if _nothing_in((path,)):
+        try:
+            what = None if _nothing_in((path,)) else firmware_file.read_path(path)
+        except OSError:
+            what = None
+        if what is None:
             return self._refused(progress, _nothing_to_write(name))
-        what, takes = firmware_file.read_path(path), record.takes | also
+        takes = record.takes | also
         if what.kind not in takes:
             on_line(f"[{backend}] {name} is {what.kind}: {what.found}")
             return self._refused(progress, _not_taken(record.label, takes, name, what.kind))

@@ -268,14 +268,12 @@ def read(head: bytes) -> FirmwareFile:
 def read_path(path) -> FirmwareFile:
     """Say what the file at *path* is. Besides what ``read`` sees in a head, this knows a DfuSe
     file, whose end says that it is one, and a package, which is an archive known by what it
-    holds. Nothing in a file makes this fail: what cannot be read is not known."""
-    try:
-        with open(path, "rb") as file:
-            head = file.read(HEAD)
-            file.seek(max(file.seek(0, os.SEEK_END) - _DFUSE_END_BYTES, 0))
-            end = file.read()
-    except OSError:
-        return FirmwareFile(UNKNOWN, found="a file that cannot be read")
+    holds. Nothing in a file makes this fail. A file that cannot be read raises ``OSError``:
+    it is no file of any kind, and a raw binary has no mark that would tell it from one."""
+    with open(path, "rb") as file:
+        head = file.read(HEAD)
+        file.seek(max(file.seek(0, os.SEEK_END) - _DFUSE_END_BYTES, 0))
+        end = file.read()
     if head.startswith(_DFUSE_START) and len(end) == _DFUSE_END_BYTES and (
             end[8:11] == b"UFD" and end[11] == _DFUSE_END_BYTES):
         return FirmwareFile(DFUSE, found="the start and the end of a DfuSe file")
