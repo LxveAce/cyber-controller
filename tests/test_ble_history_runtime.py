@@ -228,6 +228,20 @@ def test_clear_empties_a_full_history_and_the_runtime_follows_the_new_run():
 def test_clear_with_no_history_raises():
     rt = _runtime({})
     rt.start()
+    with pytest.raises(ValueError) as caught:
+        rt.clear()
+    assert str(caught.value) == "There is no BLE history to clear."
+
+
+def test_clear_of_a_history_that_did_not_start_raises(monkeypatch):
+    class _Boom(hr.BleJournal):
+        def start(self):
+            raise RuntimeError("start failed")
+
+    monkeypatch.setattr(hr, "BleJournal", _Boom)
+    rt = _runtime(_MEMORY)
+    rt.start()
+    assert rt._journal is not None
     with pytest.raises(ValueError):
         rt.clear()
 

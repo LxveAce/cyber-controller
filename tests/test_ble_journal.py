@@ -373,6 +373,8 @@ def test_delete_segment_of_a_store_owned_by_another_is_refused(tmp_path):
         with pytest.raises(bj.JournalUnavailable):
             bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
         assert owner.delete_segment(sorted(before)[0]) is True
+        time.sleep(0.2)
+        assert len(_segment_names(d)) == 4          # four were there, one was made, one was deleted
 
 
 def test_delete_segment_gives_the_store_lock_back(tmp_path):
@@ -388,8 +390,9 @@ def test_delete_segment_never_removes_the_active_segment(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d) as j:
         active = _segment_names(d)[0]
-        with pytest.raises(bj.JournalStateError):
+        with pytest.raises(bj.JournalStateError) as caught:
             j.delete_segment(active)
+        assert str(caught.value) == "The segment being written cannot be deleted."
         assert _segment_names(d) == [active]
         assert j.counters()["segments_deleted"] == 0
 
@@ -403,8 +406,9 @@ def test_delete_segment_never_removes_the_active_segment(tmp_path):
 def test_delete_segment_refuses_a_name_with_a_folder_in_it(tmp_path, name):
     d = str(tmp_path / "store")
     before = _four_segments(d)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as caught:
         bj.BleJournal(persist_path=d).delete_segment(name)
+    assert str(caught.value) == "A segment is named by its file name, with no folder in it."
     assert _segment_names(d) == sorted(before)
 
 
@@ -445,10 +449,51 @@ def test_the_systems_refusal_is_raised_with_its_reason_and_no_path(tmp_path, mon
     j = bj.BleJournal(persist_path=d)
     with pytest.raises(bj.JournalUnavailable) as caught:
         j.delete_segment(name)
-    assert "Access is denied" in str(caught.value)
-    assert str(tmp_path) not in str(caught.value) and name not in str(caught.value)
+    assert str(caught.value) == "The segment could not be deleted: Access is denied."
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__ is True
     assert j.counters()["segments_deleted"] == 0
     assert _segment_names(d) == sorted(before)
+
+
+def test_a_writer_that_cannot_make_its_next_segment_after_a_delete_degrades(tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
+    with bj.BleJournal(persist_path=d, limits=lim) as j:
+        for i in range(40):
+            j.submit(_fact(label=f"row-{i:03d}"))
+        _drain(j)
+        assert j.counters()["full"] is True
+
+        def refuse(self, ordering):
+            raise OSError("no room on the disk")
+
+        monkeypatch.setattr(bj.BleJournal, "_open_new_segment", refuse)
+        assert j.delete_segment(_segment_names(d)[0]) is True
+        assert _wait_until(lambda: j.counters()["degraded"] is True)
+        assert j.submit(_fact()) == "rejected:degraded"
+
+
+def test_a_refusal_with_no_reason_of_its_own_says_the_system_refused(tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+
+    def refuse(path):
+        raise OSError("busy")
+
+    monkeypatch.setattr(os, "remove", refuse)
+    with pytest.raises(bj.JournalUnavailable) as caught:
+        bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+    assert str(caught.value) == "The segment could not be deleted: the system refused."
+
+
+def test_a_journal_that_has_stopped_may_delete_the_last_segment_it_wrote(tmp_path):
+    d = str(tmp_path / "store")
+    j = bj.BleJournal(persist_path=d)
+    j.start()
+    last = _segment_names(d)[0]
+    assert j.close().resolved is True
+    assert j.delete_segment(last) is True
+    assert _segment_names(d) == []
 
 
 def _wait_until(test, seconds=5.0):
@@ -543,7 +588,8 @@ def test_clear_empties_a_full_memory_history_and_begins_a_new_run():
         c = j.counters()
         assert j.read().rows == [] and c["full"] is False and c["mem_rows"] == 0
         assert c["full_rejected"] == 0 and c["run_id"] != old_run and c["confirmed_seq"] == -1
-        assert j.read(cursor=before.next_cursor).expired is True    # a cursor from before
+        stale = j.read(cursor=before.next_cursor)    # a cursor from before
+        assert stale.expired is True and stale.earliest_seq == 1
         assert j.submit(_fact(label="new")) == "queued"
         rows = j.read().rows
         assert [(r["seq"], r["label"], r["run_id"]) for r in rows] == [(1, "new", c["run_id"])]
@@ -557,8 +603,10 @@ def test_clear_of_a_history_on_disk_raises_and_changes_no_file(tmp_path):
         _drain(j)
         names = sorted(os.listdir(d))
         sizes = {n: os.path.getsize(os.path.join(d, n)) for n in names}
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as caught:
             j.clear()
+        assert str(caught.value) == (
+            "A BLE history on disk is not cleared. Delete a segment by its name.")
         assert sorted(os.listdir(d)) == names
         assert {n: os.path.getsize(os.path.join(d, n)) for n in names} == sizes
         assert len(j.read().rows) == 1
