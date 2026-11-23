@@ -1747,6 +1747,23 @@ def create_app(
             })
         return jsonify({"captures": out, **capture_store.state()})
 
+    @app.route("/api/captures/<path:key>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_capture_delete(key: str):
+        """Delete one capture from the list by its key. The record goes and nothing else: a
+        capture file it names is left where it is, since that path came from a device. The
+        capture a crack is running for stays until the crack ends."""
+        with _crack_lock:
+            if _crack_run["key"] == key:
+                return jsonify({"error": "That capture is being cracked. Stop the crack, or "
+                                         "delete it when the crack ends."}), 409
+            removed = capture_store.remove(key) if capture_store is not None else None
+        if removed is None:
+            return jsonify({"error": f"There is no capture {key}."}), 404
+        _audit("capture_delete", user=session.get("user"), key=key)
+        return jsonify({"deleted": key})
+
     @app.route("/api/captures/export")
     @requires_auth
     def api_captures_export():
@@ -1814,7 +1831,7 @@ def create_app(
 
     # One crack at a time. The flag is read by the worker's should_stop and guarded by the lock; a UI can
     # only ever have one run in flight (409 otherwise), so we don't track per-run identity.
-    _crack_run = {"busy": False, "stop": False, "proc": None}
+    _crack_run = {"busy": False, "stop": False, "proc": None, "key": ""}
     _crack_lock = threading.Lock()
 
     def _stop_crack() -> None:
@@ -1876,6 +1893,7 @@ def create_app(
                 return jsonify({"error": "a crack is already running"}), 409
             _crack_run["busy"] = True
             _crack_run["stop"] = False
+            _crack_run["key"] = key
         engine = str(data.get("engine", "native")).strip().lower() or "native"
         _audit("crack_run", user=session.get("user"), ssid=rec.ssid, bssid=rec.bssid)
 
@@ -1952,6 +1970,7 @@ def create_app(
                 with _crack_lock:
                     _crack_run["busy"] = False
                     _crack_run["proc"] = None
+                    _crack_run["key"] = ""
 
         work.dispatch(socketio.start_background_task, _worker, "crack")
         return jsonify({"started": True}), 202

@@ -207,6 +207,7 @@
           said(d.not_known) + "." :
           d.written < d.of ? " Only " + d.written + " of " + d.of + " commands were sent." : "") +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
+    capture_delete: d => "Deleted the capture" + named(d.key) + ".",
   };
 
   function sent(d, how) {
