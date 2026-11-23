@@ -407,6 +407,15 @@ def _no_package_made_of(name: str) -> str:
     return f"Nothing was written. nrfutil could not make a package of {name}."
 
 
+#: What the runners give for a program they could not start, as a shell does
+#: (``flash_core._run_stream``, ``rtl8720_backend._run_stream``).
+_NOT_STARTED = 127
+
+
+def _not_started(program: str) -> str:
+    return f"Nothing was written. The program {program} could not be started."
+
+
 #: Each kind of file (``firmware_file``), as a sentence names it.
 _A_FILE_OF = {
     firmware_file.WHOLE: "a whole image for the ESP32 family",
@@ -1046,11 +1055,15 @@ class FlashEngine:
         return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds,
                             not_read=not_read)
 
-    @staticmethod
-    def _tool_ended(code: int, progress: ProgressCallback | None) -> FlashOutcome:
-        """End a flash whose tool was started on the board: something was written, and the
-        flash went well by the tool's exit code. No tool's own word that the board holds what
-        it was handed is read, so nothing is verified."""
+    @classmethod
+    def _tool_ended(cls, code: int, program: str,
+                    progress: ProgressCallback | None) -> FlashOutcome:
+        """End a flash whose tool *program* was to be started on the board. Once it was,
+        something was written, and the flash went well by the tool's exit code. No tool's own
+        word that the board holds what it was handed is read, so nothing is verified. A
+        program that could not be started wrote nothing."""
+        if code == _NOT_STARTED:
+            return cls._refused(progress, _not_started(program))
         if progress:
             progress(100 if code == 0 else 0, "Flash complete" if code == 0 else "Flash failed")
         return FlashOutcome(code == 0, wrote=True)
@@ -1433,7 +1446,7 @@ class FlashEngine:
             qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
             on_line(f"[qflipper] using {ready.tool}")
             rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, ready.tool, progress)
 
     # ── dfu-util (RP2040/Pi Pico in DFU + generic USB-DFU) ───────────
 
@@ -1458,12 +1471,12 @@ class FlashEngine:
             return ready
         alt = profile.raw.get("dfu_alt", 0)
         dfu_id = profile.raw.get("dfu_id")  # "VID:PID"
-        argv = ["dfu-util", "-a", str(alt)]
+        argv = [ready.tool, "-a", str(alt)]
         if dfu_id:
             argv += ["-d", dfu_id]
         argv += ["-D", ready.path, "-R"]
         rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, ready.tool, progress)
 
     def _flash_cc2538_bsl(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
@@ -1492,7 +1505,7 @@ class FlashEngine:
             argv.append("--bootloader-sonoff-usb")
         argv += ["-ewv", ready.path]
         rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, ready.tool, progress)
 
     def _flash_hackrf_spiflash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
@@ -1514,7 +1527,7 @@ class FlashEngine:
             return ready
         argv = [ready.tool, "-R", "-w", ready.path]
         rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, ready.tool, progress)
 
     def _flash_nrf_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
@@ -1570,7 +1583,7 @@ class FlashEngine:
         finally:
             if pkg_tmp_dir:
                 shutil.rmtree(pkg_tmp_dir, ignore_errors=True)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, tool, progress)
 
     def _nrf_dfu_pkg_from_hex(
         self, tool: str, hex_path: str, cfg: dict, on_line: Callable[[str], None]
@@ -1721,7 +1734,8 @@ class FlashEngine:
         from src.core.backends import rtl8720_backend as rtl
 
         on_line = _percent_adapter(progress)
-        if not rtl.ambd_tool_available():
+        tool = rtl.find_ambd_tool()
+        if not tool:
             on_line("[rtl8720] " + rtl.ambd_install_guidance())
             return self._refused(progress, _no_tool(flash_backends.BACKENDS["rtl8720"].tool))
 
@@ -1770,7 +1784,7 @@ class FlashEngine:
             if progress:
                 progress(0, "Flash failed")
             return FlashOutcome(False)
-        return self._tool_ended(rc, progress)
+        return self._tool_ended(rc, tool, progress)
 
     # ── SD image (Raspberry Pi firmwares) ────────────────────────────
 

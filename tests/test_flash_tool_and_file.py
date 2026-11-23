@@ -294,7 +294,7 @@ def test_a_file_the_profile_names_is_written_without_a_download(rig):
 
     assert rig.flash("dfu", local_path=str(given)).ok
     assert rig.release.asked == 0 and rig.downloaded == []
-    assert rig.started == [["dfu-util", "-a", "0", "-D", str(given), "-R"]]
+    assert rig.started == [["/usr/bin/dfu-util", "-a", "0", "-D", str(given), "-R"]]
 
 
 # -- which build ----------------------------------------------------------------------------------
@@ -642,6 +642,9 @@ def test_a_package_that_could_not_be_made_from_intel_hex_wrote_nothing(rig, monk
     assert [argv[1:3] for argv in rig.started] == [["dfu", "genpkg"]]
 
 
+REALTEK_TOOL = "/opt/realtek/upload_image_tool"
+
+
 class RealtekRig:
     """The BW16's bundle and the Realtek ImageTool, for the handler that is not one file's."""
 
@@ -651,7 +654,8 @@ class RealtekRig:
         self.rig, self.flashed, self.found, self.code = rig, [], True, 0
         for name in ("km0_boot_all.bin", "km4_boot_all.bin", "km0_km4_image2.bin"):
             rig.build(name, b"\x5a" * 64, chip="rtl8720")
-        monkeypatch.setattr(rtl8720_backend, "ambd_tool_available", lambda *a: self.found)
+        monkeypatch.setattr(rtl8720_backend, "find_ambd_tool",
+                            lambda *a: REALTEK_TOOL if self.found else None)
         monkeypatch.setattr(flash_core, "download_to", self.download)
         monkeypatch.setattr(rtl8720_backend, "flash_ambd", self.flash_ambd)
 
@@ -782,11 +786,12 @@ def flash_seen(rig, backend, chip="rp2040", **profile):
 def test_the_end_of_a_tool_that_was_started_is_said_to_the_progress_by_its_code(code):
     heard: list = []
 
-    outcome = FlashEngine._tool_ended(code, lambda pct, msg: heard.append((pct, msg)))
+    outcome = FlashEngine._tool_ended(code, "/usr/bin/tool",
+                                      lambda pct, msg: heard.append((pct, msg)))
 
     assert outcome == FlashOutcome(code == 0, wrote=True)
     assert heard == [(100, "Flash complete") if code == 0 else (0, "Flash failed")]
-    assert FlashEngine._tool_ended(code, None) == outcome
+    assert FlashEngine._tool_ended(code, "/usr/bin/tool", None) == outcome
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -1226,3 +1231,59 @@ def test_an_sd_image_is_named_by_its_name_or_its_id_or_neither(rig, profile, nam
 
     assert outcome.wrote is False
     assert outcome.message.startswith(f"[sd] '{named}' is a Raspberry-Pi SD image")
+
+
+# -- a program that could not be started ----------------------------------------------------------
+
+#: The runner itself, kept before any test stands in for it.
+REAL_RUN_STREAM = flash_core._run_stream
+FOUND = {"dfu": "/usr/bin/dfu-util", "cc2538_bsl": "/usr/bin/cc2538-bsl",
+         "hackrf_spiflash": "/usr/bin/hackrf_spiflash", "nrf_dfu": "/usr/bin/adafruit-nrfutil",
+         "qflipper": "/usr/bin/qFlipper-cli"}
+
+
+@pytest.mark.parametrize("backend", sorted(FOUND))
+def test_a_program_that_could_not_be_started_wrote_nothing(rig, monkeypatch, backend):
+    """The runner gives 127 for a program it could not start, as a shell does."""
+    all_tools(rig)
+    rig.build("fw.hex" if backend == "cc2538_bsl" else "fw.bin", file_of(TAKEN[backend], rig.tmp))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
+                        or 127)
+
+    outcome, heard = flash_seen(rig, backend)
+
+    said = f"Nothing was written. The program {FOUND[backend]} could not be started."
+    assert outcome == refused(said) and heard[-1] == (0, said)
+    assert [argv[0] for argv in rig.started] == [FOUND[backend]]
+
+
+def test_the_runner_says_with_127_that_it_could_not_start_a_program(rig, monkeypatch):
+    all_tools(rig)
+    rig.build("sniffle.hex", INTEL_HEX)
+
+    def no_such_program(argv, **_options):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(flash_core, "_run_stream", REAL_RUN_STREAM)
+    monkeypatch.setattr(flash_core.subprocess, "Popen", no_such_program)
+
+    assert rig.flash("cc2538_bsl") == refused(
+        "Nothing was written. The program /usr/bin/cc2538-bsl could not be started.")
+
+
+def test_dfu_util_is_started_by_the_program_that_was_found(rig):
+    """A name the system finds with another ending, such as dfu-util.cmd, is not found again
+    by the start of a bare dfu-util."""
+    rig.programs["dfu-util"] = "C:/tools/dfu-util.cmd"
+    rig.build("fw.dfu", dfuse_file())
+
+    assert rig.flash("dfu").ok
+    assert rig.started[0][0] == "C:/tools/dfu-util.cmd"
+
+
+def test_a_realtek_tool_that_could_not_be_started_wrote_nothing(rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+    realtek.code = 127
+
+    assert rig.flash("rtl8720") == refused(
+        f"Nothing was written. The program {REALTEK_TOOL} could not be started.")

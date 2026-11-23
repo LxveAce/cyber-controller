@@ -63,7 +63,7 @@ def test_dfu_builds_argv_without_id_and_succeeds(monkeypatch, tmp_path):
     prof = FirmwareProfile(backend="dfu", core_id="pico", local_path="")
     assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is True
     # No dfu_id set -> no -d flag; alt defaults to 0; -R resets after download.
-    assert rec["argv"] == ["dfu-util", "-a", "0", "-D", app, "-R"]
+    assert rec["argv"] == ["/usr/bin/dfu-util", "-a", "0", "-D", app, "-R"]
 
 
 def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
@@ -85,7 +85,7 @@ def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
                            raw={"dfu_alt": 1, "dfu_id": "2e8a:0003"})
     assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is True
     # dfu_id -> -d VID:PID inserted between the alt setting and the -D download.
-    assert rec["argv"] == ["dfu-util", "-a", "1", "-d", "2e8a:0003", "-D", app, "-R"]
+    assert rec["argv"] == ["/usr/bin/dfu-util", "-a", "1", "-d", "2e8a:0003", "-D", app, "-R"]
 
 
 def test_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
