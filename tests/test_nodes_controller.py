@@ -413,3 +413,48 @@ def test_list_rows_reads_live_link_port(monkeypatch):
     gw.connect()
     row = c.list_rows()[0]
     assert row["port"] == "custom:5" and row["attached"] is True and row["connected"] is True
+
+
+# ── readiness: the one place that says wireless nodes cannot be used yet ─────────────────────────
+WHY_TODAY = (
+    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node firmware "
+    "in firmware/node does not use the keys the app uses, so no message gets through."
+)
+
+
+def _vault_never_read():
+    raise AssertionError("readiness must not read the vault")
+
+
+def test_readiness_says_wireless_nodes_cannot_be_used_yet():
+    ctrl = NodesController(DeviceManager(), vault_getter=_vault_never_read)
+    assert ctrl.readiness() == {"usable": False, "why": WHY_TODAY}
+
+
+def test_readiness_is_the_same_locked_or_unlocked():
+    locked = NodesController(DeviceManager(), vault_getter=_locked)
+    unlocked, _v, _dm = _ctrl()
+    assert locked.readiness() == unlocked.readiness()
+
+
+def test_readiness_sentence_is_built_from_the_reasons(monkeypatch):
+    from src.core import nodes_controller as nc_mod
+    ctrl, _v, _dm = _ctrl()
+    key_only = (nc_mod.NO_KEY_WRITE,)
+    firmware_only = (nc_mod.KEYS_DIFFER,)
+    monkeypatch.setattr(nc_mod, "REASONS", key_only)
+    assert ctrl.readiness() == {
+        "usable": False,
+        "why": "Wireless nodes cannot be used yet. The app cannot put a key into a node.",
+    }
+    monkeypatch.setattr(nc_mod, "REASONS", firmware_only)
+    assert ctrl.readiness() == {
+        "usable": False,
+        "why": "Wireless nodes cannot be used yet. The node firmware in firmware/node does not use "
+               "the keys the app uses, so no message gets through.",
+    }
+    monkeypatch.setattr(nc_mod, "REASONS", ())
+    assert ctrl.readiness() == {
+        "usable": False,
+        "why": "Wireless nodes have not been tried on a board yet.",
+    }
