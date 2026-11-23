@@ -108,6 +108,28 @@ def test_a_sniffle_build_that_is_named_reaches_cc2538_bsl_with_its_file(monkeypa
     assert handed == {argv[5]: INTEL_HEX}
 
 
+# -- CatSniffer -----------------------------------------------------------------------------------
+
+CATSNIFFER = "sniffer_fw_Catsniffer_v3.x.hex"
+
+
+def test_catsniffer_finds_the_one_sniffer_build_of_its_radio(monkeypatch):
+    assert [(build["name"], build["chip"]) for build in builds(monkeypatch, "catsniffer")] == [
+        (CATSNIFFER, "cc1352p7")]
+
+
+def test_catsniffer_whose_boards_have_two_chips_takes_its_one_build(monkeypatch, tools):
+    """Its radio and its USB bridge are two chips, so the profile names none. Its trigger is
+    the bridge's, which sends cc2538-bsl no option of a trigger."""
+    assert FirmwareProfile.from_file(PROFILES_DIR / "catsniffer.json").chip == "auto"
+    serve(monkeypatch, served("catsniffer", {CATSNIFFER: INTEL_HEX}))
+
+    assert flash("catsniffer") == FlashOutcome(True, wrote=True)
+    [(argv, handed)] = tools.started
+    assert argv[:4] == ["/usr/bin/cc2538-bsl", "-p", PORT, "-ewv"]
+    assert os.path.basename(argv[4]) == CATSNIFFER and handed == {argv[4]: INTEL_HEX}
+
+
 # -- Z-Stack --------------------------------------------------------------------------------------
 
 ZSTACK = {"CC1352P2_CC2652P_launchpad_coordinator_20250321.zip": "cc2652p",
