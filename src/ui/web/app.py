@@ -1737,8 +1737,8 @@ def create_app(
         deleted = False
         if path is not None:
             with _crack_lock:
-                reading = Path(_crack_run["wordlist"]).resolve()
-                if _crack_run["busy"] and reading == Path(path).resolve():
+                reading = _crack_run["wordlist"]
+                if reading and Path(reading).resolve() == Path(path).resolve():
                     return jsonify({"error": f"A crack is reading {name}. "
                                     "Delete it when the crack ends."}), 409
                 try:

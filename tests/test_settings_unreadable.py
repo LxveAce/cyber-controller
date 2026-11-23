@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 
 import pytest
 
@@ -55,13 +56,15 @@ def test_what_was_set_aside_is_still_there_byte_for_byte_after_a_save(path):
 def test_the_file_is_kept_under_the_time_it_was_set_aside_and_to_the_account(path, monkeypatch):
     path.write_bytes(GARBAGE)
     monkeypatch.setattr(S.time, "strftime", lambda fmt, *_t: "20261123_101500")
-    calls = []
+    calls, modes = [], []
     monkeypatch.setattr(S, "restrict_to_current_user", calls.append)
+    monkeypatch.setattr(S.os, "chmod", lambda file, mode: modes.append((file, mode)))
 
     S.load_settings()
 
-    assert [f.name for f in kept_beside(path)] == ["settings.unreadable-20261123_101500.json"]
-    assert calls == [path.parent / "settings.unreadable-20261123_101500.json"]
+    kept = path.parent / "settings.unreadable-20261123_101500.json"
+    assert [f.name for f in kept_beside(path)] == [kept.name]
+    assert calls == [kept] and modes == [(kept, 0o600)]
 
 
 def test_a_name_that_a_file_has_is_not_taken_again(path, monkeypatch):
@@ -123,7 +126,14 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
                 both_have_read.wait(5)
             raise
 
+    real_set_aside = S._set_aside
+
+    def slowly():
+        time.sleep(0.3)
+        real_set_aside()
+
     monkeypatch.setattr(S.json, "load", load)
+    monkeypatch.setattr(S, "_set_aside", slowly)
     loaded = []
 
     def call():
@@ -138,6 +148,7 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
     assert loaded == [S._defaults_copy()] * 2
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
+    S.save_settings(loaded[0])  # the second caller found the file gone, and left nothing to refuse
 
 
 def test_a_good_file_written_after_another_caller_read_the_garbage_is_not_set_aside(

@@ -211,10 +211,12 @@ def test_a_list_a_crack_is_reading_is_409_until_the_crack_ends(folder, rig, monk
 def test_a_crack_that_reads_a_list_by_another_spelling_of_its_path_holds_it(
         folder, rig, monkeypatch):
     (folder / "mine.txt").write_text("one\n", encoding="utf-8")
+    (folder / "sub").mkdir()
     store = _store()
     one = rig(capture_store=store)
     crack = StandInCrack(monkeypatch)
-    assert _start(one, store, f"{folder}{os.sep}.{os.sep}mine.txt").status_code == 202
+    spelled = os.sep.join([str(folder), "sub", "..", "mine.txt"])
+    assert _start(one, store, spelled).status_code == 202
     assert crack.reading.wait(10)
 
     assert one.delete("mine.txt").status_code == 409
