@@ -89,7 +89,8 @@ def _board(state: str = "", at: float | None = None, **fields) -> Device:
 
 def test_a_board_that_has_said_nothing():
     assert arm_gate.view(_board(), now=50.0) == {
-        "supports_arm": True, "state": "", "age_s": None, "can_transmit": None, "words": UNKNOWN,
+        "supports_arm": True, "state": "", "age_s": None, "can_transmit": None,
+        "seen_running": [], "words": UNKNOWN,
     }
 
 

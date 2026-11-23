@@ -35,6 +35,18 @@ _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
 log = logging.getLogger(__name__)
 
+#: The events that update the connected Device of their port (a firmware that reports its identity,
+#: arm state, the attacks it started, alerts, airspace or link over serial), and the Device method
+#: that takes each. Additive to the pool and the capture log; dropped when no registry was given.
+_DEVICE_UPDATES = {
+    "device_info": "apply_device_info",
+    "arm_state": "apply_arm_state",
+    "attack_seen": "apply_attack_seen",
+    "alert": "apply_alert",
+    "snapshot": "apply_snapshot",
+    "link_state": "apply_link_state",
+}
+
 
 class TargetIngestor:
     """Bridges connected devices' serial output into a shared :class:`TargetPool` (and, when given a
@@ -166,7 +178,7 @@ class TargetIngestor:
             # exception here would propagate into the serial reader and drop every LATER line.
             # parse_line is already guarded above; guard the downstream routing the same way, so a
             # raising _event_to_target (bad numeric coercion), a pool/capture add, or a device-info
-            # update is logged and swallowed instead of killing the callback (_apply_device_info
+            # update is logged and swallowed instead of killing the callback (_apply_to_device
             # keeps its own inner guards too).
             with self._attachment_lock:
                 if not current_attachment():
@@ -489,98 +501,25 @@ class TargetIngestor:
         # device_info) refreshes its Device's live identity + runtime capabilities. Additive to
         # the branches above (device_info is neither a target nor a capture). Only when a device
         # registry was given; otherwise dropped, as before.
-        ev_type = getattr(ev, "event_type", "")
-        if self._devices is not None:
-            if ev_type == "device_info":
-                self._apply_device_info(ev, port)
-            elif ev_type == "arm_state":
-                self._apply_arm_state(ev, port)
-            elif ev_type == "alert":
-                self._apply_alert(ev, port)
-            elif ev_type == "snapshot":
-                self._apply_snapshot(ev, port)
-            elif ev_type == "link_state":
-                self._apply_link_state(ev, port)
+        apply_name = _DEVICE_UPDATES.get(getattr(ev, "event_type", ""))
+        if self._devices is not None and apply_name:
+            self._apply_to_device(ev, port, apply_name)
 
-    def _apply_link_state(self, ev: Any, port: str) -> None:
-        """Route a ``link_state`` event (LxveNode link/tier/stats/tele) to the connected Device's link
-        state, so the Operate/Devices Link strip can show the active tier + quality. Same guarded shape as
-        :meth:`_apply_arm_state` — a bad line or exotic registry never breaks serial ingestion."""
+    def _apply_to_device(self, ev: Any, port: str, apply_name: str) -> None:
+        """Hand an event's data to the method *apply_name* of the connected Device of *port*. The
+        registry lookup and the update are each guarded, so a bad line or an exotic registry can
+        never break serial ingestion."""
         try:
             dev = self._devices.get_device(port)
         except Exception:
             log.exception("TargetIngestor: device lookup failed on %s", port)
             return
-        apply = getattr(dev, "apply_link_state", None)
+        apply = getattr(dev, apply_name, None)
         if callable(apply):
             try:
                 apply(getattr(ev, "data", {}) or {})
             except Exception:
-                log.exception("TargetIngestor: apply_link_state failed on %s", port)
-
-    def _apply_device_info(self, ev: Any, port: str) -> None:
-        """Route a device_info event to the connected Device's live identity + runtime capabilities
-        (best-effort). The registry lookup and the Device update are each guarded so a bad line or
-        an exotic registry can never break serial ingestion."""
-        try:
-            dev = self._devices.get_device(port)
-        except Exception:
-            log.exception("TargetIngestor: device lookup failed on %s", port)
-            return
-        apply = getattr(dev, "apply_device_info", None)
-        if callable(apply):
-            try:
-                apply(getattr(ev, "data", {}) or {})
-            except Exception:
-                log.exception("TargetIngestor: apply_device_info failed on %s", port)
-
-    def _apply_arm_state(self, ev: Any, port: str) -> None:
-        """Route an ``arm_state`` event (LxveOS ``arm``/``disarm``) to the connected Device's arm
-        state, so the device tab can show an ARM/SAFE lamp. Same guarded shape as
-        :meth:`_apply_device_info` — a bad line or exotic registry never breaks serial ingestion."""
-        try:
-            dev = self._devices.get_device(port)
-        except Exception:
-            log.exception("TargetIngestor: device lookup failed on %s", port)
-            return
-        apply = getattr(dev, "apply_arm_state", None)
-        if callable(apply):
-            try:
-                apply(getattr(ev, "data", {}) or {})
-            except Exception:
-                log.exception("TargetIngestor: apply_arm_state failed on %s", port)
-
-    def _apply_alert(self, ev: Any, port: str) -> None:
-        """Route an ``alert`` event (a LxveOS detector firing) to the connected Device's alert state,
-        so the device tab can surface it. Same guarded shape as :meth:`_apply_device_info` — a bad line
-        or exotic registry never breaks serial ingestion."""
-        try:
-            dev = self._devices.get_device(port)
-        except Exception:
-            log.exception("TargetIngestor: device lookup failed on %s", port)
-            return
-        apply = getattr(dev, "apply_alert", None)
-        if callable(apply):
-            try:
-                apply(getattr(ev, "data", {}) or {})
-            except Exception:
-                log.exception("TargetIngestor: apply_alert failed on %s", port)
-
-    def _apply_snapshot(self, ev: Any, port: str) -> None:
-        """Route a ``snapshot`` event (the LxveOS ``airspace`` occupancy summary) to the connected
-        Device's snapshot state, so the device tab can surface it as an at-a-glance tile. Same guarded
-        shape as :meth:`_apply_alert` — a bad line or exotic registry never breaks serial ingestion."""
-        try:
-            dev = self._devices.get_device(port)
-        except Exception:
-            log.exception("TargetIngestor: device lookup failed on %s", port)
-            return
-        apply = getattr(dev, "apply_snapshot", None)
-        if callable(apply):
-            try:
-                apply(getattr(ev, "data", {}) or {})
-            except Exception:
-                log.exception("TargetIngestor: apply_snapshot failed on %s", port)
+                log.exception("TargetIngestor: %s failed on %s", apply_name, port)
 
     @staticmethod
     def _event_to_target(ev: Any, port: str) -> Target | None:

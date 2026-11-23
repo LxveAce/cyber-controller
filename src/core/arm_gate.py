@@ -41,6 +41,7 @@ ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes 
                "and does not say so. Ask it.")
 TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to arm."
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
+SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
 
 
 def command_for(step: str, code: str | None = None) -> str:
@@ -65,12 +66,18 @@ def view(device: Device, now: float) -> dict:
     at = device.arm_state_at
     age = None if at is None else now - at
     tx = device.telemetry.get("tx")
+    running = device.seen_running
+    words = _words(device.arm_state, age, device.arm_window_s or CONFIRM_WINDOW_S)
+    if running and device.arm_state:
+        names = running[0] if len(running) == 1 else f"{', '.join(running[:-1])} and {running[-1]}"
+        words += " " + SEEN_RUNNING.format(names, "it" if len(running) == 1 else "them")
     return {
         "supports_arm": supports_arm(device.firmware),
         "state": device.arm_state,
         "age_s": age,
         "can_transmit": tx if isinstance(tx, bool) else None,
-        "words": _words(device.arm_state, age, device.arm_window_s or CONFIRM_WINDOW_S),
+        "seen_running": list(running),
+        "words": words,
     }
 
 

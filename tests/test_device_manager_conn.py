@@ -115,6 +115,19 @@ def test_close_without_owner_force_closes(monkeypatch):
     assert not c.is_connected and dm.get_device("COM7").connected is False
 
 
+def test_an_attack_seen_running_is_forgotten_when_the_connection_ends(monkeypatch):
+    # The app cannot see a stop it was not connected for.
+    dm = _dm(monkeypatch)
+    dm.open_connection("COM7", owner="devices_tab")
+    dm.open_connection("COM7", owner="pterm")
+    dev = dm.get_device("COM7")
+    dev.apply_attack_seen({"started": "the evil portal"})
+    dm.close_connection("COM7", owner="pterm")
+    assert dev.seen_running == ("the evil portal",)
+    dm.close_connection("COM7", owner="devices_tab")
+    assert dev.seen_running == ()
+
+
 def test_open_connection_hotplug_during_connect_raises_and_cleans_up(monkeypatch):
     import src.core.device_manager as DM
     from src.models.device import Device

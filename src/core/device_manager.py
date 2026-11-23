@@ -521,6 +521,7 @@ class DeviceManager:
             conn.disconnect()
         if dev:
             dev.connected = False
+            dev.seen_running = ()
 
     def get_connection(self, port: str) -> SerialConnection | None:
         """Return the active SerialConnection for *port*, if any."""

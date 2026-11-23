@@ -76,6 +76,24 @@ _RE_ARM_ARMED = re.compile(
     r"|" + _GATE_LOG + r"ARMED" + _DASH + r"offensive TX permitted until disarm/timeout"
     + _LOG_END + r")$")
 
+# The attacks that go on after their command, by the lines that start and stop them (lxveos_cli.c
+# cmd_evilportal and cmd_badble). A disarm does not end them. The karma access point is the evil
+# portal under a probed name, so the portal's stop ends it too.
+_PORTAL = "the evil portal"
+_KARMA = "the karma access point"
+_KEYBOARD = "the BLE keyboard"
+_ATTACK_LINES = (
+    (re.compile(r'^evil-portal up: OPEN AP ".*"' + _DASH
+                + r"captive login at http://192\.168\.4\.1/  \(armed\)$"), {"started": _PORTAL}),
+    (re.compile(r'^karma AP up as ".*"' + _DASH
+                + r"captive login at http://192\.168\.4\.1/ \(armed\)$"), {"started": _KARMA}),
+    (re.compile(r"^evil-portal stopped \(\d+ credential\(s\) captured\)$"),
+     {"stopped": (_PORTAL, _KARMA)}),
+    (re.compile(r'^badble: advertising as BLE keyboard "LxveOS-KB"' + _DASH
+                + r"pair a target within 60s to inject \(armed\)$"), {"started": _KEYBOARD}),
+    (re.compile(r"^badble stopped$"), {"stopped": (_KEYBOARD,)}),
+)
+
 # LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
 # (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR_RX=6,
 # SUBGHZ=7, NRF24=8, NFC=9, WIFI_5GHZ=10, IR_TX=11). IR splits into ir_rx (bit 6, the old `ir` slot)
@@ -256,6 +274,9 @@ class LxveOSProtocol(BaseProtocol):
             return ParsedEvent("arm_state", {"state": "safe"}, line)
         if _RE_ARM_ARMED.search(line):
             return ParsedEvent("arm_state", {"state": "armed"}, line)
+        for rule, seen in _ATTACK_LINES:
+            if rule.match(line):
+                return ParsedEvent("attack_seen", dict(seen), line)
 
         # Anything else (boot log, help text, ack-gate messages) — surfaced as benign info.
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)

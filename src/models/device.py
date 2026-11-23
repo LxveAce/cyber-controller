@@ -100,6 +100,10 @@ class Device:
     #: Seconds the board gave for typing its code, with the arm line that said the state (None when
     #: that line gave none). Not written out, as arm_state_at.
     arm_window_s: int | None = None
+    #: Attacks the board was seen to start and not seen to stop (an ``attack_seen`` event of LxveOS:
+    #: its evil portal, karma access point, BLE keyboard), in the order seen. A disarm does not end
+    #: them. Forgotten when the connection ends, since a stop is not seen then. Not written out.
+    seen_running: tuple[str, ...] = ()
     #: The most recent detector/watchlist alert this device reported (a parsed ``alert`` event's data:
     #: kind + its fields) and a session counter. A LxveOS detector firing (deauth attack, evil twin,
     #: tracker, watchlist hit, ...) would otherwise scroll past in the terminal; these let the device tab
@@ -181,6 +185,14 @@ class Device:
             return False
         self.arm_state = state
         return True
+
+    def apply_attack_seen(self, data: dict) -> None:
+        """Absorb a parsed ``attack_seen`` event: an attack the board started, or those it ended."""
+        running = tuple(name for name in self.seen_running if name not in data.get("stopped", ()))
+        started = data.get("started")
+        if started and started not in running:
+            running += (started,)
+        self.seen_running = running
 
     def apply_alert(self, data: dict) -> bool:
         """Absorb a parsed ``alert`` event (a LxveOS detector firing: deauth / evil-twin / weak-AP /
