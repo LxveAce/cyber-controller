@@ -49,3 +49,17 @@ def test_the_programs_a_backend_is_looked_up_by_reach_a_device():
         "hackrf_spiflash": ("hackrf_spiflash",), "dfu": ("dfu-util",)}
     for names in programs.values():
         assert {conftest._program(name) for name in names} <= set(conftest._DEVICE_TOOLS)
+
+
+def test_each_backend_has_the_label_a_row_and_a_sentence_give_it():
+    assert {name: backend.label for name, backend in BACKENDS.items()} == {
+        "esptool": "esptool bundled", "qflipper": "qFlipper", "adb": "adb",
+        "sd": "SD card image", "sd-image": "SD card image", "rtl8720": "Realtek ImageTool",
+        "cc2538_bsl": "cc2538-bsl", "hackrf_spiflash": "hackrf_spiflash", "dfu": "dfu-util",
+        "uf2": "A UF2 bootloader", "nrf_dfu": "nrfutil"}
+
+
+def test_a_backend_with_a_label_alone_has_no_tool_no_program_no_kind_and_is_not_offered():
+    bare = flash_backends.Backend("a label")
+
+    assert (bare.tool, bare.programs, bare.takes, bare.offered) == ("", (), frozenset(), False)

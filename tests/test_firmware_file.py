@@ -988,3 +988,117 @@ def test_a_package_that_is_cut_short_is_an_archive_that_cannot_be_read(tmp_path,
     answer = firmware_file.read_path(written(tmp_path, whole_file[:len(whole_file) // 3]))
 
     assert answer == FirmwareFile("archive", found="an archive that cannot be read")
+
+
+@pytest.mark.parametrize("start", [b"PK\x03\x00", b"PK\x05\x00", b"PK\x04\x03", b"\x1f\x00"],
+                         ids=["a zip with files, a byte short", "an empty zip, a byte short",
+                              "the marks the other way round", "the first byte of a gzip file"])
+def test_a_head_that_only_begins_like_an_archive_is_none(start):
+    assert read(start + bytes(600)) == FirmwareFile(
+        UNKNOWN, found="no image of the ESP32 family at its start, and no partition table")
+
+
+def test_an_empty_zip_is_an_archive_with_no_manifest(tmp_path):
+    import zipfile
+
+    path = tmp_path / "empty.zip"
+    zipfile.ZipFile(path, "w").close()
+
+    assert read(path.read_bytes()) == FirmwareFile("archive", found="the start of a zip archive")
+    assert firmware_file.read_path(path) == FirmwareFile(
+        "archive", found="a zip archive with no manifest.json in it")
+
+
+def test_a_block_of_exactly_512_bytes_is_a_uf2_file():
+    assert read(uf2_block()) == FirmwareFile(
+        "uf2", found="the marks of a UF2 block at its start, for the family 0x12345678")
+
+
+def test_the_family_of_a_uf2_file_is_told_in_eight_digits():
+    assert read(uf2_file(field=0x123)).found == (
+        "the marks of a UF2 block at its start, for the family 0x00000123")
+
+
+def test_the_mark_of_a_tar_inside_an_image_does_not_make_it_an_archive():
+    """A tar has its mark 257 bytes in, where an image holds anything."""
+    image = bytearray(app(9, version=b"v1"))
+    assert len(image) > 262 and read(bytes(image)).kind == APP
+    image[257:262] = b"ustar"
+
+    assert read(bytes(image)).kind == APP
+
+
+def test_a_folder_is_a_file_that_cannot_be_read(tmp_path):
+    assert firmware_file.read_path(tmp_path) == FirmwareFile(
+        UNKNOWN, found="a file that cannot be read")
+
+
+@pytest.mark.parametrize("file", [b"", b"abc", b"DfuSe\x01"],
+                         ids=["none", "three bytes", "a start"])
+def test_a_file_shorter_than_the_end_of_a_dfuse_file_is_read_as_the_head_is(tmp_path, file):
+    assert firmware_file.read_path(written(tmp_path, file)) == read(file)
+    assert read(file).kind == UNKNOWN
+
+
+def test_twelve_bytes_with_the_marks_of_a_dfuse_file_in_them_are_none(tmp_path):
+    """The end of a DfuSe file is sixteen bytes. A file that is shorter has none."""
+    short = b"DfuSe\x01\x00\x00UFD\x10"
+
+    assert firmware_file.read_path(written(tmp_path, short)).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("length", [0, 15, 17])
+def test_a_dfuse_file_whose_end_does_not_say_sixteen_is_none(tmp_path, length):
+    file = bytearray(dfuse_file())
+    assert file[-8:-5] == b"UFD" and file[-5] == 16
+    file[-5] = length
+
+    assert firmware_file.read_path(written(tmp_path, bytes(file))).kind == UNKNOWN
+
+
+@pytest.mark.parametrize("make", [
+    lambda tmp: tar_file(tmp / "p.tgz", "firmware.dfu"),
+    lambda tmp: zip_file(tmp / "p.zip", "manifest.json"),
+], ids=["a tar", "a zip"])
+@pytest.mark.parametrize("error", [OSError("gone"), PermissionError("not allowed")],
+                         ids=["gone", "not allowed"])
+def test_an_archive_that_cannot_be_opened_is_an_archive_that_cannot_be_read(
+        tmp_path, monkeypatch, make, error):
+    import zipfile
+
+    package = make(tmp_path)
+
+    def failing(*_args, **_options):
+        raise error
+
+    monkeypatch.setattr(tarfile, "open", failing)
+    monkeypatch.setattr(zipfile, "ZipFile", failing)
+
+    assert firmware_file.read_path(package) == FirmwareFile(
+        "archive", found="an archive that cannot be read")
+
+
+@pytest.mark.parametrize("error", ["EOFError", "zlib.error", "tarfile.ReadError"])
+def test_a_tar_that_fails_in_any_way_it_can_is_an_archive_that_cannot_be_read(
+        tmp_path, monkeypatch, error):
+    import zlib
+
+    raised = {"EOFError": EOFError("ends too soon"), "zlib.error": zlib.error("bad data"),
+              "tarfile.ReadError": tarfile.ReadError("bad header")}[error]
+    package = tar_file(tmp_path / "p.tgz", "firmware.dfu")
+
+    def failing(*_args, **_options):
+        raise raised
+
+    monkeypatch.setattr(tarfile, "open", failing)
+
+    assert firmware_file.read_path(package) == FirmwareFile(
+        "archive", found="an archive that cannot be read")
+
+
+def test_a_tar_with_no_header_a_tar_could_read_is_an_archive_that_cannot_be_read(tmp_path):
+    junk = b"\0" * 257 + b"ustar" + b"\0" * 300
+
+    assert read(junk).kind == "archive"
+    assert firmware_file.read_path(written(tmp_path, junk)) == FirmwareFile(
+        "archive", found="an archive that cannot be read")

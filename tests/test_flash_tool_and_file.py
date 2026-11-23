@@ -766,3 +766,463 @@ def test_the_adb_install_does_not_say_whether_it_wrote(rig, monkeypatch):
     monkeypatch.setattr(adb_backend, "full_install", lambda on_line, *a, **k: 1)
 
     assert rig.flash("adb", core_id="rayhunter") == FlashOutcome(False, wrote=None)
+
+
+# -- what the progress hears ----------------------------------------------------------------------
+
+def flash_seen(rig, backend, chip="rp2040", **profile):
+    """A flash, and everything the progress heard of it as (percent, words) pairs."""
+    heard: list = []
+    profile = FirmwareProfile(**{"backend": backend, "core_id": "fw", "chip": chip, **profile})
+    outcome = FlashEngine().flash_outcome(PORT, profile, lambda pct, msg: heard.append((pct, msg)))
+    return outcome, heard
+
+
+@pytest.mark.parametrize("code", [0, 1, 74, -9])
+def test_the_end_of_a_tool_that_was_started_is_said_to_the_progress_by_its_code(code):
+    heard: list = []
+
+    outcome = FlashEngine._tool_ended(code, lambda pct, msg: heard.append((pct, msg)))
+
+    assert outcome == FlashOutcome(code == 0, wrote=True)
+    assert heard == [(100, "Flash complete") if code == 0 else (0, "Flash failed")]
+    assert FlashEngine._tool_ended(code, None) == outcome
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_end_of_the_realtek_tool_is_said_to_the_progress(rig, monkeypatch, code):
+    realtek = RealtekRig(rig, monkeypatch)
+    realtek.code = code
+
+    _outcome, heard = flash_seen(rig, "rtl8720")
+
+    assert heard[-1] == ((100, "Flash complete") if code == 0 else (0, "Flash failed"))
+
+
+# -- which build, again ---------------------------------------------------------------------------
+
+def test_a_named_build_in_a_release_with_no_build_for_the_chip_is_said_to_have_none(rig):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw-nucleo.dfu", dfuse_file(), chip="stm32f4")
+
+    outcome = rig.flash("dfu", chip="rp2040", variant="fw-nucleo.dfu")
+
+    assert outcome == refused(
+        "Nothing was written. The latest release of this firmware has no build for RP2040.")
+    assert rig.nothing_happened()
+
+
+# -- qFlipper and the allowance to fetch it -------------------------------------------------------
+
+def test_qflipper_that_is_there_is_not_fetched(rig, monkeypatch):
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper",
+                        lambda *a, **k: pytest.fail("qFlipper was fetched where it was found"))
+    rig.programs["qFlipper-cli"] = "/opt/cli"
+    rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55").ok
+    assert rig.started[0][0] == "/opt/cli"
+
+
+@pytest.mark.parametrize("allowed", ["1", "true", "yes", "TRUE", "Yes"])
+def test_qflipper_is_fetched_where_the_allowance_says_so_in_any_case(rig, monkeypatch, allowed):
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
+    fetched = []
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper",
+                        lambda on_line=None, **_o: fetched.append(allowed) or "/q/cli")
+    rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55").ok
+    assert fetched == [allowed]
+
+
+@pytest.mark.parametrize("allowed", ["", "0", "no", "false", "2"])
+def test_qflipper_is_not_fetched_where_nothing_allows_it(rig, monkeypatch, allowed):
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper",
+                        lambda *a, **k: pytest.fail("qFlipper was fetched without leave"))
+    rig.build("fw.tgz", b"\x1f\x8b", chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55") == refused(
+        "Nothing was written. This firmware is flashed with the qFlipper app, which this "
+        "computer does not have.")
+
+
+@pytest.mark.parametrize("error", [OSError("the disk is full"), RuntimeError("no list")],
+                         ids=["an OS error", "a runtime error"])
+def test_a_fetch_of_qflipper_that_failed_for_any_reason_is_said(rig, monkeypatch, error):
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+
+    def failing(on_line=None, **_options):
+        raise error
+
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper", failing)
+    rig.build("fw.tgz", b"\x1f\x8b", chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55") == refused(
+        f"Nothing was written. qFlipper could not be fetched: {error}")
+
+
+# -- the program a tool is started by -------------------------------------------------------------
+
+def test_a_backend_that_starts_no_program_is_ready_with_the_name_of_none(rig):
+    rig.build("fw.uf2", uf2_file())
+    profile = FirmwareProfile(backend="uf2", core_id="fw", chip="rp2040")
+
+    ready = FlashEngine()._tool_and_file("uf2", profile, None, lambda line: None)
+
+    assert (ready.tool, ready.name, ready.kind) == ("", "fw.uf2", "uf2")
+    assert os.path.basename(ready.path) == "fw.uf2"
+
+
+def test_a_tool_the_profile_names_that_is_not_there_is_replaced_by_the_others(rig):
+    rig.programs["adafruit-nrfutil"] = "/usr/bin/a"
+    rig.build("pkg.zip", nrf_package(rig.tmp / "made.zip").read_bytes())
+
+    rig.flash("nrf_dfu", raw={"nrf_dfu_tool": "my-nrfutil"})
+
+    assert rig.started[0][0] == "/usr/bin/a"
+
+
+# -- a release that could not be fetched, in the log ----------------------------------------------
+
+@pytest.mark.parametrize("error", [OSError("HTTP Error 404: Not Found"),
+                                   RuntimeError("HTTP Error 404: Not Found")],
+                         ids=["an OS error", "a runtime error"])
+def test_a_release_that_could_not_be_fetched_is_in_the_log_with_its_hint(rig, monkeypatch, error):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+
+    def offline():
+        raise error
+
+    monkeypatch.setattr(rig.release, "latest_release", offline)
+
+    outcome = rig.flash("dfu")
+
+    assert outcome == refused("Nothing was written. The latest release of this firmware could "
+                              "not be fetched: HTTP Error 404: Not Found")
+    assert "[dfu] could not fetch release: HTTP Error 404: Not Found" in rig.said
+    assert any(line.startswith("[hint] fw's release channel returned 404") for line in rig.said)
+
+
+# -- a member of an archive, named as a person knows it -------------------------------------------
+
+def a_member_in_the_cache(rig, monkeypatch, data):
+    """A download that leaves the member of an archive in the cache, as the real one does."""
+    def download(build, cache, on_line):
+        rig.downloaded.append(build)
+        path = os.path.join(cache, os.path.basename(build["zip_member"]))
+        with open(path, "wb") as file:
+            file.write(data)
+        return path
+
+    monkeypatch.setattr(flash_core, "download_variant_image", download)
+
+
+def test_a_file_that_is_refused_is_named_by_the_member_of_its_archive(rig, monkeypatch):
+    rig.programs["cc2538-bsl"] = "/usr/bin/cc2538-bsl"
+    rig.build("coordinator-2.5", b"", zip_name="coordinator.zip", zip_member="boards/fw.bin")
+    a_member_in_the_cache(rig, monkeypatch, b"\x5a" * 64)
+
+    outcome = rig.flash("cc2538_bsl")
+
+    assert outcome == refused('Nothing was written. cc2538-bsl takes an Intel HEX file, and '
+                              '"fw.bin" is a file of no kind this app knows.')
+    assert rig.started == []
+
+
+def test_a_member_that_is_not_the_pinned_file_is_named_by_the_member(rig, monkeypatch):
+    rig.programs["cc2538-bsl"] = "/usr/bin/cc2538-bsl"
+    rig.build("coordinator-2.5", b"", zip_name="coordinator.zip", zip_member="boards/fw.hex",
+              sha256="0" * 64)
+    a_member_in_the_cache(rig, monkeypatch, INTEL_HEX)
+
+    outcome = rig.flash("cc2538_bsl")
+
+    assert outcome == refused("Nothing was written. fw.hex does not match the SHA-256 this "
+                              "firmware pins, so it is not the file that was meant.")
+    assert rig.started == []
+
+
+def test_an_empty_member_is_named_by_the_member(rig, monkeypatch):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw-2.5", b"", zip_name="fw.zip", zip_member="boards/fw.dfu")
+    a_member_in_the_cache(rig, monkeypatch, b"")
+
+    assert rig.flash("dfu") == refused("Nothing was written. fw.dfu is empty or cannot be read, "
+                                       "so there is nothing in it to write.")
+
+
+# -- the log of a download and of a pin -----------------------------------------------------------
+
+def test_a_download_that_failed_is_in_the_log(rig, monkeypatch):
+    rig.programs["cc2538-bsl"] = "/usr/bin/cc2538-bsl"
+    rig.build("sniffle.hex", INTEL_HEX)
+
+    def failed(build, cache, on_line):
+        raise OSError("the connection was reset")
+
+    monkeypatch.setattr(flash_core, "download_variant_image", failed)
+
+    rig.flash("cc2538_bsl")
+
+    assert "[cc2538_bsl] download failed: the connection was reset" in rig.said
+
+
+def test_a_file_that_is_not_the_pinned_one_is_in_the_log(rig):
+    rig.programs["cc2538-bsl"] = "/usr/bin/cc2538-bsl"
+    rig.build("sniffle.hex", INTEL_HEX, sha256="0" * 64)
+
+    rig.flash("cc2538_bsl")
+
+    assert any(line.startswith("[cc2538_bsl] SHA-256 mismatch for sniffle.hex")
+               for line in rig.said)
+
+
+def test_a_file_that_cannot_be_read_for_its_sha256_is_not_the_one_that_was_meant(
+        rig, monkeypatch):
+    rig.programs["cc2538-bsl"] = "/usr/bin/cc2538-bsl"
+    rig.build("sniffle.hex", INTEL_HEX, sha256="0" * 64)
+
+    def unreadable(path, expected, on_line):
+        raise OSError("the file cannot be read")
+
+    monkeypatch.setattr(flash_core, "verify_sha256", unreadable)
+
+    outcome = rig.flash("cc2538_bsl")
+
+    assert outcome == refused("Nothing was written. sniffle.hex does not match the SHA-256 this "
+                              "firmware pins, so it is not the file that was meant.")
+    assert "[cc2538_bsl] the file cannot be read" in rig.said
+    assert rig.started == []
+
+
+# -- the kinds a tool is refused, and what it says of the kinds it takes --------------------------
+
+ESP_IS = {"whole image": "a whole image for the ESP32 family",
+          "partition table": "a partition table", "esp8266 image": "an image for an ESP8266"}
+
+
+def esp_file_of(kind) -> bytes:
+    """A file of one of the kinds of esptool's own, built from its layout."""
+    from tests.esp_image_vectors import (
+        MIB,
+        binary_partition_table,
+        esp8266_rom_image_bytes,
+        merged_image_bytes,
+    )
+
+    return {
+        "whole image": lambda: merged_image_bytes(chip="esp32s3", flash_size_bytes=4 * MIB)[0],
+        "partition table": lambda: binary_partition_table(4 * MIB),
+        "esp8266 image": lambda: esp8266_rom_image_bytes((0x40100000, b"\x12\x34\x56\x78" * 64)),
+    }[kind]()
+
+
+@pytest.mark.parametrize("backend", sorted(TAKES))
+@pytest.mark.parametrize("kind", sorted(ESP_IS))
+def test_a_tool_is_not_handed_a_file_that_esptool_writes(rig, monkeypatch, backend, kind):
+    all_tools(rig)
+    a_drive(rig, monkeypatch)
+    rig.build("fw.bin", esp_file_of(kind))
+
+    outcome = rig.flash(backend)
+
+    assert outcome == refused(f'Nothing was written. {LABEL[backend]} takes {TAKES[backend]}, '
+                              f'and "fw.bin" is {ESP_IS[kind]}.')
+    assert rig.started == []
+
+
+def test_nrfutil_that_can_make_a_package_says_that_it_takes_intel_hex_too(rig):
+    all_tools(rig)
+    rig.build("x.zip", zip_file(rig.tmp / "z.zip", "readme.txt").read_bytes())
+
+    outcome = rig.flash("nrf_dfu", raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
+
+    assert outcome == refused("Nothing was written. nrfutil takes an Intel HEX file or an nRF DFU "
+                              'package, and "x.zip" is an archive.')
+
+
+# -- the drive of a board, again ------------------------------------------------------------------
+
+def test_a_board_is_known_by_the_exact_name_of_its_info_file(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n")
+    a_uf2_build(rig)
+    real_isfile, asked = os.path.isfile, []
+
+    def isfile(path):
+        """As a file system that tells small letters from capitals would answer."""
+        if os.path.basename(path).upper() == "INFO_UF2.TXT":
+            asked.append(os.path.basename(path))
+            return real_isfile(path) and os.path.basename(path) == "INFO_UF2.TXT"
+        return real_isfile(path)
+
+    monkeypatch.setattr(os.path, "isfile", isfile)
+
+    assert rig.flash("uf2").ok
+    assert asked == ["INFO_UF2.TXT"] and copied(folders) == [folders[0].name]
+
+
+def test_a_folder_called_as_the_info_file_makes_no_board(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, None)
+    (folders[0] / "INFO_UF2.TXT").mkdir()
+    a_uf2_build(rig)
+
+    assert rig.flash("uf2") == refused(NO_BOARD)
+    assert copied(folders) == []
+
+
+def test_no_board_is_said_to_the_progress(rig, monkeypatch):
+    drives(rig, monkeypatch, None)
+    a_uf2_build(rig)
+
+    outcome, heard = flash_seen(rig, "uf2")
+
+    assert outcome == refused(NO_BOARD) and heard[-1] == (0, NO_BOARD)
+
+
+def test_two_boards_in_bootloader_mode_are_too_many(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n", "UF2 Bootloader\n")
+    a_uf2_build(rig)
+
+    outcome, heard = flash_seen(rig, "uf2")
+
+    assert outcome == refused(
+        f"Nothing was written. More than one board is in bootloader mode: {folders[0]}, "
+        f"{folders[1]}. Leave one plugged in and flash again.")
+    assert heard[-1] == (0, outcome.message) and copied(folders) == []
+
+
+def two_boards(rig, monkeypatch, info: bytes) -> list:
+    """Two boards in bootloader mode, the first with the file *info*."""
+    folders = drives(rig, monkeypatch, "", "UF2 Bootloader\n")
+    (folders[0] / "INFO_UF2.TXT").write_bytes(info)
+    a_uf2_build(rig)
+    return folders
+
+
+@pytest.mark.parametrize("info, shown", [
+    (b"UF2 Bootloader\r\nModel :  Arduino Zero\r\n  Board-ID  :SAMD21 \r\n",
+     "(Model: Arduino Zero, Board-ID: SAMD21)"),
+    (b"Model: Raspberry Pi RP2: B1\n", "(Model: Raspberry Pi RP2: B1)"),
+    (b"UF2 Bootloader: v1.1.3\nDate: Jan 1 2020\nModel: X\n", "(Model: X)"),
+    (b"Model:\nBoard-ID: B\nModel:   \n", "(Board-ID: B)"),
+    (b"Model: \xff\xfeAB\xc3\nBoard-ID: \xe2\x82\n", "(Model: AB)"),
+], ids=["blanks around the keys and the values", "a colon in the value", "other keys",
+        "no value", "bytes that are no text"])
+def test_what_a_board_says_of_itself_is_its_model_and_its_board_id_and_no_more(
+        rig, monkeypatch, info, shown):
+    folders = two_boards(rig, monkeypatch, info)
+
+    assert f"{folders[0]} {shown}, {folders[1]}. Leave one" in rig.flash("uf2").message
+
+
+def test_only_the_first_4096_bytes_of_the_info_file_of_a_board_are_read(rig, monkeypatch):
+    folders = two_boards(rig, monkeypatch, b"Model: " + b"A" * 5000 + b"\nBoard-ID: late\n")
+
+    message = rig.flash("uf2").message
+
+    assert f"{folders[0]} (Model: {'A' * 4089}), {folders[1]}." in message
+
+
+def test_a_board_whose_info_file_cannot_be_read_is_named_by_its_drive(rig, monkeypatch):
+    import builtins
+
+    folders = two_boards(rig, monkeypatch, b"Model: Hidden\n")
+    (folders[1] / "INFO_UF2.TXT").write_text("Model: Other\n")
+    hidden, real_open = os.path.join(str(folders[0]), "INFO_UF2.TXT"), builtins.open
+
+    def opening(file, *args, **options):
+        if str(file) == hidden:
+            raise PermissionError(13, "Permission denied", hidden)
+        return real_open(file, *args, **options)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", opening)
+        message = rig.flash("uf2").message
+
+    assert f"{folders[0]}, {folders[1]} (Model: Other)." in message
+
+
+def test_a_copy_that_stopped_with_no_reason_of_the_system_says_what_it_was_told(
+        rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n")
+    a_uf2_build(rig)
+
+    def stopped(src, dst, **_options):
+        raise OSError("the drive went away")
+
+    monkeypatch.setattr(flash_engine.shutil, "copy2", stopped)
+
+    outcome, heard = flash_seen(rig, "uf2")
+
+    said = (f"Flash failed. The copy to {folders[0]} did not end, so part of the file may be on "
+            "the board. The system said: the drive went away")
+    assert outcome == FlashOutcome(False, message=said, wrote=None)
+    assert heard[-1] == (0, said)
+
+
+def test_a_copy_that_ended_is_said_to_the_progress_as_complete(rig, monkeypatch):
+    drives(rig, monkeypatch, "UF2 Bootloader\n")
+    a_uf2_build(rig)
+
+    outcome, heard = flash_seen(rig, "uf2")
+
+    assert outcome.ok and heard[-1] == (100, outcome.message)
+
+
+# -- the Realtek bundle, again --------------------------------------------------------------------
+
+def test_a_file_of_the_realtek_bundle_that_failed_to_download_in_any_way_is_said(
+        rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+
+    def broken(url, folder, name, on_line):
+        raise RuntimeError("the release was moved")
+
+    monkeypatch.setattr(flash_core, "download_to", broken)
+
+    assert rig.flash("rtl8720") == refused(
+        "Nothing was written. km0_boot_all.bin could not be downloaded: the release was moved")
+    assert realtek.flashed == []
+
+
+def test_a_file_of_the_realtek_bundle_that_cannot_be_read_for_its_sha256_is_refused(
+        rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+    rig.release.builds[1]["sha256"] = "0" * 64
+
+    def unreadable(path, expected, on_line):
+        raise OSError("the file cannot be read")
+
+    monkeypatch.setattr(flash_core, "verify_sha256", unreadable)
+
+    assert rig.flash("rtl8720") == refused(
+        "Nothing was written. km4_boot_all.bin does not match the SHA-256 this firmware pins, "
+        "so it is not the file that was meant.")
+    assert realtek.flashed == []
+
+
+def test_a_realtek_tool_that_stopped_by_an_error_of_its_own_does_not_say_whether_it_wrote(
+        rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+    realtek.code = RuntimeError("the port went away")
+
+    outcome, heard = flash_seen(rig, "rtl8720")
+
+    assert outcome == FlashOutcome(False) and outcome.wrote is None
+    assert heard[-1] == (0, "Flash failed")
+    assert realtek.flashed == []
+
+
+# -- an SD image, named ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("profile, named", [
+    ({"name": "Pwnagotchi", "id": "pwn"}, "Pwnagotchi"), ({"id": "pwn"}, "pwn"), ({}, "SD image")],
+    ids=["a name", "an id only", "neither"])
+def test_an_sd_image_is_named_by_its_name_or_its_id_or_neither(rig, profile, named):
+    outcome = rig.flash("sd", **profile)
+
+    assert outcome.wrote is False
+    assert outcome.message.startswith(f"[sd] '{named}' is a Raspberry-Pi SD image")

@@ -200,3 +200,44 @@ def test_provision_qflipper_failure_keeps_existing_install(tmp_path, monkeypatch
     # the working install must survive a failed re-provision, and no staging litter is left
     assert open(marker).read() == "EXISTING-GOOD-INSTALL"
     assert not any(n.startswith(".stage") for n in os.listdir(d))
+
+
+# -- what the CLI leaves out ------------------------------------------------------------------
+
+def test_a_bundle_with_resources_is_said_to_leave_them_out_in_these_words(tmp_path):
+    tgz = tmp_path / "fw.tgz"
+    _make_bundle(str(tgz), with_resources=True)
+    lines = []
+
+    q.say_what_the_cli_leaves_out(str(tgz), lines.append)
+
+    assert lines == [
+        "[info] Installing the Core firmware headlessly (qFlipper-cli). SD resources "
+        "(SubGHz/IR/NFC databases, apps) are NOT installed this way. For a full install "
+        "with resources, use the qFlipper app's 'Install from file' on the package, or "
+        "the on-device updater."]
+
+
+def test_a_bundle_with_no_resources_is_said_nothing_of(tmp_path):
+    tgz = tmp_path / "fw.tgz"
+    _make_bundle(str(tgz), with_resources=False)
+    lines = []
+
+    q.say_what_the_cli_leaves_out(str(tgz), lines.append)
+
+    assert lines == []
+
+
+@pytest.mark.parametrize("with_resources", [True, False])
+def test_flash_bundle_says_what_the_cli_leaves_out_where_the_bundle_has_resources(
+        tmp_path, monkeypatch, with_resources):
+    monkeypatch.setattr(q, "find_qflipper",
+                        lambda *a, **k: q.QFlipperTools(cli="qfc", gui=None, source="provisioned"))
+    tgz = tmp_path / "fw.tgz"
+    _make_bundle(str(tgz), with_resources=with_resources)
+    lines = []
+
+    assert q.flash_bundle(str(tgz), lines.append, runner=lambda argv, on_line: 0) == 0
+
+    said = [ln for ln in lines if ln.startswith("[info] Installing the Core firmware headlessly")]
+    assert len(said) == (1 if with_resources else 0)

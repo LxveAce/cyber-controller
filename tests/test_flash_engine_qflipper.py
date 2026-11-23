@@ -10,6 +10,10 @@ are stubbed. The package is built by the test from its layout."""
 from __future__ import annotations
 
 import os
+import tarfile
+import zlib
+
+import pytest
 
 from tests.tool_file_vectors import dfuse_file, flipper_package
 
@@ -103,3 +107,68 @@ def test_qflipper_returns_false_when_no_profile_and_no_local_package(monkeypatch
     prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
     outcome = FlashEngine()._flash_qflipper("COM5", prof, None)
     assert outcome.ok is False and outcome.wrote is False
+
+
+def test_what_was_taken_out_of_the_package_is_not_left_lying(monkeypatch, tmp_path):
+    from src.core import flash_core
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
+
+    taken = []
+    _wire(monkeypatch, tmp_path, {})
+
+    def fake_run(argv, on_line):
+        taken.append(argv[4])
+        assert os.path.isfile(argv[4])
+        return 0
+
+    monkeypatch.setattr(flash_core, "_run_stream", fake_run)
+    prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
+
+    assert FlashEngine()._flash_qflipper("COM5", prof, None).ok is True
+    assert len(taken) == 1 and not os.path.exists(os.path.dirname(taken[0]))
+
+
+def test_a_package_with_resources_is_said_to_leave_them_out(monkeypatch, tmp_path):
+    from src.core import flash_core
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
+    from tests.tool_file_vectors import tar_file
+
+    _wire(monkeypatch, tmp_path, {})
+    package = str(tar_file(tmp_path / "res.tgz", "f7-update-x/firmware.dfu",
+                           "f7-update-x/resources.ths"))
+    monkeypatch.setattr(flash_core, "download_variant_image", lambda build, cache, on_line: package)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    said = []
+    prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
+
+    FlashEngine()._flash_qflipper("COM5", prof, lambda pct, msg: said.append(msg))
+
+    assert any(line.startswith("[info] Installing the Core firmware headlessly (qFlipper-cli).")
+               for line in said)
+
+
+@pytest.mark.parametrize("error", [
+    OSError("the disk is full"), EOFError("ends too soon"),
+    RuntimeError("no firmware.dfu in the update bundle (found: nothing)."),
+    tarfile.ReadError("bad header"), zlib.error("bad data")],
+    ids=["an OS error", "an end too soon", "no firmware", "no tar", "bad data"])
+def test_a_package_that_the_firmware_cannot_be_taken_out_of_wrote_nothing(
+        monkeypatch, tmp_path, error):
+    from src.core import flash_core, qflipper_tool
+    from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+
+    _wire(monkeypatch, tmp_path, {})
+
+    def failing(path, dest):
+        raise error
+
+    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", failing)
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line: pytest.fail("qFlipper-cli was started"))
+    prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
+
+    outcome = FlashEngine()._flash_qflipper("COM5", prof, None)
+
+    assert outcome == FlashOutcome(
+        False, wrote=False,
+        message=f"Nothing was written. The firmware could not be taken out of fw.tgz: {error}")
