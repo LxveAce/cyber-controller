@@ -271,9 +271,27 @@ def test_the_ring_and_the_file_keep_no_sign_in_token_or_session_id(root_logger, 
 def test_colour_codes_reach_neither_the_ring_nor_the_file_and_stay_on_the_console(
         root_logger, tmp_path, capsys):
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    coloured = "\x1b[31m\x1b[1mGET /missing HTTP/1.1\x1b[0m"
+    coloured = "\x1b[31m\x1b[1;4mGET /missing HTTP/1.1\x1b[0m"
 
     ring = _ring_lines_after(lambda: logging.getLogger(LINE).info(coloured))
     assert len(ring) == 1 and ring[0].endswith(" GET /missing HTTP/1.1")
     assert "\x1b[" not in _log_text(handler)
     assert coloured in capsys.readouterr().err
+
+
+def test_console_lines_carry_the_time_and_not_the_date(root_logger, capsys):
+    import re
+
+    app._setup_logging("INFO", "")
+    logging.getLogger(LINE).info("timed line")
+    (line,) = [text for text in capsys.readouterr().err.splitlines() if "timed line" in text]
+    assert re.match(r"\d{2}:\d{2}:\d{2}  INFO ", line), line
+
+
+def test_the_start_puts_the_recent_log_buffer_on_the_root_logger(root_logger):
+    from src.core import diagnostics
+
+    ring = diagnostics.install_ring_handler()
+    root_logger.removeHandler(ring)
+    app._setup_logging("INFO", "")
+    assert ring in root_logger.handlers
