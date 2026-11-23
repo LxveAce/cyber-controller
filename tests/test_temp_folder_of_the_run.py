@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,20 @@ def test_a_process_the_run_starts_has_the_runs_temp_folder():
         ("TMP", "TEMP", "TMPDIR"), folders["run"])
 
 
+def test_tmp_path_lies_in_a_short_folder_of_the_run(tmp_path, request):
+    """pytest would put it in a folder of the user's name and one numbered for the run, in the
+    run's folder: one level deeper than before the run had a folder of its own, and closer to
+    the 260 signs Windows takes. A worker of pytest-xdist is handed a folder in the one of the
+    main process, whose run's folder is the one the worker was started with."""
+    folders = conftest._temp_folder_of_the_run()
+    given = Path(request.config.option.basetemp)
+    worker = bool(os.environ.get("PYTEST_XDIST_WORKER"))
+
+    assert same(given.parent if worker else given,
+                os.path.join(folders["outer" if worker else "run"], "tmp"))
+    assert given in tmp_path.parents
+
+
 def test_the_run_removes_its_folder_when_it_ends(monkeypatch):
     removed = []
     monkeypatch.setitem(conftest._device_guards(), "rmtree",
@@ -59,7 +74,40 @@ def test_the_run_removes_its_folder_when_it_ends(monkeypatch):
 
     conftest.pytest_sessionfinish(session, 0)
 
-    assert removed == [(conftest._temp_folder_of_the_run()["run"], {"ignore_errors": True})]
+    assert removed == [(conftest._temp_folder_of_the_run()["run"],
+                        {"onexc": conftest.writable_and_again})]
+
+
+def test_a_file_git_keeps_read_only_is_removed_with_its_folder(tmp_path):
+    """git makes the files of a repository's objects read-only, and tests make repositories.
+    Windows removes no such file."""
+    folder = tmp_path / "a repository of a test"
+    (folder / "objects").mkdir(parents=True)
+    kept = folder / "objects" / "3d31d3c4c8d0"
+    kept.write_bytes(b"an object")
+    os.chmod(kept, stat.S_IREAD)
+
+    shutil.rmtree(folder, onexc=conftest.writable_and_again)
+
+    assert not folder.exists()
+
+
+def test_what_cannot_be_removed_is_left(tmp_path, monkeypatch):
+    folder = tmp_path / "held"
+    folder.mkdir()
+    (folder / "held.bin").write_bytes(b"held by another program")
+    real_unlink = os.unlink
+
+    def held(path, *args, **kwargs):
+        if Path(path).name == "held.bin":
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", held)
+
+    shutil.rmtree(folder, onexc=conftest.writable_and_again)
+
+    assert os.listdir(folder) == ["held.bin"]
 
 
 # -- the guard of the folder the run was started with ----------------------------------------------

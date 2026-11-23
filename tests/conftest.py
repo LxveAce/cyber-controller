@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,29 @@ def _temp_folder_of_the_run() -> dict:
 
 
 _temp_folder_of_the_run()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    """Put the folders of ``tmp_path`` in the run's temp folder under a short name, unless the
+    run was told where (``--basetemp``, and a worker of pytest-xdist by its main process).
+
+    pytest would put them in the run's folder too, in a folder of the user's name and one
+    numbered for the run: one level deeper than before the run had a folder of its own, and
+    closer to the 260 signs a path on Windows may have. A test that builds deep folders under
+    ``tmp_path`` fails there.
+    """
+    if config.option.basetemp is None:
+        config.option.basetemp = os.path.join(_temp_folder_of_the_run()["run"], "tmp")
+
+
+def writable_and_again(function, path, _error) -> None:
+    """For ``shutil.rmtree``: remove what could not be removed once more, made writable first.
+    git makes the files of a repository's objects read-only, tests make repositories, and
+    Windows removes no read-only file. What still cannot be removed is left."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
 
 
 def _isolate_home() -> Path:
@@ -905,7 +929,7 @@ def pytest_sessionfinish(session, exitstatus):
     if still and reporter:
         reporter.write_line(still, yellow=True)
     session.config._qt_exitstatus = int(exitstatus) if exitstatus is not None else 0
-    _device_guards()["rmtree"](_temp_folder_of_the_run()["run"], ignore_errors=True)
+    _device_guards()["rmtree"](_temp_folder_of_the_run()["run"], onexc=writable_and_again)
 
 
 @pytest.hookimpl(trylast=True)
