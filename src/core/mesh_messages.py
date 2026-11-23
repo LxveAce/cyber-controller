@@ -6,6 +6,7 @@ activity log or to the server's log, and no log line or exception carries a mess
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -47,7 +48,7 @@ class MeshMessages:
             "to_id": "broadcast" if to_num == mp.BROADCAST_NUM else mp.node_id_str(to_num),
             "direct": to_num != mp.BROADCAST_NUM,
             "channel": event["channel"], "text": event["text"],
-            "rx_snr": event["rx_snr"], "rx_rssi": event["rx_rssi"],
+            "rx_snr": _finite(event["rx_snr"]), "rx_rssi": event["rx_rssi"],
             "packet_id": event["packet_id"], "session_id": event["session_id"],
         }
         with self._lock:
@@ -126,6 +127,12 @@ class MeshMessages:
         record = {"id": str(self._made), **record, "at": int(self._clock())}
         port.records.append(record)
         return dict(record)
+
+
+def _finite(value: float | None) -> float | None:
+    """A signal as the radio sent it, or ``None`` when it is not a finite number: it goes into
+    answers and events that a page reads as JSON, which has no NaN and no infinity."""
+    return value if value is not None and math.isfinite(value) else None
 
 
 def _packet(record: dict) -> tuple | None:
