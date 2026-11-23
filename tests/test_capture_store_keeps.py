@@ -266,6 +266,67 @@ def test_a_file_that_is_not_there_starts_a_list_with_nothing_to_say(tmp_path):
     assert len(json.loads(path.read_text("utf-8"))) == 1
 
 
+SAVE_FAILED = ("The capture list could not be saved. The system said: No space left on device. "
+               "Captures since then are kept until the app closes.")
+
+
+def _failing_replace(monkeypatch):
+    real = capture_store.os.replace
+    failing = [True]
+
+    def replace(source, target):
+        if failing[0]:
+            raise OSError(28, "No space left on device", str(target))
+        real(source, target)
+
+    monkeypatch.setattr(capture_store.os, "replace", replace)
+    return failing
+
+
+def test_a_save_that_fails_is_said_once_and_the_next_that_works_clears_it(
+        tmp_path, monkeypatch, caplog):
+    path = tmp_path / "captures.json"
+    bus = EventBus()
+    said: list[dict] = []
+    bus.subscribe("capture.save_failed", lambda _topic, payload: said.append(payload))
+    store = CaptureStore(bus, persist_path=str(path))
+    failing = _failing_replace(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger="src.core.capture_store"):
+        store.add(_capture(1))
+        store.add(_capture(2))
+
+    assert (store.state()["saved"], store.state()["problem"]) == (False, SAVE_FAILED)
+    assert said == [{"problem": SAVE_FAILED}]
+    assert str(tmp_path) not in store.state()["problem"]
+    logged = [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"]
+    assert len(logged) == 1 and "No space left on device" in logged[0]
+    assert not path.exists()
+
+    failing[0] = False
+    store.add(_capture(3))
+    assert (store.state()["saved"], store.state()["problem"]) == (True, "")
+    assert len(json.loads(path.read_text("utf-8"))) == 3
+
+    failing[0] = True
+    store.add(_capture(4))
+    assert said == [{"problem": SAVE_FAILED}, {"problem": SAVE_FAILED}]
+
+
+def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, monkeypatch):
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+    store = CaptureStore(persist_path=str(path))
+    set_aside = store.state()["problem"]
+    failing = _failing_replace(monkeypatch)
+
+    store.add(_capture(1))
+    assert store.state()["problem"] == SAVE_FAILED
+    failing[0] = False
+    store.add(_capture(2))
+    assert store.state()["problem"] == set_aside
+
+
 def test_a_refusal_never_raises_into_the_caller():
     bus = EventBus()
 

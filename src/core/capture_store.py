@@ -34,6 +34,8 @@ UNREADABLE = ("The saved capture list could not be read. It was kept as {}, and 
               "started.")
 NOT_OPENED = ("The saved capture list could not be opened, so nothing is written to it this run. "
               "The system said: {}.")
+SAVE_FAILED = ("The capture list could not be saved. The system said: {}. Captures since then are "
+               "kept until the app closes.")
 NOT_SET_ASIDE = ("The saved capture list could not be read, and it could not be set aside, so "
                  "nothing is written to it this run. The system said: {}.")
 
@@ -52,7 +54,10 @@ class CaptureStore:
         # Rows of the saved file that could not be read: never shown, written back as they were.
         self._unread: list = []
         self._saved = True
+        # What is said of the file that was read, and of the last save when it failed. The
+        # second goes first, and is cleared by the next save that works.
         self._problem = ""
+        self._save_problem = ""
         self.bus = bus or EventBus()
         # Opt-in durability: given a path, the library survives across sessions — loaded on
         # construction and rewritten atomically after every mutation. Left None (the default, and
@@ -84,7 +89,8 @@ class CaptureStore:
         with self._lock:
             kept = len(self._captures)
             return {"kept": kept, "limit": MOST, "refused": self._refused, "full": kept >= MOST,
-                    "unread": len(self._unread), "saved": self._saved, "problem": self._problem}
+                    "unread": len(self._unread), "saved": self._saved,
+                    "problem": self._save_problem or self._problem}
 
     # ── Mutation ─────────────────────────────────────────────────────
 
@@ -248,8 +254,8 @@ class CaptureStore:
 
     def _autosave(self) -> None:
         """Rewrite the whole library to disk atomically (temp file + os.replace). No-op when
-        persistence is off. Best-effort: a write failure must never break a live capture, so it is
-        swallowed — the in-memory store stays authoritative for the session."""
+        persistence is off. A write failure never breaks a live capture: the list in memory is
+        kept for the run, and the failure is said once, when the list stops being saved."""
         if not self._persist_path:
             return
         with self._save_lock:
@@ -263,5 +269,14 @@ class CaptureStore:
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(payload, f, indent=2)
                 os.replace(tmp, self._persist_path)
-            except OSError:
-                pass
+            except OSError as failed:
+                problem = SAVE_FAILED.format(failed.strerror)
+                with self._lock:
+                    first, self._saved, self._save_problem = self._saved, False, problem
+                if first:
+                    log.warning("The capture list could not be saved to %s: %s",
+                                self._persist_path, failed.strerror)
+                    self.bus.publish("capture.save_failed", {"problem": problem})
+                return
+            with self._lock:
+                self._saved, self._save_problem = True, ""
