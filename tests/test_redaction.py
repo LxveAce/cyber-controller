@@ -282,3 +282,49 @@ def test_a_name_is_found_after_a_letter_that_is_longer_in_small_letters():
 ])
 def test_a_mark_is_never_matched_again(text, known, out, counts):
     check(text, known, out, counts)
+
+
+ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "robin"),
+              network_names=("Lantern Cove",))
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ("C:\\Users\\Robin\\x", "~\\x", {"home": 1}),
+    ("c:/users/robin/x", "~/x", {"home": 1}),
+    ("C:\\USERS\\ROBIN", "~", {"home": 1}),
+    ('{"path": "C:\\\\Users\\\\Robin\\\\fw.bin"}', '{"path": "~\\\\fw.bin"}', {"home": 1}),
+    ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and ~.", {"home": 2}),
+    ("C:\\Users\\Robin\\x by Robin", "~\\x by <user>", {"home": 1, "user": 1}),
+    ("D:\\Users\\Other\\fw.bin", "<path>.bin", {"path": 1}),
+    ("/home/other/cap.tar.gz:12", "<path>.gz:12", {"path": 1}),
+    ("C:\\Users\\Robinson\\x", "<path>", {"path": 1}),
+    ("/Volumes/CARD/a, /run/media/q/STICK; /mnt/c/x", "<path>, <path>; <path>", {"path": 3}),
+    ("/media/q/ (/Users/other/y.py)", "<path> (<path>.py)", {"path": 2}),
+    ("\\\\nas\\share\\x.pcap", "<path>.pcap", {"path": 1}),
+    ("file:///C:/Users/Other/x and file:///home/other/y", "file:///<path> and file://<path>",
+     {"path": 2}),
+    ("D:\\captures\\Lantern Cove.pcap", "<path><network-name>.pcap",
+     {"path": 1, "network-name": 1}),
+    ("C:\\fw\\build.longextension", "<path>", {"path": 1}),
+])
+def test_the_home_folder_becomes_a_tilde_and_other_folders_a_path(text, out, counts):
+    check(text, ROBIN, out, counts)
+
+
+@pytest.mark.parametrize("text", [
+    "/dev/ttyUSB0 and /usr/lib/x.so", "./media/x and ../mnt/x", "relative\\path\\x.bin",
+    "http://cam.example/live", "data:/x",
+])
+def test_a_path_no_rule_names_stays(text):
+    check(text, ROBIN, text, {})
+
+
+def test_a_user_name_of_two_letters_is_counted_and_stays_but_its_home_goes():
+    done = check("C:\\Users\\qd\\x by qd", Known(homes=("C:\\Users\\qd",), user_names=("qd",)),
+                 "~\\x by qd", {"home": 1})
+    assert done.not_looked_for == {"user": 1}
+
+
+def test_the_longer_home_goes_first():
+    known = Known(homes=("C:\\Users\\Robin", "C:\\Users\\Robin\\OneDrive"))
+    check("C:\\Users\\Robin\\OneDrive\\x", known, "~\\x", {"home": 1})
