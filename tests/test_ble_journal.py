@@ -227,22 +227,80 @@ def test_cursor_identity_and_expiry(tmp_path):
         assert j.read(cursor=stale).expired is True
 
 
-# ── rotation + retention ───────────────────────────────────────────────────────────────────────────────
+# ── rotation into a full folder ────────────────────────────────────────────────────────────────────────
 
-def test_rotation_and_retention_bounded(tmp_path):
+def _segment_names(d):
+    return sorted(n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl"))
+
+
+def _forbid_remove(monkeypatch):
+    def refuse(*_a, **_k):
+        raise AssertionError("the journal removed a file")
+
+    monkeypatch.setattr(os, "remove", refuse)
+    monkeypatch.setattr(os, "unlink", refuse)
+
+
+def test_rotation_never_removes_a_segment(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
-    # A tiny segment cap forces frequent rotation; retention keeps at most max_data_segments.
     lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
+    _forbid_remove(monkeypatch)
     with bj.BleJournal(persist_path=d, limits=lim) as j:
+        first_segment = _segment_names(d)[0]
         for i in range(40):
             j.submit(_fact(label=f"row-{i:03d}"))
         _drain(j)
-        segs = [n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl")]
-        assert len(segs) <= 3                        # retention bound held
-        assert j.counters()["retention_deleted"] >= 1
-        # The read reports the earliest retained ordering (older rows were retired honestly).
-        page = j.read(max_rows=256)
-        assert page.earliest_ordering is not None
+        segs = _segment_names(d)
+        assert len(segs) == 3 and segs[0] == first_segment
+        assert j.read(max_rows=256).rows[0]["label"] == "row-000"
+        assert j.counters()["worker_failed"] is False
+
+
+# ── a start in a full folder ────────────────────────────────────────────────────────────────────────────
+
+def _four_segments(d):
+    os.makedirs(d)
+    contents = {}
+    for ordering in range(1, 5):
+        name = f"ble-{ordering:09d}-aaaaaa{ordering:06d}.jsonl"
+        data = (json.dumps({"seq": 1, "label": f"run-{ordering}"}) + "\n").encode("utf-8")
+        with open(os.path.join(d, name), "wb") as fh:
+            fh.write(data)
+        contents[name] = data
+    return contents
+
+
+def test_a_start_with_every_segment_there_raises_journal_full_and_changes_nothing(tmp_path):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    with pytest.raises(bj.JournalFull) as caught:
+        bj.BleJournal(persist_path=d).start()
+    assert isinstance(caught.value, bj.JournalUnavailable)
+    assert str(caught.value) == ("The BLE history folder is full: it keeps 4 segments. "
+                                 "Delete one to record again.")
+    assert sorted(before) == _segment_names(d)
+    for name, data in before.items():
+        with open(os.path.join(d, name), "rb") as fh:
+            assert fh.read() == data
+
+
+def test_the_full_folder_message_names_one_segment_in_the_singular(tmp_path):
+    d = str(tmp_path / "store")
+    os.makedirs(d)
+    open(os.path.join(d, "ble-000000001-aaaaaaaaaaaa.jsonl"), "wb").close()
+    with pytest.raises(bj.JournalFull) as caught:
+        bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_data_segments=1)).start()
+    assert "it keeps 1 segment. " in str(caught.value)
+
+
+def test_a_start_in_a_full_folder_gives_up_the_store_lock(tmp_path):
+    d = str(tmp_path / "store")
+    _four_segments(d)
+    with pytest.raises(bj.JournalFull):
+        bj.BleJournal(persist_path=d).start()
+    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
+    other.acquire()
+    assert other.release() is True
 
 
 # ── competing owner ────────────────────────────────────────────────────────────────────────────────────
@@ -347,29 +405,6 @@ def test_close_with_blocked_writer_reports_unresolved_handle(tmp_path, monkeypat
             j._writer.join(2.0)
         if j._lock:
             j._lock.release()
-
-
-def test_retention_delete_failure_is_counted_not_hidden(tmp_path, monkeypatch):
-    d = str(tmp_path / "store")
-    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
-    j = bj.BleJournal(persist_path=d, limits=lim)
-    j.start()
-    try:
-        real_remove = os.remove
-
-        def refuse(path):
-            raise OSError("open handle")
-
-        monkeypatch.setattr(os, "remove", refuse)
-        for i in range(30):
-            j.submit(_fact(label=f"r{i}"))
-        _drain(j)
-        c = j.counters()
-        assert c["retention_failed"] >= 1             # a failed delete is reported, never silently hidden
-        assert c["retention_deleted"] == 0
-        monkeypatch.setattr(os, "remove", real_remove)
-    finally:
-        j.close()
 
 
 def test_restart_after_torn_tail_appends_to_new_segment(tmp_path):
@@ -477,25 +512,6 @@ def test_bjm04_timed_out_close_is_retryable(tmp_path, monkeypatch):
         monkeypatch.undo()
         if j._lock:
             j._lock.release()
-
-
-def test_bjm05_reserve_before_create_bounds_growth_on_delete_failure(tmp_path, monkeypatch):
-    d = str(tmp_path / "store")
-    lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=3)
-    j = bj.BleJournal(persist_path=d, limits=lim)
-    j.start()
-    try:
-        monkeypatch.setattr(os, "remove", _raise_oserror)   # a real delete denial
-        for i in range(30):
-            j.submit(_fact(label=f"r{i}"))
-        j.flush(3.0)
-        segs = [n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl")]
-        assert len(segs) <= lim.max_data_segments   # growth stopped at the cap (degraded instead of growing)
-        c = j.counters()
-        assert c["retention_failed"] >= 1 and c["degraded"] is True
-    finally:
-        monkeypatch.undo()
-        j.close()
 
 
 def test_bjm06_incomplete_catalog_fails_visibly(tmp_path):

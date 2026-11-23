@@ -11,16 +11,17 @@ Contract:
   line per ``fsync``; a short/partial write is never acknowledged. ``flush`` reports durable progress.
 * Segments have stable, never-reused identities (a monotonic ordering + a fresh random id) in the filename; the
   cursor binds to that identity. A fresh segment is created each writer lifetime; prior segments are immutable
-  input (never appended behind a torn tail). Capacity is reserved BEFORE creating any segment (startup and
-  rotation); a delete that fails does not authorize a new segment. Ordering exhaustion and an incomplete
-  ownership catalogue both fail visibly.
+  input (never appended behind a torn tail). Capacity is checked BEFORE creating any segment (startup and
+  rotation) and nothing is ever deleted to make room: a full folder refuses with ``JournalFull`` until a person
+  deletes one segment by its name. Ordering exhaustion and an incomplete ownership catalogue both fail visibly.
 * Exactly one owner holds an OS lock on the store before any enumeration/recovery/deletion/creation, and keeps
   it until the writer has actually exited — including thread-start uncertainty and a timed-out close, which
   return an honest retryable/unresolved handle rather than releasing while a worker may be alive.
 * Reads never cross the acknowledged (confirmed-fsync) byte boundary of the active segment, respect their byte
   and scan budgets on every row (including the first), only return record-boundary cursors, and never promote a
   corrupt line's suffix to a record. Memory reads return detached row copies with stable (run_id, seq) cursors.
-* ``persist_path=None`` performs NO filesystem activity and keeps a bounded in-memory history only.
+* ``persist_path=None`` performs NO filesystem activity and keeps a bounded in-memory history only. At its
+  limit it refuses new rows (``rejected:full``); it never drops one.
 
 Durability is scoped to the tested local Windows/POSIX file contract: a confirmed record is a COMPLETE line
 followed by a successful ``fsync``. Directory-metadata power-loss survival, POSIX/ACL and network-filesystem
@@ -77,6 +78,11 @@ class JournalError(Exception):
 class JournalUnavailable(JournalError):
     """Persistence could not be owned/created (lock unavailable, quota unreclaimable, ordering exhausted, or an
     incomplete ownership catalogue) or the store is degraded and must be reopened."""
+
+
+class JournalFull(JournalUnavailable):
+    """The folder holds as many segments as it may. Nothing is deleted to make room: a person deletes one by
+    its name."""
 
 
 class JournalStateError(JournalError):
@@ -276,8 +282,7 @@ class _StoreLock:
 
 _COUNTER_NAMES = (
     "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
-    "closing_rejected", "retention_deleted", "retention_failed", "undrained_at_close", "recovery_skipped",
-    "full_rejected",
+    "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected",
 )
 
 _SEG_PREFIX = "ble-"
@@ -349,7 +354,7 @@ class BleJournal:
         # fails). Thread construction is inside this region so a constructor failure also rolls back (BJS-05).
         try:
             ordering = self._recover_and_next_ordering()   # checked catalogue; ordering exhaustion
-            self._reserve_capacity(protect_ordering=None)  # reserve BEFORE creating (may delete oldest)
+            self._reserve_capacity()                       # reserve BEFORE creating; deletes nothing
             self._open_new_segment(ordering)
             writer = threading.Thread(target=self._run_writer, name="ble-journal-writer", daemon=True)
         except BaseException:
@@ -409,23 +414,11 @@ class BleJournal:
         segs.sort()
         return segs
 
-    def _reserve_capacity(self, protect_ordering: Optional[int]) -> None:
-        # Ensure a new segment fits the data-segment quota. Delete oldest eligible FIRST; a failed delete does
-        # NOT authorize creating a new segment.
-        while True:
-            segs = self._list_segments_checked()
-            if len(segs) < self._limits.max_data_segments:
-                return
-            eligible = [s for s in segs if s[0] != protect_ordering]
-            if not eligible:
-                raise JournalUnavailable("cannot reserve segment capacity (only the active segment remains)")
-            _ordering, _seg_id, path = eligible[0]
-            try:
-                os.remove(path)
-                self._counts["retention_deleted"] += 1
-            except OSError as exc:
-                self._counts["retention_failed"] += 1
-                raise JournalUnavailable("cannot reserve segment capacity: retention delete failed") from exc
+    def _reserve_capacity(self) -> None:
+        limit = self._limits.max_data_segments
+        if len(self._list_segments_checked()) >= limit:
+            raise JournalFull(f"The BLE history folder is full: it keeps {limit} "
+                              f"segment{'s' if limit != 1 else ''}. Delete one to record again.")
 
     def _open_new_segment(self, ordering: int) -> None:
         if ordering > _MAX_ORDERING:                    # centralised exhaustion check for EVERY creation
@@ -521,7 +514,7 @@ class BleJournal:
         payload = (line + "\n").encode("utf-8")
         if self._active_bytes + len(payload) > self._limits.max_segment_bytes:
             try:
-                self._rotate()                          # reserve-before-create; may raise on unreclaimable quota
+                self._rotate()                          # check-before-create; a full folder raises
             except (OSError, JournalUnavailable):
                 self._enter_degraded(seq)
                 return
@@ -553,7 +546,7 @@ class BleJournal:
             self._degraded = True
 
     def _rotate(self) -> None:
-        self._reserve_capacity(protect_ordering=self._active_ordering)
+        self._reserve_capacity()
         self._open_new_segment((self._active_ordering or 0) + 1)
 
     # ── flush / counters / read ─────────────────────────────────────────────────────────────────────────
