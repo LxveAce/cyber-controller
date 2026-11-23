@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
@@ -57,8 +58,11 @@ class CrossCommHub:
         captures_persist_path: str | None = None,
         *,
         defer: bool = False,
+        busy: Callable[[str], bool] | None = None,
     ) -> None:
         self.dm = device_manager
+        # Whether a flash holds a port, for the broadcast to leave that board out.
+        self._busy = busy
         self.bus = bus or EventBus()
         self.pool = pool if pool is not None else TargetPool(self.bus)
         self._callbacks = CallbackScope()
@@ -163,7 +167,7 @@ class CrossCommHub:
         # Unified Action Broadcast — one verb -> every connected device's native command; results
         # converge via the same ingestor/pool. Imported locally to match the window's original layering.
         from src.core.broadcast import BroadcastEngine
-        self.broadcast = BroadcastEngine(self.dm, self.bus)
+        self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy)
 
         # Action resolver maps targets to firmware-specific actions per node. Optional: degrade gracefully
         # to None (actions disabled) exactly as the window did, rather than failing app start.
