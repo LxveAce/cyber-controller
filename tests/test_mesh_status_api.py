@@ -291,7 +291,7 @@ def test_no_gps_neighbor_channel_config_leakage_in_whole_response():
     assert set(r) == {"available", "identity", "battery", "mesh", "radio", "freshness",
                       "readiness"}
     assert r["mesh"] == {"nodes_known": 1, "heard_directly": 1}
-    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST"}
+    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST", "custom": False}
 
 
 # ── V2-1: malformed selected VALUES become unknown, never passed through or leaked ───────────────────
@@ -408,18 +408,24 @@ def _channel_frame(index, name, role):
     return StreamFramer.frame(mp.field_bytes(10, ch))
 
 
-def _lora_frame(region=3, preset=4):
-    lora = mp.field_varint(1, 1) + mp.field_varint(2, preset) + mp.field_varint(7, region)
+def _lora_frame(region=3, preset=4, use_preset=1):
+    """A node's LoRa settings as it sends them: a field at its default (0) is not on the wire."""
+    lora = b"".join(mp.field_varint(number, value)
+                    for number, value in ((1, use_preset), (2, preset), (7, region)) if value)
     return StreamFramer.frame(mp.field_bytes(5, mp.field_bytes(6, lora)))
 
 
-def _burst(conn, *, own=None, others=None, lora=True):
-    """A node's answer to the config request: its number, its own row, the others, the end."""
+EU_868_MEDIUM_FAST = _lora_frame()
+
+
+def _burst(conn, *, own=None, others=None, lora=EU_868_MEDIUM_FAST):
+    """A node's answer to the config request: its number, its own row, its LoRa settings
+    unless *lora* is None, the others, the end."""
     requested_id = mp.parse(StreamFramer().feed(conn.written[-1])[0])[3][0]
     frames = StreamFramer.frame(mp.field_bytes(3, mp.field_varint(1, OWN)))
     frames += own if own is not None else _node_frame(OWN, "Base Station", battery=101, voltage=4.2)
-    if lora:
-        frames += _lora_frame()
+    if lora is not None:
+        frames += lora
     frames += _channel_frame(0, "LongFast", 1)
     for frame in (others if others is not None else []):
         frames += frame
@@ -456,7 +462,7 @@ def test_the_owned_node_says_what_the_node_measures(live_hub):
     assert r["identity"] == {"num": OWN, "name": "Base Station", "node_id": "!043ae298",
                              "hardware": "HELTEC_V3"}
     assert r["mesh"] == {"nodes_known": 4, "heard_directly": 1}
-    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST"}
+    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST", "custom": False}
     assert "link" not in r
     text = str(r)
     for other in ("Heard Directly", "Over The Internet", "Two Hops Away", "Hops Not Reported",
@@ -484,9 +490,9 @@ def test_an_own_row_stamped_by_the_nodes_clock_is_still_aged_by_the_apps(live_hu
 
 def test_a_node_that_reports_no_radio_settings_has_none(live_hub):
     hub, conn = live_hub
-    _burst(conn, own=_node_frame(OWN, "Quiet", hw=None), lora=False)
+    _burst(conn, own=_node_frame(OWN, "Quiet", hw=None), lora=None)
     r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
-    assert r["radio"] == {"region": None, "preset": None}
+    assert r["radio"] == {"region": None, "preset": None, "custom": None}
     assert r["mesh"] == {"nodes_known": 0, "heard_directly": 0}
     assert r["identity"]["hardware"] is None and r["identity"]["node_id"] == "!043ae298"
 
@@ -496,9 +502,30 @@ def test_radio_labels_come_from_the_codes_the_node_reports():
             ({"region": 1, "modem_preset": 0}, {"region": "US", "preset": "LONG_FAST"}),
             ({"region": 99, "modem_preset": 99}, {"region": "region#99", "preset": "preset#99"}),
             ({"region": None, "modem_preset": 4}, {"region": None, "preset": "MEDIUM_FAST"}),
-            ({"region": True, "modem_preset": "4"}, {"region": None, "preset": None}),
-            (None, {"region": None, "preset": None})):
-        assert build_status(_p(_snap(lora_config=lora)), now=NOW)["radio"] == radio
+            ({"region": True, "modem_preset": "4"}, {"region": None, "preset": None})):
+        got = build_status(_p(_snap(lora_config={**lora, "use_preset": True})), now=NOW)["radio"]
+        assert got == {**radio, "custom": False}
+    for lora in (None, [], "US"):
+        assert build_status(_p(_snap(lora_config=lora)), now=NOW)["radio"] == {
+            "region": None, "preset": None, "custom": None}
+
+
+@pytest.mark.parametrize("lora,radio", [
+    pytest.param(_lora_frame(region=3, preset=0),
+                 {"region": "EU_868", "preset": "LONG_FAST", "custom": False}, id="default-preset"),
+    pytest.param(_lora_frame(region=0, preset=4),
+                 {"region": "UNSET", "preset": "MEDIUM_FAST", "custom": False}, id="region-unset"),
+    pytest.param(_lora_frame(region=0, preset=0),
+                 {"region": "UNSET", "preset": "LONG_FAST", "custom": False}, id="both-default"),
+    pytest.param(_lora_frame(region=1, preset=0, use_preset=0),
+                 {"region": "US", "preset": None, "custom": True}, id="custom"),
+    pytest.param(_lora_frame(region=1, preset=4, use_preset=0),
+                 {"region": "US", "preset": None, "custom": True}, id="custom-preset-sent"),
+])
+def test_the_radio_is_read_as_the_node_sends_it(live_hub, lora, radio):
+    hub, conn = live_hub
+    _burst(conn, lora=lora)
+    assert build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)["radio"] == radio
 
 
 def test_counts_leave_out_the_own_row_and_rows_not_heard_directly():

@@ -321,19 +321,21 @@ class MeshText:
 
 @dataclass
 class MeshConfig:
-    """The node's LoRaConfig as CC reads it (region + modem preset). Raw enum ints + name helpers."""
-    region: int | None = None
-    modem_preset: int | None = None
-    use_preset: bool | None = None
+    """The node's LoRaConfig as CC reads it (region + modem preset). Raw enum ints + name helpers.
+    ``modem_preset`` is the node's setting also when ``use_preset`` is false and it runs modem
+    settings of its own."""
+    region: int
+    modem_preset: int
+    use_preset: bool
 
     @property
     def region_label(self) -> str:
-        """The RegionCode as a name (e.g. 1 -> 'US'), or '' when the node didn't report a region."""
+        """The RegionCode as a name (e.g. 1 -> 'US', 0 -> 'UNSET')."""
         return region_name(self.region)
 
     @property
     def modem_preset_label(self) -> str:
-        """The ModemPreset as a name (e.g. 0 -> 'LONG_FAST'), or '' when there's no preset."""
+        """The ModemPreset as a name (e.g. 0 -> 'LONG_FAST')."""
         return modem_preset_name(self.modem_preset)
 
 
@@ -413,11 +415,12 @@ def _decode_config(data) -> MeshConfig | None:
     if not isinstance(lora, bytes):
         return None
     lf = _message(lora, {1: WT_VARINT, 2: WT_VARINT, 7: WT_VARINT})
-    use_preset = _first(lf, 1)
+    # proto3 sends no field at its default, so one not sent is 0: region UNSET, the preset
+    # LONG_FAST, and no preset in use.
     return MeshConfig(
-        region=as_u32(_first(lf, 7)),
-        modem_preset=as_u32(_first(lf, 2)),
-        use_preset=None if use_preset is None else bool(use_preset),
+        region=as_u32(_first(lf, 7, 0)),
+        modem_preset=as_u32(_first(lf, 2, 0)),
+        use_preset=bool(_first(lf, 1, 0)),
     )
 
 

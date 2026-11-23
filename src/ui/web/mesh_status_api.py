@@ -273,12 +273,17 @@ def _mesh(rows: list, my_num: int) -> Dict[str, int]:
     return {"nodes_known": len(others), "heard_directly": len(direct)}
 
 
-def _radio(lora: Any) -> Dict[str, Optional[str]]:
-    """The node's region and modem preset by name, or ``None`` for one it did not report."""
-    lora = lora if isinstance(lora, dict) else {}
+def _radio(lora: Any) -> Dict[str, Any]:
+    """The node's region and modem preset by name, and ``custom`` when it runs modem settings
+    of its own in place of a preset, which then has no name. All ``None`` when the node sent
+    no LoRa settings."""
+    if not isinstance(lora, dict):
+        return {"region": None, "preset": None, "custom": None}
     region, preset = _whole_number(lora.get("region")), _whole_number(lora.get("modem_preset"))
+    uses_preset = lora.get("use_preset") is True
     return {"region": None if region is None else region_name(region),
-            "preset": None if preset is None else modem_preset_name(preset)}
+            "preset": None if preset is None or not uses_preset else modem_preset_name(preset),
+            "custom": not uses_preset}
 
 
 def _battery(reading: Any) -> Dict[str, Any]:

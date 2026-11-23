@@ -48,7 +48,7 @@ def test_the_only_node_is_read_without_a_port(mesh_app):
     r = _status(client)
     assert r["available"] is True and r["port"] == "COM-MESH"
     assert r["identity"]["num"] == OWN and r["identity"]["hardware"] == "HELTEC_V3"
-    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST"}
+    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST", "custom": False}
     assert r["mesh"] == {"nodes_known": 0, "heard_directly": 0}
     assert isinstance(r["freshness"]["age_s"], int)
     empty = _status(client, "?port=")          # an empty port is no port
