@@ -79,9 +79,9 @@ def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
 #: a flag, a space.
 _SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>[A-Za-z][\w-]*)(?P=q)"
                           r"(?P<joint>[ \t]*[=:][ \t]*|[ \t]+)")
-#: The value after a secret's name: in quotes to the closing quote, or up to the next space,
-#: quote, ``&``, ``,`` or ``}``.
-_SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|(?P<c>[^\s\"'&,}]+)")
+#: The value after a secret's name: in quotes to the closing quote, or else to the end of the
+#: line, since a password may hold spaces and signs and where it ends cannot be told.
+_SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|(?P<c>[^\r\n]+)")
 
 
 def _secret_words(text: str) -> Iterator[Found]:
