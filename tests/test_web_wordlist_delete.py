@@ -112,13 +112,41 @@ def test_a_bundled_list_is_404_and_stays(folder, rig):
     assert os.path.isfile(bundled["path"])
 
 
-def test_a_name_that_is_not_a_file_name_is_404(folder, rig):
-    (folder / "mine.txt").write_text("one\n", encoding="utf-8")
+@pytest.mark.skipif(os.sep != "\\", reason="a backslash is a folder mark on Windows only")
+def test_a_name_that_reaches_a_file_outside_the_folder_or_in_a_folder_of_it_is_404(
+        folder, rig, tmp_path):
+    (tmp_path / "outer.txt").write_text("outside\n", encoding="utf-8")
+    (folder / "sub").mkdir()
+    (folder / "sub" / "inner.txt").write_text("inside\n", encoding="utf-8")
     one = rig()
 
-    for name in ("..%2Fmine.txt", "COM3.txt", "sub%5Cmine.txt", "a:b.txt"):
+    for name in ("..%5Couter.txt", "sub%5Cinner.txt"):
         assert one.delete(name).status_code == 404, name
-    assert os.listdir(folder) == ["mine.txt"]
+
+    assert (tmp_path / "outer.txt").read_text("utf-8") == "outside\n"
+    assert (folder / "sub" / "inner.txt").read_text("utf-8") == "inside\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a colon names a data stream on Windows only")
+def test_a_name_with_a_colon_that_reaches_a_data_stream_of_a_file_is_404(folder, rig):
+    (folder / "held").write_text("kept\n", encoding="utf-8")
+    with open(folder / "held:stream.txt", "w", encoding="utf-8") as stream:
+        stream.write("hidden\n")
+    one = rig()
+
+    assert one.delete("held:stream.txt").status_code == 404
+
+    with open(folder / "held:stream.txt", encoding="utf-8") as stream:
+        assert stream.read() == "hidden\n"
+
+
+def test_a_folder_called_like_a_list_is_404_and_stays(folder, rig):
+    (folder / "folder.txt").mkdir()
+    (folder / "folder.txt" / "inner.txt").write_text("inside\n", encoding="utf-8")
+
+    assert rig().delete("folder.txt").status_code == 404
+
+    assert (folder / "folder.txt" / "inner.txt").is_file()
 
 
 def test_the_request_token_and_a_sign_in_are_needed(folder, rig):
