@@ -230,6 +230,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- A file of your own that is the image an ESP8266's ROM loads, at a place of 0, is no longer asked about as written as it is, and the activity log no longer says so. esptool sets the size in its header there, so it is written as a file with no place is, and nothing is asked at a place of 0 for it.
 
 ## [2.0.1] — 2026-09-04
 
