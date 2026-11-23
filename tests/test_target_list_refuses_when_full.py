@@ -115,6 +115,31 @@ def test_the_refusal_is_said_again_after_room_and_a_second_fill(caplog):
     assert _said(caplog) == [FULL, FULL]
 
 
+def test_the_state_says_what_the_list_is():
+    pool = TargetPool(EventBus())
+    pool.add(_ap(1))
+
+    assert pool.state() == {"count": 1, "limit": 5000, "refused": 0, "full": False}
+
+
+def test_the_state_of_a_full_list_counts_every_refusal():
+    pool, _ = _full_pool()
+
+    pool.add(_ap(5000))
+    pool.add(_ap(5001))
+    pool.add(_ap(5000))
+    pool.add(_ap(0, rssi=-20))
+
+    assert pool.state() == {"count": 5000, "limit": 5000, "refused": 3, "full": True}
+
+
+def test_the_state_is_not_full_below_the_limit():
+    pool, _ = _full_pool()
+    pool.remove(_ap(9).key)
+
+    assert pool.state() == {"count": 4999, "limit": 5000, "refused": 0, "full": False}
+
+
 def test_the_refusal_is_published_with_the_list_let_go():
     pool, _ = _full_pool()
     seen: list[bool] = []

@@ -3177,6 +3177,18 @@ def create_app(
     def api_targets():
         return jsonify([t.to_dict() for t in target_pool.all()])
 
+    @app.route("/api/targets/state")
+    @requires_auth
+    def api_targets_state():
+        """What the target list is: its count, its limit, the new targets it refused while full,
+        and whether it is full, with the words to show when it is."""
+        from src.core.cross_comm import TARGETS_FULL
+
+        state = target_pool.state()
+        if state["full"]:
+            state["message"] = TARGETS_FULL.format(state["limit"])
+        return jsonify(state)
+
     @app.route("/api/ble-observations")
     @requires_auth
     def api_ble_observations():

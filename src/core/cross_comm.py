@@ -115,6 +115,14 @@ class TargetPool:
         with self._lock:
             return self._targets.get(normalize_target_key(key))
 
+    def state(self) -> dict[str, Any]:
+        """How many targets the list holds, its limit, how many new targets it refused while
+        full, and whether it is full."""
+        with self._lock:
+            count, refused = len(self._targets), self._refused
+        return {"count": count, "limit": _MAX_TARGETS, "refused": refused,
+                "full": count >= _MAX_TARGETS}
+
     # ── Mutation ─────────────────────────────────────────────────────
 
     def add(self, target: Target) -> bool | None:
