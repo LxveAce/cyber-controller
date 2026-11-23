@@ -590,7 +590,7 @@ def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
     assert texts(rig) == ["first", "second"]
 
 
-# -- what no answer and no event holds ---------------------------------------------------------------
+# -- what no answer and no event holds -----------------------------------------------------------
 
 
 def test_no_answer_and_no_event_of_the_routes_holds_a_position_an_altitude_or_a_key(rig):
