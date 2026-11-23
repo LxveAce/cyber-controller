@@ -113,7 +113,9 @@ _STILL_SENDING = "The node is still sending its settings and its node list."
 
 #: What a person is told for each reason the node's readings are withheld.
 _MESSAGES = {
-    "provider-absent": "No mesh observation reader is available.",
+    "no-mesh-node": "No Meshtastic node is connected and identified.",
+    "port-required": "More than one Meshtastic node is connected. Choose one.",
+    "not-a-mesh-port": "That port has no Meshtastic node the app has identified.",
     "provider-error": "The app could not read the node's state.",
     "transport-uncertain": "The connection to the node is not open.",
     "transport-retired": "The connection to the node has closed.",
@@ -154,12 +156,27 @@ def _freshness(last_word: Optional[int], now: Optional[int]) -> Dict[str, Any]:
             "read_at_epoch": now}
 
 
-def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str, Any]:
-    """Build the read-only status dict from the injected snapshot *provider*. Never raises. Telemetry is
+def status_for(hub: Any, port: Optional[str], *, now: Any) -> Dict[str, Any]:
+    """The status the mesh card shows. With *port*, that port's. Without one, the only Meshtastic
+    port's, or why there is none to show: no node, or more than one, with ``ports`` to choose
+    from. A port's status carries ``port``. A port the hub has no live node on is not repeated
+    back. *hub* is the app's hub, or ``None`` when it has none."""
+    ports = hub.mesh_ports() if hub is not None else []
+    if port is None:
+        if not ports:
+            return _unavailable("no-mesh-node", now)
+        if len(ports) > 1:
+            return {**_unavailable("port-required", now), "ports": ports}
+        port = ports[0]
+    elif port not in ports:
+        return _unavailable("not-a-mesh-port", now)
+    return {**build_status(lambda: hub.mesh_snapshot(port), now=now), "port": port}
+
+
+def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
+    """Build the read-only status dict from a snapshot *provider*. Never raises. Telemetry is
     exposed only for an admitted, config-ready owner on a healthy transport; every other case is an explicit
     ``available: false`` unavailable observation."""
-    if provider is None:
-        return _unavailable("provider-absent", now)
     try:
         snap = provider()
     except Exception:  # noqa: BLE001 — a provider fault is an unavailable observation, not a handler crash

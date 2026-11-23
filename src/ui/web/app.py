@@ -70,7 +70,7 @@ from src.ui.web import gate_api
 from src.ui.web import logs_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
-from src.ui.web import mesh_status_api
+from src.ui.web import mesh_api
 from src.ui.web import recon_api
 from src.ui.web import recon_boards
 from src.ui.web import request_log
@@ -229,7 +229,6 @@ def create_app(
     lifecycle: CallbackScope | None = None,
     availability=None,
     ble_history=None,
-    mesh_snapshot_provider=None,
     recon=None,
     clock: Callable[[], float] | None = None,
 ) -> tuple[Flask, SocketIO]:
@@ -631,6 +630,9 @@ def create_app(
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
         firmware_of=lambda port: _firmware_of(port))
 
+    mesh_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time)
+
     # A sink that only takes records (a test's stand-in) is no log that can be shown.
     activity_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
@@ -1025,16 +1027,6 @@ def create_app(
         """Code-defined XYZ tile providers (id/label/attribution/max_zoom) + default id. No paths,
         location, cache inventory, or upstream URLs."""
         return map_cache_api.tile_providers_response()
-
-    @app.route("/api/mesh/status")
-    @requires_auth
-    def api_mesh_status():
-        """Read-only status of the OWNED Meshtastic node (identity / battery / link SNR / observation
-        freshness). Reads only the injected ``mesh_snapshot_provider`` (the caller-owned
-        ``MeshConnectionSession.snapshot()``); when absent it reports unavailable. It never opens, scans,
-        probes, prepares, or writes a transport, and surfaces no GPS/neighbors/config/raw."""
-        import time as _time
-        return jsonify(mesh_status_api.build_status(mesh_snapshot_provider, now=_time.time()))
 
     @app.route("/api/incidents/import", methods=["POST"])
     @requires_auth

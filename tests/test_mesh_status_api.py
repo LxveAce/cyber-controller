@@ -66,9 +66,7 @@ def _keys_and_strings(obj, out=None):
 
 # ── provider / owner availability ──────────────────────────────────────────────────────────────────
 
-def test_provider_absent_and_error_and_non_dict_are_unavailable():
-    assert build_status(None, now=NOW)["reason"] == "provider-absent"
-
+def test_provider_error_and_non_dict_are_unavailable():
     def boom():
         raise RuntimeError("x")
     assert build_status(boom, now=NOW)["reason"] == "provider-error"
@@ -271,33 +269,6 @@ def test_malformed_voltage_becomes_none_not_passthrough():
 def test_nonfinite_or_malformed_last_word_is_unknown_not_a_crash(bad):
     f = build_status(_p(_snap(last_word_epoch=bad)), now=NOW)["freshness"]
     assert f["last_word_epoch"] is None and f["age_s"] == "unknown"
-
-
-# ── inert Flask-test-client route/JSON path (no server) ─────────────────────────────────────────────
-
-def test_route_serializes_json_under_an_auth_wrapper():
-    from flask import Flask, jsonify
-    app = Flask(__name__)
-    calls = {"auth": 0}
-
-    def fake_auth(fn):
-        def w(*a, **k):
-            calls["auth"] += 1
-            return fn(*a, **k)
-        w.__name__ = fn.__name__
-        return w
-
-    provider = _p(_snap())
-
-    @app.route("/api/mesh/status")
-    @fake_auth
-    def _mesh_status():
-        return jsonify(build_status(provider, now=NOW))
-
-    resp = app.test_client().get("/api/mesh/status")
-    assert resp.status_code == 200 and calls["auth"] == 1
-    assert resp.get_json()["available"] is True
-    assert "latitude" not in resp.get_data(as_text=True)
 
 
 # ── V3-1: validate node identity before selecting the owner (reject bool/coercion aliases) ───────────
