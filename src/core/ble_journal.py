@@ -287,6 +287,15 @@ _COUNTER_NAMES = (
     "full_unwritten", "segments_deleted",
 )
 
+def _system_reason(exc: OSError) -> str:
+    return exc.strerror or "the system refused"
+
+
+def _folder_unreadable(exc: OSError) -> JournalUnavailable:
+    return JournalUnavailable(
+        f"The BLE history folder could not be read. The system said: {_system_reason(exc)}.")
+
+
 _SEG_PREFIX = "ble-"
 _SEG_SUFFIX = ".jsonl"
 _LOCK_NAME = "ble-journal.lock"
@@ -618,11 +627,20 @@ class BleJournal:
         lock = None
         if self._lock is None or not self._lock.held():
             lock = _StoreLock(os.path.join(self._dir, _LOCK_NAME))
-            lock.acquire()
+            try:
+                lock.acquire()
+            except JournalUnavailable:
+                raise JournalUnavailable(
+                    "The BLE history is in use by another run of the app.") from None
+            except OSError as exc:
+                raise _folder_unreadable(exc) from None
         try:
             with self._admit_lock:
-                path = next((p for _o, _s, p in self._list_segments_checked()
-                             if os.path.basename(p) == name), None)
+                try:
+                    segments = self._list_segments_checked()
+                except OSError as exc:
+                    raise _folder_unreadable(exc) from None
+                path = next((p for _o, _s, p in segments if os.path.basename(p) == name), None)
                 if path is None:
                     return False
                 if path == self._active_path and self._state in ("started", "closing"):
@@ -630,9 +648,8 @@ class BleJournal:
                 try:
                     os.remove(path)
                 except OSError as exc:
-                    reason = exc.strerror or "the system refused"
                     raise JournalUnavailable(
-                        f"The segment could not be deleted: {reason}.") from None
+                        f"The segment could not be deleted: {_system_reason(exc)}.") from None
                 self._counts["segments_deleted"] += 1
                 self._retry_rotation = True
                 self._not_empty.notify()

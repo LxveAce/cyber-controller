@@ -486,6 +486,63 @@ def test_a_refusal_with_no_reason_of_its_own_says_the_system_refused(tmp_path, m
     assert str(caught.value) == "The segment could not be deleted: the system refused."
 
 
+def _says_why_and_names_no_folder(caught, folder):
+    assert folder not in str(caught.value) and os.path.basename(folder) not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__ is True
+
+
+def test_a_delete_in_a_store_that_another_run_owns_says_so_and_names_no_path(tmp_path):
+    d = str(tmp_path / "store")
+    with bj.BleJournal(persist_path=d) as owner:
+        active = _segment_names(d)[0]
+        with pytest.raises(bj.JournalUnavailable) as caught:
+            bj.BleJournal(persist_path=d).delete_segment(active)
+        assert str(caught.value) == "The BLE history is in use by another run of the app."
+        _says_why_and_names_no_folder(caught, d)
+        assert _segment_names(d) == [active] and owner.counters()["segments_deleted"] == 0
+
+
+def test_a_delete_in_a_folder_that_cannot_be_opened_says_why_and_names_no_path(
+        tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+    real_open = os.open
+
+    def open_but_not_the_lock(path, *args, **kwargs):
+        if str(path).endswith("ble-journal.lock"):
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_but_not_the_lock)
+    with pytest.raises(bj.JournalUnavailable) as caught:
+        bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+    assert str(caught.value) == ("The BLE history folder could not be read. "
+                                 "The system said: Access is denied.")
+    _says_why_and_names_no_folder(caught, d)
+    assert _segment_names(d) == sorted(before)
+
+
+def test_a_delete_in_a_folder_that_cannot_be_listed_says_why_gives_the_lock_back_and_names_no_path(
+        tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+
+    def refuse(path):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(os, "scandir", refuse)
+    with pytest.raises(bj.JournalUnavailable) as caught:
+        bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+    assert str(caught.value) == ("The BLE history folder could not be read. "
+                                 "The system said: Access is denied.")
+    _says_why_and_names_no_folder(caught, d)
+    monkeypatch.undo()
+    assert _segment_names(d) == sorted(before)
+    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
+    other.acquire()
+    assert other.release() is True
+
+
 def test_a_journal_that_has_stopped_may_delete_the_last_segment_it_wrote(tmp_path):
     d = str(tmp_path / "store")
     j = bj.BleJournal(persist_path=d)
