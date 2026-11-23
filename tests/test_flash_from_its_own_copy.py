@@ -15,6 +15,7 @@ import json
 import os
 import queue
 import shutil
+import sys
 import tarfile
 import tempfile
 import threading
@@ -426,6 +427,40 @@ def test_every_way_a_flash_of_a_build_ends_removes_its_folder(
     assert os.listdir(temp) == []
 
 
+#: A whole image for a classic ESP32 with 4 MB of flash, which is what the board on the port is.
+WHOLE_IMAGE = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
+
+
+def a_tool_that_raised(argv, on_line):
+    raise OSError(errno.EIO, "The request could not be performed because of an I/O device error")
+
+
+#: How a flash of a file of one's own ends: the file, what esptool does, and what was written.
+OWN_ENDS = {
+    "refused: a file in Intel HEX": (
+        "mine.hex", b":080000000102030405060708D4\r\n:00000001FF\r\n", None, False),
+    "a write that failed": ("mine.bin", WHOLE_IMAGE, lambda argv, on_line: 2, True),
+    "a write that raised": ("mine.bin", WHOLE_IMAGE, a_tool_that_raised, None),
+}
+
+
+@pytest.mark.parametrize("end", sorted(OWN_ENDS))
+def test_every_way_a_flash_of_a_file_of_ones_own_ends_removes_its_folder(monkeypatch, temp, end):
+    from src.core import firmware_files
+
+    name, content, esptool, wrote = OWN_ENDS[end]
+    shutil.rmtree(firmware_files.folder())
+    firmware_files.take(name, len(content), io.BytesIO(content).read)
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: (
+        started.append(argv), esptool(argv, on_line))[1])
+
+    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", name)
+
+    assert (outcome.ok, outcome.wrote, bool(started)) == (False, wrote, esptool is not None)
+    assert os.listdir(temp) == []
+
+
 def a_raw_binary_for_another_tool(monkeypatch):
     monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
     serve(monkeypatch, {address("v1"): RAW_OLDER})
@@ -443,9 +478,20 @@ CALLERS = {
 }
 
 
+#: What Windows says when a folder cannot be removed: a file in it is open, or was removed
+#: while a program still held it and is not gone yet.
+NOT_REMOVED = {
+    "a file in it is open": lambda: PermissionError(
+        13, "The process cannot access the file because it is being used by another process"),
+    "a file in it is not gone yet": lambda: OSError(errno.ENOTEMPTY,
+                                                    "The directory is not empty"),
+}
+
+
+@pytest.mark.parametrize("why", sorted(NOT_REMOVED))
 @pytest.mark.parametrize("caller", sorted(CALLERS))
 def test_a_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
-        monkeypatch, temp, caplog, the_boards_table, caller):
+        monkeypatch, temp, caplog, the_boards_table, caller, why):
     """A scanner can hold a file open just after a tool read it, and Windows does not remove a
     folder with such a file in it. The board was written all the same."""
     import logging
@@ -458,8 +504,7 @@ def test_a_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
 
     def held(path, *args, **options):
         left.append(path)
-        raise PermissionError(13, "The process cannot access the file because it is being used "
-                                  "by another process", str(path))
+        raise NOT_REMOVED[why]()
 
     with caplog.at_level(logging.WARNING, flash_engine.__name__):
         monkeypatch.setattr(shutil, "rmtree", held)
@@ -506,7 +551,103 @@ def test_a_copy_has_the_name_of_the_kept_file_for_a_tool_that_goes_by_its_ending
     assert firmwares.flash("first", backend="cc2538_bsl").ok
     handed = Path(started[0][-1])
     assert handed.name == kept_as and kept(kept_as).is_file()
-    assert handed.parent != Path(downloads.folder()), "the copy, and not the kept file"
+    assert flash_engine._A_FLASHS_FOLDER.fullmatch(handed.parent.name), (
+        "the copy, in the folder of the flash, and not the kept file")
+
+
+# -- each tool that is not esptool -----------------------------------------------------------------
+
+#: What another flash puts in the place of a kept file.
+SPOILT = b"REPLACED BY ANOTHER FLASH"
+
+
+def a_dfu_file(tools):
+    from tests.tool_file_vectors import dfuse_file
+
+    return "fw.dfu", dfuse_file(), {"backend": "dfu"}
+
+
+def a_uf2_file(tools):
+    from tests.tool_file_vectors import uf2_file
+
+    drive = tools["tmp"] / "drive"
+    drive.mkdir()
+    (drive / "INFO_UF2.TXT").write_text("UF2 Bootloader v1.0\r\nModel: A board\r\n")
+    tools["monkeypatch"].setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: [str(drive)])
+    tools["drive"] = drive
+    return "fw.uf2", uf2_file(), {"backend": "uf2"}
+
+
+def a_flipper_package_of_the_release(tools):
+    from tests.tool_file_vectors import flipper_package
+
+    return ("fw.tgz", flipper_package(tools["tmp"] / "fw.tgz").read_bytes(),
+            {"backend": "qflipper"})
+
+
+def intel_hex_for_nrfutil(tools):
+    from tests.tool_file_vectors import INTEL_HEX
+
+    return "fw.hex", INTEL_HEX, {"backend": "nrf_dfu",
+                                 "raw": {"nrf_dfu_pkg_generate": {"hw_version": 52}}}
+
+
+#: Each tool whose handler gives ``_tool_and_file`` the folder of the flash, and what it reads
+#: and makes there.
+OTHER_TOOLS = {"dfu-util": a_dfu_file, "a UF2 drive": a_uf2_file,
+               "qFlipper": a_flipper_package_of_the_release,
+               "nrfutil, with a package it makes": intel_hex_for_nrfutil}
+
+
+@pytest.mark.parametrize("tool", sorted(OTHER_TOOLS))
+def test_each_other_tool_works_from_the_flashs_own_copy_in_its_folder(
+        monkeypatch, tmp_path, temp, tool):
+    """Every kept file is replaced as soon as the download has given its file. What a tool
+    reads is the copy, and what it makes lies beside the copy, in the folder of the flash."""
+    from src.core import qflipper_tool
+
+    tools = {"tmp": tmp_path, "monkeypatch": monkeypatch}
+    name, content, profile = OTHER_TOOLS[tool](tools)
+    serve(monkeypatch, {address("v1", name): content})
+    firmwares = Firmwares(monkeypatch, first=Release(build("v1", content, name)))
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a, **k: qflipper_tool.QFlipperTools(
+        cli="/usr/bin/qFlipper-cli", gui=None, source="PATH"))
+    real_download, real_copy, files = flash_core.download_variant_image, shutil.copyfile, {}
+
+    def then_spoilt(variant, cache, on_line):
+        given = real_download(variant, cache, on_line)
+        for path in Path(downloads.folder()).iterdir():
+            if path.suffix != ".meta":
+                path.write_bytes(SPOILT)
+        return given
+
+    def run(argv, on_line):
+        if "genpkg" in argv:
+            Path(argv[-1]).write_bytes(b"A PACKAGE NRFUTIL MADE")
+        files.update({word: Path(word).read_bytes() for word in argv if os.path.isfile(word)})
+        return 0
+
+    def copying(source, target, *args, **options):
+        if Path(target).parent == tools.get("drive"):
+            files[os.fspath(source)] = Path(source).read_bytes()
+        return real_copy(source, target, *args, **options)
+
+    monkeypatch.setattr(flash_core, "download_variant_image", then_spoilt)
+    monkeypatch.setattr(flash_core, "_run_stream", run)
+    monkeypatch.setattr(shutil, "copyfile", copying)
+
+    outcome = firmwares.flash("first", **profile)
+
+    assert outcome.ok and outcome.wrote, firmwares.said["first"]
+    folders = {Path(path).parent for path in files}
+    assert len(folders) == 1, files
+    folder, = folders
+    assert folder.parent == temp and flash_engine._A_FLASHS_FOLDER.fullmatch(folder.name)
+    assert SPOILT not in files.values()
+    if name in (Path(path).name for path in files):
+        assert files[str(folder / name)] == content, "the tool read the flash's own copy"
+    assert os.listdir(temp) == []
 
 
 # -- what cannot be copied -------------------------------------------------------------------------
@@ -686,6 +827,25 @@ def test_a_folder_that_cannot_be_made_is_refused_with_the_systems_reason(
     assert started == [] and os.listdir(temp) == []
 
 
+@pytest.mark.parametrize("flash", sorted(EACH_FLASH))
+def test_every_flash_makes_its_folder_under_a_name_of_the_list(monkeypatch, temp, flash):
+    """A flash that begins a day later removes only folders of those names."""
+    _said, flashing = EACH_FLASH[flash](monkeypatch)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    real, made = tempfile.mkdtemp, []
+
+    def making(suffix=None, prefix=None, dir=None):
+        made.append(real(suffix, prefix, dir))
+        return made[-1]
+
+    monkeypatch.setattr(tempfile, "mkdtemp", making)
+
+    flashing()
+
+    assert made and all(flash_engine._A_FLASHS_FOLDER.fullmatch(Path(folder).name)
+                        for folder in made), made
+
+
 # -- a refused download, through the tools that are not esptool ------------------------------------
 
 #: What the store refuses before it asks for anything: a file called by the name of a device.
@@ -801,6 +961,9 @@ NOT_ABSENT = {
                                    "the app takes a download of 0 MB at most"),
     "a network that does not answer": (urllib.error.URLError("the network is down"),
                                        urllib.error.URLError, "the network is down"),
+    "an answer of an error that is not 404": (
+        urllib.error.HTTPError(TREE["raw_base"], 403, "Forbidden", None, None),
+        urllib.error.HTTPError, "HTTP Error 403: Forbidden"),
 }
 
 
@@ -857,6 +1020,7 @@ def test_the_realtek_tool_is_handed_a_folder_of_the_flashs_own_copies(monkeypatc
     (folder, files), = handed
     assert files == REALTEK_BUNDLE, "the copies, and nothing else"
     assert Path(folder).parent == temp and Path(folder) != Path(kept_in[0])
+    assert flash_engine._A_FLASHS_FOLDER.fullmatch(Path(folder).name)
     assert os.listdir(temp) == [], "and the folder is gone once the flash has ended"
 
 
@@ -1320,12 +1484,67 @@ def test_a_folder_of_a_flash_outside_the_engine_that_cannot_be_removed_is_logged
         f"the folder {left[0]} of a flash could not be removed, and is left"]
 
 
-def test_a_temp_folder_that_cannot_be_listed_changes_nothing(monkeypatch, temp):
+def test_a_left_folder_that_is_gone_when_its_turn_comes_is_passed_over(monkeypatch, temp):
+    """Two flashes that begin together both find the folders earlier flashes left, and one
+    removes a folder before the other comes to it. Whichever folder the other comes to first
+    is gone, and it removes the rest."""
+    old = [left(temp, name, 2 * A_DAY) for name in FLASHES]
+    real_rmtree, gone_already = shutil.rmtree, []
+
+    def removing(path, *args, **options):
+        if Path(path).parent == temp and not gone_already:
+            gone_already.append(path)
+            real_rmtree(path, *args, **options)
+            raise FileNotFoundError(errno.ENOENT, "The system cannot find the path specified",
+                                    str(path))
+        return real_rmtree(path, *args, **options)
+
+    monkeypatch.setattr(shutil, "rmtree", removing)
+    firmwares, _profile = a_full_flash(monkeypatch)
+
+    assert firmwares.flash("first") == FlashOutcome(True, wrote=True, chip="esp32")
+    assert gone_already and [folder for folder in old if folder.exists()] == []
+
+
+def test_a_link_with_the_name_of_a_flashs_folder_is_not_followed(monkeypatch, tmp_path, temp):
+    """A link or a junction in the temp folder can have the name of a flash's folder and
+    point at a folder of the person's own. Nothing in that folder is removed. The flash's
+    clock is two days on: Windows gives a junction the time it was made, which cannot be set
+    on the junction itself."""
+    mine = tmp_path / "a folder of the person's own"
+    mine.mkdir()
+    (mine / "notes.txt").write_bytes(b"the person's own notes")
+    link = temp / "cc-flash-l1nk0000"
+    try:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(mine), str(link))
+        else:
+            os.symlink(mine, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not make a link")
+    later = time.time() + 2 * A_DAY
+    monkeypatch.setattr(time, "time", lambda: later)
+    firmwares, _profile = a_full_flash(monkeypatch)
+
+    assert firmwares.flash("first") == FlashOutcome(True, wrote=True, chip="esp32")
+    assert (mine / "notes.txt").read_bytes() == b"the person's own notes"
+
+
+#: Why the temp folder cannot be listed: this account may not, or it is gone.
+NOT_LISTED = {"may not": lambda path: PermissionError(13, "Access is denied", path),
+              "is gone": lambda path: FileNotFoundError(
+                  errno.ENOENT, "The system cannot find the path specified", path)}
+
+
+@pytest.mark.parametrize("why", sorted(NOT_LISTED))
+def test_a_temp_folder_that_cannot_be_listed_changes_nothing(monkeypatch, temp, why):
     real_scandir = os.scandir
 
     def listing(path="."):
         if Path(path) == temp:
-            raise PermissionError(13, "Access is denied", str(path))
+            raise NOT_LISTED[why](str(path))
         return real_scandir(path)
 
     monkeypatch.setattr(os, "scandir", listing)
