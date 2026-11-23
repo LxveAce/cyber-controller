@@ -164,3 +164,21 @@ def test_a_download_that_fails_for_another_reason_goes_on_to_the_kept_copy(monke
     assert outcome.ok and outcome.wrote
     assert flash.core.written == []
     assert flash.kept_copy.written == ["kept-for-a-flash-without-the-network.bin"]
+
+
+def test_a_download_that_fails_with_a_value_error_of_no_refusal_goes_on_to_the_kept_copy(
+        monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("another.bin", b"NOT THE MEMBER")
+    serve(monkeypatch, {FILE: buffer.getvalue()})
+    flash = Flash(monkeypatch, tmp_path, build("board.zip", zip_member="app.bin"))
+
+    outcome = flash.outcome()
+
+    assert outcome.ok and outcome.wrote
+    assert flash.core.written == []
+    assert flash.kept_copy.written == ["kept-for-a-flash-without-the-network.bin"]
