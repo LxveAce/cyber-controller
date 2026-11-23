@@ -49,6 +49,7 @@ which are ILLEGAL to operate. This module only FLASHES the stock images byte-for
 adds NO jamming functionality and enables nothing — it is plain firmware flashing.
 """
 
+import contextvars
 import hashlib
 import json
 import os
@@ -62,6 +63,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src.core import downloads, kept_files
@@ -935,7 +937,9 @@ def _safe_cache_name(name: str) -> str:
 # the download that is asked for (`_is_still`), instead of re-truncating a path another in-flight
 # flash may currently be reading. A file that is no longer the one asked for is replaced the same
 # way. Where the system does not replace a file that a tool has open, the flash that asked is told
-# that the file is in use.
+# that the file is in use. A flash is handed no kept file at all: the download gives it a copy of
+# its own, made while it still holds the lock (``copies_into``), so no later download can put
+# another file under the name before its tool reads it.
 _cache_locks_guard = threading.Lock()
 _cache_path_locks: Dict[str, threading.Lock] = {}
 # dest path -> the url this run of the app fetched it from, or held its record against
@@ -950,6 +954,37 @@ def _path_lock(path: str) -> threading.Lock:
             lk = threading.Lock()
             _cache_path_locks[path] = lk
         return lk
+
+
+#: The folder the flash of this thread takes its copies into (``copies_into``), or "".
+_COPIES_INTO: contextvars.ContextVar[str] = contextvars.ContextVar("copies_into", default="")
+
+
+@contextmanager
+def copies_into(folder: str):
+    """While this lasts, ``download_to`` and ``download_and_extract`` give the path of a copy in
+    *folder* of the file they kept or found, and not the kept file's own. The copy is made
+    under the lock of the kept file, right after the download that asked for it: what the
+    flash holds is what it asked for, and no other download can replace it while it is copied.
+    It holds for the thread that is in it, as each flash runs in a thread of its own."""
+    token = _COPIES_INTO.set(folder)
+    try:
+        yield
+    finally:
+        _COPIES_INTO.reset(token)
+
+
+def copy_into(path: str, folder: str) -> str:
+    """Copy the file at *path* into *folder* under the same name, and give the copy's path. A
+    tool that goes by the ending of a file's name reads the copy as it would the file."""
+    return shutil.copyfile(path, os.path.join(folder, os.path.basename(path)))
+
+
+def _handed(path: str) -> str:
+    """What a download gives for the kept file at *path*: its copy where the flash asking takes
+    copies (``copies_into``), and else *path*. The caller holds the lock of *path*."""
+    folder = _COPIES_INTO.get()
+    return copy_into(path, folder) if folder else path
 
 
 def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
@@ -986,7 +1021,8 @@ def _have(url: str, dest: str, most: int, on_line: Line) -> None:
 
 
 def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
-    """Download `url` into `cache_dir` under the sanitized basename `name`, returning the path.
+    """Download `url` into `cache_dir` under the sanitized basename `name`, returning the path:
+    of the kept file, or of the copy a flash takes of it (``copies_into``).
 
     Path-traversal sink defense: `name` is an attacker-influenced GitHub release-asset name, and
     download_to itself builds + opens the destination, so the open() target is provably inside
@@ -1006,12 +1042,13 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     # in-flight flash may be reading. See the concurrent-cache note above.
     with _path_lock(dest):
         _have(url, dest, downloads.MOST_FILE_BYTES, on_line)
-        return dest
+        return _handed(dest)
 
 
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line) -> str:
     """Download a `.zip` release asset into `cache_dir` and extract `member`
-    (e.g. "merged.bin"), returning the path to the extracted file.
+    (e.g. "merged.bin"), returning the path to the extracted file, or to the copy a flash
+    takes of it (``copies_into``).
 
     For firmwares that ship per-board ZIP bundles instead of a bare .bin (e.g.
     GhostESP). Path-traversal sink defense: both the saved zip name and the output
@@ -1061,7 +1098,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                                       downloads.MOST_MEMBER_BYTES, on_line)
             on_line(f"[extract] {downloads.shown(want)} ({kept.size} bytes) -> {out_name}")
         _downloaded_paths[out_path] = url
-        return out_path
+        return _handed(out_path)
 
 
 def verify_sha256(path: str, expected: str, on_line: Line) -> None:

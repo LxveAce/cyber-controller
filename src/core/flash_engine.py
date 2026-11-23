@@ -19,6 +19,7 @@ Key reliability properties inherited from flash_core:
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -524,6 +525,26 @@ def _scratch_folder(prefix: str):
                         exc_info=True)
 
 
+#: What the folder of a flash of a build is called, before what ``tempfile`` adds.
+_A_BUILD = "cc-flash-"
+
+
+def _in_a_folder_of_its_own(name: str):
+    """Run a flash handler in a folder that only this flash has (``_scratch_folder``), called
+    *name*, and hand the handler that folder after its other arguments. The copies of the files
+    the flash writes go into it (``flash_core.copies_into``), and what it makes for its tool."""
+
+    def made(handler):
+        @functools.wraps(handler)
+        def in_its_folder(self, port, profile, progress):
+            with _scratch_folder(name) as scratch:
+                return handler(self, port, profile, progress, scratch)
+
+        return in_its_folder
+
+    return made
+
+
 class _Ready(NamedTuple):
     """A tool that is there and the file it is to be handed."""
 
@@ -926,8 +947,10 @@ class FlashEngine:
 
     # ── esptool (the bulk of firmwares) ──────────────────────────────
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_esptool(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
@@ -1022,8 +1045,10 @@ class FlashEngine:
             # fetched. Shared with BatchFlasher._flash_one via flash_core.download_variant_image so
             # the zip-vs-raw choice can't drift between the two flash paths. (zip_name, when set, is
             # the actual archive filename — shared across boards in a chip-wide bundle so the big
-            # download is cached/reused, e.g. Meshtastic.)
-            app_path = flash_core.download_variant_image(variant, cache, on_line)
+            # download is cached/reused, e.g. Meshtastic.) What is checked and written from here
+            # on is this flash's own copy, in its folder.
+            with flash_core.copies_into(scratch):
+                app_path = flash_core.download_variant_image(variant, cache, on_line)
         except flash_core.downloads.Refused as refused:
             # What the download itself refused is no failure of the network: a file that is
             # too large, is not the one the release lists, or cannot be kept. Its words are
@@ -1099,7 +1124,8 @@ class FlashEngine:
             # flash offset — no core.support_files() call (this firmware has many boards per chip, so
             # the boot chain can't be keyed on chip alone; it must come from the selected board's zip).
             try:
-                support = _support_from_zip_members(variant, cache, on_line)
+                with flash_core.copies_into(scratch):
+                    support = _support_from_zip_members(variant, cache, on_line)
             except Exception as exc:
                 on_line(f"[error] could not extract the boot chain from the board zip ({exc}); aborting "
                         f"full flash — writing the app alone would leave a non-booting board.")
@@ -1111,7 +1137,8 @@ class FlashEngine:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
                 # is a real failure to obtain the bootloader/partitions/boot_app0 a multi-file profile
                 # needs — and writing only the app to a blank board produces a non-booting device.
-                support = core.support_files(chip, cache, on_line)
+                with flash_core.copies_into(scratch):
+                    support = core.support_files(chip, cache, on_line)
             except Exception as exc:
                 # Do NOT silently downgrade to app-only and report success (the old behavior wrote a
                 # dead board yet showed "Flash complete"). Abort loudly so the failure is visible.
@@ -1413,7 +1440,8 @@ class FlashEngine:
 
     def _tool_and_file(self, backend: str, profile: "FirmwareProfile",
                        progress: ProgressCallback | None, on_line: Callable[[str], None],
-                       first: str = "", also: frozenset = frozenset()) -> "_Ready | FlashOutcome":
+                       scratch: str, first: str = "",
+                       also: frozenset = frozenset()) -> "_Ready | FlashOutcome":
         """The program *backend* starts and the file of the build *profile* names, or the
         refusal that says why there are none. Every backend that is not esptool and is handed
         one file of a release comes here.
@@ -1424,9 +1452,11 @@ class FlashEngine:
 
         The file is the build's own: a build that names a member of an archive gets that member
         (``flash_core.download_variant_image``), and the SHA-256 a build pins is held against
-        it. A file the profile names in ``local_path`` is checked as a download is. The file is
-        known by its bytes (``firmware_file.read_path``), and one that is empty, cannot be read
-        or is no kind the backend takes, or *also*, is refused before the tool is started.
+        it. It is this flash's own copy of the download, in *scratch*, and so is what is checked
+        and what the tool is handed. A file the profile names in ``local_path`` is checked as a
+        download is. The file is known by its bytes (``firmware_file.read_path``), and one that
+        is empty, cannot be read or is no kind the backend takes, or *also*, is refused before
+        the tool is started.
         """
         record = flash_backends.BACKENDS[backend]
         tool = ""
@@ -1467,7 +1497,9 @@ class FlashEngine:
                 return build
             name = os.path.basename(build.get("zip_member") or build["name"])
             try:
-                path = flash_core.download_variant_image(build, flash_core.cache_dir(), on_line)
+                with flash_core.copies_into(scratch):
+                    path = flash_core.download_variant_image(build, flash_core.cache_dir(),
+                                                             on_line)
             except Exception as exc:
                 on_line(f"[{backend}] download failed: {exc}")
                 return self._refused(progress, _not_downloaded(build["name"], exc))
@@ -1545,8 +1577,10 @@ class FlashEngine:
 
     # ── qFlipper (Flipper Zero firmwares) ────────────────────────────
 
+    @_in_a_folder_of_its_own("cc-flipper-fw-")
     def _flash_qflipper(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """Flipper Zero (Momentum/Unleashed/RogueMaster) firmware install via qFlipper.
 
@@ -1561,23 +1595,24 @@ class FlashEngine:
         on demand instead of erroring with the "install it first" hint.
         """
         on_line = _percent_adapter(progress)
-        ready = self._tool_and_file("qflipper", profile, progress, on_line)
+        ready = self._tool_and_file("qflipper", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
-        with _scratch_folder("cc-flipper-fw-") as scratch:
-            try:
-                dfu = qflipper_tool.extract_firmware_dfu(ready.path, scratch)
-            except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
-                return self._refused(progress, _no_firmware_in(ready.name, exc))
-            qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
-            on_line(f"[qflipper] using {ready.tool}")
-            rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
+        try:
+            dfu = qflipper_tool.extract_firmware_dfu(ready.path, scratch)
+        except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
+            return self._refused(progress, _no_firmware_in(ready.name, exc))
+        qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
+        on_line(f"[qflipper] using {ready.tool}")
+        rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
     # ── dfu-util (RP2040/Pi Pico in DFU + generic USB-DFU) ───────────
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_dfu(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """USB-DFU flashing via ``dfu-util``.
 
@@ -1592,7 +1627,7 @@ class FlashEngine:
         when ``dfu-util`` is missing or nothing was flashed.
         """
         on_line = _percent_adapter(progress)
-        ready = self._tool_and_file("dfu", profile, progress, on_line)
+        ready = self._tool_and_file("dfu", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
         alt = profile.raw.get("dfu_alt", 0)
@@ -1604,8 +1639,10 @@ class FlashEngine:
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_cc2538_bsl(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """TI CC13xx/CC26xx ROM-serial-bootloader flashing via ``cc2538-bsl``.
 
@@ -1623,7 +1660,7 @@ class FlashEngine:
         ``cc2538-bsl`` is missing or nothing was flashed.
         """
         on_line = _percent_adapter(progress)
-        ready = self._tool_and_file("cc2538_bsl", profile, progress, on_line)
+        ready = self._tool_and_file("cc2538_bsl", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
         if os.path.splitext(ready.path)[1][1:] not in _CC2538_HEX_ENDINGS:
@@ -1636,8 +1673,10 @@ class FlashEngine:
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_hackrf_spiflash(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """HackRF SPI-flash write via ``hackrf_spiflash`` (PortaPack Mayhem etc.).
 
@@ -1651,15 +1690,17 @@ class FlashEngine:
         transmitters.
         """
         on_line = _percent_adapter(progress)
-        ready = self._tool_and_file("hackrf_spiflash", profile, progress, on_line)
+        ready = self._tool_and_file("hackrf_spiflash", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
         argv = [ready.tool, "-R", "-w", ready.path]
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
+    @_in_a_folder_of_its_own("cc_nrf_dfu_")
     def _flash_nrf_dfu(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """Nordic nRF52 DFU flashing via ``adafruit-nrfutil`` (or legacy ``nrfutil`` 6.x).
 
@@ -1686,28 +1727,29 @@ class FlashEngine:
         gen_cfg = profile.raw.get("nrf_dfu_pkg_generate")
         # A tool the profile names goes first, where it is on the PATH.
         ready = self._tool_and_file(
-            "nrf_dfu", profile, progress, on_line, first=profile.raw.get("nrf_dfu_tool") or "",
+            "nrf_dfu", profile, progress, on_line, scratch,
+            first=profile.raw.get("nrf_dfu_tool") or "",
             also=frozenset({firmware_file.INTEL_HEX}) if gen_cfg else frozenset())
         if isinstance(ready, FlashOutcome):
             return ready
         tool, pkg_path = ready.tool, ready.path
-        # A folder of this flash's own, not a shared fixed name: flashes on several ports run at
-        # once, and one could read or overwrite another's package and write the wrong firmware.
-        with _scratch_folder("cc_nrf_dfu_") as scratch:
-            if ready.kind == firmware_file.INTEL_HEX:
-                pkg_path = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, scratch, on_line)
-                if not pkg_path:
-                    return self._refused(progress, _no_package_made_of(ready.name))
-            baud = profile.raw.get("nrf_dfu_baud", 115200)
-            if "adafruit" in os.path.basename(tool).lower():
-                argv = [tool, "dfu", "serial", "-pkg", pkg_path, "-p", port, "-b", str(baud)]
-                fc = profile.raw.get("nrf_dfu_flow_control")
-                if fc is not None:
-                    argv += ["-fc", str(fc)]
-            else:
-                # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
-                argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
-            rc = flash_core._run_stream(argv, on_line)
+        # The package is made in the folder of this flash's own, not under a shared fixed name:
+        # flashes on several ports run at once, and one could read or overwrite another's
+        # package and write the wrong firmware.
+        if ready.kind == firmware_file.INTEL_HEX:
+            pkg_path = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, scratch, on_line)
+            if not pkg_path:
+                return self._refused(progress, _no_package_made_of(ready.name))
+        baud = profile.raw.get("nrf_dfu_baud", 115200)
+        if "adafruit" in os.path.basename(tool).lower():
+            argv = [tool, "dfu", "serial", "-pkg", pkg_path, "-p", port, "-b", str(baud)]
+            fc = profile.raw.get("nrf_dfu_flow_control")
+            if fc is not None:
+                argv += ["-fc", str(fc)]
+        else:
+            # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
+            argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
+        rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, tool, progress)
 
     def _nrf_dfu_pkg_from_hex(
@@ -1746,8 +1788,10 @@ class FlashEngine:
 
     # ── UF2 (mass-storage drag-drop bootloader) ──────────────────────
 
+    @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_uf2(
-        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
+        self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
+        scratch: str,
     ) -> FlashOutcome:
         """UF2 mass-storage flashing (drag-drop a ``.uf2`` onto the bootloader volume).
 
@@ -1762,7 +1806,7 @@ class FlashEngine:
         the board took the file is not known, and the answer says so.
         """
         on_line = _percent_adapter(progress)
-        ready = self._tool_and_file("uf2", profile, progress, on_line)
+        ready = self._tool_and_file("uf2", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
         target = profile.raw.get("uf2_target")

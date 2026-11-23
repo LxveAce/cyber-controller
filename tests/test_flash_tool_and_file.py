@@ -892,7 +892,7 @@ def test_a_backend_that_starts_no_program_is_ready_with_the_name_of_none(rig):
     rig.build("fw.uf2", uf2_file())
     profile = FirmwareProfile(backend="uf2", core_id="fw", chip="rp2040")
 
-    ready = FlashEngine()._tool_and_file("uf2", profile, None, lambda line: None)
+    ready = FlashEngine()._tool_and_file("uf2", profile, None, lambda line: None, str(rig.tmp))
 
     assert (ready.tool, ready.name, ready.kind) == ("", "fw.uf2", "uf2")
     assert os.path.basename(ready.path) == "fw.uf2"
