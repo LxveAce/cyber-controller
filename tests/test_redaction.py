@@ -668,6 +668,7 @@ def test_no_pattern_has_a_repeat_inside_a_repeat():
 
 @pytest.mark.parametrize("pattern, text", [
     (re.compile(redaction._written("/home/robin")), "//home/robin"),
+    (redaction._EMAIL, "dana@example.org"),
 ])
 def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
     # From the first letter or from a later one, the same text is found. Tried again from each
