@@ -14,6 +14,9 @@ import pytest
 
 from src.config import settings as S
 
+#: The most a test waits for a hand-over between threads. It ends a test that would hang, and
+#: no test is paced by it.
+HAND_OVER_LIMIT = 20
 KEPT = re.compile(r"settings\.unreadable-\d{8}_\d{6}(?:_\d+)?\.json")
 GARBAGE = b'{"serial": {"default_baud": 9600}, "uploads": {"wigle_token": "secret"}, \xff\x00 <<'
 
@@ -123,22 +126,10 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
         except ValueError:
             reads.append(1)
             if len(reads) <= 2:
-                both_have_read.wait(5)
+                both_have_read.wait(HAND_OVER_LIMIT)
             raise
 
-    real_set_aside = S._set_aside
-    both_set_aside = threading.Barrier(2)
-
-    def together():
-        """Let a second caller that is also about to set the file aside meet the first."""
-        try:
-            both_set_aside.wait(1)
-        except threading.BrokenBarrierError:
-            pass
-        real_set_aside()
-
     monkeypatch.setattr(S.json, "load", load)
-    monkeypatch.setattr(S, "_set_aside", together)
     loaded = []
 
     def call():
@@ -148,29 +139,54 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(10)
+        thread.join()
 
     assert loaded == [S._defaults_copy()] * 2
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
-    S.save_settings(loaded[0])  # the second caller found the file gone, and left nothing to refuse
+    assert path not in S._NOT_TO_WRITE, "the second caller found the file gone and held the settings"
+    S.save_settings(loaded[0])
+    assert path.is_file()
+
+
+class WriteLockWatched:
+    """The write lock, which says when a thread asks for it while another thread holds it."""
+
+    def __init__(self, real, asked):
+        self._real, self._asked = real, asked
+        self._holder, self._depth = None, 0
+
+    def __enter__(self):
+        if self._holder not in (None, threading.get_ident()):
+            self._asked.set()
+        self._real.acquire()
+        self._holder, self._depth = threading.get_ident(), self._depth + 1
+        return self
+
+    def __exit__(self, *_error):
+        self._depth -= 1
+        if not self._depth:
+            self._holder = None
+        self._real.release()
 
 
 def test_a_save_that_comes_while_the_file_is_set_aside_waits_and_is_not_set_aside_itself(
         path, monkeypatch):
     path.write_bytes(GARBAGE)
     real_set_aside = S._set_aside
+    asked = threading.Event()
+    monkeypatch.setattr(S, "_WRITE_LOCK", WriteLockWatched(S._WRITE_LOCK, asked))
     saver = threading.Thread(target=lambda: S.save_settings({"serial": {"default_baud": 9600}}))
 
     def with_a_save_coming():
         saver.start()
-        saver.join(0.5)  # a save that has the lock to wait for is not done by now
+        assert asked.wait(HAND_OVER_LIMIT), "the save never asked for the lock the load holds"
         real_set_aside()
 
     monkeypatch.setattr(S, "_set_aside", with_a_save_coming)
 
     S.load_settings()
-    saver.join(5)
+    saver.join()
 
     assert path.is_file() and S.load_settings()["serial"]["default_baud"] == 9600
     (kept,) = kept_beside(path)
