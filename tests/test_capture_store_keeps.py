@@ -382,11 +382,13 @@ def test_a_file_the_system_will_not_open_is_not_written_to_this_run(tmp_path, mo
 
     monkeypatch.setattr(capture_store, "open", refusing_open, raising=False)
     written = _writes(monkeypatch)
+    kept: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_dir", kept.append)
     store = CaptureStore(persist_path=str(path))
     assert store.add(_capture(1)) is True
     store.mark_cracked(_capture(1).key, "made-up-for-a-test")
 
-    assert (opened, written) == ([(str(path), "r")], [])
+    assert (opened, written, kept) == ([(str(path), "r")], [], [])
     assert path.read_bytes() == b"[]  the list as it was"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["captures.json"]
     assert store.count == 1
@@ -413,6 +415,25 @@ def test_a_list_named_without_a_folder_is_written_beside_the_app(tmp_path, monke
     assert store.add(_capture(1)) is True
     assert kept == [str(tmp_path / "captures.saving")]
     assert len(json.loads((tmp_path / "captures.json").read_text("utf-8"))) == 1
+
+
+def test_a_folder_that_cannot_be_made_is_said_at_the_first_save(tmp_path, monkeypatch):
+    kept: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_dir", kept.append)
+    real = os.makedirs
+
+    def refused(name, *args, **kwargs):
+        if str(name).endswith(".saving"):
+            raise PermissionError(13, "Access is denied", str(name))
+        real(name, *args, **kwargs)
+
+    monkeypatch.setattr(capture_store.os, "makedirs", refused)
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    assert kept == []
+
+    assert store.add(_capture(1)) is True
+    assert store.state()["saved"] is False
+    assert store.state()["problem"].startswith("The capture list could not be saved.")
 
 
 def test_a_capture_the_full_list_refused_rewrites_nothing(tmp_path, monkeypatch):
@@ -533,6 +554,7 @@ def test_the_list_is_the_person_s_from_its_first_byte(tmp_path, monkeypatch, own
     written: list[tuple] = []
 
     def replace(source, target):
+        assert re.fullmatch(r"captures\.json\..+\.tmp", os.path.basename(source))
         written.append((os.path.dirname(source), list(kept), os.stat(source).st_mode & 0o077))
         real(source, target)
 
