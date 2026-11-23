@@ -31,7 +31,7 @@ Crypto choices (deliberate, not hand-rolled):
     **only after** the tag verifies — a forged frame can never poison the window.
 
 MTU note: header(15) + tag(16) = **31 bytes** of overhead. ESP-NOW's payload MTU is 250 bytes, so a
-single node frame carries up to ``max_plaintext(250)`` = 219 bytes; NodeLink fragments above that.
+single node frame carries up to ``max_plaintext(250)`` = 219 bytes; NodeLink refuses a payload above that.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ _HEADER_FMT = ">BHIQ"  # version u8 | node_id u16 | epoch u32 | counter u64
 HEADER_LEN = struct.calcsize(_HEADER_FMT)  # 15
 OVERHEAD = HEADER_LEN + TAG_LEN            # 31 bytes on top of the plaintext
 
-ESP_NOW_MTU = 250      # ESP-NOW single-frame payload budget (roadmap); NodeLink fragments above this.
+ESP_NOW_MTU = 250      # ESP-NOW single-frame payload budget (roadmap); NodeLink refuses more.
 
 _MAX_U16 = (1 << 16) - 1
 _MAX_U32 = (1 << 32) - 1

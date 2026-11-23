@@ -1,8 +1,9 @@
 # Wireless node protocol — W1.0
 
 This is the on-the-wire contract between the Cyber Controller host and its wireless nodes. The host side is
-already implemented and tested (`src/core/node_crypto.py`, `src/core/node_link.py`); this document is the
-spec the **firmware** in this directory implements so both ends agree byte-for-byte.
+implemented and tested (`src/core/node_crypto.py`, `src/core/node_link.py`). The **firmware** in this
+directory implements the frame below, which matches the host byte for byte. It does not yet use the keys the
+host uses; see [Keys, as the host uses them today](#keys-as-the-host-uses-them-today).
 
 ## Roles
 
@@ -57,6 +58,19 @@ Big-endian, matching `node_crypto.py` exactly:
 The plaintext is just the node firmware's own serial line(s); the host splits on `\r`/`\n` and surfaces each
 non-empty line, exactly like a wired serial device.
 
+## Keys, as the host uses them today
+
+The host does not seal with a node's key as it is. It derives two keys from it, one for each direction, so
+that the two ends never seal under the same key and the same nonce (`src/core/node_link.py`).
+
+- The two labels are `cc-node-link v1 host->node` and `cc-node-link v1 node->host`.
+- `info = label | "|node=" | node_id as two bytes big-endian`.
+- The key is HKDF-SHA256 (RFC 5869) over the node's key, with no salt and length 32.
+- The host seals with the host-to-node key and opens with the node-to-host key. The node does the reverse.
+
+The sketches in this folder do not do this yet. `node/node.ino` seals and opens with the raw key, so a frame
+from one end fails the tag at the other and is dropped without a word.
+
 ## Transport framing
 
 **Serial (host ↔ relay):** one frame per line — `base64(frame)` followed by `\n`. Base64 keeps the link
@@ -68,6 +82,7 @@ own length. The relay adds/strips only the base64 layer; the sealed frame itself
 
 ## Provisioning
 
-Keys are generated and stored on the host (`src/core/node_provision.py`) and flashed onto each node
-out-of-band. Keys never travel over the air. A node ships with its `node_id` and 32-byte key; the host
-records the same pair. See `firmware/node/` for where the key lands in the node sketch.
+Keys are generated and stored on the host (`src/core/node_provision.py`). They never travel over the air. A
+node is meant to hold its `node_id` and a 32-byte key, and the host records the same pair. The app has no
+way yet to write a key into a node: nothing takes a key out of the host's store, and `node/node.ino` holds a
+placeholder that is the same in every copy.
