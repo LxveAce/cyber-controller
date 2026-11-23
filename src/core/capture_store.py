@@ -62,6 +62,7 @@ class CaptureStore:
         # With no path the store stays in memory. A file-backed store saves each change
         # atomically.
         self._persist_path = persist_path or ""
+        self._folder_kept = False
         if self._persist_path:
             self._load()
 
@@ -254,6 +255,9 @@ class CaptureStore:
                 parent = os.path.dirname(self._persist_path)
                 if parent:
                     os.makedirs(parent, exist_ok=True)
+                    if not self._folder_kept:
+                        kept_files.secure_dir(parent)
+                        self._folder_kept = True
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(payload, f, indent=2)
                 os.replace(tmp, self._persist_path)
@@ -266,5 +270,8 @@ class CaptureStore:
                                 self._persist_path, failed.strerror)
                     self.bus.publish("capture.save_failed", {"problem": problem})
                 return
+            # The list holds every recovered key: it is kept to the person's account, as a
+            # backup of a board is.
+            kept_files.secure_file(self._persist_path)
             with self._lock:
                 self._saved, self._save_problem = True, ""
