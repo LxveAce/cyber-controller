@@ -22,6 +22,8 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from src.core.mesh_metrics import node_to_readings
 from src.core.metrics import ReadingKind
+from src.protocols.meshtastic_proto import node_id_str
+from src.protocols.meshtastic_ref import hardware_model_name, modem_preset_name, region_name
 
 
 # ── scalar-value validation ──────────────────────────────────────────────────────────────────────
@@ -102,7 +104,6 @@ def _project_node(row: Dict[str, Any]) -> Dict[str, Any]:
             out[key] = text
     out["battery"] = _whole_number(row.get("battery"), minimum=0, maximum=101)     # 0..100 %, 101 = external
     out["voltage"] = _finite_number(row.get("voltage"), minimum=0, maximum=100)
-    out["snr"] = _finite_number(row.get("snr"), minimum=-128, maximum=128)
     out["hops_away"] = _whole_number(row.get("hops_away"), minimum=0, maximum=255)
     out["via_mqtt"] = row.get("via_mqtt") if type(row.get("via_mqtt")) is bool else False
     return out
@@ -217,19 +218,42 @@ def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str
 
     return {
         "available": True,
-        "identity": _identity(readings.get(ReadingKind.DEVICE_INFO), my_num),
+        "identity": _identity(readings.get(ReadingKind.DEVICE_INFO), my_num, owner_row),
         "battery": _battery(readings.get(ReadingKind.BATTERY)),
-        "link": _link(readings.get(ReadingKind.LINK)),
+        "mesh": _mesh(rows, my_num),
+        "radio": _radio(snap.get("lora_config")),
         "freshness": _freshness(_epoch(owner_row.get("last_heard")), _epoch(now)),
         "readiness": {"config_complete": True, "publication_admitted": True, "transport": transport},
     }
 
 
-def _identity(reading: Any, my_num: int) -> Dict[str, Any]:
+def _identity(reading: Any, my_num: int, owner_row: Dict[str, Any]) -> Dict[str, Any]:
+    hw_model = _whole_number(owner_row.get("hw_model"))
+    named = {"node_id": node_id_str(my_num),
+             "hardware": None if hw_model is None else hardware_model_name(hw_model)}
     if reading is None:
-        return {"num": my_num, "name": str(my_num)}
+        return {"num": my_num, "name": str(my_num), **named}
     extra = reading.extra if isinstance(reading.extra, dict) else {}
-    return {"num": extra.get("num", my_num), "name": str(reading.label or reading.value or my_num)}
+    return {"num": extra.get("num", my_num), "name": str(reading.label or reading.value or my_num),
+            **named}
+
+
+def _mesh(rows: list, my_num: int) -> Dict[str, int]:
+    """How many other nodes the node knows, and how many of them it heard itself: no hop
+    between, and not over the internet. Counts only, never which nodes."""
+    others = [r for r in rows
+              if isinstance(r, dict) and _node_id(r.get("num")) not in (None, my_num)]
+    direct = [r for r in others if _whole_number(r.get("hops_away"), maximum=255) == 0
+              and r.get("via_mqtt") is not True]
+    return {"nodes_known": len(others), "heard_directly": len(direct)}
+
+
+def _radio(lora: Any) -> Dict[str, Optional[str]]:
+    """The node's region and modem preset by name, or ``None`` for one it did not report."""
+    lora = lora if isinstance(lora, dict) else {}
+    region, preset = _whole_number(lora.get("region")), _whole_number(lora.get("modem_preset"))
+    return {"region": None if region is None else region_name(region),
+            "preset": None if preset is None else modem_preset_name(preset)}
 
 
 def _battery(reading: Any) -> Dict[str, Any]:
@@ -240,10 +264,3 @@ def _battery(reading: Any) -> Dict[str, Any]:
     if reading.value == "external":
         return {"state": "external", "percent": None, "voltage": voltage}
     return {"state": "percent", "percent": reading.value, "voltage": voltage}
-
-
-def _link(reading: Any) -> Dict[str, Any]:
-    # Only the SNR link-quality signal; channel-utilization is intentionally not surfaced in this slice.
-    if reading is None:
-        return {"state": "unknown", "snr_db": None}
-    return {"state": "known", "snr_db": reading.value}

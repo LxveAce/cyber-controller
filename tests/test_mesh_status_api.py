@@ -88,9 +88,10 @@ def test_healthy_admitted_ready_owner_is_available_with_real_shapes():
     r = build_status(_p(_snap()), now=NOW)
     assert r["available"] is True
     # name + reported hops ("direct"); hw_model_name/role_label absent from asdict, so never invented.
-    assert r["identity"] == {"num": 7, "name": "Owner Node · direct"}
+    assert r["identity"] == {"num": 7, "name": "Owner Node · direct", "node_id": "!00000007",
+                             "hardware": "RAK4631"}
     assert r["battery"] == {"state": "percent", "percent": 84, "voltage": 4.02}
-    assert r["link"] == {"state": "known", "snr_db": 6.5}
+    assert "link" not in r                  # a node measures no signal of its own
     assert r["readiness"] == {"config_complete": True, "publication_admitted": True, "transport": "bound"}
     assert r["freshness"]["last_heard_age_s"] == 30
     assert r["freshness"]["telemetry_age"] == "unknown"          # battery/link have no own timestamp
@@ -175,12 +176,11 @@ def test_a_reader_that_fails_says_so_in_words():
 
 # ── battery / link edge values ─────────────────────────────────────────────────────────────────────
 
-def test_battery_101_external_missing_battery_and_snr_unknown():
+def test_battery_101_external_and_missing_battery_unknown():
     assert build_status(_p(_snap(nodes=[_row(battery=101)])), now=NOW)["battery"] == {
         "state": "external", "percent": None, "voltage": 4.02}
     assert build_status(_p(_snap(nodes=[_row(battery=None, voltage=None)])), now=NOW)["battery"] == {
         "state": "unknown", "percent": None, "voltage": None}
-    assert build_status(_p(_snap(nodes=[_row(snr=None)])), now=NOW)["link"] == {"state": "unknown", "snr_db": None}
 
 
 # ── MS-2: last-heard age is not measurement age; future = clock ambiguity, not 0 ─────────────────────
@@ -215,13 +215,17 @@ def test_no_gps_neighbor_channel_config_leakage_in_whole_response():
     snap = _snap(
         nodes=[_row(latitude=40.7, longitude=-74.0, altitude=10, has_position=True),
                _row(num=99, long_name="Neighbor", latitude=1.0, longitude=2.0)],
-        channels=[{"psk": "secret", "name": "LongFast"}], lora_config={"region": "US"})
+        channels=[{"index": 0, "role": 1, "psk": "secret", "name": "LongFast"}],
+        lora_config={"region": 3, "modem_preset": 4, "use_preset": True})
     r = build_status(_p(snap), now=NOW)
     tokens = [t.lower() for t in _keys_and_strings(r)]
     for f in ("lat", "latitude", "lon", "longitude", "altitude", "gps", "position", "neighbor",
               "channel", "psk", "lora_config", "longfast", "40.7", "-74.0", "secret"):
         assert not any(f in t for t in tokens), f"leaked {f!r}"
-    assert set(r) == {"available", "identity", "battery", "link", "freshness", "readiness"}
+    assert set(r) == {"available", "identity", "battery", "mesh", "radio", "freshness",
+                      "readiness"}
+    assert r["mesh"] == {"nodes_known": 1, "heard_directly": 1}
+    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST"}
 
 
 # ── V2-1: malformed selected VALUES become unknown, never passed through or leaked ───────────────────
@@ -232,7 +236,7 @@ def test_nested_or_list_telemetry_values_become_unknown_and_do_not_leak():
     r = build_status(_p(snap), now=NOW)
     assert r["available"] is True
     assert r["battery"] == {"state": "unknown", "percent": None, "voltage": None}
-    assert r["link"] == {"state": "unknown", "snr_db": None}
+    assert "link" not in r
     tokens = [t.lower() for t in _keys_and_strings(r)]
     for f in ("psk", "secret", "marker", "private", "'lat'", "lat'"):
         assert not any(f in t for t in tokens), f"leaked {f!r}"
@@ -243,9 +247,11 @@ def test_malformed_battery_value_is_unknown(bad):
     assert build_status(_p(_snap(nodes=[_row(battery=bad)])), now=NOW)["battery"]["state"] == "unknown"
 
 
-@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), {"x": 1}, [1], "6.5"])
-def test_malformed_snr_value_is_unknown(bad):
-    assert build_status(_p(_snap(nodes=[_row(snr=bad)])), now=NOW)["link"]["state"] == "unknown"
+@pytest.mark.parametrize("snr", [None, 0.0, 6.5, float("nan"), {"x": 1}, "6.5"])
+def test_the_own_rows_snr_is_never_read(snr):
+    # The node sends 0 for its own row: it measures no link to itself.
+    r = build_status(_p(_snap(nodes=[_row(snr=snr)])), now=NOW)
+    assert r["available"] is True and "link" not in r and "snr" not in str(r)
 
 
 def test_malformed_voltage_becomes_none_not_passthrough():
@@ -318,7 +324,8 @@ def test_non_integer_row_id_is_never_selected_as_owner(bad_num):
 def test_valid_integer_owner_is_still_selected_and_emitted():
     # regression: a genuine integer owner id with a matching integer row num is selected and emits that identity
     r = build_status(_p(_snap(my_node_num=1, nodes=[_row(num=1, long_name="Owner One")])), now=NOW)
-    assert r["available"] is True and r["identity"] == {"num": 1, "name": "Owner One · direct"}
+    assert r["available"] is True and r["identity"] == {
+        "num": 1, "name": "Owner One · direct", "node_id": "!00000001", "hardware": "RAK4631"}
 
 
 # ── the hub's own snapshot, after a node's config burst ──────────────────────────────────────────
@@ -332,8 +339,9 @@ def _float(field_no, value):
 
 def _node_frame(num, name, *, hw=43, battery=None, voltage=None, snr=None, last_heard=None,
                 hops=None, mqtt=False, position=False):
-    user = (mp.field_bytes(1, mp.node_id_str(num).encode()) + mp.field_bytes(2, name.encode())
-            + mp.field_varint(5, hw))
+    user = mp.field_bytes(1, mp.node_id_str(num).encode()) + mp.field_bytes(2, name.encode())
+    if hw is not None:
+        user += mp.field_varint(5, hw)
     ni = mp.field_varint(1, num) + mp.field_bytes(2, user)
     if position:
         ni += mp.field_bytes(3, mp.field_fixed32(1, 407000000) + mp.field_fixed32(2, -740000000))
@@ -361,7 +369,7 @@ def _channel_frame(index, name, role):
     return StreamFramer.frame(mp.field_bytes(10, ch))
 
 
-def _lora_frame(region=1, preset=0):
+def _lora_frame(region=3, preset=4):
     lora = mp.field_varint(1, 1) + mp.field_varint(2, preset) + mp.field_varint(7, region)
     return StreamFramer.frame(mp.field_bytes(5, mp.field_bytes(6, lora)))
 
@@ -394,6 +402,53 @@ def test_the_hubs_snapshot_after_a_config_burst_is_available(live_hub):
     assert r["available"] is True
     assert r["identity"]["num"] == OWN and r["identity"]["name"].startswith("Base Station")
     assert r["battery"] == {"state": "external", "percent": None, "voltage": pytest.approx(4.2)}
+
+
+def test_the_owned_node_says_what_the_node_measures(live_hub):
+    hub, conn = live_hub
+    _burst(conn, others=[
+        _node_frame(0x1001, "Heard Directly", hops=0, snr=7.5),
+        _node_frame(0x1002, "Over The Internet", hops=0, mqtt=True),
+        _node_frame(0x1003, "Two Hops Away", hops=2),
+        _node_frame(0x1004, "Hops Not Reported", position=True),
+    ])
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
+    assert r["available"] is True
+    assert r["identity"] == {"num": OWN, "name": "Base Station", "node_id": "!043ae298",
+                             "hardware": "HELTEC_V3"}
+    assert r["mesh"] == {"nodes_known": 4, "heard_directly": 1}
+    assert r["radio"] == {"region": "EU_868", "preset": "MEDIUM_FAST"}
+    assert "link" not in r
+    text = str(r)
+    for other in ("Heard Directly", "Over The Internet", "Two Hops Away", "Hops Not Reported",
+                  "!00001001", "4097", "LongFast", "40.7"):
+        assert other not in text
+
+
+def test_a_node_that_reports_no_radio_settings_has_none(live_hub):
+    hub, conn = live_hub
+    _burst(conn, own=_node_frame(OWN, "Quiet", hw=None), lora=False)
+    r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
+    assert r["radio"] == {"region": None, "preset": None}
+    assert r["mesh"] == {"nodes_known": 0, "heard_directly": 0}
+    assert r["identity"]["hardware"] is None and r["identity"]["node_id"] == "!043ae298"
+
+
+def test_radio_labels_come_from_the_codes_the_node_reports():
+    for lora, radio in (
+            ({"region": 1, "modem_preset": 0}, {"region": "US", "preset": "LONG_FAST"}),
+            ({"region": 99, "modem_preset": 99}, {"region": "region#99", "preset": "preset#99"}),
+            ({"region": None, "modem_preset": 4}, {"region": None, "preset": "MEDIUM_FAST"}),
+            ({"region": True, "modem_preset": "4"}, {"region": None, "preset": None}),
+            (None, {"region": None, "preset": None})):
+        assert build_status(_p(_snap(lora_config=lora)), now=NOW)["radio"] == radio
+
+
+def test_counts_leave_out_the_own_row_and_rows_not_heard_directly():
+    rows = [_row(), _row(num=8, hops_away=0), _row(num=9, hops_away=0, via_mqtt=True),
+            _row(num=10, hops_away=1), _row(num=11, hops_away=None), _row(num=12, hops_away=0)]
+    assert build_status(_p(_snap(nodes=rows)), now=NOW)["mesh"] == {
+        "nodes_known": 5, "heard_directly": 2}
 
 
 def test_a_standalone_snapshot_is_admitted_by_its_confirmed_inventory():
