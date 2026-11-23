@@ -182,8 +182,6 @@ NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not kn
 _NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
              "erase": "Nothing was erased.", "restore": "Nothing was written.",
              "board": "The board was not read."}
-#: An esptool the app ends resets no board, and leaves the chip in its loader.
-_PRESS_RESET = "Press the board's reset button before you use it again."
 _WRITE_BEGUN = ("The write had begun, so the board may not start until it is flashed again, "
                 "and it can be flashed again.")
 #: Once the chip has the command, it erases to the end whatever becomes of esptool.
@@ -199,7 +197,7 @@ def _cut_short(said, doing: str) -> "tuple[str, bool] | None":
         return None
     changed = flash_core.began_to_change(said)
     left = (_ERASE_BEGUN if doing == "erase" else _WRITE_BEGUN) if changed else _NOT_DONE[doing]
-    return f"{why} {left} {_PRESS_RESET}", changed
+    return f"{why} {left} {flash_core.PRESS_RESET}", changed
 
 
 def _unread(board: "flash_core.Board") -> dict:
@@ -215,7 +213,7 @@ def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") 
     """
     first = _NOT_DONE[doing]
     if board.why == flash_core.ENDED:
-        return f"{board.said} {first} {_PRESS_RESET}"
+        return f"{board.said} {first} {flash_core.PRESS_RESET}"
     if board.why == flash_core.NO_PORT:
         return (f"{first} The port {port} could not be opened, so the board was not asked. "
                 "Another program may have it open, or the board is no longer plugged in."

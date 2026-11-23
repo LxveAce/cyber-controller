@@ -161,6 +161,22 @@ def test_a_board_whose_reading_was_cut_was_not_read(monkeypatch, before):
     assert flash_engine.board_not_read(PORT, board) == f"{SILENT} The board was not read. {RESET}"
 
 
+def test_a_chip_named_before_the_app_ended_esptool_is_no_chip(monkeypatch):
+    """"Detect chip" showed the chip, and nothing said that the chip stays in esptool's loader
+    until it is reset."""
+    Esptool(monkeypatch, (CHIP, CUT))
+    lines: list = []
+
+    assert flash_core.detect_chip(PORT, lines.append) is None
+    assert lines[-2:] == [tool_process.ENDED_MARK + SILENT, f"[note] {RESET}"]
+
+
+def test_a_chip_named_by_an_esptool_that_ended_by_itself_is_read(monkeypatch):
+    Esptool(monkeypatch, (CHIP, 0))
+
+    assert flash_core.detect_chip(PORT, lambda line: None) == "esp32"
+
+
 # -- the step after the reading -------------------------------------------------------------------
 
 def test_a_backup_the_app_ended_leaves_nothing_in_the_store(monkeypatch):

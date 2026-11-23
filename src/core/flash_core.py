@@ -712,9 +712,15 @@ def _chip_said(lines) -> Optional[str]:
     return _chip_id(part) if part else None
 
 
+#: An esptool the app ends resets no board, and leaves the chip in its loader.
+PRESS_RESET = "Press the board's reset button before you use it again."
+
+
 def _detect_chip(port: str, on_line: Line) -> Optional[str]:
     """Return an esptool chip id ('esp32', 'esp32s3', ...) or None. (chip detection is
-    firmware-agnostic, so every profile shares this implementation.)"""
+    firmware-agnostic, so every profile shares this implementation.)
+
+    A run the app ended is no reading, whatever esptool said before."""
     argv = esptool_argv("--port", port, "chip_id")
     out_lines: List[str] = []
 
@@ -723,6 +729,9 @@ def _detect_chip(port: str, on_line: Line) -> Optional[str]:
         on_line(s)
 
     _run_stream(argv, cap)
+    if ended_said(out_lines):
+        on_line(f"[note] {PRESS_RESET}")
+        return None
     return _chip_said(out_lines)
 
 
