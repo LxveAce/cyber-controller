@@ -420,6 +420,25 @@ def test_bytes_with_no_line_end_are_no_silence(monkeypatch):
     assert (lines, silent) == (["... connected"], False)
 
 
+def test_a_byte_that_is_no_letter_is_one_mark_and_the_run_goes_on():
+    lines: list = []
+
+    assert flash_core._run_stream(tool(r"import sys; sys.stdout.buffer.write(b'\xff\n')"),
+                                  lines.append) == 0
+    assert lines[1:] == ["\N{REPLACEMENT CHARACTER}", "[exit 0]"]
+
+
+def test_a_letter_that_two_reads_cut_in_two_is_whole_in_its_line(monkeypatch):
+    """esptool 5 prints the path of each file it writes, and a path can hold any letter."""
+    assert passed_on(monkeypatch, b"to 'caf\xc3", None, b"\xa9.bin'\n", b"") == (
+        ["to 'café.bin'"], False)
+
+
+def test_a_letter_the_tool_never_finished_is_one_mark_at_the_end(monkeypatch):
+    assert passed_on(monkeypatch, b"done \xc3", b"") == (
+        ["done \N{REPLACEMENT CHARACTER}"], False)
+
+
 def test_a_tool_ended_for_its_silence_is_not_read_for_what_its_words_would_mean(
         bounded, cut_after):
     """A tool the app ends answers 1 on Windows, and esptool's 1 after these words was read as
