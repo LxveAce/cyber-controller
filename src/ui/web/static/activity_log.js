@@ -215,6 +215,10 @@
       (count(d.count) === null ? "" : " (" + many(d.count, "report") + ")") + ".",
     ble_history_cleared: d => "The BLE history was cleared" +
       (count(d.count) === null ? "" : " (" + many(d.count, "report") + ")") + ".",
+    log_not_written: d => "The activity log was full, and " +
+      (count(d.records) ? many(d.records, "record") + (d.records === 1 ? " was" : " were") : "records were") +
+      " not written" + (!when(d.from) || !when(d.to) ? "" : d.from === d.to ? " at " + when(d.from) :
+        " between " + when(d.from) + " and " + when(d.to)) + ".",
   };
 
   function sent(d, how) {

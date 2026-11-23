@@ -322,7 +322,7 @@ WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecor
 
 def test_the_card_has_words_for_every_record_the_app_writes_and_for_no_other():
     # A new kind of record with no words would be shown by its name. Give it a sentence.
-    written = {audit_trail.CONTINUED, audit_trail.CLEARED}
+    written = {audit_trail.CONTINUED, audit_trail.CLEARED, audit_trail.UNWRITTEN}
     for file in SOURCE.rglob("*.py"):
         written |= set(WRITES.findall(file.read_text("utf-8")))
     card = (SOURCE / "ui/web/static/activity_log.js").read_text("utf-8")

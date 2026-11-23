@@ -16,7 +16,8 @@ The file has a limit. At ``MAX_BYTES`` it is set aside as ``<name>.1.jsonl`` and
 started, whose first record continues the chain from the last hash of the file before it. Once
 ``KEPT_FILES`` old files are there and the file is at its limit, the log is full: no file is
 deleted, and nothing more is written. What is not written is counted in ``<name>.unwritten``,
-and the action it would have recorded goes ahead.
+and the action it would have recorded goes ahead. The first record written once there is room
+again comes after one that says how many were not written, and between which times.
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -52,6 +53,8 @@ REPEAT_SECONDS = 60.0
 #: The first record of a file that continues the chain of the file before it.
 CONTINUED = "log_continued"
 CLEARED = "log_cleared"
+#: The record that says how many records a full log did not write, once it has room again.
+UNWRITTEN = "log_not_written"
 _TAIL_BYTES = 64 * 1024
 _MAX_TEXT = 2000        # a recorded text is cut at this length: a record is a line, not a store
 _MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
@@ -436,6 +439,11 @@ class AuditTrail:
                             at = self._now()
                             self._keep_count(_one_more(self.not_written(), at))
                             return AuditEntry(at, action, details, _GENESIS_HASH)
+                    counted = self.not_written()
+                    if counted is not None:
+                        self._write(self._persist_path, AuditEntry(
+                            self._now(), UNWRITTEN, dict(counted), self._head_hash()))
+                    self._unwritten_path().unlink(missing_ok=True)
                     entry = AuditEntry(self._now(), action, details, self._head_hash())
                     self._write(self._persist_path, entry)
                     return entry

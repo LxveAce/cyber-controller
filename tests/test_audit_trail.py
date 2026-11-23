@@ -361,6 +361,33 @@ def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(pat
     assert trail.not_written()["records"] == before + 80
 
 
+def test_the_count_is_written_before_the_first_record_once_there_is_room(path):
+    trail, _given = full(path)
+    counted = trail.not_written()
+    (path.parent / "audit-trail.2.jsonl").unlink()
+
+    trail.record("app_start")
+
+    assert actions(trail)[-3:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN, "app_start"]
+    assert trail.entries[-2].details == counted
+    assert trail.not_written() is None
+    assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+    assert trail.verify_integrity() == (True, -1)
+    trail.record("flash")
+    assert actions(trail).count(audit_trail.UNWRITTEN) == 1, "the count was written twice"
+
+
+def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
+    trail = small(path)
+    trail.record("app_start")
+    path.with_name("audit-trail.jsonl.unwritten").write_bytes(b"not json")
+
+    trail.record("flash")
+
+    assert actions(trail) == ["app_start", "flash"]
+    assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+
+
 def test_a_first_file_that_does_not_start_the_chain_is_a_break(path):
     # Lines cut off the front of a trail that was never set aside.
     trail = AuditTrail(path)
@@ -572,10 +599,10 @@ def test_a_note_never_raises(app_path, monkeypatch, caplog):
 
 def test_clearing_removes_every_file_and_leaves_one_record_that_says_so(path):
     trail = small(path)
-    for number in range(60):
+    for number in range(20):
         trail.record("flash", {"n": number})
     there = trail.length
-    assert len(trail.files()) == 3
+    assert len(trail.files()) == 3 and trail.not_written() is None
 
     assert trail.clear() == there
 
