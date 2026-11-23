@@ -89,6 +89,8 @@ def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tm
     captured: dict = {}
 
     class FakeCore:
+        image_model = flash_core.IMAGE_MULTI
+
         def latest_release(self):
             return ("v1", [{"name": "app.bin", "url": "https://github.com/x/app.bin", "chip": "esp32"}])
 

@@ -94,6 +94,12 @@ class FlashOutcome:
     #: Why the board's chip could not be read, in ``flash_core``'s word for it, when that is
     #: what ended the flash.
     not_read: str = ""
+    #: The mode a firmware of parts was flashed in or refused in: "app", the app alone, or
+    #: "full", the app with the files the board starts from. Empty for a firmware that comes as
+    #: one whole image, and for a flash that ended before it came to that.
+    mode: str = ""
+    #: The other mode, where it gets past what refused this flash. Empty otherwise.
+    try_mode: str = ""
 
 
 def _as_outcome(result) -> FlashOutcome:
@@ -1059,7 +1065,7 @@ class FlashEngine:
         # verifies fine and then boot-loops. Where the board's flash size is known it is refused
         # before the write, and otherwise failed after it, instead of a clean "Flash complete".
         image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
-        return self._flash_with_size_warning(
+        outcome = self._flash_with_size_warning(
             image, on_line, progress,
             lambda capture: core.flash_assets(
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
@@ -1067,6 +1073,9 @@ class FlashEngine:
             ),
             flash_mb=flash_mb, chip=chip, files=(app_path, *(support or {}).values()),
         )
+        if core.image_model != flash_core.IMAGE_MULTI:
+            return outcome
+        return replace(outcome, mode=mode)
 
     @staticmethod
     def _write_options(profile: FirmwareProfile, on_line: Callable[[str], None]) -> list[str]:

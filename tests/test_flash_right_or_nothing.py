@@ -869,3 +869,28 @@ def test_a_write_that_fails_with_the_erase_in_it_is_a_flash_that_failed(rig):
 
     assert outcome == FlashOutcome(False, wrote=True, chip="esp32")
     assert r.progress[-1] == (0, "Flash failed")
+
+
+# -- the mode a firmware of parts was written in -------------------------------------------------
+
+def test_a_firmware_of_parts_says_it_was_written_in_full(rig, tmp_path):
+    boot = tmp_path / "bootloader.bin"
+    boot.write_bytes(b"\xE9" + bytes(31))
+
+    class InParts(Core):
+        image_model = flash_core.IMAGE_MULTI
+
+        def support_files(self, chip, cache, on_line):
+            return {"0x1000": str(boot)}
+
+    outcome = rig(core=InParts()).flash(variant="fw_old_hardware.bin")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32", mode="full")
+    assert outcome.try_mode == ""
+
+
+def test_a_firmware_that_comes_as_one_whole_image_names_no_mode(rig):
+    outcome = rig().flash(variant="fw_old_hardware.bin", flash_mode="full")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32")
+    assert (outcome.mode, outcome.try_mode) == ("", "")

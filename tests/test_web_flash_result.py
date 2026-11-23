@@ -106,7 +106,7 @@ def test_a_matching_image_is_still_reported_as_complete():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "Detected flash size: 4MB"))
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
                     "done": True, "success": True, "wrote": True, "verified": False,
-                    "chip": "", "choose_from": [], "not_read": ""}
+                    "chip": "", "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
 
 
 def test_a_failed_write_is_reported_as_failed():
@@ -129,7 +129,7 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
                     "done": True, "success": False, "wrote": False, "verified": False,
                     "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
                                                      {"name": "fw_b.bin", "label": ""}],
-                    "not_read": ""}
+                    "not_read": "", "mode": "", "try_mode": ""}
 
 
 def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
@@ -150,7 +150,7 @@ def test_a_board_that_could_not_be_read_sends_back_the_reason():
 
     assert done == {"port": PORT, "percent": 0, "message": words, "done": True,
                     "success": False, "wrote": False, "verified": False, "chip": "",
-                    "choose_from": [], "not_read": "no port"}
+                    "choose_from": [], "not_read": "no port", "mode": "", "try_mode": ""}
 
 
 def test_a_flash_that_esptool_verified_says_so():
@@ -160,7 +160,7 @@ def test_a_flash_that_esptool_verified_says_so():
 
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
-                    "choose_from": [], "not_read": ""}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
 
 
 def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
@@ -291,4 +291,107 @@ def test_a_flash_that_ended_well_gives_the_engines_last_word_where_it_has_one():
 
     assert done == {"port": PORT, "percent": 100, "message": words, "done": True,
                     "success": True, "wrote": True, "verified": False, "chip": "",
-                    "choose_from": [], "not_read": ""}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
+
+
+# -- the mode a flash is asked for -----------------------------------------------------------------
+
+class _Records:
+    """Stands in for the activity log, and keeps what was recorded."""
+
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, {key: value for key, value in details.items() if key != "ip"}))
+
+
+class _NotesTheMode(_EndsWith):
+    """Ends every flash with the outcome it was given, and notes the mode of the profile it was
+    handed."""
+
+    def __init__(self, outcome=FlashOutcome(True, wrote=True, verified=True)):
+        super().__init__(outcome)
+        self.modes = []
+
+    def _do_flash(self, port, profile, progress):
+        self.modes.append(profile.flash_mode)
+        return super()._do_flash(port, profile, progress)
+
+
+def _post_a_flash(engine, **asked):
+    """Post one flash with *asked* in its body. Gives what the POST answered, every event of the
+    flash and what was recorded in the activity log."""
+    dm = DeviceManager()
+    dm.add_device(Device(port=PORT, name="fake board"))
+    records = _Records()
+    app, sio = create_app(dm, engine, EventBus(), TargetPool(), audit=records)
+    events = []
+    sio.emit = lambda name, payload=None, **_kw: events.append((name, payload))
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+        sess["user"] = "admin"
+    try:
+        response = client.post("/api/flash", json={"port": PORT, "profile_id": "Bruce", **asked},
+                               headers={"X-CSRF-Token": "tok"})
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
+    flashes = [payload for name, payload in events if name == "flash_progress"]
+    return response, flashes, [made for made in records.made if made[0] == "flash"]
+
+
+@pytest.mark.parametrize("mode", ["app", "full"])
+def test_a_flash_can_be_asked_for_as_the_app_alone_or_in_full(mode):
+    engine = _NotesTheMode()
+
+    response, events, records = _post_a_flash(engine, mode=mode)
+
+    assert response.status_code == 200 and engine.modes == [mode]
+    assert records == [("flash", {"user": "admin", "port": PORT, "profile": "Bruce",
+                                  "mode": mode})]
+    assert events[-1]["done"] is True and events[-1]["success"] is True
+
+
+@pytest.mark.parametrize("profile, its_own", [("Bruce", "full"), ("ESP32 BLE Collector", "app")])
+@pytest.mark.parametrize("asked", [{}, {"mode": None}, {"mode": ""}],
+                         ids=["no mode", "a mode of null", "an empty mode"])
+def test_with_no_mode_named_a_flash_is_what_the_profile_says(profile, its_own, asked):
+    engine = _NotesTheMode()
+
+    response, _events, records = _post_a_flash(engine, profile_id=profile, **asked)
+
+    assert response.status_code == 200 and engine.modes == [its_own]
+    assert records == [("flash", {"user": "admin", "port": PORT, "profile": profile})], (
+        "the record names no mode that was not asked for")
+
+
+@pytest.mark.parametrize("mode", ["both", "App", " app", "FULL", "app ", 1, 0, True, ["app"],
+                                  {"mode": "app"}], ids=repr)
+def test_a_mode_that_is_neither_app_nor_full_is_refused_before_anything_starts(mode):
+    engine = _NotesTheMode()
+
+    response, events, records = _post_a_flash(engine, mode=mode)
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "mode must be 'app' or 'full'"}
+    assert engine.modes == [] and events == [] and records == []
+
+
+def test_the_last_event_says_the_mode_of_the_flash_and_the_one_to_try_instead():
+    refused = FlashOutcome(False, message="Nothing was written. A reason.", wrote=False,
+                           chip="esp32c5", mode="full", try_mode="app")
+
+    done = _final_flash_event(_EndsWith(refused))
+
+    assert (done["mode"], done["try_mode"]) == ("full", "app")
+    assert done["message"] == "Nothing was written. A reason." and done["wrote"] is False
+
+
+def test_a_flash_with_no_mode_to_say_sends_empty_words_for_both():
+    done = _final_flash_event(_EndsWith(FlashOutcome(True, wrote=True)))
+
+    assert (done["mode"], done["try_mode"]) == ("", "")
