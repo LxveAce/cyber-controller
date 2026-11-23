@@ -7,7 +7,9 @@ end the processes a process started when that process is ended.
 
 Its output is read from a pipe that does not block, as ``nmap_runner.run_scan`` reads Nmap's,
 so the app sees each byte as it comes and is never held by the tool. Bytes are read and
-decoded here, with the line ends of every system read as one.
+decoded here, with the line ends of every system read as one. Silence is counted in bytes:
+esptool 4.7 draws the progress of a read with backspaces and ends its line only when the read
+is over, and while any tool connects it prints dots with no line end.
 """
 from __future__ import annotations
 
@@ -20,6 +22,13 @@ import subprocess
 import time
 from typing import Callable, Optional
 
+#: How long esptool may print nothing before the app ends it, in seconds. esptool gives up
+#: by itself on a step after 240 s at most (``MAX_TIMEOUT`` in its ``loader.py``, in 4.7.0
+#: and in 5.3.0) and says so, so a healthy run is never silent this long.
+ESPTOOL_SILENCE = 300.0
+#: How long any other tool may print nothing. Nobody has measured how long a healthy run of
+#: one is silent.
+TOOL_SILENCE = 600.0
 #: How long the app waits to see a tree it ended gone, in seconds. A process ends only when
 #: what it asked of the system has been completed or cancelled, so this is not at once.
 GONE_WAIT = 10.0
@@ -30,17 +39,47 @@ LEFT_OPEN = 1.0
 _TICK = 0.02
 
 NOT_SEEN_GONE = "The app could not see the tool end, and it may still hold the port."
+#: How the line begins in which the runner says that the app ended a tool. It is the last
+#: line of such a run.
+ENDED = "[ended] "
 
 
 class Cut(enum.IntEnum):
     """How a run ended that its tool did not end with a code of its own. Each is the code
-    such a run answers with, so that a caller that reads only codes reads it as before."""
+    such a run answers with, so that a caller that reads only codes reads it as before. A
+    caller that has to tell such a run from a tool that ended with the same number by itself,
+    or from another runner's, asks whether the answer *is* one of these."""
 
     #: As a shell answers for a program it could not start.
     NOT_STARTED = 127
+    #: The app ended the tool: it printed nothing for longer than its limit.
+    SILENT = -1
 
 
-NOT_STARTED = Cut.NOT_STARTED
+NOT_STARTED, SILENT = Cut.NOT_STARTED, Cut.SILENT
+
+
+def _how_long(seconds: float) -> str:
+    """*seconds* as a person says them: in minutes where they are whole minutes."""
+    minutes, rest = divmod(seconds, 60)
+    if minutes and not rest:
+        return f"{minutes:g} minute" + ("" if minutes == 1 else "s")
+    return f"{seconds:g} second" + ("" if seconds == 1 else "s")
+
+
+def silent_said(name: str, silence: float) -> str:
+    """The runner's words for the tool *name* that the app ended after it had printed nothing
+    for *silence* seconds."""
+    return f"{name} printed nothing for {_how_long(silence)}, so the app ended it."
+
+
+def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
+                 gone: bool = True) -> Cut:
+    """Say that the app ended the tool *name* for its silence, and give what the run answers.
+    The runner calls it once it has ended the tree, and a stand-in for the runner calls it to
+    cut a run the way the runner does."""
+    on_line(ENDED + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
+    return SILENT
 
 if os.name == "nt":
     import ctypes
@@ -156,15 +195,19 @@ def _bytes_from(output: int) -> Optional[bytes]:
         return None
 
 
-def _pass_on(tree: _Tree, say: Callable[[str], None]) -> None:
+def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> bool:
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
-    holds its output open. A last line with no line end is passed on too."""
+    holds its output open. A last line with no line end is passed on too.
+
+    True when the tool printed nothing for *silence* seconds while it ran, which ends the
+    reading there."""
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
-    text, ended_at, output_open = "", None, True
+    text, heard, ended_at, output_open, silent = "", time.monotonic(), None, True, False
     while True:
         chunk = _bytes_from(tree.output) if output_open else None
         if chunk:
+            heard = time.monotonic()
             text += decoder.decode(chunk)
             *lines, text = text.split("\n")
             for line in lines:
@@ -176,19 +219,28 @@ def _pass_on(tree: _Tree, say: Callable[[str], None]) -> None:
             ended_at = ended_at or time.monotonic()
             if not output_open or time.monotonic() - ended_at >= LEFT_OPEN:
                 break
+        elif time.monotonic() - heard >= silence:
+            silent = True
+            break
         time.sleep(_TICK)
     text += decoder.decode(b"", final=True)
     if text:
         say(text)
+    return silent
 
 
-def run(argv, on_line: Callable[[str], None], *, echo: str, env=None) -> int:
+def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
+        env=None) -> int:
     """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
 
-    What is left of the tool when its run is over is ended: what it started that still holds
-    its output open after it ended, and the whole tree when *on_line* raises. The error is then
-    raised on. A tool that could not be started, whatever the system's reason, answers
+    A tool that prints nothing for *silence* seconds is ended with everything it started, and
+    the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*.
+    A tool that prints is never ended, however long it runs.
+
+    What is left of the tool when its run is over is ended too: what it started that still
+    holds its output open after it ended, and the whole tree when *on_line* raises. The error
+    is then raised on. A tool that could not be started, whatever the system's reason, answers
     ``NOT_STARTED`` after a line with that reason.
     """
     on_line(echo)
@@ -198,13 +250,15 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, env=None) -> int:
         on_line(f"[error] {exc}")
         return NOT_STARTED
     try:
-        _pass_on(tree, on_line)
+        silent = _pass_on(tree, on_line, silence)
         gone = tree.gone() or tree.end()
     except BaseException:
         tree.end()
         raise
     finally:
         tree.close()
+    if silent:
+        return ended_silent(on_line, name, silence, gone=gone)
     if not gone:
         on_line(f"[note] {NOT_SEEN_GONE}")
     return tree.process.returncode

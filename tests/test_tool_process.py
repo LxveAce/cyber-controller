@@ -10,6 +10,7 @@ suite. Every process a tool says it started is ended when its test is over.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +24,9 @@ from src.core import flash_core, tool_process
 
 #: What a child of a tool runs: it sleeps far longer than any test.
 SLEEPS = "import time; time.sleep(120)"
+#: The name the runner calls a tool that is a Python.
+PYTHON = os.path.basename(sys.executable)
+PORT = "PORT-OF-A-TEST"
 
 
 def tool(script: str) -> list:
@@ -180,3 +184,111 @@ def test_a_line_a_tool_prints_reaches_the_app_while_the_tool_goes_on(bounded):
 
     assert bounded(lambda: flash_core._run_stream(tool(script), on_line), within=20) == -1
     assert flash_core._tool_environment()["PYTHONUNBUFFERED"] == "1"
+
+
+# -- the limit on silence -------------------------------------------------------------------------
+
+def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded, monkeypatch):
+    """A tool that hung held the port for good, and the work on it never ended."""
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+
+    code = bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"),
+                                                  bounded.lines.append))
+
+    assert code is tool_process.SILENT and code == -1
+    assert bounded.lines[-1] == (
+        f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.")
+    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+
+
+def test_bytes_with_no_line_end_are_no_silence(bounded, monkeypatch):
+    """esptool prints dots with no line end while it connects, and 4.7 draws the progress of a
+    read with backspaces and one line end when the read is over."""
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 2.0)
+    script = ("import sys, time\n"
+              "for _ in range(20):\n"
+              "    sys.stdout.write('.'); sys.stdout.flush(); time.sleep(0.2)\n"
+              "print(' connected')")
+
+    code = bounded(lambda: flash_core._run_stream(tool(script), bounded.lines.append))
+
+    assert code == 0 and bounded.lines[1:] == ["." * 20 + " connected", "[exit 0]"]
+
+
+def test_a_tool_ended_for_its_silence_is_not_read_for_what_its_words_would_mean(
+        bounded, monkeypatch):
+    """A tool the app ends answers 1 on Windows, and esptool's 1 after these words was read as
+    work that was done. Nor is the board said not to have entered download mode."""
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    script = ("import time\n"
+              "print('A fatal error occurred: Failed to connect to ESP32: No serial data "
+              "received.')\n"
+              "print('esptool.py can not exit the download mode over USB.')\n"
+              "time.sleep(120)")
+
+    code = bounded(lambda: flash_core._run_stream(tool(script), bounded.lines.append))
+
+    assert code is tool_process.SILENT
+    assert bounded.lines[-1].startswith("[ended] ")
+    assert not [line for line in bounded.lines if line.startswith(("[exit", "[note]", "[hint]"))]
+
+
+def test_a_tree_that_was_not_seen_to_end_is_said_with_its_silence(bounded, monkeypatch):
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 0.5)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0.2)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+
+    code = bounded(lambda: flash_core._run_stream(starts_a_child("time.sleep(120)"),
+                                                  bounded.lines.append))
+
+    assert code is tool_process.SILENT
+    assert bounded.lines[-1] == (
+        f"[ended] {PYTHON} printed nothing for 0.5 seconds, so the app ended it. The app could "
+        "not see the tool end, and it may still hold the port.")
+
+
+@pytest.mark.parametrize("argv, name, silence", [
+    (flash_core.esptool_argv("--port", PORT, "flash_id"), "esptool", 300),
+    ([sys.executable, "--_run-esptool", "--port", PORT, "flash_id"], "esptool", 300),
+    (["/usr/bin/dfu-util", "-D", "fw.dfu"], "dfu-util", 600),
+    (["C:/tools/qFlipper-cli.exe", "update"], "qFlipper-cli.exe", 600),
+    ([sys.executable, "-m", "pip", "--version"], PYTHON, 600),
+], ids=["esptool", "the esptool of a packaged build", "dfu-util", "qFlipper-cli",
+        "another module"])
+def test_esptool_has_five_minutes_and_any_other_tool_ten(monkeypatch, argv, name, silence):
+    asked = []
+
+    def run(argv, on_line, *, echo, name, silence, env=None):
+        asked.append((name, silence))
+        return 0
+
+    monkeypatch.setattr(tool_process, "run", run)
+
+    assert flash_core._run_stream(argv, lambda line: None) == 0
+    assert asked == [(name, silence)]
+
+
+def test_esptool_is_let_be_silent_longer_than_it_waits_for_any_step():
+    """esptool gives up on a step after 240 s at most, and says so. A run that is silent
+    longer is held by something else."""
+    from esptool.loader import MAX_TIMEOUT
+
+    assert tool_process.ESPTOOL_SILENCE > MAX_TIMEOUT == 240
+    assert tool_process.silent_said("esptool", tool_process.ESPTOOL_SILENCE) == (
+        "esptool printed nothing for 5 minutes, so the app ended it.")
+    assert tool_process.silent_said("dfu-util", tool_process.TOOL_SILENCE) == (
+        "dfu-util printed nothing for 10 minutes, so the app ended it.")
+
+
+@pytest.mark.parametrize("seconds, said", [
+    (300, "5 minutes"), (600, "10 minutes"), (60, "1 minute"), (90, "90 seconds"),
+    (30, "30 seconds"), (1, "1 second"), (0.5, "0.5 seconds")])
+def test_a_limit_is_said_as_a_person_says_it(seconds, said):
+    assert tool_process._how_long(seconds) == said
+
+
+def test_a_stand_in_cuts_a_run_the_way_the_runner_does():
+    lines: list = []
+
+    assert tool_process.ended_silent(lines.append, "esptool", 300) is tool_process.SILENT
+    assert lines == ["[ended] esptool printed nothing for 5 minutes, so the app ended it."]
