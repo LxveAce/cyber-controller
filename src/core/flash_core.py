@@ -362,7 +362,7 @@ _VARIANT_LABELS = {
     "v7": "Official Marauder v7", "v8": "Official Marauder v8",
     "kit": "Marauder Kit (Huzzah32)", "mini": "Marauder Mini",
     "mini_v3": "Marauder Mini v3 (ESP32-C5)",
-    "marauder_dev_board_pro": "Dev Board Pro / BFFB (serial)",
+    "marauder_dev_board_pro": "Marauder Dev Board Pro (BFFB)",
     "multiboardS3": "Flipper MultiBoard / ESP32-S3",
     "flipper": "Flipper Zero WiFi Dev Board (ESP32-S2)",
     "rev_feather": "Rev Feather (ESP32-S2)",
@@ -370,7 +370,7 @@ _VARIANT_LABELS = {
     "m5stickc_plus": "M5StickC Plus", "m5stickc_plus2": "M5StickC Plus 2",
     "cyd_2432S028": "CYD 2.8\"", "cyd_2432S028_2usb": "CYD 2.8\" (2-USB)",
     "cyd_2432S024_guition": "CYD 2.4\" Guition", "cyd_3_5_inch": "CYD 3.5\"",
-    "esp32c5devkitc1": "ESP32-C5 DevKitC-1",
+    "esp32c5devkitc1": "ESP32-C5-DevKitC-1 (BFFB v2)",
 }
 
 

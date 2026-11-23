@@ -57,11 +57,12 @@
       "dual_band": true
     },
     {
-      "name": "BFFB (Flipper Zero expansion, Dev Board Pro)",
+      "name": "Marauder Dev Board Pro (BFFB)",
+      "chip": "esp32"
+    },
+    {
+      "name": "BFFB v2 (ESP32-C5-DevKitC-1)",
       "chip": "esp32c5",
-      "flash_size": "4MB",
-      "flash_mode": "dio",
-      "flash_freq": "80m",
       "dual_band": true,
       "external_modules": ["CC1101 400MHz", "CC1101 900MHz", "NRF24 (Ebyte)", "GPS"]
     },
@@ -122,10 +123,14 @@
     },
     {
       "name": "Marauder v8",
-      "chip": "esp32",
+      "chip": "esp32c5",
       "flash_size": "4MB",
       "flash_mode": "dio",
       "flash_freq": "80m"
+    },
+    {
+      "name": "M5 Nano C6",
+      "chip": "esp32c6"
     }
   ],
   "default_baud": 115200,
@@ -184,6 +189,9 @@
         ["esp32c5devkitc1", "esp32c5"],
         ["pancake", "esp32c5"],
         ["t_dongle_c5", "esp32c5"],
+        ["poom", "esp32c5"],
+        ["ws_c5_35", "esp32c5"],
+        ["xiao_esp32c5", "esp32c5"],
         ["_v8.", "esp32c5"],
         ["m5nanoc6", "esp32c6"]
       ]
@@ -201,7 +209,7 @@
         "mini": "Marauder Mini",
         "mini_v3": "Marauder Mini v3 (ESP32-C5)",
         "dual_mini_c5": "Marauder Dual Mini (ESP32-C5, dual-band)",
-        "marauder_dev_board_pro": "Dev Board Pro / BFFB (serial)",
+        "marauder_dev_board_pro": "Marauder Dev Board Pro (BFFB)",
         "multiboardS3": "Flipper MultiBoard / ESP32-S3",
         "flipper": "Flipper Zero WiFi Dev Board (ESP32-S2)",
         "rev_feather": "Rev Feather (ESP32-S2)",
@@ -209,13 +217,17 @@
         "m5cardputer_adv": "M5Cardputer Adv (ESP32-S3)",
         "m5stickc_plus": "M5StickC Plus",
         "m5stickc_plus2": "M5StickC Plus 2",
+        "m5stack_core2_aws": "M5Stack Core2 for AWS",
         "cyd_2432S028": "CYD 2.8\"",
         "cyd_2432S028_2usb": "CYD 2.8\" (2-USB)",
         "cyd_2432S024_guition": "CYD 2.4\" Guition",
         "cyd_3_5_inch": "CYD 3.5\"",
-        "esp32c5devkitc1": "ESP32-C5 DevKitC-1",
+        "esp32c5devkitc1": "ESP32-C5-DevKitC-1 (BFFB v2)",
         "pancake": "Marauder Pancake (ESP32-C5)",
         "t_dongle_c5": "LilyGo T-Dongle C5 (ESP32-C5)",
+        "poom": "POOM",
+        "ws_c5_35": "Waveshare ESP32-C5-Touch-LCD-3.5",
+        "xiao_esp32c5": "Seeed XIAO ESP32-C5",
         "m5nanoc6": "M5NanoC6 (ESP32-C6)"
       }
     }
