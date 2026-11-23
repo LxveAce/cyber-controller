@@ -614,6 +614,66 @@ def test_a_run_on_a_target_no_longer_in_the_list_sends_nothing(ws):
     assert conn.wire == []
 
 
+# -- two boards -------------------------------------------------------------------------------
+
+def two_boards(ws):
+    """Two Marauder boards, on COM7 and COM8, and the network COM7 found. Gives the two boards
+    and the network's key."""
+    boards = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    return boards, ws.found("COM7")
+
+
+def test_a_run_goes_to_the_board_it_names_and_to_no_other(ws):
+    (com7, com8), key = two_boards(ws)
+
+    on_com8 = ws.post("/api/targets/action",
+                      run_body(key, port="COM8", action="Sniff PMKID", lines=PMKID))
+
+    assert (on_com8.status_code, on_com8.get_json()["port"]) == (200, "COM8")
+    assert (com7.wire, com8.wire) == ([], ["channel -s 6\n", "sniffpmkid\n"])
+
+    on_com7 = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert (on_com7.status_code, on_com7.get_json()["port"]) == (200, "COM7")
+    assert com7.wire == ["select -a 3\n", "attack -t deauth\n"]
+    assert com8.wire == ["channel -s 6\n", "sniffpmkid\n"]
+    assert [(record["port"], record["name"]) for record in records(ws)] == [
+        ("COM8", "Sniff PMKID"), ("COM7", "Deauth AP")]
+
+
+def test_a_run_cut_off_on_the_board_it_names_leaves_the_other_alone(ws):
+    (com7, com8), key = two_boards(ws)
+    replacement = swap_after_first_line(ws, com8)
+
+    answer = ws.post("/api/targets/action",
+                     run_body(key, port="COM8", action="Sniff PMKID", lines=PMKID))
+
+    assert answer.status_code == 502
+    assert (answer.get_json()["written"], answer.get_json()["of"]) == (1, 2)
+    assert "went to COM8" in answer.get_json()["error"]
+    assert (com7.wire, com8.wire, replacement["conn"].wire) == ([], ["channel -s 6\n"], [])
+    [record] = records(ws)
+    assert (record["port"], record["written"]) == ("COM8", 1)
+
+
+def test_a_board_at_its_prompt_stops_only_the_runs_that_name_it(ws):
+    (com7, com8), key = two_boards(ws)
+    com8.emit(PROMPT_LINE)
+
+    refused = ws.post("/api/targets/action",
+                      run_body(key, port="COM8", action="Sniff PMKID", lines=PMKID))
+
+    assert refused.status_code == 409
+    assert (refused.get_json()["gated"], refused.get_json()["gate"]["port"]) == (True, "COM8")
+    assert (com7.wire, com8.wire, records(ws)) == ([], [], [])
+
+    went = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert went.status_code == 200
+    assert (com7.wire, com8.wire) == (["select -a 3\n", "attack -t deauth\n"], [])
+
+
 def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
     # Its lines carry the number the board gave the network in its last scan, right only now.
     conn = ws.board()
