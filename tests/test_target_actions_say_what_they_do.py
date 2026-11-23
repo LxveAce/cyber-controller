@@ -50,3 +50,21 @@ def test_karma_stays_in_marauder_s_commands_with_its_danger():
 
     assert "karma -p <idx>" in commands
     assert safety.command_danger("karma -p 2", "marauder") == safety.LAB_ONLY
+
+
+# ── Probe Flood ───────────────────────────────────────────────────────
+
+def test_probe_flood_marks_the_network_before_it_floods():
+    # CommandLine.cpp:1304-1309: `attack -t probe` floods the marked networks only, and with none
+    # marked prints "You don't have any targets selected". `select -a <n>` marks by number
+    # (:1860-1886).
+    flood = _offered(_network(index=2))["COM3"]["Probe Flood"]
+
+    assert flood.lines == ("select -a 2", "attack -t probe")
+    assert flood.uses_index is True
+
+
+def test_probe_flood_needs_the_number_the_board_that_found_the_network_gave_it():
+    assert "Probe Flood" not in _offered(_network(index=None))["COM3"]
+    elsewhere = _offered(_network(index=2), ("COM3", "marauder"), ("COM4", "marauder"))["COM4"]
+    assert "Probe Flood" not in elsewhere
