@@ -7,7 +7,8 @@ update an existing one without leaving the GUI/TUI.
 
 Ported faithfully from uf_core/flasher.py (universal-flasher) into cyber-controller as the
 self-contained flash foundation (src.core.flash_core). Apart from the store of what it
-downloads (src.core.downloads) it has NO intra-repo dependencies —
+downloads (src.core.downloads) and the runner of its tools (src.core.tool_process) it has NO
+intra-repo dependencies —
 only the Python standard library plus esptool at runtime — so other modules can import its
 public symbols (esptool_argv, _run_stream, detect_chip, download_to, erase, FirmwareProfile,
 PROFILES, get_profile, list_profiles, flash_suicide, the SSRF helpers, etc.) directly.
@@ -67,7 +68,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from src.core import downloads, kept_files
+from src.core import downloads, kept_files, tool_process
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -566,17 +567,21 @@ def _tool_environment() -> Dict[str, str]:
 
     A tool written in Python prints in the encoding it is told here, which is the one its
     output is read in. esptool 5 prints the path of each file it writes, and a path can hold
-    any letter.
+    any letter. It also prints each line as it comes: esptool 4.7 says that an erase begins
+    with a plain ``print``, which Python holds back while its output is a pipe.
     """
-    return {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8:replace"}
+    return {**os.environ, "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8:replace",
+            "PYTHONUNBUFFERED": "1"}
 
 
 def _run_stream(argv: List[str], on_line: Line) -> int:
-    """Run a command, stream combined stdout/stderr line-by-line, return exit code.
+    """Run a tool, pass each line it prints on without the codes of a terminal, and give its
+    exit code.
 
-    On any exception mid-stream (e.g. the UI callback raises because a dialog closed), the
-    child is killed and reaped so it can't keep holding the serial port — otherwise the next
-    flash fails with 'port busy'.
+    The tool runs on ``tool_process.run``, which ends it with everything it started when
+    *on_line* raises, so that nothing keeps holding the serial port. The run then answers -1,
+    or raises a ``BaseException`` on. Every program that could not be started answers
+    ``tool_process.NOT_STARTED``, which is 127, whatever the system's reason.
 
     On a failed esptool run whose output shows the chip never entered download mode, appends a
     concrete "hold BOOT" recovery hint — the single most common flashing snag on non-auto-reset boards.
@@ -585,62 +590,40 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     # clearly up front (once) so a v6 argparse failure isn't a mystery. No-op for non-esptool argv.
     if len(argv) >= 3 and argv[1] == "-m" and argv[2] == "esptool":
         _warn_esptool_version_once(on_line)
-    on_line("$ " + " ".join(argv))
     saw_download_mode_fail = False
     stays_in_download_mode = False
+
+    def heard(line: str) -> None:
+        nonlocal saw_download_mode_fail, stays_in_download_mode
+        # A tool that writes for a terminal all the same is read without its codes.
+        text = _plain(line)
+        if any(sig in text.lower() for sig in _DOWNLOAD_MODE_FAIL):
+            saw_download_mode_fail = True
+        if _STAYS_IN_DOWNLOAD_MODE in text:
+            stays_in_download_mode = True
+        on_line(text)
+
     try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, bufsize=1,
-                                encoding="utf-8", errors="replace",
-                                env=_tool_environment())
-    except FileNotFoundError as e:
-        on_line(f"[error] {e}")
-        return 127
-    try:
-        for line in proc.stdout:                   # type: ignore[union-attr]
-            # A tool that writes for a terminal all the same is read without its codes.
-            text = _plain(line.rstrip("\n"))
-            if not saw_download_mode_fail:
-                low = text.lower()
-                if any(sig in low for sig in _DOWNLOAD_MODE_FAIL):
-                    saw_download_mode_fail = True
-            if _STAYS_IN_DOWNLOAD_MODE in text:
-                stays_in_download_mode = True
-            on_line(text)
-        proc.wait()
+        code = tool_process.run(argv, heard, echo="$ " + " ".join(argv), env=_tool_environment())
     except Exception as e:
         on_line(f"[error] {e}")
         return -1
-    finally:
-        # Guarantee the child is killed+reaped (and stdout closed) on ANY exit path — including
-        # KeyboardInterrupt / SystemExit (BaseException), which the `except Exception` above deliberately
-        # does NOT catch. A still-running esptool child would otherwise keep holding the serial port and
-        # the next flash fails with 'port busy'. No-op when the process already exited normally.
-        if proc.poll() is None:
-            try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-        try:
-            if proc.stdout:
-                proc.stdout.close()
-        except Exception:
-            pass
-    on_line(f"[exit {proc.returncode}]")
-    if proc.returncode == 1 and stays_in_download_mode:
+    if isinstance(code, tool_process.Cut):
+        return code
+    on_line(f"[exit {code}]")
+    if code == 1 and stays_in_download_mode:
         # esptool comes to these words only when the command it was given has been done. A
         # command that fails ends with 2 before esptool tries to restart the board.
         on_line("[note] The work is done. esptool could not restart the board over its USB "
                 "port. Press the board's reset button to start it.")
         return 0
-    if proc.returncode not in (0, None) and saw_download_mode_fail:
+    if code != 0 and saw_download_mode_fail:
         on_line("[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 "
                 "USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) "
                 "button, tap EN/RST once, keep holding BOOT until 'Connecting…' succeeds, then release. "
                 "If it still fails, lower the flash baud (Settings ▸ Flash) and use a data-capable USB "
                 "cable — charge-only cables can't flash.")
-    return proc.returncode
+    return code
 
 
 #: esptool's name of a chip family: ESP8266, ESP32, or ESP32 with a letter and a number.
