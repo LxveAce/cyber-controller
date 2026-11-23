@@ -37,7 +37,9 @@ FINAL_SAVE_TRIES = 5
 FINAL_SAVE_PAUSE_S = 0.2
 #: The hosts and the sightings of a running scan are written from the thread that reads its
 #: engine's or its board's lines, so in an attempt a refused write is tried again only this
-#: often and this far apart.
+#: often and this far apart. An attempt that fails for good is tried again at the next
+#: interval. If the disk still refuses when the scan ends, what was found since the last save
+#: that was made is lost.
 PERIODIC_SAVE_TRIES = 3
 PERIODIC_SAVE_PAUSE_S = 0.05
 
@@ -292,8 +294,10 @@ class ReconService:
         """*save* writes what a running scan has found so far, once in an interval, whether the
         last write was made or not. A write the system refuses is tried again a few times with
         a short wait, so a disk that keeps refusing costs those tries once in an interval and
-        not at every thing found. One that still fails is said in the log and loses nothing:
-        what was found is in memory, and the next attempt has it."""
+        not at every thing found. One that still fails is said in the log. What was found is
+        in memory, so the next attempt has it and nothing is lost as long as a later save is
+        made. A disk that still refuses when the scan ends loses what was found since the last
+        save that was made: the end of the scan tries only :data:`FINAL_SAVE_TRIES` times."""
         now = self._clock()
         if now - live.tried_at < HOSTS_SAVE_INTERVAL_S:
             return
