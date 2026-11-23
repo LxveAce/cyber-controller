@@ -97,9 +97,10 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
              _by_value(names, NAME_LEAST, folded=True), *_AFTER_NAMES)
     removed: dict[str, int] = {}
+    pieces = [(text, False)]
     for rule in rules:
-        text = _apply(rule, text, removed)
-    return Redacted(text, removed, not_looked_for, ports)
+        pieces = _apply(rule, pieces, removed)
+    return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, ports)
 
 
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
@@ -165,13 +166,25 @@ def _word(text: str, at: int) -> bool:
     return 0 <= at < len(text) and (text[at].isalnum() or text[at] == "_")
 
 
-def _apply(rule: Rule, text: str, removed: dict[str, int]) -> str:
-    out, at = [], 0
-    for start, end, mark, kind in rule(text):
-        out += [text[at:start], mark]
-        removed[kind] = removed.get(kind, 0) + 1
-        at = end
-    return "".join(out) + text[at:]
+#: A text as the rules have left it: pieces of the text, each with whether it is a mark.
+Pieces = list[tuple[str, bool]]
+
+
+def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
+    """*rule* run over the pieces that are not marks, so that no rule matches a mark or reads
+    across one."""
+    out: Pieces = []
+    for piece, marked in pieces:
+        if marked:
+            out.append((piece, marked))
+            continue
+        at = 0
+        for start, end, mark, kind in rule(piece):
+            out += [(piece[at:start], False), (mark, True)]
+            removed[kind] = removed.get(kind, 0) + 1
+            at = end
+        out.append((piece[at:], False))
+    return out
 
 
 def _login() -> str:
