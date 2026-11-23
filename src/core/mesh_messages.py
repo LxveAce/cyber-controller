@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from src.core.device_manager import Origin, PortGated, SendRefused
+from src.core.device_manager import Origin, SendRefused
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
@@ -134,11 +134,13 @@ _WORDS = {
 
 
 class MessageRefused(Exception):
-    """A message was not sent. The text says why in plain words and ends by saying that nothing
-    went out."""
+    """A message was not sent. The text says why in plain words and ends by saying, once, that
+    nothing went out. A reason that says so in its middle, as the gate's does, has it moved to
+    the end."""
 
     def __init__(self, why: str) -> None:
-        super().__init__(why if why.endswith(_NOTHING_SENT) else f"{why} {_NOTHING_SENT}")
+        said = why.replace(f" {_NOTHING_SENT}", "")
+        super().__init__(f"{said} {_NOTHING_SENT}")
 
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
@@ -204,8 +206,6 @@ def _write(dm, port: str, backend, frame: bytes) -> str:
         raise MessageRefused("The connection on this port changed.")
     try:
         dm.send_bytes(port, conn, frame, origin=Origin.PERSON)
-    except PortGated:
-        raise MessageRefused("The board is waiting at its Dead Man's Switch prompt.") from None
     except SendRefused as refusal:
         if dm.get_connection(port) is not conn:
             raise MessageRefused("The connection on this port changed.") from None

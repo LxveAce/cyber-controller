@@ -476,11 +476,32 @@ def test_a_message_goes_out_as_the_persons_own_send_on_the_connection_of_the_nod
     assert (port, conn, origin) == (PORT, rig.conn, Origin.PERSON)
 
 
-def test_a_board_at_its_dead_mans_switch_prompt_is_told_so():
+def test_a_board_at_its_dead_mans_switch_prompt_is_told_so_in_the_gates_words():
     rig = a_rig()
     rig.dm.raises = PortGated(PORT)
     assert refused(rig) == (
-        "The board is waiting at its Dead Man's Switch prompt. Nothing was sent.")
+        f"{PORT} is waiting at its Dead Man's Switch prompt. Unlock the board first. "
+        "Nothing was sent.")
+
+
+def test_a_board_asking_to_confirm_an_erase_is_not_said_to_wait_at_its_unlock_prompt():
+    rig = a_rig()
+    rig.dm.raises = PortGated(PORT, erase_asked=True)
+    words = refused(rig)
+    assert words == (
+        f"{PORT} is asking for its password to confirm an erase. "
+        "Restart the board to get its unlock prompt back. Nothing was sent.")
+    assert "waiting" not in words and "Unlock" not in words
+
+
+@pytest.mark.parametrize("erase_asked", [False, True])
+def test_the_gates_words_are_the_device_managers_and_nothing_was_sent_is_said_once(erase_asked):
+    rig = a_rig()
+    rig.dm.raises = PortGated(PORT, erase_asked=erase_asked)
+    gate = str(rig.dm.raises)
+    words = refused(rig)
+    assert words.count("Nothing was sent.") == 1 and words.endswith("Nothing was sent.")
+    assert words.replace(" Nothing was sent.", "") == gate.replace(" Nothing was sent.", "")
 
 
 def test_a_refusal_of_the_device_manager_is_said_in_its_own_words_once():
