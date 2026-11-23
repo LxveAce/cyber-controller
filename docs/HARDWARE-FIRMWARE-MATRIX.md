@@ -85,6 +85,6 @@ Same compatibility as the Gold (Marauder ✅-pattern, Bruce 🟢, DIV v1.1.0 �
 ## Coverage summary
 
 - **Flash engine proven** on 4 firmware families across classic-ESP32 boards (Marauder, Bruce, HaleHound, DIV v1.1.0) — all hash-verified, all booted, plus a correct negative (GhostESP refused on classic).
-- **Untested but compatible:** all **S3** builds (need to share/borrow the Heltec or buy an S3), all **C5** builds (need a C5 connected), 4" ST7796 display variants, Pi SD images.
+- **Untested but compatible:** all **S3** builds (need to share/borrow the Heltec or buy an S3), all **C5** builds except Marauder's, which is an app update only (need a C5 connected), 4" ST7796 display variants, Pi SD images.
 - **Blocked:** source-only firmwares (need local builds); BW16 (Realtek backend in progress); Pi Zero (hardware fried).
 - **Hardware to acquire to unlock coverage:** ≥1 **ESP32-S3 8 MB** (DIV v2 / GhostESP / Flock / OUI without disturbing Meshtastic), an **IPEX→SMA pigtail** for the BW16, a replacement **Pi Zero 2 W**.
