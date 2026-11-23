@@ -2,9 +2,12 @@
 sightings while it runs and on disk afterwards, and one job on a board at a time."""
 from __future__ import annotations
 
+import errno
 import json
+import sys
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -279,23 +282,150 @@ def test_a_survey_counts_toward_the_scans_that_may_run_at_once(tmp_path, boards)
 
 # -- keeping what was seen ------------------------------------------------------------------------
 
+class SightingSaves:
+    """Stands between the service and its store: notes how many sightings each try to write was
+    handed, and which of them the store took. The first *refuse* tries after the first are
+    refused with an error of the system, for a test with no file held. *after_try* is called
+    with the number of tries so far, once a try is over."""
+
+    def __init__(self, store, after_try=None, refuse=0):
+        self.handed, self.written = [], []
+        self.after_try, self.refuse = after_try, refuse
+        self._store_saves = store.save_sightings
+        store.save_sightings = self
+
+    def __call__(self, scan_id, sightings, not_kept=0):
+        self.handed.append(len(sightings))
+        try:
+            if 1 < len(self.handed) <= 1 + self.refuse:
+                raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+            self._store_saves(scan_id, sightings, not_kept)
+            self.written.append(len(sightings))
+        finally:
+            if self.after_try:
+                self.after_try(len(self.handed))
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits the service makes between two tries, which are noted and not made."""
+    made = []
+    monkeypatch.setattr(service_module, "time", SimpleNamespace(sleep=made.append))
+    return made
+
+
+def an_ap(number: int) -> tuple:
+    return ap_row(bssid=f"02:00:00:aa:bb:{number:02x}")
+
+
+def a_survey_with_a_saved_file(tmp_path, boards, ticks, **saves_do):
+    """A running survey whose first periodic save is done, so that its file is there to be held.
+    Returns the service, the stand-in between it and its store, and the scan's id."""
+    service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW,
+                           clock=lambda: ticks[0])
+    saves = SightingSaves(service.store, **saves_do)
+    started = service.start_radio_survey("SIM7", "wifi", None)
+    wait_until(lambda: boards.watched() == 1 and boards.sent)
+    boards.hear("SIM7", *an_ap(1))
+    wait_until(lambda: len(seen(service, started.id)) == 1)
+    ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+    boards.hear("SIM7", *an_ap(2))
+    wait_until(lambda: saves.written == [2])
+    return service, saves, started.id
+
+
+def hear_one_more_after_the_interval(service, boards, ticks, scan_id, number):
+    """The survey hears another access point once the time between two saves has passed. It
+    returns when that row is in the survey, and the survey keeps a row in the same turn of its
+    lock as it writes it, so that its save, and every try of it, is over."""
+    ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+    boards.hear("SIM7", *an_ap(number))
+    wait_until(lambda: len(seen(service, scan_id)) == number)
+
+
 def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards):
+    """The test does not open the file: another program may hold it for a moment (a scanner
+    looks at every new file), and then the test's own read is the one that is refused. It takes
+    what the store was handed and that the store's write was taken, from the stand-in."""
     ticks = [0.0]
     service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW,
                            clock=lambda: ticks[0])
+    saves = SightingSaves(service.store)
     started = service.start_radio_survey("SIM7", "wifi", None)
-    saved = tmp_path / "scans" / started.id / "sightings.json"
     try:
         wait_until(lambda: boards.watched() == 1 and boards.sent)
         boards.hear("SIM7", *ap_row())
         wait_until(lambda: seen(service, started.id))
-        assert not saved.exists(), "written before the time between two saves had passed"
+        assert saves.handed == [], "written before the time between two saves had passed"
 
         ticks[0] = service_module.HOSTS_SAVE_INTERVAL_S
         boards.hear("SIM7", *station_row())
 
-        wait_until(saved.exists)
-        assert len(json.loads(saved.read_text(encoding="utf-8"))["sightings"]) == 2
+        wait_until(lambda: saves.written == [2])
+    finally:
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+windows_only = pytest.mark.skipif(sys.platform != "win32",
+                                  reason="only Windows refuses to replace a file that is open")
+
+
+@windows_only
+def test_a_save_the_system_refuses_for_a_moment_is_tried_again(tmp_path, boards, waits):
+    ticks, holds = [0.0], []
+    service, saves, scan_id = a_survey_with_a_saved_file(
+        tmp_path, boards, ticks,
+        after_try=lambda tries: holds.pop().close() if tries == 2 else None)
+    try:
+        holds.append((tmp_path / "scans" / scan_id / "sightings.json").open("rb"))
+
+        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
+
+        assert saves.handed == [2, 3, 3], "the first try was refused and the second one was made"
+        assert saves.written == [2, 3] and waits == [0.05]
+    finally:
+        for held in holds:
+            held.close()
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+@windows_only
+def test_a_save_that_stays_refused_is_said_and_the_next_one_carries_what_it_missed(
+        tmp_path, boards, waits, caplog):
+    ticks = [0.0]
+    service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks)
+    held = (tmp_path / "scans" / scan_id / "sightings.json").open("rb")
+    try:
+        with caplog.at_level("WARNING", logger=service_module.log.name):
+            hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
+
+        assert saves.handed == [2, 3, 3, 3] and saves.written == [2]
+        assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
+        assert [r.getMessage() for r in caplog.records] == [
+            f"scan {scan_id}: sightings so far could not be saved"]
+        assert isinstance(caplog.records[0].exc_info[1], PermissionError)
+
+        held.close()
+        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 4)
+
+        assert saves.written == [2, 4], "the next save has the one it missed and the new one"
+    finally:
+        held.close()
+        service.cancel_all()
+        wait_until(lambda: not service._live)
+
+
+def test_a_save_that_fails_for_another_reason_of_the_system_is_tried_again(
+        tmp_path, boards, waits):
+    ticks = [0.0]
+    service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks, refuse=2)
+    try:
+        hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
+
+        assert saves.handed == [2, 3, 3, 3] and saves.written == [2, 3]
+        assert waits == [0.05, 0.05]
     finally:
         service.cancel_all()
         wait_until(lambda: not service._live)

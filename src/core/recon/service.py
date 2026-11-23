@@ -35,6 +35,10 @@ HOSTS_SAVE_INTERVAL_S = 5.0
 #: cannot be replaced.
 FINAL_SAVE_TRIES = 5
 FINAL_SAVE_PAUSE_S = 0.2
+#: A survey's sightings are written while it runs from the thread that reads the board's lines, so a
+#: refused write is tried again only this often and this far apart.
+SIGHTINGS_SAVE_TRIES = 3
+SIGHTINGS_SAVE_PAUSE_S = 0.05
 
 _ENDED = ("done", "cancelled", "failed", "interrupted")
 
@@ -287,11 +291,23 @@ class ReconService:
                 return False
             if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
                 live.saved_at = self._clock()
-                try:
-                    self._save_sightings(live)
-                except OSError:
-                    log.warning("scan %s: sightings so far could not be saved", live.scan.id)
+                self._save_sightings_so_far(live)
             return True
+
+    def _save_sightings_so_far(self, live: _Live) -> None:
+        """A write the system refuses is tried again a few times with a short wait. One that
+        still fails is said in the log and loses nothing: the sightings are in memory, and the
+        next write has them."""
+        for attempt in range(SIGHTINGS_SAVE_TRIES):
+            try:
+                self._save_sightings(live)
+                return
+            except OSError:
+                if attempt == SIGHTINGS_SAVE_TRIES - 1:
+                    log.warning("scan %s: sightings so far could not be saved", live.scan.id,
+                                exc_info=True)
+                else:
+                    time.sleep(SIGHTINGS_SAVE_PAUSE_S)
 
     def _save_sightings(self, live: _Live) -> None:
         if live.survey is not None:
