@@ -9,6 +9,7 @@ as the sketch does, and the host's NodeLink does not (see test_node_firmware_agr
 import struct
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from src.core import node_crypto as nc
 from tests.node_firmware_model import NodeFirmwareModel as NodeModel
@@ -101,3 +102,74 @@ def test_node_refuses_to_seal_more_than_one_frame_holds():
     assert len(node.seal(b"x" * nc.max_plaintext(nc.ESP_NOW_MTU))) == nc.ESP_NOW_MTU
     with pytest.raises(ValueError):
         node.seal(b"x" * (nc.max_plaintext(nc.ESP_NOW_MTU) + 1))
+
+
+# The rules of the sketch that the tests above do not reach, one test each. The frames are packed
+# here by hand, so that a frame the sketch would drop for its header alone still carries a good tag.
+MAX_PT = nc.max_plaintext(nc.ESP_NOW_MTU)
+
+
+def _frame(*, version=1, node_id=NODE_ID, epoch=1, counter=0, plaintext=b"ping") -> bytes:
+    header = struct.pack(">BHIQ", version, node_id, epoch, counter)
+    return header + AESGCM(HOST_KEY).encrypt(header[3:], plaintext, header)
+
+
+def test_node_takes_the_longest_and_the_shortest_frame_the_air_carries():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert len(_frame(plaintext=b"")) == nc.OVERHEAD
+    assert node.open(_frame(plaintext=b"")) == b""
+    assert len(_frame(counter=1, plaintext=b"x" * MAX_PT)) == nc.ESP_NOW_MTU
+    assert node.open(_frame(counter=1, plaintext=b"x" * MAX_PT)) == b"x" * MAX_PT
+
+
+def test_node_drops_a_frame_longer_than_the_air_carries():
+    wire = _frame(plaintext=b"x" * (MAX_PT + 1))
+    assert len(wire) == nc.ESP_NOW_MTU + 1
+    with pytest.raises(ValueError):
+        NodeModel(HOST_KEY, NODE_ID).open(wire)
+
+
+def test_node_drops_a_frame_shorter_than_a_header_and_a_tag():
+    wire = struct.pack(">BH", 1, NODE_ID) + bytes(nc.OVERHEAD - 4)
+    assert len(wire) == nc.OVERHEAD - 1
+    with pytest.raises(ValueError):
+        NodeModel(HOST_KEY, NODE_ID).open(wire)
+
+
+def test_node_drops_a_frame_of_another_version_though_its_tag_is_good():
+    with pytest.raises(ValueError):
+        NodeModel(HOST_KEY, NODE_ID).open(_frame(version=2))
+
+
+def test_node_takes_a_higher_epoch_whatever_its_counter():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert node.open(_frame(epoch=1, counter=5)) == b"ping"
+    assert node.open(_frame(epoch=2, counter=0)) == b"ping"
+    with pytest.raises(nc.ReplayError):
+        node.open(_frame(epoch=2, counter=0))
+
+
+def test_node_drops_a_lower_epoch_whatever_its_counter():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert node.open(_frame(epoch=2, counter=0)) == b"ping"
+    with pytest.raises(nc.ReplayError):
+        node.open(_frame(epoch=1, counter=9))
+
+
+def test_node_moves_to_the_next_epoch_when_its_counter_is_used_up():
+    node = NodeModel(HOST_KEY, NODE_ID, stored_epoch=4)
+    node.tx_counter = (1 << 64) - 1
+    assert _header_of(node.seal(b"a")) == (NODE_ID, 6, 0)
+    assert _header_of(node.seal(b"b")) == (NODE_ID, 6, 1)
+
+
+def test_node_reads_a_command_only_as_far_as_its_first_nul():
+    node = NodeModel(HOST_KEY, NODE_ID)
+    assert node.reply_to(b"ping\0reboot") == "node 1: pong"
+    assert node.reply_to(b"ab\0cd") == "node 1: ran 'ab'"
+
+
+def test_node_cuts_a_reply_at_the_longest_payload():
+    reply = NodeModel(HOST_KEY, NODE_ID).reply_to(b"x" * MAX_PT)
+    assert len(reply) == MAX_PT
+    assert reply.startswith("node 1: ran 'xxx")
