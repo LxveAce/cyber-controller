@@ -90,7 +90,7 @@ Check the exact board variant before flashing, especially for display, pinout an
 
 | Firmware | Purpose | Chips / boards | Backend |
 |----------|---------|----------------|---------|
-| **ESP32 Marauder** | Wi-Fi/BLE recon + attack suite | ESP32 / S2 / S3 / C5 | esptool |
+| **ESP32 Marauder** | Wi-Fi/BLE recon + attack suite | ESP32 / S2 / S3; C5 / C6 app update only | esptool |
 | **GhostESP** | Wi-Fi/BLE/SubGHz multitool | ESP32 / S2 / S3 / C-series | esptool (zip) |
 | **Bruce** | Pentest multitool | ESP32 / S3 / C-series | esptool (merged) |
 | **M5Launcher** | Multi-board firmware launcher / SD app loader (bmorcelli) | ESP32 / S3 / C5 / C6 (~70 boards) | esptool (merged) |

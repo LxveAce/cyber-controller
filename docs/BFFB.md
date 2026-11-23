@@ -20,9 +20,9 @@ In CC, the BFFB shows up under **ESP32 Marauder** as its own board — **"BFFB (
 
 1. Connect the board's ESP32-C5 over USB (or via the Flipper's GPIO flash path — see below).
 2. Device ▸ Firmware ▸ **ESP32 Marauder** ▸ board **BFFB** (or any ESP32-C5 entry).
-3. Flash. CC pulls the latest Marauder release, picks the C5 image, and applies the correct ESP32-C5 offsets automatically — including the **`0x2000` bootloader** offset that trips up generic flashers.
+3. Pick the build for your board and flash it as the **app alone**. CC reads the board's own partition table, writes the build into the app partition that table names, and empties the data that says which slot to start, so the board starts the new version. The bootloader, the table and the rest of the flash stay as they are. This is for a board that already runs Marauder. If the board has no partition table, or its app partition is too small for the build, CC writes nothing and says so. Set such a board up with upstream's [Marauder Installer](https://justcallmekoko.github.io/MarauderInstaller/) first. CC has no bootloader or partition table for the ESP32-C5, so it cannot flash Marauder to it in full.
 
-CC verifies the download by SHA-256 and never vendors the binary.
+CC downloads the build from the Marauder release and never vendors the binary. A build whose own header names another chip than the board's is refused before anything is written.
 
 ## Driving it: what CC does vs. what the Flipper does
 
