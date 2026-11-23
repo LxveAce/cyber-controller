@@ -1694,3 +1694,19 @@ def test_a_profile_that_cannot_tell_which_file_reaches_no_tool(rig, monkeypatch,
     assert outcome == refused(WHICH_FILE) and heard[-1] == (0, WHICH_FILE)
     assert rig.release.asked == 0 and rig.nothing_happened()
     assert (0, f"[{backend}] resolver_params.assets: {CANNOT_TELL}") in heard
+
+
+@pytest.mark.parametrize("params, key", [
+    ({"asset_match": {"per_board_zip": "fw_{board}.zip"}}, "resolver_params.asset_match"),
+    ({"asset_match": {"include_regex": "^fw\\.zip$"}}, "resolver_params.chip_map"),
+], ids=["an asset_match the resolver does not read", "no chip_map for a board of no ESP32"])
+def test_a_profile_whose_builds_would_be_no_boards_reaches_no_tool(rig, monkeypatch, params, key):
+    nothing_is_looked_for(rig, monkeypatch)
+    raw = {"resolver": "github_release", "boards": [{"name": "dongle", "chip": "nrf52840"}],
+           "resolver_params": {"api_url": "https://x/releases/latest", **params}}
+
+    outcome, heard = flash_seen(rig, "nrf_dfu", chip="nrf52840", raw=raw)
+
+    assert outcome == refused(WHICH_FILE) and heard[-1] == (0, WHICH_FILE)
+    assert rig.release.asked == 0 and rig.nothing_happened()
+    assert (0, f"[nrf_dfu] {key}: {CANNOT_TELL}") in heard

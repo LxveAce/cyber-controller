@@ -78,6 +78,24 @@ def test_a_chip_map_that_is_neither_a_fixed_chip_nor_rules_cannot_tell_which_fil
                                                                  WHICH_FILE)
 
 
+@pytest.mark.parametrize("match", [
+    {"per_board_zip": "rnode_firmware_{board}.zip"}, {"include": "^fw\\.bin$"}, {}],
+    ids=["a key of another place", "a key of no place", "no key"])
+def test_an_asset_match_with_no_key_the_resolver_reads_cannot_tell_which_file(match):
+    """The resolver would take every .bin of the release."""
+    assert why_no_file(from_github(asset_match=match)) == NoFile("resolver_params.asset_match",
+                                                                 WHICH_FILE)
+
+
+@pytest.mark.parametrize("chips", [["lpc43xx"], ["esp32", "nrf52840"], ["esp8266"]],
+                         ids=["one chip of another family", "one of two", "an ESP8266"])
+def test_no_chip_map_where_a_board_is_no_esp32_cannot_tell_which_file(chips):
+    """Every build would be stamped esp32, which no such board is."""
+    profile = {**from_github(), "boards": [{"name": chip, "chip": chip} for chip in chips]}
+
+    assert why_no_file(profile) == NoFile("resolver_params.chip_map", WHICH_FILE)
+
+
 @pytest.mark.parametrize("address", [
     "https://api.github.com/repos/someone/firmware/releases/tags/<tag>", "verify:"])
 def test_an_address_of_github_that_is_still_to_come_is_not_a_fixed_version(address):
@@ -140,10 +158,18 @@ def test_a_pinned_address_another_file_names_is_held_to_that_file():
     {"resolver": "local", "resolver_params": {}},
     {"backend": "sd"},
     {},
+    {**from_github(), "boards": [{"name": "a", "chip": "esp32"}, {"name": "b", "chip": "esp32s3"},
+                                 {"name": "c"}]},
+    {**from_github(chip_map={"chip": "lpc43xx"}), "boards": [{"name": "a", "chip": "lpc43xx"}]},
+    from_github(asset_match={"exclude_substrings": ["ota"]}),
+    {**from_github(asset_match={"expand": "per_board_zip"}),
+     "boards": [{"name": "a", "chip": "nrf52840"}]},
 ], ids=["no chip_map", "a fixed chip without a strategy", "a fixed chip", "rules",
         "no asset_match", "a tag", "a release by its number", "a tag that ends in releases",
         "a local profile with what a release of GitHub would refuse", "pinned",
-        "pinned with its SHA-256", "pinned with no SHA-256", "local", "no resolver", "nothing"])
+        "pinned with its SHA-256", "pinned with no SHA-256", "local", "no resolver", "nothing",
+        "no chip_map and boards of the ESP32 family", "a chip_map for boards of another family",
+        "an asset_match with one key the resolver reads", "an asset_match that expands"])
 def test_a_profile_its_resolver_can_go_by_can_look_for_its_file(profile):
     assert why_no_file(profile) is None
 

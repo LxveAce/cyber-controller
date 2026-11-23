@@ -223,8 +223,9 @@ def why_no_file(profile: dict[str, Any]) -> NoFile | None:
 
     Nothing is fetched: the profile is read the way its resolver in ``flash_core`` reads it. A
     pinned address or SHA-256 the resolver hands on, and the address of a release, have to be
-    fixed. A release of GitHub has to be one release, with a match that is an object, no list of
-    assets, and a chip_map the resolver takes.
+    fixed. A release of GitHub has to be one release, with a match that is an object holding a
+    key the resolver reads, no list of assets, and a chip_map the resolver takes, or none where
+    every board is of the ESP32 family.
     """
     params = profile.get("resolver_params") or {}
     resolver = profile.get("resolver")
@@ -242,12 +243,27 @@ def why_no_file(profile: dict[str, Any]) -> NoFile | None:
     address = params.get("api_url")
     if not_fixed(address):
         return NoFile("resolver_params.api_url", NOT_FIXED)
-    if not isinstance(params.get("asset_match", {}), dict):
+    match = params.get("asset_match", {})
+    if not isinstance(match, dict):
+        return NoFile("resolver_params.asset_match", WHICH_FILE)
+    # With no key it reads, the resolver takes every .bin of the release.
+    if "asset_match" in params and not KEYS_READ["asset_match"] & set(match):
         return NoFile("resolver_params.asset_match", WHICH_FILE)
     if isinstance(params.get("assets"), list):
         return NoFile("resolver_params.assets", WHICH_FILE)
     if str(address or "").rstrip("/").endswith("/releases"):
         return NoFile("resolver_params.api_url", WHICH_FILE)
-    if "chip_map" in params and not _chip_map_taken(params["chip_map"]):
+    if "chip_map" in params:
+        if not _chip_map_taken(params["chip_map"]):
+            return NoFile("resolver_params.chip_map", WHICH_FILE)
+    # With none, the resolver stamps every build esp32, unless it expands the builds itself.
+    elif not match.get("expand") and any(_of_no_esp32(board)
+                                         for board in profile.get("boards") or []):
         return NoFile("resolver_params.chip_map", WHICH_FILE)
     return None
+
+
+def _of_no_esp32(board: dict[str, Any]) -> bool:
+    """Whether *board* names a chip that is not of the ESP32 family."""
+    chip = board.get("chip")
+    return isinstance(chip, str) and not chip.startswith("esp32")
