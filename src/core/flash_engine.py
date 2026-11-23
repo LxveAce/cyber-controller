@@ -1755,7 +1755,12 @@ class FlashEngine:
             size, detected = hex(board.flash_mb * 1024 * 1024), True
         else:
             size, detected = self._assumed_4mb(on_line)
-        path = flash_backups.new_path(board.chip, label)
+        try:
+            path = flash_backups.new_path(board.chip, label)
+        except OSError as refused:
+            return ended("No backup was made. The store of backups could not be written to, so "
+                         "the board's flash was not read. The system said: "
+                         f"{refused.strerror}.", chip=board.chip)
         said: list[str] = []
         made = False
 
@@ -1777,11 +1782,12 @@ class FlashEngine:
             try:
                 sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
                                                size_detected=detected, label=label)
-            except OSError as exc:
+            except OSError as refused:
                 # Without a record the backup can't be matched to a board for restore. Don't
                 # keep an unusable backup.
                 return ended("Backup failed. The record of the backup could not be written, so "
-                             f"the backup was removed. The system said: {exc}", chip=board.chip)
+                             f"the backup was removed. The system said: {refused.strerror}.",
+                             chip=board.chip)
             made = True
         finally:
             flash_backups.let_go(path, made=made)
