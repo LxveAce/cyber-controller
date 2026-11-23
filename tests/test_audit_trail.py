@@ -443,6 +443,29 @@ def test_the_count_is_written_before_the_first_record_once_there_is_room(path):
     assert actions(trail).count(audit_trail.UNWRITTEN) == 1, "the count was written twice"
 
 
+def test_a_count_the_system_holds_is_written_once_and_the_records_meanwhile_are_counted(
+        path, monkeypatch):
+    trail, _given = full(path)
+    counted = trail.not_written()
+    (path.parent / "audit-trail.2.jsonl").unlink()
+    undo = monkeypatch.context()
+    with undo as held:
+        held_by_another_program(held, "audit-trail.jsonl.unwritten")
+        given = [trail.record("erase", {"n": number}) for number in range(3)]
+
+    assert audit_trail.UNWRITTEN not in actions(trail) and "erase" not in actions(trail)
+    assert trail.not_written() == {"records": counted["records"] + 3, "from": counted["from"],
+                                   "to": given[-1].timestamp}
+
+    trail.record("app_start")
+
+    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert trail.entries[-2].details == {"records": counted["records"] + 3,
+                                         "from": counted["from"], "to": given[-1].timestamp}
+    assert actions(trail).count(audit_trail.UNWRITTEN) == 1 and trail.not_written() is None
+    assert trail.verify_integrity() == (True, -1)
+
+
 def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
     trail = small(path)
     trail.record("app_start")

@@ -523,16 +523,27 @@ class AuditTrail:
 
     def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
         """Append a record when there is room, after the count of those that were not written.
-        Count it when there is none."""
+        Count it when there is none, or when the count cannot be let go: written then, it would
+        be written again with the next record."""
         if not self._room():
-            at = self._now()
-            self._keep_count(_one_more(self.not_written(), at))
-            return AuditEntry(at, action, details, _GENESIS_HASH)
+            return self._count(action, details, self.not_written())
         counted = self.not_written()
+        try:
+            self._keep_count(None)
+        except OSError:
+            if counted is None:
+                raise
+            return self._count(action, details, counted)
         if counted is not None:
             self._append(UNWRITTEN, dict(counted))
-        self._keep_count(None)
         return self._append(action, details)
+
+    def _count(self, action: str, details: dict[str, Any], counted: NotWritten | None
+               ) -> AuditEntry:
+        """Count a record that is not written, and give it back outside the chain."""
+        at = self._now()
+        self._keep_count(_one_more(counted, at))
+        return AuditEntry(at, action, details, _GENESIS_HASH)
 
     def _append(self, action: str, details: dict[str, Any]) -> AuditEntry:
         if self._persist_path is None:
