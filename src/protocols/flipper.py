@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from src.models.action import ActionCategory, TargetAction
+from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
@@ -304,7 +304,9 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     # No NFC target action: nfc emulate no-ops as a one-liner (the flipper nfc CLI is an interactive
     # sub-REPL, nfc_cli.c:107). NFC is reached via the bare nfc REPL-entry command, not a target action.
     TargetType.RFID: [
-        TargetAction("RFID Emulate", "rfid emulate", "Emulate 125 kHz RFID tag via Flipper", ActionCategory.ATTACK),
+        TargetAction("RFID Emulate", "rfid emulate",
+                     "Emulate 125 kHz RFID tag via Flipper. " + PRINTS_USAGE,
+                     ActionCategory.ATTACK, needs_argument=True),
     ],
     # No BLE target action: the stock Flipper CLI has no "bt spam" (BLE-spam is a separate custom app, not a
     # CLI command), so the prior phantom is removed rather than shipped broken.

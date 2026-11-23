@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+#: The end of the words of an action with ``needs_argument``.
+PRINTS_USAGE = ("As sent here the board only prints how to use it: it needs a saved signal or key "
+                "that the app does not fill in.")
+
+
 class ActionCategory(Enum):
     """Categories of target actions."""
 

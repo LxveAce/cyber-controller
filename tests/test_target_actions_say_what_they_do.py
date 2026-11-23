@@ -171,6 +171,71 @@ def test_a_long_name_is_cut_to_64_characters_inside_the_quotes():
     assert clone.lines[0] == f'ssid -a -n "{name[:64]}"'
 
 
+# ── A verb sent without what it needs ─────────────────────────────────
+
+PRINTS_USAGE = ("As sent here the board only prints how to use it: it needs a saved signal or key "
+                "that the app does not fill in.")
+
+
+class _Port:
+    """Stands in for a live serial connection and keeps what was written to it."""
+
+    is_connected = True
+    line_ending = "\n"
+
+    def __init__(self) -> None:
+        self.wire: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.wire.append(text)
+
+
+def _bare_verbs() -> list[tuple[str, Target, str, str]]:
+    """(firmware, target, action, line) for each verb the app sends with nothing after it that
+    the board needs."""
+    return [
+        # Flipper lfrfid_cli.c:135-138: no key type and data, and it prints its usage.
+        ("flipper", Target(mac="H10301:1A2B3C", target_type=TargetType.RFID,
+                           device_source="COM5"), "RFID Emulate", "rfid emulate"),
+        # Bruce rf_commands.cpp:430-434: tx_from_file takes a file with no default.
+        ("bruce", Target(mac="433920000", target_type=TargetType.SUBGHZ, device_source="COM5"),
+         "SubGHz Replay", "subghz tx_from_file"),
+    ]
+
+
+def test_a_verb_sent_bare_says_that_the_board_only_prints_how_to_use_it():
+    for firmware, target, name, line in _bare_verbs():
+        action = _offered(target, ("COM5", firmware))["COM5"][name]
+        assert action.lines == (line,), name
+        assert action.needs_argument is True, name
+        assert action.description.endswith(". " + PRINTS_USAGE), name
+
+
+def test_a_verb_sent_bare_is_still_sent_when_confirmed():
+    for firmware, target, name, line in _bare_verbs():
+        dm = _boards(("COM5", firmware))
+        port = dm._connections["COM5"] = _Port()
+
+        run = action_resolver.run_target_action(
+            dm, target, "COM5", name, lines=(line,), origin=Origin.PERSON, confirmed=True,
+            settings=None)
+
+        assert (run.outcome, run.written) == ("sent", 1), name
+        assert port.wire == [line], name
+
+
+def test_flipper_s_bare_subghz_tx_is_not_said_to_only_print_its_usage():
+    # Flipper subghz_cli.c:171-193: with no arguments `subghz tx` keeps its defaults (key
+    # 0x74BADE, 433.92 MHz) and transmits them; usage is printed only for arguments that fail.
+    signal = Target(mac="433920000", target_type=TargetType.SUBGHZ, device_source="COM5")
+
+    replay = _offered(signal, ("COM5", "flipper"))["COM5"]["SubGHz Replay"]
+
+    assert replay.lines == ("subghz tx",)
+    assert PRINTS_USAGE not in replay.description
+    assert replay.needs_argument is False
+
+
 # ── A value that cannot be sent ───────────────────────────────────────
 
 QUOTED = TargetAction("Add Name", "ssid -l", "Add this network's name", ActionCategory.UTILITY,

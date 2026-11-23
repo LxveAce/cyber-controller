@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 
-from src.models.action import ActionCategory, TargetAction
+from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
@@ -277,7 +277,9 @@ class BruceProtocol(BaseProtocol):
 
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.SUBGHZ: [
-        TargetAction("SubGHz Replay", "subghz tx_from_file", "Replay captured SubGHz signal", ActionCategory.ATTACK),
+        TargetAction("SubGHz Replay", "subghz tx_from_file",
+                     "Replay captured SubGHz signal. " + PRINTS_USAGE,
+                     ActionCategory.ATTACK, needs_argument=True),
         TargetAction("SubGHz Scan", "subghz rx", "Scan for SubGHz transmissions", ActionCategory.SCAN),
     ],
 }
