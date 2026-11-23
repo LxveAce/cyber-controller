@@ -1674,8 +1674,10 @@ def create_app(
             removed = capture_store.remove(key) if capture_store is not None else None
         if removed is None:
             return jsonify({"error": f"There is no capture {key}."}), 404
-        _audit("capture_delete", user=session.get("user"), key=key)
-        return jsonify({"deleted": key})
+        # An unsaved deletion won't survive a restart.
+        state = capture_store.state()
+        _audit("capture_delete", user=session.get("user"), key=key, saved=state["saved"])
+        return jsonify({"deleted": key, "saved": state["saved"], "problem": state["problem"]})
 
     @app.route("/api/captures/export")
     @requires_auth
