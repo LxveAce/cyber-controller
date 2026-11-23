@@ -21,6 +21,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import MacroRecorder
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
+from src.security import web_auth
 from src.ui.web import app as webapp
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, Rig
@@ -39,15 +40,26 @@ def _creds(monkeypatch, tmp_path):
 
 @pytest.fixture
 def safety_settings(monkeypatch):
-    """What the two Safety switches say. Confirmations are asked for unless a test turns them
-    off."""
+    """What the two Safety switches and the one-time notice say. Confirmations are asked for,
+    nothing is suppressed and the notice is not acknowledged, unless a test says otherwise."""
     state = copy.deepcopy(app_settings.DEFAULTS)
     monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
 
-    def set_(confirm=True):
-        state["safety"] = {**state["safety"], "confirm_dangerous": confirm}
+    def set_(confirm=True, suppress=False, acknowledged=False):
+        state["safety"] = {**state["safety"], "confirm_dangerous": confirm,
+                           "suppress_all_warnings": suppress}
+        state["_disclaimer_ack"] = acknowledged
     set_()
     return set_
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The clock the app's limits on requests count by, put in place before a test makes the
+    app. It stands still until the test moves it: ``clock[0] += seconds``."""
+    now = [1000.0]
+    monkeypatch.setattr(web_auth, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    return now
 
 
 class Workspace(Rig):
@@ -324,13 +336,30 @@ def test_a_safe_action_is_run_without_asking(ws):
     assert conn.wire == ["channel -s 6\n", "sniffpmkid\n"]
 
 
-def test_with_confirmations_turned_off_a_dangerous_action_is_run(ws, safety_settings):
+@pytest.mark.parametrize("confirm, suppress, acknowledged, asked", [
+    (True, False, False, True),
+    (True, False, True, True),
+    (True, True, False, True),
+    (True, True, True, False),
+    (False, False, False, False),
+    (False, False, True, False),
+    (False, True, False, False),
+    (False, True, True, False),
+], ids=lambda value: {True: "on", False: "off"}.get(value, value))
+def test_the_safety_settings_and_the_notice_decide_for_a_run_as_for_a_typed_command(
+        ws, safety_settings, confirm, suppress, acknowledged, asked):
+    # Suppressing every warning takes effect only once the one-time notice is acknowledged.
     conn = ws.board()
     ws.start()
-    safety_settings(confirm=False)
+    key = ws.found()
+    safety_settings(confirm=confirm, suppress=suppress, acknowledged=acknowledged)
 
-    assert ws.post("/api/targets/action", run_body(ws.found())).status_code == 200
-    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+    run = ws.post("/api/targets/action", run_body(key))
+    typed = ws.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
+
+    assert (run.status_code, typed.status_code) == ((403, 403) if asked else (200, 200))
+    assert conn.wire == ([] if asked else
+                         ["select -a 3\n", "attack -t deauth\n", "attack -t deauth\n"])
 
 
 def test_lines_that_changed_since_the_list_was_made_are_not_sent(ws):
@@ -497,23 +526,40 @@ def test_a_run_is_given_only_to_a_session_that_signed_in(ws):
     assert conn.wire == []
 
 
-def test_runs_are_held_to_the_limit_on_requests(ws, monkeypatch):
-    class Spent:
-        """A limit on requests that has none left."""
+#: How many requests a session may make to send something in a window, and the window.
+LIMIT, WINDOW = 60, 10.0
 
-        def __init__(self, *args, **kwargs):
-            pass
 
-        def allow(self, _who):
-            return False
-    monkeypatch.setattr(webapp, "RateLimiter", Spent)
+def test_a_run_draws_on_the_same_limit_as_a_typed_command(ws, clock):
     conn = ws.board()
     ws.start()
+    key = ws.found()
+    for _ in range(LIMIT - 1):
+        assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    last = ws.post("/api/targets/action", run_body(key, action="Sniff PMKID", lines=PMKID))
+    assert last.status_code == 200
+    sent = list(conn.wire)
 
-    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+    over = ws.post("/api/targets/action", run_body(key, confirm=True))
 
-    assert answer.status_code == 429
-    assert answer.get_json() == {"error": "rate limited"}
+    assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
+    assert conn.wire == sent
+    assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 429
+
+    clock[0] += WINDOW
+
+    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 200
+    assert conn.wire == [*sent, "select -a 3\n", "attack -t deauth\n"]
+
+
+def test_a_run_refused_for_its_fields_still_counts_against_the_limit(ws, clock):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    for _ in range(LIMIT):
+        assert ws.post("/api/targets/action", run_body(key, lines="scanap")).status_code == 400
+
+    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 429
     assert conn.wire == []
 
 
