@@ -1645,3 +1645,52 @@ def test_a_flash_that_raised_removes_its_scratch_folder_too(rig, monkeypatch, en
 
     assert rig.flash(backend, **profile) == FlashOutcome(False)
     assert rig.started and os.listdir(temp) == []
+
+
+# -- a profile that can find no file --------------------------------------------------------------
+
+IS_NOT_FIXED = ("The firmware is not published as a fixed version yet, so there is nothing to "
+                "download.")
+CANNOT_TELL = "The app cannot tell which file of the release to download for this firmware."
+NOT_FIXED, WHICH_FILE = (f"Nothing was written. {IS_NOT_FIXED}",
+                         f"Nothing was written. {CANNOT_TELL}")
+EVERY_ONE_FILE_BACKEND = ["cc2538_bsl", "dfu", "hackrf_spiflash", "nrf_dfu", "qflipper", "uf2"]
+
+
+def nothing_is_looked_for(rig, monkeypatch):
+    """No program may be looked up, qFlipper neither found nor fetched, and no release asked."""
+    def looked_for(*_args, **_options):
+        pytest.fail("a tool was looked for")
+
+    monkeypatch.setattr(flash_engine.shutil, "which", looked_for)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", looked_for)
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper", looked_for)
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", looked_for)
+    rig.build("fw.bin", b"\x5a" * 64)
+
+
+def test_the_nrf_sniffer_is_refused_before_any_tool_is_looked_for(rig, monkeypatch):
+    from conftest import PROFILES_DIR
+
+    nothing_is_looked_for(rig, monkeypatch)
+    profile = FirmwareProfile.from_file(PROFILES_DIR / "nrf802154_sniffer.json")
+
+    outcome = FlashEngine().flash_outcome(PORT, profile, lambda _pct, msg: rig.said.append(msg))
+
+    assert outcome == refused(NOT_FIXED)
+    assert rig.release.asked == 0 and rig.nothing_happened()
+    assert rig.said == [f"[nrf_dfu] resolver_params.url_sources.raw: {IS_NOT_FIXED}", NOT_FIXED]
+
+
+@pytest.mark.parametrize("backend", EVERY_ONE_FILE_BACKEND)
+def test_a_profile_that_cannot_tell_which_file_reaches_no_tool(rig, monkeypatch, backend):
+    nothing_is_looked_for(rig, monkeypatch)
+    raw = {"resolver": "github_release",
+           "resolver_params": {"api_url": "https://x/releases/latest", "assets": [{}]}}
+
+    outcome, heard = flash_seen(rig, backend, raw=raw)
+
+    assert outcome == refused(WHICH_FILE) and heard[-1] == (0, WHICH_FILE)
+    assert rig.release.asked == 0 and rig.nothing_happened()
+    assert (0, f"[{backend}] resolver_params.assets: {CANNOT_TELL}") in heard

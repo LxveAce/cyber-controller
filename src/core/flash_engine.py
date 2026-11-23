@@ -1560,6 +1560,8 @@ class FlashEngine:
         refusal that says why there are none. Every backend that is not esptool and is handed
         one file of a release comes here.
 
+        A profile that can find no file of its release (``profile_loader.why_no_file``) ends
+        here before anything else, so that no program is looked for and nothing is fetched.
         The program is looked for first, by the names of the backend's record with *first*
         before them, so that nothing is downloaded for a flash that could not start it. qFlipper
         is found its own way, and fetched first where ``CC_QFLIPPER_AUTOFETCH`` allows it.
@@ -1572,6 +1574,10 @@ class FlashEngine:
         is empty, cannot be read or is no kind the backend takes, or *also*, is refused before
         the tool is started.
         """
+        no_file = profile_loader.why_no_file(profile.raw)
+        if no_file:
+            on_line(f"[{backend}] {no_file.key}: {no_file.reason}")
+            return self._refused(progress, f"Nothing was written. {no_file.reason}")
         record = flash_backends.BACKENDS[backend]
         tool = ""
         if backend == "qflipper":
