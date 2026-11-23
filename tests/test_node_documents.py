@@ -136,3 +136,63 @@ def test_node_crypto_says_an_oversize_payload_is_refused():
     doc = " ".join(node_crypto.__doc__.split())
     assert "fragments above that" not in doc
     assert "refuses a payload above that" in doc
+
+
+CHANGELOG = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+
+
+def test_the_changelog_says_wireless_nodes_cannot_be_used_yet_under_changed():
+    heading, found = "", []
+    for line in CHANGELOG.read_text(encoding="utf-8").splitlines():
+        if line.startswith("### "):
+            heading = line
+        if line.startswith("- Wireless nodes: the app now says they cannot be used yet, and why."):
+            found.append((heading, " ".join(line.split())))
+    assert [where for where, _line in found] == ["### Changed"]
+    entry = found[0][1]
+    for words in (
+        "Earlier entries called them working.",
+        "The app cannot put a key into a node, and the node firmware in `firmware/node` does not "
+        "use the keys the app uses, so no message gets through.",
+        "carry `usable` and `why`",
+        "Nothing was removed and no action is refused.",
+    ):
+        assert words in entry
+
+
+def test_the_comment_on_the_frame_limit_says_a_longer_payload_is_refused():
+    line = next(line for line in Path(node_crypto.__file__).read_text(encoding="utf-8").splitlines()
+                if line.startswith("ESP_NOW_MTU"))
+    assert "NodeLink refuses more" in line
+    assert "fragment" not in line
+
+
+def _readme_bullet(name: str) -> str:
+    """The bullet of the README that is about the sketch in the folder *name*, whole."""
+    lines = (FIRMWARE / "README.md").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"- **[`{name}/`]"))
+    rest = (i for i in range(start + 1, len(lines)) if not lines[i].startswith("  "))
+    end = next(rest, len(lines))
+    return " ".join(" ".join(lines[start:end]).split())
+
+
+@pytest.mark.parametrize("name", ["relay", "node"])
+def test_each_sketch_in_the_readme_is_called_written_and_not_usable_with_the_app_yet(name):
+    bullet = _readme_bullet(name)
+    assert bullet.endswith("Written, not usable with the app yet.")
+    assert "Built" not in bullet
+
+
+def test_the_readme_tells_a_person_early_that_the_keys_do_not_match():
+    text = _words("README.md")
+    assert "The two ends do not yet use the same keys: see Status below." in text
+    assert "The keys do not match yet." in text
+    assert "The relay is not the cause. It holds no key and only moves frames." in text
+    assert "the node seals and opens with the raw key" in text
+
+
+def test_the_readme_names_only_tests_that_exist():
+    named = re.findall(r"`(tests/test_\w+\.py)`", _words("README.md"))
+    assert "tests/test_node_firmware_agreement.py" in named
+    for path in named:
+        assert (FIRMWARE.parent / path).is_file(), path
