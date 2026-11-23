@@ -16,10 +16,11 @@ from src.config import settings as app_settings
 from src.core import safety
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.flash_engine import FlashEngine
+from src.core.macro_recorder import MacroRecorder
 from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
 from tests.ports import identified
-from tests.test_web_send_gate import HDR, Rig
+from tests.test_web_send_gate import HDR, PROMPT_LINE, Rig
 
 BSSID = "AA:BB:CC:DD:EE:01"
 DEAUTH = ["select -a 3", "attack -t deauth"]
@@ -217,3 +218,350 @@ def test_only_the_board_that_found_a_network_offers_its_numbered_actions(ws):
     assert "Deauth AP" in {action["name"] for action in boards["COM7"]["actions"]}
     assert "Deauth AP" not in {action["name"] for action in boards["COM8"]["actions"]}
     assert "Sniff PMKID" in {action["name"] for action in boards["COM8"]["actions"]}
+
+
+# -- a run ------------------------------------------------------------------------------------
+
+def run_body(key, **changed):
+    """What the page sends to run Deauth AP on COM7 with the lines it was shown."""
+    return {"target": key, "port": "COM7", "action": "Deauth AP", "lines": DEAUTH, **changed}
+
+
+def test_a_dangerous_action_asks_first_and_sends_nothing(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found()))
+
+    assert answer.status_code == 403
+    body = answer.get_json()
+    assert (body["needs_confirm"], body["danger"]) == (True, "lab-only")
+    assert body["error"] == "This action transmits. Confirm authorized use to run it."
+    assert body["label"] == safety.lab_only_warning_text("select -a 3 ; attack -t deauth",
+                                                         "lab-only")
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("said", ["true", 1, "yes"])
+def test_only_a_literal_true_confirms_a_run(ws, said):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=said, consent=said))
+
+    assert answer.status_code == 403
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("word", ["confirm", "consent"])
+def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, word):
+    conn = ws.board()
+    ws.start()
+    ran = []
+    ws.bus.subscribe("action.executed", lambda _topic, payload: ran.append(payload))
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), **{word: True}))
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"status": "sent", "port": "COM7", "action": "Deauth AP",
+                                 "lines": DEAUTH}
+    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+    assert [(event["action"], event["port"], event["status"]) for event in ran] == [
+        ("Deauth AP", "COM7", "sent")]
+
+
+def test_a_safe_action_is_run_without_asking(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action",
+                     run_body(ws.found(), action="Sniff PMKID", lines=PMKID))
+
+    assert answer.status_code == 200
+    assert conn.wire == ["channel -s 6\n", "sniffpmkid\n"]
+
+
+def test_with_confirmations_turned_off_a_dangerous_action_is_run(ws, safety_settings):
+    conn = ws.board()
+    ws.start()
+    safety_settings(confirm=False)
+
+    assert ws.post("/api/targets/action", run_body(ws.found())).status_code == 200
+    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+
+
+def test_lines_that_changed_since_the_list_was_made_are_not_sent(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found(index=3)
+    ws.found(index=5)  # The board scanned again and gave the network another number.
+
+    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 409
+    body = answer.get_json()
+    assert body["sent"] == 0 and "changed since the list was made" in body["error"]
+    assert conn.wire == []
+
+
+def test_an_action_the_board_does_not_offer_is_not_found(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), action="Karma Clone",
+                                                     confirm=True))
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {
+        "error": "That board offers no action of that name for this target now. "
+                 "Nothing was sent.", "sent": 0}
+    assert conn.wire == []
+
+
+def test_a_port_busy_with_a_flash_is_not_written_to(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+
+    with ws.engine._port_guard("COM7"):
+        answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": "COM7 is busy with a flash. Nothing was sent.",
+                                 "sent": 0}
+    assert conn.wire == []
+
+
+def test_a_port_running_another_action_is_not_written_to(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": "COM7 is running another action. Nothing was sent.",
+                                 "sent": 0}
+    assert conn.wire == []
+
+
+def test_a_board_at_its_dead_man_s_switch_prompt_gets_nothing(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    conn.emit(PROMPT_LINE)
+
+    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 409
+    body = answer.get_json()
+    assert body["gated"] is True and "Dead Man's Switch" in body["error"]
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    assert conn.wire == []
+
+
+def test_a_board_whose_link_went_down_is_refused_in_words(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    conn.is_connected = False
+
+    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": "COM7 has no live connection. Nothing was sent."}
+    assert conn.wire == []
+
+
+def swap_after_first_line(ws, conn):
+    """While its first line is written, the board on *conn*'s port is unplugged and another
+    one connected in its place. Gives a dict that will hold the other one."""
+    original = conn.write
+    replacement = {}
+
+    def write(text):
+        original(text)
+        conn.write = original
+        ws.dm.close_connection(conn.port)
+        replacement["conn"] = ws.dm.open_connection(conn.port, owner="web")
+    conn.write = write
+    return replacement
+
+
+def test_a_run_cut_off_after_its_first_line_says_how_many_went(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    replacement = swap_after_first_line(ws, conn)
+
+    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 502
+    assert answer.get_json() == {
+        "status": "partly", "written": 1, "of": 2,
+        "error": "1 of 2 commands went to COM7. The next was not sent: COM7 is not the "
+                 "connection this was started on. The rest were not sent."}
+    assert conn.wire == ["select -a 3\n"]
+    assert replacement["conn"].wire == []
+
+
+def fail_after_first_line(conn, failure):
+    """The port takes the first line and fails the write of the next with *failure*."""
+    original = conn.write
+
+    def write(text):
+        if conn.wire:
+            raise failure
+        original(text)
+    conn.write = write
+
+
+def test_a_line_that_may_have_reached_the_board_is_said_to_be_unknown(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    fail_after_first_line(conn, OSError("The port went away"))
+
+    answer = ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert answer.status_code == 502
+    assert answer.get_json() == {
+        "status": "unknown", "written": 1, "of": 2,
+        "error": "The app cannot tell whether command 2 of 2 reached COM7: The port went "
+                 "away. Nothing after it was sent."}
+    assert conn.wire == ["select -a 3\n"], "it is not tried again"
+
+
+def test_a_run_needs_the_page_s_token(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.client.post("/api/targets/action", json=run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 403
+    assert conn.wire == []
+
+
+def test_a_run_is_given_only_to_a_session_that_signed_in(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.app.test_client().post("/api/targets/action", headers=HDR,
+                                       json=run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 401
+    assert conn.wire == []
+
+
+def test_runs_are_held_to_the_limit_on_requests(ws, monkeypatch):
+    class Spent:
+        """A limit on requests that has none left."""
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def allow(self, _who):
+            return False
+    monkeypatch.setattr(webapp, "RateLimiter", Spent)
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 429
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("changed, field", [
+    ({"target": None}, "target"),
+    ({"target": 7}, "target"),
+    ({"target": "ap:" + "A" * 298}, "target"),
+    ({"port": ""}, "port"),
+    ({"port": 7}, "port"),
+    ({"action": None}, "action"),
+    ({"action": ["Deauth AP"]}, "action"),
+    ({"lines": "select -a 3 ; attack -t deauth"}, "lines"),
+    ({"lines": ["select -a 3", 7]}, "lines"),
+    ({"lines": ["scanap"] * 9}, "lines"),
+    ({"lines": ["x" * 257]}, "lines"),
+], ids=["no target", "a number for a target", "a key one too long", "no port",
+        "a number for a port", "no action", "a list for an action", "text for the lines",
+        "a number among the lines", "nine lines", "a line one too long"])
+def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, changed, field):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True, **changed))
+
+    assert answer.status_code == 400
+    assert answer.get_json()["error"].startswith(field + " ")
+    assert conn.wire == []
+
+
+@pytest.mark.parametrize("lines", [["scanap"] * 8, ["x" * 256]],
+                         ids=["eight lines", "the longest line"])
+def test_lines_up_to_the_limits_are_held_against_the_action(ws, lines):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True, lines=lines))
+
+    assert answer.status_code == 409
+    assert conn.wire == []
+
+
+def test_a_port_the_app_does_not_know_is_refused_as_a_command_to_it_is(ws):
+    ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), port="COM99", confirm=True))
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": "Unknown/unregistered port: COM99"}
+
+
+def test_a_run_in_a_window_with_no_device_layer_says_so(ws):
+    conn = ws.board()
+    ws.start(hub=False)
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 503
+    assert answer.get_json() == {"error": "The device layer is not running in this window."}
+    assert conn.wire == []
+
+
+def test_a_run_whose_actions_did_not_load_says_so(ws):
+    conn = ws.board()
+    ws.start()
+    ws.hub.action_resolver = None
+
+    answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
+
+    assert answer.status_code == 503
+    assert conn.wire == []
+
+
+def test_a_run_on_a_target_no_longer_in_the_list_sends_nothing(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", run_body("ap:" + BSSID, confirm=True))
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "That target is no longer in the list. Scan again."}
+    assert conn.wire == []
+
+
+def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
+    # Its lines carry the number the board gave the network in its last scan, right only now.
+    conn = ws.board()
+    recorder = MacroRecorder(macros_dir=tmp_path / "macros")
+    recorder.start_recording("COM7")
+    ws.start(macro_recorder=recorder)
+
+    assert ws.post("/api/targets/action", run_body(ws.found(), confirm=True)).status_code == 200
+
+    assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
+    assert recorder.recording_status()["steps"] == 0

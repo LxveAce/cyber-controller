@@ -618,7 +618,14 @@ def create_app(
     # What a board can do to a target. The hub is put on the app after it is made.
     from src.ui.web import target_actions_api
     target_actions_api.register(
-        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(),
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
+        known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
+        load_settings=lambda: app_settings.load_settings(),
+        confirmed=lambda data: _confirmed(data),
+        confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
+        gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN)
 
     # A sink that only takes records (a test's stand-in) is no log that can be shown.
     activity_api.register(
