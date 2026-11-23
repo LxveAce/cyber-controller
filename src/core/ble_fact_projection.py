@@ -18,6 +18,7 @@ from typing import Any, Mapping, Optional
 # Fixed set of submit receipts the adapter records; any out-of-set value counts as unknown.
 SUBMIT_RECEIPTS = (
     "queued", "rejected:invalid", "rejected:queue_full", "rejected:degraded", "rejected:closing",
+    "rejected:full",
 )
 RECEIPT_UNKNOWN = "submission_unknown"
 

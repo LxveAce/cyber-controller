@@ -363,6 +363,22 @@ def test_smaller_caller_limit_is_a_separate_core_rejection():
         journal.close()
 
 
+def test_a_full_history_receipt_is_known_to_the_ingestor():
+    journal = BleJournal(persist_path=None, limits=JournalLimits(max_mem_rows=1))
+    journal.start()
+    try:
+        ing, conn, pool = _ingestor(journal)
+        conn.feed(_FOUND)
+        conn.feed(_FOUND)
+        status = ing.journal_status()
+        assert status["receipts"]["queued"] == 1
+        assert status["receipts"]["rejected:full"] == 1
+        assert status["receipts"]["submission_unknown"] == 0
+        assert status["last_result"] == "rejected:full" and pool.count == 1
+    finally:
+        journal.close()
+
+
 def test_str_subclass_receipt_never_invokes_custom_hash_and_counts_unknown():
     # A str subclass may carry a custom __hash__/__eq__; the exact-primitive receipt contract
     # classifies it as unknown WITHOUT invoking that code and WITHOUT coercion or retry -- only a
