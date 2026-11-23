@@ -19,6 +19,8 @@ from src.ui.web.gate_api import asked_here, proved, refusals, sent
 
 #: The card shows the newest records first.
 SHOWN = 200
+FULL = ("The activity log is full. Nothing more is written to it until its oldest file is "
+        "deleted or it is cleared.")
 
 
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
@@ -28,7 +30,12 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
     def picture() -> dict:
         if trail is None:
             return {"kept": False}
+        full = trail.full
         return {
+            "files": trail.described_files(),
+            "full": full,
+            "not_written": trail.not_written(),
+            "message": FULL if full else None,
             "kept": True,
             "path": str(trail.path) if trail.path is not None else None,
             "bytes": trail.size(),

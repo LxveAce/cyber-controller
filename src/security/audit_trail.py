@@ -37,6 +37,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -165,6 +166,23 @@ def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
     if counted is None:
         return {"records": 1, "from": at, "to": at}
     return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
+
+
+#: A file of the log: its name, its size, and the times of its first and of its last record,
+#: None when it holds no record.
+LogFile = TypedDict("LogFile", {"name": str, "bytes": int, "from": str | None, "to": str | None})
+
+
+def _time_of_first(lines) -> str | None:
+    """The time of the first record among *lines*, which are closed afterwards: a file that is
+    left open cannot be set aside on Windows."""
+    with closing(lines):
+        for line in lines:
+            try:
+                return _entry(line).timestamp
+            except ValueError:
+                continue
+    return None
 
 
 class NoSuchFile(LookupError):
@@ -378,13 +396,11 @@ class AuditTrail:
         older ones move up, and the new file's first record continues the chain. When the
         oldest place is taken nothing is moved: the log is full. A trail in memory is full at
         ``_MEMORY_ENTRIES``."""
-        path = self._persist_path
-        if path is None:
-            return len(self._memory) < _MEMORY_ENTRIES
-        if not path.exists() or path.stat().st_size < self._max_bytes:
-            return True
-        if self._older(self._kept_files).exists():
+        if self.full:
             return False
+        path = self._persist_path
+        if path is None or not path.exists() or path.stat().st_size < self._max_bytes:
+            return True
         last = self._head_hash()
         for number in range(self._kept_files - 1, 0, -1):
             if self._older(number).exists():
@@ -393,6 +409,30 @@ class AuditTrail:
         self._write(path, AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name},
                                      last))
         return True
+
+    @property
+    def full(self) -> bool:
+        """Whether the next record would be counted and not written."""
+        with self._lock:
+            path = self._persist_path
+            if path is None:
+                return len(self._memory) >= _MEMORY_ENTRIES
+            return (path.exists() and path.stat().st_size >= self._max_bytes
+                    and self._older(self._kept_files).exists())
+
+    def described_files(self) -> list[LogFile]:
+        """Each file of the log, oldest first, with its size and the times of its first and of
+        its last record. The times are read from the file's two ends."""
+        found: list[LogFile] = []
+        with self._lock:
+            for path in self.files():
+                try:
+                    found.append({"name": path.name, "bytes": path.stat().st_size,
+                                  "from": _time_of_first(open(path, "rb")),
+                                  "to": _time_of_first(_lines_from_the_end(path))})
+                except OSError:
+                    continue    # cleared or set aside by another process meanwhile
+        return found
 
     def _unwritten_path(self) -> Path:
         assert self._persist_path is not None
