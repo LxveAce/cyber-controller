@@ -172,8 +172,12 @@ def workspace_flash_reason(profile: dict[str, Any], installed: Callable[[str], b
     """Why the workspace cannot flash *profile* on this machine, in plain words. Empty when it can.
 
     This is the one capability check behind the firmware list. *installed* answers whether a
-    backend's external tool is present (:func:`tool_installed` for the real machine).
+    backend's external tool is present (:func:`tool_installed` for the real machine). A profile
+    that can find no file of its release says so first, whatever flashes it.
     """
+    no_file = profile_loader.why_no_file(profile)
+    if no_file:
+        return no_file.reason
     backend = _effective_backend(profile, None)
     if backend not in WORKSPACE_BACKENDS:
         if backend in _NOT_IN_WORKSPACE:

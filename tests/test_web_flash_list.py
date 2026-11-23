@@ -99,6 +99,23 @@ def test_unavailable_firmware_says_why_whatever_is_installed(profiles, name, nee
         assert needle in reasons[name], reasons[name]
 
 
+def test_the_nrf_sniffer_says_that_it_is_not_published_as_a_fixed_version(profiles):
+    for tools in (_no_tools, _all_tools):
+        unavailable = _flash_rows(profiles, tools)["unavailable"]
+        reasons = {row["name"]: row["reason"] for row in unavailable}
+        assert reasons["nRF Sniffer for 802.15.4 (nRF52840 Dongle)"] == (
+            "The firmware is not published as a fixed version yet, so there is nothing to "
+            "download.")
+
+
+@pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 26, 26),
+                                                           (_all_tools, 31, 21)])
+def test_how_many_rows_can_be_flashed(profiles, tools, flashable, unavailable):
+    listing = _flash_rows(profiles, tools)
+
+    assert (len(listing["flashable"]), len(listing["unavailable"])) == (flashable, unavailable)
+
+
 def test_firmware_that_works_stays_flashable(profiles):
     flashable = {row["name"]: row for row in _flash_rows(profiles, _no_tools)["flashable"]}
     for name in ("ESP32 Marauder", "Bruce", "Meshtastic", "RNode (Reticulum LoRa)", "M5Gotchi",
