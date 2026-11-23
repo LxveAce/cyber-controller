@@ -37,7 +37,7 @@ OUTCOME_OK = "ok"                     # 200 with rows
 OUTCOME_DISABLED = "disabled"         # 200, empty rows, disabled status
 OUTCOME_UNAVAILABLE = "unavailable"   # 503, no data
 OUTCOME_BAD_REQUEST = "bad_request"   # 400, before touching the journal
-OUTCOME_EXPIRED = "expired"           # 410, old run / evicted position
+OUTCOME_EXPIRED = "expired"           # 410, a cursor of an earlier run
 
 # Status must never expose paths, raw settings or exception text.
 _REASON_DISABLED = "disabled"

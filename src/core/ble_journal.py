@@ -9,17 +9,18 @@ No HTTP, UI, device I/O or changes to the ingestor or hub.
   line per ``fsync``; a short/partial write is never acknowledged. ``flush`` reports durable progress.
 * Segments have stable, never-reused identities (a monotonic ordering + a fresh random id) in the filename; the
   cursor binds to that identity. A fresh segment is created each writer lifetime; prior segments are immutable
-  input (never appended behind a torn tail). Capacity is checked BEFORE creating any segment (startup and
-  rotation) and nothing is ever deleted to make room: a full folder refuses with ``JournalFull`` until a person
-  deletes one segment by its name. Ordering exhaustion and an incomplete ownership catalogue both fail visibly.
+  input (never appended behind a torn tail). Capacity is checked BEFORE creating any segment
+  (startup and rotation) and nothing is ever deleted to make room: a full folder refuses with
+  ``JournalFull`` until a person deletes one segment by its name. Ordering exhaustion and an
+  incomplete ownership catalogue both fail visibly.
 * Exactly one owner holds an OS lock on the store before any enumeration/recovery/deletion/creation, and keeps
   it until the writer has actually exited — including thread-start uncertainty and a timed-out close, which
   return an honest retryable/unresolved handle rather than releasing while a worker may be alive.
 * Reads never cross the acknowledged (confirmed-fsync) byte boundary of the active segment, respect their byte
   and scan budgets on every row (including the first), only return record-boundary cursors, and never promote a
   corrupt line's suffix to a record. Memory reads return detached row copies with stable (run_id, seq) cursors.
-* ``persist_path=None`` performs NO filesystem activity and keeps a bounded in-memory history only. At its
-  limit it refuses new rows (``rejected:full``); it never drops one.
+* ``persist_path=None`` performs NO filesystem activity and keeps a bounded in-memory history only.
+  At its limit it refuses new rows (``rejected:full``); it never drops one.
 
 Durability is scoped to the tested local Windows/POSIX file contract: a confirmed record is a COMPLETE line
 followed by a successful ``fsync``. Directory-metadata power-loss survival, POSIX/ACL and network-filesystem
@@ -79,8 +80,8 @@ class JournalUnavailable(JournalError):
 
 
 class JournalFull(JournalUnavailable):
-    """The folder holds as many segments as it may. Nothing is deleted to make room: a person deletes one by
-    its name."""
+    """The folder holds as many segments as it may. Nothing is deleted to make room: a person
+    deletes one by its name."""
 
 
 class JournalStateError(JournalError):
@@ -317,8 +318,8 @@ class BleJournal:
         self._active_row: Optional[tuple[int, dict, str]] = None
         self._fenced = False
         self._degraded = False
-        self._full = False                   # the folder has no room for the next segment: admit nothing
-        self._retry_rotation = False         # a segment was deleted: the writer tries its next segment again
+        self._full = False                   # no room for the next segment: admit nothing
+        self._retry_rotation = False         # a segment was deleted: the writer tries again
         self._unresolved = False
         self._worker_failed = False
         self._worker_exc: Optional[str] = None
@@ -350,8 +351,8 @@ class BleJournal:
         # Before start(), even a thread constructor failure is safe to roll back. Keep the lock
         # handle if release fails.
         try:
-            ordering = self._recover_and_next_ordering()   # checked catalogue; ordering exhaustion
-            self._reserve_capacity()                       # reserve BEFORE creating; deletes nothing
+            ordering = self._recover_and_next_ordering()
+            self._reserve_capacity()
             self._open_new_segment(ordering)
             writer = threading.Thread(target=self._run_writer, name="ble-journal-writer", daemon=True)
         except BaseException:
@@ -421,7 +422,7 @@ class BleJournal:
         seg_id = secrets.token_hex(6)
         name = f"{_SEG_PREFIX}{ordering:09d}-{seg_id}{_SEG_SUFFIX}"
         path = os.path.join(self._dir, name)
-        with self._admit_lock:                          # a delete never sees a segment that is not yet active
+        with self._admit_lock:                          # a delete never sees a new segment early
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
             os.close(fd)
             self._active_path = path
@@ -546,8 +547,8 @@ class BleJournal:
             self._active_row = None
 
     def _stop_for_full(self) -> None:
-        # The rows still waiting (the one in hand and the queue) can no longer be written. They are counted as
-        # unwritten, never as confirmed.
+        # The rows still waiting (the one in hand and the queue) can no longer be written. They are
+        # counted as unwritten, never as confirmed.
         with self._admit_lock:
             self._counts["full_unwritten"] += len(self._queue) + 1
             self._queue.clear()
@@ -580,9 +581,10 @@ class BleJournal:
         self._open_new_segment((self._active_ordering or 0) + 1)
 
     def clear(self) -> int:
-        """Remove every row of a history in memory and begin a new run (a cursor from before reads expired).
-        Gives the number of rows removed. Only a person asks for this, through a route: nothing in the core
-        calls it. A history on disk is never cleared: there a segment is deleted by its name."""
+        """Remove every row of a history in memory and begin a new run (a cursor from before reads
+        expired). Gives the number of rows removed. Only a person asks for this, through a route:
+        nothing in the core calls it. A history on disk is never cleared: there a segment is deleted
+        by its name."""
         if self._dir is not None:
             raise ValueError("A BLE history on disk is not cleared. Delete a segment by its name.")
         with self._admit_lock:
@@ -595,8 +597,9 @@ class BleJournal:
             return removed
 
     def delete_segment(self, name: str) -> bool:
-        """Delete one segment of this store by its file name, never the one being written. False for a name that
-        is no segment of the store. A journal that is not running takes the store's lock for the call."""
+        """Delete one segment of this store by its file name, never the one being written. False for
+        a name that is no segment of the store. A journal that is not running takes the store's lock
+        for the call."""
         if self._dir is None or not os.path.isdir(self._dir):
             return False
         if os.path.basename(name) != name:
@@ -607,8 +610,8 @@ class BleJournal:
             lock.acquire()
         try:
             with self._admit_lock:
-                path = next((p for _o, _s, p in self._list_segments_checked() if os.path.basename(p) == name),
-                            None)
+                path = next((p for _o, _s, p in self._list_segments_checked()
+                             if os.path.basename(p) == name), None)
                 if path is None:
                     return False
                 if path == self._active_path and self._state in ("started", "closing"):
@@ -617,7 +620,8 @@ class BleJournal:
                     os.remove(path)
                 except OSError as exc:
                     reason = exc.strerror or "the system refused"
-                    raise JournalUnavailable(f"The segment could not be deleted: {reason}.") from None
+                    raise JournalUnavailable(
+                        f"The segment could not be deleted: {reason}.") from None
                 self._counts["segments_deleted"] += 1
                 self._retry_rotation = True
                 self._not_empty.notify()
@@ -671,9 +675,8 @@ class BleJournal:
 
     def _read_memory(self, cursor, max_rows, max_bytes) -> ReadPage:
         with self._admit_lock:
-            # Stable identity: the cursor names THIS run's lifetime (seg_id == run_id) and the last-returned seq.
-            # A cursor from another journal lifetime is expired, not silently re-based (BJS-02). Nothing of
-            # this run is ever dropped, so a cursor of this run always reads.
+            # Cursors expire between runs. Within a run we keep every row, so the last returned
+            # sequence stays valid.
             if cursor is not None and cursor.seg_id != self._run_id:
                 return ReadPage(earliest_seq=_FIRST_SEQ, expired=True)
             after = cursor.offset if cursor is not None else 0
