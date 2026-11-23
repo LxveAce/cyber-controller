@@ -253,6 +253,25 @@ def test_mayhem_with_no_build_named_asks_for_one_of_the_three(monkeypatch, tools
     assert tools.started == []
 
 
+def test_a_file_that_is_no_zip_stays_one_build_beside_an_archive_with_a_build_for_each_board(
+        monkeypatch):
+    from tests.github_stand_in import asset
+
+    profile = {"id": "fw", "resolver": "github_release", "resolver_params": {
+        "api_url": "https://api.github.com/repos/someone/firmware/releases/latest",
+        "asset_match": {"include_suffixes": [".bin", ".zip"]},
+        "chip_map": {"strategy": "fixed", "chip": "lpc43xx"},
+        "emit": {"zip_member_map": {"one": "boards/one.bin", "two": "boards/two.bin"}}}}
+    released = [asset("fw.bin", b"\x5a" * 64), asset("fw.zip", b"PK")]
+    monkeypatch.setattr(flash_core, "_github_latest", lambda api_url: ("v1", released))
+
+    _tag, found = flash_core._resolve_github(profile)
+
+    assert [(build["name"], build.get("zip_name"), build.get("zip_member")) for build in found] == [
+        ("fw.bin", None, None), ("fw-one", "fw.zip", "boards/one.bin"),
+        ("fw-two", "fw.zip", "boards/two.bin")]
+
+
 @pytest.mark.parametrize("word", list(MAYHEM_MEMBERS))
 def test_each_mayhem_build_reaches_hackrf_spiflash_with_its_own_member(monkeypatch, tools, word):
     serve(monkeypatch, served("mayhem", {MAYHEM: mayhem_archive()}))

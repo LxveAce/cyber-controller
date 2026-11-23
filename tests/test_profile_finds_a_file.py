@@ -131,6 +131,9 @@ def test_a_pinned_address_another_file_names_is_held_to_that_file():
     {"resolver": "github_release", "resolver_params": {"api_url": LATEST}},
     from_github(api_url="https://api.github.com/repos/someone/firmware/releases/tags/v1"),
     from_github(api_url="https://api.github.com/repos/someone/releases-of-firmware/releases/1"),
+    from_github(api_url=f"{LATEST[:-len('latest')]}tags/prereleases"),
+    {"resolver": "local", "resolver_params": {"asset_match": "fw.bin", "assets": [{}],
+                                              "chip_map": "esp32"}},
     pinned(),
     pinned({"name": "fw.bin", "source": "repo", "chip": "esp32", "sha256": "a" * 64}),
     pinned({"name": "fw.bin", "source": "repo", "chip": "esp32", "sha256": ""}),
@@ -138,9 +141,25 @@ def test_a_pinned_address_another_file_names_is_held_to_that_file():
     {"backend": "sd"},
     {},
 ], ids=["no chip_map", "a fixed chip without a strategy", "a fixed chip", "rules",
-        "no asset_match", "a tag", "a release by its number", "pinned",
+        "no asset_match", "a tag", "a release by its number", "a tag that ends in releases",
+        "a local profile with what a release of GitHub would refuse", "pinned",
         "pinned with its SHA-256", "pinned with no SHA-256", "local", "no resolver", "nothing"])
 def test_a_profile_its_resolver_can_go_by_can_look_for_its_file(profile):
+    assert why_no_file(profile) is None
+
+
+@pytest.mark.parametrize("profile", [
+    {"resolver": "github_release"},
+    {"resolver": "pinned_release", "resolver_params": None},
+    {"resolver": "pinned_release",
+     "resolver_params": {"assets": [{"name": "fw.bin", "source": "repo", "chip": "esp32"}]}},
+    {"resolver": "pinned_release", "resolver_params": {"url_sources": {"repo": RAW},
+                                                       "assets": None}},
+], ids=["a release of GitHub with no resolver_params", "a pinned one with none",
+        "a pinned one with no sources", "a pinned one with no files"])
+def test_a_profile_with_a_part_missing_is_read_and_left_to_its_resolver(profile):
+    """The check is asked of every profile when the list is drawn, so it must not fail on one.
+    What is missing is no shape it knows, and the resolver says its own word on it."""
     assert why_no_file(profile) is None
 
 
@@ -150,9 +169,9 @@ def test_a_list_of_assets_is_the_pinned_resolver_own():
 
 
 @pytest.mark.parametrize("value, still_to_come", [
-    ("https://x/<sha>/build", True), ("<", False), (">x<", True), ("verify:", True),
-    ("verify:abc", True), ("https://x/verify:", False), ("0" * 64, False), ("", False),
-    (None, False), (True, False)])
+    ("https://x/<sha>/build", True), ("<", False), (">", False), (">x<", True),
+    ("verify:", True), ("verify:abc", True), ("verify", False), ("https://x/verify:", False),
+    ("0" * 64, False), ("", False), (None, False), (True, False)])
 def test_a_value_still_to_come_has_a_placeholder_or_begins_with_verify(value, still_to_come):
     assert profile_loader.not_fixed(value) is still_to_come
 
