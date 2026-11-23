@@ -384,9 +384,9 @@ def test_decode_config_reads_a_lora_field_not_sent_as_its_default():
     res = mp.decode_fromradio(mp.field_bytes(5, mp.field_bytes(6, on_long_fast)))
     assert (res.config.region_label, res.config.modem_preset, res.config.modem_preset_label,
             res.config.use_preset) == ("EU_868", 0, "LONG_FAST", True)
-    nothing_set = mp.decode_fromradio(mp.field_bytes(5, mp.field_bytes(6, b"")))
-    assert (nothing_set.config.region, nothing_set.config.region_label,
-            nothing_set.config.modem_preset, nothing_set.config.use_preset) == (0, "UNSET", 0, False)
+    nothing_set = mp.decode_fromradio(mp.field_bytes(5, mp.field_bytes(6, b""))).config
+    assert (nothing_set.region, nothing_set.region_label, nothing_set.modem_preset,
+            nothing_set.use_preset) == (0, "UNSET", 0, False)
 
 
 def test_decode_config_non_lora_variant_falls_through():
