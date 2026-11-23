@@ -138,6 +138,16 @@ def test_the_list_of_reports_is_cleared_and_recorded():
     assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": 200})]
 
 
+def test_with_no_hub_a_clear_removes_none():
+    rig = Rig()
+    del rig.app.config["cc_hub"]
+
+    answer = rig.client.post("/api/ble-observations/clear", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": 0})
+    assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": 0})]
+
+
 @pytest.mark.parametrize("method, path", [("DELETE", "/api/ble-observations/1"),
                                           ("POST", "/api/ble-observations/clear")])
 def test_a_removal_needs_the_request_token_and_a_session(method, path):
