@@ -22,12 +22,18 @@ pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
 class _OfflineCore:
     """A core profile whose release fetch fails — simulates being offline."""
 
+    def has_boot_chain(self, chip):
+        return True
+
     def latest_release(self):
         raise RuntimeError("offline: getaddrinfo failed")
 
 
 class _DownloadFailCore:
     """Release metadata resolves, but the binary download fails (offline mid-transfer / 404)."""
+
+    def has_boot_chain(self, chip):
+        return True
 
     def latest_release(self):
         return ("v1", [{"name": "esp32_marauder.bin", "url": "https://x/y.bin", "chip": "esp32"}])
