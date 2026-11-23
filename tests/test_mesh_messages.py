@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from dataclasses import dataclass
 
@@ -595,7 +596,17 @@ def test_nothing_of_a_message_reaches_a_log_or_an_exception(caplog):
     assert not caplog.records
 
 
-def test_a_thousand_sends_and_a_thousand_arrivals_at_once_lose_and_miscount_nothing():
+@pytest.fixture
+def threads_that_switch_often():
+    """Make one thread give way to the other often, so that a missing lock shows."""
+    was = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    yield
+    sys.setswitchinterval(was)
+
+
+def test_a_thousand_sends_and_a_thousand_arrivals_at_once_lose_and_miscount_nothing(
+        threads_that_switch_often):
     rig = a_rig(limit=5000)
     gate = threading.Barrier(2)
     failures: list = []
@@ -628,7 +639,8 @@ def test_a_thousand_sends_and_a_thousand_arrivals_at_once_lose_and_miscount_noth
     assert len(rig.dm.writes) == 1000
 
 
-def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit():
+def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit(
+        threads_that_switch_often):
     rig = a_rig(limit=1000)
     gate = threading.Barrier(2)
     outcomes = {"in": 0, "out": 0, "refused": 0}
@@ -657,3 +669,47 @@ def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit():
     assert seen["not_kept"] == 1000 - outcomes["in"]
     assert outcomes["refused"] == 1000 - outcomes["out"]
     assert len(rig.dm.writes) == outcomes["out"]
+
+
+def test_a_node_asked_for_its_settings_again_is_not_ready_though_it_was_confirmed():
+    rig = a_rig()
+    assert rig.backend.request_config().accepted
+    status = rig.backend.snapshot()["config_status"]
+    assert status["inventory_confirmed"] and status["state"] != "ready"
+    assert refused(rig) == (
+        "The node is still sending its settings and its node list. Nothing was sent.")
+
+
+def test_a_node_that_names_no_primary_channel_is_sent_on_channel_0_if_that_is_set_up():
+    rig = a_rig(channels=((0, "Only", 2), (1, "Other", 2)))
+    rig.send()
+    assert what_went_out(rig)["packet"][3] == (mp.WT_VARINT, 0)
+
+
+def test_a_node_that_names_no_primary_channel_and_has_no_channel_0_refuses():
+    rig = a_rig(channels=((1, "Friends", 2),))
+    assert refused(rig) == "Channel 0 is not set up on this node. Nothing was sent."
+
+
+def test_the_record_handed_back_for_a_message_that_came_in_is_a_copy():
+    store = a_store()
+    store.heard(an_event())["text"] = "changed"
+    assert store.messages(PORT)["messages"][0]["text"] == "hello mesh"
+
+
+def test_a_list_takes_as_many_sends_as_its_limit():
+    rig = a_rig(limit=3)
+    for _ in range(3):
+        rig.send()
+    assert rig.store.messages(PORT)["kept"] == 3
+    assert rig.store.heard(an_event()) is None
+
+
+def test_a_send_that_is_cut_short_gives_its_place_back():
+    rig = a_rig(limit=1)
+    rig.dm.raises = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        rig.send()
+    rig.dm.raises = None
+    rig.send()
+    assert rig.store.messages(PORT)["kept"] == 1
