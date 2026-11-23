@@ -345,7 +345,7 @@ def test_a_log_with_room_has_counted_nothing(path, caplog):
 
     assert trail.not_written() is None and AuditTrail().not_written() is None
     assert "could not be read" not in caplog.text, "a count that is not there was warned of"
-    assert "Failed to append" not in caplog.text and actions(trail) == ["flash", "flash"]
+    assert caplog.text.count("Failed to append") == 0 and actions(trail) == ["flash", "flash"]
 
 
 @pytest.mark.skipif(sys.platform == "win32",
@@ -358,7 +358,7 @@ def test_the_count_is_kept_owner_only_as_the_log_is(path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
-def test_the_count_is_kept_to_the_account_as_the_log_is(tmp_path):
+def test_the_count_is_kept_to_the_account_as_the_log_is(tmp_path, monkeypatch):
     from src.security import win_acl
 
     icacls = win_acl._icacls_program()
@@ -370,8 +370,14 @@ def test_the_count_is_kept_to_the_account_as_the_log_is(tmp_path):
     assert "BUILTIN\\Users" in subprocess.run([icacls, str(beside)], capture_output=True,
                                               text=True).stdout, "the folder above is not open"
     path = tmp_path / "home" / "audit-trail.jsonl"
-    full(path)
+    trail = small(path)
+    # The folder and the log were made the account's alone as the trail opened. Each record
+    # would ask that again of the folder, a program started each time.
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
+    for number in range(200):
+        trail.record("flash", {"n": number})
     count = path.with_name("audit-trail.jsonl.unwritten")
+    assert count.exists()
 
     for kept in (path, count):
         acl = subprocess.run([icacls, str(kept)], capture_output=True, text=True).stdout
