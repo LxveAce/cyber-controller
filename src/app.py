@@ -16,7 +16,6 @@ import logging
 import logging.handlers
 import multiprocessing
 import os
-import re
 import signal
 import sys
 import threading
@@ -24,6 +23,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+from src.core.diagnostics import LogLineFormatter, install_ring_handler
 from src.core.display import can_show_windows, has_display
 
 log = logging.getLogger("cyber-controller")
@@ -37,11 +37,6 @@ _LOG_FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 _LOG_DATE = "%H:%M:%S"
 _LOG_FILE_BYTES = 1024 * 1024
 _LOG_FILE_BACKUPS = 3
-# The web server logs every request line. Two query values in those lines are live credentials:
-# the one-time sign-in token and the Socket.IO session id.
-_URL_SECRET = re.compile(r"""\b((?:token|sid)=)[^&\s"']+""")
-# It also colours them for a terminal. In a file the colour codes are noise.
-_TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 # ── CLI ──────────────────────────────────────────────────────────────
@@ -183,16 +178,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 # ── Logging ──────────────────────────────────────────────────────────
 
-class _RedactingFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        return _URL_SECRET.sub(r"\1<redacted>", super().format(record))
-
-
-class _FileFormatter(_RedactingFormatter):
-    def format(self, record: logging.LogRecord) -> str:
-        return _TERMINAL_COLOUR.sub("", super().format(record))
-
-
 def _default_log_file() -> Path:
     return Path.home() / ".cyber-controller" / "logs" / "cyber-controller.log"
 
@@ -205,16 +190,11 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
 
     # Console handler
     console = logging.StreamHandler(sys.stderr)
-    console.setFormatter(_RedactingFormatter(_LOG_FORMAT, datefmt=_LOG_DATE))
+    console.setFormatter(LogLineFormatter(_LOG_FORMAT, datefmt=_LOG_DATE, colour=True))
     root.addHandler(console)
 
     # In-memory ring buffer so Help ▸ Report a Bug can attach recent logs (redacted). Session-only.
-    try:
-        from src.core.diagnostics import install_ring_handler
-
-        install_ring_handler()
-    except Exception:  # noqa: BLE001 — diagnostics capture must never block startup
-        pass
+    install_ring_handler()
 
     # The log file. It is a diagnostic sink, so a path the process cannot create (its
     # parent is a regular file, it is itself a directory, its drive does not exist, or Python
@@ -232,7 +212,7 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
                         log_file, exc)
             return None
         # A file outlives the day it was written on, so its lines carry the date as well.
-        fh.setFormatter(_FileFormatter(_LOG_FORMAT))
+        fh.setFormatter(LogLineFormatter(_LOG_FORMAT))
         root.addHandler(fh)
         return fh
     return None

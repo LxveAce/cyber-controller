@@ -237,3 +237,40 @@ def test_terminal_colour_codes_are_not_written_to_the_file(root_logger, tmp_path
     text = _log_text(handler)
     assert '"GET /missing HTTP/1.1" 404 -' in text
     assert "\x1b" not in text
+
+
+# The ring that a report is made from takes out what the file takes out.
+
+def _ring_lines_after(setup):
+    from src.core import diagnostics
+
+    ring = diagnostics.install_ring_handler()
+    before = len(ring.records())
+    setup()
+    return ring.records()[before:]
+
+
+def test_the_ring_and_the_file_keep_no_sign_in_token_or_session_id(root_logger, tmp_path):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    line = logging.getLogger("tests.log-line")
+
+    def write():
+        line.info(REQUEST, "POST /socket.io/?EIO=4&sid=abc&x=1 HTTP/1.1", 200, "-")
+        line.info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
+
+    ring = _ring_lines_after(write)
+    text = _log_text(handler)
+    assert len(ring) == 2 and "sid=<redacted>&x=1" in ring[0] and "token=<redacted>" in ring[1]
+    assert "abc" not in "\n".join(ring)
+    assert "sid=<redacted>&x=1" in text and "token=<redacted>" in text and "abc" not in text
+
+
+def test_colour_codes_reach_neither_the_ring_nor_the_file_and_stay_on_the_console(
+        root_logger, tmp_path, capsys):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    coloured = "\x1b[31m\x1b[1mGET /missing HTTP/1.1\x1b[0m"
+
+    ring = _ring_lines_after(lambda: logging.getLogger("tests.log-line").info(coloured))
+    assert len(ring) == 1 and ring[0].endswith(" GET /missing HTTP/1.1")
+    assert "\x1b[" not in _log_text(handler)
+    assert coloured in capsys.readouterr().err
