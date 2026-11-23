@@ -340,6 +340,9 @@ def _build_not_an_app(name: str, found: str) -> str:
 _NO_APP_ALONE = ("Nothing was written. This firmware comes as one whole image, so there is no "
                  "app alone to write. Flash it in full.")
 
+_NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed with the whole flash "
+                        "erased first. Ask for a full flash, or leave the erase out.")
+
 
 @dataclass
 class FirmwareProfile:
@@ -707,13 +710,10 @@ class FlashEngine:
         #: What every exit before the write answers with: the flash failed, nothing was written.
         unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
-        # A requested full erase is part of the write. Refusal here or by esptool leaves the
-        # flash intact.
-        options = self._write_options(profile, on_line)
-
         # A local merged image can also boot-loop on a smaller board. Apply the same size check
         # as for downloads.
         if profile.local_path:
+            options = self._write_options(profile, on_line)
             custom = flash_core.get_profile("custom")
             image = self._merged_image(
                 getattr(custom, "image_model", None), profile.local_path, chip)
@@ -731,8 +731,17 @@ class FlashEngine:
             return unwritten
         core = flash_core.get_profile(core_id)
         mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
+        if mode == "app" and profile.erase_first:
+            return self._refused(
+                progress, _NO_ERASE_FOR_AN_APP, chip=chip,
+                mode="app" if core.image_model == flash_core.IMAGE_MULTI else "",
+                try_mode="full" if core.has_boot_chain(chip) else "")
         if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
             return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
+
+        # A requested full erase is part of the write. Refusal here or by esptool leaves the
+        # flash intact.
+        options = self._write_options(profile, on_line)
 
         try:
             on_line(f"[release] fetching latest {core_id} release...")
