@@ -1422,6 +1422,8 @@ class FlashEngine:
             name = os.path.basename(build.get("zip_member") or build["name"])
             try:
                 path = flash_core.download_variant_image(build, flash_core.cache_dir(), on_line)
+            except flash_core.downloads.Refused as refused:
+                return self._refused(progress, str(refused))
             except Exception as exc:
                 on_line(f"[{backend}] download failed: {exc}")
                 return self._refused(progress, _not_downloaded(build["name"], exc))
