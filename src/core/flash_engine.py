@@ -455,6 +455,29 @@ def _builds_named(cands, requested: str) -> list:
     return [build for build in cands if pieces.search(build.get("name", "").lower())]
 
 
+def _one_build_for(boards: str) -> str:
+    return (f"Nothing was written. This firmware's one build here is for {boards}. Name it to "
+            "flash it.")
+
+
+#: The keys of a board that name the file of the release it takes.
+_BOARD_FILES = ("dfu_package", "uf2_asset")
+
+
+def _boards_of(build: dict, profile: "FirmwareProfile") -> tuple[list[str], list[str]]:
+    """The names of *profile*'s boards of *build*'s chip that take it, and of those that take
+    another file or are flashed with another tool."""
+    takes: list[str] = []
+    others: list[str] = []
+    for board in profile.boards:
+        if board.get("chip") != build.get("chip"):
+            continue
+        its = (board.get("backend", profile.backend) == profile.backend
+               and all(board.get(key) in (None, build["name"]) for key in _BOARD_FILES))
+        (takes if its else others).append(board.get("name", ""))
+    return takes, others
+
+
 def _choose_one_of(count: int, chip: str) -> str:
     named = f" for {flash_core.chip_label(chip)}" if chip else ""
     return (f"Nothing was written yet. This firmware has {count} builds{named}. Choose the one "
@@ -1544,7 +1567,9 @@ class FlashEngine:
         The rule is :meth:`_build_for_board`'s: a build that was named has to be among the
         builds, the one build is taken, and where there are several the flash ends and gives
         them back to choose from. These backends cannot ask a board what it is, so the builds
-        are those for the chip the profile names, and all of them where it names none.
+        are those for the chip the profile names, and all of them where it names none. For
+        the same reason the one build is not taken unnamed where another board of its chip
+        takes another file or another tool (``_boards_of``): the board could be that one.
         """
         chip = profile.chip if profile.chip not in ("", "auto") else ""
         builds = core.variants_for_chip(assets, chip) if chip else list(assets)
@@ -1557,6 +1582,12 @@ class FlashEngine:
                 return self._refused(progress, _not_a_build_of_this_firmware(profile.variant),
                                      choose_from=builds)
         elif len(builds) == 1:
+            takes, others = _boards_of(builds[0], profile)
+            if takes and others:
+                on_line(f"[variant] {builds[0]['name']} is for {', '.join(takes)}, and not for "
+                        f"{', '.join(others)}")
+                return self._refused(progress, _one_build_for(" or ".join(takes)), chip=chip,
+                                     choose_from=builds)
             on_line(f"[variant] {builds[0]['name']} (the only build)")
             return builds[0]
         elif builds:

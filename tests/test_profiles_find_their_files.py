@@ -341,14 +341,45 @@ def test_whad_butterfly_finds_its_package_for_the_nordic_dongle_alone(monkeypatc
         ("butterfly-fwupgrade.zip", "nrf52840")]
 
 
-def test_whad_butterfly_hands_nrfutil_its_package(monkeypatch, tools, tmp_path):
+@pytest.mark.parametrize("asked", ["butterfly-fwupgrade.zip", "fwupgrade"])
+def test_whad_butterfly_named_hands_nrfutil_its_package(monkeypatch, tools, tmp_path, asked):
     from tests.tool_file_vectors import nrf_package
 
     package = nrf_package(tmp_path / "made.zip").read_bytes()
     serve(monkeypatch, served("whad_butterfly", {"butterfly-fwupgrade.zip": package}))
 
-    assert flash("whad_butterfly") == FlashOutcome(True, wrote=True)
+    assert flash("whad_butterfly", asked) == FlashOutcome(True, wrote=True)
     nrfutil_was_handed(tools, package)
+
+
+def test_whad_butterfly_with_no_build_named_is_not_handed_to_the_mdk_dongle(monkeypatch, tools):
+    """Its one build is the Nordic dongle's package. The MDK dongle, also nRF52840, takes
+    another file with another tool."""
+    serve(monkeypatch, served("whad_butterfly", {}))
+
+    outcome = flash("whad_butterfly")
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. This firmware's one build here is for Nordic "
+                       "nRF52840 Dongle (PCA10059). Name it to flash it.",
+        wrote=False, chip="nrf52840",
+        choose_from=({"name": "butterfly-fwupgrade.zip", "label": "butterfly-fwupgrade.zip"},))
+    assert tools.started == []
+
+
+def test_a_board_of_the_chip_with_another_file_or_another_tool_is_not_the_builds():
+    profile = FirmwareProfile(backend="nrf_dfu", boards=[
+        {"name": "names it", "chip": "nrf52840", "dfu_package": "fw.zip"},
+        {"name": "names nothing", "chip": "nrf52840"},
+        {"name": "another file", "chip": "nrf52840", "dfu_package": "other.zip"},
+        {"name": "another uf2 file", "chip": "nrf52840", "uf2_asset": "fw.uf2"},
+        {"name": "another tool", "chip": "nrf52840", "backend": "uf2"},
+        {"name": "the same tool", "chip": "nrf52840", "backend": "nrf_dfu"},
+        {"name": "another chip", "chip": "rp2040", "backend": "uf2"}])
+
+    assert flash_engine._boards_of({"name": "fw.zip", "chip": "nrf52840"}, profile) == (
+        ["names it", "names nothing", "the same tool"],
+        ["another file", "another uf2 file", "another tool"])
 
 
 def test_rnode_on_the_nrf52840_finds_the_three_packages_its_boards_name(monkeypatch):
