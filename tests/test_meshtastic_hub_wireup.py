@@ -236,6 +236,23 @@ def test_mesh_ports_leave_out_a_board_that_is_not_a_live_meshtastic_node(request
     assert hub.mesh_ports() == ["COM-LIVE"]
 
 
+def test_mesh_ports_leave_out_a_port_whose_device_or_connection_is_not_the_backends(request):
+    hub = _bare_hub(request)
+    for port in ("COM-LIVE", "COM-NEW-RECORD", "COM-NEW-CONN", "COM-OTHER-BACKEND"):
+        _plug(hub, port)
+    # A new record for the port, added without a new connection: the backend was made for
+    # the device that was there.
+    hub.dm.add_device(Device("COM-NEW-RECORD", firmware="meshtastic"))
+    # Another connection on the port, put there without the hub being told.
+    with hub.dm._lock:
+        hub.dm._connections["COM-NEW-CONN"] = _FakeConn("COM-NEW-CONN")
+    # The connection carries a backend that is not the hub's.
+    hub.dm.get_connection("COM-OTHER-BACKEND").mesh_backend = object()
+    assert hub.mesh_ports() == ["COM-LIVE"]
+    for port in ("COM-NEW-RECORD", "COM-NEW-CONN", "COM-OTHER-BACKEND"):
+        assert hub.mesh_snapshot(port) is None, port
+
+
 def test_mesh_ports_are_empty_once_the_hub_is_fenced(request):
     hub = _bare_hub(request)
     _plug(hub, "COM-LIVE")

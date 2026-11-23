@@ -446,6 +446,13 @@ def test_counts_leave_out_the_own_row_and_rows_not_heard_directly():
         "nodes_known": 5, "heard_directly": 2}
 
 
+@pytest.mark.parametrize("bad_num", [None, True, 8.0, "8", -1, 2 ** 32])
+def test_a_row_with_no_valid_node_number_is_not_counted(bad_num):
+    rows = [_row(), _row(num=8, hops_away=0), _row(num=bad_num, hops_away=0)]
+    assert build_status(_p(_snap(nodes=rows)), now=NOW)["mesh"] == {
+        "nodes_known": 1, "heard_directly": 1}
+
+
 def test_a_standalone_snapshot_is_admitted_by_its_confirmed_inventory():
     standalone = _snap(config_status=_cfg(inventory_confirmed=True))
     del standalone["bootstrap_status"]
