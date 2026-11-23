@@ -228,7 +228,8 @@ def test_a_built_in_scan_is_labelled_and_described(tmp_path, engine):
     assert plain.label == "Built-in scan" and named.label == "Lab bench"
     assert plain.command == "what the engine says it ran"
     assert named.targets == ["10.0.0.0/30"]
-    assert engine.calls[0]["scan_id"] == plain.id
+    # Both scans are over, so both calls are noted, and either thread may have called first.
+    assert sorted(call["scan_id"] for call in engine.calls) == sorted([plain.id, named.id])
 
 
 def test_a_running_scan_cannot_be_deleted_and_a_finished_one_can(tmp_path, engine):
