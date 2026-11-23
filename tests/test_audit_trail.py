@@ -175,7 +175,7 @@ def test_a_new_log_holds_no_older_records_and_neither_does_one_that_was_cleared(
     assert AuditTrail().holds_older_records() is False, "a trail in memory"
 
 
-def test_older_records_that_the_limit_pushed_out_are_no_longer_said_to_be_there(path):
+def test_older_records_are_still_said_to_be_there_when_the_log_is_full(path):
     path.write_bytes(old_record("serial_command"))
     trail = small(path, kept=1)
     assert trail.holds_older_records() is True
@@ -183,7 +183,7 @@ def test_older_records_that_the_limit_pushed_out_are_no_longer_said_to_be_there(
     for number in range(60):
         trail.record("flash", {"n": number})
 
-    assert trail.holds_older_records() is False
+    assert trail.holds_older_records() is True
 
 
 @pytest.mark.parametrize("since", ["", "not a time", "2030-01-01T00:00:00"],
@@ -272,16 +272,18 @@ def test_a_full_file_is_set_aside_and_the_chain_runs_on_into_the_new_one(path):
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_only_so_many_old_files_are_kept_and_the_rest_still_verifies(path):
+def test_a_full_log_deletes_no_file_and_keeps_its_first_record(path):
     trail = small(path, kept=2)
     for number in range(200):
         trail.record("flash", {"n": number})
 
     assert [file.name for file in trail.files()] == [
         "audit-trail.2.jsonl", "audit-trail.1.jsonl", "audit-trail.jsonl"]
-    assert trail.size() < 3 * 2600
+    first = json.loads((path.parent / "audit-trail.2.jsonl").read_bytes().split(b"\n")[0])
+    assert first["action"] == "flash" and first["details"] == {"n": 0}
+    assert trail.size() < 3 * 2600, "the log went past its limit"
     kept = [entry.details["n"] for entry in trail.entries if entry.action == "flash"]
-    assert kept == list(range(kept[0], 200)) and kept[0] > 0, "the newest records are the ones kept"
+    assert kept == list(range(len(kept))) and len(kept) < 200, "the first records are the ones kept"
     assert trail.verify_integrity() == (True, -1)
     assert AuditTrail(path, max_bytes=2000, kept_files=2).verify_integrity() == (True, -1)
 

@@ -13,8 +13,9 @@ share, after the last hash has been read from the end of the file. So the app, a
 a terminal and the gate itself, which decides before the app is built, all write one chain.
 
 The file has a limit. At ``MAX_BYTES`` it is set aside as ``<name>.1.jsonl`` and a new one is
-started, whose first record continues the chain from the last hash of the file before it.
-``KEPT_FILES`` old files are kept and the oldest is deleted.
+started, whose first record continues the chain from the last hash of the file before it. Once
+``KEPT_FILES`` old files are there and the file is at its limit, the log is full: no file is
+deleted, and nothing more is written.
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -325,20 +326,24 @@ class AuditTrail:
                 log.warning("The last record of %s could not be read", path)
         return _GENESIS_HASH
 
-    def _set_aside_if_full(self) -> None:
-        """At the limit, the file becomes ``.1`` and the older ones move up. The new file's first
-        record continues the chain."""
+    def _room(self) -> bool:
+        """Whether the file takes another record. At the limit the file becomes ``.1`` and the
+        older ones move up, and the new file's first record continues the chain. When the
+        oldest place is taken nothing is moved: the log is full."""
         path = self._persist_path
         assert path is not None
         if path.stat().st_size < self._max_bytes:
-            return
+            return True
+        if self._older(self._kept_files).exists():
+            return False
         last = self._head_hash()
-        for number in range(self._kept_files - 1, 0, -1):   # the oldest is replaced, and so gone
+        for number in range(self._kept_files - 1, 0, -1):
             if self._older(number).exists():
                 os.replace(self._older(number), self._older(number + 1))
         os.replace(path, self._older(1))
         self._write(path, AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name},
                                      last))
+        return True
 
     @staticmethod
     def _now() -> str:
@@ -373,7 +378,8 @@ class AuditTrail:
                             torn = fh.read(1) != b"\n"
                         if torn:    # another process died in the middle of its append
                             self._mend_torn_tail(self._persist_path)
-                        self._set_aside_if_full()
+                        if not self._room():
+                            return AuditEntry(self._now(), action, details, _GENESIS_HASH)
                     entry = AuditEntry(self._now(), action, details, self._head_hash())
                     self._write(self._persist_path, entry)
                     return entry
