@@ -336,7 +336,7 @@ def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards
     """The test does not open the file: another program may hold it for a moment (a scanner
     looks at every new file), and then the test's own read is the one that is refused. It takes
     what the store was handed and that the store's write was taken, from the stand-in."""
-    ticks = [0.0]
+    ticks = [100.0]
     service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW,
                            clock=lambda: ticks[0])
     saves = sighting_saves(service.store)
@@ -347,7 +347,7 @@ def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards
         wait_until(lambda: seen(service, started.id))
         assert saves.handed == [], "written before the time between two saves had passed"
 
-        ticks[0] = service_module.HOSTS_SAVE_INTERVAL_S
+        ticks[0] = 100.0 + service_module.HOSTS_SAVE_INTERVAL_S
         boards.hear("SIM7", *station_row())
 
         wait_until(lambda: saves.written == [2])

@@ -382,6 +382,25 @@ def test_hosts_that_stay_refused_are_said_and_tried_again_once_in_an_interval(
     wait_for(service, scan_id, "done")
 
 
+def test_the_first_save_of_a_scan_comes_one_interval_after_its_start(tmp_path, engine, waits):
+    ticks = [100.0]
+    service = make(tmp_path, engine, clock=lambda: ticks[0])
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: len(scan.hosts))
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+
+    an_engine_finds(service, started.id, "10.0.0.1")        # at the moment of the start
+    ticks[0] = 100.0 + service_module.HOSTS_SAVE_INTERVAL_S - 1
+    an_engine_finds(service, started.id, "10.0.0.2")
+
+    assert writes.handed == [], "written before the time between two saves had passed"
+
+    ticks[0] = 100.0 + service_module.HOSTS_SAVE_INTERVAL_S
+    an_engine_finds(service, started.id, "10.0.0.3")
+
+    assert writes.written == [3]
+
+
 def test_the_interval_of_saves_is_counted_from_the_start_of_an_attempt(tmp_path, engine, waits):
     ticks = [100.0]
 
