@@ -17,11 +17,16 @@ at the start of the password or before it and never after.
 
 Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
 command that is in no table and names no secret is recorded as typed.
+
+``password_start`` asks the same tables of a line that holds commands among other words, as a log
+line does: a diagnostics report takes a password out with it.
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from itertools import takewhile
 
@@ -30,6 +35,10 @@ from src.protocols import get_protocol, list_protocols
 REMOVED = "[removed]"
 #: A placeholder of a command table with one of these names stands for a password.
 SECRET_NAMES = frozenset({"password", "pwd", "pass", "passphrase", "psk", "token"})
+#: The words that say a secret follows them, as a whole name or as a part of one between ``_``
+#: and ``-``: ``ap_psk`` and ``X-Auth-Token`` are read so. A diagnostics report reads the same.
+SECRET_WORDS = SECRET_NAMES | {"passwd", "secret", "key", "apikey", "sid", "cookie", "auth",
+                               "authorization"}
 #: Commands that carry a password and are in no table: the answer to a Dead Man's Switch gate,
 #: and the ESP-AT command that joins a network.
 ALSO = ("unlock <password>", 'AT+CWJAP="<ssid>","<pwd>"')
@@ -37,11 +46,13 @@ ALSO = ("unlock <password>", 'AT+CWJAP="<ssid>","<pwd>"')
 #: counted from the start), and how many fields after that the password comes.
 Rule = tuple[tuple[str, ...], str | None, int]
 
-_SAID = SECRET_NAMES | {"passwd", "secret", "key"}
 _PLACEHOLDER = re.compile(r"[<\[]([^<>\[\]]*)[>\]]")
 _NAME = re.compile(r"-{0,2}[A-Za-z][A-Za-z0-9_-]*")
 _WORD = re.compile(r"\S+")
 _AT = re.compile(r"\s*AT\+", re.IGNORECASE)
+#: A field of a line that is read for commands anywhere in it: split at spaces, commas and equals
+#: signs, so that an AT command is read wherever it stands.
+_PART = re.compile(r"[^\s,=]+")
 
 
 def _fields(line: str) -> list[tuple[int, str]]:
@@ -64,7 +75,8 @@ def _holds_password(field: str) -> bool:
 
 def _names_a_secret(word: str) -> bool:
     """Whether *word* is a flag or the name of a setting that says a secret follows it."""
-    return bool(_NAME.fullmatch(word)) and not _SAID.isdisjoint(re.split("[_-]+", word.lower()))
+    return bool(_NAME.fullmatch(word)) and not SECRET_WORDS.isdisjoint(
+        re.split("[_-]+", word.lower()))
 
 
 def rule_for(template: str) -> Rule | None:
@@ -95,22 +107,42 @@ def _rules() -> frozenset[Rule]:
     return frozenset(filter(None, map(rule_for, (*templates, *ALSO))))
 
 
+def _table_starts(fields: list[tuple[int, str]], begins: Iterable[int]) -> Iterator[int]:
+    """Where a password starts in each command of the tables that begins at one of *begins*, an
+    index of *fields*. A flag is looked for after the command's start."""
+    words = [text.lower() for _start, text in fields]
+    flags: dict[str, list[int]] = {}
+    for begin in begins:
+        for head, flag, offset in _rules():
+            if tuple(words[begin:begin + len(head)]) != head:
+                continue
+            if flag is None:
+                at = begin + offset
+            else:
+                if flag not in flags:
+                    flags[flag] = [index for index, word in enumerate(words) if word == flag]
+                after = bisect(flags[flag], begin)
+                if after == len(flags[flag]):
+                    continue
+                at = flags[flag][after] + offset
+            if at < len(fields):
+                yield fields[at][0]
+
+
+def password_start(line: str) -> int | None:
+    """Where the first password in *line* starts, a command of the tables beginning at any of its
+    words. The line is split at commas and equals signs as well as spaces, so the cut falls at the
+    start of the password or before it, never after."""
+    fields = [(found.start(), found.group()) for found in _PART.finditer(line)]
+    firsts = {head[0] for head, _flag, _offset in _rules()}
+    begins = [index for index, (_start, text) in enumerate(fields) if text.lower() in firsts]
+    return min(_table_starts(fields, begins), default=None)
+
+
 def _cut(command: str) -> int | None:
     """Where the first password in *command* starts, or None."""
     fields = _fields(command)
-    words = [text.lower() for _start, text in fields]
-    starts = []
-    for head, flag, offset in _rules():
-        if tuple(words[:len(head)]) != head:
-            continue
-        if flag is None:
-            at = offset
-        elif flag in words:
-            at = words.index(flag) + offset
-        else:
-            continue
-        if at < len(fields):
-            starts.append(fields[at][0])
+    starts = list(_table_starts(fields, (0,)))
     for index, (start, text) in enumerate(fields):
         name, equals, value = text.partition("=")
         if not _names_a_secret(name):

@@ -112,6 +112,11 @@ def test_a_password_is_taken_out_however_the_command_is_typed(command, recorded)
     ("ap api_secret=hunter2", "ap api_secret=[removed]"),
     ("ap password= hunter2", "ap password= [removed]"),
     ("token hunter2", "token [removed]"),
+    ("link --auth hunter2", "link --auth [removed]"),
+    ("link --cookie hunter2", "link --cookie [removed]"),
+    ("link --sid hunter2", "link --sid [removed]"),
+    ("link --apikey hunter2", "link --apikey [removed]"),
+    ("link authorization=hunter2", "link authorization=[removed]"),
 ], ids=lambda value: value if "[removed]" not in value else "")
 def test_what_follows_a_word_that_names_a_secret_is_taken_out_on_any_firmware(command, recorded):
     assert without_secrets(command) == (recorded, True)

@@ -19,8 +19,9 @@ from re import _parser as sre_parse
 
 import pytest
 
-from src.core import redaction
+from src.core import command_secrets, redaction
 from src.core.redaction import Known, Redacted, redact
+from tests.test_command_secrets import WITH_A_PASSWORD, typed
 
 
 def _here(monkeypatch, *, home, environment, login, node, hostname):
@@ -218,8 +219,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("{'password':'hunter2'}", "{'password':'<secret>'}", {"secret": 1}),
     ('"password" : "two words", next', '"password" : "<secret>", next', {"secret": 1}),
     ('{"psk": "say \\"hi\\" twice"}', '{"psk": "<secret>"}', {"secret": 1}),
-    ("connect --password hunter2 --ssid x", "connect --password <secret> --ssid x",
-     {"secret": 1}),
+    ("connect --password hunter2 --ssid x", "connect --password <secret>", {"secret": 1}),
     ("ap -psk hunter2", "ap -psk <secret>", {"secret": 1}),
     ("--wifi-password=hunter2", "--wifi-password=<secret>", {"secret": 1}),
     ("psk=hunter2", "psk=<secret>", {"secret": 1}),
@@ -272,6 +272,38 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("text, out", [
+    ("join -a 0 -p hunter2", "join -a 0 -p <secret>"),
+    ("wifi add HomeNet hunter2", "wifi add HomeNet <secret>"),
+    ("unlock hunter2", "unlock <secret>"),
+    ('AT+CWJAP="HomeNet","hunter2"', 'AT+CWJAP="HomeNet",<secret>'),
+    ("wigle API AIDabc123:tok123abc", "wigle API <secret>"),
+    ("sent to the board: JOIN -A 0 -P hunter2 two words",
+     "sent to the board: JOIN -A 0 -P <secret>"),
+    ('sent AT+CWSAP = "HomeNet", "hunter2",5,3', 'sent AT+CWSAP = "HomeNet", <secret>'),
+    ("apcred HomeNet hunter2\njoin -a 0", "apcred HomeNet <secret>\njoin -a 0"),
+    ("join -a 0 and later -p hunter2", "join -a 0 and later -p <secret>"),
+])
+def test_the_password_of_a_command_the_app_knows_goes_to_the_end_of_its_line(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("firmware, entry", WITH_A_PASSWORD,
+                         ids=[f"{firmware}: {entry}" for firmware, entry in WITH_A_PASSWORD])
+def test_every_command_of_the_tables_that_carries_a_password_loses_it(firmware, entry):
+    text = f"12:00:01 sent to the board: {typed(entry)}"
+    done = redact(text, Known())
+    assert "hunter2" not in done.text and "spaces" not in done.text
+    assert done.text.startswith("12:00:01 sent to the board: ")
+
+
+@pytest.mark.parametrize("word", sorted(command_secrets.SECRET_WORDS))
+def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
+    assert command_secrets.without_secrets(f"link --{word} hunter2") == (
+        f"link --{word} [removed]", True)
+    check(f"link --{word} hunter2", Known(), f"link --{word} <secret>", {"secret": 1})
 
 
 @pytest.mark.parametrize("text", [
@@ -453,12 +485,12 @@ _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" *
          ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000, "a@" * 20000,
          "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000,
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
-         "zzzz000" * 6000]
+         "zzzz000" * 6000, "join " * 8000, "join=" * 8000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
                "-----BEGIN PRIVATE KEY", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
                "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
                "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
-               "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000"]
+               "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a"]
 
 
 def _near_misses() -> str:
