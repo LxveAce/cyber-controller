@@ -227,6 +227,14 @@ def _echo_routed(device_port: str, cmd: str) -> None:
         pass
 
 
+def _log_sent(what: str, port: str, line: str) -> None:
+    """Write that *line* went to *port*. The line carries the target's values, a network's name
+    among them, and INFO reaches the log file and the recent-log buffer: it gets the first word."""
+    first_word = line.partition(" ")[0]
+    log.info("%s sent to %s: %s", what, port, first_word)
+    log.debug("%s sent to %s in full: %s", what, port, line)
+
+
 def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
     bytes on the port."""
@@ -321,14 +329,14 @@ def execute_action(
     with device_manager.hold(device_port, binding):
         # Send pre-commands (e.g., "select -a 0")
         for pre_cmd in action.pre_commands:
-            log.info("Pre-command -> %s: %s", device_port, pre_cmd)
             device_manager.send_text(device_port, pre_cmd, origin=origin, bound=binding)
+            _log_sent("Pre-command", device_port, pre_cmd)
             _echo_routed(device_port, pre_cmd)
 
         # Send main command
-        log.info("Action -> %s: %s", device_port, action.command_template)
         device_manager.send_text(device_port, action.command_template, origin=origin,
                                  bound=binding)
+        _log_sent("Action", device_port, action.command_template)
         _echo_routed(device_port, action.command_template)
 
     # Publish event if event_bus provided
