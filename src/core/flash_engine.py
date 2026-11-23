@@ -491,6 +491,23 @@ def _uf2_copy_stopped(drive: str, why) -> str:
             f"board. The system said: {why}")
 
 
+@contextmanager
+def _scratch_folder(prefix: str):
+    """A folder that only this flash has, removed when the work in it ends, however it ends.
+    One that the system does not let go of is left, and that is logged: it changes nothing of
+    what was written."""
+    folder = tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield folder
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            # A scanner can hold a file open just after a tool read it.
+            log.warning("the folder %s of a flash could not be removed, and is left", folder,
+                        exc_info=True)
+
+
 class _Ready(NamedTuple):
     """A tool that is there and the file it is to be handed."""
 
@@ -1450,7 +1467,7 @@ class FlashEngine:
         ready = self._tool_and_file("qflipper", profile, progress, on_line)
         if isinstance(ready, FlashOutcome):
             return ready
-        with tempfile.TemporaryDirectory(prefix="cc-flipper-fw-") as scratch:
+        with _scratch_folder("cc-flipper-fw-") as scratch:
             try:
                 dfu = qflipper_tool.extract_firmware_dfu(ready.path, scratch)
             except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
@@ -1577,31 +1594,27 @@ class FlashEngine:
         if isinstance(ready, FlashOutcome):
             return ready
         tool, pkg_path = ready.tool, ready.path
-        pkg_tmp_dir = None
-        if ready.kind == firmware_file.INTEL_HEX:
-            built = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, on_line)
-            if not built:
-                return self._refused(progress, _no_package_made_of(ready.name))
-            pkg_path = built
-            pkg_tmp_dir = os.path.dirname(built)  # unique mkdtemp dir, cleaned up below
-        baud = profile.raw.get("nrf_dfu_baud", 115200)
-        if "adafruit" in os.path.basename(tool).lower():
-            argv = [tool, "dfu", "serial", "-pkg", pkg_path, "-p", port, "-b", str(baud)]
-            fc = profile.raw.get("nrf_dfu_flow_control")
-            if fc is not None:
-                argv += ["-fc", str(fc)]
-        else:
-            # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
-            argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
-        try:
+        # A folder of this flash's own, not a shared fixed name: flashes on several ports run at
+        # once, and one could read or overwrite another's package and write the wrong firmware.
+        with _scratch_folder("cc_nrf_dfu_") as scratch:
+            if ready.kind == firmware_file.INTEL_HEX:
+                pkg_path = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, scratch, on_line)
+                if not pkg_path:
+                    return self._refused(progress, _no_package_made_of(ready.name))
+            baud = profile.raw.get("nrf_dfu_baud", 115200)
+            if "adafruit" in os.path.basename(tool).lower():
+                argv = [tool, "dfu", "serial", "-pkg", pkg_path, "-p", port, "-b", str(baud)]
+                fc = profile.raw.get("nrf_dfu_flow_control")
+                if fc is not None:
+                    argv += ["-fc", str(fc)]
+            else:
+                # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
+                argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
             rc = flash_core._run_stream(argv, on_line)
-        finally:
-            if pkg_tmp_dir:
-                shutil.rmtree(pkg_tmp_dir, ignore_errors=True)
         return self._tool_ended(rc, tool, progress)
 
     def _nrf_dfu_pkg_from_hex(
-        self, tool: str, hex_path: str, cfg: dict, on_line: Callable[[str], None]
+        self, tool: str, hex_path: str, cfg: dict, out_dir: str, on_line: Callable[[str], None]
     ) -> str | None:
         """Build a Nordic DFU ``.zip`` from a raw ``.hex`` via the tool's pkg-generate step.
 
@@ -1610,13 +1623,10 @@ class FlashEngine:
         signed ``.zip`` package — so we wrap the hex first. ``cfg`` is the profile's
         ``nrf_dfu_pkg_generate`` block: ``hw_version`` (default 52), ``sd_req`` (SoftDevice
         requirement, default ``0x00`` = no SoftDevice). Classic Nordic ``nrfutil`` and the
-        ``adafruit-nrfutil`` fork spell this command differently, so we branch on the tool. Returns
-        the package path, or ``None`` (never a false success) if the generate step fails.
+        ``adafruit-nrfutil`` fork spell this command differently, so we branch on the tool. The
+        package is made in *out_dir*. Returns the package path, or ``None`` (never a false
+        success) if the generate step fails.
         """
-        # Unique per-invocation dir, NOT a shared fixed name: the engine flashes DIFFERENT ports in
-        # parallel, so a fixed cc_nrf_dfu_pkg.zip lets one flash clobber/read another's package — a
-        # spurious failure or, worse, the WRONG firmware written. _flash_nrf_dfu removes this dir.
-        out_dir = tempfile.mkdtemp(prefix="cc_nrf_dfu_")
         out_zip = os.path.join(out_dir, "pkg.zip")
         hw = str(cfg.get("hw_version", 52))
         sd = str(cfg.get("sd_req", "0x00"))

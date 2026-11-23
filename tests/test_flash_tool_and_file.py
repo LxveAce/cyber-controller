@@ -1343,3 +1343,74 @@ def test_a_uf2_copy_writes_the_bytes_and_not_the_times_of_the_file(rig, monkeypa
     copy = folders[0] / "fw.uf2"
     assert copy.read_bytes() == uf2_file()
     assert copy.stat().st_mtime > long_ago + 86400
+
+
+# -- the scratch folder of a flash ----------------------------------------------------------------
+
+def a_flipper_build(rig) -> None:
+    rig.programs["qFlipper-cli"] = "/usr/bin/qFlipper-cli"
+    rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
+
+
+def a_hex_build_for_nrfutil(rig) -> None:
+    all_tools(rig)
+    rig.build("sniffer.hex", INTEL_HEX)
+
+
+def ended_by(rig, monkeypatch, code) -> None:
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
+                        or code)
+
+
+NRF_FROM_HEX = {"raw": {"nrf_dfu_pkg_generate": {"hw_version": 52}}}
+SCRATCH_ENDS = {
+    "a qflipper flash": (a_flipper_build, "qflipper", {"chip": "stm32wb55"}, 0),
+    "a qflipper flash that failed": (a_flipper_build, "qflipper", {"chip": "stm32wb55"}, 1),
+    "an nrfutil flash of a package it made": (a_hex_build_for_nrfutil, "nrf_dfu", NRF_FROM_HEX, 0),
+    "a package nrfutil could not make": (a_hex_build_for_nrfutil, "nrf_dfu", NRF_FROM_HEX, 2),
+    "an nrfutil that could not be started": (a_hex_build_for_nrfutil, "nrf_dfu", NRF_FROM_HEX,
+                                             127),
+}
+
+
+@pytest.mark.parametrize("end", sorted(SCRATCH_ENDS))
+def test_every_way_a_flash_ends_removes_its_scratch_folder(rig, monkeypatch, end):
+    import tempfile
+
+    build, backend, profile, code = SCRATCH_ENDS[end]
+    build(rig)
+    ended_by(rig, monkeypatch, code)
+    temp = rig.tmp / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    rig.flash(backend, **profile)
+
+    assert rig.started and os.listdir(temp) == []
+
+
+@pytest.mark.parametrize("end", ["a qflipper flash", "an nrfutil flash of a package it made"])
+def test_a_scratch_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
+        rig, monkeypatch, caplog, end):
+    """A scanner can hold a file open just after a tool read it."""
+    import logging
+    import shutil
+
+    build, backend, profile, _code = SCRATCH_ENDS[end]
+    build(rig)
+    real_rmtree, left = shutil.rmtree, []
+
+    def held(path, *args, **options):
+        left.append(path)
+        raise PermissionError(13, "The process cannot access the file", path)
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.WARNING, flash_engine.__name__):
+        patched.setattr(shutil, "rmtree", held)
+        outcome = rig.flash(backend, **profile)
+    for folder in left:
+        real_rmtree(folder)
+
+    assert outcome == FlashOutcome(True, wrote=True)
+    assert len(left) == 1
+    assert [record.getMessage() for record in caplog.records] == [
+        f"the folder {left[0]} of a flash could not be removed, and is left"]

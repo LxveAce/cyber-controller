@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 
 # ── E1: sudo-dd verify drains the tail so a good non-root write is not SIGPIPE-failed ──
 
@@ -72,28 +71,28 @@ def test_verify_read_via_sudo_dd_drains_tail_so_good_write_is_not_sigpipe_failed
 # ── E2: nrf DFU package build uses a unique dir per call + is cleaned up ──
 
 def test_nrf_dfu_pkg_from_hex_uses_unique_path_per_call(monkeypatch, tmp_path):
-    from src.core import flash_core
-    from src.core.flash_engine import FlashEngine
+    from src.core import flash_core, flash_engine
+    from src.core.flash_engine import FirmwareProfile, FlashEngine
+
+    monkeypatch.setattr(FlashEngine, "_tool_and_file", lambda self, *_a, **_k: flash_engine._Ready(
+        "/usr/bin/adafruit-nrfutil", str(tmp_path / "fw.hex"), "fw.hex", "intel hex"))
+    packages = []
 
     def fake_run(argv, on_line):
-        out = argv[-1]  # out_zip is the last arg for both the adafruit and classic tool shapes
-        with open(out, "wb") as f:
-            f.write(b"PK\x03\x04")
+        if "genpkg" in argv:  # out_zip is the last arg for both the adafruit and classic shapes
+            packages.append(argv[-1])
+            with open(argv[-1], "wb") as f:
+                f.write(b"PK\x03\x04")
         return 0
 
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
-    hexf = tmp_path / "fw.hex"
-    hexf.write_text(":00000001FF\n")
+    prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="",
+                           raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
     eng = FlashEngine()
-    p1 = eng._nrf_dfu_pkg_from_hex("/usr/bin/adafruit-nrfutil", str(hexf), {}, lambda s: None)
-    p2 = eng._nrf_dfu_pkg_from_hex("/usr/bin/adafruit-nrfutil", str(hexf), {}, lambda s: None)
-    try:
-        assert p1 and p2 and p1 != p2       # each build gets its OWN dir — no shared-temp race
-        assert os.path.isfile(p1) and os.path.isfile(p2)
-    finally:
-        for p in (p1, p2):
-            if p:
-                shutil.rmtree(os.path.dirname(p), ignore_errors=True)
+    assert eng._flash_nrf_dfu("COM7", prof, None).ok and eng._flash_nrf_dfu("COM7", prof, None).ok
+
+    # each flash builds in its OWN dir — no shared-temp race
+    assert len(packages) == 2 and os.path.dirname(packages[0]) != os.path.dirname(packages[1])
 
 
 def test_flash_nrf_dfu_cleans_up_generated_pkg_dir(monkeypatch):
