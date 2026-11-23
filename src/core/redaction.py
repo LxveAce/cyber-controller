@@ -154,6 +154,41 @@ def _on_earth(first: float, second: float) -> bool:
     return (abs(first) <= 90 and abs(second) <= 180) or (abs(first) <= 180 and abs(second) <= 90)
 
 
+def _home(homes: tuple[str, ...]) -> Rule:
+    """A rule that puts ``~`` in the place of each home folder, in either slash and any case,
+    the longer first. The separator after it goes into the mark, so that what is below the home
+    folder is not read again as a path of its own."""
+    ways = sorted(map(_written, homes), key=len, reverse=True)
+    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?!\w))", re.IGNORECASE)
+
+    def rule(text: str) -> Iterator[Found]:
+        for found in pattern.finditer(text) if homes else ():
+            yield found.start(), found.end(), "~" + (found["sep"] or ""), "home"
+    return rule
+
+
+def _written(folder: str) -> str:
+    """A pattern for *folder* written with either slash, or a doubled backslash."""
+    way = r"[\\/]+".join(map(re.escape, _parts(folder)))
+    return rf"[\\/]+{way}" if folder[0] in "\\/" else way
+
+
+#: A path on a drive or a share, or under a folder of a person or of a drive that was put in,
+#: up to a space, a quote or a sign that no path holds.
+_PATH = re.compile(r"(?:(?<!\w)[A-Za-z]:[\\/]|(?<![\w\\])\\\\\w"
+                   r"|(?<![\w.])/(?:home|Users|media|mnt|run/media|Volumes)/)"
+                   r"[^\s\"'<>|*?,;:)\]}]*", re.IGNORECASE)
+_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
+
+
+def _paths(text: str) -> Iterator[Found]:
+    """Each path, as ``<path>`` with the extension of its last part."""
+    for found in _PATH.finditer(text):
+        extension = _EXTENSION.search(re.split(r"[\\/]", found.group())[-1])
+        mark = "<path>" + (extension.group() if extension else "")
+        yield found.start(), found.end(), mark, "path"
+
+
 _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("private-key", re.compile(
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
@@ -183,8 +218,8 @@ MOST_VALUES = 5000
 def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
     secrets, names, not_looked_for = _values(known)
-    rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
-             _by_value(names, NAME_LEAST, folded=True), *_AFTER_NAMES)
+    rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES, _home(known.homes),
+             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
