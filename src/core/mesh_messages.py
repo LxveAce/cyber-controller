@@ -150,7 +150,8 @@ class MessageRefused(Exception):
 
     def __init__(self, why: str) -> None:
         said = why.replace(f" {_NOTHING_SENT}", "")
-        super().__init__(f"{said} {_NOTHING_SENT}")
+        stop = "" if said.endswith(".") else "."
+        super().__init__(f"{said}{stop} {_NOTHING_SENT}")
 
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,

@@ -585,6 +585,12 @@ def test_a_refusal_of_the_device_manager_is_said_in_its_own_words_once():
     assert refused(rig) == "The connection is shut. Nothing was sent."
 
 
+def test_a_refusal_with_no_full_stop_gets_one_before_nothing_was_sent():
+    rig = a_rig()
+    rig.dm.raises = SendRefused("No active connection on COM-MSG")
+    assert refused(rig) == "No active connection on COM-MSG. Nothing was sent."
+
+
 def test_a_connection_replaced_between_the_check_and_the_write_is_told_so():
     rig = a_rig()
 
