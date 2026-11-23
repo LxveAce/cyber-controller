@@ -9,7 +9,6 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from typing import Any, Callable
 
 from src.models.target import Target, TargetType, normalize_target_key
@@ -231,21 +230,6 @@ class TargetPool:
         for payload in changed:
             self.bus.publish("target.updated", payload)
         return len(changed)
-
-    def prune(self, max_age_seconds: float = 300.0) -> int:
-        """Remove targets older than *max_age_seconds*."""
-        now = datetime.now(timezone.utc)
-        to_remove: list[str] = []
-        with self._lock:
-            for key, t in self._targets.items():
-                age = (now - t.last_seen).total_seconds()
-                if age > max_age_seconds:
-                    to_remove.append(key)
-        removed = 0
-        for key in to_remove:
-            if self.remove(key):
-                removed += 1
-        return removed
 
 
 # ── Auto Router ──────────────────────────────────────────────────────
