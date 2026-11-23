@@ -6,9 +6,9 @@ link. The two ends do not yet use the same keys: see Status below.
 
 - **[`relay/`](relay/)** — the USB-tethered gateway. Bridges the host's serial link to ESP-NOW. Holds no
   keys and does no crypto; it just moves frames. Written, not usable with the app yet.
-- **[`node/`](node/)** — the remote sensor board. Holds its own 32-byte key + `node_id`, unseals commands (dropping
-  forged or replayed frames) and seals its output with on-device AES-256-GCM. Written, not usable with the
-  app yet.
+- **[`node/`](node/)** — the remote sensor board. Holds its own 32-byte key + `node_id`, unseals
+  commands (dropping forged or replayed frames) and seals its output with on-device AES-256-GCM.
+  Written, not usable with the app yet.
 
 The wire contract both ends implement is in **[`PROTOCOL.md`](PROTOCOL.md)** — read that first. The frame it
 describes matches `src/core/node_crypto.py` byte for byte. The keys do not match yet.
