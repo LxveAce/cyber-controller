@@ -14,9 +14,11 @@ ingest branch (slice 2), the Captures table + export (slices 3-4) and the crack 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -64,9 +66,11 @@ class CaptureStore:
         # construction and rewritten atomically after every mutation. Left None (the default, and
         # what every isolated in-memory test uses) it stays purely in RAM, no disk touched.
         self._persist_path = persist_path or ""
-        self._folder_kept = False
+        self._writing_in = ""
         if self._persist_path:
             self._load()
+        if self._persist_path:
+            self._keep_where_written()
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -254,29 +258,44 @@ class CaptureStore:
         self._saved = False
         self._problem = problem
 
+    def _keep_where_written(self) -> None:
+        """Make the folder the list is written in before it takes its place, kept to the
+        person's account, once a run. The list holds every recovered key, and a file made there
+        is the person's from its first byte. In the app's own folder that is the folder itself.
+        A folder the person named keeps the rights they gave it, so the list is written in a
+        folder of its own inside it: a file that is moved keeps its rights."""
+        folder = os.path.dirname(os.path.abspath(self._persist_path))
+        if not Path(folder).resolve().is_relative_to(install.config_dir().resolve()):
+            folder = os.path.splitext(os.path.abspath(self._persist_path))[0] + ".saving"
+        self._writing_in = folder
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            return  # the first save fails there and says what the system said
+        kept_files.secure_dir(folder)
+
     def _autosave(self) -> None:
         """Rewrite the whole library to disk atomically (temp file + os.replace). No-op when
         persistence is off. A write failure never breaks a live capture: the list in memory is
-        kept for the run, and the failure is said once, when the list stops being saved."""
+        kept for the run, and the failure is said once, when the list stops being saved. A
+        save starts no program."""
         if not self._persist_path:
             return
         with self._save_lock:
             with self._lock:
                 payload = [r.to_dict() for r in self._captures.values()] + self._unread
-            tmp = self._persist_path + ".tmp"
+            tmp = ""
             try:
-                parent = os.path.dirname(self._persist_path)
-                if parent:
-                    os.makedirs(parent, exist_ok=True)
-                    if not self._folder_kept:
-                        # A folder the person named keeps the rights they gave it.
-                        if Path(parent).resolve().is_relative_to(install.config_dir().resolve()):
-                            kept_files.secure_dir(parent)
-                        self._folder_kept = True
-                with open(tmp, "w", encoding="utf-8") as f:
+                fd, tmp = tempfile.mkstemp(
+                    dir=self._writing_in, prefix=os.path.basename(self._persist_path) + ".",
+                    suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(payload, f, indent=2)
                 os.replace(tmp, self._persist_path)
             except OSError as failed:
+                if tmp:
+                    with contextlib.suppress(OSError):
+                        os.remove(tmp)
                 problem = SAVE_FAILED.format(failed.strerror)
                 with self._lock:
                     first, self._saved, self._save_problem = self._saved, False, problem
@@ -285,8 +304,5 @@ class CaptureStore:
                                 self._persist_path, failed.strerror)
                     self.bus.publish("capture.save_failed", {"problem": problem})
                 return
-            # The list holds every recovered key: it is kept to the person's account, as a
-            # backup of a board is.
-            kept_files.secure_file(self._persist_path)
             with self._lock:
                 self._saved, self._save_problem = True, ""

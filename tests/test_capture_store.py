@@ -194,13 +194,15 @@ def test_concurrent_saves_keep_the_newest_library(tmp_path, monkeypatch):
     first_waiting = Event()
     release_first = Event()
 
-    def paused_open(filename, *args, **kwargs):
-        if filename == str(path) + ".tmp" and not first_waiting.is_set():
+    real_replace = capture_store.os.replace
+
+    def paused_replace(source, target):
+        if not first_waiting.is_set():
             first_waiting.set()
             assert release_first.wait(5)
-        return open(filename, *args, **kwargs)
+        real_replace(source, target)
 
-    monkeypatch.setattr(capture_store, "open", paused_open, raising=False)
+    monkeypatch.setattr(capture_store.os, "replace", paused_replace)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(store.add, CaptureRecord(bssid="aa:bb:cc:dd:ee:01"))
         try:

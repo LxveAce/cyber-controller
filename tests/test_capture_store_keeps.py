@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from src.core import capture_store, install, kept_files
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
+from src.security import win_acl
 
 
 def _capture(n: int, **fields) -> CaptureRecord:
@@ -314,6 +316,7 @@ def test_a_save_that_fails_is_said_once_and_the_next_that_works_clears_it(
     logged = [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"]
     assert len(logged) == 1 and "No space left on device" in logged[0]
     assert not path.exists()
+    assert [p.name for p in tmp_path.rglob("*") if p.is_file()] == []
 
     failing[0] = False
     store.add(_capture(3))
@@ -339,27 +342,50 @@ def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, 
     assert store.state()["problem"] == set_aside
 
 
-def test_the_list_and_its_folder_are_kept_to_the_account(tmp_path, monkeypatch):
+@pytest.mark.parametrize("own", [True, False], ids=["the app's own folder", "a folder named"])
+def test_the_list_is_the_person_s_from_its_first_byte(tmp_path, monkeypatch, own):
     monkeypatch.setattr(install, "_CONFIG_DIR", tmp_path / ".cyber-controller")
-    monkeypatch.delenv("CC_CAPTURES_DIR")
+    if own:
+        monkeypatch.delenv("CC_CAPTURES_DIR")
+    else:
+        monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "a folder of the person's"))
     folder = install.captures_dir()
     path = folder / "captures.json"
-    folders: list[str] = []
-    files: list[tuple[str, int]] = []
-    monkeypatch.setattr(kept_files, "secure_dir", folders.append)
-    monkeypatch.setattr(kept_files, "secure_file", lambda name: files.append(
-        (name, len(json.loads(path.read_text("utf-8"))))))
-    store = CaptureStore(persist_path=str(path))
+    kept: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_dir", kept.append)
+    monkeypatch.setattr(kept_files, "secure_file", kept.append)
+    real = capture_store.os.replace
+    written: list[tuple] = []
 
+    def replace(source, target):
+        written.append((os.path.dirname(source), list(kept), os.stat(source).st_mode & 0o077))
+        real(source, target)
+
+    monkeypatch.setattr(capture_store.os, "replace", replace)
+    store = CaptureStore(persist_path=str(path))
     store.add(_capture(1))
     store.add(_capture(2))
-    failing = _failing_replace(monkeypatch)
-    store.add(_capture(3))
-    failing[0] = False
-    store.add(_capture(4))
 
-    assert folders == [str(folder)]
-    assert files == [(str(path), 1), (str(path), 2), (str(path), 4)]
+    where = str(folder if own else folder / "captures.saving")
+    assert kept == [where]
+    assert written == [(where, [where], 0 if os.name == "posix" else written[0][2])] * 2
+    assert len(json.loads(path.read_text("utf-8"))) == 2
+
+
+def test_a_save_starts_no_program(tmp_path, monkeypatch):
+    started: list = []
+    monkeypatch.setattr(win_acl, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(win_acl, "_current_user_sid", lambda: "S-1-5-21-1-2-3-1001")
+    monkeypatch.setattr(win_acl.subprocess, "run", lambda argv, **_kwargs: (
+        started.append(argv), SimpleNamespace(returncode=0, stderr=""))[1])
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    at_the_start = len(started)
+
+    for _ in range(100):
+        store.add(_capture(1))
+
+    assert len(started) == at_the_start
+    assert store.get(_capture(1).key).times_seen == 100
 
 
 def test_a_folder_the_person_named_keeps_its_rights(tmp_path, monkeypatch):
