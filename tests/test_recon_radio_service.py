@@ -359,16 +359,20 @@ def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards
 @windows_only
 def test_a_save_the_system_refuses_for_a_moment_is_tried_again(tmp_path, boards, waits):
     ticks, holds = [0.0], []
+    # The hold is let go of by the first try it refuses. A try is named by what is held when it
+    # is made and not by its number, which a program of the system holding the file while the
+    # survey is set up would move.
     service, saves, scan_id = a_survey_with_a_saved_file(
-        tmp_path, boards, ticks,
-        after_try=lambda tries: holds.pop().close() if tries == 2 else None)
+        tmp_path, boards, ticks, after_try=lambda tries: holds.pop().close() if holds else None)
     try:
+        tried, waited = len(saves.handed), len(waits)
         holds.append((tmp_path / "scans" / scan_id / "sightings.json").open("rb"))
 
         hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
 
-        assert saves.handed == [2, 3, 3], "the first try was refused and the second one was made"
-        assert saves.written == [2, 3] and waits == [0.05]
+        assert saves.handed[tried:] == [3, 3], (
+            "the first try was refused and the second one was made")
+        assert saves.written == [2, 3] and waits[waited:] == [0.05]
     finally:
         for held in holds:
             held.close()
@@ -381,13 +385,15 @@ def test_a_save_that_stays_refused_is_said_and_the_next_one_carries_what_it_miss
         tmp_path, boards, waits, caplog):
     ticks = [0.0]
     service, saves, scan_id = a_survey_with_a_saved_file(tmp_path, boards, ticks)
+    tried, waited = len(saves.handed), len(waits)
     held = (tmp_path / "scans" / scan_id / "sightings.json").open("rb")
     try:
+        caplog.clear()
         with caplog.at_level("WARNING", logger=service_module.log.name):
             hear_one_more_after_the_interval(service, boards, ticks, scan_id, 3)
 
-        assert saves.handed == [2, 3, 3, 3] and saves.written == [2]
-        assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
+        assert saves.handed[tried:] == [3, 3, 3] and saves.written == [2]
+        assert waits[waited:] == [0.05, 0.05], "a wait between two tries, and none after the last"
         assert [r.getMessage() for r in caplog.records] == [
             f"scan {scan_id}: sightings so far could not be saved"]
         assert caplog.records[0].levelno == logging.WARNING
