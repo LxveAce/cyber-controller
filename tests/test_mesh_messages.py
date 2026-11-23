@@ -74,3 +74,36 @@ def test_nothing_of_a_message_reaches_a_log(caplog):
     store.heard(an_event(text="a private sentence"))
     assert "a private sentence" not in caplog.text
     assert not caplog.records
+
+
+def test_the_same_packet_twice_is_kept_once():
+    store = a_store()
+    first = store.heard(an_event())
+    assert first is not None
+    assert store.heard(an_event()) is None
+    assert store.heard(an_event(text="same packet, heard again")) is None
+
+
+def test_the_same_packet_number_from_another_node_is_another_message():
+    store = a_store()
+    assert store.heard(an_event()) is not None
+    assert store.heard(an_event(from_num=0x043AE298, from_id="!043ae298")) is not None
+
+
+def test_the_same_packet_number_in_a_new_session_is_another_message():
+    store = a_store()
+    assert store.heard(an_event()) is not None
+    assert store.heard(an_event(session_id="session-2")) is not None
+
+
+def test_the_same_packet_number_on_another_port_is_another_message():
+    store = a_store()
+    assert store.heard(an_event()) is not None
+    assert store.heard(an_event(port="COM-OTHER")) is not None
+
+
+def test_a_packet_with_no_number_is_never_taken_for_a_repeat():
+    store = a_store()
+    for packet_id in (0, None):
+        assert store.heard(an_event(packet_id=packet_id)) is not None
+        assert store.heard(an_event(packet_id=packet_id)) is not None
