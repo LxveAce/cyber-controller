@@ -44,6 +44,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `--reset-after-wipe` starts a copy fresh after its duress wipe ran. A packaged build asks the same in a box at the next start.
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
+- A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -106,6 +107,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Flipper firmware whose release has more than one package asks which one, where the first was taken.
 - The install hints of dfu-util, cc2538-bsl, hackrf_spiflash and nrfutil no longer name packages to install. Nobody had checked those names.
 - A Flipper flash where qFlipper-cli is not found says so. Where the qFlipper app with a window is installed, it says where, and that its Install from file puts the package on with its resources. Where no qFlipper is found, it says that Get qFlipper on the Flipper Zero card fetches it. It used to say that the computer did not have the qFlipper app, also where it had.
+- The app alone of a firmware goes where the board's own partition table puts it, as a file of your own does: into the partition the table gives for an app, with the data that says which slot to start emptied, in one write. A board with no table, a table that could not be read and an app too large for its partition are refused before anything is written. The BLE Collector, whose profile asks for the app alone, goes this way too.
+- A full flash of a firmware that has no bootloader and partition table for the board's chip ends right after the board is read, before anything is downloaded, and says that the app alone can be flashed to a board that already runs it. ESP32 Marauder on an ESP32-C5 or an ESP32-C6 is such a case. It used to download the build and end with "Flash failed" and no reason.
+- ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -220,6 +224,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A firmware file that cannot be read, because another program holds it or this account may not read it, is refused before any tool that is not esptool is started. hackrf_spiflash was handed it.
 - A file compressed with bzip2 or xz is known for an archive. hackrf_spiflash, which takes a file with no known mark as a raw binary, would have written one to the HackRF as it was. A Flipper package compressed that way is known for one.
 - One board in bootloader mode found under two names, as where a mount folder is a link to another, is one board. The flash was refused as one with more than one board.
+- An app alone is never written with the whole flash erased first. That left a board with no bootloader and no partition table. The two together are refused.
+- A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
+- ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
+- The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 
 ## [2.0.1] — 2026-09-04
 
