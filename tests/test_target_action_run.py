@@ -427,8 +427,9 @@ def test_a_board_replaced_after_the_pre_command_does_not_get_the_command(bench):
 
     assert (run.outcome, run.written, run.lines) == ("partly", 1, DEAUTH)
     assert run.reason == (
-        "1 of 2 commands went to COM3. Then: COM3 is not the connection this was started on. "
-        "Nothing was sent. The rest were not sent.")
+        "1 of 2 commands went to COM3. The next was not sent: COM3 is not the connection this "
+        "was started on. The rest were not sent.")
+    assert "Nothing was sent" not in run.reason
     assert board.wire == ["select -a 3"]
     assert replacement.wire == []
 
@@ -441,8 +442,8 @@ def test_a_write_the_port_took_none_of_stops_the_run(bench):
 
     assert (run.outcome, run.written) == ("partly", 1)
     assert run.reason == (
-        "1 of 2 commands went to COM3. Then: Serial write did not complete (serial_zero_write). "
-        "The rest were not sent.")
+        "1 of 2 commands went to COM3. The next was not sent: Serial write did not complete "
+        "(serial_zero_write). The rest were not sent.")
     assert board.wire == ["select -a 3"]
 
 
@@ -457,8 +458,8 @@ def test_the_first_line_that_fails_ends_the_run(bench, monkeypatch):
 
     assert (run.outcome, run.written) == ("partly", 1)
     assert run.reason == (
-        "1 of 3 commands went to COM3. Then: Serial write did not complete (serial_zero_write). "
-        "The rest were not sent.")
+        "1 of 3 commands went to COM3. The next was not sent: Serial write did not complete "
+        "(serial_zero_write). The rest were not sent.")
     assert board.wire == ["channel -s 6"]
 
 
@@ -527,8 +528,8 @@ def test_a_silent_gate_answers_the_first_line_before_the_second_is_written(bench
     # The gate took the first line for a wrong password. The second would have been its last.
     assert (run.outcome, run.written) == ("partly", 1)
     assert run.reason == (
-        "1 of 2 commands went to COM3. Then: COM3 is waiting at its Dead Man's Switch prompt. "
-        "Nothing was sent. Unlock the board first. The rest were not sent.")
+        "1 of 2 commands went to COM3. The next was not sent: COM3 is waiting at its Dead Man's "
+        "Switch prompt. Unlock the board first. The rest were not sent.")
     assert silent_gate.wire == ["channel -s 6"]
     assert silent_gate.gate.attempts_spent == 1
     assert not silent_gate.gate.erased

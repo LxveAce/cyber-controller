@@ -373,8 +373,10 @@ def run_target_action(
         outcome, reason = "refused", stop
     else:
         outcome = "partly"
+        # A refusal says that nothing was sent, which is true only of the line it refused.
+        refused = " ".join(stop.replace("Nothing was sent.", "").split()).rstrip(".")
         reason = (f"{written} of {total} commands went to {port}. "
-                  f"Then: {stop.rstrip('.')}. The rest were not sent.")
+                  f"The next was not sent: {refused}. The rest were not sent.")
     if bus is not None and (written or outcome == "unknown"):
         bus.publish("action.executed", {
             "action": name,
