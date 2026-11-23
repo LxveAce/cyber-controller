@@ -20,6 +20,7 @@ from src.core.deadman_auth import GateWatch
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import MacroRecorder
 from src.models.action import ActionCategory, TargetAction
+from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.security import web_auth
 from src.ui.web import app as webapp
@@ -617,14 +618,21 @@ def test_lines_up_to_the_limits_are_held_against_the_action(ws, lines):
     assert conn.wire == []
 
 
-def test_a_port_the_app_does_not_know_is_refused_as_a_command_to_it_is(ws):
-    ws.board()
+def test_a_port_the_app_does_not_know_is_refused_as_a_command_to_it_is(ws, monkeypatch):
+    # The ports this computer lists are stood in for: COM98 is plugged in, nothing is on COM99.
+    monkeypatch.setattr(ws.dm, "scan_ports", lambda: [Device(port="COM98")])
+    conn = ws.board()
     ws.start()
+    key = ws.found()
 
-    answer = ws.post("/api/targets/action", run_body(ws.found(), port="COM99", confirm=True))
+    unknown = ws.post("/api/targets/action", run_body(key, port="COM99", confirm=True))
+    listed = ws.post("/api/targets/action", run_body(key, port="COM98", confirm=True))
 
-    assert answer.status_code == 400
-    assert answer.get_json() == {"error": "Unknown/unregistered port: COM99"}
+    assert (unknown.status_code, unknown.get_json()) == (
+        400, {"error": "Unknown/unregistered port: COM99"})
+    assert (listed.status_code, listed.get_json()["sent"]) == (404, 0), (
+        "a port that is plugged in is known, and no board on it offers the action")
+    assert conn.wire == []
 
 
 def test_a_run_in_a_window_with_no_device_layer_says_so(ws):
