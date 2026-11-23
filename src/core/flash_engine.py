@@ -544,6 +544,9 @@ def _build_not_an_app(name: str, found: str) -> str:
 _NO_APP_ALONE = ("Nothing was written. This firmware comes as one whole image, so there is no "
                  "app alone to write. Flash it in full.")
 
+#: The options of esptool's write that erase the whole flash first.
+_ERASE_OPTIONS = frozenset({"--erase-all", "-e"})
+
 _NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed with the whole flash "
                         "erased first. Ask for a full flash, or leave the erase out.")
 
@@ -968,7 +971,7 @@ class FlashEngine:
         core = flash_core.get_profile(core_id)
         # What is flashed is decided before anything is fetched for it.
         mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
-        if mode == "app" and profile.erase_first:
+        if mode == "app" and self._erases_the_flash(profile):
             return self._refused(
                 progress, _NO_ERASE_FOR_AN_APP, chip=chip,
                 mode="app" if core.image_model == flash_core.IMAGE_MULTI else "",
@@ -1138,6 +1141,12 @@ class FlashEngine:
         return replace(outcome, mode=mode)
 
     @staticmethod
+    def _erases_the_flash(profile: FirmwareProfile) -> bool:
+        """Whether *profile* has the whole flash erased in the write, by erase_first or by an
+        option of its own."""
+        return profile.erase_first or bool(_ERASE_OPTIONS & set(profile.extra_args))
+
+    @staticmethod
     def _write_options(profile: FirmwareProfile, on_line: Callable[[str], None]) -> list[str]:
         """The options *profile* adds to esptool's write, with the full erase when it asks for one.
 
@@ -1148,7 +1157,7 @@ class FlashEngine:
         did not happen.
         """
         options = list(getattr(profile, "extra_args", None) or [])
-        if getattr(profile, "erase_first", False) and not {"--erase-all", "-e"} & set(options):
+        if getattr(profile, "erase_first", False) and not _ERASE_OPTIONS & set(options):
             on_line("[erase] the whole flash is erased before the write, in the same esptool call")
             options.append("--erase-all")
         return options

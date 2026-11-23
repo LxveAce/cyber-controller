@@ -561,3 +561,29 @@ def test_a_boot_chain_that_cannot_be_fetched_ends_the_full_flash_and_says_why(
 def test_a_profile_made_of_a_config_says_whether_it_has_a_boot_chain(cfg, chip, has):
     """Each way the config can name where the boot chain comes from, or name none."""
     assert flash_core.GenericProfile({"id": "test-fw", **cfg}).has_boot_chain(chip) is has
+
+
+@pytest.mark.parametrize("option", ["--erase-all", "-e"])
+@pytest.mark.parametrize("board, builds, variant, try_mode", [
+    (("esp32", 8), {"old_hardware": build(ESP32)}, "old_hardware", "full"),
+    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", ""),
+], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has none"])
+def test_an_erase_among_the_options_of_a_profile_is_an_erase_for_the_app_alone(
+        bench, board, builds, variant, try_mode, option):
+    """esptool takes ``--erase-all`` from the options the same as from erase_first."""
+    b = bench(board=board, builds=builds)
+
+    outcome = b.flash(flash_mode="app", extra_args=[option], variant=variant)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="app",
+                                   try_mode=try_mode, message=NO_ERASE)
+    assert b.fetched == 0 and b.downloaded == [] and b.ran == []
+
+
+def test_an_erase_among_the_options_of_a_profile_is_kept_for_a_full_flash(bench):
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32)})
+
+    outcome = b.flash(flash_mode="full", extra_args=["--erase-all"], variant="old_hardware")
+
+    assert outcome.ok and outcome.mode == "full"
+    assert b.writes[0].count("--erase-all") == 1
