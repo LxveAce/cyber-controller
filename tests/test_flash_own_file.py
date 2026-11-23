@@ -907,3 +907,44 @@ def test_a_write_at_a_place_keeps_all_three_settings_whatever_the_computer_has_f
     assert b.ran == [["--chip", "esp32s3", "--port", PORT, "--baud", "921600", "write_flash", "-z",
                       "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
                       "0x0", b.copy]]
+
+
+def declaring(mb_code: int, image: bytes) -> bytes:
+    """*image*, a whole image for an ESP32-S3, with the size code *mb_code* in the header of its
+    bootloader, which lies at its start."""
+    return image[:3] + bytes([(mb_code << 4) | (image[3] & 0x0F)]) + image[4:]
+
+
+@pytest.mark.parametrize("content, needs", [
+    (declaring(4, whole("esp32s3", 4 * MIB)), 16), (whole("esp32s3", 8 * MIB), 8)],
+    ids=["a header for 16MB", "a table for 8MB"])
+@pytest.mark.parametrize("place", ["0x0", 0])
+def test_a_whole_image_at_the_start_of_the_flash_is_held_against_the_board(bench, content, needs,
+                                                                           place):
+    """Written as it is, the header keeps the size the image was made for. A board with less
+    stops with "Detected size(4096k) smaller than the size in the binary image header"."""
+    kept(content)
+    b = bench(board=("esp32s3", 4))
+
+    outcome = b.flash(place=place)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
+        f"Nothing was written. This build needs {needs}MB of flash and the board has 4MB, so it "
+        "would not boot. Choose a build made for a 4MB board."))
+    assert b.ran == []
+
+
+def test_a_whole_image_at_any_other_place_is_bytes_like_any_other_file(bench):
+    kept(declaring(4, whole("esp32s3", 4 * MIB)))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash(place="0x10000").ok is True
+    assert b.ran == [written_as_it_is(b.copy, "0x10000")]
+
+
+def test_a_whole_image_that_fits_the_board_is_written_at_the_start_as_it_is(bench):
+    kept(declaring(2, whole("esp32s3", 4 * MIB)))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash(place="0x0") == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.ran == [written_as_it_is(b.copy, "0x0")]

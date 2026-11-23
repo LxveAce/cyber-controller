@@ -2003,7 +2003,9 @@ class FlashEngine:
         With *place* (``place_named`` says what one is), the file is written where the place
         says and not where its kind would put it, with the bytes it has. The checks stay: the
         file was not built for another chip, and it ends inside the flash. So a board that did
-        not say how large its flash is gets nothing at a place. A caller asks the person first.
+        not say how large its flash is gets nothing at a place. A whole image at the start of
+        the flash is held against the board as it is without a place, and the size in its
+        bootloader's header binds, because the write keeps it. A caller asks the person first.
 
         A file in Intel HEX form is written neither way. esptool writes such a file where the
         file's own records say, so the app could not say where its bytes go.
@@ -2050,7 +2052,8 @@ class FlashEngine:
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
         with open(path, "rb") as file:
-            what = firmware_file.read(file.read(firmware_file.HEAD))
+            head = file.read(firmware_file.HEAD)
+        what = firmware_file.read(head)
         # esptool would write such a file by the file's own addresses, with or without a place.
         if what.kind == firmware_file.INTEL_HEX:
             return refused(_file_in_intel_hex(name))
@@ -2091,12 +2094,17 @@ class FlashEngine:
             if not board.flash_mb:
                 return refused(_no_flash_size_for_a_place(name, port, at), chip=chip)
             on_line(f"[file] {name} is written as it is, from {hex(at)} on")
-            return write(None, {}, at, lambda capture: flash_core._run_stream(
+            image = None
+            if at == 0 and what.kind == firmware_file.WHOLE:
+                # Written as it is, its bootloader's header keeps the size it was made for.
+                image = flash_core.read_merged_image(head, chip)._replace(
+                    header_is_set_in_the_write=False)
+            return write(image, {}, at, lambda capture: flash_core._run_stream(
                 flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
                     "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), capture))
         if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
-            return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
+            return write(flash_core.read_merged_image(head, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
             return refused(_file_not_known(name, what.found), chip=chip)
 
