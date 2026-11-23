@@ -186,15 +186,15 @@ _EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 def _paths(text: str) -> Iterator[Found]:
     """Each path, as ``<path>`` with the extension of its last part."""
     for found in _PATH.finditer(text):
-        extension = _EXTENSION.search(re.split(r"[\\/]", found.group())[-1])
+        extension = _EXTENSION.search(found.group())
         mark = "<path>" + (extension.group() if extension else "")
         yield found.start(), found.end(), mark, "path"
 
 
 #: What is named as a serial port: ``COM`` and a number, and the names of a port on macOS and
 #: Linux, which can carry the adapter's serial number.
-_PORT_NAME = re.compile(r"(?<!\w)COM[0-9]+(?![0-9])|/dev/(?:tty|cu\.)[\w.-]*"
-                        r"|/dev/serial/by-(?:id|path)/[^\s\"'<>|,;]+", re.IGNORECASE)
+_PORT_NAME = re.compile(r"(?<!\w)COM[0-9]+|/dev/(?:tty|cu\.)[\w.-]*"
+                        r"|/dev/serial/by-(?:id|path)/[^\s\"'<>|,;]+")
 
 
 def _ports(handed: tuple[str, ...], table: dict[str, int]) -> Rule:
@@ -202,7 +202,7 @@ def _ports(handed: tuple[str, ...], table: dict[str, int]) -> Rule:
     looks like a port. N is the number of the name in *table*, which gives each name the next
     number when it is first seen."""
     names = [_alone(name) for name in sorted(filter(None, handed), key=len, reverse=True)]
-    pattern = re.compile("|".join([*names, _PORT_NAME.pattern]), re.IGNORECASE)
+    pattern = re.compile("|".join([*names, _PORT_NAME.pattern]))
 
     def rule(text: str) -> Iterator[Found]:
         for found in pattern.finditer(text):
@@ -302,7 +302,7 @@ def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
         while at <= len(text) - least:
             for size in longest_first.get(seen[at:at + least], ()):
                 end = at + size
-                kind = values.get(seen[at:end]) if end <= len(text) else None
+                kind = values.get(seen[at:end])
                 if kind and not (folded and _in_a_word(text, at, end)):
                     yield at, end, f"<{kind}>", kind
                     at = end
@@ -315,9 +315,6 @@ def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
 def _fold(text: str) -> str:
     """*text* in small letters, each letter in the place it had. A letter that is longer in
     small letters is left as it is."""
-    small = text.lower()
-    if len(small) == len(text):
-        return small
     return "".join(letter.lower() if len(letter.lower()) == 1 else letter for letter in text)
 
 
