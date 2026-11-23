@@ -61,6 +61,26 @@ class MeshMessages:
             return {"port": port, "messages": [dict(m) for m in held.records], "limit": self.limit,
                     "kept": len(held.records), "not_kept": held.not_kept}
 
+    def delete(self, port: str, message_id: str) -> bool:
+        """Remove one message of *port*. Says whether it was there."""
+        with self._lock:
+            records = self._ports.get(port, _Port()).records
+            for index, record in enumerate(records):
+                if record["id"] == message_id:
+                    del records[index]
+                    return True
+            return False
+
+    def clear(self, port: str) -> int:
+        """Remove every message of *port* and forget how many were not kept. Gives the count
+        removed."""
+        with self._lock:
+            held = self._ports.get(port)
+            if held is None:
+                return 0
+            removed, held.records, held.not_kept = len(held.records), [], 0
+            return removed
+
     def _append_locked(self, port: _Port, record: dict) -> dict:
         self._made += 1
         record = {"id": str(self._made), **record, "at": int(self._clock())}
