@@ -2,6 +2,7 @@
 its key."""
 from __future__ import annotations
 
+import inspect
 import json
 import threading
 import time
@@ -215,6 +216,61 @@ def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_pa
             break
         time.sleep(0.05)
     assert after.status_code == 200 and store.count == 0
+
+
+def _crack_lock(app):
+    view = inspect.unwrap(app.view_functions["api_capture_delete"])
+    return view.__closure__[view.__code__.co_freevars.index("_crack_lock")].cell_contents
+
+
+def test_a_capture_deleted_while_its_crack_starts_is_not_cracked(tmp_path, monkeypatch):
+    from src.core import crack_pipeline
+
+    store = CaptureStore()
+    store.add(_capture(1, pmkid="00" * 16))
+    rig = Rig(store)
+    deleted: list[int] = []
+
+    def deleted_meanwhile(_wordlist):
+        deleted.append(rig.client.delete(f"/api/captures/{_capture(1).key}",
+                                         headers=TOKEN).status_code)
+
+    monkeypatch.setattr(crack_pipeline, "validate_wordlist", deleted_meanwhile)
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _record: "WPA*01*made")
+    monkeypatch.setattr(crack_pipeline, "write_hc22000", lambda _line, _path: None)
+    started: list = []
+    rig.socketio.start_background_task = lambda work, *_args: started.append(work)
+
+    run = rig.client.post("/api/crack/run", headers=TOKEN, json={
+        "consent": True, "capture_key": _capture(1).key, "wordlist": "words.txt"})
+
+    assert deleted == [200]
+    assert (run.status_code, run.get_json()) == (400, {
+        "error": "select a captured handshake first"})
+    assert started == []
+    assert [action for action, _details in rig.records.made] == ["capture_delete"]
+
+
+def test_a_delete_holds_the_crack_lock_for_the_removal_and_not_for_the_save(
+        tmp_path, monkeypatch):
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    store.add(_capture(1))
+    rig = Rig(store)
+    lock = _crack_lock(rig.app)
+    held: list[tuple[str, bool]] = []
+    store.bus.subscribe("capture.removed", lambda _topic, _payload: held.append(
+        ("removed", lock.locked())))
+    real_replace = capture_store.os.replace
+
+    def replace(source, target):
+        held.append(("saved", lock.locked()))
+        real_replace(source, target)
+
+    monkeypatch.setattr(capture_store.os, "replace", replace)
+    answer = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert held == [("removed", True), ("saved", False)]
 
 
 def test_a_full_list_says_so_in_the_answer(monkeypatch):
