@@ -243,6 +243,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A tool that could not be started, for any reason, has written nothing, and the answer says so and names the program, for esptool too. Only a program that was not there was taken for one: a file that is no program raised an error, and a write, a restore or an erase whose esptool could not be started said it had begun.
 - A Rayhunter install, and an operation of qFlipper control on the Flipper Zero card, that print nothing for 10 minutes end with their answer. The page used to wait for good. The installer's command is echoed with one prompt.
 - The lines of a tool name each file and folder of its command by its name, not by its path. The command the log shows held the folders of the computer, and esptool 5 prints the path of each file it reads and writes. esptool 4.7's word that an erase begins arrives as it begins, not when the erase is over.
+- A Rayhunter install that the app ended because the installer printed nothing for too long no longer says "not installed". It says that the app ended the install, and that what the installer had already changed on the device is not known.
+- When Windows did not answer the app's question whether a tool's processes had ended, the app took them for ended, and one of them could go on holding the port. They are now ended, and the log says that the app could not see the tool end and that it may still hold the port.
 
 ## [2.0.1] — 2026-09-04
 
