@@ -31,9 +31,7 @@
   "resolver_params": {
     "api_url": "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest",
     "asset_match": {"include_regex": "^rnode_firmware_(rak4631|techo|heltec_t114)\\.zip$"},
-    "chip_map": {"strategy": "fixed", "chip": "nrf52840"},
-    "package_is_zip": true,
-    "sha256": "verify:"
+    "chip_map": {"strategy": "fixed", "chip": "nrf52840"}
   },
-  "note": "The per-board .zip is a Nordic legacy DFU 0.5 package (manifest.json + .dat + .bin) passed WHOLE as the DFU -pkg (no member extraction), matching CC's chameleon-style nrf_dfu path. Board must be in serial DFU mode (double-tap reset, Adafruit-nRF52 bootloader) before flashing. adafruit-nrfutil (or legacy nrfutil 6.x) must be on PATH. VERIFY on real HW: nrf_dfu_flow_control (0 vs 1) + that adafruit-nrfutil completes the write — nrf_dfu is bench-gated with ZERO prior HW-validated consumers. Same rnodeconf-provisioning caveat as the ESP32 family: flash != signed/provisioned RNode. Zip SHA-256 known from the API but kept verify: until a real DFU flash."
+  "note": "The per-board .zip is a Nordic legacy DFU 0.5 package (manifest.json + .dat + .bin) passed WHOLE as the DFU -pkg (no member extraction), matching CC's chameleon-style nrf_dfu path. Board must be in serial DFU mode (double-tap reset, Adafruit-nRF52 bootloader) before flashing. adafruit-nrfutil (or legacy nrfutil 6.x) must be on PATH. VERIFY on real HW: nrf_dfu_flow_control (0 vs 1) + that adafruit-nrfutil completes the write — nrf_dfu is bench-gated with ZERO prior HW-validated consumers. Same rnodeconf-provisioning caveat as the ESP32 family: flash != signed/provisioned RNode. Zip SHA-256 known from the API but not pinned until a real DFU flash."
 }

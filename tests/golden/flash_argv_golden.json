@@ -5415,7 +5415,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c3": {
@@ -5444,7 +5444,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c5": {
@@ -5473,7 +5473,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c6": {
@@ -5502,7 +5502,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s2": {
@@ -5531,7 +5531,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s3": {
@@ -5560,7 +5560,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp8266": {
@@ -5589,7 +5589,7 @@
         },
         "app_offset": "0x0",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       }
     },
@@ -8688,7 +8688,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c3": {
@@ -8717,7 +8717,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c5": {
@@ -8746,7 +8746,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c6": {
@@ -8775,7 +8775,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s2": {
@@ -8804,7 +8804,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s3": {
@@ -8833,7 +8833,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp8266": {
@@ -8862,7 +8862,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       }
     },
@@ -9593,7 +9593,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c3": {
@@ -9622,7 +9622,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c5": {
@@ -9651,7 +9651,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32c6": {
@@ -9680,7 +9680,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s2": {
@@ -9709,7 +9709,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp32s3": {
@@ -9738,7 +9738,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       },
       "esp8266": {
@@ -9767,7 +9767,7 @@
         },
         "app_offset": "verify:",
         "full": {
-          "support_error": "KeyError: 'source'"
+          "support": null
         }
       }
     },
