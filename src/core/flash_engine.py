@@ -533,9 +533,10 @@ def _remove_what_flashes_left(now: float) -> None:
     except OSError:
         return
     for entry in found:
+        # shutil.rmtree takes neither a file nor a link to a folder: such a one is passed over
+        # here too.
         try:
-            if (entry.is_dir(follow_symlinks=False)
-                    and now - entry.stat(follow_symlinks=False).st_mtime > _LEFT_FOR_SECONDS):
+            if now - entry.stat().st_mtime > _LEFT_FOR_SECONDS:
                 shutil.rmtree(entry.path)
         except OSError:
             pass
