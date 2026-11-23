@@ -1,29 +1,51 @@
-"""The routes of a Meshtastic node the app has connected: its status and its messages.
+"""Status, nodes and messages for connected, identified Meshtastic boards.
 
 Status and node queries use the requested port or the only Meshtastic port. If there is no
 single choice, report no nodes or list the ports. Never echo an unknown port. Node lists include
 active channels.
 
-The messages a node hands in reach the app's message list through the bus (:func:`register`
-gives the handler of ``mesh.text``). The list is in memory: nothing of a message's text goes
-into the activity log, the server's log or an exception.
+The hub delivers mesh.text through the bus. Send the user's own messages through
+src.core.mesh_messages.send and report its result. Keep messages in memory. Never include their
+text in the activity log, server log or exceptions.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from flask import jsonify, request
 
-from src.core.mesh_messages import MeshMessages
+from src.core.mesh_messages import MeshMessages, MessageRefused, send
 from src.ui.web import mesh_status_api
 
+#: A node's id as Meshtastic writes it: "!" and the node number in eight hex digits.
+_NODE_ID = re.compile(r"![0-9a-fA-F]{8}")
+NAME_THE_NODE = "Name the node by its id, such as !043ae298."
+NAME_THE_CHANNEL = "Name the channel by its number, such as 0."
 
-def register(app, *, hub: Callable[[], Any], requires_auth, now: Callable[[], float],
-             store: MeshMessages, known_port: Callable[[str], bool]) -> Callable[[str, dict], None]:
-    """Add the routes to *app*. *hub* gives the app's hub, or ``None`` when it has none, *now*
-    gives the app's clock in epoch seconds, *store* is the app's message list and *known_port*
-    says whether the app knows a port. Gives the handler of the bus topic ``mesh.text``, for the
-    app to subscribe."""
+
+def node_named(value: Any) -> int | None:
+    """Return the node number from an id or number, or None for a channel broadcast. Other forms
+    raise ValueError.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and _NODE_ID.fullmatch(value):
+        return int(value[1:], 16)
+    if type(value) is int and 0 <= value <= 0xFFFFFFFF:
+        return value
+    raise ValueError(NAME_THE_NODE)
+
+
+def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
+             now: Callable[[], float], store: MeshMessages, device_manager,
+             body: Callable[[], dict], limited: Callable[[], bool],
+             known_port: Callable[[str], bool]) -> Callable[[str, dict], None]:
+    """Add the routes to *app*. Everything they need of the app is handed in: *hub* gives the
+    app's hub, or ``None`` when it has none, *now* gives the app's clock in epoch seconds, *store*
+    is the app's message list, *body* gives the request's JSON object, *limited* says whether a
+    request is past the limit on requests and *known_port* whether the app knows a port. Gives
+    the handler of the bus topic ``mesh.text``, for the app to subscribe."""
 
     def port_asked(value: Any):
         """The port a request names, or the answer that says what is wrong with it."""
@@ -57,6 +79,37 @@ def register(app, *, hub: Callable[[], Any], requires_auth, now: Callable[[], fl
         if wrong:
             return wrong
         return jsonify(store.messages(port))
+
+    @app.route("/api/mesh/messages", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_mesh_send():
+        """Send a message from the node on a port as the person's own, to everyone on a channel
+        or to one node, and keep it. A refusal says why in the core's words. A board at its
+        Dead Man's Switch gate is a 409 with ``gated``."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_asked(data.get("port"))
+        if wrong:
+            return wrong
+        try:
+            to = node_named(data.get("to"))
+        except ValueError:
+            return jsonify({"error": NAME_THE_NODE}), 400
+        channel = data.get("channel")
+        if channel is not None and type(channel) is not int:
+            return jsonify({"error": NAME_THE_CHANNEL}), 400
+        text = data.get("text")
+        try:
+            sent = send(device_manager, hub(), store, port, text if isinstance(text, str) else "",
+                        channel=channel, to=to)
+        except MessageRefused as refusal:
+            if refusal.gated:
+                return jsonify({"error": str(refusal), "gated": True}), 409
+            return jsonify({"error": str(refusal)}), 400
+        words = sent.pop("words")
+        return jsonify({"state": sent["state"], "message": sent, "words": words})
 
     def heard(_topic: str, event: dict) -> None:
         store.heard(event)
