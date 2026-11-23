@@ -221,6 +221,7 @@
         " between " + when(d.from) + " and " + when(d.to)) + ".",
     activity_log_file_deleted: d => "Deleted the older activity log file" + named(d.name) +
       (count(d.records) === null ? "" : ", with " + many(d.records, "record")) + ".",
+    wordlist_delete: d => "Deleted the wordlist" + named(d.name) + ".",
   };
 
   function sent(d, how) {
