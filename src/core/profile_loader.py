@@ -164,7 +164,7 @@ KEYS_READ: dict[str, frozenset[str]] = {
     "emit": frozenset({
         "label_strategy", "label_map", "label_template", "label_group", "label_suffix_rules",
         "launcher_from_group", "launcher_label_suffix", "offset", "merged", "zip_member",
-        "zip_member_ending", "flash_method"}),
+        "zip_member_ending", "zip_member_map", "flash_method"}),
     "chip_map": frozenset({"strategy", "chip", "source", "rules", "default"}),
     "per_board_zip": frozenset({
         "boards", "zip_template", "offsets", "support_member_templates", "console_image",

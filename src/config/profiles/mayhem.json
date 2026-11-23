@@ -31,7 +31,8 @@
   "resolver_params": {
     "api_url": "https://api.github.com/repos/portapack-mayhem/mayhem-firmware/releases/latest",
     "asset_match": {"include_regex": "^FIRMWARE_mayhem_.*\\.zip$"},
-    "zip_member_map": {"hackrf": "firmware/firmware_hackrf.bin", "portarf": "firmware/firmware_portarf.bin", "hpro": "firmware/firmware_hpro.bin"},
+    "chip_map": {"strategy": "fixed", "chip": "lpc43xx"},
+    "emit": {"zip_member_map": {"hackrf": "firmware/firmware_hackrf.bin", "portarf": "firmware/firmware_portarf.bin", "hpro": "firmware/firmware_hpro.bin"}},
     "flash_cmd": "hackrf_spiflash -R -w <member>",
     "verify_sha256": true,
     "sha256": "verify:"

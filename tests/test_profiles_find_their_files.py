@@ -184,6 +184,66 @@ def test_the_member_found_by_its_ending_is_kept_under_its_own_name_and_used_agai
     assert any(line.startswith("[cache] reusing CC2652R7_coordinator") for line in said)
 
 
+# -- Mayhem ---------------------------------------------------------------------------------------
+
+MAYHEM = "FIRMWARE_mayhem_v2.4.0.zip"
+#: The member of Mayhem's archive for each board's word, as the profile names it, and bytes of
+#: no mark, as a raw binary has none.
+MAYHEM_MEMBERS = {"hackrf": "firmware/firmware_hackrf.bin",
+                  "portarf": "firmware/firmware_portarf.bin",
+                  "hpro": "firmware/firmware_hpro.bin"}
+MAYHEM_BYTES = {word: b"\x5a" * 1024 + word.encode() for word in MAYHEM_MEMBERS}
+
+
+def mayhem_archive() -> bytes:
+    return archive_of({**{MAYHEM_MEMBERS[word]: MAYHEM_BYTES[word] for word in MAYHEM_MEMBERS},
+                       "firmware/hackrf_usb.dfu": b"\x5a" * 64})
+
+
+def test_mayhem_finds_a_build_for_each_board_in_its_one_archive(monkeypatch):
+    import hashlib
+
+    zipped = mayhem_archive()
+    serve(monkeypatch, served("mayhem", {MAYHEM: zipped}))
+    _tag, found = flash_core.get_profile("mayhem").latest_release()
+
+    assert [(build["name"], build["zip_name"], build["zip_member"]) for build in found] == [
+        (f"FIRMWARE_mayhem_v2.4.0-{word}", MAYHEM, member)
+        for word, member in MAYHEM_MEMBERS.items()]
+    for build in found:
+        assert build["chip"] == "lpc43xx" and build["label"] == build["name"]
+        assert build["url"] == ("https://github.com/portapack-mayhem/mayhem-firmware/releases/"
+                                f"download/v2.4.0/{MAYHEM}")
+        assert (build["size"], build["digest"], build["updated_at"]) == (
+            len(zipped), "sha256:" + hashlib.sha256(zipped).hexdigest(), "2026-03-24T09:54:49Z")
+
+
+def test_mayhem_with_no_build_named_asks_for_one_of_the_three(monkeypatch, tools):
+    serve(monkeypatch, served("mayhem", {}))
+
+    outcome = flash("mayhem")
+
+    assert outcome.wrote is False and outcome.message == (
+        "Nothing was written yet. This firmware has 3 builds for LPC43XX. Choose the one for "
+        "your board and press Flash again.")
+    assert [build["name"] for build in outcome.choose_from] == [
+        f"FIRMWARE_mayhem_v2.4.0-{word}" for word in MAYHEM_MEMBERS]
+    assert tools.started == []
+
+
+@pytest.mark.parametrize("word", list(MAYHEM_MEMBERS))
+def test_each_mayhem_build_reaches_hackrf_spiflash_with_its_own_member(monkeypatch, tools, word):
+    serve(monkeypatch, served("mayhem", {MAYHEM: mayhem_archive()}))
+
+    outcome = flash("mayhem", word)
+
+    assert outcome == FlashOutcome(True, wrote=True)
+    [(argv, handed)] = tools.started
+    assert argv[:3] == ["/usr/bin/hackrf_spiflash", "-R", "-w"]
+    assert os.path.basename(argv[3]) == f"FIRMWARE_mayhem_v2.4.0_firmware_{word}.bin"
+    assert handed == {argv[3]: MAYHEM_BYTES[word]}
+
+
 def test_the_z_stack_dongle_is_named_as_the_tool_that_flashes_it_names_it():
     """cc2538-bsl's README calls the CC2652P dongle "SONOFF Zigbee 3.0 USB Dongle Plus" and
     its model "ZBDongle-P"."""

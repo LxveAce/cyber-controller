@@ -2725,7 +2725,16 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
         if emit.get("flash_method"):
             asset["flash_method"] = emit["flash_method"]
         asset.update(downloads.what_a_release_lists(a))
-        assets.append(asset)
+        members = emit.get("zip_member_map") if name.endswith(".zip") else None
+        if not members:
+            assets.append(asset)
+            continue
+        # One archive with a build of each board in it: a build for each, by the board's word.
+        stem = os.path.splitext(name)[0]
+        for word, member in members.items():
+            build = f"{stem}-{word}"
+            assets.append({**asset, "name": build, "label": _emit_label(emit, build, match),
+                           "zip_name": name, "zip_member": member})
     return tag, assets
 
 

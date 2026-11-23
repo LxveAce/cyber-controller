@@ -42,7 +42,6 @@ NOT_READ_YET = {
     ("mayhem", "github_release", "flash_cmd"),
     ("mayhem", "github_release", "sha256"),
     ("mayhem", "github_release", "verify_sha256"),
-    ("mayhem", "github_release", "zip_member_map"),
     ("mayhem", "support_files", "dfu_unbrick"),
     ("mayhem", "support_files", "factory_restore"),
     ("nrf802154_sniffer", "nrf_dfu_pkg_generate", "application"),
