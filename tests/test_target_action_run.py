@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import queue
+import sys
 import threading
 import time
 import types
@@ -224,10 +225,23 @@ def bench(monkeypatch):
 
 @pytest.fixture
 def windows(bench):
-    """The capture window of the app, on the bench's bus."""
-    correlator = CaptureCorrelator(bench.bus)
+    """The capture window of the app, on the bench's bus. Its clock stands still, so a window
+    is never found closed because the machine was slow."""
+    correlator = CaptureCorrelator(bench.bus, clock=lambda: 0.0)
     yield correlator
     correlator.close()
+
+
+@pytest.fixture
+def echoed(monkeypatch) -> list[tuple[str, str]]:
+    """What the app-wide activity log is given, through a stand-in that needs no Qt."""
+    seen: list[tuple[str, str]] = []
+    log = types.SimpleNamespace(
+        emit_line=lambda source, text, level="info": seen.append((source, text)))
+    stand_in = types.ModuleType("src.core.activity_log")
+    stand_in.activity_log = lambda: log
+    monkeypatch.setitem(sys.modules, "src.core.activity_log", stand_in)
+    return seen
 
 
 @pytest.fixture
@@ -275,19 +289,26 @@ def test_a_safe_action_is_sent_without_a_confirmation(bench):
     assert board.wire == list(PMKID)
 
 
-def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, monkeypatch):
-    pytest.importorskip("PyQt5.QtCore")
-    from src.core import activity_log
-
-    seen: list[tuple[str, str]] = []
-    monkeypatch.setattr(activity_log, "activity_log", lambda: type(
-        "Log", (), {"emit_line": staticmethod(lambda source, text: seen.append((source, text)))}))
+def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, echoed):
     board = bench.plug()
     board.fails(2, not_written("attack -t deauth"))
 
     bench.run()
 
-    assert seen == [("route", "[COM3] > select -a 3")]
+    assert echoed == [("route", "[COM3] > select -a 3")]
+
+
+def test_whoever_listens_to_the_port_hears_each_line_a_run_wrote(bench):
+    board = bench.plug()
+    board.fails(4, not_written("sniffpmkid"))
+    heard: list[tuple[str, str]] = []
+    bench.dm.on_command_sent(lambda port, command: heard.append((port, command)))
+
+    bench.run()
+    bench.run("Sniff PMKID", PMKID)
+
+    assert heard == [("COM3", "select -a 3"), ("COM3", "attack -t deauth"),
+                     ("COM3", "channel -s 6")]
 
 
 # ── what is asked first ───────────────────────────────────────────────
@@ -416,6 +437,28 @@ def test_a_board_at_its_dead_mans_switch_prompt_is_refused_in_the_gate_s_words(b
     assert (run.outcome, run.written) == ("refused", 0)
     assert run.reason == str(PortGated("COM3"))
     assert board.wire == []
+
+
+def test_lines_that_changed_are_said_before_a_flash_or_a_question(bench):
+    board = bench.plug()
+    bench.found()
+    now = bench.found(index=5)
+
+    flashing = bench.run(target=now, busy=lambda port: True)
+    unasked = bench.run(target=now, confirmed=False)
+
+    # Asked about the new lines, a person would answer for lines they were never shown.
+    assert (flashing.outcome, unasked.outcome) == ("changed", "changed")
+    assert board.wire == []
+
+
+def test_a_dangerous_action_is_asked_about_before_the_link_is_looked_at(bench):
+    board = bench.plug()
+    board.disconnect()
+
+    run = bench.run(confirmed=False)
+
+    assert (run.outcome, run.written) == ("needs_confirm", 0)
 
 
 def test_the_run_sends_as_whoever_the_caller_says_decided(bench):

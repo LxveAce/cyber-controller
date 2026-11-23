@@ -137,19 +137,20 @@ def test_execute_action_as_the_app_s_own_stops_at_a_board_it_has_not_identified(
 def test_execute_action_echoes_routed_command_to_activity_bus(monkeypatch):
     # A routed/AutoRouter send must ALSO surface in the app-wide activity bus (source "route") so the
     # always-visible bottom terminal echoes programmatic sends, not just hand-typed ones. Both the
-    # pre-command and the main command are echoed.
-    import pytest
-    pytest.importorskip("PyQt5.QtCore")
+    # pre-command and the main command are echoed. The bus stands in for the Qt one, so this
+    # runs where Qt is not installed.
+    import sys
     import types
 
-    from src.core import activity_log as AL
     from src.core.action_resolver import execute_action
     from src.models.action import TargetAction
 
     seen: list[tuple[str, str]] = []
     fake_bus = types.SimpleNamespace(
         emit_line=lambda source, text, level="info": seen.append((source, text)))
-    monkeypatch.setattr(AL, "activity_log", lambda: fake_bus)
+    stand_in = types.ModuleType("src.core.activity_log")
+    stand_in.activity_log = lambda: fake_bus
+    monkeypatch.setitem(sys.modules, "src.core.activity_log", stand_in)
 
     from src.core.device_manager import DeviceManager, Origin
     from src.models.device import Device
