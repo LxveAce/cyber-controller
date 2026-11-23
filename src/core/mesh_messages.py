@@ -17,6 +17,7 @@ from src.protocols import meshtastic_proto as mp
 @dataclass
 class _Port:
     records: list[dict] = field(default_factory=list)
+    not_kept: int = 0
 
 
 class MeshMessages:
@@ -48,6 +49,13 @@ class MeshMessages:
             if _heard_before(port, record):
                 return None
             return self._append_locked(port, record)
+
+    def messages(self, port: str) -> dict:
+        """The whole list of *port*, oldest first, with how many are kept and how many were not."""
+        with self._lock:
+            held = self._ports.get(port, _Port())
+            return {"port": port, "messages": [dict(m) for m in held.records], "limit": self.limit,
+                    "kept": len(held.records), "not_kept": held.not_kept}
 
     def _append_locked(self, port: _Port, record: dict) -> dict:
         self._made += 1
