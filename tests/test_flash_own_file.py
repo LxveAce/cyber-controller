@@ -9,8 +9,10 @@ esptool is started, no port is opened and no board is asked.
 from __future__ import annotations
 
 import io
+import logging
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 import conftest
@@ -850,3 +852,41 @@ def test_a_flash_that_raises_does_not_say_that_nothing_was_written(bench, monkey
 
     assert outcome == FlashOutcome(False, wrote=None, message="Flash failed. division by zero")
     assert b.engine.is_port_busy(PORT) is False, "the port is let go"
+
+
+# -- what is left when the work is done -----------------------------------------------------------
+
+@pytest.mark.parametrize("content, table", [(whole("esp32s3"), None), (app(9), FACTORY_ONLY)],
+                         ids=["a whole image", "an app, after the board's table was read"])
+def test_a_folder_of_the_flash_that_cannot_be_removed_does_not_change_its_answer(
+        bench, monkeypatch, tmp_path, caplog, content, table):
+    """A scanner can hold a file open just after esptool wrote it, and Windows does not remove
+    a folder with such a file in it. The board was written and verified all the same."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    caplog.set_level(logging.WARNING, logger="src.core.flash_engine")
+    kept(content)
+    b = bench(board=("esp32s3", 4), table=table)
+
+    def refused(path, *args, **kwargs):
+        raise PermissionError(13, "The process cannot access the file because it is being used "
+                                  "by another process", str(path))
+
+    monkeypatch.setattr(shutil, "rmtree", refused)
+
+    outcome = b.flash()
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
+    assert b.said[-1] == (100, "Flash complete")
+    left = Path(b.copy).parent
+    assert left.is_dir() and left.parent == tmp_path, "the folder is left where it was"
+    assert any(str(left) in record.getMessage() for record in caplog.records), "and that is said"
+
+
+@pytest.mark.parametrize("name", ["partition-table.bin", "the-boards-partition-table.bin"])
+def test_the_boards_table_is_read_beside_the_copy_and_never_over_it(bench, name):
+    kept(app(9), name)
+    b = bench(board=("esp32s3", 4), table=FACTORY_ONLY)
+
+    assert b.flash(name).ok is True
+    assert b.written == {"0x10000": app(9)}
+    assert Path(b.ran[0][-1]).parent == Path(b.copy).parent, "one folder for the whole flash"

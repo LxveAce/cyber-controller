@@ -2010,11 +2010,21 @@ class FlashEngine:
 
         The kept file is copied first, into a folder that only this flash has. Every check is
         made on that copy and esptool is handed that copy, so what was checked is what is
-        written, whatever happens to the kept file while the board is read.
+        written, whatever happens to the kept file while the board is read. The folder is
+        removed when the work ends. One that the system does not let go of is left, and that
+        is logged: it changes nothing of what was written.
         """
         def work() -> FlashOutcome:
-            with tempfile.TemporaryDirectory(prefix="cc-file-") as scratch:
+            scratch = tempfile.mkdtemp(prefix="cc-file-")
+            try:
                 return self._flash_a_file(port, name, scratch, progress_callback, baud, place)
+            finally:
+                try:
+                    shutil.rmtree(scratch)
+                except OSError:
+                    # A scanner can hold a file open just after esptool wrote it.
+                    log.warning("the folder %s of a flash could not be removed, and is left",
+                                scratch, exc_info=True)
 
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING, work,
@@ -2098,7 +2108,7 @@ class FlashEngine:
             if progress:
                 progress(0, line)
 
-        table = flash_core.read_partition_table(port, chip, of_the_table)
+        table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         if table is None:
             return refused(_table_not_read(port), chip=chip)
         room = firmware_file.app_place(
