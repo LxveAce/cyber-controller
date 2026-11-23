@@ -2,6 +2,9 @@
 removes a target: one by its key, or all of them."""
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from src.core import cross_comm
 from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
 from src.models.target import Target, TargetType
@@ -150,6 +153,15 @@ def test_a_clear_empties_the_list_and_its_count_of_refused():
     assert pool.state() == {"count": 0, "limit": 5000, "refused": 0, "full": False}
     assert heard.of("target.cleared") == [{"count": 5000}]
     assert pool.add(_ap(5000)) is True
+
+
+def test_nothing_removes_a_target_by_its_age():
+    source = Path(cross_comm.__file__).resolve().parents[1]
+    callers = [str(path.relative_to(source)) for path in source.rglob("*.py")
+               if re.search(r"pool\w*\s*\.\s*prune\b", path.read_text("utf-8"))]
+
+    assert not hasattr(TargetPool, "prune")
+    assert callers == []
 
 
 def test_the_refusal_is_published_with_the_list_let_go():
