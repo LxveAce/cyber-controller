@@ -198,10 +198,16 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
     cfg = snap.get("config_status")
     if not isinstance(cfg, dict):
         cfg = {}
-    # A backend that lost input reads nothing more until the connection is new, and a read of
-    # the node that failed is not asked again by itself: neither is waiting for the node.
+    # The reasons in the order they are asked. A backend that lost input reads nothing more
+    # until the connection is new, which is the advice whatever else is so. Then the
+    # connection. Then a read of the node that failed, which the app does not ask again by
+    # itself. Only what is left is a node still sending.
     if cfg.get("resync_required"):
         return _unavailable("resync-required", now, transport)
+    if bool(snap.get("retired")):
+        return _unavailable("transport-retired", now, transport)
+    if not transport_healthy:
+        return _unavailable("transport-uncertain", now, transport)
     if cfg.get("state") == "sync_failed":
         return _unavailable("settings-not-read", now, transport)
     # Validate the caller's owner id to a strict integer identity BEFORE any equality, then select the owner
@@ -215,12 +221,6 @@ def build_status(provider: Callable[[], Any], *, now: Any) -> Dict[str, Any]:
     owner_row = next((r for r in rows if isinstance(r, dict) and _node_id(r.get("num")) == my_num), None)
     if owner_row is None:
         return _unavailable("owner-not-admitted", now, transport)
-
-    # Readiness — admission, inventory readiness, and transport are separate layers.
-    if bool(snap.get("retired")):
-        return _unavailable("transport-retired", now, transport)
-    if not transport_healthy:
-        return _unavailable("transport-uncertain", now, transport)
     # A managed owner admits its node in two steps of its own. A standalone backend, the hub's,
     # has none: its node is admitted once a config burst of its own request was confirmed.
     if "bootstrap_status" in snap:

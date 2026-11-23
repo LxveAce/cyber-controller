@@ -168,6 +168,50 @@ def test_a_backend_that_lost_input_asks_to_be_connected_again(over):
     assert "battery" not in r and "identity" not in r
 
 
+# Each reason with what causes it, in the order the status asks: the app lost input, the
+# connection, the read that failed, then the node still sending.
+_CAUSES = [
+    ("resync-required", {}, {"resync_required": True}),
+    ("transport-retired", {"retired": True}, {}),
+    ("transport-uncertain", {"transport_status": _tp(bound=False)}, {}),
+    ("settings-not-read", {}, {"state": "sync_failed", "inventory_stale": True}),
+    ("owner-not-admitted", {"my_node_num": None}, {}),
+    ("owner-not-admitted", {"nodes": [_row(num=8)]}, {}),
+    ("owner-not-admitted", {"bootstrap_status": {"publication_admitted": False}}, {}),
+    ("owner-not-admitted", {"bootstrap_status": None}, {}),
+    ("inventory-not-ready", {"config_complete": False}, {}),
+]
+
+
+@pytest.mark.parametrize("first,second", [
+    pytest.param(a, b, id=f"{a[0]}-before-{b[0]}")
+    for i, a in enumerate(_CAUSES) for b in _CAUSES[i + 1:] if a[0] != b[0]])
+def test_with_two_causes_the_first_in_order_is_said(first, second):
+    over = {**second[1], **first[1]}
+    over["config_status"] = _cfg(**{**second[2], **first[2]})
+    assert build_status(_p(_snap(**over)), now=NOW)["reason"] == first[0]
+
+
+def test_a_standalone_node_that_lost_input_says_so_before_it_is_admitted():
+    snap = _snap(config_status=_cfg(resync_required=True, inventory_confirmed=False))
+    del snap["bootstrap_status"]
+    assert build_status(_p(snap), now=NOW)["reason"] == "resync-required"
+
+
+@pytest.mark.parametrize("cfg", [None, [], "ready"])
+def test_a_config_status_that_is_no_dict_is_not_ready_and_does_not_fail(cfg):
+    standalone = _snap(config_status=cfg)
+    del standalone["bootstrap_status"]
+    assert build_status(_p(standalone), now=NOW)["reason"] == "owner-not-admitted"
+    assert build_status(_p(_snap(config_status=cfg)), now=NOW)["reason"] == "inventory-not-ready"
+
+
+@pytest.mark.parametrize("now", [None, float("nan"), True, "1000000"])
+def test_a_read_time_that_is_no_time_is_an_unknown_age(now):
+    f = build_status(_p(_snap()), now=now)["freshness"]
+    assert f == {"last_word_epoch": NOW - 30, "age_s": "unknown", "read_at_epoch": None}
+
+
 @pytest.mark.parametrize("over,reason,message", [
     ({"transport_status": _tp(bound=False)}, "transport-uncertain",
      "The connection to the node is not open."),
