@@ -253,7 +253,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("bssid:0A:1B:2C:3D:4E:5F", "bssid:<mac>", {"mac": 1}),
     ("2001:db8:aa:bb:cc:dd:ee:ff", "<address>", {"address": 1}),
     ("fix at 37.77490,-122.41940 now", "fix at <place> now", {"place": 1}),
-    ("bbox=37.12340,-122.56780,37.56780,-122.12340", "bbox=<place>,<place>", {"place": 2}),
+    ("box 37.12340,-122.56780,37.56780,-122.12340", "box <place>,<place>", {"place": 2}),
     ("-122.41940 37.77490.", "<place>.", {"place": 1}),
     ("200.12345 37.77490 -122.41940", "200.12345 <place>", {"place": 1}),
     ('{"lat": 37.77, "lon":-122.4}', '{"lat": <place>, "lon":<place>}', {"place": 2}),
@@ -273,6 +273,20 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("text, out", [
+    ('127.0.0.1 - - [23/Nov/2026 10:00:00] "GET /api/map-tiles/osm/19/83861/202692.png '
+     'HTTP/1.1" 502 -',
+     '127.0.0.1 - - [23/Nov/2026 10:00:00] "GET /api/map-tiles/osm/<place>.png HTTP/1.1" 502 -'),
+    ("/api/map-tiles/esri-world/3/1/2.png", "/api/map-tiles/esri-world/<place>.png"),
+    ('"GET /api/flock?bbox=37.1,-122.5,37.5,-122.1 HTTP/1.1" 400',
+     '"GET /api/flock?bbox=<place> HTTP/1.1" 400'),
+    ("bbox=37%2C-122.5%2C37.5%2C-122%20&x=1", "bbox=<place>&x=1"),
+    ("BBOX=-3,4", "BBOX=<place>"),
+])
+def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
+    check(text, Known(), out, {"place": 1})
 
 
 @pytest.mark.parametrize("text, out", [

@@ -145,6 +145,14 @@ _PLACE = re.compile(
     r"(?P<v>-?[0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
 
 
+#: The three numbers of a map tile the page asks for, ``/api/map-tiles/<provider>/<z>/<x>/<y>``:
+#: near the ground they name a few hundred metres.
+_MAP_TILE = re.compile(r"/api/map-tiles/[^/\s?#\"']+/(?P<v>[0-9]+/[0-9]+/[0-9]+)")
+#: The box of coordinates the page asks cameras for, ``bbox=S,W,N,E``, whatever their decimals,
+#: and with its commas or spaces as a URL may encode them.
+_BOX = re.compile(r"(?<![A-Za-z0-9])bbox=(?P<v>(?:[-0-9.,]|%2[Cc]|%20)+)", re.IGNORECASE)
+
+
 def _places(text: str) -> Iterator[Found]:
     """Each place. A pair of numbers that cannot be a latitude and a longitude, in either order,
     is no place, and its second number is read again as the first of a pair."""
@@ -272,6 +280,8 @@ _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("email", _EMAIL),
 )
 _AFTER_NAMES: tuple[Rule, ...] = (
+    _marking("place", _MAP_TILE),
+    _marking("place", _BOX),
     _addresses,
     _marking("mac", _MAC),
     _places,
