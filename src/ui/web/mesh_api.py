@@ -169,11 +169,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         port = event["port"]
         before = store.not_kept(port)
         kept = store.heard(event)
+        count = store.not_kept(port)
         if kept is not None:
             emit("mesh_message", {"port": port, "message": kept})
-            return
-        count = store.not_kept(port)
-        if count > before:
+        elif count > before:
             emit("mesh_message_not_kept", {"port": port, "count": count})
 
     return heard
