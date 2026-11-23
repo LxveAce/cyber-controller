@@ -471,3 +471,7 @@ test('the page gives the card its place, for every user, and reads it again when
   for (const name of ['activity-summary', 'activity-checked', 'activity-current', 'activity-scroll', 'activity-records',
     'activity-when', 'activity-what']) assert.ok(css.includes('.' + name), name);
 });
+
+test('a wordlist that is deleted has its words', () => {
+  assert.equal(says('wordlist_delete', { name: 'rockyou.txt' }), 'Deleted the wordlist rockyou.txt.');
+});
