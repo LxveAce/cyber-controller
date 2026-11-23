@@ -82,7 +82,7 @@ class TargetIngestor:
         # BLE_REPORTS_KEPT records are kept in memory and later ones are counted, until a person
         # removes some. Raw serial data is never persisted.
         self._ble_lock = threading.Lock()
-        self._ble_history: list[dict] = []
+        self._ble_reports: list[dict] = []
         self._ble_not_kept = 0
         self._ble_sessions: dict[str, tuple[int, int, Any]] = {}
         self._ble_epoch = 0
@@ -277,13 +277,13 @@ class TargetIngestor:
         existing TargetPool. No raw lines, commands or credentials are retained.
         """
         with self._ble_lock:
-            return [dict(row) for row in self._ble_history]
+            return [dict(row) for row in self._ble_reports]
 
     def ble_observations_state(self) -> dict:
         """How many BLE reports the list keeps, its limit, how many later reports it did not
         keep, and whether it is full."""
         with self._ble_lock:
-            kept, not_kept = len(self._ble_history), self._ble_not_kept
+            kept, not_kept = len(self._ble_reports), self._ble_not_kept
         return {"kept": kept, "limit": BLE_REPORTS_KEPT, "not_kept": not_kept,
                 "full": kept >= BLE_REPORTS_KEPT}
 
@@ -291,9 +291,9 @@ class TargetIngestor:
         """Remove the BLE report with *observation_id* from the list, for a person who asked.
         False when the list holds no such report."""
         with self._ble_lock:
-            for at, row in enumerate(self._ble_history):
+            for at, row in enumerate(self._ble_reports):
                 if row["observation_id"] == observation_id:
-                    del self._ble_history[at]
+                    del self._ble_reports[at]
                     return True
         return False
 
@@ -301,8 +301,8 @@ class TargetIngestor:
         """Empty the BLE report list and its count not kept, for a person who asked. Gives the
         number of reports removed."""
         with self._ble_lock:
-            removed = len(self._ble_history)
-            self._ble_history.clear()
+            removed = len(self._ble_reports)
+            self._ble_reports.clear()
             self._ble_not_kept = 0
         return removed
 
@@ -335,10 +335,10 @@ class TargetIngestor:
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             }
             # A full list keeps what it holds. The report still goes on to the BLE history.
-            if len(self._ble_history) >= BLE_REPORTS_KEPT:
+            if len(self._ble_reports) >= BLE_REPORTS_KEPT:
                 self._ble_not_kept += 1
             else:
-                self._ble_history.append(record)
+                self._ble_reports.append(record)
         return record
 
     def _offer_to_journal(self, fact) -> None:

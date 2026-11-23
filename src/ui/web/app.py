@@ -1116,6 +1116,21 @@ def create_app(
         }.get(result.outcome, 503)
         return _resp(result.body, status)
 
+    @app.route("/api/ble-history/clear", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ble_history_clear():
+        """Empty the BLE history kept in memory, for a person who asked. The page asks first."""
+        try:
+            n = ble_history.clear() if ble_history is not None else None
+        except ValueError:
+            n = None
+        if n is None:
+            return jsonify({"error": "The BLE history is not kept in memory, so there is nothing "
+                                     "to clear here."}), 409
+        _audit("ble_history_cleared", user=session.get("user"), count=n)
+        return jsonify({"status": "cleared", "count": n})
+
     @app.route("/api/nodes-status")
     @requires_auth
     def api_nodes_status():

@@ -213,6 +213,8 @@
     ble_report_removed: () => "Removed a BLE report from the list.",
     ble_reports_cleared: d => "The BLE report list was cleared" +
       (count(d.count) === null ? "" : " (" + many(d.count, "report") + ")") + ".",
+    ble_history_cleared: d => "The BLE history was cleared" +
+      (count(d.count) === null ? "" : " (" + many(d.count, "report") + ")") + ".",
   };
 
   function sent(d, how) {
