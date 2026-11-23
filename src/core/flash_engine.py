@@ -398,6 +398,30 @@ def _no_firmware_in(name: str, why) -> str:
     return f"Nothing was written. The firmware could not be taken out of {name}: {why}"
 
 
+#: Each kind of file (``firmware_file``), as a sentence names it.
+_A_FILE_OF = {
+    firmware_file.WHOLE: "a whole image for the ESP32 family",
+    firmware_file.APP: "an app for the ESP32 family",
+    firmware_file.PARTITIONS: "a partition table",
+    firmware_file.ESP8266_IMAGE: "an image for an ESP8266",
+    firmware_file.INTEL_HEX: "an Intel HEX file",
+    firmware_file.UF2: "a UF2 file",
+    firmware_file.DFUSE: "a DfuSe file",
+    firmware_file.NRF_DFU_PACKAGE: "an nRF DFU package",
+    firmware_file.FLIPPER_PACKAGE: "a Flipper package",
+    firmware_file.ARCHIVE: "an archive",
+    firmware_file.UNKNOWN: "a file of no kind this app knows",
+}
+#: How a tool that takes a raw binary is said to take it: by the marks the file does not have.
+_TAKES_A_RAW_BINARY = "a raw binary with no mark of another kind"
+
+
+def _not_taken(label: str, takes, name: str, kind: str) -> str:
+    taken = " or ".join(_TAKES_A_RAW_BINARY if each == firmware_file.UNKNOWN else words
+                        for each, words in _A_FILE_OF.items() if each in takes)
+    return f'Nothing was written. {label} takes {taken}, and "{name}" is {_A_FILE_OF[kind]}.'
+
+
 class _Ready(NamedTuple):
     """A tool that is there and the file it is to be handed."""
 
@@ -406,6 +430,8 @@ class _Ready(NamedTuple):
     path: str
     #: The file's name, as a person knows it: the build's own, or the name of a file given.
     name: str
+    #: What the file is (``firmware_file``), one of the kinds the backend takes.
+    kind: str
 
 
 @dataclass
@@ -1198,7 +1224,7 @@ class FlashEngine:
 
     def _tool_and_file(self, backend: str, profile: "FirmwareProfile",
                        progress: ProgressCallback | None, on_line: Callable[[str], None],
-                       first: str = "") -> "_Ready | FlashOutcome":
+                       first: str = "", also: frozenset = frozenset()) -> "_Ready | FlashOutcome":
         """The program *backend* starts and the file of the build *profile* names, or the
         refusal that says why there are none. Every backend that is not esptool and is handed
         one file of a release comes here.
@@ -1209,7 +1235,9 @@ class FlashEngine:
 
         The file is the build's own: a build that names a member of an archive gets that member
         (``flash_core.download_variant_image``), and the SHA-256 a build pins is held against
-        it. A file the profile names in ``local_path`` is checked as a download is.
+        it. A file the profile names in ``local_path`` is checked as a download is. The file is
+        known by its bytes (``firmware_file.read_path``), and one that is no kind the backend
+        takes, or *also*, is refused before the tool is started.
         """
         record = flash_backends.BACKENDS[backend]
         tool = ""
@@ -1259,7 +1287,11 @@ class FlashEngine:
                     return self._refused(progress, _not_the_pinned_file(name))
         if _nothing_in((path,)):
             return self._refused(progress, _nothing_to_write(name))
-        return _Ready(tool, path, name)
+        what, takes = firmware_file.read_path(path), record.takes | also
+        if what.kind not in takes:
+            on_line(f"[{backend}] {name} is {what.kind}: {what.found}")
+            return self._refused(progress, _not_taken(record.label, takes, name, what.kind))
+        return _Ready(tool, path, name, what.kind)
 
     def list_variants(self, profile: "FirmwareProfile", chip: str | None = None) -> list[dict]:
         """Return the selectable firmware variants (``{name, label, chip, url}``) for *profile*'s
@@ -1459,18 +1491,19 @@ class FlashEngine:
             on_line(f"[nrf_dfu] transport {transport!r} not wired — only 'serial' DFU is supported "
                     "(BLE-DFU needs a real nRF52840 + a BLE link to validate).")
             return False
-        # A tool the profile names goes first, where it is on the PATH.
-        ready = self._tool_and_file("nrf_dfu", profile, progress, on_line,
-                                    first=profile.raw.get("nrf_dfu_tool") or "")
-        if isinstance(ready, FlashOutcome):
-            return ready
-        tool, pkg_path = ready.tool, ready.path
         # Some nRF firmware (nRF Sniffer for 802.15.4) ships a RAW .hex, not a ready DFU .zip.
         # Nordic DFU can only flash a .zip package, so build one first via the tool's pkg-generate
         # step. Chameleon/RNode already ship a .zip -> the pre-step is skipped for them.
         gen_cfg = profile.raw.get("nrf_dfu_pkg_generate")
+        # A tool the profile names goes first, where it is on the PATH.
+        ready = self._tool_and_file(
+            "nrf_dfu", profile, progress, on_line, first=profile.raw.get("nrf_dfu_tool") or "",
+            also=frozenset({firmware_file.INTEL_HEX}) if gen_cfg else frozenset())
+        if isinstance(ready, FlashOutcome):
+            return ready
+        tool, pkg_path = ready.tool, ready.path
         pkg_tmp_dir = None
-        if gen_cfg and pkg_path.lower().endswith(".hex"):
+        if ready.kind == firmware_file.INTEL_HEX:
             built = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, on_line)
             if not built:
                 return False

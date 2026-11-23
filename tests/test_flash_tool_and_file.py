@@ -17,6 +17,7 @@ from tests.tool_file_vectors import (
     flipper_package,
     nrf_package,
     uf2_file,
+    zip_file,
 )
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
@@ -375,3 +376,109 @@ def test_a_profile_that_names_no_chip_takes_a_release_of_one_build(rig):
 
     assert rig.flash("dfu", chip="auto").ok
     assert rig.downloaded == [only]
+
+
+# -- the kind of file each tool takes -------------------------------------------------------------
+
+def file_of(kind, tmp_path) -> bytes:
+    """A file of *kind*, built from its layout."""
+    from tests.esp_image_vectors import app_descriptor, esp_image_bytes
+
+    return {
+        "uf2": uf2_file,
+        "dfuse": dfuse_file,
+        "nrf dfu package": lambda: nrf_package(tmp_path / "made.zip").read_bytes(),
+        "flipper package": lambda: flipper_package(tmp_path / "made.tgz").read_bytes(),
+        "archive": lambda: zip_file(tmp_path / "other.zip", "readme.txt").read_bytes(),
+        "intel hex": lambda: INTEL_HEX,
+        "app": lambda: esp_image_bytes(kind="app", chip_id=9, flash_size_code=2,
+                                       first_segment=app_descriptor()),
+        "unknown": lambda: b"\x5a" * 1024,
+    }[kind]()
+
+
+TAKES = {"uf2": "a UF2 file", "cc2538_bsl": "an Intel HEX file", "dfu": "a DfuSe file",
+         "nrf_dfu": "an nRF DFU package", "qflipper": "a Flipper package",
+         "hackrf_spiflash": "a raw binary with no mark of another kind"}
+LABEL = {"uf2": "A UF2 bootloader", "cc2538_bsl": "cc2538-bsl", "dfu": "dfu-util",
+         "nrf_dfu": "nrfutil", "qflipper": "qFlipper", "hackrf_spiflash": "hackrf_spiflash"}
+IS = {"uf2": "a UF2 file", "dfuse": "a DfuSe file", "nrf dfu package": "an nRF DFU package",
+      "flipper package": "a Flipper package", "archive": "an archive",
+      "intel hex": "an Intel HEX file", "app": "an app for the ESP32 family",
+      "unknown": "a file of no kind this app knows"}
+TAKEN = {"uf2": "uf2", "cc2538_bsl": "intel hex", "dfu": "dfuse", "nrf_dfu": "nrf dfu package",
+         "qflipper": "flipper package", "hackrf_spiflash": "unknown"}
+
+
+def all_tools(rig):
+    rig.programs.update({"dfu-util": "/usr/bin/dfu-util", "cc2538-bsl": "/usr/bin/cc2538-bsl",
+                         "hackrf_spiflash": "/usr/bin/hackrf_spiflash",
+                         "adafruit-nrfutil": "/usr/bin/adafruit-nrfutil",
+                         "qFlipper-cli": "/usr/bin/qFlipper-cli"})
+
+
+@pytest.mark.parametrize("backend", sorted(TAKES))
+@pytest.mark.parametrize("kind", sorted(IS))
+def test_a_tool_is_handed_the_kind_it_takes_and_no_other(rig, monkeypatch, backend, kind):
+    all_tools(rig)
+    a_drive(rig, monkeypatch)
+    rig.build("fw.bin", file_of(kind, rig.tmp))
+
+    outcome = rig.flash(backend)
+
+    if kind == TAKEN[backend]:
+        assert outcome.ok and outcome.wrote is not False, outcome
+    else:
+        assert outcome == refused(f'Nothing was written. {LABEL[backend]} takes '
+                                  f'{TAKES[backend]}, and "fw.bin" is {IS[kind]}.')
+        assert rig.started == []
+        assert os.listdir(rig.tmp / "drive") == ["INFO_UF2.TXT"]
+
+
+def test_cc2538_bsl_is_not_handed_an_archive(rig):
+    """The tool takes any file that is no Intel HEX file for a raw binary, erases the chip and
+    writes it (its README)."""
+    all_tools(rig)
+    rig.build("CC1352P2_CC2652P_launchpad_coordinator_20250321.zip",
+              zip_file(rig.tmp / "z.zip", "coordinator.hex").read_bytes())
+
+    outcome = rig.flash("cc2538_bsl")
+
+    assert outcome.message == (
+        'Nothing was written. cc2538-bsl takes an Intel HEX file, and '
+        '"CC1352P2_CC2652P_launchpad_coordinator_20250321.zip" is an archive.')
+    assert rig.started == []
+
+
+def test_nrfutil_takes_intel_hex_where_the_profile_says_how_to_make_a_package_of_it(rig):
+    all_tools(rig)
+    rig.build("sniffer.hex", INTEL_HEX)
+
+    made = rig.flash("nrf_dfu", raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
+    refused_hex = rig.flash("nrf_dfu")
+
+    assert made.ok and [argv[1:3] for argv in rig.started] == [["dfu", "genpkg"],
+                                                               ["dfu", "serial"]]
+    assert refused_hex.message == ('Nothing was written. nrfutil takes an nRF DFU package, and '
+                                   '"sniffer.hex" is an Intel HEX file.')
+
+
+def test_a_package_whose_name_ends_in_hex_is_not_taken_for_intel_hex(rig):
+    """The kind goes by the bytes, so no package is made from a package."""
+    all_tools(rig)
+    rig.build("rnode_firmware_rak4631.hex", nrf_package(rig.tmp / "p.zip").read_bytes())
+
+    assert rig.flash("nrf_dfu", raw={"nrf_dfu_pkg_generate": {"hw_version": 52}}).ok
+    assert [argv[1:3] for argv in rig.started] == [["dfu", "serial"]]
+
+
+def test_the_kind_of_a_file_the_profile_names_is_held_against_the_tool_too(rig):
+    all_tools(rig)
+    given = rig.tmp / "mine.uf2"
+    given.write_bytes(uf2_file())
+
+    outcome = rig.flash("dfu", local_path=str(given))
+
+    assert outcome.message == ('Nothing was written. dfu-util takes a DfuSe file, and "mine.uf2" '
+                               'is a UF2 file.')
+    assert rig.nothing_happened()
