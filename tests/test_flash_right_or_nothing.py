@@ -633,8 +633,8 @@ def test_flash_still_answers_yes_or_no(rig):
 
 
 def test_a_backend_that_answers_yes_or_no_does_not_say_whether_it_wrote(rig, monkeypatch):
-    """qFlipper, the Realtek tool and the rest answer yes or no. A no can come after the tool
-    wrote for a minute, so it is not taken for "nothing was written"."""
+    """RayHunter's install answers yes or no. A no can come after the tool wrote for a minute,
+    so it is not taken for "nothing was written"."""
     r = rig()
     monkeypatch.setitem(r.engine._backends, "dfu", lambda port, profile, progress: True)
     monkeypatch.setitem(r.engine._backends, "uf2", lambda port, profile, progress: False)

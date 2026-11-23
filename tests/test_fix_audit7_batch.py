@@ -118,8 +118,7 @@ def test_flash_nrf_dfu_cleans_up_generated_pkg_dir(monkeypatch):
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="",
                            raw={"nrf_dfu_tool": "adafruit-nrfutil",
                                 "nrf_dfu_pkg_generate": {"hw_version": 52}})
-    ok = FlashEngine()._flash_nrf_dfu("COM7", prof, None)
-    assert ok is True
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is True
     assert "pkg_dir" in seen                     # the raw-.hex genpkg pre-step actually ran
     assert not os.path.isdir(seen["pkg_dir"])    # the unique temp dir is removed after the flash
 

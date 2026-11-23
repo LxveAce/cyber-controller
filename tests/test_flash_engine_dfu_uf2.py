@@ -61,7 +61,7 @@ def test_dfu_builds_argv_without_id_and_succeeds(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
 
     prof = FirmwareProfile(backend="dfu", core_id="pico", local_path="")
-    assert FlashEngine()._flash_dfu("AUTO", prof, None) is True
+    assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is True
     # No dfu_id set -> no -d flag; alt defaults to 0; -R resets after download.
     assert rec["argv"] == ["dfu-util", "-a", "0", "-D", app, "-R"]
 
@@ -83,7 +83,7 @@ def test_dfu_builds_argv_with_id_and_alt(monkeypatch, tmp_path):
 
     prof = FirmwareProfile(backend="dfu", core_id="pico", local_path="",
                            raw={"dfu_alt": 1, "dfu_id": "2e8a:0003"})
-    assert FlashEngine()._flash_dfu("AUTO", prof, None) is True
+    assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is True
     # dfu_id -> -d VID:PID inserted between the alt setting and the -D download.
     assert rec["argv"] == ["dfu-util", "-a", "1", "-d", "2e8a:0003", "-D", app, "-R"]
 
@@ -97,7 +97,7 @@ def test_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
 
     prof = FirmwareProfile(backend="dfu", core_id="pico", local_path="")
-    assert FlashEngine()._flash_dfu("AUTO", prof, None) is False
+    assert FlashEngine()._flash_dfu("AUTO", prof, None).ok is False
 
 
 def test_dfu_returns_false_when_dfu_util_missing(monkeypatch):
@@ -261,7 +261,7 @@ def test_nrf_dfu_adafruit_argv_and_succeeds(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
 
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="")
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is True
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is True
     # adafruit-nrfutil serial-DFU shape; baud defaults to 115200; no -fc unless set.
     assert rec["argv"] == ["/usr/bin/adafruit-nrfutil", "dfu", "serial",
                            "-pkg", app, "-p", "COM7", "-b", "115200"]
@@ -285,7 +285,7 @@ def test_nrf_dfu_flow_control_and_baud_from_raw(monkeypatch, tmp_path):
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="",
                            raw={"nrf_dfu_tool": "adafruit-nrfutil", "nrf_dfu_baud": 57600,
                                 "nrf_dfu_flow_control": 1})
-    assert FlashEngine()._flash_nrf_dfu("COM3", prof, None) is True
+    assert FlashEngine()._flash_nrf_dfu("COM3", prof, None).ok is True
     assert rec["argv"] == ["/usr/bin/adafruit-nrfutil", "dfu", "serial",
                            "-pkg", app, "-p", "COM3", "-b", "57600", "-fc", "1"]
 
@@ -307,7 +307,7 @@ def test_nrf_dfu_legacy_nrfutil_uses_usb_serial(monkeypatch, tmp_path):
 
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="",
                            raw={"nrf_dfu_tool": "nrfutil"})
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is True
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is True
     # legacy Nordic nrfutil 6.x uses "dfu usb-serial" (no -b/-fc in this shape).
     assert rec["argv"] == ["/usr/bin/nrfutil", "dfu", "usb-serial", "-pkg", app, "-p", "COM7"]
 
@@ -337,7 +337,7 @@ def test_nrf_dfu_returns_false_on_nonzero_rc(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
 
     prof = FirmwareProfile(backend="nrf_dfu", core_id="pico", local_path="")
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is False
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is False
 
 
 def test_nrf_dfu_returns_false_when_release_fetch_fails(monkeypatch):
@@ -379,7 +379,7 @@ def test_nrf_dfu_raw_hex_generates_pkg_first_classic(monkeypatch, tmp_path):
         backend="nrf_dfu", core_id="pico", local_path="",
         raw={"nrf_dfu_pkg_generate": {"hw_version": 52, "sd_req": "0x00"}},
     )
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is True
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is True
     assert len(calls) == 2  # pkg-generate, then the actual DFU flash
     gen, flash = calls
     # 1) classic pc-nrfutil pkg-generate wraps the raw hex into a signed DFU zip.
@@ -418,7 +418,7 @@ def test_nrf_dfu_raw_hex_adafruit_uses_genpkg(monkeypatch, tmp_path):
         backend="nrf_dfu", core_id="pico", local_path="",
         raw={"nrf_dfu_pkg_generate": {"hw_version": 52, "sd_req": "0x00"}},
     )
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is True
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is True
     gen = calls[0]
     assert gen[:5] == ["/usr/bin/adafruit-nrfutil", "dfu", "genpkg", "--dev-type", "0x0052"]
     assert gen[5:7] == ["--application", hex_path]
@@ -447,7 +447,7 @@ def test_nrf_dfu_raw_hex_pkg_generate_failure_aborts(monkeypatch, tmp_path):
         backend="nrf_dfu", core_id="pico", local_path="",
         raw={"nrf_dfu_pkg_generate": {"hw_version": 52, "sd_req": "0x00"}},
     )
-    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None) is False
+    assert FlashEngine()._flash_nrf_dfu("COM7", prof, None).ok is False
     assert len(calls) == 1  # bailed after the failed generate; never shelled the flash
 
 
@@ -485,7 +485,7 @@ def test_cc2538_bsl_builds_argv_and_succeeds(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
 
     prof = FirmwareProfile(backend="cc2538_bsl", core_id="pico", local_path="")
-    assert FlashEngine()._flash_cc2538_bsl("COM9", prof, None) is True
+    assert FlashEngine()._flash_cc2538_bsl("COM9", prof, None).ok is True
     # default Sonoff USB auto-trigger; erase+write+verify; port + resolved .hex.
     assert rec["argv"] == [
         "/usr/bin/cc2538-bsl", "-p", "COM9", "--bootloader-sonoff-usb", "-ewv", app]
@@ -526,7 +526,7 @@ def test_hackrf_spiflash_builds_argv_and_succeeds(monkeypatch, tmp_path):
 
     prof = FirmwareProfile(backend="hackrf_spiflash", core_id="pico", local_path="")
     # HackRF is libusb-addressed, so the serial port is unused; -R resets into the new firmware.
-    assert FlashEngine()._flash_hackrf_spiflash("AUTO", prof, None) is True
+    assert FlashEngine()._flash_hackrf_spiflash("AUTO", prof, None).ok is True
     assert rec["argv"] == ["/usr/bin/hackrf_spiflash", "-R", "-w", app]
 
 

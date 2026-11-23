@@ -398,6 +398,15 @@ def _no_firmware_in(name: str, why) -> str:
     return f"Nothing was written. The firmware could not be taken out of {name}: {why}"
 
 
+def _transport_not_wired(transport: str) -> str:
+    return (f"Nothing was written. Only nrfutil's DFU over a serial port is wired, and this "
+            f"profile asks for {transport}.")
+
+
+def _no_package_made_of(name: str) -> str:
+    return f"Nothing was written. nrfutil could not make a package of {name}."
+
+
 #: Each kind of file (``firmware_file``), as a sentence names it.
 _A_FILE_OF = {
     firmware_file.WHOLE: "a whole image for the ESP32 family",
@@ -1037,6 +1046,15 @@ class FlashEngine:
         return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds,
                             not_read=not_read)
 
+    @staticmethod
+    def _tool_ended(code: int, progress: ProgressCallback | None) -> FlashOutcome:
+        """End a flash whose tool was started on the board: something was written, and the
+        flash went well by the tool's exit code. No tool's own word that the board holds what
+        it was handed is read, so nothing is verified."""
+        if progress:
+            progress(100 if code == 0 else 0, "Flash complete" if code == 0 else "Flash failed")
+        return FlashOutcome(code == 0, wrote=True)
+
     def _build_for_board(self, core, assets, chip, requested, on_line, progress):
         """The build to write to a board with *chip*, or the refusal that says why none is.
 
@@ -1390,7 +1408,7 @@ class FlashEngine:
 
     def _flash_qflipper(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """Flipper Zero (Momentum/Unleashed/RogueMaster) firmware install via qFlipper.
 
         Flipper firmware ships as web-update ``.tgz`` packages, not esptool images. The headless
@@ -1415,15 +1433,13 @@ class FlashEngine:
             qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
             on_line(f"[qflipper] using {ready.tool}")
             rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+        return self._tool_ended(rc, progress)
 
     # ── dfu-util (RP2040/Pi Pico in DFU + generic USB-DFU) ───────────
 
     def _flash_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """USB-DFU flashing via ``dfu-util``.
 
         HW-validation pending — argv/flow unit-tested only. Targets: RP2040/Pi Pico in
@@ -1447,13 +1463,11 @@ class FlashEngine:
             argv += ["-d", dfu_id]
         argv += ["-D", ready.path, "-R"]
         rc = flash_core._run_stream(argv, on_line)
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+        return self._tool_ended(rc, progress)
 
     def _flash_cc2538_bsl(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """TI CC13xx/CC26xx ROM-serial-bootloader flashing via ``cc2538-bsl``.
 
         HW-validation pending — argv/flow unit-tested only. Target: TI CC2652P / CC1352 dongles
@@ -1478,13 +1492,11 @@ class FlashEngine:
             argv.append("--bootloader-sonoff-usb")
         argv += ["-ewv", ready.path]
         rc = flash_core._run_stream(argv, on_line)
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+        return self._tool_ended(rc, progress)
 
     def _flash_hackrf_spiflash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """HackRF SPI-flash write via ``hackrf_spiflash`` (PortaPack Mayhem etc.).
 
         HW-validation pending — argv/flow unit-tested only. The HackRF is addressed over
@@ -1502,13 +1514,11 @@ class FlashEngine:
             return ready
         argv = [ready.tool, "-R", "-w", ready.path]
         rc = flash_core._run_stream(argv, on_line)
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+        return self._tool_ended(rc, progress)
 
     def _flash_nrf_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """Nordic nRF52 DFU flashing via ``adafruit-nrfutil`` (or legacy ``nrfutil`` 6.x).
 
         HW-validation pending — argv/flow unit-tested only. Targets: nRF52840 Nordic-DFU ``.zip``
@@ -1527,9 +1537,7 @@ class FlashEngine:
         on_line = _percent_adapter(progress)
         transport = profile.raw.get("nrf_dfu_transport", "serial")
         if transport != "serial":
-            on_line(f"[nrf_dfu] transport {transport!r} not wired — only 'serial' DFU is supported "
-                    "(BLE-DFU needs a real nRF52840 + a BLE link to validate).")
-            return False
+            return self._refused(progress, _transport_not_wired(transport))
         # Some nRF firmware (nRF Sniffer for 802.15.4) ships a RAW .hex, not a ready DFU .zip.
         # Nordic DFU can only flash a .zip package, so build one first via the tool's pkg-generate
         # step. Chameleon/RNode already ship a .zip -> the pre-step is skipped for them.
@@ -1545,7 +1553,7 @@ class FlashEngine:
         if ready.kind == firmware_file.INTEL_HEX:
             built = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, on_line)
             if not built:
-                return False
+                return self._refused(progress, _no_package_made_of(ready.name))
             pkg_path = built
             pkg_tmp_dir = os.path.dirname(built)  # unique mkdtemp dir, cleaned up below
         baud = profile.raw.get("nrf_dfu_baud", 115200)
@@ -1562,9 +1570,7 @@ class FlashEngine:
         finally:
             if pkg_tmp_dir:
                 shutil.rmtree(pkg_tmp_dir, ignore_errors=True)
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+        return self._tool_ended(rc, progress)
 
     def _nrf_dfu_pkg_from_hex(
         self, tool: str, hex_path: str, cfg: dict, on_line: Callable[[str], None]
@@ -1607,7 +1613,7 @@ class FlashEngine:
 
     def _flash_uf2(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
+    ) -> FlashOutcome:
         """UF2 mass-storage flashing (drag-drop a ``.uf2`` onto the bootloader volume).
 
         HW-validation pending — detection/copy logic unit-tested. Targets: RP2040-family
@@ -1683,7 +1689,10 @@ class FlashEngine:
 
     def _flash_adb(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
+        """RayHunter's install. Its two ends before the installer wrote nothing. After it the
+        answer is a yes or no, which does not say whether anything was written: the install
+        downloads first, and its code does not say which part ended it."""
         from src.core.backends import adb_backend
 
         on_line = _percent_adapter(progress)
@@ -1691,12 +1700,11 @@ class FlashEngine:
         # flash RayHunter. Guard on core_id so a FUTURE profile that reuses backend="adb" fails LOUD here
         # instead of silently installing RayHunter's network installer onto an unrelated device.
         if profile.core_id != "rayhunter":
-            on_line(f"[adb] no ADB install flow for profile '{profile.core_id}' — this backend only "
-                    "supports 'rayhunter'. Add a dispatch branch before flashing another ADB device.")
-            return False
+            return self._refused(progress, (
+                f"[adb] no ADB install flow for profile '{profile.core_id}' — this backend only "
+                "supports 'rayhunter'. Add a dispatch branch before flashing another ADB device."))
         if not adb_backend.find_adb():
-            on_line("[adb] adb not found. Install Android platform-tools.")
-            return False
+            return self._refused(progress, _no_tool(flash_backends.BACKENDS["adb"].tool))
         try:
             # full_install(on_line, serial=None auto-picks) returns an esptool-style rc.
             rc = adb_backend.full_install(on_line)
@@ -1709,15 +1717,13 @@ class FlashEngine:
 
     def _flash_rtl8720(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
-        import os
-
+    ) -> FlashOutcome:
         from src.core.backends import rtl8720_backend as rtl
 
         on_line = _percent_adapter(progress)
         if not rtl.ambd_tool_available():
             on_line("[rtl8720] " + rtl.ambd_install_guidance())
-            return False
+            return self._refused(progress, _no_tool(flash_backends.BACKENDS["rtl8720"].tool))
 
         # Resolve the firmware bundle: a local dir the user pointed at, else download the
         # Vampire Deauther AmebaD bundle (km0/km4/app + SRAM loader) to a dedicated workdir.
@@ -1735,48 +1741,54 @@ class FlashEngine:
                 _tag, assets = core.latest_release()
             except Exception as exc:
                 on_line(f"[rtl8720] could not resolve firmware bundle: {exc}")
-                return False
+                return self._refused(progress, _release_not_fetched(exc))
             bundle_dir = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
             os.makedirs(bundle_dir, exist_ok=True)
-            try:
-                for a in assets:
+            for a in assets:
+                try:
                     p = flash_core.download_to(a["url"], bundle_dir, a["name"], on_line)
-                    # Pinned-firmware integrity gate: reject a tampered/changed bundle BEFORE
-                    # it reaches the AmebaD ImageTool (which would flash it regardless).
-                    if a.get("sha256"):
+                except Exception as exc:
+                    on_line(f"[rtl8720] firmware download failed: {exc}")
+                    return self._refused(progress, _not_downloaded(a["name"], exc))
+                # Pinned-firmware integrity gate: reject a tampered/changed bundle BEFORE
+                # it reaches the AmebaD ImageTool (which would flash it regardless).
+                if a.get("sha256"):
+                    try:
                         flash_core.verify_sha256(p, a["sha256"], on_line)
-            except Exception as exc:
-                on_line(f"[rtl8720] firmware download/verify failed: {exc}")
-                return False
+                    except (OSError, ValueError) as exc:
+                        on_line(f"[rtl8720] {exc}")
+                        return self._refused(progress, _not_the_pinned_file(a["name"]))
 
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).
             rc = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line)
+        except FileNotFoundError as exc:
+            # No tool, or a bundle that is not whole: flash_ambd starts nothing then.
+            return self._refused(progress, f"Nothing was written. {exc}")
         except Exception as exc:
             on_line(f"[rtl8720] flash failed: {exc}")
-            rc = 1
-        if progress:
-            progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
-        return rc == 0
+            if progress:
+                progress(0, "Flash failed")
+            return FlashOutcome(False)
+        return self._tool_ended(rc, progress)
 
     # ── SD image (Raspberry Pi firmwares) ────────────────────────────
 
     def _flash_sd(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> FlashOutcome:
         # SD images (Pwnagotchi / RaspyJack / Kali ARM) are NOT serial-flashable: the serial Flash
         # path only carries a `port`, while SD imaging needs an explicit removable target drive +
         # confirmation (the whole drive is erased). The real, device-driven flow is
         # :meth:`flash_sd_image` (fed by :meth:`discover_sd_images`). This handler only produces an
         # accurate message if such a profile ever reaches the serial dispatcher; it never writes.
-        on_line = _percent_adapter(progress)
         label = profile.name or profile.id or "SD image"
-        on_line(f"[sd] '{label}' is a Raspberry-Pi SD image, not a serial-flashable firmware — the "
-                "serial Flash path only has a port. SD imaging needs an explicit removable target "
-                "drive + confirmation. Pick an asset with FlashEngine.discover_sd_images(profile_id), "
-                "then write it with FlashEngine.flash_sd_image(profile_id, asset, device, "
-                "confirmed=True) — the same removable-only, verified writer the OS/USB imaging flow uses.")
-        return False
+        return self._refused(progress, (
+            f"[sd] '{label}' is a Raspberry-Pi SD image, not a serial-flashable firmware — the "
+            "serial Flash path only has a port. SD imaging needs an explicit removable target "
+            "drive + confirmation. Pick an asset with FlashEngine.discover_sd_images(profile_id), "
+            "then write it with FlashEngine.flash_sd_image(profile_id, asset, device, "
+            "confirmed=True) — the same removable-only, verified writer the OS/USB imaging flow uses."))
 
     def discover_sd_images(
         self, profile_id: str, progress_callback: ProgressCallback | None = None

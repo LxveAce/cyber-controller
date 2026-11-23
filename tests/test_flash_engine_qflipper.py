@@ -60,7 +60,7 @@ def test_qflipper_downloads_real_package_and_hands_it_to_the_cli(monkeypatch, tm
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
 
     prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
-    assert FlashEngine()._flash_qflipper("COM5", prof, None) is True
+    assert FlashEngine()._flash_qflipper("COM5", prof, None).ok is True
     assert rec.get("downloaded") == ("http://x/fw.tgz", "fw.tgz")   # a real download happened
     assert rec["argv"][:4] == [CLI, "-d", "1", "firmware"]           # the CLI, not bare qFlipper
     assert os.path.basename(rec["argv"][4]) == "firmware.dfu"
@@ -76,7 +76,7 @@ def test_qflipper_returns_false_when_cli_flash_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 1)
 
     prof = FirmwareProfile(backend="qflipper", core_id="momentum", local_path="", flash_mode="full")
-    assert FlashEngine()._flash_qflipper("COM5", prof, None) is False
+    assert FlashEngine()._flash_qflipper("COM5", prof, None).ok is False
 
 
 def test_qflipper_returns_false_when_release_unavailable(monkeypatch, tmp_path):

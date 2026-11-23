@@ -108,8 +108,8 @@ def test_sd_registry_handler_is_honest_and_points_to_real_method(monkeypatch):
 
     lines = []
     prof = FirmwareProfile(name="Pwnagotchi", id="pwnagotchi", backend="sd")
-    ok = FlashEngine()._flash_sd("COM5", prof, lambda pct, msg: lines.append(msg))
-    assert ok is False
+    outcome = FlashEngine()._flash_sd("COM5", prof, lambda pct, msg: lines.append(msg))
+    assert outcome.ok is False and outcome.wrote is False
     blob = " ".join(lines)
     assert "flash_sd_image" in blob            # references the REAL entry point
     assert "SD flow which calls" not in blob   # the old nonexistent-flow wording is gone

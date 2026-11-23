@@ -595,3 +595,174 @@ def test_a_copy_that_stopped_does_not_say_whether_anything_was_written(rig, monk
         False, wrote=None,
         message=(f"Flash failed. The copy to {folders[0]} did not end, so part of the file may "
                  "be on the board. The system said: No space left on device"))
+
+
+# -- what each handler answers --------------------------------------------------------------------
+# No stand-in prints a tool's lines here: none were read from the tools' sources. A stand-in
+# gives an exit code and nothing else.
+
+@pytest.mark.parametrize("backend", ["dfu", "cc2538_bsl", "hackrf_spiflash", "nrf_dfu",
+                                     "qflipper"])
+@pytest.mark.parametrize("code", [0, 1, 74])
+def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
+        rig, monkeypatch, backend, code):
+    all_tools(rig)
+    rig.build("fw.bin", file_of(TAKEN[backend], rig.tmp))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
+                        or code)
+
+    outcome = rig.flash(backend)
+
+    assert outcome == FlashOutcome(code == 0, wrote=True, verified=False)
+    assert len(rig.started) == 1
+    assert rig.said[-1] == ("Flash complete" if code == 0 else "Flash failed")
+
+
+def test_a_transport_nrfutil_is_not_driven_over_ends_before_anything(rig):
+    all_tools(rig)
+    rig.build("pkg.zip", nrf_package(rig.tmp / "p.zip").read_bytes())
+
+    outcome = rig.flash("nrf_dfu", raw={"nrf_dfu_transport": "ble"})
+
+    assert outcome == refused("Nothing was written. Only nrfutil's DFU over a serial port is "
+                              "wired, and this profile asks for ble.")
+    assert rig.release.asked == 0 and rig.nothing_happened()
+
+
+def test_a_package_that_could_not_be_made_from_intel_hex_wrote_nothing(rig, monkeypatch):
+    all_tools(rig)
+    rig.build("sniffer.hex", INTEL_HEX)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
+                        or 2)
+
+    outcome = rig.flash("nrf_dfu", raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
+
+    assert outcome == refused("Nothing was written. nrfutil could not make a package of "
+                              "sniffer.hex.")
+    assert [argv[1:3] for argv in rig.started] == [["dfu", "genpkg"]]
+
+
+class RealtekRig:
+    """The BW16's bundle and the Realtek ImageTool, for the handler that is not one file's."""
+
+    def __init__(self, rig, monkeypatch):
+        from src.core.backends import rtl8720_backend
+
+        self.rig, self.flashed, self.found, self.code = rig, [], True, 0
+        for name in ("km0_boot_all.bin", "km4_boot_all.bin", "km0_km4_image2.bin"):
+            rig.build(name, b"\x5a" * 64, chip="rtl8720")
+        monkeypatch.setattr(rtl8720_backend, "ambd_tool_available", lambda *a: self.found)
+        monkeypatch.setattr(flash_core, "download_to", self.download)
+        monkeypatch.setattr(rtl8720_backend, "flash_ambd", self.flash_ambd)
+
+    def download(self, url, folder, name, on_line):
+        path = os.path.join(folder, name)
+        with open(path, "wb") as file:
+            file.write(self.rig.files[name])
+        return path
+
+    def flash_ambd(self, port, bundle, **options):
+        if isinstance(self.code, Exception):
+            raise self.code
+        self.flashed.append(port)
+        return self.code
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_realtek_tool_that_was_started_wrote_and_verified_nothing(rig, monkeypatch, code):
+    realtek = RealtekRig(rig, monkeypatch)
+    realtek.code = code
+
+    assert rig.flash("rtl8720") == FlashOutcome(code == 0, wrote=True, verified=False)
+    assert realtek.flashed == [PORT]
+
+
+def test_the_realtek_ends_before_its_tool_wrote_nothing(rig, monkeypatch):
+    from src.core.backends import rtl8720_backend
+
+    realtek = RealtekRig(rig, monkeypatch)
+    realtek.found = False
+    missing = rig.flash("rtl8720")
+    realtek.found = True
+    realtek.code = FileNotFoundError("AmebaD firmware bundle incomplete in x: missing ['a.bin']")
+    incomplete = rig.flash("rtl8720")
+    realtek.code = rtl8720_backend.AmbdToolNotFound("The ImageTool is gone.")
+    gone = rig.flash("rtl8720")
+
+    assert missing == refused("Nothing was written. This firmware is flashed with the Realtek "
+                              "AmebaD ImageTool, which this computer does not have.")
+    assert incomplete == refused("Nothing was written. AmebaD firmware bundle incomplete in x: "
+                                 "missing ['a.bin']")
+    assert gone == refused("Nothing was written. The ImageTool is gone.")
+    assert realtek.flashed == []
+
+
+def test_a_realtek_bundle_whose_release_could_not_be_fetched_wrote_nothing(rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+
+    def offline():
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(rig.release, "latest_release", offline)
+
+    assert rig.flash("rtl8720") == refused(
+        "Nothing was written. The latest release of this firmware could not be fetched: "
+        "no network")
+    assert realtek.flashed == []
+
+
+def test_a_realtek_bundle_that_could_not_be_downloaded_wrote_nothing(rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+
+    def broken(url, folder, name, on_line):
+        raise OSError("the connection was reset")
+
+    monkeypatch.setattr(flash_core, "download_to", broken)
+
+    assert rig.flash("rtl8720") == refused(
+        "Nothing was written. km0_boot_all.bin could not be downloaded: the connection was reset")
+    assert realtek.flashed == []
+
+
+def test_a_realtek_bundle_file_that_is_not_the_pinned_one_wrote_nothing(rig, monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+    rig.release.builds[1]["sha256"] = "0" * 64
+
+    outcome = rig.flash("rtl8720")
+
+    assert outcome == refused("Nothing was written. km4_boot_all.bin does not match the SHA-256 "
+                              "this firmware pins, so it is not the file that was meant.")
+    assert realtek.flashed == []
+
+
+def test_an_sd_image_is_never_written_from_here_and_says_so(rig):
+    outcome = rig.flash("sd", name="Pwnagotchi")
+
+    assert outcome.ok is False and outcome.wrote is False
+    assert "flash_sd_image" in outcome.message and rig.said == [outcome.message]
+
+
+def test_the_ends_of_the_adb_install_before_its_installer_wrote_nothing(rig, monkeypatch):
+    from src.core.backends import adb_backend
+
+    monkeypatch.setattr(adb_backend, "find_adb", lambda: None)
+    monkeypatch.setattr(adb_backend, "full_install",
+                        lambda *a, **k: pytest.fail("the installer was started"))
+
+    other = rig.flash("adb", core_id="not-rayhunter")
+    no_adb = rig.flash("adb", core_id="rayhunter")
+
+    assert other.wrote is False and "only supports 'rayhunter'" in other.message
+    assert no_adb == refused("Nothing was written. This firmware is flashed with Android "
+                             "platform-tools (adb), which this computer does not have.")
+
+
+def test_the_adb_install_does_not_say_whether_it_wrote(rig, monkeypatch):
+    """The install downloads first and then runs the installer, and its code does not say
+    which of the two ended it."""
+    from src.core.backends import adb_backend
+
+    monkeypatch.setattr(adb_backend, "find_adb", lambda: "/usr/bin/adb")
+    monkeypatch.setattr(adb_backend, "full_install", lambda on_line, *a, **k: 1)
+
+    assert rig.flash("adb", core_id="rayhunter") == FlashOutcome(False, wrote=None)

@@ -164,8 +164,8 @@ def test_a_flash_that_esptool_verified_says_so():
 
 
 def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
-    """qFlipper and the Realtek tool answer yes or no. A no after the tool was started is not
-    a flash that was refused, and the card must not read it as one."""
+    """RayHunter's install answers yes or no. A no after the tool was started is not a flash
+    that was refused, and the card must not read it as one."""
 
     class AnswersNo(FlashEngine):
         def _do_flash(self, port, profile, progress):
@@ -280,3 +280,15 @@ def test_through_the_route_the_app_asks_and_then_writes_the_build_that_was_chose
 
     assert done["success"] is True and done["verified"] is True and done["choose_from"] == []
     assert firmware.written == [(PORT, "esp32", str(tmp_path / "fw_b.bin"))]
+
+
+def test_a_flash_that_ended_well_gives_the_engines_last_word_where_it_has_one():
+    """A UF2 copy cannot be verified, and its last word says so. A flash with nothing more to
+    say still ends with "Flash complete"."""
+    words = "Copied to E:\\. The app cannot see whether the board took the file."
+
+    done = _final_flash_event(_EndsWith(FlashOutcome(True, message=words, wrote=True)))
+
+    assert done == {"port": PORT, "percent": 100, "message": words, "done": True,
+                    "success": True, "wrote": True, "verified": False, "chip": "",
+                    "choose_from": [], "not_read": ""}

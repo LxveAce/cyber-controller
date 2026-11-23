@@ -2473,7 +2473,7 @@ def create_app(
                 {
                     **which,
                     "percent": 100 if outcome.ok else 0,
-                    "message": "Flash complete" if outcome.ok else failure,
+                    "message": (outcome.message or "Flash complete") if outcome.ok else failure,
                     "done": True,
                     "success": outcome.ok,
                     # For the card's last line: whether anything was written, whether esptool
