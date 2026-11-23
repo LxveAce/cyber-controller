@@ -1094,7 +1094,25 @@ class NotInTheArchive(ValueError):
     """An archive holds no member of the name asked for (``download_and_extract``)."""
 
 
-def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line) -> str:
+def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
+    """The one member of the archive at *zip_path* whose name ends in *ending*, as it is written.
+    An archive that holds none, or more than one, is refused: the app takes one, and would not
+    know which."""
+    import zipfile
+
+    with zipfile.ZipFile(zip_path) as z:
+        found = [name for name in z.namelist() if name.endswith(ending)]
+    if not found:
+        raise downloads.Refused(
+            f"Nothing was written. {archive} holds no file that ends in {ending}.")
+    if len(found) > 1:
+        raise downloads.Refused(f"Nothing was written. {archive} holds {len(found)} files that "
+                                f"end in {ending}, and the app takes one.")
+    return found[0]
+
+
+def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line,
+                         by_ending: bool = False) -> str:
     """Download a `.zip` release asset into `cache_dir` and extract `member`
     (e.g. "merged.bin"), returning the path to the extracted file, or to the copy a flash
     takes of it (``copies_into``).
@@ -1104,6 +1122,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     name go through `_safe_cache_name`, and the wanted member is matched inside the
     zip by BASENAME (so a maliciously-nested zip entry can neither be selected by a
     traversal path nor written outside `cache_dir`).
+
+    With *by_ending*, *member* is the ending of the one member to take, such as ``.hex``, and
+    that member is kept under its own name (``_the_member_ending_in``).
     """
     import zipfile
 
@@ -1113,8 +1134,6 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     if (os.path.realpath(zip_path) != os.path.join(real_dir, safe_zip)
             and not os.path.realpath(zip_path).startswith(real_dir + os.sep)):
         raise ValueError(f"refusing zip dest that escapes the cache dir: {zip_path!r}")
-    want = os.path.basename(member)
-    out_path = os.path.join(cache_dir, _safe_cache_name(f"{os.path.splitext(safe_zip)[0]}_{want}"))
     # Serialize on the shared archive path so concurrent flashes never truncate the zip another
     # thread is reading, and reuse an already-extracted member instead of re-truncating out_path
     # (which a concurrent flash's esptool may be mid-read of). See the concurrent-cache note above.
@@ -1122,6 +1141,11 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
         # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many boards'
         # images, so the archive is kept and is not fetched again for each board or member.
         _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
+        if by_ending:
+            member = _the_member_ending_in(zip_path, asset_name, member)
+        want = os.path.basename(member)
+        out_path = os.path.join(cache_dir,
+                                _safe_cache_name(f"{os.path.splitext(safe_zip)[0]}_{want}"))
         # A member is its archive's: its record names the archive it came out of, with the
         # build's chip and label. One taken out of an archive that has since been replaced is
         # taken out again.
@@ -1176,12 +1200,16 @@ def download_variant_image(variant: dict, cache: str, on_line: Line) -> str:
     image EXTRACTED; otherwise the raw asset is fetched. Shared by FlashEngine._flash_esptool and
     BatchFlasher._flash_one so the zip-vs-raw choice cannot drift between the two flash paths.
 
-    What the build says of its file goes along with the file's address (``downloads.Address``)."""
+    What the build says of its file goes along with the file's address (``downloads.Address``).
+    A build can name its member by its ending (``zip_member_ending``) where each archive of a
+    release holds a member of its own name."""
     address = downloads.Address.of(variant)
+    archive = variant.get("zip_name") or variant["name"]
     if variant.get("zip_member"):
-        return download_and_extract(
-            address, cache, variant.get("zip_name") or variant["name"],
-            variant["zip_member"], on_line)
+        return download_and_extract(address, cache, archive, variant["zip_member"], on_line)
+    if variant.get("zip_member_ending"):
+        return download_and_extract(address, cache, archive, variant["zip_member_ending"],
+                                    on_line, by_ending=True)
     return download_to(address, cache, variant["name"], on_line)
 
 
@@ -2687,8 +2715,11 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             asset["offset"] = emit["offset"]
         if "merged" in emit:   # only emit the key when the profile sets it (marauder omits it)
             asset["merged"] = bool(emit["merged"])
-        if emit.get("zip_member") and name.endswith(".zip"):   # per-asset only (must-fix #5)
-            asset["zip_member"] = emit["zip_member"]
+        if name.endswith(".zip"):   # per-asset only (must-fix #5)
+            # A member named whole, or by its ending where each archive names its own.
+            for key in ("zip_member", "zip_member_ending"):
+                if emit.get(key):
+                    asset[key] = emit[key]
         if emit.get("launcher_from_group") is not None:
             asset["launcher"] = bool(match.group(emit["launcher_from_group"])) if match else False
         if emit.get("flash_method"):
@@ -3174,7 +3205,7 @@ _PROFILE_FILES = (
     # (active scan + connection-follow + relay/MITM). Per-asset SHA in the API but verify: until HW.
     "sniffle.json",
     # Z-Stack coordinator (Koenkk) - Zigbee 3.x coordinator/router for CC2652/
-    # CC1352 dongles (Sonoff ZBDongle-E primary). 2nd cc2538_bsl consumer; per-board .zip wraps ONE
+    # CC1352 dongles (SONOFF ZBDongle-P primary). 2nd cc2538_bsl consumer; per-board .zip wraps ONE
     # .hex (resolver unzips). danger "" (legit-protocol TX radio). app_offset/baud verify: until HW.
     "zstack_coordinator.json",
     # CatSniffer V3 (ElectronicCats, AGPL-3.0) - passive 802.15.4/Zigbee/Thread/BLE/sub-GHz sniffer.

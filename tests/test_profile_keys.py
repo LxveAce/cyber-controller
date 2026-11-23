@@ -54,9 +54,6 @@ NOT_READ_YET = {
     ("sniffle", "github_release", "sha256"),
     ("sniffle", "support_files", "cc2538_bsl"),
     ("whad_butterfly", "github_release", "assets"),
-    ("zstack_coordinator", "asset_match", "per_board_zip"),
-    *{("zstack_coordinator", "chip_map", chip)
-      for chip in ("cc1352p2", "cc1352p7", "cc2652p", "cc2652r", "cc2652r7", "cc2652rb")},
     ("zstack_coordinator", "github_release", "post_step"),
     ("zstack_coordinator", "github_release", "sha256"),
     ("zstack_coordinator", "github_release", "variants"),

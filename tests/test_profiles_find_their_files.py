@@ -106,3 +106,93 @@ def test_a_sniffle_build_that_is_named_reaches_cc2538_bsl_with_its_file(monkeypa
     assert argv[:5] == ["/usr/bin/cc2538-bsl", "-p", PORT, "--bootloader-sonoff-usb", "-ewv"]
     assert os.path.basename(argv[5]) == "sniffle_cc1352p7.hex"
     assert handed == {argv[5]: INTEL_HEX}
+
+
+# -- Z-Stack --------------------------------------------------------------------------------------
+
+ZSTACK = {"CC1352P2_CC2652P_launchpad_coordinator_20250321.zip": "cc2652p",
+          "CC1352P2_CC2652P_other_coordinator_20250321.zip": "cc2652p",
+          "CC1352P7_coordinator_20250321.zip": "cc1352p7",
+          "CC2652R7_coordinator_20250321.zip": "cc2652r7",
+          "CC2652RB_coordinator_20250321.zip": "cc2652rb",
+          "CC2652R_coordinator_20250321.zip": "cc2652r"}
+R7 = "CC2652R7_coordinator_20250321.zip"
+
+
+def archive_of(members: dict) -> bytes:
+    import io
+    import zipfile
+
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return made.getvalue()
+
+
+def test_z_stack_finds_the_six_coordinator_zips_each_with_its_chip_by_its_name(monkeypatch):
+    found = builds(monkeypatch, "zstack_coordinator")
+
+    assert {build["name"]: build["chip"] for build in found} == ZSTACK
+    assert {build["zip_member_ending"] for build in found} == {".hex"}
+
+
+def test_a_z_stack_build_reaches_cc2538_bsl_with_the_one_hex_of_its_zip(monkeypatch, tools):
+    zipped = archive_of({"CC2652R7_coordinator_20250321.hex": INTEL_HEX, "readme.txt": b"x"})
+    serve(monkeypatch, served("zstack_coordinator", {R7: zipped}))
+
+    outcome = flash("zstack_coordinator", R7)
+
+    assert outcome == FlashOutcome(True, wrote=True)
+    [(argv, handed)] = tools.started
+    assert argv[:5] == ["/usr/bin/cc2538-bsl", "-p", PORT, "--bootloader-sonoff-usb", "-ewv"]
+    assert os.path.basename(argv[5]) == (
+        "CC2652R7_coordinator_20250321_CC2652R7_coordinator_20250321.hex")
+    assert handed == {argv[5]: INTEL_HEX}
+
+
+@pytest.mark.parametrize("members, said", [
+    ({"readme.txt": b"x", "coordinator.HEX": INTEL_HEX, "hex/": b""},
+     f"Nothing was written. {R7} holds no file that ends in .hex."),
+    ({"a.hex": INTEL_HEX, "boards/b.hex": INTEL_HEX},
+     f"Nothing was written. {R7} holds 2 files that end in .hex, and the app takes one."),
+    ({"a.hex": INTEL_HEX, "b.hex": INTEL_HEX, "c.hex": INTEL_HEX},
+     f"Nothing was written. {R7} holds 3 files that end in .hex, and the app takes one."),
+], ids=["none", "two", "three"])
+def test_a_z_stack_zip_without_one_hex_is_refused_before_cc2538_bsl(
+        monkeypatch, tools, members, said):
+    serve(monkeypatch, served("zstack_coordinator", {R7: archive_of(members)}))
+
+    assert flash("zstack_coordinator", R7) == FlashOutcome(False, message=said, wrote=False)
+    assert tools.started == []
+
+
+def test_the_member_found_by_its_ending_is_kept_under_its_own_name_and_used_again(monkeypatch):
+    zipped = archive_of({"boards/CC2652R7.hex": INTEL_HEX})
+    build = {"name": R7, "url": "https://github.com/o/r/releases/download/v1/" + R7,
+             "zip_member_ending": ".hex"}
+    serve(monkeypatch, {build["url"]: zipped})
+    said: list = []
+
+    first = flash_core.download_variant_image(build, flash_core.cache_dir(), said.append)
+    again = flash_core.download_variant_image(build, flash_core.cache_dir(), said.append)
+
+    assert first == again
+    assert os.path.basename(first) == "CC2652R7_coordinator_20250321_CC2652R7.hex"
+    assert Path(first).read_bytes() == INTEL_HEX
+    assert sum(line.startswith("[extract] CC2652R7.hex") for line in said) == 1
+    assert any(line.startswith("[cache] reusing CC2652R7_coordinator") for line in said)
+
+
+def test_the_z_stack_dongle_is_named_as_the_tool_that_flashes_it_names_it():
+    """cc2538-bsl's README calls the CC2652P dongle "SONOFF Zigbee 3.0 USB Dongle Plus" and
+    its model "ZBDongle-P"."""
+    profile = profile_loader.load_rich(PROFILES_DIR / "zstack_coordinator.json")
+    named = "SONOFF Zigbee 3.0 USB Dongle Plus (ZBDongle-P, CC2652P)"
+    readme = (Path(conftest.__file__).resolve().parent.parent / "README.md").read_text("utf-8")
+
+    assert profile["boards"][0]["name"] == named
+    assert "ZBDongle-P" in profile["description"] and "ZBDongle-P" in readme
+    for text in ((PROFILES_DIR / "zstack_coordinator.json").read_text("utf-8"), readme,
+                 Path(flash_core.__file__).read_text("utf-8")):
+        assert "ZBDongle-E" not in text

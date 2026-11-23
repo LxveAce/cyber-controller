@@ -167,5 +167,4 @@ def test_of_the_shipped_profiles_only_these_can_find_no_file():
         "bluestress": NoFile("resolver_params.url_sources.repo", NOT_FIXED),
         "nrf802154_sniffer": NoFile("resolver_params.url_sources.raw", NOT_FIXED),
         "whad_butterfly": NoFile("resolver_params.assets", WHICH_FILE),
-        "zstack_coordinator": NoFile("resolver_params.api_url", WHICH_FILE),
     }

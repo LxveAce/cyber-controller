@@ -151,4 +151,4 @@ def test_over_the_shipped_profiles_the_mismatches_are_those_the_app_finds_no_fil
                   if audit_mod.check_reachability(p)[0] == "SCHEMA-MISMATCH"}
 
     assert mismatched == {p["id"] for p in profiles if profile_loader.why_no_file(p)}
-    assert mismatched == {"whad_butterfly", "zstack_coordinator"}
+    assert mismatched == {"whad_butterfly"}
