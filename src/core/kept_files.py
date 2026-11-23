@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from typing import NamedTuple, Optional
 
 #: The names Windows keeps for its devices (Microsoft, "Naming Files, Paths, and Namespaces").
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]",
                      re.IGNORECASE)
+#: What the marker that holds a name ends in. No file of a kept folder ends in it, so a marker
+#: is never listed, opened or deleted as one.
+_MARKER = ".taken"
+#: How old a marker is before it is taken for one that a program which ended left behind.
+_MARKER_KEPT_SECONDS = 24 * 3600
 
 
 #: The folders this run of the app has kept to the person's account already.
@@ -75,6 +81,23 @@ def secure_file(path: str) -> None:
         pass
 
 
+def _remove_old_markers(folder: str, now: float) -> None:
+    """Remove the markers in *folder* that are more than a day old. A program that held a name
+    and was stopped before it let go of it left them. What the system refuses here is left for
+    a later taker."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        marker = os.path.join(folder, name)
+        try:
+            if name.endswith(_MARKER) and now - os.path.getmtime(marker) > _MARKER_KEPT_SECONDS:
+                os.remove(marker)
+        except OSError:
+            pass
+
+
 class Kept(NamedTuple):
     """One such folder: its name inside the app's own folder, and what the name of a file in
     it ends in."""
@@ -96,32 +119,44 @@ class Kept(NamedTuple):
         return d
 
     def take_name(self, stem: str) -> str:
-        """Take a name in the folder for a new file named for *stem*, and give its path.
+        """Hold a name in the folder for a new file named for *stem*, and give that file's path.
 
-        The name is taken by making an empty file under it, in the way that fails when a
-        file of that name is there. So a name is given once, also to two that ask at the
-        same moment. A name that is taken gets a number after it, and one that a device has
-        gets an underscore before it.
+        The name is held by a marker beside the file, made in the way that fails when the
+        marker is there. A name is free when neither its file nor its marker is there, so it is
+        given once, also to two that ask at the same moment. A name that is not free gets a
+        number after it, and one that a device has gets an underscore before it.
 
-        Until the one who asked has put its bytes there, the name is that of an empty file of
-        the folder: it is listed, and a flash or a restore of it writes nothing, because the
-        engine writes no empty file to a board.
+        Nothing is made under the name itself, so until the one who asked puts its file there
+        the folder has no file of that name to list, open or delete. ``let_go`` removes the
+        marker once the file is in place or the work failed. A marker that a program which was
+        stopped left behind is removed by a later taker once it is more than a day old.
         """
         if is_device_name(stem):
             stem = "_" + stem
         folder = self.folder()
+        _remove_old_markers(folder, time.time())
         count, path = 1, os.path.join(folder, stem + self.ending)
         while True:
-            # Where a folder has the name, Windows refuses with other words than it has for
-            # a name that is taken. So a folder is looked for.
-            if not os.path.isdir(path):
-                try:
-                    with open(path, "xb"):
-                        return path
-                except FileExistsError:
-                    pass
+            try:
+                open(path + _MARKER, "xb").close()
+            except FileExistsError:
+                pass
+            else:
+                # The file is looked for once the marker is made: one that another taker put in
+                # place a moment before it let go of the name is seen then.
+                if not os.path.lexists(path):
+                    return path
+                os.remove(path + _MARKER)
             count += 1
             path = os.path.join(folder, f"{stem}_{count}{self.ending}")
+
+    def let_go(self, path: str) -> None:
+        """Let go of the name *path* was held for, by removing its marker. A marker the system
+        does not let go of stays, and a later taker removes it once it is a day old."""
+        try:
+            os.remove(path + _MARKER)
+        except OSError:
+            pass
 
     def path_of(self, name) -> Optional[str]:
         """The path of the file called *name* in the folder, or None when it has none.

@@ -36,14 +36,28 @@ def new_path(chip: str, label: str = "", *, now: Optional[float] = None) -> str:
     label when one is given. A label is kept to letters, digits, dash, underscore and dot. A
     name that is taken gets a number after it.
 
-    The name is taken with an empty file (``kept_files.Kept.take_name``), so that no other
-    backup is given it while the flash is still being read. The backup is read into that
-    file."""
+    The name is held (``kept_files.Kept.take_name``), so that no other backup is given it while
+    the flash is still being read, and nothing is made under it: esptool makes the file when it
+    has read the whole flash. ``let_go`` lets go of the name."""
     parts = [kept_files.safe_name(chip) or "board",
              time.strftime("%Y%m%d_%H%M%S", time.localtime(now))]
     if label.strip():
         parts.append(kept_files.safe_name(label.strip())[:40])
     return _STORE.take_name("_".join(parts))
+
+
+def let_go(path: str, *, made: bool) -> None:
+    """Let go of the name ``new_path`` held for the backup at *path*. A backup that was not
+    *made* is removed first, its file and its sidecar, whatever there is of them: the name was
+    held for it alone, so what lies under it is its own. What the system does not let go of
+    stays, and what a person is told is why the backup failed."""
+    if not made:
+        for leftover in (path, path + ".meta"):
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
+    _STORE.let_go(path)
 
 
 def write_meta(path: str, *, chip: str, port: str, flash_size: str, size_detected: bool,
