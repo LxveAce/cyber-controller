@@ -105,6 +105,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The final `flash_progress` event of a flash that ended well gives the engine's own last word where it has one, and "Flash complete" where it has none.
 - A Flipper firmware whose release has more than one package asks which one, where the first was taken.
 - The install hints of dfu-util, cc2538-bsl, hackrf_spiflash and nrfutil no longer name packages to install. Nobody had checked those names.
+- A Flipper flash where qFlipper-cli is not found says so. Where the qFlipper app with a window is installed, it says where, and that its Install from file puts the package on with its resources. Where no qFlipper is found, it says that Get qFlipper on the Flipper Zero card fetches it. It used to say that the computer did not have the qFlipper app, also where it had.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -212,6 +213,13 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - dfu-util, cc2538-bsl, hackrf_spiflash, nrfutil, qFlipper and a UF2 copy are handed only a file of the kind they take, known by its bytes. A file of another kind is refused before the tool is started, for example "Nothing was written. cc2538-bsl takes an Intel HEX file, and "coordinator.zip" is an archive." cc2538-bsl takes any other file for a raw binary and writes it after it has erased the chip.
 - A build that was named for one of those tools has to be in the release. A default build was flashed in its place, and also where there were several builds and none was named.
 - A UF2 file is copied only to a drive that holds INFO_UF2.TXT, also where the profile names the drive. With two boards in bootloader mode nothing is written, and each drive is named with the Model and the Board-ID its file gives. The file used to go to the drive with the lowest letter. A copy that ended well says "Copied to <drive>. The app cannot see whether the board took the file."
+- A tool that is not esptool, found on the computer and then not started, no longer reads as a flash that wrote something and failed. It says "Nothing was written. The program <path> could not be started." dfu-util is started by the program that was found, so one found as `dfu-util.cmd` is not lost at the start.
+- cc2538-bsl is handed an Intel HEX file only under a name that ends in .hex, .ihx or .ihex. Without python-magic the tool goes by the name, and wrote an Intel HEX file under any other name to the chip as a raw binary after it had erased it. Such a file is refused before the tool is started.
+- A UF2 copy writes the bytes of the file and nothing else. It also set the file's times and flags after the bytes, a step that can fail once a board took the whole file and restarted, and the flash then read as a copy that did not end.
+- A qFlipper flash that went well no longer reads "Flash failed" when its scratch folder could not be removed, as when a scanner still holds the file. The folder is left and logged. The folder nrfutil makes a package in is removed also when the package could not be made.
+- A firmware file that cannot be read, because another program holds it or this account may not read it, is refused before any tool that is not esptool is started. hackrf_spiflash was handed it.
+- A file compressed with bzip2 or xz is known for an archive. hackrf_spiflash, which takes a file with no known mark as a raw binary, would have written one to the HackRF as it was. A Flipper package compressed that way is known for one.
+- One board in bootloader mode found under two names, as where a mount folder is a link to another, is one board. The flash was refused as one with more than one board.
 
 ## [2.0.1] — 2026-09-04
 
