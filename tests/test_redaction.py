@@ -12,7 +12,10 @@ import os
 import platform
 import re
 import socket
+import time
 from collections import Counter
+from re import _constants as sre_constants
+from re import _parser as sre_parse
 
 import pytest
 
@@ -362,3 +365,80 @@ def test_a_table_handed_back_in_goes_on_numbering():
 @pytest.mark.parametrize("text", ["COMMAND sent", "telecom5 and COM", "/dev/null, /dev/sda1"])
 def test_what_is_no_port_stays(text):
     check(text, Known(), text, {})
+
+
+_REPEATS = {sre_constants.MAX_REPEAT, sre_constants.MIN_REPEAT, sre_constants.POSSESSIVE_REPEAT}
+
+
+def _repeats_inside(parsed, inside: bool = False) -> list:
+    """The repeats of a parsed pattern that stand inside another repeat of more than one."""
+    found = []
+    for op, av in parsed:
+        if op in _REPEATS:
+            low, high, body = av
+            if inside and high > 1:
+                found.append((op, low, high))
+            found += _repeats_inside(body, inside or high > 1)
+        elif op is sre_constants.BRANCH:
+            for branch in av[1]:
+                found += _repeats_inside(branch, inside)
+        elif op is sre_constants.SUBPATTERN:
+            found += _repeats_inside(av[3], inside)
+        elif op in (sre_constants.ASSERT, sre_constants.ASSERT_NOT):
+            found += _repeats_inside(av[1], inside)
+    return found
+
+
+def test_no_pattern_has_a_repeat_inside_a_repeat():
+    patterns = [value for value in vars(redaction).values() if isinstance(value, re.Pattern)]
+    assert len(patterns) >= 12
+    assert _repeats_inside(sre_parse.parse("(?:a+)*")) and not _repeats_inside(
+        sre_parse.parse("(?:ab){5}(?:c+)?"))
+    for pattern in patterns:
+        assert not _repeats_inside(sre_parse.parse(pattern.pattern, pattern.flags)), pattern
+
+
+#: Near misses of every rule: each is a step short of what the rule takes out, many times over.
+_NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" * 40000,
+         " " * 40000, '"' * 40000, "." * 40000, "@" * 40000, "*" * 40000, "a:" * 20000,
+         ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000, "a@" * 20000,
+         "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000,
+         "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
+         "zzzz000" * 6000]
+_NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
+               "-----BEGIN PRIVATE KEY", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
+               "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
+               "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
+               "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000"]
+
+
+def _near_misses() -> str:
+    lines = [*_NEAR, *(" ".join(_NEAR_WORDS) for _ in range(300))]
+    text = "\n".join(lines)
+    return (text * (1 + (1 << 20) // len(text)))[: 1 << 20]
+
+
+def test_a_mebibyte_of_near_misses_with_the_most_values_is_done_in_time():
+    text = _near_misses()
+    names = tuple(f"aaa{number:04}b" for number in range(redaction.MOST_VALUES // 2))
+    secrets = tuple(f"zzzz{number:04}y" for number in range(redaction.MOST_VALUES // 2))
+    known = Known(secrets=secrets, network_names=names, device_names=("Lantern Cove",),
+                  homes=("/home/robin",), ports=("rfc2217://cove.example:4000",))
+    began = time.monotonic()
+    done = redact(text, known)
+    took = time.monotonic() - began
+    assert (len(text), done.removed, done.text == text) == (1 << 20, {}, True)
+    # About two seconds here. A rule that reads a run again from each of its places takes many
+    # times that.
+    assert took < 10, f"{took:.1f} s for 1 MiB"
+
+
+@pytest.mark.parametrize("text", [
+    "\x00\ud800\udfff", "İ" * 50, "::::", "999.999.999.999", "fe80::%", "١٢٣.٤٥٦٧٨٩ ١٢.٣٤٥٦",
+    "-----BEGIN", "lat=-", "token=\"", "'password':'", "\\\\", "C:\\", "~", "<secret>", "%",
+    "WPA*01*", "COM99999999999999999999", "ﬀ" * 10, "\r\n" * 10,
+])
+def test_any_text_comes_back_without_an_exception(text):
+    known = Known(secrets=("ﬀﬀﬀﬀ",), network_names=("İİİ", "ǅǅǅ"), homes=("C:\\Users\\Robin",),
+                  ports=("COM1",))
+    assert isinstance(redact(text, known).text, str)
