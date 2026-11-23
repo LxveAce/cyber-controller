@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.held_clock import HeldClock
+
 web_auth = pytest.importorskip("src.security.web_auth")
 
 
@@ -76,6 +78,20 @@ def test_rate_limiter_evicts_stale_keys(monkeypatch) -> None:
     clock["t"] += 100.0
     assert rl.allow("192.168.1.1") is True
     assert len(rl._hits) == 1
+
+
+def test_rate_limiter_counts_by_the_clock_it_is_given() -> None:
+    clock = HeldClock()
+    rl = web_auth.RateLimiter(2, 10.0, clock=clock)
+    assert [rl.allow("a") for _ in range(3)] == [True, True, False]
+
+    clock.now += 9.9
+    assert rl.allow("a") is False, "the first two are still in the window"
+
+    clock.now += 0.1
+    assert rl.allow("a") is True, "a window of 10 seconds has gone by since the first two"
+    assert rl.allow("a") is True
+    assert rl.allow("a") is False
 
 
 # ── csrf_valid ───────────────────────────────────────────────────────

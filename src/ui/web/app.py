@@ -33,6 +33,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
@@ -229,12 +230,17 @@ def create_app(
     ble_history=None,
     mesh_snapshot_provider=None,
     recon=None,
+    clock: Callable[[], float] | None = None,
 ) -> tuple[Flask, SocketIO]:
     """Create and configure the hardened Flask application and SocketIO instance.
 
     ``availability`` is an explicitly owned manual update service. Embeddings must inject and close
     their own service; an absent service leaves version reads usable and check requests unavailable.
     This factory never creates or starts a checker on behalf of a request.
+
+    ``clock`` is what the limits on sign-ins and on requests count their windows by, and
+    ``None`` is the monotonic clock. A test that holds a limit passes its own, so that the limit
+    does not wait on how fast the machine is.
 
     ``capture_store`` (optional): the shared CaptureStore from the cross-comm spine. Threaded so
     the CRACK captures surface can read it once wired; ``None`` keeps every existing caller (and
@@ -310,8 +316,8 @@ def create_app(
                           else DesktopBootstrap(desktop_token))
 
     creds, _generated = resolve_web_credentials(log, _desktop_bootstrap.credential)
-    login_limiter = RateLimiter(max_events=8, window_seconds=60.0)
-    cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0)
+    login_limiter = RateLimiter(max_events=8, window_seconds=60.0, clock=clock)
+    cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0, clock=clock)
 
     # Expose the live credentials object to trusted IN-PROCESS callers (tests fabricating an authenticated
     # session need the current generation). Never serialized, never a route — no network attack surface.

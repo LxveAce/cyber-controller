@@ -20,6 +20,7 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from src.security.win_acl import restrict_to_current_user, secure_dir
@@ -395,9 +396,11 @@ class RateLimiter:
     """Tiny fixed-window in-memory rate limiter keyed by an arbitrary string
     (typically the client IP). Thread-safe; suitable for a single-process server."""
 
-    def __init__(self, max_events: int, window_seconds: float) -> None:
+    def __init__(self, max_events: int, window_seconds: float,
+                 clock: Callable[[], float] | None = None) -> None:
         self._max = max_events
         self._window = window_seconds
+        self._clock = clock or time.monotonic
         self._hits: dict[str, list[float]] = {}
         self._lock = threading.Lock()
         # allow() only touches the key it is called with, so a one-shot client's entry (every distinct
@@ -415,7 +418,7 @@ class RateLimiter:
 
     def allow(self, key: str) -> bool:
         """Record an event for *key*; return False if it exceeds the window budget."""
-        now = time.monotonic()
+        now = self._clock()
         with self._lock:
             if now - self._last_sweep >= self._window:
                 self._sweep(now)

@@ -31,6 +31,7 @@ from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.ui.web import firmware_files_api  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
 from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes  # noqa: E402
+from tests.held_clock import HeldClock  # noqa: E402
 
 FILES = "/api/firmware-files"
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -294,12 +295,15 @@ def test_a_stranger_can_neither_hand_a_file_over_nor_list_nor_delete(rig):
 
 
 def test_the_limit_on_requests_holds_for_a_file(rig):
-    r = rig()
+    clock = HeldClock()
+    r = rig(clock=clock)
 
     answers = [r.send(b"x").status_code for _ in range(61)]
 
     assert answers[:60] == [200] * 60 and answers[60] == 429
     assert len(in_the_store()) == 60
+    clock.now += 11
+    assert r.send(b"x").status_code == 200 and len(in_the_store()) == 61
 
 
 # -- only at this computer ------------------------------------------------------------------------
