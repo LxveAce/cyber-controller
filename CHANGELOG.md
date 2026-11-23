@@ -299,6 +299,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A crack started just as its capture was deleted is refused. It used to run for a capture that was gone, and its result was kept nowhere. A delete no longer keeps a stop of the crack, or the app's close, waiting while the list is saved.
 - A reason the system gave no words for is said by what it was raised with, and no longer as "The system said: None."
 - The BLE history in memory no longer drops its oldest report to take a new one. At 4,096 reports it keeps what it has and refuses the rest, and a position read before is still there for the whole run. Before, a page that had read an early report was told that older reports had aged out.
+- Clearing the activity log happens whole or not at all. When the system will not let go of the count of records a full log did not write, as Windows does while another program has the file open, the clear is refused before any file is touched and says so. It used to empty the log, write no record that it was cleared, and answer that the rest was as it was.
+- Deleting the oldest file of the activity log names the file that was seen: `DELETE /api/activity-log/files/<name>` takes the `first` that `/api/activity-log` gives for the file, the hash of its first record. A request sent again, a double press or a second window with an old list is refused, where it used to delete the next file, which had taken the same name.
+- A full activity log that has room again writes its count of what it did not write once. While the system holds the count's file, each record is counted with the rest. The same count used to be written again with every record, and the records themselves were lost.
+- The activity log is read, and a delete or a clear that was done is answered as done, while another process sets a file of the log aside. Those answers used to fail with an error.
+- A folder where the activity log keeps its count of unwritten records no longer stops the log. The count is kept in memory for the run, and `/api/activity-log` says that it cannot be kept on disk and why.
 
 ## [2.0.1] — 2026-09-04
 
