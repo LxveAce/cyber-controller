@@ -214,7 +214,8 @@ class FlipperProtocol(BaseProtocol):
             # ---- SubGHz ----
             CommandInfo("subghz rx", "SubGHz", "Receive SubGHz signals"),
             CommandInfo("subghz tx <key_hex> <freq_hz> <te_us> <repeat> <device>", "Offensive",
-                        "Transmit a SubGHz key (bare 'subghz tx' only prints usage)",
+                        "Transmit a SubGHz key (bare 'subghz tx' transmits the built-in test key "
+                        "0x0074BADE at 433.92 MHz, ten times)",
                         "key_hex freq_hz te_us repeat device", danger="lab-only"),
             CommandInfo("subghz decode_raw", "SubGHz", "Decode raw SubGHz recording"),
             # tx_from_file (subghz_cli.c:1157, usage:832): transmit a saved .sub; <path> required,

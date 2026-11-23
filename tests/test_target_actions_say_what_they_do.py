@@ -244,6 +244,17 @@ def test_flipper_s_bare_subghz_tx_is_offered_as_the_test_signal_it_sends():
     assert test_signal.needs_argument is False
 
 
+def test_flipper_s_list_of_commands_says_that_bare_subghz_tx_transmits_its_test_key():
+    # Flipper subghz_cli.c:171-193: `uint32_t key = 0x0074BADE;` and `frequency = 433920000;`
+    # are set before the arguments are read, and they are read only `if(furi_string_size(args))`.
+    commands = {c.name: c for c in get_protocol("flipper").get_commands()}
+    tx = commands["subghz tx <key_hex> <freq_hz> <te_us> <repeat> <device>"]
+
+    assert tx.description == ("Transmit a SubGHz key (bare 'subghz tx' transmits the built-in "
+                              "test key 0x0074BADE at 433.92 MHz, ten times)")
+    assert tx.danger == safety.LAB_ONLY
+
+
 # ── A value that cannot be sent ───────────────────────────────────────
 
 QUOTED = TargetAction("Add Name", "ssid -l", "Add this network's name", ActionCategory.UTILITY,
