@@ -128,6 +128,24 @@ def test_an_address_that_is_no_address_is_not_taken_for_this_computer(app, lines
     assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 from the network")]
 
 
+def test_behind_a_trusted_proxy_no_request_is_written_as_here(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    proxied = make_app(tmp_path, monkeypatch, trusted_proxies=["127.0.0.1"])
+    try:
+        signed_in(proxied).get("/api/flock?bbox=1")
+    finally:
+        proxied.extensions["cc_begin_close"]()
+
+    assert request_lines(caplog) == [(logging.INFO, "GET /api/flock 400 from the network")]
+
+
+def test_a_forwarded_request_at_this_computer_is_not_written_as_here(app, lines):
+    signed_in(app).get("/api/flock?bbox=1", headers={"X-Forwarded-For": "192.168.1.51"})
+
+    assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 from the network")]
+    assert "192.168.1.51" not in everything(lines)
+
+
 def test_a_request_that_matched_no_route_is_written_without_its_path(app, lines):
     response = signed_in(app).post("/no-such-page/Home-Net-5G?near=37.1234")
 
@@ -203,6 +221,19 @@ def test_a_socket_that_is_not_signed_in_is_refused_without_its_address(app, line
     assert [(r.levelno, r.getMessage()) for r in lines.records if "WebSocket" in r.getMessage()] \
         == [(logging.WARNING, "Rejected unauthenticated WebSocket from the network")]
     assert "192.168.1.51" not in everything(lines)
+
+
+def test_behind_a_trusted_proxy_no_socket_is_written_as_here(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    proxied = make_app(tmp_path, monkeypatch, trusted_proxies=["127.0.0.1"])
+    try:
+        sock = socket(proxied, signed_in(proxied))
+        assert sock.is_connected()
+        sock.disconnect()
+    finally:
+        proxied.extensions["cc_begin_close"]()
+
+    assert "WebSocket client authenticated from the network" in everything(caplog)
 
 
 def test_a_socket_with_a_wrong_token_is_refused_without_its_address(app, lines):
