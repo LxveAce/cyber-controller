@@ -18,7 +18,9 @@ import json
 import logging
 import os
 import threading
+import time
 
+from src.core import kept_files
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
 
@@ -28,6 +30,10 @@ log = logging.getLogger(__name__)
 MOST = 5000
 FULL = (f"The capture list is full: it keeps {MOST:,} captures. New captures are not kept "
         "until some are deleted.")
+UNREADABLE = ("The saved capture list could not be read. It was kept as {}, and a new list was "
+              "started.")
+NOT_SET_ASIDE = ("The saved capture list could not be read, and it could not be set aside, so "
+                 "nothing is written to it this run. The system said: {}.")
 
 
 class CaptureStore:
@@ -183,14 +189,18 @@ class CaptureStore:
     # ── Persistence (opt-in) ─────────────────────────────────────────
 
     def _load(self) -> None:
-        """Best-effort load of the persisted capture library on construction. A missing or corrupt
-        file simply starts empty — a broken cache must never stop the app from capturing anew."""
+        """Read the saved list on construction. A file that is missing starts an empty list. A
+        file that is not a list of rows is set aside before anything is written, and the list
+        starts empty: a broken file never stops the app from capturing anew."""
         try:
             with open(self._persist_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, ValueError):
+        except OSError:
             return
+        except ValueError:
+            data = None
         if not isinstance(data, list):
+            self._set_aside()
             return
         with self._lock:
             for index, d in enumerate(data):
@@ -203,6 +213,30 @@ class CaptureStore:
                     log.warning("Skipping invalid capture row %d in %s", index, self._persist_path)
                     continue   # skip a single malformed row, keep the rest
                 self._captures[key] = rec
+
+    def _set_aside(self) -> None:
+        """Move the file that could not be read to a name of its own in the same folder, one no
+        file has, and keep it to the person's account. A file that cannot be moved is not
+        written to this run."""
+        root, ending = os.path.splitext(self._persist_path)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        aside, count = f"{root}.unreadable-{stamp}{ending}", 1
+        try:
+            while os.path.lexists(aside):
+                count += 1
+                aside = f"{root}.unreadable-{stamp}-{count}{ending}"
+            os.rename(self._persist_path, aside)
+        except OSError as refused:
+            self._stop_saving(NOT_SET_ASIDE.format(refused.strerror))
+            return
+        kept_files.secure_file(aside)
+        self._problem = UNREADABLE.format(os.path.basename(aside))
+
+    def _stop_saving(self, problem: str) -> None:
+        """Keep the list in memory for this run and write nothing to its file."""
+        self._persist_path = ""
+        self._saved = False
+        self._problem = problem
 
     def _autosave(self) -> None:
         """Rewrite the whole library to disk atomically (temp file + os.replace). No-op when

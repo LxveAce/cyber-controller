@@ -3,9 +3,14 @@ list is thrown away by the app on its own."""
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+from types import SimpleNamespace
 
-from src.core import capture_store
+import pytest
+
+from src.core import capture_store, kept_files
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
@@ -120,6 +125,89 @@ def test_a_list_one_short_of_full_is_not_full():
     store = _full_store()
     store.remove(_capture(0).key)
     assert store.state()["full"] is False
+
+
+def _aside(folder) -> list[str]:
+    return sorted(p.name for p in folder.iterdir() if p.name.startswith("captures.unreadable-"))
+
+
+def _stamped(monkeypatch, stamp: str = "20261123_101010") -> list[str]:
+    asked: list[str] = []
+
+    def strftime(form):
+        asked.append(form)
+        return stamp
+
+    monkeypatch.setattr(capture_store, "time", SimpleNamespace(strftime=strftime))
+    return asked
+
+
+@pytest.mark.parametrize("text", [b"{ not json ]", b'{"bssid": "aa:bb:cc:dd:ee:ff"}', b"",
+                                  b"\xff\xfe garbage"])
+def test_a_file_that_is_not_a_list_is_set_aside_byte_for_byte_and_never_written_over(
+        tmp_path, text):
+    path = tmp_path / "captures.json"
+    path.write_bytes(text)
+    store = CaptureStore(persist_path=str(path))
+
+    (aside,) = _aside(tmp_path)
+    assert re.fullmatch(r"captures\.unreadable-\d{8}_\d{6}\.json", aside)
+    assert (tmp_path / aside).read_bytes() == text
+    assert store.state()["problem"] == (
+        f"The saved capture list could not be read. It was kept as {aside}, and a new list was "
+        "started.")
+    assert store.count == 0
+
+    assert store.add(_capture(1)) is True
+    assert (tmp_path / aside).read_bytes() == text
+    assert [row["bssid"] for row in json.loads(path.read_text("utf-8"))] == [_capture(1).bssid]
+    assert _aside(tmp_path) == [aside]
+
+
+def test_a_list_is_set_aside_under_a_name_no_file_has(tmp_path, monkeypatch):
+    asked = _stamped(monkeypatch)
+    taken = tmp_path / "captures.unreadable-20261123_101010.json"
+    taken.write_bytes(b"an earlier list set aside")
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+
+    store = CaptureStore(persist_path=str(path))
+
+    assert asked == ["%Y%m%d_%H%M%S"]
+    assert taken.read_bytes() == b"an earlier list set aside"
+    assert (tmp_path / "captures.unreadable-20261123_101010-2.json").read_bytes() == b"garbage"
+    assert "captures.unreadable-20261123_101010-2.json," in store.state()["problem"]
+
+
+def test_the_list_set_aside_is_kept_to_the_account(tmp_path, monkeypatch):
+    kept: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_file", kept.append)
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+
+    CaptureStore(persist_path=str(path))
+
+    assert kept == [str(tmp_path / _aside(tmp_path)[0])]
+
+
+def test_a_list_that_cannot_be_set_aside_is_not_written_to(tmp_path, monkeypatch):
+    def refused(_from, _to):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(capture_store.os, "rename", refused)
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+
+    store = CaptureStore(persist_path=str(path))
+    assert store.add(_capture(1)) is True
+    monkeypatch.undo()
+
+    assert path.read_bytes() == b"garbage"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["captures.json"]
+    assert store.state()["saved"] is False
+    assert store.state()["problem"] == (
+        "The saved capture list could not be read, and it could not be set aside, so nothing is "
+        "written to it this run. The system said: Access is denied.")
 
 
 def test_a_refusal_never_raises_into_the_caller():
