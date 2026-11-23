@@ -975,7 +975,7 @@ def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
 def _have(url: str, dest: str, most: int, on_line: Line) -> None:
     """Have the download of *url* at *dest*: the kept one where it is still that, and else
     fetched now, with *most* bytes at most. The caller holds the lock of *dest*."""
-    name, said = os.path.basename(dest), downloads.said_at(url)
+    name, said = downloads.shown(os.path.basename(dest)), downloads.said_at(url)
     if _is_still(dest, url, said):
         on_line(f"[cache] reusing {name} ({os.path.getsize(dest)} bytes)")
     else:
@@ -1042,9 +1042,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
         archive, of_build = downloads.record_of(zip_path), downloads.said_at(url)
         of_member = downloads.Said(archive=archive.sha256 if archive else "",
                                    chip=of_build.chip, label=of_build.label)
+        out_name = downloads.shown(os.path.basename(out_path))
         if _is_still(out_path, url, of_member):
-            on_line(f"[cache] reusing {os.path.basename(out_path)} "
-                    f"({os.path.getsize(out_path)} bytes)")
+            on_line(f"[cache] reusing {out_name} ({os.path.getsize(out_path)} bytes)")
         else:
             with zipfile.ZipFile(zip_path) as z:
                 target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
@@ -1059,7 +1059,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                 kept = downloads.keep(lambda: z.open(listed), out_path, url,
                                       of_member._replace(size=listed.file_size),
                                       downloads.MOST_MEMBER_BYTES, on_line)
-            on_line(f"[extract] {want} ({kept.size} bytes) -> {os.path.basename(out_path)}")
+            on_line(f"[extract] {downloads.shown(want)} ({kept.size} bytes) -> {out_name}")
         _downloaded_paths[out_path] = url
         return out_path
 

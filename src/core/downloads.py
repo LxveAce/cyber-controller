@@ -142,6 +142,13 @@ def not_a_name(name) -> str:
     return f"Nothing was written. {name!r} is not a name the app keeps a file under."
 
 
+def shown(name: str) -> str:
+    """*name* as a line of a download says it. A percent sign in it is written as the wide
+    one, so that no line reads as how far a flash has come: the flash takes a number before a
+    percent sign in any line for that (``flash_engine._percent_adapter``)."""
+    return name.replace("%", "％")
+
+
 def _mb(size: int) -> int:
     """*size* in MB, rounded up, so that what is over a limit never reads as the limit."""
     return -(-size // MIB)
@@ -349,7 +356,7 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
         if now - told >= _SAY_EVERY_SECONDS:
             told = now
             of = "so far" if expected is None else f"of {_mb(expected)} MB"
-            on_line(f"[arriving] {name}: {come // MIB} MB {of}")
+            on_line(f"[arriving] {shown(name)}: {come // MIB} MB {of}")
     if expected is not None and come != expected:
         raise Refused(_ended_early(name))
     return come, digest.hexdigest()

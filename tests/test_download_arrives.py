@@ -1009,3 +1009,26 @@ def test_the_file_whose_place_a_download_takes_is_not_counted_when_it_is_placed(
     serve(monkeypatch, {FILE: KeptMeanwhile(bytes(3000), "other.bin", 2000)})
 
     assert Path(download()).read_bytes() == bytes(3000)
+
+
+# -- whatever a file is called --------------------------------------------------------------------
+
+def test_no_line_of_a_download_moves_the_percent_of_the_flash_whatever_the_file_is_called(
+        monkeypatch):
+    named = FILE.replace("fw.bin", "fw-50%.bin")
+    archive = ARCHIVE.replace("board.zip", "board 7 %.zip")
+    serve(monkeypatch, {named: Answer(bytes(3 * MIB), piece=64 * 1024),
+                        archive: archive_of({"app-90.5%.bin": bytes(3 * MIB)})})
+    a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch)
+    progress: list = []
+    on_line = flash_engine._percent_adapter(lambda *said: progress.append(said))
+
+    for _twice in range(2):
+        flash_core.download_to(named, flash_core.cache_dir(), "fw-50%.bin", on_line)
+        flash_core.download_and_extract(archive, flash_core.cache_dir(), "board 7 %.zip",
+                                        "app-90.5%.bin", on_line)
+
+    lines = [line for _percent, line in progress]
+    assert any(line.startswith("[arriving] fw-50") for line in lines)
+    assert any(line.startswith("[cache] reusing board 7") for line in lines)
+    assert {percent for percent, _line in progress} == {0}, lines
