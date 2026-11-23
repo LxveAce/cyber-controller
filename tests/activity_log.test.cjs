@@ -134,6 +134,11 @@ test('a capture that is deleted has its words', () => {
   assert.equal(says('capture_delete', { key: 'pmkid:02:00:00:00:00:01' }),
     'Deleted the capture pmkid:02:00:00:00:00:01.');
   assert.equal(says('capture_delete', {}), 'Deleted the capture.');
+  assert.equal(says('capture_delete', { key: 'pmkid:02:00:00:00:00:01', saved: true }),
+    'Deleted the capture pmkid:02:00:00:00:00:01.');
+  assert.equal(says('capture_delete', { key: 'pmkid:02:00:00:00:00:01', saved: false }),
+    'Deleted the capture pmkid:02:00:00:00:00:01. It could not be saved, so it is back when ' +
+    'the app starts again.');
 });
 
 test('a record with no words of its own is shown with its name and what it holds', () => {
