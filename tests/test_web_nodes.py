@@ -381,3 +381,14 @@ def test_a_node_action_is_not_refused_because_nodes_cannot_be_used():
                          headers={"X-CSRF-Token": tok})
     assert answer.status_code == 200
     assert v.get("node_keys")["5"]["role"] == "node"
+
+
+def test_a_refusal_by_the_controller_carries_its_words_and_nothing_else():
+    v = FakeVault()
+    node_provision.provision_node(v, 5, key=FAKE_KEY, role="host")
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: v)
+    client, tok = _authed_client(ctrl)
+    r = client.post("/api/nodes/attach", json={"node_id": 5, "gateway_port": "node:5"},
+                    headers={"X-CSRF-Token": tok})
+    assert r.status_code == 400
+    assert r.get_json() == {"error": "a node link cannot be used as a gateway"}
