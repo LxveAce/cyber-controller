@@ -17,6 +17,8 @@ import socket
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from src.core.command_secrets import SECRET_WORDS, password_start
+
 
 @dataclass(frozen=True)
 class Known:
@@ -73,10 +75,6 @@ def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
     return rule
 
 
-#: The words that say a secret follows them, as a whole name or as a part of one between ``_``
-#: and ``-``: ``api_key`` and ``X-Auth-Token`` are read so.
-SECRET_WORDS = frozenset({"password", "passwd", "pass", "pwd", "passphrase", "psk", "token",
-                          "secret", "key", "apikey", "sid", "cookie", "auth", "authorization"})
 #: A name, in quotes or not, or a flag, and what joins it to its value: ``=`` or ``:``, or, after
 #: a flag, a space.
 _SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>[A-Za-z][\w-]*)(?P=q)"
@@ -98,7 +96,18 @@ def _secret_words(text: str) -> Iterator[Found]:
             at = value.end()
 
 
-_V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
+_LINE = re.compile(r"[^\r\n]+")
+
+
+def _commands(text: str) -> Iterator[Found]:
+    """The password of each command that the firmware tables say carries one, to the end of its
+    line, as the activity log cuts it."""
+    for line in _LINE.finditer(text):
+        if (at := password_start(line.group())) is not None:
+            yield line.start() + at, line.end(), "<secret>", "secret"
+
+
+_V4 =r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
 _V6 = (r"(?<![\w:.])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
        r"(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
@@ -232,6 +241,7 @@ _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("github-token", _GITHUB_TOKEN),
     _marking("secret", _AUTHORIZATION),
     _marking("secret", _URL_USER),
+    _commands,
     _secret_words,
     _marking("email", _EMAIL),
 )
