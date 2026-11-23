@@ -294,8 +294,8 @@ def test_a_failed_sign_in_under_the_right_name_records_the_name(home, rig):
 # -- the card's words ---------------------------------------------------------------------------
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
-WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecord|audit_trail\.note)'
-                    r'\(\s*"([a-z_0-9]+)"')
+WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecord'
+                    r'|audit_trail\.note)\(\s*"([a-z_0-9]+)"')
 
 
 def test_the_card_has_words_for_every_record_the_app_writes_and_for_no_other():
