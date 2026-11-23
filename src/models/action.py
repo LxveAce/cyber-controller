@@ -34,6 +34,9 @@ class TargetAction:
             EventBus, enabling downstream automation.
         needs_argument: The command as written makes the board print its
             usage, because it needs a file or a key the app does not fill in.
+        refuse_value: Characters a value filled into the lines may not
+            carry. The action is not offered for a target whose value would
+            bring one in.
     """
 
     name: str
@@ -44,3 +47,4 @@ class TargetAction:
     pre_commands: list[str] = field(default_factory=list)
     chain_events: list[str] = field(default_factory=list)
     needs_argument: bool = False
+    refuse_value: str = ""

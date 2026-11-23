@@ -158,6 +158,15 @@ class ActionResolver:
         device offering the action is the one that discovered the target — a scan index is meaningful only to
         its own device's list, so firing it cross-device (or with no index) could select the WRONG AP. Without
         a known index we drop the action rather than send a literal/guessed ``{index}`` (lab-safety)."""
+        # A value that brings in one of the action's refuse_value characters drops it too: a name
+        # with a quote in it cannot be quoted. A line holding more of a character than its
+        # template got the rest from a value.
+        rendered = self._render_action(action, target)
+        filled = zip((*action.pre_commands, action.command_template),
+                     (*rendered.pre_commands, rendered.command_template))
+        if any(line.count(c) > template.count(c)
+               for template, line in filled for c in action.refuse_value):
+            return False
         if not self._uses_index(action):
             return True
         extra = getattr(target, "extra", None) or {}

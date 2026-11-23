@@ -3,10 +3,13 @@ instead. What Marauder does with a line is read in its v1.20.0 source, esp32_mar
 CommandLine.cpp, at the lines named."""
 from __future__ import annotations
 
-from src.core import safety
+import types
+
+from src.core import action_resolver, safety
 from src.core.action_resolver import ActionResolver
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
+from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.protocols import get_protocol, marauder
@@ -14,13 +17,19 @@ from src.protocols import get_protocol, marauder
 BSSID = "AA:BB:CC:DD:EE:01"
 
 
-def _offered(target: Target, *boards: tuple[str, str]) -> dict[str, dict]:
-    """Port -> action name -> what the board on that port offers for *target*."""
+def _boards(*boards: tuple[str, str]) -> DeviceManager:
+    """A device manager with these (port, firmware) boards connected, a Marauder on COM3 when
+    none is named."""
     dm = DeviceManager(identify_on_connect=lambda: False)
     for port, firmware in boards or (("COM3", "marauder"),):
         dm.add_device(Device(port=port, firmware=firmware, connected=True))
+    return dm
+
+
+def _offered(target: Target, *boards: tuple[str, str]) -> dict[str, dict]:
+    """Port -> action name -> what the board on that port offers for *target*."""
     return {offer.port: {action.name: action for action in offer.actions}
-            for offer in ActionResolver(dm).offers(target)}
+            for offer in ActionResolver(_boards(*boards)).offers(target)}
 
 
 def _network(index: int | None = 2, ssid: str = "Lab", source: str = "COM3") -> Target:
@@ -121,3 +130,57 @@ def test_deauth_of_a_client_says_that_it_deauths_the_client_s_whole_access_point
         "Disconnect every client of this client's access point. Marauder deauths by access "
         "point, not by client. " + SWITCHES)
     assert deauth.lines == ("select -a 0", "attack -t deauth")
+
+
+# ── A value that cannot be sent ───────────────────────────────────────
+
+QUOTED = TargetAction("Add Name", "ssid -l", "Add this network's name", ActionCategory.UTILITY,
+                      pre_commands=['ssid -a -n "{ssid}"'], refuse_value='"')
+
+
+def _with_table(monkeypatch, *actions: TargetAction) -> None:
+    table = types.SimpleNamespace(TARGET_ACTIONS={TargetType.AP: list(actions)})
+    monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
+
+
+def test_an_action_refuses_no_value_unless_it_says_so():
+    assert TargetAction("Sniff PMKID", "sniffpmkid", "Capture PMKID").refuse_value == ""
+
+
+def test_an_action_is_left_out_when_a_value_it_fills_in_carries_a_refused_character(
+        monkeypatch):
+    _with_table(monkeypatch, QUOTED)
+    said = _network(ssid='Say "hi"')
+
+    assert _offered(said) == {}
+    assert ActionResolver(_boards()).resolve(said) == {}
+
+
+def test_the_action_s_own_characters_are_no_reason_to_leave_it_out(monkeypatch):
+    _with_table(monkeypatch, QUOTED)
+
+    (added,) = _offered(_network(ssid="My Net"))["COM3"].values()
+
+    assert added.lines == ('ssid -a -n "My Net"', "ssid -l")
+
+
+def test_a_refused_character_in_the_command_itself_leaves_the_action_out(monkeypatch):
+    _with_table(monkeypatch, TargetAction("Join", 'join "{ssid}"', "Join this network",
+                                          ActionCategory.UTILITY, refuse_value="'\""))
+    assert _offered(_network(ssid="Bob's")) == {}
+    assert _offered(_network(ssid="Bobs"))["COM3"]["Join"].lines == ('join "Bobs"',)
+
+
+def test_a_refused_character_in_a_value_the_action_does_not_fill_in_is_no_reason(monkeypatch):
+    _with_table(monkeypatch, TargetAction("Track", "track {mac}", "Track this network",
+                                          ActionCategory.MONITOR, refuse_value='"'))
+    assert _offered(_network(ssid='Say "hi"'))["COM3"]["Track"].lines == (f"track {BSSID}",)
+
+
+def test_a_refused_character_cut_off_with_the_end_of_a_long_value_is_no_reason(monkeypatch):
+    _with_table(monkeypatch, QUOTED)
+    name = "N" * 64 + '"'
+
+    (added,) = _offered(_network(ssid=name))["COM3"].values()
+
+    assert added.lines == (f'ssid -a -n "{"N" * 64}"', "ssid -l")
