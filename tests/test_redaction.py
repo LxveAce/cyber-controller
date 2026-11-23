@@ -316,6 +316,8 @@ def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
     ("at :2001:db8::7, a.:2001:db8::8 and x::2001:db8::9",
      "at :<address>, a.:<address> and x::<address>", {"address": 3}),
     ("::2 and ::ffff:c0a8:109", "<address> and <address>", {"address": 2}),
+    ("addr.2001:db8::1 and gw.fe80::1%eth0", "addr.<address> and gw.<address>",
+     {"address": 2}),
     ("token github_pat_" + "A1" * 11 + "_" + "B2" * 29 + " used", "token <github-token> used",
      {"github-token": 1}),
     ("_password=hunter2\n__token: abc\n2fa_token=x",
