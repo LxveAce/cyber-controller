@@ -1,0 +1,105 @@
+"""Meshtastic messages in the real app, over the real hub with boards that are stand-ins.
+
+Each board is a connection the test drives: the hub's own Meshtastic backend is fed the frames a
+node sends. No port is opened. A write the app makes goes through the device manager, whose
+``send_bytes`` notes each write with its origin before the real one runs.
+"""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core import mesh_messages  # noqa: E402
+from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.core.lifecycle import CallbackScope  # noqa: E402
+from src.protocols import meshtastic_proto as mp  # noqa: E402
+from src.protocols.stream_framer import StreamFramer  # noqa: E402
+from src.ui.web.app import create_app  # noqa: E402
+from tests.test_mesh_status_api import _float  # noqa: E402
+from tests.test_meshtastic_hub_wireup import _bare_hub, _plug  # noqa: E402
+
+PORT = "COM-MESH"
+PEER = 0x1BA746AC
+
+
+def a_text(text, *, sender=PEER, to=mp.BROADCAST_NUM, channel=0, packet_id=7):
+    """A text packet as a node hands it to the app."""
+    data = mp.field_varint(1, mp.TEXT_MESSAGE_APP) + mp.field_bytes(2, text.encode("utf-8"))
+    packet = (mp.field_fixed32(1, sender) + mp.field_fixed32(2, to) + mp.field_varint(3, channel)
+              + mp.field_bytes(4, data) + mp.field_fixed32(6, packet_id) + _float(8, 6.25)
+              + mp.field_varint(12, (1 << 64) - 90))
+    return StreamFramer.frame(mp.field_bytes(2, packet))
+
+
+class Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, {key: value for key, value in details.items() if key != "ip"}))
+
+
+class Rig:
+    """The real app around the real hub. It keeps the message list the app made."""
+
+    def __init__(self, monkeypatch, request):
+        self.stores = []
+        made = self.stores
+
+        class Kept(mesh_messages.MeshMessages):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        monkeypatch.setattr(mesh_messages, "MeshMessages", Kept)
+        self.hub = _bare_hub(request)
+        self.scope = CallbackScope()
+        request.addfinalizer(self.scope.close)
+        self.records = Records()
+        self.app, sio = create_app(self.hub.dm, FlashEngine(), self.hub.bus, self.hub.pool,
+                                   audit=self.records, lifecycle=self.scope)
+        self.app.config["cc_hub"] = self.hub
+        self.events = []
+        sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
+        self.client = self.app.test_client()
+        with self.client.session_transaction() as session:
+            session["authenticated"] = True
+            session["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+            session["csrf"] = "tok"
+            session["user"] = "admin"
+
+    @property
+    def store(self):
+        (store,) = self.stores
+        return store
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path, request):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    return Rig(monkeypatch, request)
+
+
+# -- the bus -----------------------------------------------------------------------------------
+
+
+def test_the_app_makes_one_message_list_and_it_keeps_what_the_node_hands_in(rig):
+    conn = _plug(rig.hub, PORT)
+    conn.feed(a_text("hello mesh"))
+    kept = rig.store.messages(PORT)
+    assert kept["kept"] == 1
+    (message,) = kept["messages"]
+    assert (message["text"], message["from_num"], message["direction"]) == (
+        "hello mesh", PEER, "in")
+    assert (message["rx_snr"], message["rx_rssi"], message["packet_id"]) == (6.25, -90, 7)
+
+
+def test_after_the_app_closes_a_message_is_no_longer_kept(rig):
+    conn = _plug(rig.hub, PORT)
+    conn.feed(a_text("before", packet_id=1))
+    rig.scope.close()
+    conn.feed(a_text("after", packet_id=2))
+    assert [m["text"] for m in rig.store.messages(PORT)["messages"]] == ["before"]

@@ -120,13 +120,14 @@ def test_the_app_reads_the_status_by_its_own_clock(mesh_app):
 def test_every_answer_of_the_route_is_read_at_the_clock_it_was_handed(request):
     from flask import Flask
 
+    from src.core.mesh_messages import MeshMessages
     from src.ui.web import mesh_api
 
     hub = _bare_hub(request)
     clock = {"now": 1_000_000.6}
     app = Flask(__name__)
     mesh_api.register(app, hub=lambda: hub, requires_auth=lambda view: view,
-                      now=lambda: clock["now"])
+                      now=lambda: clock["now"], store=MeshMessages())
     client = app.test_client()
 
     def answer(query=""):

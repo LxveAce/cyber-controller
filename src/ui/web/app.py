@@ -630,8 +630,14 @@ def create_app(
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
         firmware_of=lambda port: _firmware_of(port))
 
-    mesh_api.register(
-        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time)
+    from src.core import mesh_messages
+
+    # One message list for the app. It hears the hub's decoded text until the app closes.
+    heard = mesh_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth, now=time.time,
+        store=mesh_messages.MeshMessages())
+    callbacks.register(lambda cb: event_bus.subscribe("mesh.text", cb),
+                       lambda cb: event_bus.unsubscribe("mesh.text", cb), heard)
 
     # A sink that only takes records (a test's stand-in) is no log that can be shown.
     activity_api.register(
