@@ -77,7 +77,7 @@ def test_a_new_backup_is_named_for_its_chip_and_the_time():
     path = backup.new_path("esp32s3", now=A_TIME)
 
     assert path == os.path.join(backup.folder(), "esp32s3_20261113_102030.bin")
-    assert os.path.getsize(path) == 0, "the name is taken with a file that holds nothing yet"
+    assert not os.path.lexists(path), "the name is held, and nothing is made under it yet"
 
 
 @pytest.mark.parametrize("label, ending", [
@@ -241,3 +241,39 @@ def test_two_backups_of_one_second_are_told_the_later_first(monkeypatch):
 
 def test_an_empty_store_has_nothing_to_tell():
     assert backup.known() == [] and backup.list_backups() == []
+
+
+# -- a backup that is being read ------------------------------------------------------------------
+
+def test_a_backup_whose_name_is_held_is_not_listed_and_cannot_be_deleted():
+    """Its flash is read for minutes before esptool writes the file. A page that lists the
+    store or deletes by that name meanwhile finds nothing, and the name stays the backup's."""
+    path = backup.new_path("esp32", now=A_TIME)
+    name = os.path.basename(path)
+
+    assert backup.known() == [] and backup.list_backups() == []
+    assert backup.path_of(name) is None and backup.delete(name) is False
+    assert backup.new_path("esp32", now=A_TIME) != path
+
+
+def test_a_backup_that_was_made_stays_when_its_name_is_let_go_of():
+    path = backup.new_path("esp32", now=A_TIME)
+    a_backup(os.path.basename(path), chip="esp32")
+
+    backup.let_go(path, made=True)
+
+    assert sorted(os.listdir(backup.folder())) == [
+        "esp32_20261113_102030.bin", "esp32_20261113_102030.bin.meta"]
+    assert backup.new_path("esp32", now=A_TIME).endswith("_2.bin")
+
+
+@pytest.mark.parametrize("what", ["the file and its sidecar", "the file alone", "nothing"])
+def test_what_there_is_of_a_backup_that_failed_goes_with_its_name(what):
+    path = backup.new_path("esp32", now=A_TIME)
+    if what != "nothing":
+        a_backup(os.path.basename(path), **({"chip": "esp32"} if "sidecar" in what else {}))
+
+    backup.let_go(path, made=False)
+
+    assert os.listdir(backup.folder()) == []
+    assert backup.new_path("esp32", now=A_TIME) == path

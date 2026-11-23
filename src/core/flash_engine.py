@@ -1805,9 +1805,9 @@ class FlashEngine:
         it came to.
 
         The board is read for its chip and the size of its flash first. A board that cannot be
-        read is not backed up, and the answer says why. The backup's name is taken before the
-        flash is read, with an empty file that the flash is then read into, so two backups
-        never share a name. A file that is not as long as the flash is a backup that failed,
+        read is not backed up, and the answer says why. The backup's name is held before the
+        flash is read, so two backups never share a name, and nothing of the backup is in the
+        store while it is read. A file that is not as long as the flash is a backup that failed,
         and so is one whose record could not be written. Nothing of a backup that failed is
         left in the store, and nothing of another backup is removed with it.
         """
@@ -1863,10 +1863,7 @@ class FlashEngine:
                              f"the backup was removed. The system said: {exc}", chip=board.chip)
             made = True
         finally:
-            # The name is this backup's alone, so what is removed here is its own file and
-            # record, however it failed: also the empty file that held the name.
-            if not made:
-                flash_backups.delete(os.path.basename(path))
+            flash_backups.let_go(path, made=made)
         message = "" if detected else (
             "The size of the flash could not be read, so 4 MB were read. If the board has more, "
             "this backup is cut short.")

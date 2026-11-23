@@ -271,13 +271,14 @@ def test_a_backup_whose_record_cannot_be_written_is_removed(bench, monkeypatch):
     assert b.engine.status == FlashStatus.ERROR
 
 
-def test_while_the_flash_is_read_the_name_of_the_backup_is_an_empty_file(bench, monkeypatch):
+def test_while_the_flash_is_read_the_name_of_the_backup_is_held_and_nothing_is_listed(
+        bench, monkeypatch):
     """esptool writes its file when it has read the whole flash, which takes minutes. The name
-    is taken before that, so that no other backup is given it."""
+    is held before that, so that no other backup is given it, and nothing is made under it."""
     b, seen = bench(), []
 
     def run_stream(argv, _on_line):
-        seen.append((os.listdir(backup.folder()), os.path.getsize(argv[-1])))
+        seen.append((os.listdir(backup.folder()), os.path.lexists(argv[-1]), backup.known()))
         Path(argv[-1]).write_bytes(b"\xa5" * MB)
         return 0
 
@@ -285,7 +286,9 @@ def test_while_the_flash_is_read_the_name_of_the_backup_is_an_empty_file(bench, 
 
     outcome = b.engine.backup_outcome(PORT)
 
-    assert outcome.ok and seen == [([outcome.name], 0)]
+    assert outcome.ok and seen == [([outcome.name + ".taken"], False, [])]
+    assert sorted(os.listdir(backup.folder())) == [outcome.name, outcome.name + ".meta"], (
+        "the name is let go of once the backup is in place")
 
 
 def another_backup_while_the_first_is_read(b, monkeypatch, first_reads, code=0):
@@ -633,3 +636,50 @@ def test_a_restore_keeps_all_three_settings_whatever_the_computer_has_for_them(b
     assert b.ran == [["--chip", "esp32", "--port", PORT, "--baud", "921600", "write_flash", "-z",
                       "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
                       "0x0", path]]
+
+
+# -- a backup's name while its flash is read ------------------------------------------------------
+
+def test_a_backup_that_is_being_read_cannot_be_deleted_and_its_name_stays_its_own(
+        bench, monkeypatch):
+    """While the flash is read a page can ask to delete the backup by the name it will have,
+    and a backup of a board on another port can begin in the same second with the same label.
+    The first then fails, and its clean-up removes what is its own and nothing of the other."""
+    b, other, deleted = bench(), [], []
+
+    def run_stream(argv, _on_line):
+        if other:
+            Path(argv[-1]).write_bytes(b"\x02" * MB)
+            return 0
+        other.append(None)
+        deleted.append(backup.delete(os.path.basename(argv[-1])))
+        other[0] = b.engine.backup_outcome(OTHER_PORT)
+        return 2
+
+    monkeypatch.setattr(backup.time, "strftime", lambda *_args: "20261113_102030")
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    failed = b.engine.backup_outcome(PORT)
+    made = other[0]
+
+    assert deleted == [False], "there is no backup of that name yet"
+    assert (failed.ok, made.ok) == (False, True)
+    assert sorted(os.listdir(backup.folder())) == [made.name, made.name + ".meta"]
+    assert Path(backup.folder(), made.name).read_bytes() == b"\x02" * MB
+
+
+def test_a_clean_up_the_system_refuses_does_not_hide_why_the_backup_failed(bench, monkeypatch):
+    """Windows does not let go of a file that a program, a scanner of files among them, has
+    open."""
+    b = bench(reads=b"\x00" * 1000, says=NO_ANSWER, code=2)
+
+    def held(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(backup.os, "remove", held)
+        outcome = b.engine.backup_outcome(PORT, b.progress)
+
+    assert outcome == BackupOutcome(False, chip="esp32", message=(
+        "Backup failed. esptool said: Failed to connect to ESP32: No serial data received."))
+    assert b.said[-1] == (0, outcome.message) and b.engine.status == FlashStatus.ERROR

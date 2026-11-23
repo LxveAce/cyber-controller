@@ -10,7 +10,9 @@ import io
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import conftest
 import pytest
@@ -26,6 +28,8 @@ NO_DEVICES = ["COM10.bin", "COMX.bin", "COM.bin", "NULL.bin", "CONSOLE.bin",
               "LPT.bin", "xCOM3.bin", "COM3_.bin", "_NUL.bin", "my.COM3.bin"]
 #: What Windows says of a file that another program has open, when it is asked to delete it.
 IN_USE = "The process cannot access the file because it is being used by another process"
+#: What the marker that holds a name ends in.
+MARKER = ".taken"
 
 
 @pytest.fixture(autouse=True)
@@ -114,11 +118,11 @@ def test_a_part_of_a_name_cannot_lead_out_of_a_folder(text, name):
 
 # -- a new file -----------------------------------------------------------------------------------
 
-def test_the_name_of_a_new_file_is_taken_with_an_empty_file():
+def test_the_name_of_a_new_file_is_held_and_nothing_is_made_under_it():
     path = KEPT.take_name("mine")
 
-    assert path == os.path.join(KEPT.folder(), "mine.bin")
-    assert os.path.getsize(path) == 0 and KEPT.path_of("mine.bin") == path
+    assert path == os.path.join(KEPT.folder(), "mine.bin") and not os.path.lexists(path)
+    assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER]
 
 
 def test_a_name_that_was_given_is_not_given_again():
@@ -141,7 +145,8 @@ def test_askers_of_one_name_at_one_moment_are_each_given_a_name_of_their_own():
     for asker in askers:
         asker.join(5)
 
-    assert sorted(given) == sorted(os.listdir(KEPT.folder())) and len(set(given)) == 8
+    assert len(set(given)) == 8
+    assert sorted(name + MARKER for name in given) == sorted(os.listdir(KEPT.folder()))
 
 
 def test_a_name_that_a_file_has_is_not_given_and_the_file_keeps_what_it_holds():
@@ -152,8 +157,7 @@ def test_a_name_that_a_file_has_is_not_given_and_the_file_keeps_what_it_holds():
 
 
 def test_a_name_that_a_folder_has_is_not_given():
-    """Windows refuses to make a file where a folder is, and not with the words it has for a
-    name that is taken."""
+    """A folder where the file would be makes the name one that is not free."""
     os.mkdir(os.path.join(KEPT.folder(), "mine.bin"))
 
     assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
@@ -169,22 +173,29 @@ def test_a_new_file_is_never_named_as_a_device_is(stem, monkeypatch):
         reached.append(os.path.basename(path))
         return path == folder
 
+    def is_there(path):
+        reached.append(os.path.basename(path))
+        return False
+
     def make(path, _how):
         reached.append(os.path.basename(path))
         return io.BytesIO()
 
     monkeypatch.setattr(kept_files.os.path, "isdir", is_folder)
+    monkeypatch.setattr(kept_files.os.path, "lexists", is_there)
     monkeypatch.setattr(kept_files, "open", make, raising=False)
 
     name = os.path.basename(KEPT.take_name(stem))
 
     assert name == "_" + stem + ".bin" and not kept_files.is_device_name(name)
-    assert set(reached) <= {os.path.basename(folder), name}, "no other name reached the system"
+    assert set(reached) <= {os.path.basename(folder), name, name + MARKER}, (
+        "no other name reached the system")
 
 
 def test_a_folder_can_keep_files_of_another_ending():
     notes = kept_files.Kept("kept-files-of-a-test", ".txt")
     path = notes.take_name("a")
+    Path(path).write_bytes(b"a note")
 
     assert os.path.basename(path) == "a.txt"
     assert os.path.basename(notes.take_name("a")) == "a_2.txt", "the next of that name too"
@@ -335,3 +346,123 @@ def test_a_file_that_another_delete_took_first_is_no_file_of_the_folder(monkeypa
     monkeypatch.setattr(kept_files.os, "remove", gone)
 
     assert KEPT.delete("mine.bin") is False
+
+
+# -- a name that is held --------------------------------------------------------------------------
+
+#: A moment for the tests that stand in for the clock of the folder.
+NOW = 2_000_000_000.0
+
+
+def made_before(name: str, seconds: float, now: float) -> str:
+    """Put an empty file called *name* into the folder, as if it had been made *seconds* before
+    *now*, and give its path."""
+    path = kept(name, b"")
+    os.utime(path, (now - seconds, now - seconds))
+    return path
+
+
+def test_a_name_that_is_held_is_no_file_of_the_folder_and_cannot_be_deleted():
+    """A page lists the folder and deletes a file by its name. While a name is held, neither
+    finds anything, under the name or under its marker."""
+    path = KEPT.take_name("mine")
+
+    for name in ("mine.bin", "mine.bin" + MARKER):
+        assert KEPT.path_of(name) is None and KEPT.delete(name) is False
+    assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER] and not os.path.lexists(path)
+
+
+def test_a_name_that_is_let_go_of_is_free_again():
+    path = KEPT.take_name("mine")
+
+    KEPT.let_go(path)
+
+    assert os.listdir(KEPT.folder()) == [] and KEPT.take_name("mine") == path
+
+
+def test_a_name_whose_file_was_put_in_place_stays_taken_once_it_is_let_go_of():
+    path = KEPT.take_name("mine")
+    Path(path).write_bytes(b"what was kept")
+
+    KEPT.let_go(path)
+
+    assert os.listdir(KEPT.folder()) == ["mine.bin"]
+    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
+
+
+def test_a_file_put_in_place_while_its_name_is_asked_for_is_seen(monkeypatch):
+    """Another taker can put its file in place and let go of the name at any moment. The
+    marker is made first and the file is looked for after it, so that moment is seen."""
+    opened, other = open, []
+
+    def make(path, how):
+        if not other:
+            other.append(kept("mine.bin", b"the other's"))
+        return opened(path, how)
+
+    monkeypatch.setattr(kept_files, "open", make, raising=False)
+
+    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
+    assert Path(other[0]).read_bytes() == b"the other's"
+    assert sorted(os.listdir(KEPT.folder())) == ["mine.bin", "mine_2.bin" + MARKER], (
+        "the marker made for the name that was not free is gone")
+
+
+def test_a_name_held_by_a_program_that_ended_is_free_again_after_a_day():
+    """A program that is stopped while it holds a name never lets go of it. What it left is no
+    file of the folder, and a later taker removes it once it is a day old."""
+    path = KEPT.take_name("mine")
+    then = time.time() - 25 * 3600
+    for name in os.listdir(KEPT.folder()):
+        os.utime(os.path.join(KEPT.folder(), name), (then, then))
+
+    assert KEPT.take_name("mine") == path
+    assert os.listdir(KEPT.folder()) == ["mine.bin" + MARKER]
+
+
+@pytest.mark.parametrize("seconds, given", [(24 * 3600 + 1, "mine.bin"), (24 * 3600, "mine_2.bin")])
+def test_a_marker_is_taken_for_one_left_behind_once_it_is_more_than_a_day_old(
+        monkeypatch, seconds, given):
+    monkeypatch.setattr(kept_files, "time", SimpleNamespace(time=lambda: NOW))
+    made_before("mine.bin" + MARKER, seconds, NOW)
+
+    assert os.path.basename(KEPT.take_name("mine")) == given
+
+
+def test_every_marker_a_day_old_is_removed_whatever_its_name_and_nothing_else(monkeypatch):
+    monkeypatch.setattr(kept_files, "time", SimpleNamespace(time=lambda: NOW))
+    hours = {"esp32_20261101_090000.bin" + MARKER: 25, "other.bin" + MARKER: 1, "kept.bin": 48,
+             "kept.bin.meta": 48, "half.part": 48, "a-note" + MARKER + ".txt": 48}
+    for name, old in hours.items():
+        made_before(name, old * 3600, NOW)
+
+    KEPT.take_name("mine")
+
+    assert sorted(os.listdir(KEPT.folder())) == sorted(
+        ["other.bin" + MARKER, "kept.bin", "kept.bin.meta", "half.part",
+         "a-note" + MARKER + ".txt", "mine.bin" + MARKER])
+
+
+def test_a_marker_that_cannot_be_removed_does_not_stop_the_taking(monkeypatch):
+    left = made_before("mine.bin" + MARKER, 48 * 3600, time.time())
+    remove = os.remove
+
+    def held(path):
+        if path == left:
+            raise PermissionError(13, "Access is denied", path)
+        remove(path)
+
+    monkeypatch.setattr(kept_files.os, "remove", held)
+
+    assert os.path.basename(KEPT.take_name("mine")) == "mine_2.bin"
+
+
+def test_a_folder_that_cannot_be_read_for_old_markers_does_not_stop_the_taking(monkeypatch):
+    folder = KEPT.folder()
+
+    def refused(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(kept_files.os, "listdir", refused)
+
+    assert KEPT.take_name("mine") == os.path.join(folder, "mine.bin")

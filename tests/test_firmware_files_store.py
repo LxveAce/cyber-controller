@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import time
 from pathlib import Path
 
 import conftest
@@ -432,3 +433,36 @@ def test_a_file_is_deleted_by_its_name():
     assert in_the_store() == ["other.bin"]
     assert firmware_files.delete("fw.bin") is False, "it is gone"
     assert firmware_files.delete("../other.bin") is False
+
+
+# -- the name a file is moved onto ----------------------------------------------------------------
+
+def test_a_file_is_moved_onto_a_name_with_no_file_under_it(monkeypatch):
+    """A list that is made at that moment opens every file of the store, and Windows does not
+    let a file that is open be replaced. The name the arrival holds is no file of the store."""
+    move, seen = os.replace, []
+
+    def moved(arriving, kept):
+        seen.append((os.path.lexists(kept), firmware_files.known()))
+        if not os.path.lexists(kept):
+            return move(arriving, kept)
+        with open(kept, "rb"):
+            return move(arriving, kept)
+
+    monkeypatch.setattr(firmware_files.os, "replace", moved)
+
+    assert take("fw.bin", b"what arrived") == "fw.bin"
+    assert seen == [(False, [])]
+    assert in_the_store() == ["fw.bin"]
+    assert Path(firmware_files.path_of("fw.bin")).read_bytes() == b"what arrived"
+
+
+def test_a_name_an_arrival_held_when_the_program_was_stopped_is_free_again_after_a_day():
+    """The arrival was whole and the program stopped before it was moved onto its name."""
+    left = kept_files.Kept("firmware-files").take_name("fw")
+    then = time.time() - 25 * 3600
+    for name in os.listdir(firmware_files.folder()):
+        os.utime(os.path.join(firmware_files.folder(), name), (then, then))
+
+    assert take("fw.bin", b"x") == os.path.basename(left) == "fw.bin"
+    assert in_the_store() == ["fw.bin"]
