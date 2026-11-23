@@ -42,7 +42,8 @@ TWO_SLOTS = binary_partition_table(8 * MIB)
 BEFORE_THE_FILES = ["--before", "default_reset", "--after", "hard_reset", "write_flash", "-z",
                     "--flash_size", "detect"]
 #: A write at a place leaves an image's header as the file has it.
-AS_IT_IS = ["write_flash", "-z", "--flash_size", "keep"]
+AS_IT_IS = ["write_flash", "-z", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size",
+            "keep"]
 NO_PLACE = ("Nothing was written. {} is no place in a flash. A place is a whole number that is a "
             "multiple of 0x1000, as in 0x10000.")
 
@@ -890,3 +891,19 @@ def test_the_boards_table_is_read_beside_the_copy_and_never_over_it(bench, name)
     assert b.flash(name).ok is True
     assert b.written == {"0x10000": app(9)}
     assert Path(b.ran[0][-1]).parent == Path(b.copy).parent, "one folder for the whole flash"
+
+
+def test_a_write_at_a_place_keeps_all_three_settings_whatever_the_computer_has_for_them(
+        bench, monkeypatch):
+    """esptool takes the flash mode from ESPTOOL_FM and the frequency from ESPTOOL_FF when it
+    is not told them, and it changes the header of an image at the bootloader's place unless
+    all three settings are ``keep``."""
+    monkeypatch.setenv("ESPTOOL_FM", "dio")
+    monkeypatch.setenv("ESPTOOL_FF", "80m")
+    kept(whole("esp32s3"))
+    b = bench(board=("esp32s3", 4))
+
+    assert b.flash(place="0x0").ok is True
+    assert b.ran == [["--chip", "esp32s3", "--port", PORT, "--baud", "921600", "write_flash", "-z",
+                      "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+                      "0x0", b.copy]]

@@ -363,7 +363,8 @@ def test_a_backup_is_written_back_as_it_is(bench, says, verified):
 
     assert outcome == RestoreOutcome(True, wrote=True, verified=verified, chip="esp32")
     assert b.ran == [["--chip", "esp32", "--port", PORT, "--baud", "460800", "write_flash", "-z",
-                      "--flash_size", "keep", "0x0", path]], (
+                      "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+                      "0x0", path]], (
         "the file's own bytes: the size in its header is not set to another board's")
     assert b.said == [(0, READING), *[(0, line) for line in says], (100, "Restore complete")], (
         "the lines of the reading and of the write, and no word of a guessed size")
@@ -614,3 +615,21 @@ def test_an_erase_that_raises_does_not_say_whether_it_was_started(bench, monkeyp
 ])
 def test_what_esptool_said_went_wrong(lines, said):
     assert flash_core.fatal_said(lines) == said
+
+
+# -- a restore, whatever the computer has set for esptool -----------------------------------------
+
+def test_a_restore_keeps_all_three_settings_whatever_the_computer_has_for_them(bench, monkeypatch):
+    """esptool takes the flash mode from ESPTOOL_FM and the frequency from ESPTOOL_FF when it
+    is not told them, and it changes the header of the image at the bootloader's place unless
+    all three settings are ``keep``. A backup of a board with its bootloader at 0x0 has one
+    there."""
+    monkeypatch.setenv("ESPTOOL_FM", "dio")
+    monkeypatch.setenv("ESPTOOL_FF", "80m")
+    path = kept()
+    b = bench(board=("esp32", 4), says=WROTE_5)
+
+    assert b.engine.restore_outcome(PORT, "kept.bin", b.progress).ok is True
+    assert b.ran == [["--chip", "esp32", "--port", PORT, "--baud", "921600", "write_flash", "-z",
+                      "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+                      "0x0", path]]

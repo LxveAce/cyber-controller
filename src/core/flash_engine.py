@@ -1881,9 +1881,9 @@ class FlashEngine:
         Nothing is written when the store has no such backup, when the file no longer matches
         the SHA-256 its record holds or has no record, when the board cannot be read, when the
         backup was taken from another chip than the board is, and when it is larger than the
-        board's flash. The file is written as it is (``--flash_size keep``), so that the board
-        gets back the bytes that were read from it, and esptool checks the hash of what it
-        wrote in the same call.
+        board's flash. The file is written as it is (``flash_core.AS_IT_IS``), so that the
+        board gets back the bytes that were read from it, and esptool checks the hash of what
+        it wrote in the same call.
         """
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING,
@@ -1934,7 +1934,7 @@ class FlashEngine:
 
         code = flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
-            "write_flash", "-z", "--flash_size", "keep", "0x0", path), capture)
+            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", path), capture)
         if code != 0:
             message = _esptool_said("Restore failed.", said)
             if progress:
@@ -2091,12 +2091,10 @@ class FlashEngine:
             if not board.flash_mb:
                 return refused(_no_flash_size_for_a_place(name, port, at), chip=chip)
             on_line(f"[file] {name} is written as it is, from {hex(at)} on")
-            # ``keep``: told to detect the size of the flash, esptool sets it in the header of
-            # an image that is written at the chip's bootloader place.
             return write(None, {}, at, lambda capture: flash_core._run_stream(
                 flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
-                    "write_flash", "-z", "--flash_size", "keep", hex(at), path), capture))
+                    "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), capture))
         if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
             return write(self._merged_image(flash_core.IMAGE_MERGED, path, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
