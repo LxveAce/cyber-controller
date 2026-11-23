@@ -327,6 +327,27 @@ def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, 
     assert store.state()["problem"] == set_aside
 
 
+def test_the_list_and_its_folder_are_kept_to_the_account(tmp_path, monkeypatch):
+    folder = tmp_path / "captures"
+    path = folder / "captures.json"
+    folders: list[str] = []
+    files: list[tuple[str, int]] = []
+    monkeypatch.setattr(kept_files, "secure_dir", folders.append)
+    monkeypatch.setattr(kept_files, "secure_file", lambda name: files.append(
+        (name, len(json.loads(path.read_text("utf-8"))))))
+    store = CaptureStore(persist_path=str(path))
+
+    store.add(_capture(1))
+    store.add(_capture(2))
+    failing = _failing_replace(monkeypatch)
+    store.add(_capture(3))
+    failing[0] = False
+    store.add(_capture(4))
+
+    assert folders == [str(folder)]
+    assert files == [(str(path), 1), (str(path), 2), (str(path), 4)]
+
+
 def test_a_refusal_never_raises_into_the_caller():
     bus = EventBus()
 
