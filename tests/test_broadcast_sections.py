@@ -8,6 +8,7 @@ single-port plans (plan_for_port / plan_raw) that back a fan-out.
 from __future__ import annotations
 
 import os
+import types
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -99,8 +100,10 @@ def test_console_force_combo_first_item_is_honest_clear_label(qapp):
 def test_plan_for_port_targets_only_that_port(qapp):
     from src.core.broadcast import BroadcastVerb
     bar, dm = _bar()
-    dm.add_device(Device(port="COM7", firmware="marauder", connected=True))
-    dm.add_device(Device(port="COM8", firmware="marauder", connected=True))
+    # A board with no live connection is skipped, so each has one.
+    for port in ("COM7", "COM8"):
+        dm.attach_connection(Device(port=port, firmware="marauder"),
+                             types.SimpleNamespace(is_connected=True))
     plan = bar._engine.plan_for_port("COM7", BroadcastVerb.FIND_APS)
     assert [c.port for c in plan.concrete] == ["COM7"]     # single device, not both
 

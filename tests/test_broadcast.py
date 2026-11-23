@@ -10,6 +10,7 @@ from src.core import safety
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
+from tests.support.sim_gate import PROMPT
 from tests.test_target_action_run import Bench, Board
 
 #: Every firmware whose broadcast row has a STOP ALL, and that row.
@@ -285,3 +286,70 @@ def test_a_plan_for_no_port_named_is_for_every_connected_board(bench):
 
     assert [c.port for c in eng.plan(BroadcastVerb.FIND_APS).concrete] == ["COM3", "COM4"]
     assert eng.plan(BroadcastVerb.FIND_APS, ports=[]).concrete == []
+
+
+# ── a board that must not be touched ──────────────────────────────────
+
+@pytest.mark.parametrize("verb", [BroadcastVerb.FIND_APS, BroadcastVerb.STOP_ALL])
+def test_a_flashing_a_gated_and_an_unlinked_board_are_skipped_and_get_nothing(bench, verb):
+    boards = plugged(bench, ("COM3", "marauder"), ("COM4", "marauder"), ("COM5", "marauder"),
+                     ("COM6", "marauder"))
+    boards["COM4"].prints(PROMPT)
+    boards["COM5"].disconnect()
+    asked: list[str] = []
+
+    def busy(port: str) -> bool:
+        asked.append(port)
+        return port == "COM3"
+
+    eng = BroadcastEngine(bench.dm, _Bus(), busy=busy)
+    plan = eng.plan(verb)
+    eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [c.port for c in plan.concrete] == ["COM6"]
+    assert plan.skipped == [
+        ("COM3", "marauder", "busy with a flash"),
+        ("COM4", "marauder", "waiting at its Dead Man's Switch prompt"),
+        ("COM5", "marauder", "no live connection"),
+    ]
+    assert asked == ["COM3", "COM4", "COM5", "COM6"]
+    assert boards["COM3"].wire == boards["COM4"].wire == boards["COM5"].wire == []
+    assert boards["COM6"].wire == list(plan.concrete[0].lines)
+
+
+def test_a_board_at_its_gate_is_left_out_before_anything_is_sent(bench):
+    boards = plugged(bench, ("COM3", "marauder"), ("COM4", "marauder"))
+    boards["COM3"].prints(PROMPT)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert plan.skipped == [("COM3", "marauder", "waiting at its Dead Man's Switch prompt")]
+    assert [(r.port, r.status) for r in results] == [("COM4", "sent")]
+    assert boards["COM3"].wire == [] and boards["COM4"].wire == ["scanall"]
+
+
+def test_a_board_is_skipped_for_a_flash_before_its_gate_or_its_firmware(bench):
+    boards = plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"), ("COM5", "flipper"))
+    boards["COM3"].prints(PROMPT)
+    boards["COM4"].prints(PROMPT)
+    boards["COM5"].disconnect()
+
+    plan = BroadcastEngine(bench.dm, _Bus(), busy=lambda port: port == "COM3").plan(
+        BroadcastVerb.FIND_APS)
+
+    # Each says the first thing that keeps it out, and the flipper does not run this verb.
+    assert plan.skipped == [
+        ("COM3", "marauder", "busy with a flash"),
+        ("COM4", "flipper", "waiting at its Dead Man's Switch prompt"),
+        ("COM5", "flipper", "no live connection"),
+    ]
+
+
+def test_a_board_with_no_firmware_is_named_when_it_is_skipped_for_its_port(bench):
+    bench.plug("COM3", "")
+
+    plan = BroadcastEngine(bench.dm, _Bus(), busy=lambda port: True).plan(BroadcastVerb.FIND_APS)
+
+    assert plan.skipped == [("COM3", "(unknown)", "busy with a flash")]

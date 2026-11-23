@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -148,10 +148,13 @@ class BroadcastEngine:
     """Resolves a verb to per-device native commands and fans them out simultaneously."""
 
     def __init__(self, device_manager: Any, event_bus: Any,
-                 action_registry: dict[BroadcastVerb, BroadcastAction] | None = None) -> None:
+                 action_registry: dict[BroadcastVerb, BroadcastAction] | None = None, *,
+                 busy: Callable[[str], bool] | None = None) -> None:
         self._dm = device_manager
         self._bus = event_bus
         self._actions = action_registry or BROADCAST_ACTIONS
+        #: Whether a flash holds a port.
+        self._busy = busy
 
     # ── plan (no side effects) ───────────────────────────────────────
     def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
@@ -200,10 +203,15 @@ class BroadcastEngine:
         return plan
 
     def _plan_device(self, device: Any, verb: BroadcastVerb, plan: BroadcastPlan) -> None:
-        """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped)."""
+        """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped).
+        A board that must not be written to now is skipped before its firmware is looked at."""
         from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
+        why = self._untouchable(port)
+        if why:
+            plan.skipped.append((port, fw or "(unknown)", why))
+            return
         if not fw:
             plan.skipped.append((port, "(unknown)", "firmware unknown"))
             return
@@ -217,6 +225,16 @@ class BroadcastEngine:
             return
         pre, cmd = caps[verb]
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd))
+
+    def _untouchable(self, port: str) -> str:
+        """Why the board on *port* must not be written to now, or ``""``."""
+        if self._busy is not None and self._busy(port):
+            return "busy with a flash"
+        if self._dm.gate(port) is not None:
+            return "waiting at its Dead Man's Switch prompt"
+        if self._dm.port_state(port) is None:
+            return "no live connection"
+        return ""
 
     def available_verbs(self) -> dict[BroadcastVerb, int]:
         """verb -> count of connected devices that support it (for live button enable)."""
