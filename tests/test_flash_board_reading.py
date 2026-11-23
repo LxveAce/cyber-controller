@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import pytest
 
+from src.core import tool_process
+
 flash_core = pytest.importorskip("src.core.flash_core")
 PORT = "PORT-OF-A-TEST"
 
@@ -245,10 +247,28 @@ def test_a_board_with_no_chip_says_why(esptool, lines, code, why, said):
     assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board(None, None, why, said)
 
 
-def test_the_five_reasons_are_five_words():
+def test_the_six_reasons_are_six_words():
     assert (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL,
-            flash_core.UNKNOWN_CHIP, flash_core.NOT_READ) == (
-        "no answer", "no port", "no tool", "unknown chip", "not read")
+            flash_core.UNKNOWN_CHIP, flash_core.NOT_READ, flash_core.ENDED) == (
+        "no answer", "no port", "no tool", "unknown chip", "not read", "ended")
+
+
+@pytest.mark.parametrize("lines", [[], ID_5[:6], ID_4[:5], ID_5 + ["Hard resetting..."]],
+                         ids=["before anything", "after the chip, 5.3.0", "after the chip, 4.7.0",
+                              "after all it had to say"])
+def test_a_reading_the_app_ended_is_no_reading(monkeypatch, lines):
+    """A chip name alone gives no size. Ending the probe before identification leaves only
+    the tool's last diagnostic.
+    """
+    def run_stream(argv, on_line):
+        for line in lines:
+            on_line(line)
+        return tool_process.ended_silent(on_line, "esptool", tool_process.ESPTOOL_SILENCE)
+
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board(
+        None, None, flash_core.ENDED, "esptool printed nothing for 5 minutes, so the app ended it.")
 
 
 def test_a_board_that_was_read_has_no_reason(esptool):
