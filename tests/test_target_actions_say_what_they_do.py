@@ -1,0 +1,52 @@
+"""Each action offered for a found target reaches that target, or its words say what it does
+instead. What Marauder does with a line is read in its v1.20.0 source, esp32_marauder/
+CommandLine.cpp, at the lines named."""
+from __future__ import annotations
+
+from src.core import safety
+from src.core.action_resolver import ActionResolver
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.models.device import Device
+from src.models.target import Target, TargetType
+from src.protocols import get_protocol
+
+BSSID = "AA:BB:CC:DD:EE:01"
+
+
+def _offered(target: Target, *boards: tuple[str, str]) -> dict[str, dict]:
+    """Port -> action name -> what the board on that port offers for *target*."""
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    for port, firmware in boards or (("COM3", "marauder"),):
+        dm.add_device(Device(port=port, firmware=firmware, connected=True))
+    return {offer.port: {action.name: action for action in offer.actions}
+            for offer in ActionResolver(dm).offers(target)}
+
+
+def _network(index: int | None = 2, ssid: str = "Lab", source: str = "COM3") -> Target:
+    """An access point as the pool holds it after the board on *source* found it."""
+    pool = TargetPool(EventBus())
+    found = Target(mac=BSSID, target_type=TargetType.AP, ssid=ssid, channel=6,
+                   device_source=source, extra={} if index is None else {"index": index})
+    pool.add(found)
+    return pool.get(found.key)
+
+
+# ── Karma ─────────────────────────────────────────────────────────────
+
+def test_karma_clone_is_not_offered_on_an_access_point():
+    # CommandLine.cpp:900-914: `karma -p <n>` takes n as a place in probe_req_ssids, the names
+    # heard in probe requests, not in the list of access points, and returns without a line when
+    # n is past its end. An access point's number names some other probe, or nothing.
+    actions = _offered(_network())["COM3"]
+
+    assert "Karma Clone" not in actions
+    assert not any(line.startswith("karma") for action in actions.values()
+                   for line in action.lines)
+
+
+def test_karma_stays_in_marauder_s_commands_with_its_danger():
+    commands = {c.name: c for c in get_protocol("marauder").get_commands()}
+
+    assert "karma -p <idx>" in commands
+    assert safety.command_danger("karma -p 2", "marauder") == safety.LAB_ONLY
