@@ -36,14 +36,21 @@ def _here(monkeypatch, *, home, environment, login, node, hostname):
 
 
 def test_here_reads_the_home_folder_the_user_and_the_computer(monkeypatch):
+    monkeypatch.setattr(os.path, "realpath", lambda path: path.replace("C:\\Users", "F:\\Real"))
     known = _here(monkeypatch, home="C:\\Users\\Robin",
-                  environment={"USERPROFILE": "D:\\Profiles\\rob", "HOME": "C:\\Users\\Robin",
+                  environment={"USERPROFILE": "D:\\Profiles\\rob", "HOME": "E:\\Home\\robhome",
                                "USERNAME": "rbn", "USER": "robin.q"},
-                  login="Robin", node="ROBIN-DESK", hostname="robin-desk.example")
-    assert {"C:\\Users\\Robin", "D:\\Profiles\\rob"} <= set(known.homes)
-    assert {"Robin", "rbn", "robin.q", "rob"} <= set(known.user_names)
-    assert {"ROBIN-DESK", "robin-desk.example", "robin-desk"} <= set(known.computer_names)
+                  login="rlogin", node="ROBIN-DESK", hostname="robin-desk.example")
+    assert set(known.homes) == {"C:\\Users\\Robin", "D:\\Profiles\\rob", "E:\\Home\\robhome",
+                                "F:\\Real\\Robin"}
+    assert set(known.user_names) == {"Robin", "rlogin", "rbn", "robin.q", "rob", "robhome"}
+    assert set(known.computer_names) == {"ROBIN-DESK", "robin-desk.example", "robin-desk"}
     assert known.secrets == known.network_names == known.device_names == known.ports == ()
+
+
+def test_here_keeps_a_drive_with_one_folder(monkeypatch):
+    known = _here(monkeypatch, home="D:\\quill", environment={}, login="", node="", hostname="")
+    assert "D:\\quill" in known.homes
 
 
 def test_here_leaves_out_what_names_no_folder_below_a_root(monkeypatch):
@@ -59,9 +66,12 @@ def test_here_keeps_a_home_folder_one_below_the_root(monkeypatch):
     assert "/root" in known.homes
 
 
-def test_here_reads_on_when_the_system_knows_no_login(monkeypatch):
+@pytest.mark.parametrize("failure", [KeyError("no entry for this user id"),
+                                     ImportError("no module named pwd"),
+                                     OSError("no login name")])
+def test_here_reads_on_when_the_system_knows_no_login(monkeypatch, failure):
     def no_login():
-        raise KeyError("no entry for this user id")
+        raise failure
 
     monkeypatch.setattr(getpass, "getuser", no_login)
     monkeypatch.setattr(os.path, "expanduser", lambda path: "/home/quill")
@@ -135,6 +145,7 @@ SECRETS = Known(secrets=(WIGLE, GH_TOKEN))
      {"network-name": 2}),
     ('{"ssid":"Lantern Cove"}', '{"ssid":"<network-name>"}', {"network-name": 1}),
     ("Lantern Coves and xLantern Cove stay", "Lantern Coves and xLantern Cove stay", {}),
+    ("Lantern Cove_2 and Lantern Cove5 stay", "Lantern Cove_2 and Lantern Cove5 stay", {}),
 ])
 def test_a_network_name_handed_in_is_taken_out_where_it_stands_as_a_name(text, out, counts):
     check(text, NETWORK, out, counts)
@@ -145,6 +156,7 @@ def test_a_network_name_handed_in_is_taken_out_where_it_stands_as_a_name(text, o
     (f'{{"wigle":"{WIGLE}","gh":"{GH_TOKEN}"}}', '{"wigle":"<secret>","gh":"<secret>"}',
      {"secret": 2}),
     (f"x{WIGLE}y and {GH_TOKEN}s", "x<secret>y and <secret>s", {"secret": 2}),
+    (f"{WIGLE}{WIGLE}{GH_TOKEN}", "<secret><secret><secret>", {"secret": 3}),
 ])
 def test_a_secret_handed_in_is_taken_out_wherever_it_stands(text, out, counts):
     check(text, SECRETS, out, counts)
@@ -167,18 +179,26 @@ def test_a_longer_value_goes_first_so_a_name_inside_it_is_not_cut_in_two():
 
 
 def test_a_value_under_its_limit_is_not_looked_for_and_is_counted():
-    known = Known(user_names=("qd", "Robin"), network_names=("ab",), secrets=("xyz", "wxyz"),
-                  device_names=("",))
-    done = check("qd and ab and xyz and wxyz and Robin", known,
-                 "qd and ab and xyz and <secret> and <user>", {"secret": 1, "user": 1})
+    known = Known(user_names=("qd", "Robin"), network_names=("ab", "Fox"),
+                  secrets=("xyz", "wxyz"), device_names=("",))
+    done = check("qd and ab and xyz and wxyz and Robin by Fox", known,
+                 "qd and ab and xyz and <secret> and <user> by <network-name>",
+                 {"secret": 1, "user": 1, "network-name": 1})
     assert done.not_looked_for == {"user": 1, "network-name": 1, "secret": 1}
 
 
 def test_values_past_the_most_that_are_looked_for_are_counted():
-    names = tuple(f"Cove {number:04}" for number in range(redaction.MOST_VALUES + 1))
-    done = redact(f"{names[0]} and {names[-2]} and {names[-1]}", Known(network_names=names))
-    assert done.text == f"<network-name> and <network-name> and {names[-1]}"
+    secrets = tuple(f"key-{number:04}" for number in range(2000))
+    names = tuple(f"Cove {number:04}" for number in range(3001))
+    done = redact(f"{secrets[0]}, {names[0]}, {names[2999]} and {names[3000]}",
+                  Known(secrets=secrets, network_names=names))
+    assert done.text == f"<secret>, <network-name>, <network-name> and {names[3000]}"
     assert done.not_looked_for == {"network-name": 1}
+
+
+def test_a_name_that_starts_and_ends_with_a_sign_is_taken_out_between_letters():
+    check("joined Lantern[Guest]5G", Known(network_names=("[Guest]",)),
+          "joined Lantern<network-name>5G", {"network-name": 1})
 
 
 def test_a_value_handed_in_twice_is_looked_for_once():
@@ -240,6 +260,15 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
      {"place": 3}),
     (f"{HASH_LINE}\nnext", "<hash-line>\nnext", {"hash-line": 1}),
     (f"capture: WPA*01*{'ab' * 8}*x", "capture: <hash-line>", {"hash-line": 1}),
+    ('"password": "abc\nnext"', '"password": "<secret>\nnext"', {"secret": 1}),
+    ('token=abc"next', 'token=<secret>"next', {"secret": 1}),
+    ("at 37.77490, -122.41940", "at <place>", {"place": 1}),
+    ("at 37.774,-122.419", "at <place>", {"place": 1}),
+    ('{"lat": "37.7", LAT=37.5}', '{"lat": "<place>", LAT=<place>}', {"place": 2}),
+    ("pole 90.00000,180.00000", "pole <place>", {"place": 1}),
+    (f"{PEM}\nbetween\n{PEM}", "<private-key>\nbetween\n<private-key>", {"private-key": 2}),
+    ("ghs_" + "Q1" * 12, "<github-token>", {"github-token": 1}),
+    ("mac:0a:1b:2c:3d:4e:5f", "mac:<mac>", {"mac": 1}),
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
@@ -251,11 +280,17 @@ def test_each_pattern_takes_out_what_it_names(text, out, counts):
     "esptool 1.20.0 and v2.4.0, at 0x10000, 4.20 MB",
     "sha256 " + "9f2c" * 16,
     "a MAC with no separator: 0a1b2c3d4e5f",
-    "1.2.3.4.5 is a version, 999.1.1.1 is no address",
+    "1.2.3.4.5 is a version, 999.1.1.1 and 1234.1.1.1 are no address",
+    "deadbeef::1 is no address, nor f0a:1b:2c:3d:4e:5f a MAC",
+    "xWPA*01*abc",
     "the key is here, a keyboard=us, a monkey=1, flat=3.5",
     "token=\npassword:",
     "200.12345,190.12345",
+    "past a pole 95.12345,170.12345 or the date line 10.12345,190.12345",
+    "an odometer at 1037.77490,-122.41940",
     "WPA*03*not a hash line",
+    "ProBasic setup",
+    "http://cam.example/u@v",
 ])
 def test_what_no_pattern_names_stays(text):
     check(text, Known(), text, {})
@@ -297,6 +332,7 @@ ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "r
     ("C:\\USERS\\ROBIN", "~", {"home": 1}),
     ('{"path": "C:\\\\Users\\\\Robin\\\\fw.bin"}', '{"path": "~\\\\fw.bin"}', {"home": 1}),
     ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and ~.", {"home": 2}),
+    ("/home/robin//media/x", "~//media/x", {"home": 1}),
     ("C:\\Users\\Robin\\x by Robin", "~\\x by <user>", {"home": 1, "user": 1}),
     ("D:\\Users\\Other\\fw.bin", "<path>.bin", {"path": 1}),
     ("/home/other/cap.tar.gz:12", "<path>.gz:12", {"path": 1}),
@@ -309,6 +345,8 @@ ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "r
     ("D:\\captures\\Lantern Cove.pcap", "<path><network-name>.pcap",
      {"path": 1, "network-name": 1}),
     ("C:\\fw\\build.longextension", "<path>", {"path": 1}),
+    ("C:\\fw\\a.firmwarex and C:\\fw\\b.firmware", "<path> and <path>.firmware", {"path": 2}),
+    ("/users/other/x and /VOLUMES/CARD", "<path> and <path>", {"path": 2}),
 ])
 def test_the_home_folder_becomes_a_tilde_and_other_folders_a_path(text, out, counts):
     check(text, ROBIN, out, counts)
@@ -349,10 +387,20 @@ BY_PATH = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:1:1.0-port0"
      "on <port-1> and <port-2>", ("rfc2217://cove.example:4000", "COM3")),
     ("COM12 and com1x", Known(ports=("COM1", "com1x")), "<port-1> and <port-2>",
      ("COM12", "com1x")),
+    ("on a<bt:cove>b", Known(ports=("<bt:cove>",)), "on a<port-1>b", ("<bt:cove>",)),
+    ("rfc2217://cove.example:4000", Known(ports=("rfc2217://cove.example",
+                                                 "rfc2217://cove.example:4000")),
+     "<port-1>", ("rfc2217://cove.example:4000",)),
 ])
 def test_each_port_becomes_a_mark_numbered_by_first_sight(text, known, out, ports):
     done = check(text, known, out, {"port": out.count("<port-")})
     assert done.ports == ports
+
+
+def test_ports_are_read_last_so_an_address_in_a_port_goes_as_an_address():
+    done = check("rfc2217://192.168.4.1:4000", Known(ports=("rfc2217://192.168.4.1:4000",)),
+                 "rfc2217://<address>:4000", {"address": 1})
+    assert done.ports == ()
 
 
 def test_a_table_handed_back_in_goes_on_numbering():
@@ -362,9 +410,10 @@ def test_a_table_handed_back_in_goes_on_numbering():
     assert second.ports == ("COM5", "/dev/ttyACM0", "COM7")
 
 
-@pytest.mark.parametrize("text", ["COMMAND sent", "telecom5 and COM", "/dev/null, /dev/sda1"])
+@pytest.mark.parametrize("text", ["COMMAND sent", "telecom5, xCOM5 and COM", "/dev/null, /dev/sda1",
+                                  "seacove-port and cove-ports"])
 def test_what_is_no_port_stays(text):
-    check(text, Known(), text, {})
+    check(text, Known(ports=("cove-port",)), text, {})
 
 
 _REPEATS = {sre_constants.MAX_REPEAT, sre_constants.MIN_REPEAT, sre_constants.POSSESSIVE_REPEAT}
