@@ -69,10 +69,9 @@ class EventBus:
 
 # ── Target Pool ──────────────────────────────────────────────────────
 
-# Hard cap on the number of live targets. Randomized/rotating BLE and Wi-Fi MACs, or a flood of
-# SubGHz signals, could otherwise grow the pool without bound and exhaust memory (prune() only runs
-# if a caller invokes it on a timer, which nothing guarantees). When full, the least-recently-seen
-# target is evicted to admit a new one. 5000 comfortably covers any real environment's active set.
+# The most targets the list keeps. Rotating BLE and Wi-Fi addresses, or a flood of SubGHz signals,
+# could otherwise grow it until memory runs out. A full list refuses a new target and never drops
+# one a person may still act on: only a person removes a target.
 _MAX_TARGETS = 5000
 
 
@@ -91,6 +90,7 @@ class TargetPool:
         self._targets: OrderedDict[str, Target] = OrderedDict()
         self._lock = threading.Lock()
         self.bus = bus or EventBus()
+        self._refused = 0  # new targets refused while the list was full
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -114,14 +114,14 @@ class TargetPool:
 
     # ── Mutation ─────────────────────────────────────────────────────
 
-    def add(self, target: Target) -> bool:
+    def add(self, target: Target) -> bool | None:
         """Add or update a target.
 
         Returns:
-            True if this is a new target, False if updated.
+            True if this is a new target, False if updated, None if the list is full and a new
+            target was refused.
         """
         updated_payload: dict | None = None
-        evicted: Target | None = None
         if target.target_type is TargetType.BLE:
             # Keep pool storage independent of the parser/caller's mutable metadata. Later BLE reports
             # replace this record, so a reader holding an earlier row keeps its coherent source/signal/time.
@@ -158,20 +158,14 @@ class TargetPool:
                     existing.extra["index"] = incoming_extra["index"]
                     existing.device_source = target.device_source
                 updated_payload = existing.to_dict()
-                self._targets.move_to_end(target.key)  # refresh recency for O(1) LRU eviction
+                self._targets.move_to_end(target.key)
+            elif len(self._targets) >= _MAX_TARGETS:
+                self._refused += 1
+                return None
             else:
-                # Bound the pool before inserting: when full, evict the least-recently-seen target
-                # so a stream of never-before-seen keys (rotating MACs, SubGHz flood) can't grow it
-                # without limit. The OrderedDict stays in recency order (move_to_end on every
-                # re-observation + append-on-insert), so the LRU victim is always at the front —
-                # evicting it is O(1), not the old O(n) min()-over-last_seen scan under the lock.
-                if len(self._targets) >= _MAX_TARGETS:
-                    _oldest_key, evicted = self._targets.popitem(last=False)
                 self._targets[target.key] = target
         # Publish OUTSIDE the lock: the non-reentrant pool lock must not be held across subscriber
         # callbacks, or a blocking subscriber that reads the pool would deadlock the reader thread.
-        if evicted is not None:
-            self.bus.publish("target.removed", evicted.to_dict())
         if updated_payload is not None:
             self.bus.publish("target.updated", updated_payload)
             return False

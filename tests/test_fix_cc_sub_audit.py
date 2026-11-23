@@ -9,8 +9,7 @@ device output and each fixed minimally:
        regex) but float() of it is inf and int(inf) raises OverflowError, killing the reader thread.
        Now guarded -> the signal still reports, only the RSSI degrades to unknown.
     #3 cross_comm.TargetPool.add — rotating BLE/Wi-Fi MACs (or a SubGHz flood) grew the pool without
-       limit (prune() was never called on a timer). At the cap the least-recently-seen target is
-       evicted and a target.removed event fires.
+       limit. At the cap a new target is refused, and every target the list holds stays.
     #4 target_ingest._event_to_target — a SubGHz target keyed on frequency ALONE collapsed every
        distinct signal on a shared band (433.92 MHz) into one entry. Now keyed on
        frequency+protocol+signal so distinct signals stay distinct and the same signal still dedupes.
@@ -22,7 +21,6 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -112,12 +110,11 @@ def test_huge_magnitude_subghz_rssi_does_not_raise(rssi: str) -> None:
     assert "rssi" not in ev.data  # unconvertible RSSI dropped, not crashed
 
 
-# ── #3 cross_comm.TargetPool: bounded, evicts least-recently-seen ─────────────────────────────────
+# ── #3 cross_comm.TargetPool: bounded, refuses a new target when full ─────────────────────────────
 
-def test_pool_evicts_oldest_when_over_cap(monkeypatch) -> None:
+def test_pool_refuses_a_new_target_when_full(monkeypatch) -> None:
     # A stream of never-before-seen keys (rotating MACs / SubGHz flood) must not grow the pool without
-    # bound: at the cap the least-recently-seen target is evicted to admit the new one, and a
-    # target.removed event fires so subscribers stay consistent.
+    # bound: at the cap a new key is refused, and every target the list holds stays.
     import src.core.cross_comm as cross_comm
     from src.models.target import Target, TargetType
 
@@ -127,21 +124,16 @@ def test_pool_evicts_oldest_when_over_cap(monkeypatch) -> None:
     bus.subscribe("target.removed", lambda _topic, payload: removed.append(payload))
     pool = cross_comm.TargetPool(bus)
 
-    base = datetime(2020, 1, 1, tzinfo=timezone.utc)
     for i in range(3):
-        t = Target(mac=f"AA:BB:CC:00:00:0{i}", target_type=TargetType.BLE)
-        t.last_seen = base + timedelta(seconds=i)  # ...:00 oldest ... ...:02 newest
-        pool.add(t)
+        pool.add(Target(mac=f"AA:BB:CC:00:00:0{i}", target_type=TargetType.BLE))
     assert pool.count == 3
 
-    newest = Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)
-    newest.last_seen = base + timedelta(seconds=99)
-    assert pool.add(newest) is True
+    assert pool.add(Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)) is None
 
     assert pool.count == 3  # stayed at the cap
-    assert pool.get("ble:AA:BB:CC:00:00:00") is None      # least-recently-seen evicted
-    assert pool.get("ble:AA:BB:CC:00:00:99") is not None  # new target admitted
-    assert any(p.get("mac") == "aa:bb:cc:00:00:00" for p in removed)  # removal broadcast carries the canonical (lowercase) MAC
+    assert pool.get("ble:AA:BB:CC:00:00:00") is not None  # the first is still there
+    assert pool.get("ble:AA:BB:CC:00:00:99") is None      # the new one was not added
+    assert removed == []
 
 
 def test_pool_update_of_existing_never_evicts(monkeypatch) -> None:
@@ -160,40 +152,6 @@ def test_pool_update_of_existing_never_evicts(monkeypatch) -> None:
     assert pool.count == 2
     assert pool.get("ble:AA:BB:CC:00:00:01") is not None
     assert pool.get("ble:AA:BB:CC:00:00:02") is not None
-
-
-def test_pool_reobservation_refreshes_recency_and_shields_from_eviction(monkeypatch) -> None:
-    # Re-observing a target must shield it from being the next eviction victim. FREEZE the clock so
-    # every last_seen is identical: now insertion-order and recency-order diverge. The old
-    # min()-over-last_seen ties and evicts the FIRST-inserted key (:01, just re-observed — wrong);
-    # the O(1) OrderedDict (move_to_end on touch) evicts the true LRU (:02). Fails on the old code.
-    import src.core.cross_comm as cross_comm
-    import src.models.target as target_mod
-    from src.models.target import Target, TargetType
-
-    frozen = datetime(2020, 1, 1, tzinfo=timezone.utc)
-
-    class _FrozenDT(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return frozen
-
-    monkeypatch.setattr(target_mod, "datetime", _FrozenDT)  # freeze update_seen's last_seen stamp
-    monkeypatch.setattr(cross_comm, "_MAX_TARGETS", 3)
-    pool = cross_comm.TargetPool(cross_comm.EventBus())
-    for suffix in ("01", "02", "03"):
-        pool.add(Target(mac=f"AA:BB:CC:00:00:{suffix}", target_type=TargetType.BLE))
-
-    # Re-observe the OLDEST (first-inserted) key. The clock is frozen, so its last_seen does NOT
-    # advance — only the OrderedDict recency order moves it off the eviction front.
-    assert pool.add(Target(mac="AA:BB:CC:00:00:01", target_type=TargetType.BLE, rssi=-40)) is False
-
-    # A new key now evicts :02 (the true LRU), NOT the just-re-observed :01.
-    assert pool.add(Target(mac="AA:BB:CC:00:00:99", target_type=TargetType.BLE)) is True
-    assert pool.count == 3
-    assert pool.get("ble:AA:BB:CC:00:00:01") is not None  # shielded (fails on old code)
-    assert pool.get("ble:AA:BB:CC:00:00:02") is None      # the genuine least-recently-seen went
-    assert pool.get("ble:AA:BB:CC:00:00:99") is not None
 
 
 # ── #4 target_ingest: SubGHz keyed by freq+protocol+signal, not freq alone ────────────────────────
