@@ -246,6 +246,22 @@ def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path):
     assert (again.count, again.state()["unread"]) == (2, 3)
 
 
+def test_a_row_that_cannot_be_written_is_held_apart_as_it_was(tmp_path):
+    path = tmp_path / "captures.json"
+    good = _capture(1).to_dict()
+    a_number = {**_capture(2).to_dict(), "captured_at": 1763891410}
+    no_time = {**_capture(3).to_dict(), "last_seen": None}
+    path.write_text(json.dumps([a_number, good, no_time]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+    assert [record.key for record in store.all()] == [_capture(1).key]
+    assert store.state()["unread"] == 2
+
+    assert store.add(_capture(4)) is True
+    assert store.state()["saved"] is True
+    assert json.loads(path.read_text("utf-8"))[2:] == [a_number, no_time]
+
+
 @pytest.mark.parametrize("cracked_first", [True, False])
 def test_two_rows_of_one_key_are_one_capture_and_keep_its_recovered_key(tmp_path, cracked_first):
     path = tmp_path / "captures.json"

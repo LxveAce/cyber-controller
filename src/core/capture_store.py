@@ -227,7 +227,10 @@ class CaptureStore:
                     if not isinstance(rec.bssid, str) or not isinstance(rec.capture_type, str):
                         raise ValueError("invalid capture identity")
                     key = rec.key
-                except (TypeError, ValueError, KeyError):
+                    # A field of the wrong kind, such as a time that is no text, fails here
+                    # and not in every save after it.
+                    rec.to_dict()
+                except (TypeError, ValueError, KeyError, AttributeError):
                     log.warning("Holding apart capture row %d in %s, which cannot be read",
                                 index, self._persist_path)
                     self._unread.append(d)
