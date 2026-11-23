@@ -9,6 +9,7 @@ computer's name.
 from __future__ import annotations
 
 import getpass
+import ipaddress
 import os
 import platform
 import re
@@ -71,17 +72,105 @@ def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
     return rule
 
 
+#: The words that say a secret follows them, as a whole name or as a part of one between ``_``
+#: and ``-``: ``api_key`` and ``X-Auth-Token`` are read so.
+SECRET_WORDS = frozenset({"password", "passwd", "pass", "pwd", "passphrase", "psk", "token",
+                          "secret", "key", "apikey", "sid", "cookie", "auth", "authorization"})
+#: A name, in quotes or not, or a flag, and what joins it to its value: ``=`` or ``:``, or, after
+#: a flag, a space.
+_SECRET_NAME = re.compile(r"(?<![\w-])(?P<q>[\"']?)(?P<flag>-{0,2})(?P<name>[A-Za-z][\w-]*)(?P=q)"
+                          r"(?P<joint>[ \t]*[=:][ \t]*|[ \t]+)")
+#: The value after a secret's name: in quotes to the closing quote, or up to the next space,
+#: quote, ``&``, ``,`` or ``}``.
+_SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|(?P<c>[^\s\"'&,}]+)")
+
+
+def _secret_words(text: str) -> Iterator[Found]:
+    at = 0
+    while found := _SECRET_NAME.search(text, at):
+        at = found.end()
+        parts = re.split(r"[_-]+", found["name"].lower())
+        if SECRET_WORDS.isdisjoint(parts) or not (found["flag"] or found["joint"].strip()):
+            continue
+        if value := _SECRET_VALUE.match(text, at):
+            yield value.start(value.lastgroup), value.end(value.lastgroup), "<secret>", "secret"
+            at = value.end()
+
+
+_V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
+_V6 = (r"(?<![\w:.])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
+       r"(?![\w:]|\.[0-9])")
+_ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
+
+
+def _addresses(text: str) -> Iterator[Found]:
+    """Each address that is not loopback or unspecified. An IPv4 address is read with any
+    leading zeros dropped."""
+    for found in _ADDRESS.finditer(text):
+        written = found.group()
+        if found["v4"]:
+            written = ".".join(str(int(part)) for part in written.split("."))
+        try:
+            address = ipaddress.ip_address(written)
+        except ValueError:
+            continue
+        if not (address.is_loopback or address.is_unspecified):
+            yield found.start(), found.end(), "<address>", "address"
+
+
 _HEX = "[0-9A-Fa-f]"
+#: Six pairs joined by ``:`` or ``-``, or Cisco's three fours joined by dots. Twelve hex digits
+#: alone are not a MAC here: a hash and a flash address look the same.
+_MAC = re.compile(
+    rf"(?<!{_HEX})(?:{_HEX}{_HEX}[:-]){{5}}{_HEX}{_HEX}(?!{_HEX}|[:-]{_HEX})"
+    rf"|(?<![0-9A-Fa-f.])(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
+    rf"(?!{_HEX}|\.{_HEX})")
+
+_NUMBER = r"-?[0-9]{1,3}\.[0-9]{3,}"
+#: Two numbers with three or more decimals each, joined by a comma or a space, or a number after
+#: a word that names a latitude or a longitude.
+_PLACE = re.compile(
+    rf"(?<![0-9.])(?P<a>{_NUMBER})(?:,[ \t]*|[ \t]+)(?P<b>{_NUMBER})"
+    r"|(?<![A-Za-z0-9])(?:latitude|longitude|lat|lon|lng)[\"']?[ \t]*[=:][ \t]*[\"']?"
+    r"(?P<v>-?[0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
+
+
+def _places(text: str) -> Iterator[Found]:
+    """Each place. A pair of numbers that cannot be a latitude and a longitude, in either order,
+    is no place, and its second number is read again as the first of a pair."""
+    at = 0
+    while found := _PLACE.search(text, at):
+        if found["v"]:
+            yield found.start("v"), found.end("v"), "<place>", "place"
+        elif not _on_earth(float(found["a"]), float(found["b"])):
+            at = found.start("b")
+            continue
+        else:
+            yield found.start(), found.end(), "<place>", "place"
+        at = found.end()
+
+
+def _on_earth(first: float, second: float) -> bool:
+    return (abs(first) <= 90 and abs(second) <= 180) or (abs(first) <= 180 and abs(second) <= 90)
+
+
 _BEFORE_NAMES: tuple[Rule, ...] = (
+    _marking("private-key", re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+        r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|.*)", re.DOTALL)),
     _marking("github-token",
              re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
-    _marking("secret", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+")),
-    _marking("secret", re.compile(
-        r"(?i)\b(?:token|password|passwd|secret|api[_-]?key)\b\s*[=:]\s*(?P<v>\S+)")),
-    _marking("email", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    _marking("secret", re.compile(r"(?<![\w-])(?:Basic|Bearer)[ \t]+[A-Za-z0-9._~+/=-]+",
+                                  re.IGNORECASE)),
+    _marking("secret", re.compile(r"://(?P<v>[^\s/?#@]+)@")),
+    _secret_words,
+    _marking("email", re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
 )
 _AFTER_NAMES: tuple[Rule, ...] = (
-    _marking("mac", re.compile(rf"\b(?:{_HEX}{_HEX}[:-]){{5}}{_HEX}{_HEX}\b")),
+    _addresses,
+    _marking("mac", _MAC),
+    _places,
+    _marking("hash-line", re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")),
 )
 
 #: A secret shorter than this is not looked for, nor a name shorter than the other: either would

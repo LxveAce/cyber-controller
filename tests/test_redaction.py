@@ -138,7 +138,7 @@ def test_a_network_name_handed_in_is_taken_out_where_it_stands_as_a_name(text, o
 
 
 @pytest.mark.parametrize("text, out, counts", [
-    (f"Authorization: Basic {WIGLE}", "Authorization: Basic <secret>", {"secret": 1}),
+    (f"Authorization: Basic {WIGLE}", "Authorization: <secret> <secret>", {"secret": 2}),
     (f'{{"wigle":"{WIGLE}","gh":"{GH_TOKEN}"}}', '{"wigle":"<secret>","gh":"<secret>"}',
      {"secret": 2}),
     (f"x{WIGLE}y and {GH_TOKEN}s", "x<secret>y and <secret>s", {"secret": 2}),
@@ -183,6 +183,89 @@ def test_a_value_handed_in_twice_is_looked_for_once():
                                         device_names=("LANTERN COVE",)))
     assert (done.text, done.removed, done.not_looked_for) == (
         "<network-name>", {"network-name": 1}, {})
+
+
+PEM = ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nZmFrZQ==\n"
+       "-----END OPENSSH PRIVATE KEY-----")
+HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502*00"
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ('{"password": "hunter2"}', '{"password": "<secret>"}', {"secret": 1}),
+    ("{'password':'hunter2'}", "{'password':'<secret>'}", {"secret": 1}),
+    ('"password" : "two words", next', '"password" : "<secret>", next', {"secret": 1}),
+    ('{"psk": "say \\"hi\\" twice"}', '{"psk": "<secret>"}', {"secret": 1}),
+    ("connect --password hunter2 --ssid x", "connect --password <secret> --ssid x",
+     {"secret": 1}),
+    ("ap -psk hunter2", "ap -psk <secret>", {"secret": 1}),
+    ("--wifi-password=hunter2", "--wifi-password=<secret>", {"secret": 1}),
+    ("psk=hunter2", "psk=<secret>", {"secret": 1}),
+    ("pass=hunter2 pwd=x2", "pass=<secret> pwd=<secret>", {"secret": 2}),
+    ("key=abc&next=1", "key=<secret>&next=1", {"secret": 1}),
+    ("a=1,key=xyz,b=2", "a=1,key=<secret>,b=2", {"secret": 1}),
+    ("{passphrase:abc}", "{passphrase:<secret>}", {"secret": 1}),
+    ("GET /socket.io/?EIO=4&sid=Qx81zT", "GET /socket.io/?EIO=4&sid=<secret>", {"secret": 1}),
+    ("ap_psk: hunter2", "ap_psk: <secret>", {"secret": 1}),
+    ("api_key=abc apikey=def", "api_key=<secret> apikey=<secret>", {"secret": 2}),
+    ("X-Auth-Token: abc cookie: def", "X-Auth-Token: <secret> cookie: <secret>", {"secret": 2}),
+    ("Set-Cookie: sid=abc; Path=/", "Set-Cookie: <secret> Path=/", {"secret": 1}),
+    ("secret: s3 token: t3", "secret: <secret> token: <secret>", {"secret": 2}),
+    ("passwd=a1 auth=a2", "passwd=<secret> auth=<secret>", {"secret": 2}),
+    ("url=http://cam.example/?token=abc", "url=http://cam.example/?token=<secret>",
+     {"secret": 1}),
+    ("Authorization: Basic dXNlcjpwdw==", "Authorization: <secret>", {"secret": 1}),
+    ("authorization: bearer eyJ0.eyJz.c2ln", "authorization: <secret>", {"secret": 1}),
+    ("http://dana:hunter2@cam.example/live", "http://<secret>@cam.example/live",
+     {"secret": 1}),
+    (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\nloaded", {"private-key": 1}),
+    ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\ncut off", "<private-key>", {"private-key": 1}),
+    ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQ\n-----END PGP PRIVATE KEY BLOCK----- ok",
+     "<private-key> ok", {"private-key": 1}),
+    ("host 192.168.1.23:8080 answered", "host <address>:8080 answered", {"address": 1}),
+    ("host 192.168.001.023.", "host <address>.", {"address": 1}),
+    ("via fe80::1%eth0, then 2001:db8::7", "via <address>, then <address>", {"address": 2}),
+    ("::ffff:192.168.1.9", "::ffff:<address>", {"address": 1}),
+    ("bssid 0a1b.2c3d.4e5f seen", "bssid <mac> seen", {"mac": 1}),
+    ("bssid:0A:1B:2C:3D:4E:5F", "bssid:<mac>", {"mac": 1}),
+    ("2001:db8:aa:bb:cc:dd:ee:ff", "<address>", {"address": 1}),
+    ("fix at 37.77490,-122.41940 now", "fix at <place> now", {"place": 1}),
+    ("bbox=37.12340,-122.56780,37.56780,-122.12340", "bbox=<place>,<place>", {"place": 2}),
+    ("-122.41940 37.77490.", "<place>.", {"place": 1}),
+    ("200.12345 37.77490 -122.41940", "200.12345 <place>", {"place": 1}),
+    ('{"lat": 37.77, "lon":-122.4}', '{"lat": <place>, "lon":<place>}', {"place": 2}),
+    ("latitude=37 longitude=-122 gps_lng=3.5", "latitude=<place> longitude=<place> gps_lng=<place>",
+     {"place": 3}),
+    (f"{HASH_LINE}\nnext", "<hash-line>\nnext", {"hash-line": 1}),
+    (f"capture: WPA*01*{'ab' * 8}*x", "capture: <hash-line>", {"hash-line": 1}),
+])
+def test_each_pattern_takes_out_what_it_names(text, out, counts):
+    check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("text", [
+    "loopback 127.0.0.1 and ::1 and nothing at 0.0.0.0 or ::",
+    "at 12:30:45 the flash ended",
+    "esptool 1.20.0 and v2.4.0, at 0x10000, 4.20 MB",
+    "sha256 " + "9f2c" * 16,
+    "a MAC with no separator: 0a1b2c3d4e5f",
+    "1.2.3.4.5 is a version, 999.1.1.1 is no address",
+    "the key is here, a keyboard=us, a monkey=1, flat=3.5",
+    "token=\npassword:",
+    "200.12345,190.12345",
+    "WPA*03*not a hash line",
+])
+def test_what_no_pattern_names_stays(text):
+    check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ("build 1.2.3.4", "build <address>", {"address": 1}),
+    ("basic mode on", "<secret> on", {"secret": 1}),
+    ("auth: ok", "auth: <secret>", {"secret": 1}),
+    ("token=  and more", "token=  <secret> more", {"secret": 1}),
+])
+def test_a_pattern_also_takes_out_something_harmless(text, out, counts):
+    check(text, Known(), out, counts)
 
 
 def test_a_name_is_found_after_a_letter_that_is_longer_in_small_letters():
