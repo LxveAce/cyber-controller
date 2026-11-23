@@ -1406,9 +1406,13 @@ def test_a_scratch_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
     """A scanner can hold a file open just after a tool read it."""
     import logging
     import shutil
+    import tempfile
 
     build, backend, profile, _code = SCRATCH_ENDS[end]
     build(rig)
+    temp = rig.tmp / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     real_rmtree, left = shutil.rmtree, []
 
     def held(path, *args, **options):

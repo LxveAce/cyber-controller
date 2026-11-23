@@ -508,12 +508,47 @@ def _uf2_copy_stopped(drive: str, why) -> str:
             f"board. The system said: {why}")
 
 
+#: The names of the folders flashes work in, before what ``tempfile`` adds: of a build of a
+#: firmware in the list, of a file of the person's own, and of the two tools that make files
+#: of their own there. A folder is made under no other name (``_scratch_folder``).
+_SCRATCH_NAMES = _A_BUILD, _A_FILE, _A_FLIPPER_PACKAGE, _AN_NRF_PACKAGE = (
+    "cc-flash-", "cc-file-", "cc-flipper-fw-", "cc_nrf_dfu_")
+#: A folder a flash made, by its whole name: ``tempfile`` adds eight signs of its own
+#: (``_RandomNameSequence``), and a folder of another name is none of the app's.
+_A_FLASHS_FOLDER = re.compile(
+    "(?:" + "|".join(map(re.escape, _SCRATCH_NAMES)) + ")[a-z0-9_]{8}")
+#: How long a folder of a flash is left before a later flash removes it: far longer than a
+#: flash writes, so that none is taken from under one that runs.
+_LEFT_FOR_SECONDS = 24 * 60 * 60
+
+
+def _remove_what_flashes_left(now: float) -> None:
+    """Remove the folders of flashes in the temp folder that have not changed since more than
+    ``_LEFT_FOR_SECONDS`` before *now*: they were left when the system did not let them go, and
+    may hold a copy of a firmware the person has deleted since. Each one that cannot be removed
+    is passed over, and a later flash tries again. Nothing of it is said to the person."""
+    try:
+        with os.scandir(tempfile.gettempdir()) as entries:
+            found = [entry for entry in entries if _A_FLASHS_FOLDER.fullmatch(entry.name)]
+    except OSError:
+        return
+    for entry in found:
+        try:
+            if (entry.is_dir(follow_symlinks=False)
+                    and now - entry.stat(follow_symlinks=False).st_mtime > _LEFT_FOR_SECONDS):
+                shutil.rmtree(entry.path)
+        except OSError:
+            pass
+
+
 @contextmanager
-def _scratch_folder(prefix: str):
-    """A folder that only this flash has, removed when the work in it ends, however it ends.
-    One that the system does not let go of is left, and that is logged: it changes nothing of
-    what was written."""
-    folder = tempfile.mkdtemp(prefix=prefix)
+def _scratch_folder(name: str):
+    """A folder that only this flash has, called *name* and what ``tempfile`` adds, removed
+    when the work in it ends, however it ends. One that the system does not let go of is left,
+    and that is logged: it changes nothing of what was written. The folders earlier flashes
+    left are removed first (``_remove_what_flashes_left``)."""
+    _remove_what_flashes_left(time.time())
+    folder = tempfile.mkdtemp(prefix=name)
     try:
         yield folder
     finally:
@@ -523,11 +558,6 @@ def _scratch_folder(prefix: str):
             # A scanner can hold a file open just after a tool read it.
             log.warning("the folder %s of a flash could not be removed, and is left", folder,
                         exc_info=True)
-
-
-#: What the folder of a flash is called, before what ``tempfile`` adds: of a build of a
-#: firmware in the list, and of a file of the person's own.
-_A_BUILD, _A_FILE = "cc-flash-", "cc-file-"
 
 
 def _in_a_folder_of_its_own(name: str):
@@ -1583,7 +1613,7 @@ class FlashEngine:
 
     # ── qFlipper (Flipper Zero firmwares) ────────────────────────────
 
-    @_in_a_folder_of_its_own("cc-flipper-fw-")
+    @_in_a_folder_of_its_own(_A_FLIPPER_PACKAGE)
     def _flash_qflipper(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
         scratch: str,
@@ -1703,7 +1733,7 @@ class FlashEngine:
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
-    @_in_a_folder_of_its_own("cc_nrf_dfu_")
+    @_in_a_folder_of_its_own(_AN_NRF_PACKAGE)
     def _flash_nrf_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None,
         scratch: str,

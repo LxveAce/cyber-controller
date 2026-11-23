@@ -14,6 +14,7 @@ import io
 import os
 import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -756,3 +757,102 @@ def test_a_flash_that_begins_while_a_newer_file_takes_the_kept_ones_place_gets_o
     assert outcome[0].ok and firmwares.cores["first"].written() == [{"0x0": content}]
     record = downloads.record_of(str(kept()))
     assert (record.address, record.sha256) == (asked["url"], hashlib.sha256(content).hexdigest())
+
+
+# -- the folders flashes left ----------------------------------------------------------------------
+
+A_DAY = 24 * 60 * 60
+#: The folders the app makes for its flashes, as ``tempfile`` names them: the name, then eight
+#: signs of ``abcdefghijklmnopqrstuvwxyz0123456789_`` (``tempfile._RandomNameSequence``).
+FLASHES = ("cc-flash-a1b2c3d4", "cc-file-zz_09xyz", "cc-flipper-fw-00000000",
+           "cc_nrf_dfu_k3_m4n5p")
+
+
+def left(temp: Path, name: str, age: float) -> Path:
+    """A folder in the temp folder, last changed *age* seconds ago, with a copy of a firmware
+    in it."""
+    folder = temp / name
+    folder.mkdir()
+    (folder / "mine.bin").write_bytes(b"A COPY OF A FIRMWARE OF THE PERSON'S OWN")
+    then = time.time() - age
+    os.utime(folder, (then, then))
+    return folder
+
+
+def a_flash_of_a_build(monkeypatch) -> FlashOutcome:
+    firmwares, _profile = a_full_flash(monkeypatch)
+    return firmwares.flash("first")
+
+
+def a_flash_of_a_file_of_ones_own(monkeypatch) -> FlashOutcome:
+    from src.core import firmware_files
+
+    shutil.rmtree(firmware_files.folder())
+    whole = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
+    firmware_files.take("mine.bin", len(whole), io.BytesIO(whole).read)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    return FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
+
+
+BEGINS = {"a flash of a build": a_flash_of_a_build,
+          "a flash of a file of one's own": a_flash_of_a_file_of_ones_own}
+
+
+@pytest.mark.parametrize("begins", sorted(BEGINS))
+def test_folders_that_flashes_left_more_than_a_day_ago_are_removed_when_a_flash_begins(
+        monkeypatch, temp, begins):
+    old = [left(temp, name, 2 * A_DAY) for name in FLASHES]
+    just_older = left(temp, "cc-flash-justold1", A_DAY + 60)
+    just_younger = left(temp, "cc-flash-justyung", A_DAY - 60)
+    of_an_hour = left(temp, "cc-file-anhour00", 3600)
+    others = [left(temp, name, 2 * A_DAY) for name in (
+        "cc-flash-", "cc-flash-a1b2c3d", "cc-flash-a1b2c3d4e", "cc-flash-QWERTYUI",
+        "cc-file-my.notes", "my-cc-flash-a1b2c3d4", "cc-app-a1b2c3d4", "anything-else")]
+    a_file = temp / "cc-flash-afile123"
+    a_file.write_bytes(b"A FILE, NOT A FOLDER")
+    os.utime(a_file, (time.time() - 2 * A_DAY,) * 2)
+
+    assert BEGINS[begins](monkeypatch).ok
+
+    assert [folder for folder in (*old, just_older) if folder.exists()] == []
+    assert just_younger.exists() and of_an_hour.exists(), "a folder of a day or less stays"
+    assert all(folder.exists() for folder in others), "and so does one of any other name"
+    assert a_file.exists()
+    assert sorted(os.listdir(temp)) == sorted(
+        path.name for path in (just_younger, of_an_hour, *others, a_file))
+
+
+def test_a_folder_a_flash_left_that_cannot_be_removed_changes_nothing(monkeypatch, temp):
+    held, *removed = [left(temp, name, 2 * A_DAY) for name in FLASHES]
+    real_rmtree, tried = shutil.rmtree, []
+
+    def removing(path, *args, **options):
+        if Path(path) == held:
+            tried.append(path)
+            raise PermissionError(13, "The process cannot access the file because it is being "
+                                      "used by another process", str(path))
+        return real_rmtree(path, *args, **options)
+
+    monkeypatch.setattr(shutil, "rmtree", removing)
+    firmwares, _profile = a_full_flash(monkeypatch)
+
+    outcome = firmwares.flash("first")
+
+    assert outcome == FlashOutcome(True, wrote=True, chip="esp32")
+    assert tried and held.exists() and not any(folder.exists() for folder in removed)
+    assert not any(held.name in message for message in firmwares.said["first"]), (
+        "nothing of it is said to the person")
+
+
+def test_a_temp_folder_that_cannot_be_listed_changes_nothing(monkeypatch, temp):
+    real_scandir = os.scandir
+
+    def listing(path="."):
+        if Path(path) == temp:
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", listing)
+    firmwares, _profile = a_full_flash(monkeypatch)
+
+    assert firmwares.flash("first") == FlashOutcome(True, wrote=True, chip="esp32")
