@@ -65,9 +65,10 @@ Rule = Callable[[str], Iterator[Found]]
 def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
     """A rule that puts ``<kind>`` in the place of each match of *pattern*, or of its group
     ``v`` where it has one."""
+    part = "v" if "v" in pattern.groupindex else 0
+
     def rule(text: str) -> Iterator[Found]:
         for found in pattern.finditer(text):
-            part = "v" if "v" in pattern.groupindex else 0
             yield found.start(part), found.end(part), f"<{kind}>", kind
     return rule
 
@@ -168,9 +169,10 @@ def _home(homes: tuple[str, ...]) -> Rule:
 
 
 def _written(folder: str) -> str:
-    """A pattern for *folder* written with either slash, or a doubled backslash."""
+    """A pattern for *folder* written with either slash, or a doubled backslash. A folder from
+    the root is read from the first of the slashes before it, and nowhere else in them."""
     way = r"[\\/]+".join(map(re.escape, _parts(folder)))
-    return rf"[\\/]+{way}" if folder[0] in "\\/" else way
+    return rf"(?<![\\/])[\\/]+{way}" if folder[0] in "\\/" else way
 
 
 #: A path on a drive or a share, or under a folder of a person or of a drive that was put in,
@@ -191,8 +193,8 @@ def _paths(text: str) -> Iterator[Found]:
 
 #: What is named as a serial port: ``COM`` and a number, and the names of a port on macOS and
 #: Linux, which can carry the adapter's serial number.
-_PORT_NAME = (r"(?<!\w)COM[0-9]+(?![0-9])|/dev/(?:tty|cu\.)[\w.-]*"
-              r"|/dev/serial/by-(?:id|path)/[^\s\"'<>|,;]+")
+_PORT_NAME = re.compile(r"(?<!\w)COM[0-9]+(?![0-9])|/dev/(?:tty|cu\.)[\w.-]*"
+                        r"|/dev/serial/by-(?:id|path)/[^\s\"'<>|,;]+", re.IGNORECASE)
 
 
 def _ports(handed: tuple[str, ...], table: dict[str, int]) -> Rule:
@@ -200,7 +202,7 @@ def _ports(handed: tuple[str, ...], table: dict[str, int]) -> Rule:
     looks like a port. N is the number of the name in *table*, which gives each name the next
     number when it is first seen."""
     names = [_alone(name) for name in sorted(filter(None, handed), key=len, reverse=True)]
-    pattern = re.compile("|".join([*names, _PORT_NAME]), re.IGNORECASE)
+    pattern = re.compile("|".join([*names, _PORT_NAME.pattern]), re.IGNORECASE)
 
     def rule(text: str) -> Iterator[Found]:
         for found in pattern.finditer(text):
@@ -215,23 +217,29 @@ def _alone(name: str) -> str:
             + (r"(?!\w)" if _word(name, len(name) - 1) else ""))
 
 
+#: A private key block to its END line, or, cut off, to the end of the text.
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+                          r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|.*)", re.DOTALL)
+_GITHUB_TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")
+_AUTHORIZATION = re.compile(r"(?<![\w-])(?:Basic|Bearer)[ \t]+[A-Za-z0-9._~+/=-]+",
+                            re.IGNORECASE)
+_URL_USER = re.compile(r"://(?P<v>[^\s/?#@]+)@")
+_EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_HASH_LINE = re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")
+
 _BEFORE_NAMES: tuple[Rule, ...] = (
-    _marking("private-key", re.compile(
-        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-        r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|.*)", re.DOTALL)),
-    _marking("github-token",
-             re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
-    _marking("secret", re.compile(r"(?<![\w-])(?:Basic|Bearer)[ \t]+[A-Za-z0-9._~+/=-]+",
-                                  re.IGNORECASE)),
-    _marking("secret", re.compile(r"://(?P<v>[^\s/?#@]+)@")),
+    _marking("private-key", _PRIVATE_KEY),
+    _marking("github-token", _GITHUB_TOKEN),
+    _marking("secret", _AUTHORIZATION),
+    _marking("secret", _URL_USER),
     _secret_words,
-    _marking("email", re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    _marking("email", _EMAIL),
 )
 _AFTER_NAMES: tuple[Rule, ...] = (
     _addresses,
     _marking("mac", _MAC),
     _places,
-    _marking("hash-line", re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")),
+    _marking("hash-line", _HASH_LINE),
 )
 
 #: A secret shorter than this is not looked for, nor a name shorter than the other: either would
@@ -279,19 +287,24 @@ def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int
 
 def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
     """A rule that takes out each of *values*, the longest first. Folded values are names: they
-    are matched with case ignored, and not inside a longer word."""
-    starts: dict[str, list[str]] = {}
-    for value in sorted(values, key=len, reverse=True):
-        starts.setdefault(value[:least], []).append(value)
+    are matched with case ignored, and not inside a longer word.
+
+    A place in the text is tried only where the values have a start like it, and there once for
+    each length those values have, so a text is read once however many values there are."""
+    sizes: dict[str, set[int]] = {}
+    for value in values:
+        sizes.setdefault(value[:least], set()).add(len(value))
+    longest_first = {start: sorted(found, reverse=True) for start, found in sizes.items()}
 
     def rule(text: str) -> Iterator[Found]:
         seen = _fold(text) if folded else text
         at = 0
         while at <= len(text) - least:
-            for value in starts.get(seen[at:at + least], ()):
-                end = at + len(value)
-                if seen.startswith(value, at) and not (folded and _in_a_word(text, at, end)):
-                    yield at, end, f"<{values[value]}>", values[value]
+            for size in longest_first.get(seen[at:at + least], ()):
+                end = at + size
+                kind = values.get(seen[at:end]) if end <= len(text) else None
+                if kind and not (folded and _in_a_word(text, at, end)):
+                    yield at, end, f"<{kind}>", kind
                     at = end
                     break
             else:
