@@ -8,7 +8,7 @@ import types
 from src.core import action_resolver, safety
 from src.core.action_resolver import ActionResolver
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
@@ -130,6 +130,45 @@ def test_deauth_of_a_client_says_that_it_deauths_the_client_s_whole_access_point
         "Disconnect every client of this client's access point. Marauder deauths by access "
         "point, not by client. " + SWITCHES)
     assert deauth.lines == ("select -a 0", "attack -t deauth")
+
+
+# ── Beacon Clone ──────────────────────────────────────────────────────
+
+def test_beacon_clone_adds_a_name_with_a_space_whole():
+    # CommandLine.cpp:90-120: a line is split at spaces outside quotes, and `"` quotes.
+    # `ssid -a -n` adds the one word after -n (:2194-2196).
+    clone = _offered(_network(ssid="My Net"))["COM3"]["Beacon Clone"]
+
+    assert clone.lines == ('ssid -a -n "My Net"', "attack -t beacon -l")
+
+
+def test_beacon_clone_says_that_it_spams_the_whole_list():
+    # CommandLine.cpp:1267-1278: `attack -t beacon -l` spams every name in the board's list.
+    clone = _offered(_network())["COM3"]["Beacon Clone"]
+
+    assert clone.description == (
+        "Adds this network's name to the board's SSID list, then spams every name in that "
+        "list, including ones added before.")
+
+
+def test_a_name_with_a_quote_in_it_gets_no_beacon_clone():
+    # CommandLine.cpp:96-102: a `"` inside the name would end the quotes there.
+    said = _network(ssid='Say "hi"')
+
+    assert "Beacon Clone" not in _offered(said)["COM3"]
+    run = action_resolver.run_target_action(
+        _boards(), said, "COM3", "Beacon Clone",
+        lines=('ssid -a -n "Say "hi""', "attack -t beacon -l"), origin=Origin.PERSON,
+        confirmed=True, settings=None)
+    assert (run.outcome, run.written) == ("missing", 0)
+
+
+def test_a_long_name_is_cut_to_64_characters_inside_the_quotes():
+    name = "".join(chr(ord("a") + i % 26) for i in range(70))
+
+    clone = _offered(_network(ssid=name))["COM3"]["Beacon Clone"]
+
+    assert clone.lines[0] == f'ssid -a -n "{name[:64]}"'
 
 
 # ── A value that cannot be sent ───────────────────────────────────────

@@ -920,7 +920,11 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
                      "Disconnect all clients from this AP. " + _SELECT_SWITCHES,
                      ActionCategory.ATTACK, requires_selection=True,
                      pre_commands=["select -a {index}"], chain_events=["deauth_detected"]),
-        TargetAction("Beacon Clone", "attack -t beacon -l", "Broadcast cloned beacons of this AP", ActionCategory.ATTACK, pre_commands=["ssid -a -n {ssid}"]),
+        # Quoted, as Marauder splits a line at spaces outside quotes; it has no escape for a quote.
+        TargetAction("Beacon Clone", "attack -t beacon -l",
+                     "Adds this network's name to the board's SSID list, then spams every name in "
+                     "that list, including ones added before.",
+                     ActionCategory.ATTACK, pre_commands=['ssid -a -n "{ssid}"'], refuse_value='"'),
         TargetAction("Sniff PMKID", "sniffpmkid", "Capture PMKID handshakes on this channel", ActionCategory.CAPTURE, pre_commands=["channel -s {channel}"]),
         TargetAction("Monitor Channel", "sniffraw", "Raw-sniff all traffic on this AP's channel", ActionCategory.MONITOR, pre_commands=["channel -s {channel}"]),
         TargetAction("Probe Flood", "attack -t probe",

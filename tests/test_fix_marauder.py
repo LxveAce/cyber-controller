@@ -104,7 +104,7 @@ def test_marauder_ap_actions_use_documented_grammar():
     by_name = {a.name: a for a in TARGET_ACTIONS[TargetType.AP]}
     # Beacon Clone: add the SSID to the list, then beacon from the list (no invalid -s on attack)
     assert by_name["Beacon Clone"].command_template == "attack -t beacon -l"
-    assert by_name["Beacon Clone"].pre_commands == ["ssid -a -n {ssid}"]
+    assert by_name["Beacon Clone"].pre_commands == ['ssid -a -n "{ssid}"']
     # Probe Flood: bare attack -t probe (no -s)
     assert by_name["Probe Flood"].command_template == "attack -t probe"
     # Sniff PMKID: set channel via the documented channel -s, then bare sniffpmkid
