@@ -481,7 +481,7 @@ def test_the_reading_of_a_file_for_its_programs():
 
 def _names_from_elsewhere() -> dict:
     """List the possible names for each dynamic lookup so new lookup sites require review."""
-    from src.core import crack_pipeline, tool_runner
+    from src.core import crack_pipeline, flash_backends, tool_runner
 
     crackers = {crack_pipeline.CONVERTER, crack_pipeline.HASHCAT, crack_pipeline.AIRCRACK}
     asked_by_a_profile = set()
@@ -489,11 +489,13 @@ def _names_from_elsewhere() -> dict:
         tool = json.loads(path.read_text(encoding="utf-8")).get("nrf_dfu_tool")
         if tool:
             asked_by_a_profile.add(tool)
+    of_a_backend = {name for backend in flash_backends.BACKENDS.values()
+                    for name in backend.programs}
     return {
         "src/core/crack_pipeline.py": crackers,
         "src/core/tool_installer.py": crackers,
         "src/core/tool_runner.py": set(tool_runner.KNOWN_TOOLS),
-        "src/core/flash_engine.py": asked_by_a_profile,
+        "src/core/flash_engine.py": asked_by_a_profile | of_a_backend,
     }
 
 
