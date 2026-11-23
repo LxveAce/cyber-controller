@@ -280,8 +280,8 @@ def test_a_rotation_into_a_full_folder_stops_admitting_and_counts_what_it_did_no
 
 
 class _HeldWrite:
-    """os.write that holds every call until the test lets go. ``inside`` is set when the writer is in
-    one, so the test goes on only once the writer is held, and the rows it then submits wait."""
+    """os.write that holds every call until the test lets go. ``inside`` is set when the writer is
+    in one, so the test goes on only once the writer is held, and the rows it then submits wait."""
 
     def __init__(self, monkeypatch):
         self.inside, self.release = threading.Event(), threading.Event()
@@ -460,7 +460,7 @@ def test_delete_segment_of_a_store_owned_by_another_is_refused(tmp_path):
             assert _drain(owner).undrained == 0
             assert len(_segment_names(d)) == 4      # four were there, one was made, one was deleted
         finally:
-            owner._retry_rotation = False           # a writer that kept it must not spin through close
+            owner._retry_rotation = False           # a writer that kept it must not spin on
 
 
 def _the_store_lock_is_free(d):
