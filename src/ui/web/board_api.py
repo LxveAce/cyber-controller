@@ -207,8 +207,9 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def api_flash_file():
         """Write a firmware file of the store to the board on a port. The file says what it is,
         and that decides where it goes. With ``place`` it is written as it is where the place
-        says. That is taken only at this computer, and is asked about first. A place that is
-        none is refused before anything is asked about, logged or started."""
+        says. That is taken only at this computer, and is asked about first, unless the engine
+        writes the file as it writes one with no place. A place that is none is refused before
+        anything is asked about, logged or started."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -216,10 +217,11 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if wrong:
             return wrong
         name = str(data.get("name", ""))
-        if firmware_files.path_of(name) is None:
+        what = firmware_files.what_is(name)
+        if what is None:
             return jsonify({"error": f"There is no firmware file called {name}."}), 404
         try:
-            at = flash_engine.place_named(data.get("place"))
+            at = flash_engine.written_as_it_is_at(what, flash_engine.place_named(data.get("place")))
         except flash_engine.NotAPlace as none:
             return jsonify({"error": str(none)}), 400
         if at is not None:

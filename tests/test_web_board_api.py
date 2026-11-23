@@ -31,6 +31,7 @@ from src.models.device import Device
 from src.ui.web import app as web_app
 from src.ui.web import server_lifecycle
 from src.ui.web.app import create_app
+from tests.esp_image_vectors import MIB, arduino_esp8266_bytes, merged_image_bytes
 from tests.held_clock import HeldClock
 
 PORT = "PORT-OF-A-TEST"
@@ -682,6 +683,48 @@ def test_the_start_of_the_flash_is_a_place_like_any_other(rig, place, at):
         f"This writes mine.bin to the board on {PORT} as it is, from 0x0 on.")
     assert elsewhere.status_code == 403
     assert at == 0 and r.engine.asked == []
+
+
+@pytest.mark.parametrize("place", [0, "0", "0x0", " 0x0 "])
+@pytest.mark.parametrize("request_from", [{}, {"environ_base": ELSEWHERE}],
+                         ids=["at this computer", "from another machine"])
+def test_the_image_the_rom_of_an_esp8266_loads_is_written_at_0x0_as_without_a_place(
+        rig, place, request_from):
+    """esptool sets the size in its header there, so it is not written as it is, and nothing
+    is asked about, said or recorded as if it were. It is written as it is with no place."""
+    mine(content=arduino_esp8266_bytes())
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    answer = r.client.post("/api/flash-file", headers=TOKEN, **request_from,
+                           json={"port": PORT, "name": "mine.bin", "place": place})
+    r.close()
+
+    assert answer.status_code == 200
+    assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
+    assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
+                                              "place": ""})]
+
+
+def test_the_image_the_rom_of_an_esp8266_loads_is_asked_about_at_another_place(rig):
+    mine(content=arduino_esp8266_bytes())
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x1000")
+
+    assert asked.status_code == 409 and asked.get_json()["message"] == (
+        f"This writes mine.bin to the board on {PORT} as it is, from 0x1000 on.")
+    assert r.engine.asked == [] and r.records.made == []
+
+
+def test_a_whole_image_at_0x0_is_asked_about_as_a_place_like_any_other(rig):
+    mine(content=merged_image_bytes(chip="esp32s3", flash_size_bytes=4 * MIB)[0])
+    r = rig(**{"flash-file": FlashOutcome(True, wrote=True)})
+
+    asked = r.post("/api/flash-file", port=PORT, name="mine.bin", place="0x0")
+
+    assert asked.status_code == 409 and asked.get_json()["message"] == (
+        f"This writes mine.bin to the board on {PORT} as it is, from 0x0 on.")
+    assert r.engine.asked == []
 
 
 @pytest.mark.parametrize("place, at", [("0x9000", 0x9000), (" 0x9000 ", 0x9000),

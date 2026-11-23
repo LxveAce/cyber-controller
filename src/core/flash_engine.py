@@ -382,6 +382,17 @@ def place_named(place) -> Optional[int]:
     return at
 
 
+def written_as_it_is_at(what: firmware_file.FirmwareFile, at: Optional[int]) -> Optional[int]:
+    """Where a kept file that says it is *what* is written as it is, for the *at* that
+    ``place_named`` gave: *at* itself, or None where the file is written as it is with no place.
+    The image the ROM of an ESP8266 loads goes to 0 that way, because esptool sets the flash
+    size in its header there, and keeps nothing as it is. The engine writes by this, and a
+    request asks the person by it."""
+    if at == 0 and what.kind == firmware_file.ESP8266_IMAGE:
+        return None
+    return at
+
+
 def _table_not_read(port: str) -> str:
     return (f"Nothing was written. The partition table of the board on {port} could not be "
             "read, and an app goes to the place that table gives.")
@@ -2601,9 +2612,7 @@ class FlashEngine:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
             return outcome
 
-        if at == 0 and what.kind == firmware_file.ESP8266_IMAGE:
-            # With the size left to esptool, as without a place: it sets the size in the header.
-            at = None
+        at = written_as_it_is_at(what, at)
         if at is not None:
             # esptool holds no file against a flash whose size it could not read.
             if not board.flash_mb:
