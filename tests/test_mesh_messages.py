@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -462,8 +463,10 @@ def test_a_message_of_233_bytes_made_of_emoji_goes_out_whole():
 
 def test_the_text_is_sent_as_it_was_typed_with_no_trimming():
     rig = a_rig()
-    rig.send("  two spaces, a newline\n")
+    done = rig.send("  two spaces, a newline\n")
     assert what_went_out(rig)["data"][2][1] == b"  two spaces, a newline\n"
+    assert done["text"] == "  two spaces, a newline\n"
+    assert rig.store.messages(PORT)["messages"][0]["text"] == "  two spaces, a newline\n"
 
 
 def test_a_message_goes_out_as_the_persons_own_send_on_the_connection_of_the_node():
@@ -713,3 +716,55 @@ def test_a_send_that_is_cut_short_gives_its_place_back():
     rig.dm.raises = None
     rig.send()
     assert rig.store.messages(PORT)["kept"] == 1
+
+
+def test_the_text_of_a_message_that_came_in_is_kept_as_it_came():
+    assert a_store().heard(an_event(text="  padded\n"))["text"] == "  padded\n"
+
+
+def test_a_message_that_comes_in_after_one_went_out_in_the_same_session_is_kept():
+    rig = a_rig()
+    rig.send("going out")
+    session = rig.backend.session_id
+    kept = rig.store.heard(an_event(session_id=session))
+    assert kept is not None and kept["direction"] == "in"
+    assert rig.store.heard(an_event(session_id=session)) is None
+    assert rig.store.messages(PORT)["kept"] == 2
+
+
+def test_clear_of_a_port_that_was_never_heard_of_removes_nothing():
+    assert a_store().clear("COM-NEVER") == 0
+
+
+def test_a_node_that_says_ready_and_not_confirmed_is_not_taken_for_ready():
+    rig = a_rig()
+    real = rig.backend.snapshot
+
+    def snapshot():
+        seen = real()
+        return {**seen, "config_status": {**seen["config_status"], "inventory_confirmed": False}}
+
+    rig.backend.snapshot = snapshot
+    assert refused(rig) == (
+        "The node is still sending its settings and its node list. Nothing was sent.")
+
+
+def test_two_messages_that_arrive_at_once_for_the_last_place_take_one():
+    def a_slow_clock():
+        time.sleep(0.05)
+        return 1_700_000_000.0
+
+    store = MeshMessages(limit=1, clock=a_slow_clock)
+    gate = threading.Barrier(2)
+
+    def arrive(packet_id):
+        gate.wait()
+        store.heard(an_event(packet_id=packet_id))
+
+    threads = [threading.Thread(target=arrive, args=(n,)) for n in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = store.messages(PORT)
+    assert (seen["kept"], seen["not_kept"]) == (1, 1)
