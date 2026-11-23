@@ -111,6 +111,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The app alone of a firmware goes where the board's own partition table puts it, as a file of your own does: into the partition the table gives for an app, with the data that says which slot to start emptied, in one write. A board with no table, a table that could not be read and an app too large for its partition are refused before anything is written. The BLE Collector, whose profile asks for the app alone, goes this way too.
 - A full flash of a firmware that has no bootloader and partition table for the board's chip ends right after the board is read, before anything is downloaded, and says that the app alone can be flashed to a board that already runs it. ESP32 Marauder on an ESP32-C5 or an ESP32-C6 is such a case. It used to download the build and end with "Flash failed" and no reason.
 - ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
+- The log no longer lists every request to the web workspace with its address, path and query. The app writes one line per request: the method, the route as written in the source, the status, and "here" or "from the network". A request that matched no route says `(no route)`. A failed request is written at INFO, one that ended well only with `--log-level DEBUG`.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -238,6 +239,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: Deauth AP, Probe Flood and the client's deauth say that Marauder's `select` switches a network's mark, so a network marked before is unmarked and the attack goes to every network still marked. Evil Portal says that it leaves its network marked.
 - ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
 - Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
+- The log file and the recent-log buffer that a bug report is made from no longer hold places or the addresses of other devices. A map tile's zoom and numbers, the Flock overlay's box and a client's address were in every request line.
+- The recent-log buffer takes out the sign-in token, the Socket.IO session id and terminal colour codes, as the log file did. It kept all three.
+- An error in a web request that nothing handled is logged with its route and traceback, no longer with the request's path and its values.
+- A target action logs the port and the first word of each command it sent. It logged the whole command, so the name of a network it was run on went into the log file. The whole command is written only with `--log-level DEBUG`.
 
 ## [2.0.1] — 2026-09-04
 
