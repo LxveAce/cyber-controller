@@ -3443,14 +3443,14 @@ def create_app(
         """Reject any socket that is not from an authenticated session (current generation) with a valid
         CSRF/connection token. Returning False refuses the connection."""
         if not _socket_authed():
-            log.warning("Rejected unauthenticated WebSocket from %s", _client_ip())
+            log.warning("Rejected unauthenticated WebSocket %s", request_log.where())
             _audit_counted("ws_reject_unauth")
             return False
         # A malformed handshake must still reach the CSRF refusal and audit path.
         if not isinstance(auth, dict):
             auth = {}
         if not csrf_valid(session.get("csrf"), auth.get("csrf")):
-            log.warning("Rejected WebSocket with bad CSRF from %s", _client_ip())
+            log.warning("Rejected WebSocket with bad CSRF %s", request_log.where())
             _audit_counted("ws_reject_csrf")
             return False
         # Check again under the revocation lock. A password change during the handshake
@@ -3458,11 +3458,13 @@ def create_app(
         sess_gen = session.get("cred_gen")
         with _sids_lock:
             if not csrf_valid(creds.generation, sess_gen):
-                log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)", _client_ip())
+                log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
+                            request_log.where())
                 _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
-        log.info("WebSocket client authenticated (%s)", session.get("user"))
+        log.info("WebSocket client authenticated %s", request_log.where())
+        log.debug("WebSocket client authenticated as %s", session.get("user"))
         return True
 
     # Keep one callback per port and remember the connection it belongs to. Concurrent

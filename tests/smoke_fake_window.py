@@ -84,7 +84,7 @@ def main() -> int:
             log("2026-11-12 12:00:00,150 ERROR src.core.something a thing went wrong")
         if wrong != "nosignin":
             log("2026-11-12 12:00:00,200 INFO src.ui.web.app WebSocket client authenticated "
-                "(cc-desktop)")
+                "here")
     time.sleep(60)
     return 0
 

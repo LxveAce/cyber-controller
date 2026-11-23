@@ -23,7 +23,9 @@ def _rule() -> str:
     return request.url_rule.rule if request.url_rule is not None else "(no route)"
 
 
-def _where() -> str:
+def where() -> str:
+    """Where the request was made, in the words a log line uses: "here" or "from the network".
+    Never the address."""
     try:
         here = ip_address(request.remote_addr or "").is_loopback
     except ValueError:
@@ -40,7 +42,7 @@ def register(app: Flask) -> None:
     def _log_request(response: Response) -> Response:
         # Routine polls would crowd errors out of the recent log.
         level = logging.INFO if response.status_code >= 400 else logging.DEBUG
-        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code, _where())
+        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code, where())
         return response
 
     # Flask's default exception logger includes the actual path values.
