@@ -11,10 +11,12 @@ import pytest
 
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
-from src.ui.web.mesh_status_api import build_status
+from src.ui.web.mesh_status_api import build_status, status_for
 
 NOW = 1_000_000  # frozen clock (epoch seconds)
 STILL_SENDING = "The node is still sending its settings and its node list."
+NOT_READ = ("The app could not read the node's settings and its node list. "
+            "Disconnect the node and connect it again.")
 
 
 def _row(**over: Any) -> Dict[str, Any]:
@@ -127,7 +129,6 @@ def test_unadmitted_withholds_telemetry():
 
 @pytest.mark.parametrize("over", [
     {"config_complete": False},
-    {"config_status": _cfg(state="sync_failed", inventory_stale=True, reason="timeout"), "config_complete": False},
     {"config_status": _cfg(inventory_stale=True)},
 ])
 def test_incomplete_or_stale_inventory_withholds_telemetry(over):
@@ -135,6 +136,23 @@ def test_incomplete_or_stale_inventory_withholds_telemetry(over):
     assert r["available"] is False and r["reason"] == "inventory-not-ready"
     assert r["message"] == STILL_SENDING
     assert "battery" not in r
+
+
+@pytest.mark.parametrize("over", [
+    # The first answer ran past its time, or carried a frame the app could not read: nothing of
+    # the node was kept, and the app asks nothing again by itself.
+    {"my_node_num": None, "nodes": [], "config_complete": False,
+     "config_status": _cfg(state="sync_failed", inventory_stale=True, reason="timeout")},
+    {"my_node_num": None, "nodes": [], "config_complete": False,
+     "config_status": _cfg(state="sync_failed", inventory_stale=True, reason="malformed")},
+    # A node read once, whose later rows did not fit.
+    {"config_complete": False, "config_status": _cfg(
+        state="sync_failed", inventory_stale=True, reason="capacity", inventory_confirmed=True)},
+])
+def test_a_read_that_failed_is_not_said_to_be_still_sending(over):
+    r = build_status(_p(_snap(**over)), now=NOW)
+    assert r == {"available": False, "reason": "settings-not-read", "message": NOT_READ,
+                 "transport": "bound", "read_at_epoch": NOW}
 
 
 @pytest.mark.parametrize("over", [
@@ -487,3 +505,28 @@ def test_the_hubs_snapshot_before_the_node_answers_withholds_telemetry(live_hub)
     hub, _ = live_hub
     r = build_status(lambda: hub.mesh_snapshot("COM-MESH"), now=NOW)
     assert r["available"] is False and "battery" not in r and "identity" not in r
+
+
+def test_an_answer_the_app_could_not_read_says_so_and_nothing_is_asked_again(live_hub):
+    hub, conn = live_hub
+    requested_id = mp.parse(StreamFramer().feed(conn.written[-1])[0])[3][0]
+    # The node's own row with its SNR, a float, sent length-delimited: the frame is malformed.
+    bad_row = mp.field_varint(1, OWN) + mp.field_bytes(4, struct.pack("<f", 6.5))
+    conn.feed(StreamFramer.frame(mp.field_bytes(4, bad_row))
+              + StreamFramer.frame(mp.field_bytes(3, mp.field_varint(1, OWN)))
+              + StreamFramer.frame(mp.field_varint(7, requested_id)))
+    assert hub.mesh_snapshot("COM-MESH")["config_status"]["reason"] == "malformed"
+    r = status_for(hub, None, now=NOW)
+    assert (r["reason"], r["message"], r["port"]) == ("settings-not-read", NOT_READ, "COM-MESH")
+    assert len(conn.written) == 1
+
+
+def test_an_answer_that_never_came_says_so(live_hub):
+    hub, conn = live_hub
+    backend = hub.mesh_backend("COM-MESH")
+    later = backend._now() + 60     # past the time the app gives the node to answer
+    backend._now = lambda: later
+    assert hub.mesh_snapshot("COM-MESH")["config_status"]["reason"] == "timeout"
+    r = status_for(hub, None, now=NOW)
+    assert (r["reason"], r["message"]) == ("settings-not-read", NOT_READ)
+    assert len(conn.written) == 1
