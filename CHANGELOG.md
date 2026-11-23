@@ -110,6 +110,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The app alone of a firmware goes where the board's own partition table puts it, as a file of your own does: into the partition the table gives for an app, with the data that says which slot to start emptied, in one write. A board with no table, a table that could not be read and an app too large for its partition are refused before anything is written. The BLE Collector, whose profile asks for the app alone, goes this way too.
 - A full flash of a firmware that has no bootloader and partition table for the board's chip ends right after the board is read, before anything is downloaded, and says that the app alone can be flashed to a board that already runs it. ESP32 Marauder on an ESP32-C5 or an ESP32-C6 is such a case. It used to download the build and end with "Flash failed" and no reason.
 - ESP32 Marauder: the BFFB is two boards, as upstream names them, the Marauder Dev Board Pro (BFFB), an ESP32, and the BFFB v2 (ESP32-C5-DevKitC-1), an ESP32-C5, and their builds are labelled to match. The M5 Nano C6 is a board, so its build is in the list of builds.
+- The BLE history says when it is full. Its status in `/api/ble-history` gives `full`, `kept` and `limit`, and while it is full a reason: "The BLE history is full: it keeps 4,096 reports this run. Later reports are not kept." Its counters have `full_rejected`, the reports it refused.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -228,6 +229,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- The BLE history in memory no longer drops its oldest report to take a new one. At 4,096 reports it keeps what it has and refuses the rest, and a position read before is still there for the whole run. Before, a page that had read an early report was told that older reports had aged out.
 
 ## [2.0.1] — 2026-09-04
 
