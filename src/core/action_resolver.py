@@ -218,7 +218,7 @@ def _echo_routed(device_port: str, cmd: str) -> None:
         pass
 
 
-def _not_written(failure: OSError) -> bool:
+def _not_written(failure: Exception) -> bool:
     """Whether the serial layer says that the write which raised *failure* put none of its
     bytes on the port."""
     receipt = getattr(failure, "receipt", None)
@@ -340,7 +340,7 @@ def run_target_action(
         except SendRefused as refusal:
             stop = str(refusal)
             break
-        except OSError as failure:
+        except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
             stop, uncertain = str(failure), not _not_written(failure)
             break
         _echo_routed(port, line)

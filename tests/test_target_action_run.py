@@ -431,6 +431,27 @@ def test_a_write_the_board_may_have_taken_is_said_to_be_unknown(bench, windows, 
     assert windows.pending_count == 0
 
 
+@pytest.mark.parametrize("failure", [
+    # What the serial layer raises when the link changed after the write was let through.
+    RuntimeError("Not connected to COM3"),
+    RuntimeError("Serial transport is quarantined; reconnect required"),
+])
+def test_no_failure_of_a_write_takes_the_account_of_the_run_with_it(bench, failure):
+    board = bench.plug()
+    board.fails(2, failure)
+    executed = bench.told("action.executed")
+
+    run = bench.run()
+
+    # Nothing tells this failure apart from one after the bytes went.
+    assert (run.outcome, run.written) == ("unknown", 1)
+    assert run.reason == (
+        f"The app cannot tell whether command 2 of 2 reached COM3: {failure}. "
+        "Nothing after it was sent.")
+    assert board.wire == ["select -a 3"]
+    assert [e["status"] for e in executed] == ["unknown"]
+
+
 # ── what the rest of the app is told ──────────────────────────────────
 
 def test_a_full_run_opens_a_capture_window_for_the_network(bench, windows):
