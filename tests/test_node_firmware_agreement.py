@@ -103,13 +103,18 @@ def test_a_line_from_the_node_does_not_reach_the_hosts_subscribers(ends):
 
 def test_the_keys_differ_so_nothing_gets_through(ends):
     """The reason for both tests above, in the test's own words: the host seals with a key derived
-    from the node's key and the node opens with the node's key as it is, and the other way round."""
-    host_to_node = ends.host_key(node_link._LABEL_HOST_TO_NODE)
-    node_to_host = ends.host_key(node_link._LABEL_NODE_TO_HOST)
-    assert ends.node.key == ends.key
-    assert host_to_node != ends.node.key
-    assert node_to_host != ends.node.key
-    assert host_to_node != node_to_host
+    from the node's key and the node opens with the node's key as it is, and the other way round.
+    Each end is asked for the key it really holds. The comparisons are made before the assertions,
+    so that a failure prints no key."""
+    host_seals_with = ends.link._sealer._key
+    host_opens_with = ends.link._open_key
+    node_uses = ends.node.key
+    host_seals_with_the_nodes_key = host_seals_with == node_uses
+    host_opens_with_the_nodes_key = host_opens_with == node_uses
+    host_uses_one_key_both_ways = host_seals_with == host_opens_with
+    assert not host_seals_with_the_nodes_key
+    assert not host_opens_with_the_nodes_key
+    assert not host_uses_one_key_both_ways
 
 
 def test_the_relay_and_the_model_work_when_the_keys_are_the_ones_each_end_opens_with(ends):
