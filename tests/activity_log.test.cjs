@@ -488,4 +488,6 @@ test('a target action says what ran where, and how far a run that was cut off go
     'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. 0 of 2 commands were sent, and the app ' +
     'cannot tell whether the next one reached the board.');
   assert.equal(says('target_action', {}), 'Ran an action.');
+  assert.equal(says('target_action', { name: 'Deauth AP', written: 1, unknown: true }), 'Ran Deauth AP.');
+  assert.equal(says('target_action', { name: 'Deauth AP', of: 2, unknown: true }), 'Ran Deauth AP.');
 });

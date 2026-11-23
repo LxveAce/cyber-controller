@@ -7,16 +7,19 @@ made before anything is written, and each line goes to the connection the run be
 from __future__ import annotations
 
 import copy
+import types
 
 import pytest
 
 pytest.importorskip("flask")
 
 from src.config import settings as app_settings
-from src.core import safety
+from src.core import action_resolver, safety
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.deadman_auth import GateWatch
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import MacroRecorder
+from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.ui.web import app as webapp
 from tests.ports import identified
@@ -65,6 +68,7 @@ class Workspace(Rig):
             self.app.config["cc_hub"] = self.hub
         self.client = self.app.test_client()
         with self.client.session_transaction() as sess:
+            sess["user"] = "admin"
             sess["authenticated"] = True
             sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
             sess["csrf"] = "tok"
@@ -103,6 +107,12 @@ def ws(monkeypatch, safety_settings):
 
 def _action(board, name):
     return next(action for action in board["actions"] if action["name"] == name)
+
+
+def with_table(monkeypatch, *actions: TargetAction) -> None:
+    """Every board offers *actions* for an access point, and nothing else."""
+    table = types.SimpleNamespace(TARGET_ACTIONS={TargetType.AP: list(actions)})
+    monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
 
 
 # -- the list ---------------------------------------------------------------------------------
@@ -172,15 +182,18 @@ def test_a_target_no_longer_in_the_list_is_said_to_be_gone(ws):
     assert answer.get_json() == {"error": "That target is no longer in the list. Scan again."}
 
 
-@pytest.mark.parametrize("key", ["", "ap:" + "A" * 298], ids=["missing", "one too long"])
-def test_a_key_that_is_missing_or_too_long_is_refused(ws, key):
+@pytest.mark.parametrize("key, said", [
+    ("", "target is required"),
+    ("ap:" + "A" * 298, "target is longer than 300 characters"),
+], ids=["missing", "one too long"])
+def test_a_key_that_is_missing_or_too_long_is_refused(ws, key, said):
     ws.board()
     ws.start()
 
     answer = ws.actions(key)
 
     assert answer.status_code == 400
-    assert "target" in answer.get_json()["error"]
+    assert answer.get_json() == {"error": said}
 
 
 def test_a_key_of_the_longest_length_taken_is_looked_for(ws):
@@ -206,6 +219,36 @@ def test_with_no_board_that_has_an_action_for_it_the_list_says_so(ws):
 
     assert body["boards"] == []
     assert body["none"] == "No connected board has an action for this kind of target."
+
+
+def test_an_illegal_action_is_listed_and_asked_about_in_the_words_for_it(ws, monkeypatch):
+    with_table(monkeypatch, TargetAction("Start", "START", "Start the board's run",
+                                         ActionCategory.UTILITY))
+    conn = ws.board("COM9", firmware="bluestress")
+    ws.start()
+    key = ws.found()
+    words = safety.lab_only_warning_text("START", "illegal-tx")
+    assert words.startswith("ILLEGAL TRANSMISSION WARNING")
+
+    [board] = ws.actions(key).get_json()["boards"]
+    asked = ws.post("/api/targets/action",
+                    {"target": key, "port": "COM9", "action": "Start", "lines": ["START"]})
+
+    assert (board["actions"][0]["danger"], board["actions"][0]["label"]) == ("illegal-tx", words)
+    assert asked.status_code == 403
+    assert (asked.get_json()["danger"], asked.get_json()["label"]) == ("illegal-tx", words)
+    assert conn.wire == []
+
+
+def test_an_action_that_needs_an_argument_is_listed_as_needing_one(ws, monkeypatch):
+    with_table(monkeypatch, TargetAction("Emulate", "rfid emulate", "Prints its usage",
+                                         ActionCategory.ATTACK, needs_argument=True))
+    ws.board()
+    ws.start()
+
+    [board] = ws.actions(ws.found()).get_json()["boards"]
+
+    assert board["actions"][0]["needs_argument"] is True
 
 
 def test_only_the_board_that_found_a_network_offers_its_numbered_actions(ws):
@@ -470,32 +513,49 @@ def test_runs_are_held_to_the_limit_on_requests(ws, monkeypatch):
     answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True))
 
     assert answer.status_code == 429
+    assert answer.get_json() == {"error": "rate limited"}
     assert conn.wire == []
 
 
-@pytest.mark.parametrize("changed, field", [
-    ({"target": None}, "target"),
-    ({"target": 7}, "target"),
-    ({"target": "ap:" + "A" * 298}, "target"),
-    ({"port": ""}, "port"),
-    ({"port": 7}, "port"),
-    ({"action": None}, "action"),
-    ({"action": ["Deauth AP"]}, "action"),
-    ({"lines": "select -a 3 ; attack -t deauth"}, "lines"),
-    ({"lines": ["select -a 3", 7]}, "lines"),
-    ({"lines": ["scanap"] * 9}, "lines"),
-    ({"lines": ["x" * 257]}, "lines"),
+def test_a_person_s_run_goes_to_a_board_the_app_has_not_identified(ws, monkeypatch):
+    # The app writes on its own only to a board it identified. A run is the person's.
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", lambda watch, timeout: False)
+    conn = ws.open()
+    ws.start()
+
+    answer = ws.post("/api/targets/action",
+                     run_body(ws.found(), action="Sniff PMKID", lines=PMKID))
+
+    assert answer.status_code == 200
+    assert conn.wire == ["channel -s 6\n", "sniffpmkid\n"]
+
+
+NOT_A_LIST = "lines must be a list of the commands that were shown"
+
+
+@pytest.mark.parametrize("changed, said", [
+    ({"target": None}, "target is required"),
+    ({"target": 7}, "target is required"),
+    ({"target": "ap:" + "A" * 298}, "target is longer than 300 characters"),
+    ({"port": ""}, "port is required"),
+    ({"port": 7}, "port is required"),
+    ({"action": None}, "action is required"),
+    ({"action": ["Deauth AP"]}, "action is required"),
+    ({"lines": "select -a 3 ; attack -t deauth"}, NOT_A_LIST),
+    ({"lines": ["select -a 3", 7]}, NOT_A_LIST),
+    ({"lines": ["scanap"] * 9}, "lines has more than 8 commands"),
+    ({"lines": ["x" * 257]}, "lines has a command longer than 256 characters"),
 ], ids=["no target", "a number for a target", "a key one too long", "no port",
         "a number for a port", "no action", "a list for an action", "text for the lines",
         "a number among the lines", "nine lines", "a line one too long"])
-def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, changed, field):
+def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, changed, said):
     conn = ws.board()
     ws.start()
 
     answer = ws.post("/api/targets/action", run_body(ws.found(), confirm=True, **changed))
 
     assert answer.status_code == 400
-    assert answer.get_json()["error"].startswith(field + " ")
+    assert answer.get_json() == {"error": said}
     assert conn.wire == []
 
 
@@ -582,7 +642,7 @@ def test_a_run_that_wrote_is_recorded_once_with_every_line(ws):
 
     [record] = records(ws)
     assert {name: value for name, value in record.items() if name != "ip"} == {
-        "command": "select -a 3 ; attack -t deauth", "user": None, "port": "COM7",
+        "command": "select -a 3 ; attack -t deauth", "user": "admin", "port": "COM7",
         "target": key, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}
 
 
@@ -621,6 +681,23 @@ def test_a_run_cut_off_part_way_is_recorded_with_how_many_went(ws):
     [record] = records(ws)
     assert (record["written"], record["of"]) == (1, 2)
     assert "unknown" not in record
+
+
+def test_a_password_in_a_target_action_is_left_out_of_its_record(ws, monkeypatch):
+    with_table(monkeypatch, TargetAction("Join", "join -a {index} -p hunter2",
+                                         "Join this network", ActionCategory.UTILITY))
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+
+    answer = ws.post("/api/targets/action", {"target": key, "port": "COM7", "action": "Join",
+                                             "lines": ["join -a 3 -p hunter2"]})
+
+    assert answer.status_code == 200
+    assert conn.wire == ["join -a 3 -p hunter2\n"]
+    [record] = records(ws)
+    assert (record["command"], record["secret_removed"]) == ("join -a 3 -p [removed]", True)
+    assert "hunter2" not in str(ws.audit.records)
 
 
 @pytest.mark.parametrize("seen", [0, 1], ids=["at the first line", "at the second line"])
