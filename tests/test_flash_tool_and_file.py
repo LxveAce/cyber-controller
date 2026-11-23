@@ -38,10 +38,6 @@ class Release:
     def variants_for_chip(self, assets, chip):
         return [build for build in assets if build.get("chip") == chip]
 
-    def default_variant(self, assets, chip):
-        builds = self.variants_for_chip(assets, chip)
-        return builds[0] if builds else None
-
 
 class Rig:
     """A firmware with a release, the files of its builds, and the tools that are there."""
@@ -298,3 +294,84 @@ def test_a_file_the_profile_names_is_written_without_a_download(rig):
     assert rig.flash("dfu", local_path=str(given)).ok
     assert rig.release.asked == 0 and rig.downloaded == []
     assert rig.started == [["dfu-util", "-a", "0", "-D", str(given), "-R"]]
+
+
+# -- which build ----------------------------------------------------------------------------------
+
+def three_builds(rig) -> list[dict]:
+    """Three builds for the profile's chip, and one for another chip, as a release has them."""
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    builds = [rig.build(f"fw-{board}.dfu", dfuse_file()) for board in ("pico", "tiny", "feather")]
+    rig.build("fw-nucleo.dfu", dfuse_file(), chip="stm32f4")
+    return builds
+
+
+def as_offered(builds) -> tuple:
+    return tuple({"name": build["name"], "label": build["label"]} for build in builds)
+
+
+def test_a_named_build_that_is_not_there_is_not_replaced_by_another(rig):
+    builds = three_builds(rig)
+
+    outcome = rig.flash("dfu", variant="fw-pico-w.dfu")
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. fw-pico-w.dfu is not a build in the latest release "
+                       "of this firmware. Choose one of its builds and press Flash again.",
+        wrote=False, choose_from=as_offered(builds))
+    assert rig.nothing_happened()
+
+
+def test_a_named_build_of_another_chip_is_not_taken(rig):
+    three_builds(rig)
+
+    outcome = rig.flash("dfu", variant="fw-nucleo.dfu")
+
+    assert outcome.wrote is False and "fw-nucleo.dfu is not a build" in outcome.message
+    assert rig.nothing_happened()
+
+
+def test_a_named_build_is_found_among_several(rig):
+    builds = three_builds(rig)
+
+    assert rig.flash("dfu", variant="tiny").ok
+    assert rig.downloaded == [builds[1]]
+
+
+def test_several_builds_and_none_named_end_the_flash_with_the_builds_to_choose_from(rig):
+    builds = three_builds(rig)
+
+    outcome = rig.flash("dfu")
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written yet. This firmware has 3 builds for RP2040. Choose "
+                       "the one for your board and press Flash again.",
+        wrote=False, choose_from=as_offered(builds))
+    assert rig.nothing_happened()
+
+
+def test_the_one_build_for_the_chip_is_taken(rig):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    only = rig.build("fw-pico.dfu", dfuse_file())
+    rig.build("fw-nucleo.dfu", dfuse_file(), chip="stm32f4")
+
+    assert rig.flash("dfu").ok
+    assert rig.downloaded == [only]
+
+
+def test_a_profile_that_names_no_chip_chooses_among_all_the_builds(rig):
+    builds = three_builds(rig)
+
+    outcome = rig.flash("dfu", chip="auto")
+
+    assert outcome.choose_from == as_offered([*builds, rig.release.builds[3]])
+    assert outcome.message.startswith("Nothing was written yet. This firmware has 4 builds. ")
+    assert rig.nothing_happened()
+
+
+def test_a_profile_that_names_no_chip_takes_a_release_of_one_build(rig):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    only = rig.build("fw-any.dfu", dfuse_file(), chip="whatever the resolver stamped")
+
+    assert rig.flash("dfu", chip="auto").ok
+    assert rig.downloaded == [only]

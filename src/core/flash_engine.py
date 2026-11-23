@@ -374,6 +374,17 @@ def _no_build_in_the_release(chip: str) -> str:
     return f"Nothing was written. The latest release of this firmware has no build{named}."
 
 
+def _not_a_build_of_this_firmware(requested: str) -> str:
+    return (f"Nothing was written. {requested} is not a build in the latest release of this "
+            "firmware. Choose one of its builds and press Flash again.")
+
+
+def _choose_one_of(count: int, chip: str) -> str:
+    named = f" for {flash_core.chip_label(chip)}" if chip else ""
+    return (f"Nothing was written yet. This firmware has {count} builds{named}. Choose the one "
+            "for your board and press Flash again.")
+
+
 def _not_downloaded(build: str, why) -> str:
     return f"Nothing was written. {build} could not be downloaded: {why}"
 
@@ -1157,25 +1168,33 @@ class FlashEngine:
                 return a
         return None
 
-    def _resolve_variant(self, core, assets, chip, requested, on_line):
-        """Pick the release asset for the backends other than esptool.
+    def _build_named_for(self, core, assets, profile: "FirmwareProfile",
+                         on_line: Callable[[str], None], progress: ProgressCallback | None):
+        """The build to download for *profile* on a backend that is not esptool, or the refusal
+        that says why there is none.
 
-        Honors an explicit ``requested`` variant (the UI's board selection) through
-        :meth:`_named_build`; otherwise, and when the request matches nothing, falls back to the
-        per-chip default. The esptool path does not come here: :meth:`_build_for_board` refuses
-        where this falls back.
+        The rule is :meth:`_build_for_board`'s: a build that was named has to be among the
+        builds, the one build is taken, and where there are several the flash ends and gives
+        them back to choose from. These backends cannot ask a board what it is, so the builds
+        are those for the chip the profile names, and all of them where it names none.
         """
-        cands = core.variants_for_chip(assets, chip)
-        if requested:
-            named = self._named_build(cands, requested, on_line)
+        chip = profile.chip if profile.chip not in ("", "auto") else ""
+        builds = core.variants_for_chip(assets, chip) if chip else list(assets)
+        if profile.variant:
+            named = self._named_build(builds, profile.variant, on_line)
             if named:
                 return named
-            on_line(f"[warn] requested variant '{requested}' not found for {chip}; using default")
-        v = core.default_variant(assets, chip)
-        if v:
-            on_line(f"[variant] {v['name']} — {v.get('label', '')} (default for {chip}; "
-                    "set a variant if your board's display stays blank)")
-        return v
+            if builds:
+                on_line(f"[variant] {profile.variant} is not among the {len(builds)} builds")
+                return self._refused(progress, _not_a_build_of_this_firmware(profile.variant),
+                                     choose_from=builds)
+        elif len(builds) == 1:
+            on_line(f"[variant] {builds[0]['name']} (the only build)")
+            return builds[0]
+        elif builds:
+            on_line(f"[variant] {len(builds)} builds and none chosen")
+            return self._refused(progress, _choose_one_of(len(builds), chip), choose_from=builds)
+        return self._refused(progress, _no_build_in_the_release(chip))
 
     def _tool_and_file(self, backend: str, profile: "FirmwareProfile",
                        progress: ProgressCallback | None, on_line: Callable[[str], None],
@@ -1223,13 +1242,9 @@ class FlashEngine:
                 for _line in self._release_fetch_error_lines(core_id, exc, backend):
                     on_line(_line)
                 return self._refused(progress, _release_not_fetched(exc))
-            chip = profile.chip if profile.chip and profile.chip != "auto" else (
-                profile.raw.get("chip") or "auto")
-            build = self._resolve_variant(core, assets, chip, profile.variant, on_line)
-            if not build:
-                on_line(f"[{backend}] no firmware asset in the {core_id} release")
-                return self._refused(progress, _no_build_in_the_release(
-                    "" if chip == "auto" else chip))
+            build = self._build_named_for(core, assets, profile, on_line, progress)
+            if isinstance(build, FlashOutcome):
+                return build
             name = os.path.basename(build.get("zip_member") or build["name"])
             try:
                 path = flash_core.download_variant_image(build, flash_core.cache_dir(), on_line)

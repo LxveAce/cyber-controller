@@ -757,19 +757,19 @@ def test_a_firmware_that_has_no_release_has_no_builds_and_no_reason(rig):
     assert r.engine.builds_of(FirmwareProfile(core_id="no-such-core")) == ([], "")
 
 
-def test_the_backends_other_than_esptool_still_fall_back_to_a_default(rig):
-    """They are not in this unit. What they pick when nothing fits is as it was."""
-
-    class WithDefault(Core):
-        def default_variant(self, assets, chip):
-            return self.builds[0]
-
+def test_the_backends_other_than_esptool_do_not_fall_back_to_a_default_either(rig):
+    """A name that fits nothing is refused there too, and several builds are asked about, also
+    where the firmware has a default. ``Core`` fails a test that asks it for one."""
     engine, lines = FlashEngine(), []
-    picked = engine._resolve_variant(WithDefault(), BUILDS, "esp32", "no-such-build", lines.append)
 
-    assert picked["name"] == "fw_old_hardware.bin"
-    assert "[warn] requested variant 'no-such-build' not found for esp32; using default" in lines
-    assert engine._resolve_variant(WithDefault(), BUILDS, "esp32", "", lines.append) == BUILDS[0]
+    for variant, said in (("no-such-build", "no-such-build is not a build"), ("", "3 builds")):
+        picked = engine._build_named_for(
+            Core(), BUILDS, FirmwareProfile(chip="esp32", variant=variant), lines.append, None)
+
+        assert isinstance(picked, FlashOutcome) and picked.wrote is False
+        assert said in picked.message
+        assert [build["name"] for build in picked.choose_from] == [
+            "fw_old_hardware.bin", "fw_cyd_2432S028.bin", "fw_cyd_2432S028_2usb.bin"]
 
 
 # -- the erase a profile asks for ---------------------------------------------------------------
