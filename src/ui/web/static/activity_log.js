@@ -200,6 +200,11 @@
     qflipper_control: d => "qFlipper was told to" + named(d.op) + ".",
     rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
     rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
+    mesh_message_sent: d => "Sent a Meshtastic message" + named(d.port, " on ") + "." +
+      (d.state === "uncertain" ? " The app cannot tell whether it reached the node." : ""),
+    mesh_messages_cleared: d => "Removed " +
+      (count(d.count) === null ? "the Meshtastic messages" : many(d.count, "Meshtastic message")) +
+      named(d.port, " of ") + ".",
   };
 
   function sent(d, how) {
