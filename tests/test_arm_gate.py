@@ -44,7 +44,7 @@ def test_a_code_the_board_can_read_is_taken(code):
 
 
 @pytest.mark.parametrize("code", [
-    "0", "-1", "12a", "4294967296", "12345678901", " 5", "5 ", "5;reboot", "5\n", "",
+    "0", "-1", "12a", "4294967296", "12345678901", "00000000005", " 5", "5 ", "5;reboot", "5\n", "",
     chr(0x665), "+5", "0x10", None, 5,
 ])
 def test_a_code_the_board_cannot_read_is_refused_with_the_words(code):
