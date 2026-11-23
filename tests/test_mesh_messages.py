@@ -192,6 +192,66 @@ def test_a_repeat_of_a_kept_packet_at_the_limit_is_no_loss():
     assert store.messages(PORT)["not_kept"] == 0
 
 
+def test_a_packet_a_full_list_refused_is_counted_once_when_it_comes_again():
+    store = a_store(limit=1)
+    assert store.heard(an_event(packet_id=1)) is not None
+    assert store.heard(an_event(packet_id=7)) is None
+    assert store.heard(an_event(packet_id=7)) is None
+    assert store.messages(PORT)["not_kept"] == 1
+    assert store.heard(an_event(packet_id=8)) is None
+    assert store.messages(PORT)["not_kept"] == 2
+
+
+def test_a_refused_packet_from_another_node_or_session_or_port_is_another_message():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=7))
+    store.heard(an_event(packet_id=7, from_num=0x043AE298, from_id="!043ae298"))
+    store.heard(an_event(packet_id=7, session_id="session-2"))
+    assert store.messages(PORT)["not_kept"] == 3
+    store.heard(an_event(packet_id=1, port="COM-OTHER"))
+    store.heard(an_event(packet_id=7, port="COM-OTHER"))
+    assert store.messages("COM-OTHER")["not_kept"] == 1
+
+
+def test_a_packet_with_no_number_that_a_full_list_refused_is_counted_every_time():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    for packet_id in (0, None, 0, None):
+        store.heard(an_event(packet_id=packet_id))
+    assert store.messages(PORT)["not_kept"] == 4
+
+
+def test_a_list_remembers_as_many_refused_packets_as_its_limit():
+    store = a_store(limit=2)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    for packet_id in (3, 4, 3, 4):
+        store.heard(an_event(packet_id=packet_id))
+    assert store.messages(PORT)["not_kept"] == 2
+    for packet_id in (5, 5):
+        store.heard(an_event(packet_id=packet_id))
+    assert store.messages(PORT)["not_kept"] == 4
+
+
+def test_a_refused_packet_is_kept_when_it_comes_again_to_a_list_with_room():
+    store = a_store(limit=1)
+    first = store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=7))
+    store.delete(PORT, first["id"])
+    assert store.heard(an_event(packet_id=7)) is not None
+
+
+def test_clear_forgets_the_packets_that_were_refused():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=7))
+    store.clear(PORT)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=7))
+    assert store.messages(PORT)["not_kept"] == 1
+
+
 def test_a_message_that_is_there_is_deleted_and_the_others_stay():
     store = a_store()
     first, second, third = (store.heard(an_event(packet_id=n)) for n in (1, 2, 3))

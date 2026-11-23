@@ -21,6 +21,7 @@ class _Port:
     records: list[dict] = field(default_factory=list)
     not_kept: int = 0
     reserved: int = 0  # places held for messages that are being written to the node
+    refused: set[tuple] = field(default_factory=set)  # packets a full list refused, as counted
 
 
 class MeshMessages:
@@ -36,7 +37,8 @@ class MeshMessages:
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
         or ``None`` when this packet is already kept or the list of the port is full. A full list
-        takes nothing more and drops nothing: the message is counted in ``not_kept``."""
+        takes nothing more and drops nothing: the message is counted in ``not_kept``, once for
+        a packet that comes again, as far as the last ``limit`` packets it refused."""
         to_num = event["to_num"]
         record = {
             "direction": "in", "port": event["port"],
@@ -50,10 +52,14 @@ class MeshMessages:
         }
         with self._lock:
             port = self._ports.setdefault(record["port"], _Port())
-            if _heard_before(port, record):
+            packet = _packet(record)
+            if _heard_before(port, packet):
                 return None
             if self._full_locked(port):
-                port.not_kept += 1
+                if packet not in port.refused:
+                    port.not_kept += 1
+                    if packet is not None and len(port.refused) < self.limit:
+                        port.refused.add(packet)
                 return None
             return self._append_locked(port, record)
 
@@ -82,6 +88,7 @@ class MeshMessages:
             if held is None:
                 return 0
             removed, held.records, held.not_kept = len(held.records), [], 0
+            held.refused.clear()
             return removed
 
     def reserve(self, port: str) -> bool:
@@ -116,14 +123,17 @@ class MeshMessages:
         return dict(record)
 
 
-def _heard_before(port: _Port, record: dict) -> bool:
+def _packet(record: dict) -> tuple | None:
     """A packet is told apart by its sender and its number within one session of the node.
-    A packet number of 0 or none says nothing, so it never matches."""
+    A packet number of 0 or none says nothing, so such a packet has no identity."""
     if not record["packet_id"]:
-        return False
-    same = ("session_id", "from_num", "packet_id")
-    return any(old["direction"] == "in" and all(old[key] == record[key] for key in same)
-               for old in port.records)
+        return None
+    return record["session_id"], record["from_num"], record["packet_id"]
+
+
+def _heard_before(port: _Port, packet: tuple | None) -> bool:
+    return packet is not None and any(
+        old["direction"] == "in" and _packet(old) == packet for old in port.records)
 
 
 _NOTHING_SENT = "Nothing was sent."
