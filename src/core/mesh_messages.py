@@ -32,7 +32,8 @@ class MeshMessages:
 
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
-        or ``None`` when this packet is already kept."""
+        or ``None`` when this packet is already kept or the list of the port is full. A full list
+        takes nothing more and drops nothing: the message is counted in ``not_kept``."""
         to_num = event["to_num"]
         record = {
             "direction": "in", "port": event["port"],
@@ -47,6 +48,9 @@ class MeshMessages:
         with self._lock:
             port = self._ports.setdefault(record["port"], _Port())
             if _heard_before(port, record):
+                return None
+            if len(port.records) >= self.limit:
+                port.not_kept += 1
                 return None
             return self._append_locked(port, record)
 
