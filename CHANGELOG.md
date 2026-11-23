@@ -230,6 +230,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- Clearing the activity log happens whole or not at all. When the system will not let go of the count of records a full log did not write, as Windows does while another program has the file open, the clear is refused before any file is touched and says so. It used to empty the log, write no record that it was cleared, and answer that the rest was as it was.
+- Deleting the oldest file of the activity log names the file that was seen: `DELETE /api/activity-log/files/<name>` takes the `first` that `/api/activity-log` gives for the file, the hash of its first record. A request sent again, a double press or a second window with an old list is refused, where it used to delete the next file, which had taken the same name.
+- A full activity log that has room again writes its count of what it did not write once. While the system holds the count's file, each record is counted with the rest. The same count used to be written again with every record, and the records themselves were lost.
+- The activity log is read, and a delete or a clear that was done is answered as done, while another process sets a file of the log aside. Those answers used to fail with an error.
+- A folder where the activity log keeps its count of unwritten records no longer stops the log. The count is kept in memory for the run, and `/api/activity-log` says that it cannot be kept on disk and why.
 
 ## [2.0.1] — 2026-09-04
 
