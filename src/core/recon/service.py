@@ -35,10 +35,11 @@ HOSTS_SAVE_INTERVAL_S = 5.0
 #: cannot be replaced.
 FINAL_SAVE_TRIES = 5
 FINAL_SAVE_PAUSE_S = 0.2
-#: A survey's sightings are written while it runs from the thread that reads the board's lines, so a
-#: refused write is tried again only this often and this far apart.
-SIGHTINGS_SAVE_TRIES = 3
-SIGHTINGS_SAVE_PAUSE_S = 0.05
+#: The hosts and the sightings of a running scan are written from the thread that reads its
+#: engine's or its board's lines, so a refused write is tried again only this often and this
+#: far apart.
+PERIODIC_SAVE_TRIES = 3
+PERIODIC_SAVE_PAUSE_S = 0.05
 
 _ENDED = ("done", "cancelled", "failed", "interrupted")
 
@@ -276,12 +277,7 @@ class ReconService:
             self._save_hosts_now_and_then(live)
 
     def _save_hosts_now_and_then(self, live: _Live) -> None:
-        if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
-            live.saved_at = self._clock()
-            try:
-                self.store.save(live.scan)
-            except OSError:
-                log.warning("scan %s: hosts so far could not be saved", live.scan.id)
+        self._save_now_and_then(live, "hosts", lambda: self.store.save(live.scan))
 
     def _take(self, live: _Live, event_type: str, data: dict) -> bool:
         """One parsed line of a survey's board. True when it was a sighting that was kept.
@@ -289,25 +285,29 @@ class ReconService:
         with self._lock:
             if live.survey.take(event_type, data, self._now().isoformat()) is None:
                 return False
-            if self._clock() - live.saved_at >= HOSTS_SAVE_INTERVAL_S:
-                live.saved_at = self._clock()
-                self._save_sightings_so_far(live)
+            self._save_now_and_then(live, "sightings", lambda: self._save_sightings(live))
             return True
 
-    def _save_sightings_so_far(self, live: _Live) -> None:
-        """A write the system refuses is tried again a few times with a short wait. One that
-        still fails is said in the log and loses nothing: the sightings are in memory, and the
-        next write has them."""
-        for attempt in range(SIGHTINGS_SAVE_TRIES):
+    def _save_now_and_then(self, live: _Live, what: str, save: Callable[[], None]) -> None:
+        """*save* writes what a running scan has found so far, once the time between two writes
+        has passed. A write the system refuses is tried again a few times with a short wait. One
+        that still fails is said in the log and loses nothing: what was found is in memory, and
+        the next write has it. The time of the last write stays, so that the next one comes at
+        the next thing found and not an interval later."""
+        if self._clock() - live.saved_at < HOSTS_SAVE_INTERVAL_S:
+            return
+        for attempt in range(PERIODIC_SAVE_TRIES):
             try:
-                self._save_sightings(live)
-                return
+                save()
             except OSError:
-                if attempt == SIGHTINGS_SAVE_TRIES - 1:
-                    log.warning("scan %s: sightings so far could not be saved", live.scan.id,
+                if attempt == PERIODIC_SAVE_TRIES - 1:
+                    log.warning("scan %s: %s so far could not be saved", live.scan.id, what,
                                 exc_info=True)
                 else:
-                    time.sleep(SIGHTINGS_SAVE_PAUSE_S)
+                    time.sleep(PERIODIC_SAVE_PAUSE_S)
+            else:
+                live.saved_at = self._clock()
+                return
 
     def _save_sightings(self, live: _Live) -> None:
         if live.survey is not None:

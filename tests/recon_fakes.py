@@ -1,8 +1,14 @@
 """Stand-ins for the Recon tests: an engine the test steers, and small builders."""
 from __future__ import annotations
 
+import errno
+import sys
 import threading
+from types import SimpleNamespace
 
+import pytest
+
+from src.core.recon import service as service_module
 from src.core.recon.model import Address, Host, Port, Scan
 from src.core.recon.nmap_runner import NmapInfo
 from src.core.recon.radio import BoardInfo, RadioRefused
@@ -79,6 +85,43 @@ class Clock:
         self.looks += 1
         assert self.looks < 200_000, "the job went on waiting and did not end"
         return self.now
+
+
+windows_only = pytest.mark.skipif(sys.platform != "win32",
+                                  reason="only Windows refuses to replace a file that is open")
+
+
+class StoreWrites:
+    """Stands between the service and one write of its store, *name*. *measure* is called with
+    what each try is handed and says what of it the test looks at: ``handed`` has that for every
+    try, ``written`` for the tries the store took. The tries numbered in *refuse* (from 1) are
+    refused with an error of the system, for a test that holds no file. *after_try* is called
+    with the number of tries so far once a try is over."""
+
+    def __init__(self, store, name, measure, after_try=None, refuse=()):
+        self.handed, self.written = [], []
+        self.after_try, self.refuse, self._measure = after_try, refuse, measure
+        self._write = getattr(store, name)
+        setattr(store, name, self)
+
+    def __call__(self, *args, **kwargs):
+        what = self._measure(*args, **kwargs)
+        self.handed.append(what)
+        try:
+            if len(self.handed) in self.refuse:
+                raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+            self._write(*args, **kwargs)
+            self.written.append(what)
+        finally:
+            if self.after_try:
+                self.after_try(len(self.handed))
+
+
+def waits_not_made(monkeypatch) -> list:
+    """The waits the service makes between two tries are noted in the list and not made."""
+    made = []
+    monkeypatch.setattr(service_module, "time", SimpleNamespace(sleep=made.append))
+    return made
 
 
 def echo(command: str) -> tuple:

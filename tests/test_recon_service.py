@@ -16,7 +16,15 @@ from src.core.recon.nmap_xml import Progress
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconBusy, ReconService
 from src.core.recon.targets import parse_targets
-from tests.recon_fakes import NMAP, ONE_HOST_XML, Engine, host
+from tests.recon_fakes import (
+    NMAP,
+    ONE_HOST_XML,
+    Engine,
+    StoreWrites,
+    host,
+    waits_not_made,
+    windows_only,
+)
 
 
 @pytest.fixture
@@ -286,6 +294,69 @@ def test_hosts_reach_the_disk_during_the_run_at_most_every_five_seconds(tmp_path
     assert json.loads((folder / "scan.json").read_text("utf-8"))["state"] == "running"
     gate.set()
     wait_for(service, started.id, "done")
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    return waits_not_made(monkeypatch)
+
+
+def a_scan_that_runs_on_a_clock_the_test_owns(tmp_path, engine, **writes_do):
+    """A running scan whose engine has been called and has found nothing yet. Returns the
+    service, the stand-in between it and its store's write of the hosts, the scan's id and the
+    clock, which is one interval past the scan's start."""
+    ticks = [100.0]
+    service = make(tmp_path, engine, clock=lambda: ticks[0])
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: len(scan.hosts),
+                         **writes_do)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    ticks[0] += service_module.HOSTS_SAVE_INTERVAL_S
+    return service, writes, started.id, ticks
+
+
+def an_engine_finds(service, scan_id, address):
+    service._on_host(service._live[scan_id], host(address))
+
+
+@windows_only
+def test_hosts_that_the_system_refuses_for_a_moment_are_written_on_a_later_try(
+        tmp_path, engine, waits):
+    holds = []
+    service, writes, scan_id, _ticks = a_scan_that_runs_on_a_clock_the_test_owns(
+        tmp_path, engine, after_try=lambda tries: holds.pop().close() if tries == 1 else None)
+    holds.append((tmp_path / "scans" / scan_id / "hosts.json").open("rb"))
+    try:
+        an_engine_finds(service, scan_id, "10.0.0.1")
+
+        assert writes.handed == [1, 1], "the first try was refused and the second one was made"
+        assert writes.written == [1] and waits == [0.05]
+    finally:
+        for held in holds:
+            held.close()
+        engine.release.set()
+        wait_for(service, scan_id, "done")
+
+
+def test_hosts_that_stay_refused_are_said_and_the_next_host_is_written_at_once(
+        tmp_path, engine, waits, caplog):
+    service, writes, scan_id, _ticks = a_scan_that_runs_on_a_clock_the_test_owns(
+        tmp_path, engine, refuse=(1, 2, 3))
+    with caplog.at_level("WARNING", logger=service_module.log.name):
+        an_engine_finds(service, scan_id, "10.0.0.1")
+
+    assert writes.handed == [1, 1, 1] and writes.written == []
+    assert waits == [0.05, 0.05], "a wait between two tries, and none after the last"
+    assert [r.getMessage() for r in caplog.records] == [
+        f"scan {scan_id}: hosts so far could not be saved"]
+    assert isinstance(caplog.records[0].exc_info[1], OSError)
+
+    an_engine_finds(service, scan_id, "10.0.0.2")       # the clock has not moved since
+
+    assert writes.handed == [1, 1, 1, 2] and writes.written == [2], (
+        "the time of the last write did not move, so this host was written at once, with the first")
+    engine.release.set()
+    wait_for(service, scan_id, "done")
 
 
 def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):
