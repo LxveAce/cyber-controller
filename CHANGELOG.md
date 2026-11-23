@@ -306,7 +306,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The activity log is read, and a delete or a clear that was done is answered as done, while another process sets a file of the log aside. Those answers used to fail with an error.
 - A folder where the activity log keeps its count of unwritten records no longer stops the log. The count is kept in memory for the run, and `/api/activity-log` says that it cannot be kept on disk and why.
 - A settings file that cannot be read is no longer written over by the next save. It is moved to `settings.unreadable-<time>.json` beside it, kept to your account, and the defaults are used. Before, one save after a damaged `settings.json` replaced every preference and the WiGLE token with the defaults. `GET /api/settings` carries a `problem` line, with the name the file was kept under, for as long as the run has one set aside.
-- A settings file that the system will not open is no longer written over either. A save answers 409 with the system's reason, and the file is left as it was, for every route that saves.
+- A settings file that the system will not open is no longer written over either. What you accept or set then, the first-run notice included, holds until the app closes, and the answer of the notice and of every settings save, and `GET /api/settings`, say why in the system's words as `problem`. The notice can be accepted and the workspace opens.
 
 ## [2.0.1] — 2026-09-04
 
