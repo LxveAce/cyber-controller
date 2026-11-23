@@ -6,9 +6,17 @@ import types
 
 import pytest
 
+from src.core import safety
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
 from tests.test_target_action_run import Bench, Board
+
+#: Every firmware whose broadcast row has a STOP ALL, and that row.
+STOPS = {name: module.BROADCAST_CAPABILITIES[BroadcastVerb.STOP_ALL]
+         for name in PROTOCOLS
+         if (module := get_protocol_module(name)) is not None
+         and BroadcastVerb.STOP_ALL in getattr(module, "BROADCAST_CAPABILITIES", {})}
 
 
 class _Bus:
@@ -205,3 +213,38 @@ def test_a_raw_command_is_judged_with_its_pre_commands(bench):
 
     assert [c.danger for c in dangerous.concrete] == ["lab-only"]
     assert [c.danger for c in illegal.concrete] == ["illegal-tx"]
+
+
+# ── STOP ALL is never put behind a question ───────────────────────────
+
+def test_every_firmware_s_stop_lines_read_safe_on_their_own():
+    assert {"marauder", "ghost-esp", "bw16"} <= set(STOPS)
+    for firmware, (pre, command) in STOPS.items():
+        for line in (*pre, command):
+            assert safety.command_danger(line, firmware) == "", (firmware, line)
+
+
+@pytest.mark.parametrize("firmware", sorted(STOPS))
+def test_stop_all_asks_nothing_of_any_firmware_and_is_sent(bench, firmware):
+    board = bench.plug("COM1", firmware)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, confirmed=False, origin=PERSON)
+
+    assert [c.danger for c in plan.concrete] == [""] and plan.worst_danger == ""
+    assert [r.status for r in results] == ["sent"]
+    assert board.wire == list(plan.concrete[0].lines)
+
+
+def test_a_stop_whose_line_reads_dangerous_still_asks_nothing(bench, monkeypatch):
+    board = bench.plug("COM1", "marauder")
+    rows(monkeypatch, {BroadcastVerb.STOP_ALL: (("attack -t deauth",), "jam")})
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.STOP_ALL)
+    results = eng.dispatch(plan, confirmed=False, origin=PERSON)
+
+    assert [c.danger for c in plan.concrete] == [""] and plan.worst_danger == ""
+    assert [r.status for r in results] == ["sent"]
+    assert board.wire == ["attack -t deauth", "jam"]

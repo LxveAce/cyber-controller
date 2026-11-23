@@ -309,8 +309,11 @@ def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str,
               command: str) -> ConcreteCommand:
     """*action* on the board on *port*, as *pre* then *command*, with one danger for all of its
     lines: the worst that *firmware*'s reading gives any one of them, and at least the
-    action's ``base_danger``."""
+    action's ``base_danger``. STOP ALL has none, whatever its lines read: a stop is never put
+    behind a question."""
     from src.core import safety
+    if action.verb is BroadcastVerb.STOP_ALL:
+        return ConcreteCommand(port, firmware, pre, command, safety.SAFE)
     lines = (*pre, command)
     danger = safety.worst_of(action.base_danger,
                              *(safety.command_danger(line, firmware) for line in lines))
