@@ -72,23 +72,97 @@ def _marking(kind: str, pattern: re.Pattern[str]) -> Rule:
 
 
 _HEX = "[0-9A-Fa-f]"
-_RULES: tuple[Rule, ...] = (
+_BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("github-token",
              re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
     _marking("secret", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+")),
     _marking("secret", re.compile(
         r"(?i)\b(?:token|password|passwd|secret|api[_-]?key)\b\s*[=:]\s*(?P<v>\S+)")),
     _marking("email", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+)
+_AFTER_NAMES: tuple[Rule, ...] = (
     _marking("mac", re.compile(rf"\b(?:{_HEX}{_HEX}[:-]){{5}}{_HEX}{_HEX}\b")),
 )
+
+#: A secret shorter than this is not looked for, nor a name shorter than the other: either would
+#: take out every word it is part of.
+SECRET_LEAST, NAME_LEAST = 4, 3
+#: The most values one call looks for. The rest are counted as not looked for.
+MOST_VALUES = 5000
 
 
 def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
+    secrets, names, not_looked_for = _values(known)
+    rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
+             _by_value(names, NAME_LEAST, folded=True), *_AFTER_NAMES)
     removed: dict[str, int] = {}
-    for rule in _RULES:
+    for rule in rules:
         text = _apply(rule, text, removed)
-    return Redacted(text, removed, {}, ports)
+    return Redacted(text, removed, not_looked_for, ports)
+
+
+def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
+    """The secrets as they are and the names folded, each with its kind, and how many of each
+    kind are not looked for."""
+    secrets: dict[str, str] = {}
+    names: dict[str, str] = {}
+    not_looked_for: dict[str, int] = {}
+    handed = [(known.secrets, "secret"), (known.user_names, "user"),
+              (known.computer_names, "computer"), (known.network_names, "network-name"),
+              (known.device_names, "device-name")]
+    for values, kind in handed:
+        into, least = (secrets, SECRET_LEAST) if kind == "secret" else (names, NAME_LEAST)
+        for value in filter(None, values):
+            key = value if into is secrets else _fold(value)
+            if key in into:
+                continue
+            if len(value) < least or len(secrets) + len(names) >= MOST_VALUES:
+                not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
+            else:
+                into[key] = kind
+    return secrets, names, not_looked_for
+
+
+def _by_value(values: dict[str, str], least: int, *, folded: bool) -> Rule:
+    """A rule that takes out each of *values*, the longest first. Folded values are names: they
+    are matched with case ignored, and not inside a longer word."""
+    starts: dict[str, list[str]] = {}
+    for value in sorted(values, key=len, reverse=True):
+        starts.setdefault(value[:least], []).append(value)
+
+    def rule(text: str) -> Iterator[Found]:
+        seen = _fold(text) if folded else text
+        at = 0
+        while at <= len(text) - least:
+            for value in starts.get(seen[at:at + least], ()):
+                end = at + len(value)
+                if seen.startswith(value, at) and not (folded and _in_a_word(text, at, end)):
+                    yield at, end, f"<{values[value]}>", values[value]
+                    at = end
+                    break
+            else:
+                at += 1
+    return rule
+
+
+def _fold(text: str) -> str:
+    """*text* in small letters, each letter in the place it had. A letter that is longer in
+    small letters is left as it is."""
+    small = text.lower()
+    if len(small) == len(text):
+        return small
+    return "".join(letter.lower() if len(letter.lower()) == 1 else letter for letter in text)
+
+
+def _in_a_word(text: str, start: int, end: int) -> bool:
+    """Whether the letters from *start* to *end* go on, on either side, into a longer word."""
+    return (_word(text, start) and _word(text, start - 1)) or (
+        _word(text, end - 1) and _word(text, end))
+
+
+def _word(text: str, at: int) -> bool:
+    return 0 <= at < len(text) and (text[at].isalnum() or text[at] == "_")
 
 
 def _apply(rule: Rule, text: str, removed: dict[str, int]) -> str:

@@ -117,3 +117,75 @@ def check(text: str, known: Known, out: str, counts: dict[str, int]) -> Redacted
 ])
 def test_each_kind_has_its_own_mark_and_is_counted(text, out, counts):
     check(text, Known(), out, counts)
+
+
+NETWORK = Known(network_names=("Lantern Cove",))
+#: A token of the form WiGLE hands out for its API, made up: base64 of a name and a key.
+WIGLE = "QUlEMDAwZmFrZTEyMzQ6MDAwZmFrZWtleTk4NzY="
+SECRETS = Known(secrets=(WIGLE, GH_TOKEN))
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ("joined Lantern Cove at -61 dBm", "joined <network-name> at -61 dBm", {"network-name": 1}),
+    ("ssid -a -n Lantern Cove", "ssid -a -n <network-name>", {"network-name": 1}),
+    ("LANTERN COVE and lantern cove", "<network-name> and <network-name>",
+     {"network-name": 2}),
+    ('{"ssid":"Lantern Cove"}', '{"ssid":"<network-name>"}', {"network-name": 1}),
+    ("Lantern Coves and xLantern Cove stay", "Lantern Coves and xLantern Cove stay", {}),
+])
+def test_a_network_name_handed_in_is_taken_out_where_it_stands_as_a_name(text, out, counts):
+    check(text, NETWORK, out, counts)
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    (f"Authorization: Basic {WIGLE}", "Authorization: Basic <secret>", {"secret": 1}),
+    (f'{{"wigle":"{WIGLE}","gh":"{GH_TOKEN}"}}', '{"wigle":"<secret>","gh":"<secret>"}',
+     {"secret": 2}),
+    (f"x{WIGLE}y and {GH_TOKEN}s", "x<secret>y and <secret>s", {"secret": 2}),
+])
+def test_a_secret_handed_in_is_taken_out_wherever_it_stands(text, out, counts):
+    check(text, SECRETS, out, counts)
+
+
+def test_each_name_handed_in_is_marked_by_its_kind():
+    known = Known(user_names=("quill",), computer_names=("QUILL-DESK",),
+                  network_names=("Lantern Cove",), device_names=("Tide Gauge",))
+    check("quill on quill-desk saw Lantern Cove from tide gauge", known,
+          "<user> on <computer> saw <network-name> from <device-name>",
+          {"user": 1, "computer": 1, "network-name": 1, "device-name": 1})
+
+
+def test_a_longer_value_goes_first_so_a_name_inside_it_is_not_cut_in_two():
+    known = Known(device_names=("Harbor",), network_names=("Harbor Light 5G",),
+                  secrets=("pass", "passage-key"))
+    check("Harbor Light 5G near Harbor", known, "<network-name> near <device-name>",
+          {"network-name": 1, "device-name": 1})
+    check("passage-key then pass", known, "<secret> then <secret>", {"secret": 2})
+
+
+def test_a_value_under_its_limit_is_not_looked_for_and_is_counted():
+    known = Known(user_names=("qd", "Robin"), network_names=("ab",), secrets=("xyz", "wxyz"),
+                  device_names=("",))
+    done = check("qd and ab and xyz and wxyz and Robin", known,
+                 "qd and ab and xyz and <secret> and <user>", {"secret": 1, "user": 1})
+    assert done.not_looked_for == {"user": 1, "network-name": 1, "secret": 1}
+
+
+def test_values_past_the_most_that_are_looked_for_are_counted():
+    names = tuple(f"Cove {number:04}" for number in range(redaction.MOST_VALUES + 1))
+    done = redact(f"{names[0]} and {names[-2]} and {names[-1]}", Known(network_names=names))
+    assert done.text == f"<network-name> and <network-name> and {names[-1]}"
+    assert done.not_looked_for == {"network-name": 1}
+
+
+def test_a_value_handed_in_twice_is_looked_for_once():
+    done = redact("Lantern Cove", Known(network_names=("Lantern Cove", "lantern cove"),
+                                        device_names=("LANTERN COVE",)))
+    assert (done.text, done.removed, done.not_looked_for) == (
+        "<network-name>", {"network-name": 1}, {})
+
+
+def test_a_name_is_found_after_a_letter_that_is_longer_in_small_letters():
+    known = Known(network_names=("Çay İstasyonu",), device_names=("Kite",))
+    check("İİ joined ÇAY İSTASYONU with kite", known, "İİ joined <network-name> with <device-name>",
+          {"network-name": 1, "device-name": 1})
