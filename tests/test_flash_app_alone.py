@@ -626,3 +626,12 @@ def test_a_full_flash_that_erases_has_one_erase_in_its_write(bench, extra_args, 
     assert [word for word in b.writes[0] if word in ("--erase-all", "-e")] == options
     assert ("[erase] the whole flash is erased before the write, in the same esptool call" in b.lines
             ) is (extra_args == [])
+
+
+def test_an_option_of_a_profile_that_is_no_erase_is_written_with_the_app_alone(bench):
+    b = bench(board=("esp32c5", 8))
+
+    outcome = b.flash(flash_mode="app", extra_args=["--no-compress"], variant="v8")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
+    assert "--no-compress" in b.writes[0]
