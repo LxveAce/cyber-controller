@@ -96,3 +96,49 @@ def _heard_before(port: _Port, record: dict) -> bool:
     same = ("session_id", "from_num", "packet_id")
     return any(old["direction"] == "in" and all(old[key] == record[key] for key in same)
                for old in port.records)
+
+
+_NOTHING_SENT = "Nothing was sent."
+
+
+class MessageRefused(Exception):
+    """A message was not sent. The text says why in plain words and ends by saying that nothing
+    went out."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why if why.endswith(_NOTHING_SENT) else f"{why} {_NOTHING_SENT}")
+
+
+def send(dm, hub, store: MeshMessages, port: str, text: str, *,
+         channel: int | None = None, to: int | None = None) -> None:
+    """Check a message a person wants to send from *port* against what the node told the app."""
+    backend = hub.mesh_backend(port)
+    if backend is None:
+        raise MessageRefused("This port has no Meshtastic node that the app has identified.")
+    node = backend.snapshot()
+    status = node["config_status"]
+    if status["resync_required"]:
+        raise MessageRefused(
+            "The app lost part of what the node sent. Disconnect the node and connect it again.")
+    if status["state"] != "ready" or not status["inventory_confirmed"]:
+        raise MessageRefused("The node is still sending its settings and its node list.")
+    if not text.strip():
+        raise MessageRefused("Type a message first.")
+    size = len(text.encode("utf-8"))
+    if size > mp.MAX_TEXT_BYTES:
+        raise MessageRefused(
+            f"A message holds at most {mp.MAX_TEXT_BYTES} bytes. This one has {size}.")
+    if channel is None:
+        channel = next((row["index"] for row in node["channels"] if row["role"] == 1), 0)
+    if channel not in {row["index"] for row in node["channels"] if row["role"] != 0}:
+        raise MessageRefused(f"Channel {channel} is not set up on this node.")
+    if to is not None:
+        if to == node["my_node_num"]:
+            raise MessageRefused("That is this node's own number.")
+        if to not in {row["num"] for row in node["nodes"]}:
+            raise MessageRefused(f"Node {mp.node_id_str(to)} is not in this node's list.")
+    held = store.messages(port)
+    if held["kept"] >= held["limit"]:
+        raise MessageRefused(
+            f"The message list of this port is full ({held['limit']:,} messages). "
+            "Delete messages to send more.")
