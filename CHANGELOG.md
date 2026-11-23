@@ -228,6 +228,12 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- ESP32 Marauder: an access point is no longer offered Karma Clone. It sent the network's number to `karma -p`, which Marauder reads as a place in its list of probe requests, so the portal went up under a name nobody chose, or nothing happened. `karma -p` stays in Marauder's commands and the terminal.
+- ESP32 Marauder: Probe Flood marks the chosen network with `select -a` before it floods. It used to flood whatever had been marked before, or nothing. Like Deauth AP, it is offered only by the board that found the network.
+- ESP32 Marauder: Beacon Clone sends the network's name in quotes, so a name with a space is added whole and not cut at the space. A name with a quote in it cannot be quoted for Marauder, and Beacon Clone is not offered for it. Its words say that it adds the name to the board's list and then spams every name in that list, including the ones added before.
+- ESP32 Marauder: Deauth AP, Probe Flood and the client's deauth say that Marauder's `select` switches a network's mark, so a network marked before is unmarked and the attack goes to every network still marked. Evil Portal says that it leaves its network marked.
+- ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
+- Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
 
 ## [2.0.1] — 2026-09-04
 
