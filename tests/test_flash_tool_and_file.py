@@ -593,7 +593,7 @@ def test_a_copy_that_stopped_does_not_say_whether_anything_was_written(rig, monk
     def disk_full(src, dst, **_options):
         raise OSError(28, "No space left on device", dst)
 
-    monkeypatch.setattr(flash_engine.shutil, "copy2", disk_full)
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", disk_full)
 
     outcome = rig.flash("uf2")
 
@@ -1164,7 +1164,7 @@ def test_a_copy_that_stopped_with_no_reason_of_the_system_says_what_it_was_told(
     def stopped(src, dst, **_options):
         raise OSError("the drive went away")
 
-    monkeypatch.setattr(flash_engine.shutil, "copy2", stopped)
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", stopped)
 
     outcome, heard = flash_seen(rig, "uf2")
 
@@ -1321,3 +1321,25 @@ def test_cc2538_bsl_is_handed_intel_hex_under_each_ending_it_reads_as_one(rig, n
 
     assert rig.flash("cc2538_bsl").ok
     assert os.path.basename(rig.started[0][-1]) == name
+
+
+# -- the bytes of a UF2 file and nothing else -----------------------------------------------------
+
+def test_a_uf2_copy_writes_the_bytes_and_not_the_times_of_the_file(rig, monkeypatch):
+    """A board that restarts as the last block lands takes its drive away, so a step after the
+    bytes, such as setting the file's times, fails on a copy that landed whole."""
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n")
+    a_uf2_build(rig)
+    long_ago = 1_000_000_000
+
+    def an_old_file(build, cache, on_line):
+        path = rig.download(build, cache, on_line)
+        os.utime(path, (long_ago, long_ago))
+        return path
+
+    monkeypatch.setattr(flash_core, "download_variant_image", an_old_file)
+
+    assert rig.flash("uf2").ok
+    copy = folders[0] / "fw.uf2"
+    assert copy.read_bytes() == uf2_file()
+    assert copy.stat().st_mtime > long_ago + 86400

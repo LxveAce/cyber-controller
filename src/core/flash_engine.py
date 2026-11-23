@@ -1668,7 +1668,9 @@ class FlashEngine:
         drive = boards[0]
         on_line(f"[uf2] found UF2 bootloader volume: {drive}")
         try:
-            dest = shutil.copy2(ready.path, drive)
+            # The bytes alone: a board restarts as the last block lands, and takes the drive
+            # with it, so a step after them, such as the file's times, fails on a whole copy.
+            dest = shutil.copyfile(ready.path, os.path.join(drive, os.path.basename(ready.path)))
         except OSError as exc:
             on_line(f"[uf2] copy to {drive} failed: {exc}")
             message = _uf2_copy_stopped(drive, exc.strerror or exc)
