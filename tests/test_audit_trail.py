@@ -581,6 +581,19 @@ def test_a_folder_where_the_count_should_be_leaves_the_count_in_memory_and_the_l
     assert trail.clear() > 0 and actions(trail) == [audit_trail.CLEARED]
 
 
+def test_a_count_file_that_holds_no_count_and_is_held_stops_no_record(path, monkeypatch,
+                                                                      caplog):
+    trail = small(path)
+    trail.record("app_start")
+    path.with_name("audit-trail.jsonl.unwritten").write_bytes(b"not json")
+    held_by_another_program(monkeypatch, "audit-trail.jsonl.unwritten")
+
+    trail.record("flash")
+
+    assert actions(trail) == ["app_start", "flash"]
+    assert caplog.text.count("Failed to append") == 0 and trail.not_written() is None
+
+
 def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
     trail = small(path)
     trail.record("app_start")
