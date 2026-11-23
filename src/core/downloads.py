@@ -351,7 +351,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     only, and that file gets the name once every byte has come. It takes the place of a file
     that has the name already. In the store the record is then written beside it: *address*,
     what arrived, and what was *said*. A download that is refused, or that fails on its way,
-    leaves nothing, and what an interrupted one left more than an hour ago is removed first.
+    leaves nothing. What an interrupted one left more than an hour ago is removed first, before
+    the room is counted, so that it takes none.
 
     Raises ``Refused`` for a download over a limit, for one that is not as long as it was
     listed or declared, for one that has not the digest the release lists for it or the
@@ -362,10 +363,10 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     if recorded and name.lower().endswith(_RECORD):
         # It would lie where the record of another download lies, and that record over it.
         raise Refused(not_a_name(name))
+    _remove_what_an_interrupted_download_left(folder_, time.time())
     room = MOST_KEPT_BYTES - _kept_bytes(folder_, name)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
-    _remove_what_an_interrupted_download_left(folder_, time.time())
     arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
     not_to_be_left = [arriving]
     try:
