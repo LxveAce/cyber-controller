@@ -312,7 +312,7 @@ def test_the_home_folder_becomes_a_tilde_and_other_folders_a_path(text, out, cou
 
 
 @pytest.mark.parametrize("text", [
-    "/dev/ttyUSB0 and /usr/lib/x.so", "./media/x and ../mnt/x", "relative\\path\\x.bin",
+    "/opt/x and /usr/lib/x.so", "./media/x and ../mnt/x", "relative\\path\\x.bin",
     "http://cam.example/live", "data:/x",
 ])
 def test_a_path_no_rule_names_stays(text):
@@ -328,3 +328,37 @@ def test_a_user_name_of_two_letters_is_counted_and_stays_but_its_home_goes():
 def test_the_longer_home_goes_first():
     known = Known(homes=("C:\\Users\\Robin", "C:\\Users\\Robin\\OneDrive"))
     check("C:\\Users\\Robin\\OneDrive\\x", known, "~\\x", {"home": 1})
+
+
+BY_ID = "/dev/serial/by-id/usb-Silicon_Labs_CP2102_0001-if00-port0"
+BY_PATH = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:1:1.0-port0"
+
+
+@pytest.mark.parametrize("text, known, out, ports", [
+    ("COM5 then COM5 and COM12", Known(), "<port-1> then <port-1> and <port-2>",
+     ("COM5", "COM12")),
+    ("open /dev/cu.usbserial-A50285BI failed", Known(), "open <port-1> failed",
+     ("/dev/cu.usbserial-A50285BI",)),
+    (f"/dev/ttyUSB0, {BY_ID} and {BY_PATH}", Known(), "<port-1>, <port-2> and <port-3>",
+     ("/dev/ttyUSB0", BY_ID, BY_PATH)),
+    ("\\\\.\\COM12 is busy", Known(), "\\\\.\\<port-1> is busy", ("COM12",)),
+    ("on rfc2217://cove.example:4000 and COM3", Known(ports=("rfc2217://cove.example:4000", "")),
+     "on <port-1> and <port-2>", ("rfc2217://cove.example:4000", "COM3")),
+    ("COM12 and com1x", Known(ports=("COM1", "com1x")), "<port-1> and <port-2>",
+     ("COM12", "com1x")),
+])
+def test_each_port_becomes_a_mark_numbered_by_first_sight(text, known, out, ports):
+    done = check(text, known, out, {"port": out.count("<port-")})
+    assert done.ports == ports
+
+
+def test_a_table_handed_back_in_goes_on_numbering():
+    first = redact("COM5 on /dev/ttyACM0", Known())
+    second = redact("COM7 and COM5 and /dev/ttyACM0", Known(), ports=first.ports)
+    assert second.text == "<port-3> and <port-1> and <port-2>"
+    assert second.ports == ("COM5", "/dev/ttyACM0", "COM7")
+
+
+@pytest.mark.parametrize("text", ["COMMAND sent", "telecom5 and COM", "/dev/null, /dev/sda1"])
+def test_what_is_no_port_stays(text):
+    check(text, Known(), text, {})
