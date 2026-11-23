@@ -268,23 +268,30 @@ class CrossCommHub:
             self._detach_stream_backend(port, expected_connection=conn)
             raise
 
-    def _install_stream_backend(self, port: str, conn) -> None:
+    def _mesh_live(self, port: str, conn, backend, device) -> bool:
+        """Whether *backend* is still the Meshtastic backend of *port*: the hub is open, the same
+        device and connection are the port's, the connection is up and the firmware is
+        Meshtastic. An event passes this before it is published."""
         from src.protocols import resolve_protocol_name
+
+        if self._callbacks.closed:
+            return False
+        with self._mesh_state_lock:
+            current = (self._mesh_conns.get(port) is conn
+                       and self.mesh_backends.get(port) is backend)
+        return (current and self.dm.get_device(port) is device
+                and self.dm.get_connection(port) is conn
+                and getattr(conn, "mesh_backend", None) is backend
+                and getattr(conn, "is_connected", False)
+                and resolve_protocol_name(getattr(device, "firmware", "")) == "meshtastic")
+
+    def _install_stream_backend(self, port: str, conn) -> None:
         from src.protocols.meshtastic_stream import MeshtasticBackend
 
         device = self.dm.get_device(port)
 
         def _is_current() -> bool:
-            if self._callbacks.closed:
-                return False
-            with self._mesh_state_lock:
-                current = (self._mesh_conns.get(port) is conn
-                           and self.mesh_backends.get(port) is backend)
-            return (current and self.dm.get_device(port) is device
-                    and self.dm.get_connection(port) is conn
-                    and getattr(conn, "mesh_backend", None) is backend
-                    and getattr(conn, "is_connected", False)
-                    and resolve_protocol_name(getattr(device, "firmware", "")) == "meshtastic")
+            return self._mesh_live(port, conn, backend, device)
 
         def _on_event(event_type: str, data: dict, _port: str = port) -> None:
             if not _is_current():
@@ -385,6 +392,15 @@ class CrossCommHub:
         """The :class:`MeshtasticBackend` for a connected stream device on *port*, or ``None``. The UI's
         Meshtastic panel reads node/channel state and drives ``send_text`` through this."""
         return self.mesh_backends.get(port)
+
+    def mesh_ports(self) -> list[str]:
+        """The ports, sorted, that have a live Meshtastic node: those whose backend passes the
+        rule an event of it passes before it is published."""
+        with self._mesh_state_lock:
+            attached = [(port, self._mesh_conns.get(port), backend, self._mesh_devices.get(port))
+                        for port, backend in self.mesh_backends.items()]
+        return sorted(port for port, conn, backend, device in attached
+                      if self._mesh_live(port, conn, backend, device))
 
     def send_to_port(self, port: str, command: str) -> bool:
         """Deliver a routed command through :meth:`DeviceManager.send_text` and say whether it

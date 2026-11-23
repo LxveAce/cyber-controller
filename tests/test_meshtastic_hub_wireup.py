@@ -16,8 +16,8 @@ from src.protocols.stream_framer import StreamFramer
 
 
 class _FakeConn:
-    def __init__(self) -> None:
-        self.port = "COM-TEST"
+    def __init__(self, port: str = "COM-TEST") -> None:
+        self.port = port
         self.raw = False
         self.is_connected = True
         self._byte_cbs: list = []
@@ -184,3 +184,55 @@ def test_config_transaction_uses_existing_managed_callback_and_request(request):
     assert len(events) == 1 and events[0]["session_id"] == backend.session_id
     hub._attach_ingestor(conn.port, conn)
     assert hub.mesh_backend(conn.port) is backend and len(conn._byte_cbs) == len(conn.written) == 1
+
+
+# ── which ports have a live Meshtastic node ──────────────────────────────────────────────────────
+
+
+def _plug(hub, port, firmware="meshtastic", *, identify=True):
+    """A board on *port*, connected and, unless told otherwise, identified."""
+    conn = _FakeConn(port)
+    if identify:
+        identified(hub.dm, port, conn)
+    hub.dm.attach_connection(Device(port, firmware=firmware), conn, owner="inert-test")
+    return conn
+
+
+def _bare_hub(request):
+    hub = CrossCommHub(DeviceManager())
+    request.addfinalizer(hub.close)
+    return hub
+
+
+def test_mesh_ports_none_one_and_two_boards_sorted(request):
+    hub = _bare_hub(request)
+    assert hub.mesh_ports() == []
+    _plug(hub, "COM-B")
+    assert hub.mesh_ports() == ["COM-B"]
+    _plug(hub, "COM-A")
+    assert hub.mesh_ports() == ["COM-A", "COM-B"]
+
+
+def test_mesh_ports_leave_out_a_board_that_is_not_a_live_meshtastic_node(request):
+    from src.core.serial_handler import ConnectionState
+
+    hub = _bare_hub(request)
+    _plug(hub, "COM-LIVE")
+    _plug(hub, "COM-NOT-IDENTIFIED", identify=False)
+    _plug(hub, "COM-MARAUDER", firmware="marauder")
+    pulled = _plug(hub, "COM-PULLED")
+    changed = _plug(hub, "COM-CHANGED")
+    dropped = _plug(hub, "COM-DROPPED")
+    assert hub.mesh_ports() == ["COM-CHANGED", "COM-DROPPED", "COM-LIVE", "COM-PULLED"]
+
+    pulled.is_connected = False                            # unplugged, not yet told
+    hub.dm.get_device(changed.port).firmware = "marauder"  # changed away, not yet told
+    dropped.fire_state(ConnectionState.DISCONNECTED)
+    assert hub.mesh_ports() == ["COM-LIVE"]
+
+
+def test_mesh_ports_are_empty_once_the_hub_is_fenced(request):
+    hub = _bare_hub(request)
+    _plug(hub, "COM-LIVE")
+    hub.fence()
+    assert hub.mesh_ports() == []
