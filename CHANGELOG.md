@@ -46,6 +46,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
 - An LxveOS board in `/api/devices` carries `tx` in its `telemetry`, from its status line: whether its build can transmit attacks at all.
+- A wordlist that was downloaded into the app's folder can be deleted, one at a time, through `DELETE /api/wordlists/<name>`. Only a `.txt` file that lies in that folder goes. The lists that come with the app, and a list of your own that the cracker reads where it is, are never deleted. A list that a running crack is reading is refused until the crack ends, and a list that Windows will not let go of is refused in the system's words. The activity log says which list was deleted.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -246,6 +247,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A request to the web workspace, signed in or not, can no longer put a terminal control code or a line of its own into the console, the log file or the recent-log buffer through its method. The app's request line wrote the method as the client sent it.
 - A mission step refused on a port that is not armed is logged with the first word of its command. The whole command, which can name a network, is written only with `--log-level DEBUG`.
 - An AutoRouter rule that fires logs that it matched a target, without the target's MAC. The MAC is written only with `--log-level DEBUG`.
+- A settings file that cannot be read is no longer written over by the next save. It is moved to `settings.unreadable-<time>.json` beside it, kept to your account, and the defaults are used. Before, one save after a damaged `settings.json` replaced every preference and the WiGLE token with the defaults. `GET /api/settings` carries a `problem` line, with the name the file was kept under, for as long as the run has one set aside.
+- A settings file that the system will not open is no longer written over either. A save answers 409 with the system's reason, and the file is left as it was, for every route that saves.
 
 ## [2.0.1] — 2026-09-04
 
