@@ -272,3 +272,111 @@ def test_all_mutations_fail_closed_when_locked():
     ):
         r = client.post(path, json=body, headers={"X-CSRF-Token": tok})
         assert r.status_code == 403, path         # controller-enforced fail-closed (not just UI)
+
+
+# ── every route that offers nodes says they cannot be used yet ───────────────────────────────────
+WHY_TODAY = (
+    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node firmware "
+    "in firmware/node does not use the keys the app uses, so no message gets through."
+)
+
+
+def test_status_answer_says_not_usable_locked_and_unlocked():
+    for getter in (_locked, lambda: FakeVault()):
+        ctrl = NodesController(DeviceManager(), vault_getter=getter)
+        client, _tok = _authed_client(ctrl)
+        body = client.get("/api/nodes-status").get_json()
+        assert body["usable"] is False and body["why"] == WHY_TODAY
+        assert set(body) == {"unlocked", "rows", "gateways", "usable", "why"}
+
+
+def test_status_answer_carries_no_key_byte():
+    v = FakeVault()
+    node_provision.provision_node(v, 2, key=FAKE_KEY, role="host", label="scanner")
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: v)
+    client, _tok = _authed_client(ctrl)
+    text = client.get("/api/nodes-status").get_data(as_text=True)
+    assert FAKE_KEY.hex() not in text
+    assert set(client.get("/api/nodes-status").get_json()["rows"][0]) <= {
+        "node_id", "label", "role", "tx_epoch", "rx_epoch", "rx_highest", "port", "connected",
+        "attached",
+    }
+
+
+def test_status_answer_when_the_read_fails_still_says_not_usable(monkeypatch):
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
+    monkeypatch.setattr(ctrl, "list_rows", lambda: 1 / 0)
+    client, _tok = _authed_client(ctrl)
+    body = client.get("/api/nodes-status").get_json()
+    assert body["unlocked"] is False and body["usable"] is False and body["why"] == WHY_TODAY
+
+
+def _page_context(client):
+    from flask import template_rendered
+    seen = []
+
+    def record(sender, template, context, **extra):
+        seen.append((template.name, dict(context)))
+
+    template_rendered.connect(record, client.application)
+    try:
+        assert client.get("/nodes").status_code == 200
+    finally:
+        template_rendered.disconnect(record, client.application)
+    return dict(seen)["nodes.html"]
+
+
+def test_nodes_page_hands_usable_and_why_to_its_template():
+    for getter in (_locked, lambda: FakeVault()):
+        ctrl = NodesController(DeviceManager(), vault_getter=getter)
+        client, _tok = _authed_client(ctrl)
+        context = _page_context(client)
+        assert context["usable"] is False and context["why"] == WHY_TODAY
+
+
+def test_each_answer_that_ends_ok_says_not_usable():
+    v = FakeVault()
+    node_provision.provision_node(v, 3, key=FAKE_KEY, role="host")
+    dm = DeviceManager()
+    ctrl = NodesController(dm, vault_getter=lambda: v)
+    client, tok = _authed_client(ctrl)
+    gw = MockGateway("COM7")
+    gw.connect()
+    dm.attach_connection(Device(port="COM7", name="Marauder", connected=True), gw)
+    answers = [
+        client.post("/api/nodes/provision", json={"node_id": 4}, headers={"X-CSRF-Token": tok}),
+        client.post("/api/nodes/rotate", json={"node_id": 4}, headers={"X-CSRF-Token": tok}),
+        client.post("/api/nodes/attach", json={"node_id": 3, "gateway_port": "COM7"},
+                    headers={"X-CSRF-Token": tok}),
+        client.post("/api/nodes/detach", json={"node_id": 3}, headers={"X-CSRF-Token": tok}),
+        client.post("/api/nodes/deprovision", json={"node_id": 4}, headers={"X-CSRF-Token": tok}),
+    ]
+    for answer in answers:
+        body = answer.get_json()
+        assert answer.status_code == 200 and body["status"] == "ok", body
+        assert body["usable"] is False and body["why"] == WHY_TODAY
+    assert answers[3].get_json()["detached"] is True
+    assert answers[4].get_json()["removed"] is True
+
+
+def test_an_answer_that_is_not_ok_says_what_it_said_before():
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: FakeVault())
+    client, tok = _authed_client(ctrl)
+    refused = client.post("/api/nodes/rotate", json={"node_id": "abc"}, headers={"X-CSRF-Token": tok})
+    assert refused.status_code == 400
+    assert refused.get_json() == {"error": "node_id must be an integer"}
+    locked_ctrl = NodesController(DeviceManager(), vault_getter=_locked)
+    client, tok = _authed_client(locked_ctrl)
+    locked = client.post("/api/nodes/provision", json={"node_id": 5}, headers={"X-CSRF-Token": tok})
+    assert locked.status_code == 403
+    assert locked.get_json() == {"error": "vault is locked"}
+
+
+def test_a_node_action_is_not_refused_because_nodes_cannot_be_used():
+    v = FakeVault()
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: v)
+    client, tok = _authed_client(ctrl)
+    answer = client.post("/api/nodes/provision", json={"node_id": 5, "role": "node", "label": "x"},
+                         headers={"X-CSRF-Token": tok})
+    assert answer.status_code == 200
+    assert v.get("node_keys")["5"]["role"] == "node"
