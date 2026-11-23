@@ -64,6 +64,20 @@ def test_a_code_with_any_other_step_is_refused_the_same_way(step):
         assert str(refused.value) == CODE_WORDS
 
 
+@pytest.mark.parametrize("step", ["reboot", "", "Request", "arm", "disarm "])
+def test_a_step_that_is_not_one_of_the_four_is_refused_in_words(step):
+    for code in (None, "5"):
+        with pytest.raises(ValueError) as refused:
+            arm_gate.command_for(step, code)
+        assert str(refused.value) == "There is no such step."
+
+
+def test_a_confirm_with_no_code_is_refused_with_the_words_of_the_code():
+    with pytest.raises(ValueError) as refused:
+        arm_gate.command_for("confirm")
+    assert str(refused.value) == CODE_WORDS
+
+
 @pytest.mark.parametrize("command", ["arm", "arm 5", "arm status", "disarm"])
 def test_the_gate_transmits_nothing_and_disarm_never_waits_on_a_question(command):
     assert safety.command_danger(command, "lxveos") == ""
