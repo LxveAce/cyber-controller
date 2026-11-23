@@ -58,6 +58,31 @@ def test_a_full_list_keeps_its_first_200_reports():
     assert rows[-1]["label"] == "Label 199"
 
 
+def test_the_state_of_an_empty_list():
+    ingestor, _ = wired()
+
+    assert ingestor.ble_observations_state() == {
+        "kept": 0, "limit": 200, "not_kept": 0, "full": False}
+
+
+def test_the_state_of_a_full_list_counts_every_report_not_kept():
+    ingestor, connection = wired()
+
+    _feed(connection, 203)
+
+    assert ingestor.ble_observations_state() == {
+        "kept": 200, "limit": 200, "not_kept": 3, "full": True}
+
+
+def test_the_state_is_not_full_below_the_limit():
+    ingestor, connection = wired()
+
+    _feed(connection, 199)
+
+    assert ingestor.ble_observations_state() == {
+        "kept": 199, "limit": 200, "not_kept": 0, "full": False}
+
+
 def test_a_report_the_list_does_not_keep_still_goes_to_the_history():
     history = History()
     ingestor, connection = wired(history)
