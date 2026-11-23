@@ -552,9 +552,8 @@ class AuditTrail:
         try:
             self._drop_count()
         except OSError:
-            if counted is None:
-                raise
-            return self._count(action, details, counted)
+            if counted is not None:
+                return self._count(action, details, counted)
         if counted is not None:
             self._append(UNWRITTEN, dict(counted))
         return self._append(action, details)
