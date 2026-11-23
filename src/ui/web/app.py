@@ -2295,6 +2295,10 @@ def create_app(
             return jsonify({"error": "port is required"}), 400
         if not profile_name:
             return jsonify({"error": "profile_id is required"}), 400
+        # Omitting the mode leaves the profile in control.
+        mode = data.get("mode")
+        if mode not in (None, "", "app", "full"):
+            return jsonify({"error": "mode must be 'app' or 'full'"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
 
@@ -2313,6 +2317,8 @@ def create_app(
         requested_variant = str(data.get("variant", "")).strip()
         if requested_variant:
             profile.variant = requested_variant
+        if mode:
+            profile.flash_mode = mode
         # Each request has its own profile. The saved baud sets the default for this
         # flash only, subject to the engine's chip requirements.
         _saved_flash_baud = app_settings.load_settings().get("flash", {}).get("flash_baud")
@@ -2323,7 +2329,8 @@ def create_app(
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
         if flash_engine.is_port_busy(port):
             return jsonify({"error": f"Port {port} is busy with another operation"}), 409
-        _audit("flash", user=session.get("user"), port=port, profile=profile_name)
+        _audit("flash", user=session.get("user"), port=port, profile=profile_name,
+               **({"mode": mode} if mode else {}))
 
         # Release the monitor before esptool opens the port. Windows holds an exclusive
         # handle. On POSIX the monitor could consume replies and corrupt the flash.
@@ -2365,12 +2372,16 @@ def create_app(
                     # verified it, the chip that was found, and the builds for that chip when
                     # one of them has to be chosen first. And why the board could not be
                     # read, when that is what ended the flash: "no answer", "no port",
-                    # "no tool", "unknown chip" or "not read".
+                    # "no tool", "unknown chip" or "not read". The mode a firmware of
+                    # parts was flashed or refused in, and the other mode where that one
+                    # gets past the refusal.
                     "wrote": outcome.wrote,
                     "verified": outcome.verified,
                     "chip": outcome.chip,
                     "choose_from": list(outcome.choose_from),
                     "not_read": outcome.not_read,
+                    "mode": outcome.mode,
+                    "try_mode": outcome.try_mode,
                 },
             )
 
