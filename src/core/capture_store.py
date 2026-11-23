@@ -232,6 +232,15 @@ class CaptureStore:
                                 index, self._persist_path)
                     self._unread.append(d)
                     continue
+                held = self._captures.get(key)
+                if held is not None:
+                    # Rows of one key are one capture, merged as a capture is merged into one
+                    # the list holds. The row with a recovered key takes the other in, so the
+                    # key is not lost.
+                    if rec.crack_status == "cracked" and held.crack_status != "cracked":
+                        held, rec = rec, held
+                    held.update_from(rec)
+                    rec = held
                 self._captures[key] = rec
 
     def _set_aside(self) -> None:

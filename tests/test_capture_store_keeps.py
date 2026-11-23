@@ -246,6 +246,40 @@ def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path):
     assert (again.count, again.state()["unread"]) == (2, 3)
 
 
+@pytest.mark.parametrize("cracked_first", [True, False])
+def test_two_rows_of_one_key_are_one_capture_and_keep_its_recovered_key(tmp_path, cracked_first):
+    path = tmp_path / "captures.json"
+    seen = _capture(1, ssid="LabNet", channel=6, times_seen=4).to_dict()
+    cracked = _capture(1, crack_status="cracked", password="made-up-for-a-test",
+                       wordlist="words.txt").to_dict()
+    rows = [cracked, seen] if cracked_first else [seen, cracked]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+
+    (one,) = store.all()
+    assert (one.ssid, one.channel, one.crack_status, one.password, one.wordlist) == (
+        "LabNet", 6, "cracked", "made-up-for-a-test", "words.txt")
+    assert store.state()["unread"] == 0
+    store.add(_capture(2))
+    assert [row["password"] for row in json.loads(path.read_text("utf-8"))] == [
+        "made-up-for-a-test", ""]
+
+
+def test_a_capture_of_a_row_held_apart_is_one_capture_to_a_reader_that_reads_both(tmp_path):
+    path = tmp_path / "captures.json"
+    later = {**_capture(1, crack_status="cracked", password="made-up-for-a-test").to_dict(),
+             "a_field_of_a_later_version": 1}
+    path.write_text(json.dumps([later]), encoding="utf-8")
+    CaptureStore(persist_path=str(path)).add(_capture(1, ssid="LabNet"))
+
+    rows = json.loads(path.read_text("utf-8"))
+    rows[1].pop("a_field_of_a_later_version")
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    (one,) = CaptureStore(persist_path=str(path)).all()
+    assert (one.ssid, one.password) == ("LabNet", "made-up-for-a-test")
+
+
 def test_a_file_the_system_will_not_open_is_not_written_to_this_run(tmp_path, monkeypatch):
     path = tmp_path / "captures.json"
     path.write_bytes(b"[]  the list as it was")
