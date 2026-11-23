@@ -1033,7 +1033,8 @@ def create_app(
         except Exception:
             log.exception("nodes-status read failed")
             unlocked, rows, gateways = False, [], []
-        return jsonify({"unlocked": unlocked, "rows": rows, "gateways": gateways})
+        return jsonify({"unlocked": unlocked, "rows": rows, "gateways": gateways,
+                        **nodes.readiness()})
 
     @app.route("/api/crack-tools")
     @requires_auth
@@ -2224,7 +2225,8 @@ def create_app(
         except Exception:
             log.exception("nodes page read failed")
             unlocked, rows, gateways = False, [], []
-        return render_template("nodes.html", unlocked=unlocked, rows=rows, gateways=gateways)
+        return render_template("nodes.html", unlocked=unlocked, rows=rows, gateways=gateways,
+                               **nodes.readiness())
 
     @app.route("/remote")
     @requires_auth
@@ -2902,7 +2904,7 @@ def create_app(
         except Exception:
             log.exception("node action failed")
             return jsonify({"error": "internal error"}), 500
-        payload = {"status": "ok"}
+        payload = {"status": "ok", **nodes.readiness()}
         if expose is not None:
             payload[expose] = bool(result)  # Keep controller objects out of responses.
         return jsonify(payload)
