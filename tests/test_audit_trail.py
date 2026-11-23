@@ -113,16 +113,31 @@ def test_nothing_of_the_file_is_kept_in_memory_and_a_start_does_not_read_it(path
     assert read == [], "a file with a whole last line is not read at the start, or to append"
 
 
-def test_a_trail_with_no_file_is_a_short_chain_in_memory(monkeypatch):
+def test_a_trail_with_no_file_keeps_its_first_records_and_counts_the_rest(monkeypatch):
     monkeypatch.setattr(audit_trail, "_MEMORY_ENTRIES", 5)
     trail = AuditTrail()
-    trail._memory = type(trail._memory)(maxlen=5)
 
+    given = [trail.record("event", {"n": number}) for number in range(8)]
+
+    assert [entry.details["n"] for entry in trail.entries] == [0, 1, 2, 3, 4]
+    assert trail.length == 5 and trail.files() == [] and trail.size() == 0
+    assert trail.not_written() == {"records": 3, "from": given[5].timestamp,
+                                   "to": given[7].timestamp}
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_trail_with_no_file_writes_its_count_after_a_clear(monkeypatch):
+    monkeypatch.setattr(audit_trail, "_MEMORY_ENTRIES", 5)
+    trail = AuditTrail()
     for number in range(8):
         trail.record("event", {"n": number})
+    counted = trail.not_written()
 
-    assert [entry.details["n"] for entry in trail.entries] == [3, 4, 5, 6, 7]
-    assert trail.length == 5 and trail.files() == [] and trail.size() == 0
+    assert trail.clear() == 5
+
+    assert actions(trail) == [audit_trail.UNWRITTEN, audit_trail.CLEARED]
+    assert trail.entries[0].details == counted and trail.not_written() is None
+    assert trail.verify_integrity() == (True, -1)
 
 
 def test_the_file_and_its_folder_are_made_owner_only_when_a_trail_is_opened(

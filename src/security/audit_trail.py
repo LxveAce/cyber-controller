@@ -35,7 +35,6 @@ import logging
 import os
 import threading
 import time
-from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -58,7 +57,7 @@ UNWRITTEN = "log_not_written"
 _TAIL_BYTES = 64 * 1024
 _MAX_TEXT = 2000        # a recorded text is cut at this length: a record is a line, not a store
 _MAX_REPEAT_KEYS = 256  # more sources than this share one count for each action
-_MEMORY_ENTRIES = 5000  # a trail with no file keeps this many
+_MEMORY_ENTRIES = 5000  # a trail with no file keeps this many, and counts the rest
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -209,7 +208,8 @@ class AuditTrail:
         self._lock = threading.RLock()
         self._persist_path: Path | None = Path(persist_path) if persist_path else None
         self._max_bytes, self._kept_files = max_bytes, kept_files
-        self._memory: deque[AuditEntry] = deque(maxlen=_MEMORY_ENTRIES)
+        self._memory: list[AuditEntry] = []
+        self._unwritten: NotWritten | None = None    # a trail in memory keeps its count here
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -356,12 +356,14 @@ class AuditTrail:
         return _GENESIS_HASH
 
     def _room(self) -> bool:
-        """Whether the file takes another record. At the limit the file becomes ``.1`` and the
+        """Whether the log takes another record. At the limit the file becomes ``.1`` and the
         older ones move up, and the new file's first record continues the chain. When the
-        oldest place is taken nothing is moved: the log is full."""
+        oldest place is taken nothing is moved: the log is full. A trail in memory is full at
+        ``_MEMORY_ENTRIES``."""
         path = self._persist_path
-        assert path is not None
-        if path.stat().st_size < self._max_bytes:
+        if path is None:
+            return len(self._memory) < _MEMORY_ENTRIES
+        if not path.exists() or path.stat().st_size < self._max_bytes:
             return True
         if self._older(self._kept_files).exists():
             return False
@@ -382,7 +384,7 @@ class AuditTrail:
         """What the log counted while it was full and did not write. None when it counted
         nothing."""
         if self._persist_path is None:
-            return None
+            return self._unwritten
         with self._lock:
             path = self._unwritten_path()
             try:
@@ -397,10 +399,16 @@ class AuditTrail:
                 log.debug("The count of records not written is in %s", path)
             return counted
 
-    def _keep_count(self, counted: NotWritten) -> None:
-        # Replaced whole, so a crash leaves the count before or after, never half of it. A new
-        # file in the log's folder is the account's alone, as the folder is.
-        _atomic_write_bytes(self._unwritten_path(), json.dumps(counted).encode("utf-8"))
+    def _keep_count(self, counted: NotWritten | None) -> None:
+        """Keep *counted*, or let the count go when it is None."""
+        if self._persist_path is None:
+            self._unwritten = counted
+        elif counted is None:
+            self._unwritten_path().unlink(missing_ok=True)
+        else:
+            # Replaced whole, so a crash leaves the count before or after, never half of it. A
+            # new file in the log's folder is the account's alone, as the folder is.
+            _atomic_write_bytes(self._unwritten_path(), json.dumps(counted).encode("utf-8"))
 
     @staticmethod
     def _now() -> str:
@@ -419,37 +427,48 @@ class AuditTrail:
     # ── recording ────────────────────────────────────────────────────
 
     def record(self, action: str, details: dict[str, Any] | None = None) -> AuditEntry:
-        """Append a record and return it."""
+        """Append a record and return it. A full log counts it and does not write it, and gives
+        it back all the same."""
         details = _fit(details or {})
         with self._lock:
             if self._persist_path is None:
-                prev = self._memory[-1].entry_hash if self._memory else _GENESIS_HASH
-                entry = AuditEntry(self._now(), action, details, prev)
-                self._memory.append(entry)
-                return entry
+                return self._put(action, details)
             try:
                 with self._locked():
-                    if self._persist_path.exists() and self._persist_path.stat().st_size:
-                        with open(self._persist_path, "rb") as fh:
+                    path = self._persist_path
+                    if path.exists() and path.stat().st_size:
+                        with open(path, "rb") as fh:
                             fh.seek(-1, os.SEEK_END)
                             torn = fh.read(1) != b"\n"
                         if torn:    # another process died in the middle of its append
-                            self._mend_torn_tail(self._persist_path)
-                        if not self._room():
-                            at = self._now()
-                            self._keep_count(_one_more(self.not_written(), at))
-                            return AuditEntry(at, action, details, _GENESIS_HASH)
-                    counted = self.not_written()
-                    if counted is not None:
-                        self._write(self._persist_path, AuditEntry(
-                            self._now(), UNWRITTEN, dict(counted), self._head_hash()))
-                    self._unwritten_path().unlink(missing_ok=True)
-                    entry = AuditEntry(self._now(), action, details, self._head_hash())
-                    self._write(self._persist_path, entry)
-                    return entry
+                            self._mend_torn_tail(path)
+                    return self._put(action, details)
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
                 return AuditEntry(self._now(), action, details, _GENESIS_HASH)
+
+    def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
+        """Append a record when there is room, after the count of those that were not written.
+        Count it when there is none."""
+        if not self._room():
+            at = self._now()
+            self._keep_count(_one_more(self.not_written(), at))
+            return AuditEntry(at, action, details, _GENESIS_HASH)
+        counted = self.not_written()
+        if counted is not None:
+            self._append(UNWRITTEN, dict(counted))
+        self._keep_count(None)
+        return self._append(action, details)
+
+    def _append(self, action: str, details: dict[str, Any]) -> AuditEntry:
+        if self._persist_path is None:
+            entry = AuditEntry(self._now(), action, details,
+                               self._memory[-1].entry_hash if self._memory else _GENESIS_HASH)
+            self._memory.append(entry)
+        else:
+            entry = AuditEntry(self._now(), action, details, self._head_hash())
+            self._write(self._persist_path, entry)
+        return entry
 
     def record_repeat(self, action: str, details: dict[str, Any] | None = None, *,
                       source: str = "") -> AuditEntry | None:
@@ -586,7 +605,8 @@ class AuditTrail:
 
     def clear(self) -> int:
         """Delete every record and start again. Returns how many there were. One record is left,
-        which says that the log was cleared and how many records went."""
+        which says that the log was cleared and how many records went. A trail in memory keeps
+        the count of what it did not write, and writes it before that record."""
         with self._lock:
             if self._persist_path is None:
                 gone = len(self._memory)
