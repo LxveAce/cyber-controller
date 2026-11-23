@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import types
 
+from src.core import safety
 from src.core.handshake import DEFAULT_PROBE_COMMANDS, detect_firmware, learn_vocabulary
+from src.core.quick_commands import quick_commands_for
 from src.protocols import get_protocol, resolve_protocol_name
 from src.protocols.lxveos import _EVENT_MAP, LxveOSProtocol, _decode_caps
 
@@ -248,6 +250,26 @@ def test_command_catalog_full_surface_with_danger_flags():
         "pwnwatch", "blewardrive", "flipper", "meta", "skimmer", "flock", "surveil", "watch",
     ):
         assert cmds[name].danger == "", f"{name} is a passive detector — must be danger-free"
+
+
+def test_stopping_a_portal_or_a_ble_keyboard_asks_nothing():
+    # lxveos_cli.c: `evilportal stop` and `badble stop` end what they started, armed or not.
+    cmds = {c.name: c for c in LxveOSProtocol().get_commands()}
+
+    assert safety.command_danger("evilportal stop", "lxveos") == ""
+    assert safety.command_danger("badble stop", "lxveos") == ""
+    assert (cmds["evilportal stop"].category, cmds["evilportal stop"].description) == (
+        "Offensive", "Stop the evil portal")
+    assert (cmds["badble stop"].category, cmds["badble stop"].description) == (
+        "Offensive", "Stop BLE HID injection")
+    assert {(q.command, q.danger) for q in quick_commands_for("lxveos")} >= {
+        ("evilportal stop", ""), ("badble stop", "")}
+
+
+def test_starting_a_portal_or_a_ble_keyboard_still_reads_lab_only():
+    for line in ("evilportal", "evilportal MyNet", "evilportal karma", "evilportal stopper",
+                 "evilportal stop now", 'badble "STRING hi;ENTER"', "badble stopping"):
+        assert safety.command_danger(line, "lxveos") == "lab-only", line
 
 
 # ── event-line parsing (bridge on -> LXVEOS/1 <type> k=v events) ──
