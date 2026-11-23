@@ -84,6 +84,8 @@ def test_a_finished_scan_is_done_with_hosts_and_output_on_disk(tmp_path, engine)
     assert (folder / "output.txt").read_bytes() == b"found one host\nall done\n"
     assert done.hosts_up == 1 and done.scanner == "Engine 1.0" and done.elapsed_s == 1.5
     assert done.started_at and done.finished_at and done.finished_at >= done.started_at
+    assert (done.saved, done.problem) == (True, "")
+    assert json.loads((folder / "scan.json").read_text("utf-8"))["saved"] is True
     # A new service over the same folder reads it back the same.
     again, progress = ReconService(ScanStore(tmp_path / "scans")).get(started.id)
     assert again.state == "done" and progress is None
@@ -541,15 +543,16 @@ def test_a_cancelled_scan_whose_result_cannot_be_saved_is_kept_as_cancelled(
     assert [h.key for h in kept.hosts] == ["10.0.0.5"]
 
 
-def a_scan_that_ended_and_could_not_be_saved(tmp_path, engine, **kwargs):
+def a_scan_that_ended_and_could_not_be_saved(tmp_path, engine, error=None, **kwargs):
     """A built-in scan that found one host and ended done, with every write of the store
-    refused from then on. Returns the service, the scan's id and the stand-in on the store."""
+    refused from then on, with *error* when one is given. Returns the service, the scan's id
+    and the stand-in on the store."""
     engine.hosts = [host("10.0.0.5", 22)]
     service = make(tmp_path, engine, **kwargs)
     started = start_builtin(service)
     assert engine.entered.wait(5)
     writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
-                         refuse=range(1, 1000))
+                         refuse=range(1, 1000), error=error)
     engine.release.set()
     wait_for(service, started.id, "done")
     return service, started.id, writes
@@ -565,6 +568,20 @@ def test_a_scan_that_could_not_be_saved_has_its_hosts_among_those_that_ended(
     assert unreadable == []
     assert {scan.id: (scan.state, [h.key for h in scan.hosts]) for scan, _seen in found} == {
         scan_id: ("done", ["10.0.0.5"]), other.id: ("done", ["10.0.0.5"])}
+
+
+@pytest.mark.parametrize("error, reason", [
+    (PermissionError(13, "Access is denied", "C:/scans/x/scan.json"), "Access is denied"),
+    (OSError("it broke"), "a system error")])
+def test_a_scan_that_could_not_be_saved_says_so_in_the_words_of_the_system(
+        tmp_path, engine, waits, error, reason):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(
+        tmp_path, engine, error=error)
+    problem = (f"This scan's results could not be saved. The system said: {reason}. "
+               "They are kept until the app closes.")
+
+    for scan in (service.get(scan_id)[0], service.list()[0]):
+        assert (scan.saved, scan.problem) == (False, problem)
 
 
 def test_deleting_a_scan_that_could_not_be_saved_deletes_it_from_memory_too(

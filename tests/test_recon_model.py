@@ -72,13 +72,26 @@ def test_storage_boundary_rejects_wrong_type_or_format(data):
 
 
 @pytest.mark.parametrize("field,value", [("hosts", "wrong"), ("elapsed_s", "fast"),
-                                       ("hosts_up", True), ("warnings", [1])])
+                                       ("hosts_up", True), ("warnings", [1]),
+                                       ("saved", "no"), ("saved", 0), ("problem", 3)])
 def test_storage_boundary_rejects_invalid_field_types(field, value):
     m = import_module("src.core.recon.model")
     data = m.scan_to_json(m.Scan())
     data[field] = value
     with pytest.raises(ValueError):
         m.scan_from_json(data)
+
+
+def test_a_scan_says_whether_it_was_saved_and_what_stopped_it():
+    m = import_module("src.core.recon.model")
+    assert (m.Scan().saved, m.Scan().problem) == (True, "")
+    unsaved = m.Scan(id="20261112-200000-64bf", saved=False, problem="The disk refused it.")
+
+    data = m.scan_to_json(unsaved)
+
+    assert (data["saved"], data["problem"]) == (False, "The disk refused it.")
+    assert m.scan_from_json(data) == unsaved
+    assert m.scan_from_json({"format": 1}).saved is True, "a file made before the field was"
 
 
 def test_host_key_prefers_first_ip_then_mac_then_hostname():

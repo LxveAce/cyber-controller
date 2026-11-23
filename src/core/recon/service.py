@@ -86,6 +86,15 @@ def _seen(held: _Live | _Unsaved) -> tuple[list[Sighting], int]:
     return (survey.sightings, survey.not_kept) if survey else ([], 0)
 
 
+def _not_saved(scan: Scan, error: OSError) -> Scan:
+    """*scan* as it is held when a write of it was refused: with the system's reason, which has
+    no path in it."""
+    reason = error.strerror or "a system error"
+    return replace(scan, saved=False, problem=(
+        f"This scan's results could not be saved. The system said: {reason}. "
+        "They are kept until the app closes."))
+
+
 def _progress(value) -> dict:
     """One shape for both engines. Nmap reports a task with a percentage and the seconds left,
     the built-in engine a bare percentage."""
@@ -369,13 +378,14 @@ class ReconService:
                         self._save_sightings(live)
                         self.store.save(final)
                         break
-                    except OSError:
+                    except OSError as error:
                         if attempt == FINAL_SAVE_TRIES - 1:
                             # On disk it is still "running", with no thread: it would read back
                             # as interrupted, with the hosts of the last save during the run.
                             # What the scan found is kept here instead, as it ended.
                             log.exception("scan %s: the result could not be saved", started.id)
-                            self._unsaved[started.id] = _Unsaved(final, live.survey)
+                            self._unsaved[started.id] = _Unsaved(
+                                _not_saved(final, error), live.survey)
                         else:
                             time.sleep(FINAL_SAVE_PAUSE_S)
             finally:

@@ -31,6 +31,7 @@ from tests.recon_fakes import (  # noqa: E402
     ONE_HOST_XML,
     Engine,
     FakeBoards,
+    StoreWrites,
     ap_row,
     echo,
     host,
@@ -39,6 +40,7 @@ from tests.recon_fakes import (  # noqa: E402
     net_started,
     port_open,
     station_row,
+    waits_not_made,
 )
 
 HDR = {"X-CSRF-Token": "tok"}
@@ -338,6 +340,34 @@ def test_a_built_in_scan_starts_and_is_recorded(rig):
         "targets": "127.0.0.1", "level": "routine"})
     options = rig.first_call()["options"]
     assert options.discovery is True and len(options.ports) > 10
+
+
+def test_a_scan_says_it_was_saved(rig):
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    rig.first_call()
+
+    scan = rig.finish(scan_id)
+
+    assert (scan["saved"], scan["problem"]) == (True, "")
+    assert rig.get("/api/recon/scans").get_json()["scans"][0]["saved"] is True
+
+
+def test_a_scan_that_could_not_be_saved_says_so_and_what_the_system_said(rig, monkeypatch):
+    waits_not_made(monkeypatch)
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    rig.first_call()
+    StoreWrites(rig.service.store, "save", lambda scan, output=None: scan, refuse=range(1, 1000))
+
+    scan = rig.finish(scan_id)
+
+    problem = ("This scan's results could not be saved. The system said: There is not enough "
+               "space on the disk. They are kept until the app closes.")
+    assert (scan["saved"], scan["problem"]) == (False, problem)
+    shown = rig.get("/api/recon/scans").get_json()["scans"]
+    assert [(one["id"], one["saved"], one["problem"]) for one in shown] == [
+        (scan_id, False, problem)]
+    exported = rig.get(f"/api/recon/scans/{scan_id}/export?format=json").get_json()
+    assert (exported["saved"], exported["problem"]) == (False, problem)
 
 
 def test_built_in_options_reach_the_engine(rig):

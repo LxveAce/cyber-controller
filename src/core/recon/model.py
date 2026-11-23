@@ -147,6 +147,10 @@ class Scan:
     pre_scripts: list[Script] = field(default_factory=list)
     post_scripts: list[Script] = field(default_factory=list)
     hosts: list[Host] = field(default_factory=list)
+    #: False for a scan that ended and whose result could not be written: the app holds it in
+    #: memory, and *problem* says why.
+    saved: bool = True
+    problem: str = ""
 
 
 def new_scan_id(now: datetime, rand: bytes) -> str:
@@ -207,7 +211,7 @@ def _decode(annotation, value):
             raise ValueError("The saved scan contains a number outside its range.") from error
         if math.isfinite(number):
             return number
-    elif annotation in {str, int, type(None)} and type(value) is annotation:
+    elif annotation in {str, int, bool, type(None)} and type(value) is annotation:
         return value
     elif annotation is object:
         if value is None or type(value) in {str, int, bool}:
