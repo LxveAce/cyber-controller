@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from src.core import flash_core, flash_engine, qflipper_tool
+from src.core import flash_core, flash_engine, qflipper_tool, tool_process
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests.github_stand_in import serve
 from tests.tool_file_vectors import (
@@ -796,6 +796,13 @@ def test_the_end_of_a_tool_that_was_started_is_said_to_the_progress_by_its_code(
     assert FlashEngine._tool_ended(code, "/usr/bin/tool", None) == outcome
 
 
+def test_the_realtek_runners_own_limit_is_no_silence():
+    """``rtl8720_backend`` ends its tool at a limit on the whole run, also while it prints, and
+    answers -1 then."""
+    assert FlashEngine._tool_ended(-1, "/usr/bin/upload_image_tool_linux", None) == FlashOutcome(
+        False, wrote=True)
+
+
 @pytest.mark.parametrize("code", [0, 1])
 def test_the_end_of_the_realtek_tool_is_said_to_the_progress(rig, monkeypatch, code):
     realtek = RealtekRig(rig, monkeypatch)
@@ -1235,6 +1242,24 @@ def test_a_program_that_could_not_be_started_wrote_nothing(rig, monkeypatch, bac
     said = f"Nothing was written. The program {FOUND[backend]} could not be started."
     assert outcome == refused(said) and heard[-1] == (0, said)
     assert [argv[0] for argv in rig.started] == [FOUND[backend]]
+
+
+@pytest.mark.parametrize("backend", sorted(FOUND))
+def test_a_tool_the_app_ended_for_its_silence_wrote_what_nobody_knows(rig, monkeypatch, backend):
+    """On Windows a tool terminated by the app can return 1. That exit code tells us nothing
+    about bytes written.
+    """
+    all_tools(rig)
+    rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: tool_process.ended_silent(
+        on_line, os.path.basename(argv[0]), tool_process.TOOL_SILENCE))
+
+    outcome, heard = flash_seen(rig, backend)
+
+    said = (f"{os.path.basename(FOUND[backend])} printed nothing for 10 minutes, so the app ended "
+            "it. What it had written to the board is not known.")
+    assert outcome == FlashOutcome(False, message=said, wrote=None, stopped="silent")
+    assert heard[-1] == (0, said)
 
 
 def test_the_runner_says_with_127_that_it_could_not_start_a_program(rig, monkeypatch):
