@@ -1,18 +1,16 @@
-"""Meshtastic telemetry -> canonical metrics bridge.
+"""Meshtastic node -> canonical metrics readings.
 
-Meshtastic's real path is the protobuf stream (``meshtastic_stream``), which keeps every node's
-telemetry — battery, voltage, GPS position, SNR, uptime, hop distance — in its ``nodes`` state. That
-state never flowed into the canonical metrics layer, so a mesh node's battery/position/link didn't
-show on the reformed Dashboard. This module is the missing map: a ``MeshNode`` becomes canonical
-:class:`~src.core.metrics.Reading`s, keyed per node, so a Meshtastic node surfaces
-through the SAME MetricsModel tiles as any serial device.
+The protobuf stream (``meshtastic_stream``) keeps every node's telemetry (battery, voltage, GPS
+position, SNR, uptime, hop distance) in its ``nodes`` state. This module maps a ``MeshNode`` to
+canonical :class:`~src.core.metrics.Reading`s, keyed per node.
 
-- :func:`node_to_readings` — pure: a MeshNode -> Readings (battery / GPS / link SNR / identity).
-- :func:`feed_mesh_node` — push those into a :class:`~src.core.metrics.MetricsModel`.
+- :func:`node_to_readings`: pure, a MeshNode -> Readings (battery / GPS / link SNR / identity).
+  The Mesh card's status (``src.ui.web.mesh_status_api``) reads the owned node's identity and
+  battery through it.
+- :func:`feed_mesh_node`: push those into a :class:`~src.core.metrics.MetricsModel`. Nothing in
+  the app calls it, and no Dashboard tile reads a mesh node.
 
-Read-only: this only maps state the stream already decoded. No send, no channel crypto, no Qt. The
-app wires it from its ``on_event`` handler — on a ``mesh_node`` event, look up the full node in
-``stream.nodes`` (the event dict is lossy) and call :func:`feed_mesh_node`. safety.py untouched.
+Read-only: this only maps state the stream already decoded. No send, no channel crypto, no Qt.
 """
 from __future__ import annotations
 
@@ -38,7 +36,7 @@ def node_to_readings(node: Any, device_source: str = "") -> list[Reading]:
     src = device_source or _node_source(node)
     out: list[Reading] = []
 
-    # DEVICE_INFO — node identity + topology (always emitted so the node appears on the Dashboard).
+    # DEVICE_INFO — node identity + topology (always emitted).
     parts = [_node_name(node)]
     hw = getattr(node, "hw_model_name", "")
     if hw:
@@ -91,6 +89,5 @@ def node_to_readings(node: Any, device_source: str = "") -> list[Reading]:
 
 
 def feed_mesh_node(model: MetricsModel, node: Any, device_source: str = "") -> list[Reading]:
-    """Map *node* + store its readings in *model*, keyed per node. The app calls this on a
-    ``mesh_node`` event (resolve the node from ``stream.nodes`` first). Returns the readings."""
+    """Map *node* + store its readings in *model*, keyed per node. Returns the readings."""
     return [model.update(r) for r in node_to_readings(node, device_source)]

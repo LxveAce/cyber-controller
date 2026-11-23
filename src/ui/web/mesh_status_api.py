@@ -1,19 +1,25 @@
-"""Read-only Meshtastic status workspace API — the owned node's honest status, nothing more.
+"""The status of a connected Meshtastic node, as the Mesh card shows it. Read only.
 
-The reformed DEVICE > Mesh workspace shows the *already-owned* node's identity, battery/external-power, and
-link SNR, and how long ago the node was last heard — distinguishing an unavailable observation from a decoded
-reading. It is strictly read-only: it consumes an INJECTED snapshot provider (the existing caller-owned
-``MeshConnectionSession.snapshot()``), never acquires a session, opens/scans/probes a transport, or mutates any
-model. When no provider is wired (the default production input today) it reports unavailable.
+The hub runs a backend for each connected and identified Meshtastic board and gives its snapshot
+with what the hub knows of the connection (``CrossCommHub.mesh_snapshot``). :func:`status_for`
+picks the port, and :func:`build_status` turns a snapshot into what the card shows of the node
+the board is: its identity, its battery or external power, how many other nodes it knows and
+how many of those it heard directly, its region and preset, and how long ago the app last heard
+from it, by the app's clock. Nothing here opens, probes or writes a connection.
 
-Availability, inventory readiness, transport state, and last-heard time are separate axes read from the ACTUAL
-snapshot envelope. Telemetry is exposed only for an admitted, config-ready node on a healthy transport; a
-missing/failed provider, an unadmitted owner, an unready/resyncing inventory, or a retired/lost/unbound
-transport is an unavailable *observation* — never proof of physical disconnection. Only the owned node is read
-— the row whose validated integer ``num`` equals the validated ``my_node_num``; a neighbor, or a boolean/float
-that only aliases the owner under raw equality, is never selected. Battery ``101`` is external power (not 101%);
-a missing SNR is unknown (not zero). Position/location fields are projected out BEFORE the canonical mapper, so
-a GPS mapping is never attempted; neighbors, channels/config, free text, and raw snapshots are never emitted.
+A snapshot of the hub's backend is admitted once a config burst of its own request was
+confirmed. A snapshot of the managed owner, which has a bootstrap of its own, keeps that
+owner's rule. The node's readings are given only for an admitted, config-ready node on a bound
+connection. Every other case is ``available: false`` with a reason and its words in
+``message``, never proof that the board was unplugged. Only the owned node is read: the row
+whose validated integer ``num`` equals the validated ``my_node_num``. A neighbour, or a value
+that only aliases the owner under raw equality, is never selected. Battery ``101`` is external
+power, not 101 %.
+
+What the node does not measure is not shown: it records no signal of its own, and it stamps
+its own row by its own clock, 0 when it has no time from the network. Position fields are
+projected out before the mapper. Other nodes are only counted: no neighbour's identity, no
+channel, no key and no raw snapshot is ever in an answer.
 """
 from __future__ import annotations
 
@@ -72,11 +78,11 @@ def _node_id(value: Any) -> Optional[int]:
     id and each candidate row id BEFORE they are compared, so a malformed row is never selected as the owner."""
     return value if type(value) is int and 0 <= value <= 0xFFFFFFFF else None
 
-# The allowed identity/battery/link node fields are projected + value-validated in _project_node below.
+# The allowed identity/battery node fields are projected + value-validated in _project_node below.
 # Location fields (latitude/longitude/altitude and the computed has_position) are deliberately never copied, so
 # the canonical mapper's GPS branch is unreachable and a malformed coordinate can never crash the read. Note:
 # asdict(MeshNode) serialises raw fields only — the computed hw_model_name/role_label/has_position are NOT
-# present, so identity is the reported name, never invented hardware/role facts.
+# present, so the name is the reported name. The hardware is named from the reported model code.
 
 
 class _AttrNode:
@@ -93,9 +99,10 @@ class _AttrNode:
 
 
 def _project_node(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Project the allowed identity/battery/link fields AND validate each value to a finite in-domain scalar
-    (location dropped entirely). A malformed value (nested dict/list, non-finite, bool, out-of-domain) becomes
-    ``None`` so the canonical mapper emits unknown for it — it is never passed through or stringified."""
+    """Project the allowed identity/battery fields AND validate each value to a finite in-domain
+    scalar (location dropped entirely). A malformed value (nested dict/list, non-finite, bool,
+    out-of-domain) becomes ``None`` so the canonical mapper emits unknown for it — it is never
+    passed through or stringified."""
     out: Dict[str, Any] = {}
     out["num"] = _whole_number(row.get("num"))
     for key in ("node_id", "long_name", "short_name"):

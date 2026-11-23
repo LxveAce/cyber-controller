@@ -98,6 +98,13 @@ def test_no_node_and_no_hub_say_so(mesh_app):
     assert (r["reason"], r["message"]) == ("not-a-mesh-port", NOT_A_MESH_PORT)
 
 
+def test_the_readme_says_what_the_card_shows(repo_root):
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in readme.splitlines() if line.startswith("| **Mesh status card** |"))
+    assert "link SNR" not in row and "no production transport provider" not in row
+    assert "Messages are not in it" in row
+
+
 def test_the_route_needs_a_signed_in_session_and_writes_nothing(mesh_app):
     app, client, hub = mesh_app
     conn = _plug(hub, "COM-MESH")
