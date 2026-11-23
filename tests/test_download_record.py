@@ -108,7 +108,10 @@ def test_a_record_is_kept_to_the_account(monkeypatch):
 
     of_build(build())
 
-    assert secured[-1] == "fw.bin.meta"
+    # It is kept to the account while it still lies beside the arriving file, before either
+    # has its name, and stays so when it gets its name.
+    arriving, record = secured[-2:]
+    assert re.fullmatch(r"[0-9a-f]{16}\.part", arriving) and record == arriving + ".meta"
 
 
 def test_the_record_of_a_member_names_the_archive_it_was_taken_out_of(monkeypatch):
@@ -466,7 +469,14 @@ def test_a_download_whose_record_is_written_and_cannot_be_kept_leaves_no_record(
 
 def test_a_download_that_cannot_be_removed_does_not_keep_its_record_with_it(monkeypatch):
     serve(monkeypatch, {FILE: BODY})
-    a_record_that_cannot_be_kept_to_the_account(monkeypatch)
+    replace = os.replace
+
+    def no_record_in_its_place(source, target):
+        if target.endswith(".meta"):
+            raise PermissionError(errno.EACCES, "Access is denied")
+        replace(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", no_record_in_its_place)
     remove = os.remove
 
     def held(path):
@@ -530,3 +540,90 @@ def test_a_name_that_only_looks_like_one_of_those_is_kept(monkeypatch, name):
     path = flash_core.download_to(address, flash_core.cache_dir(), name, lambda line: None)
 
     assert Path(path).read_bytes() == BODY and in_the_store() == sorted([name, name + ".meta"])
+
+
+# -- the older file and its record, or the newer file and its record --------------------------------
+
+NEWER = b"THE FILE OF THE NEXT RELEASE" * 100
+
+
+def a_file_kept_before(monkeypatch) -> tuple:
+    """fw.bin as a release listed it, with its record, and then the release of the next day."""
+    serve(monkeypatch, {FILE: BODY})
+    path = of_build(build(digest=DIGEST))
+    serve(monkeypatch, {FILE: NEWER})
+    return path, Path(path + ".meta").read_bytes()
+
+
+def refused_on(monkeypatch, step: str) -> None:
+    """Let the system refuse one *step* of a download: the writing of its record, or putting
+    the file or the record in its place, or moving aside the file that had the name."""
+    real_open, real_replace, refusals = open, os.replace, []
+
+    def no_record(path, how="r", **more):
+        if str(path).endswith(".meta") and "w" in how:
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real_open(path, how, **more)
+
+    def refuses(source, target):
+        refused = {"the file": target.endswith("fw.bin"),
+                   "the record": target.endswith("fw.bin.meta"),
+                   "the older file": source.endswith("fw.bin")}[step]
+        if refused and not refusals:
+            refusals.append(step)
+            raise OSError(errno.ENOSPC, "No space left on device", source, None, target)
+        real_replace(source, target)
+
+    if step == "the writing":
+        monkeypatch.setattr(downloads, "open", no_record, raising=False)
+    else:
+        monkeypatch.setattr(downloads.os, "replace", refuses)
+
+
+@pytest.mark.parametrize("step", ["the writing", "the file", "the record", "the older file"])
+def test_a_step_that_fails_leaves_the_older_file_with_its_older_record(monkeypatch, step):
+    path, record = a_file_kept_before(monkeypatch)
+    refused_on(monkeypatch, step)
+    flash_core._downloaded_paths.clear()
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(digest="sha256:" + sha256(NEWER)))
+
+    assert str(refused.value) == ("Nothing was written. fw.bin could not be kept on this "
+                                  "computer. The system said: No space left on device.")
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert Path(path).read_bytes() == BODY and Path(path + ".meta").read_bytes() == record
+
+
+@pytest.mark.parametrize("step", ["the writing", "the file", "the record"])
+def test_a_step_that_fails_with_no_older_file_leaves_nothing(monkeypatch, step):
+    serve(monkeypatch, {FILE: NEWER})
+    refused_on(monkeypatch, step)
+
+    with pytest.raises(Refused):
+        of_build(build())
+
+    assert in_the_store() == []
+
+
+def test_a_newer_file_takes_its_place_with_its_newer_record(monkeypatch):
+    path, _record = a_file_kept_before(monkeypatch)
+    flash_core._downloaded_paths.clear()
+
+    of_build(build(digest="sha256:" + sha256(NEWER)))
+
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert Path(path).read_bytes() == NEWER
+    assert downloads.record_of(path).sha256 == sha256(NEWER)
+
+
+@pytest.mark.parametrize("age, removed", [(3500, False), (3700, True)])
+def test_the_record_an_interrupted_download_left_is_removed_with_it(monkeypatch, age, removed):
+    left = Path(downloads.folder(), "00112233445566aa.part.meta")
+    left.write_text("address=x\n", encoding="utf-8")
+    os.utime(left, (left.stat().st_mtime - age, left.stat().st_mtime - age))
+    serve(monkeypatch, {FILE: BODY})
+
+    of_build(build())
+
+    assert left.exists() is not removed

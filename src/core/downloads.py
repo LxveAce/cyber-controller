@@ -44,8 +44,9 @@ MOST_JSON_BYTES = 4 * MIB
 MOST_KEPT_BYTES = 2048 * MIB
 
 _PIECE_BYTES = 64 * 1024
-#: What a download is called while it arrives. It is no kept download until it is whole.
-_ARRIVING = re.compile(r"[0-9a-f]{16}\.part")
+#: What a download is called while it arrives, and its record beside it. It is no kept
+#: download until it is whole and in its place.
+_ARRIVING = re.compile(r"[0-9a-f]{16}\.part(\.meta)?")
 #: How long what an interrupted download left is kept before the next download removes it.
 _ARRIVING_KEPT_SECONDS = 3600
 #: How often a download that is still arriving says how much has come.
@@ -366,15 +367,17 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     ``MOST_KEPT_BYTES`` for all its folder keeps, the file whose place it takes left out.
 
     The bytes go into a file of another name in the same folder, for the person's account
-    only, and that file gets the name once every byte has come. It takes the place of a file
-    that has the name already. In the store the record is then written beside it: *address*,
-    what arrived, and what was *said*. A download that is refused, or that fails on its way,
-    leaves nothing. What an interrupted one left more than an hour ago is removed first, before
-    the room is counted, so that it takes none.
+    only. In the store its record is written beside it under that name: *address*, what
+    arrived, and what was *said*. Once every byte has come, the file and its record get their
+    names and take the places of the file that has the name already and of its record
+    (``_put_in_place``). A download that is refused, or that fails on its way, leaves nothing,
+    and the file kept before stays with its own record. What an interrupted one left more than
+    an hour ago is removed first, before the room is counted, so that it takes none.
 
     Raises ``Refused`` for a download over a limit, for one that is not as long as it was
     listed or declared, for one that has not the digest the release lists for it or the
-    SHA-256 its profile pins, and for what the disk does not let be done. What the network raises goes on as it is.
+    SHA-256 its profile pins, and for what the disk does not let be done. What the network
+    raises goes on as it is.
     """
     folder_, name = os.path.split(path)
     recorded = keeps_records(folder_)
@@ -384,8 +387,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     room = _room(folder_, name)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
-    arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
-    not_to_be_left = [arriving]
+    arriving = _arriving_in(folder_)
     try:
         with source() as answer:
             out = _on_disk(name, open, arriving, "wb")
@@ -405,24 +407,52 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         # they kept is counted again, and what is still arriving beside it as well.
         if size > _room(folder_, name, os.path.basename(arriving)):
             raise Refused(_over_the_whole(name))
-        try:
-            os.replace(arriving, path)
-        except PermissionError as exc:
-            # Windows does not put a file in the place of one that a program has open, and a
-            # tool that writes a kept download to a board has it open for as long as it runs.
-            raise Refused(_in_use(name)) from exc
-        except OSError as exc:
-            raise Refused(_not_kept(name, exc.strerror)) from exc
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive)
         if recorded:
-            not_to_be_left = [path, path + _RECORD]
-            _on_disk(name, _write_record, path, record)
+            _on_disk(name, _write_record, arriving, record)
+        try:
+            _put_in_place(arriving, path, recorded)
+        except PermissionError as exc:
+            # Windows does not move a file that a program has open, and a tool that writes a
+            # kept download to a board has it open for as long as it runs.
+            raise Refused(_in_use(name)) from exc
+        except OSError as exc:
+            raise Refused(_not_kept(name, exc.strerror)) from exc
     except BaseException:
-        for left in not_to_be_left:
-            try:
+        for left in (arriving, arriving + _RECORD):
+            with contextlib.suppress(OSError):
                 os.remove(left)
-            except OSError:
-                pass
         raise
     return record
+
+
+def _arriving_in(folder_: str) -> str:
+    """A name in *folder_* for a file that is not in its place yet: one that arrives, or one
+    that is moved aside while another takes its place."""
+    return os.path.join(folder_, secrets.token_hex(8) + ".part")
+
+
+def _put_in_place(arriving: str, path: str, recorded: bool) -> None:
+    """Give the download at *arriving* the name *path*, and where records are kept its record
+    the name of *path*'s record. Both take their places, or neither: a file that has the name
+    already is moved aside first, and when a later step fails it is put back, where its own
+    record still lies beside it."""
+    had = os.path.isfile(path)
+    aside = _arriving_in(os.path.dirname(path))
+    if had:
+        os.replace(path, aside)
+    try:
+        os.replace(arriving, path)
+        if recorded:
+            os.replace(arriving + _RECORD, path + _RECORD)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            if had:
+                os.replace(aside, path)
+            else:
+                os.remove(path)
+        raise
+    if had:
+        with contextlib.suppress(OSError):
+            os.remove(aside)
