@@ -28,6 +28,13 @@ def test_the_gate_log_line_of_a_disarm_reads_safe():
     assert _arm_state(DISARMED_LOG) == "safe"
 
 
+def test_arm_on_an_armed_board_reads_armed_though_it_names_disarm():
+    assert _arm_state(
+        "already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
+        "(also auto-disarms after inactivity)."
+    ) == "armed"
+
+
 def test_a_refused_attack_says_nothing_of_the_arm_state():
     assert _arm_state(NOT_PERMITTED) is None
 
