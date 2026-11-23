@@ -169,6 +169,36 @@ def test_source_only_and_local_file_profiles_are_unavailable():
     assert "file" in _reason("custom") and "file" in _reason("esp_at")
 
 
+NOT_FIXED = ("The firmware is not published as a fixed version yet, so there is nothing to "
+             "download.")
+WHICH_FILE = "The app cannot tell which file of the release to download for this firmware."
+EVERY_TOOL = tuple(WORKSPACE_BACKENDS) + ("adb", "sd", "cc2538_bsl", "nrf_dfu", "hackrf_spiflash")
+
+
+def test_a_firmware_that_is_not_published_as_a_fixed_version_says_so_first():
+    for installed in ((), EVERY_TOOL):
+        assert _reason("nrf802154_sniffer", installed) == NOT_FIXED
+        assert _reason("bluestress", installed) == NOT_FIXED
+
+
+def test_a_profile_that_cannot_tell_which_file_says_so_before_its_backend():
+    """A backend the workspace drives, and one it does not: the profile goes first."""
+    for backend in ("esptool", "cc2538_bsl"):
+        profile = {"id": "fw", "backend": backend, "resolver": "github_release",
+                   "resolver_params": {"api_url": "https://x/releases/latest",
+                                       "chip_map": {"cc2652p1": "fw_cc2652p1.hex"}}}
+        assert workspace_flash_reason(profile, lambda _backend: True) == WHICH_FILE, backend
+
+
+def test_a_profile_that_can_look_for_its_file_is_said_no_more_of_than_before():
+    profile = {"id": "fw", "backend": "cc2538_bsl", "resolver": "github_release",
+               "resolver_params": {"api_url": "https://x/releases/latest",
+                                   "chip_map": {"strategy": "fixed", "chip": "cc2652p1"}}}
+
+    assert workspace_flash_reason(profile, lambda _backend: True) == (
+        "Flashing with cc2538-bsl is not available in the workspace yet.")
+
+
 def test_every_reason_is_a_plain_sentence():
     for path in sorted(PROFILES_DIR.glob("*.json")):
         reason = workspace_flash_reason(profile_loader.load_rich(path), lambda backend: False)
