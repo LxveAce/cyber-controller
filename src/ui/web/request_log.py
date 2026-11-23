@@ -11,6 +11,14 @@ from flask import Flask, Response, request
 
 log = logging.getLogger(__name__)
 
+#: The methods written as they came. Any other is a word the client chose, and could carry a
+#: control code or a line of its own into the console, the log file and the recent-log buffer.
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+def _method() -> str:
+    return request.method if request.method in _METHODS else "OTHER"
+
 
 def _rule() -> str:
     return request.url_rule.rule if request.url_rule is not None else "(no route)"
@@ -34,11 +42,11 @@ def register(app: Flask) -> None:
         # The page polls all the time. A request that ended well would push the lines that
         # matter out of the recent-log buffer, so it is written only when DEBUG is asked for.
         level = logging.INFO if response.status_code >= 400 else logging.DEBUG
-        log.log(level, "%s %s %s %s", request.method, _rule(), response.status_code, _where())
+        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code, _where())
         return response
 
     # Flask's own writes the path, with its values.
     def log_exception(exc_info) -> None:
-        app.logger.error("Exception on %s [%s]", _rule(), request.method, exc_info=exc_info)
+        app.logger.error("Exception on %s [%s]", _rule(), _method(), exc_info=exc_info)
 
     app.log_exception = log_exception

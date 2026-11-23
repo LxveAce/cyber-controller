@@ -135,6 +135,21 @@ def test_a_request_that_matched_no_route_is_written_without_its_path(app, lines)
     assert "Home-Net-5G" not in everything(lines) and "37.1234" not in everything(lines)
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+def test_a_method_of_http_is_written_as_it_came(app, lines, method):
+    signed_in(app).open("/no-such-page", method=method)
+
+    assert request_lines(lines) == [(logging.INFO, f"{method} (no route) 404 here")]
+
+
+@pytest.mark.parametrize("method", ["\x1b[2J", "\x1b[1A\x1b[2K", "GET\nINFO forged", "BREW"])
+def test_any_other_method_is_written_as_other_and_not_as_the_client_sent_it(app, lines, method):
+    signed_in(app).open("/no-such-page", method=method)
+
+    assert request_lines(lines) == [(logging.INFO, "OTHER (no route) 404 here")]
+    assert "\x1b" not in everything(lines) and "forged" not in everything(lines)
+
+
 @pytest.mark.parametrize("status, level", [(399, logging.DEBUG), (400, logging.INFO)])
 def test_a_status_of_400_or_more_is_written_at_info_and_one_below_at_debug(app, lines, status,
                                                                             level):
@@ -159,3 +174,14 @@ def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
     assert error.exc_info[0] is RuntimeError, "the traceback is written with it"
     assert "Home-Net-5G" not in everything(lines)
     assert request_lines(lines) == [(logging.INFO, "POST /boom/<value> 500 here")]
+
+
+def test_an_unhandled_exception_of_another_method_names_it_other(app, lines):
+    @app.route("/brew/<value>", methods=["\x1b[2J"])
+    def brew(value):
+        raise RuntimeError("it went wrong")
+
+    assert signed_in(app).open("/brew/pot", method="\x1b[2J").status_code == 500
+    (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
+    assert error.getMessage() == "Exception on /brew/<value> [OTHER]"
+    assert "\x1b" not in everything(lines)
