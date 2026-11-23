@@ -17,10 +17,12 @@ from src.protocols.lxveos import LxveOSProtocol
 DISARMED = "disarmed — state SAFE. Offensive TX not permitted."
 # lxveos_arm.c:99  ESP_LOGW(TAG, "disarmed"); with TAG "lxveos_arm" (:14)
 DISARMED_LOG = "W (48211) lxveos_arm: disarmed"
-# lxveos_cli.c:1891  printf("ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout.\n");
+# lxveos_cli.c:1891
+#   printf("ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout.\n");
 ARMED = "ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout."
-# lxveos_cli.c:1904  printf("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
-#                           "(also auto-disarms after inactivity).\n");
+# lxveos_cli.c:1904
+#   printf("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
+#          "(also auto-disarms after inactivity).\n");
 ALREADY_ARMED = ("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
                  "(also auto-disarms after inactivity).")
 # lxveos_arm.c:92  ESP_LOGW(TAG, "ARMED — offensive TX permitted until disarm/timeout");
@@ -31,10 +33,13 @@ FAILED = "arm confirm failed ({}) — state now {}. Re-run 'arm' to start over."
 REQUESTED = "arm requested. Confirm within 30s:  arm 3735928559"
 # lxveos_cli.c:1881  printf("arm state: %s\n", lxveos_arm_state_name(lxveos_arm_state()));
 ASKED = "arm state: {}"
-# lxveos_cli.c:1872  printf("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) — nothing to arm.\n");
+# lxveos_cli.c:1872
+#   printf("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set)"
+#          " — nothing to arm.\n");   (one string in the source, cut here at 100 columns)
 COMPILED_OUT = ("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) "
                 "— nothing to arm.")
-# lxveos_cli.c:2000  printf("offensive TX not permitted — run 'arm' first (this is an offensive-TX op).\n");
+# lxveos_cli.c:2000
+#   printf("offensive TX not permitted — run 'arm' first (this is an offensive-TX op).\n");
 NOT_PERMITTED = "offensive TX not permitted — run 'arm' first (this is an offensive-TX op)."
 # lxveos_cli.c:2924  .help = "Hard-disarm: return to SAFE (offensive TX not permitted)"
 DISARM_HELP = "Hard-disarm: return to SAFE (offensive TX not permitted)"
@@ -152,8 +157,10 @@ def test_an_armed_board_that_prints_its_disarm_reads_safe():
 #   :474  scan:   printf("  %-32s %4ddB %3u %-8s %02x:%02x:%02x:%02x:%02x:%02x\n", ssid, ...)
 #   :777  probes: printf("  "); the probed name, control bytes as '.', padded to 32 (:780-786);
 #   :787          printf(" %5u %4ddB\n", (unsigned)pr[i].count, pr[i].rssi)
-#   :2007 karma:  printf("karma AP up as \"%s\" — captive login at http://192.168.4.1/ (armed)\n", chosen)
-#   :2027 portal: printf("evil-portal up: OPEN AP \"%s\" — captive login at http://192.168.4.1/  (armed)\n",
+#   :2007 karma:  printf("karma AP up as \"%s\" — captive login at http://192.168.4.1/ (armed)\n",
+#                        chosen)
+#   :2027 portal: printf("evil-portal up: OPEN AP \"%s\" — captive login at http://192.168.4.1/
+#                        (armed)\n", ssid) with two blanks before "(armed)"
 #   :1944 creds:  printf("  user='%s' pass='%s'\n", user, pass)
 def _carrying(words: str) -> tuple:
     return (
