@@ -1,11 +1,5 @@
-"""Marauder 'Deauth Client' must be offered once the client's AP has been scanned.
-
-Marauder deauth is AP-scoped (`select -a {index}`), and its client_found event carried no index, so the
-"Deauth Client" action was always dropped by the ActionResolver. The client is now routed through its own
-AP's scan ordinal (attached only when that AP was seen this scan), so the action resolves and selects the
-client's AP; an unseen AP still yields no index and the action is dropped (never fired on a wrong AP).
-
-End-to-end: real parser -> TargetIngestor._event_to_target -> ActionResolver.resolve.
+"""A client record has no index. If its access point is absent from the board's list, the app must
+never guess a number.
 """
 
 from __future__ import annotations
@@ -31,7 +25,7 @@ def test_client_deauth_offered_after_ap_seen():
     t = TargetIngestor._event_to_target(ev, "COM3")
     assert t.extra.get("index") == 0
     actions = _resolve("COM3", t)["COM3"]
-    deauth = next(a for a in actions if a.name == "Deauth Client")
+    deauth = next(a for a in actions if a.name == "Deauth Client's AP")
     assert deauth.pre_commands == ["select -a 0"]
 
 
@@ -42,5 +36,5 @@ def test_client_deauth_dropped_when_ap_unseen():
     t = TargetIngestor._event_to_target(ev, "COM3")
     assert "index" not in t.extra
     names = [a.name for a in _resolve("COM3", t).get("COM3", [])]
-    assert "Deauth Client" not in names
+    assert "Deauth Client's AP" not in names
     assert "Track Client" in names
