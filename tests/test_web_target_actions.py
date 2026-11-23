@@ -565,3 +565,77 @@ def test_a_target_action_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
 
     assert conn.wire == ["select -a 3\n", "attack -t deauth\n"]
     assert recorder.recording_status()["steps"] == 0
+
+
+# -- the record -------------------------------------------------------------------------------
+
+def records(ws):
+    return [details for action, details in ws.audit.records if action == "target_action"]
+
+
+def test_a_run_that_wrote_is_recorded_once_with_every_line(ws):
+    ws.board()
+    ws.start()
+    key = ws.found()
+
+    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 200
+
+    [record] = records(ws)
+    assert {name: value for name, value in record.items() if name != "ip"} == {
+        "command": "select -a 3 ; attack -t deauth", "user": None, "port": "COM7",
+        "target": key, "name": "Deauth AP", "offensive": True, "written": 2, "of": 2}
+
+
+def test_a_safe_run_is_recorded_as_not_offensive(ws):
+    ws.board()
+    ws.start()
+
+    ws.post("/api/targets/action", run_body(ws.found(), action="Sniff PMKID", lines=PMKID))
+
+    [record] = records(ws)
+    assert (record["command"], record["offensive"]) == ("channel -s 6 ; sniffpmkid", False)
+
+
+def test_a_run_that_wrote_nothing_is_not_recorded(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+
+    ws.post("/api/targets/action", run_body(key))
+    ws.post("/api/targets/action", run_body(key, lines=["select -a 5", "attack -t deauth"],
+                                            confirm=True))
+    conn.emit(PROMPT_LINE)
+    ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    assert records(ws) == []
+
+
+def test_a_run_cut_off_part_way_is_recorded_with_how_many_went(ws):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    swap_after_first_line(ws, conn)
+
+    ws.post("/api/targets/action", run_body(key, confirm=True))
+
+    [record] = records(ws)
+    assert (record["written"], record["of"]) == (1, 2)
+    assert "unknown" not in record
+
+
+@pytest.mark.parametrize("seen", [0, 1], ids=["at the first line", "at the second line"])
+def test_a_run_that_cannot_tell_is_recorded_as_not_known(ws, seen):
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    if seen:
+        fail_after_first_line(conn, OSError("The port went away"))
+    else:
+        def write(_text):
+            raise OSError("The port went away")
+        conn.write = write
+
+    assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 502
+
+    [record] = records(ws)
+    assert (record["written"], record["of"], record["unknown"]) == (seen, 2, True)

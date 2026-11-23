@@ -294,7 +294,7 @@ def test_a_failed_sign_in_under_the_right_name_records_the_name(home, rig):
 # -- the card's words ---------------------------------------------------------------------------
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
-WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_audit_command|\brecord|audit_trail\.note)'
+WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecord|audit_trail\.note)'
                     r'\(\s*"([a-z_0-9]+)"')
 
 

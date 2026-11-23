@@ -471,3 +471,21 @@ test('the page gives the card its place, for every user, and reads it again when
   for (const name of ['activity-summary', 'activity-checked', 'activity-current', 'activity-scroll', 'activity-records',
     'activity-when', 'activity-what']) assert.ok(css.includes('.' + name), name);
 });
+
+// -- a target action ---------------------------------------------------------------------------------
+
+test('a target action says what ran where, and how far a run that was cut off got', () => {
+  const ran = { port: 'COM7', target: 'ap:AA:BB:CC:DD:EE:01', name: 'Deauth AP',
+    command: 'select -a 3 ; attack -t deauth', offensive: true };
+  assert.equal(says('target_action', { ...ran, written: 2, of: 2 }),
+    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7.');
+  assert.equal(says('target_action', { ...ran, written: 1, of: 2 }),
+    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. Only 1 of 2 commands were sent.');
+  assert.equal(says('target_action', { ...ran, written: 1, of: 2, unknown: true }),
+    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. 1 of 2 commands were sent, and the app ' +
+    'cannot tell whether the next one reached the board.');
+  assert.equal(says('target_action', { ...ran, written: 0, of: 2, unknown: true }),
+    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. 0 of 2 commands were sent, and the app ' +
+    'cannot tell whether the next one reached the board.');
+  assert.equal(says('target_action', {}), 'Ran an action.');
+});

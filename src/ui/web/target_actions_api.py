@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 
 from src.core import safety
 from src.core.action_resolver import ActionRun, OfferedAction, PortActions, run_target_action
@@ -99,15 +99,17 @@ def _board(offer: PortActions) -> dict:
 
 
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
-             body: Callable[[], dict], limited: Callable[[], bool],
+             body: Callable[[], dict], audit_command: Callable[..., None],
+             limited: Callable[[], bool],
              known_port: Callable[[str], bool], busy: Callable[[str], bool],
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
              gated: Callable[[str], tuple[int, dict]], max_line: int) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
-    device layer, or ``None``. *busy* says whether a flash holds a port. *confirmed* reads the
-    consent of a request, *confirm_body* says what is asked, and *gated* answers for a board at
-    its Dead Man's Switch prompt, as every web send does."""
+    device layer, or ``None``. *audit_command* records what went to a board, without a password
+    in it. *busy* says whether a flash holds a port. *confirmed* reads the consent of a request,
+    *confirm_body* says what is asked, and *gated* answers for a board at its Dead Man's Switch
+    prompt, as every web send does."""
 
     def layer():
         """The device layer, or the answer that says why there is none to act with."""
@@ -176,4 +178,11 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         run = run_target_action(
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
             confirmed=confirmed(data), settings=load_settings(), busy=busy, bus=found.bus)
+        # A line whose write the app cannot be sure of may be on the board, so it is recorded.
+        if run.written or run.outcome == "unknown":
+            unknown = {"unknown": True} if run.outcome == "unknown" else {}
+            audit_command("target_action", as_one(run.lines), user=session.get("user"),
+                          port=port, target=target.key, name=run.name,
+                          offensive=bool(run.danger), written=run.written, of=len(run.lines),
+                          **unknown)
         return answer(run, found.dm.gate(port) is not None)

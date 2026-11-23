@@ -619,7 +619,7 @@ def create_app(
     from src.ui.web import target_actions_api
     target_actions_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
-        requires_csrf=requires_csrf, body=lambda: _json_body(),
+        requires_csrf=requires_csrf, body=lambda: _json_body(), audit_command=_audit_command,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
         load_settings=lambda: app_settings.load_settings(),
