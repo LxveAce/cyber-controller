@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 import re
 import threading
-import time
 
 import pytest
 
@@ -127,13 +126,18 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
             raise
 
     real_set_aside = S._set_aside
+    both_set_aside = threading.Barrier(2)
 
-    def slowly():
-        time.sleep(0.3)
+    def together():
+        """Let a second caller that is also about to set the file aside meet the first."""
+        try:
+            both_set_aside.wait(1)
+        except threading.BrokenBarrierError:
+            pass
         real_set_aside()
 
     monkeypatch.setattr(S.json, "load", load)
-    monkeypatch.setattr(S, "_set_aside", slowly)
+    monkeypatch.setattr(S, "_set_aside", together)
     loaded = []
 
     def call():
@@ -149,6 +153,27 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
     S.save_settings(loaded[0])  # the second caller found the file gone, and left nothing to refuse
+
+
+def test_a_save_that_comes_while_the_file_is_set_aside_waits_and_is_not_set_aside_itself(
+        path, monkeypatch):
+    path.write_bytes(GARBAGE)
+    real_set_aside = S._set_aside
+    saver = threading.Thread(target=lambda: S.save_settings({"serial": {"default_baud": 9600}}))
+
+    def with_a_save_coming():
+        saver.start()
+        saver.join(0.5)  # a save that has the lock to wait for is not done by now
+        real_set_aside()
+
+    monkeypatch.setattr(S, "_set_aside", with_a_save_coming)
+
+    S.load_settings()
+    saver.join(5)
+
+    assert path.is_file() and S.load_settings()["serial"]["default_baud"] == 9600
+    (kept,) = kept_beside(path)
+    assert kept.read_bytes() == GARBAGE
 
 
 def test_a_good_file_written_after_another_caller_read_the_garbage_is_not_set_aside(

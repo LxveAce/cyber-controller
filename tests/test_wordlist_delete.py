@@ -106,17 +106,17 @@ def test_a_name_with_a_colon_in_it_is_refused_before_the_system_is_asked(
     assert asked == []
 
 
-def test_a_link_is_no_file_of_the_folder_and_what_it_points_at_stays(folder, tmp_path):
-    target = tmp_path / "elsewhere.txt"
-    target.write_text("one\n", encoding="utf-8")
-    try:
-        os.symlink(target, folder / "linked.txt")
-    except (OSError, NotImplementedError):
-        pytest.skip("this account may not make a link")
+def test_a_link_is_no_file_of_the_folder_and_what_it_points_at_stays(folder, monkeypatch):
+    """Making a link takes a right that an account may not have, so the system says that the
+    file is one."""
+    (folder / "linked.txt").write_text("one\n", encoding="utf-8")
+    real_islink = os.path.islink
+    monkeypatch.setattr(os.path, "islink",
+                        lambda path: os.path.basename(path) == "linked.txt" or real_islink(path))
 
     assert wl.delete_installed("linked.txt") is False
 
-    assert os.path.islink(folder / "linked.txt") and target.read_text("utf-8") == "one\n"
+    assert (folder / "linked.txt").read_text("utf-8") == "one\n"
 
 
 def test_a_bundled_list_is_never_in_the_folder_and_is_never_deleted(folder):
