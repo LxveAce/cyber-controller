@@ -168,13 +168,17 @@ def build_status(provider: Optional[Callable[[], Any]], *, now: Any) -> Dict[str
         return _unavailable("transport-retired", now, transport)
     if not transport_healthy:
         return _unavailable("transport-uncertain", now, transport)
-    boot = snap.get("bootstrap_status")
-    admitted = bool(boot.get("publication_admitted")) if isinstance(boot, dict) else False
-    if not admitted:
-        return _unavailable("owner-not-admitted", now, transport)
     cfg = snap.get("config_status")
     if not isinstance(cfg, dict):
         cfg = {}
+    # For a standalone hub, confirming its own config request admits the node.
+    if "bootstrap_status" in snap:
+        boot = snap["bootstrap_status"]
+        admitted = isinstance(boot, dict) and bool(boot.get("publication_admitted"))
+    else:
+        admitted = cfg.get("inventory_confirmed") is True
+    if not admitted:
+        return _unavailable("owner-not-admitted", now, transport)
     config_ready = (bool(snap.get("config_complete")) and cfg.get("state") == "ready"
                     and not cfg.get("inventory_stale") and not cfg.get("resync_required"))
     if not config_ready:
