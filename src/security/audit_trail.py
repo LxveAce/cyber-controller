@@ -17,7 +17,9 @@ started, whose first record continues the chain from the last hash of the file b
 ``KEPT_FILES`` old files are there and the file is at its limit, the log is full: no file is
 deleted, and nothing more is written. What is not written is counted in ``<name>.unwritten``,
 and the action it would have recorded goes ahead. The first record written once there is room
-again comes after one that says how many were not written, and between which times.
+again comes after one that says how many were not written, and between which times. Room comes
+back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
+the log.
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -163,6 +165,22 @@ def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
     if counted is None:
         return {"records": 1, "from": at, "to": at}
     return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
+
+
+class NoSuchFile(LookupError):
+    """No file of the activity log has the name that was given."""
+
+
+class TheCurrentFile(ValueError):
+    """The file the activity log is writing now is removed only by a clear."""
+
+
+class NotTheOldest(ValueError):
+    """Only the oldest older file of the activity log is deleted by itself. *oldest* names it."""
+
+    def __init__(self, oldest: str) -> None:
+        super().__init__(oldest)
+        self.oldest = oldest
 
 
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
@@ -602,6 +620,32 @@ class AuditTrail:
                     return False, idx
                 expected_prev = entry.entry_hash
             return True, -1
+
+    def delete_oldest(self, name: str) -> int:
+        """Delete the older file called *name*, and give the number of records it held. Only
+        the oldest is deleted, so that the chain of the files that are left still checks from
+        their first record on.
+
+        Raises:
+            NoSuchFile: no file of the log has that name.
+            TheCurrentFile: it is the file the log is writing now, which only a clear removes.
+            NotTheOldest: an older file than this one is there.
+            OSError: the system did not let the file go. It is kept.
+        """
+        if self._persist_path is None:
+            raise NoSuchFile(name)
+        with self._lock, self._locked():
+            files = self.files()
+            if name not in [file.name for file in files]:
+                raise NoSuchFile(name)
+            if name == self._persist_path.name:
+                raise TheCurrentFile(name)
+            if name != files[0].name:
+                raise NotTheOldest(files[0].name)
+            with open(files[0], "rb") as fh:
+                held = sum(1 for line in fh if line.strip())
+            files[0].unlink()
+            return held
 
     def clear(self) -> int:
         """Delete every record and start again. Returns how many there were. One record is left,
