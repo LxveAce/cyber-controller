@@ -463,6 +463,58 @@ def test_older_records_are_no_longer_said_to_be_there_once_their_file_is_deleted
     assert trail.holds_older_records() is False
 
 
+def test_a_log_says_whether_it_is_full(path, monkeypatch):
+    trail = small(path)
+    while not trail.full:
+        assert trail.not_written() is None, "a record was not written while there was room"
+        trail.record("flash")
+    assert trail.not_written() is None and len(trail.files()) == 3
+    trail.record("flash")
+    assert trail.not_written()["records"] == 1 and trail.full is True
+
+    trail.delete_oldest("audit-trail.2.jsonl")
+    assert trail.full is False
+    monkeypatch.setattr(audit_trail, "_MEMORY_ENTRIES", 2)
+    memory = AuditTrail()
+    memory.record("one")
+    assert memory.full is False
+    memory.record("two")
+    assert memory.full is True
+
+
+def test_each_file_is_described_by_its_size_and_the_times_at_its_two_ends(path, monkeypatch):
+    trail, _given = full(path)
+    whole = {file.name: [_entry_of(line) for line in file.read_bytes().split(b"\n") if line]
+             for file in trail.files()}
+    monkeypatch.setattr(AuditTrail, "_lines", lambda self: pytest.fail("the files were read whole"))
+
+    described = trail.described_files()
+
+    assert described == [{"name": file.name, "bytes": file.stat().st_size,
+                          "from": whole[file.name][0].timestamp,
+                          "to": whole[file.name][-1].timestamp} for file in trail.files()]
+    assert [file["name"] for file in described] == [
+        "audit-trail.2.jsonl", "audit-trail.1.jsonl", "audit-trail.jsonl"]
+    assert AuditTrail().described_files() == []
+
+
+def test_a_file_s_times_leave_out_its_lines_that_are_no_record(path):
+    trail = AuditTrail(path)
+    given = [trail.record(name) for name in ("one", "two", "three")]
+    lines = path.read_bytes().split(b"\n")
+    path.write_bytes(b"\n".join([b"{damaged", *lines[1:-2], b"{damaged", b""]))
+
+    (described,) = trail.described_files()
+
+    assert (described["from"], described["to"]) == (given[1].timestamp, given[1].timestamp)
+    path.write_bytes(b"")
+    assert trail.described_files() == [{"name": path.name, "bytes": 0, "from": None, "to": None}]
+
+
+def _entry_of(line: bytes):
+    return audit_trail.AuditEntry(**json.loads(line))
+
+
 def test_a_first_file_that_does_not_start_the_chain_is_a_break(path):
     # Lines cut off the front of a trail that was never set aside.
     trail = AuditTrail(path)

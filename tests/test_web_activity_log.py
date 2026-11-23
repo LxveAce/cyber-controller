@@ -312,6 +312,34 @@ def test_the_oldest_file_is_deleted_at_this_computer_and_a_record_says_so(home, 
     assert full.trail.verify_integrity() == (True, -1)
 
 
+def test_the_page_is_told_which_files_are_kept_and_that_the_log_has_room(home, rig):
+    first = rig.trail.record("app_start")
+    last = rig.trail.record("flash", {"port": "COM7"})
+
+    shown = rig.log()
+
+    assert shown["files"] == [{"name": "audit-trail.jsonl",
+                               "bytes": (home.root / "audit-trail.jsonl").stat().st_size,
+                               "from": first.timestamp, "to": last.timestamp}]
+    assert shown["full"] is False and shown["not_written"] is None and shown["message"] is None
+
+
+def test_the_page_is_told_when_the_log_is_full_and_what_it_did_not_write(home, full):
+    shown = full.log()
+
+    assert [file["name"] for file in shown["files"]] == [
+        "audit-trail.2.jsonl", "audit-trail.1.jsonl", "audit-trail.jsonl"]
+    assert shown["files"] == full.trail.described_files()
+    assert shown["full"] is True and shown["not_written"] == full.trail.not_written()
+    assert shown["message"] == activity_api.FULL == (
+        "The activity log is full. Nothing more is written to it until its oldest file is "
+        "deleted or it is cleared.")
+
+    after = delete(full, "audit-trail.2.jsonl").get_json()
+
+    assert after["full"] is False and after["not_written"] is None and after["message"] is None
+
+
 def test_a_name_that_is_no_file_of_the_log_is_not_found(home, full):
     answer = delete(full, "audit-trail.9.jsonl")
 
