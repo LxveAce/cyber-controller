@@ -1,0 +1,51 @@
+"""One record a flash backend (``src/core/flash_backends.py``), and the places that read it."""
+from __future__ import annotations
+
+import conftest
+
+from src.core import firmware_file, flash_backends, flash_badges
+from src.core.flash_engine import FlashEngine
+
+BACKENDS = flash_backends.BACKENDS
+
+
+def test_every_handler_of_the_engine_has_a_record_and_every_record_a_handler():
+    assert set(FlashEngine()._backends) == set(BACKENDS)
+
+
+def test_the_workspace_offers_esptool_qflipper_and_the_realtek_tool():
+    assert {name for name, backend in BACKENDS.items() if backend.offered} == {
+        "esptool", "qflipper", "rtl8720"}
+
+
+def test_the_list_takes_its_labels_and_its_tools_from_the_records():
+    assert flash_badges.WORKSPACE_BACKENDS == {
+        "esptool": "esptool bundled", "qflipper": "qFlipper", "rtl8720": "Realtek ImageTool"}
+    assert flash_badges.BACKEND_TOOL == {
+        "qflipper": "the qFlipper app", "adb": "Android platform-tools (adb)",
+        "rtl8720": "the Realtek AmebaD ImageTool", "cc2538_bsl": "cc2538-bsl",
+        "nrf_dfu": "adafruit-nrfutil", "hackrf_spiflash": "the hackrf tools", "dfu": "dfu-util"}
+
+
+def test_each_tool_takes_the_kind_of_file_it_writes():
+    takes = {name: backend.takes for name, backend in BACKENDS.items() if backend.takes}
+
+    assert takes == {
+        "uf2": {firmware_file.UF2},
+        "cc2538_bsl": {firmware_file.INTEL_HEX},
+        "nrf_dfu": {firmware_file.NRF_DFU_PACKAGE},
+        "dfu": {firmware_file.DFUSE},
+        "qflipper": {firmware_file.FLIPPER_PACKAGE},
+        # A raw binary has no mark, so a file of every kind that has one is refused.
+        "hackrf_spiflash": {firmware_file.UNKNOWN},
+    }
+
+
+def test_the_programs_a_backend_is_looked_up_by_reach_a_device():
+    programs = {name: backend.programs for name, backend in BACKENDS.items() if backend.programs}
+
+    assert programs == {
+        "cc2538_bsl": ("cc2538-bsl", "cc2538-bsl.py"), "nrf_dfu": ("adafruit-nrfutil", "nrfutil"),
+        "hackrf_spiflash": ("hackrf_spiflash",), "dfu": ("dfu-util",)}
+    for names in programs.values():
+        assert {conftest._program(name) for name in names} <= set(conftest._DEVICE_TOOLS)

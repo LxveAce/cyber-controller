@@ -49,10 +49,8 @@ def test_uncounted_backends_are_acknowledged_not_hidden():
 def test_every_profile_backend_is_registered():
     """Every backend a profile declares must be a real handler in the flash engine's registry —
     a profile pointing at an unregistered backend would fail to flash at runtime."""
-    # The registry keys as defined in src/core/flash_engine.py (kept in sync by this assertion).
-    registered = {
-        "esptool", "qflipper", "adb", "sd", "sd-image", "rtl8720",
-        "cc2538_bsl", "hackrf_spiflash", "dfu", "uf2", "nrf_dfu",
-    }
-    unknown = _distinct_backends() - registered
+    # tests/test_flash_backends.py holds the engine's handlers to these records.
+    from src.core.flash_backends import BACKENDS
+
+    unknown = _distinct_backends() - set(BACKENDS)
     assert not unknown, f"profiles declare backend(s) with no registered handler: {sorted(unknown)}"

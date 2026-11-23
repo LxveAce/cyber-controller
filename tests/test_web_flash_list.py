@@ -16,11 +16,12 @@ from conftest import PROFILES_DIR
 from src.core import flash_badges, profile_loader
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
+from src.core.flash_backends import BACKENDS
 from src.core.flash_engine import FlashEngine
 from src.ui.web import app as webapp
 from src.ui.web.app import _flash_rows, _load_profiles, create_app
 
-ROUTE_BACKENDS = {"esptool", "qflipper", "rtl8720"}
+ROUTE_BACKENDS = {name for name, backend in BACKENDS.items() if backend.offered}
 
 
 def _no_tools(_backend):

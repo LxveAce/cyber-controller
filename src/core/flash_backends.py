@@ -1,0 +1,51 @@
+"""The flash backends: one record each, read by the engine and by the firmware list.
+
+A backend is the way a firmware reaches its board: esptool over a serial port, a tool of its
+own, or a copy to the drive a board shows. The engine has a handler for each name here, and a
+test holds the two to each other.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from src.core import firmware_file
+
+
+@dataclass(frozen=True)
+class Backend:
+    #: What a row of the firmware list shows, and the name a sentence gives the backend.
+    label: str
+    #: The tool a person installs for it, in words. Empty when the app brings what it needs.
+    tool: str = ""
+    #: The programs it is looked up by on the PATH, in order. Empty where the app finds its tool
+    #: by a way of its own (qFlipper, the Realtek ImageTool, adb) or needs none.
+    programs: tuple[str, ...] = ()
+    #: The kinds of file (``firmware_file``) its tool is handed, held against the file before
+    #: the tool is started. Empty for a backend that is handed no single file of a release, or
+    #: that checks its file its own way (esptool).
+    takes: frozenset[str] = frozenset()
+    #: Whether the workspace offers it. A backend that no board has shown working is not
+    #: offered, so that opening one after a bench session is this one value.
+    offered: bool = False
+
+
+_SD = Backend("SD card image")
+
+BACKENDS: dict[str, Backend] = {
+    "esptool": Backend("esptool bundled", offered=True),
+    "qflipper": Backend("qFlipper", "the qFlipper app",
+                        takes=frozenset({firmware_file.FLIPPER_PACKAGE}), offered=True),
+    "adb": Backend("adb", "Android platform-tools (adb)"),
+    "sd": _SD,
+    "sd-image": _SD,
+    "rtl8720": Backend("Realtek ImageTool", "the Realtek AmebaD ImageTool", offered=True),
+    "cc2538_bsl": Backend("cc2538-bsl", "cc2538-bsl", ("cc2538-bsl", "cc2538-bsl.py"),
+                          frozenset({firmware_file.INTEL_HEX})),
+    # A raw binary has no mark of its own, so a file that is known for anything is refused.
+    "hackrf_spiflash": Backend("hackrf_spiflash", "the hackrf tools", ("hackrf_spiflash",),
+                               frozenset({firmware_file.UNKNOWN})),
+    "dfu": Backend("dfu-util", "dfu-util", ("dfu-util",), frozenset({firmware_file.DFUSE})),
+    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2})),
+    "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
+                       frozenset({firmware_file.NRF_DFU_PACKAGE})),
+}

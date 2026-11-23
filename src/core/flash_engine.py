@@ -540,8 +540,9 @@ class FlashEngine:
         # all surfaces are protected at once; different ports still run in parallel (multi-board flashing).
         self._busy_ports: set[str] = set()
         # Backend registry: profile.backend -> flash handler. Adding a new flash tool / hardware is now
-        # "write a _flash_<x>(port, profile, progress) method + register it here" (Stage 2 of the
-        # flasher-consolidation — ease-of-growth for backends, mirroring the data-driven profile model).
+        # "write a _flash_<x>(port, profile, progress) method + register it here", with its record in
+        # flash_backends (Stage 2 of the flasher-consolidation — ease-of-growth for backends,
+        # mirroring the data-driven profile model).
         self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
                                            "bool | FlashOutcome"]] = {
             "esptool": self._flash_esptool,

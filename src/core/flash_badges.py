@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.core import profile_loader
+from src.core.flash_backends import BACKENDS
 
 
 class Badge(Enum):
@@ -70,15 +71,8 @@ NO_FLASHABLE_IMAGE: frozenset[str] = frozenset({"kali_arm", "raspyjack"})
 
 #: Flash backend -> the external tool the user must install. CC does NOT bundle these. esptool
 #: (frozen into the exe), uf2 (drag-drop) and sd (built-in imaging) need no third-party tool.
-BACKEND_TOOL: dict[str, str] = {
-    "qflipper": "the qFlipper app",
-    "adb": "Android platform-tools (adb)",
-    "rtl8720": "the Realtek AmebaD ImageTool",
-    "cc2538_bsl": "cc2538-bsl",
-    "nrf_dfu": "adafruit-nrfutil",
-    "hackrf_spiflash": "the hackrf tools",
-    "dfu": "dfu-util",
-}
+BACKEND_TOOL: dict[str, str] = {name: backend.tool for name, backend in BACKENDS.items()
+                                if backend.tool}
 
 
 @dataclass
@@ -143,11 +137,8 @@ def badge_for(profile: dict[str, Any], board: dict[str, Any] | None = None) -> B
 
 #: Backends the workspace flash route drives end to end -> the label a flashable row shows. Every
 #: other backend has no working path from the workspace, whatever is installed.
-WORKSPACE_BACKENDS: dict[str, str] = {
-    "esptool": "esptool bundled",
-    "qflipper": "qFlipper",
-    "rtl8720": "Realtek ImageTool",
-}
+WORKSPACE_BACKENDS: dict[str, str] = {name: backend.label for name, backend in BACKENDS.items()
+                                      if backend.offered}
 
 _MISSING_TOOL: dict[str, str] = {
     "qflipper": "Needs qFlipper, which is not installed. "
