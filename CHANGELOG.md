@@ -234,6 +234,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 - The Mesh card shows a connected and identified Meshtastic node. It always said no reader was available: its route read a provider nothing passed, while the app decoded the node for nobody.
+- A Meshtastic node whose first answer came too late, or carried a frame the app could not read, is no longer said to be still sending its settings for the rest of the connection. The mesh status says that the app could not read the node's settings and its node list, and to disconnect the node and connect it again. The app does not ask the node again by itself.
+- A Meshtastic node on the preset LONG_FAST, or with no region chosen, has its preset and region in the mesh status. A node does not send a setting that is at its default, and the app read such a one as not reported. A node that runs modem settings of its own has no preset named, and `radio.custom` says so.
 
 ## [2.0.1] — 2026-09-04
 
