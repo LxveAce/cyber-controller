@@ -69,6 +69,10 @@ class Device:
     #: ``arm``/``disarm``): "" (unknown / never reported), "safe", "pending", "armed", or
     #: "tx_disabled" (offensive TX compiled out). Drives the device tab's ARM/SAFE lamp. Display-only.
     arm_state: str = ""
+    #: Monotonic time the board last said its arm state, a change or the same word again. None
+    #: until it says it in this run of the app. Never written out, so a state read before a restart
+    #: cannot pass for fresh: the board drops PENDING and ARMED on its own without a word.
+    arm_state_at: float | None = None
     #: The most recent detector/watchlist alert this device reported (a parsed ``alert`` event's data:
     #: kind + its fields) and a session counter. A LxveOS detector firing (deauth attack, evil twin,
     #: tracker, watchlist hit, ...) would otherwise scroll past in the terminal; these let the device tab
@@ -129,16 +133,20 @@ class Device:
 
     def apply_arm_state(self, data: dict) -> bool:
         """Absorb a parsed ``arm_state`` event (LxveOS ``arm``/``disarm``): store the offensive-TX arm
-        state string so the device tab can show a prominent ARM/SAFE lamp. Returns True if it changed.
+        state string so the device tab can show a prominent ARM/SAFE lamp, and when it was said.
+        Returns True if it changed.
         A missing/blank ``state`` is ignored (leaves the prior state intact), so a malformed line can
         never silently clear a live "armed" indicator."""
         if not isinstance(data, dict):
             return False
         state = data.get("state")
-        if isinstance(state, str) and state and state != self.arm_state:
-            self.arm_state = state
-            return True
-        return False
+        if not isinstance(state, str) or not state:
+            return False
+        self.arm_state_at = time.monotonic()
+        if state == self.arm_state:
+            return False
+        self.arm_state = state
+        return True
 
     def apply_alert(self, data: dict) -> bool:
         """Keep the latest LxveOS detector alert and increment the session count for the
@@ -251,6 +259,7 @@ class Device:
     @classmethod
     def from_dict(cls, data: dict) -> Device:
         data = dict(data)
+        data.pop("arm_state_at", None)
         data["protocol"] = Protocol(data.get("protocol", "unknown"))
         data["board_type"] = BoardType(data.get("board_type", "unknown"))
         if "runtime_capabilities" in data:
