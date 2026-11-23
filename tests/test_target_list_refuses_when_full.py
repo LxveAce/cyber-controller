@@ -88,7 +88,10 @@ FULL = ("The target list is full: it keeps 5,000 targets. New ones are not added
 
 
 def _said(caplog) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.name == cross_comm.__name__]
+    """The lines the list logged. A refusal is a warning: a person has to see it."""
+    lines = [record for record in caplog.records if record.name == cross_comm.__name__]
+    assert {record.levelname for record in lines} <= {"WARNING"}
+    return [record.getMessage() for record in lines]
 
 
 def test_many_refusals_are_said_once(caplog):
