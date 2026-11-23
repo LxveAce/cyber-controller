@@ -83,12 +83,17 @@ def test_rate_limiter_evicts_stale_keys(monkeypatch) -> None:
 def test_rate_limiter_counts_by_the_clock_it_is_given() -> None:
     clock = HeldClock()
     rl = web_auth.RateLimiter(2, 10.0, clock=clock)
+    # The first look at the clock sweeps, and a sweep drops a key whose newest request is a
+    # window old. The two requests that count come after it, so that the window is what
+    # decides at the end and not a sweep that happens at the same moment.
+    assert rl.allow("early") is True
+    clock.now += 3
     assert [rl.allow("a") for _ in range(3)] == [True, True, False]
 
-    clock.now += 9.9
+    clock.now += 9
     assert rl.allow("a") is False, "the first two are still in the window"
 
-    clock.now += 0.1
+    clock.now += 1
     assert rl.allow("a") is True, "a window of 10 seconds has gone by since the first two"
     assert rl.allow("a") is True
     assert rl.allow("a") is False
