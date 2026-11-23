@@ -231,6 +231,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 - LxveOS: a board that answers Disarm is shown as SAFE also when its event lines are off, as they are after every start. It stayed ARMED in the app.
 - LxveOS: after a wrong or late arm code the board is shown in the state it names, SAFE. It stayed waiting for a code in the app.
+- LxveOS: the arm state is read only from the board's own arm lines. A network named "disarmed" in a scan made an armed board show as SAFE, one named "ARMED" made a safe board show as armed, and a password typed into a portal could set any word as the state.
 
 ## [2.0.1] — 2026-09-04
 
