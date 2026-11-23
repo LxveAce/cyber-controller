@@ -119,7 +119,7 @@ def test_support_map_extracts_every_member_at_its_offset(monkeypatch):
 def test_missing_optional_console_is_skipped_not_fatal(monkeypatch):
     def fake_extract(url, cache, asset_name, member, on_line):
         if member == "console_image.bin":
-            raise RuntimeError("zip has no member console_image.bin")
+            raise flash_engine.flash_core.NotInTheArchive("zip has no member console_image.bin")
         return f"/cache/{member}"
 
     monkeypatch.setattr(flash_engine.flash_core, "download_and_extract", fake_extract)

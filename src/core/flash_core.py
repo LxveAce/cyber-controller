@@ -1054,6 +1054,10 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
         return _handed(dest)
 
 
+class NotInTheArchive(ValueError):
+    """An archive holds no member of the name asked for (``download_and_extract``)."""
+
+
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line) -> str:
     """Download a `.zip` release asset into `cache_dir` and extract `member`
     (e.g. "merged.bin"), returning the path to the extracted file, or to the copy a flash
@@ -1095,7 +1099,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
             with zipfile.ZipFile(zip_path) as z:
                 target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
                 if target is None:
-                    raise ValueError(
+                    raise NotInTheArchive(
                         f"zip {asset_name!r} has no member named {want!r} "
                         f"(has: {', '.join(z.namelist()[:8])})"
                     )
@@ -2823,16 +2827,18 @@ def _tree_url(sf: Dict, branch: str, rel_path: str) -> str:
 
 
 def _fetch_tree(sf: Dict, rel_path: str, cache: str, dest_name: str, on_line: Line) -> str:
-    """Fetch a support file from a repo raw tree, trying configured branches in order."""
-    last_exc: Optional[Exception] = None
+    """Fetch a support file from a repo raw tree, trying configured branches in order. Only a
+    branch that does not have the file (404) is passed over: the next one can hold another
+    file of the same name. What else a branch meets, a refused download too, is raised."""
+    absent: Optional[urllib.error.HTTPError] = None
     for branch in sf.get("branches", ["main", "master"]):
-        url = _tree_url(sf, branch, rel_path)
         try:
-            return download_to(url, cache, dest_name, on_line)
-        except Exception as exc:  # noqa: BLE001 — try the next branch
-            last_exc = exc
-            continue
-    raise last_exc if last_exc else RuntimeError("no branches configured for support files")
+            return download_to(_tree_url(sf, branch, rel_path), cache, dest_name, on_line)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            absent = exc
+    raise absent if absent else RuntimeError("no branches configured for support files")
 
 
 _RESOLVERS = {

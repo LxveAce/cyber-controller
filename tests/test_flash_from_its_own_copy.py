@@ -19,6 +19,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -717,6 +718,104 @@ def test_a_refused_download_of_the_realtek_bundle_is_said_in_its_own_words_once(
 
     assert outcome == FlashOutcome(False, message=A_DEVICE, wrote=False)
     assert firmwares.said["first"].count(A_DEVICE) == 1
+
+
+#: A part of a build's archive that a flash may leave out: the board starts without it.
+SPIFFS = b"A CONSOLE IMAGE " * 30
+
+
+def a_boot_chain_with_a_part_that_may_be_left_out(monkeypatch, *, in_the_archive: bool):
+    members = dict(MEMBERS, **({"spiffs.bin": SPIFFS} if in_the_archive else {}))
+    board = archive(**members)
+    serve(monkeypatch, {address("v1", "board.zip"): board})
+    core = Core(build("v1", board, "board.zip", zip_member="app.bin", support_members=[
+        {"member": "boot.bin", "offset": "0x1000"}, {"member": "table.bin", "offset": "0x8000"},
+        {"member": "spiffs.bin", "offset": "0x300000", "optional": True}]), boot={})
+    return Firmwares(monkeypatch, first=core)
+
+
+def test_a_part_that_may_be_left_out_and_is_not_in_the_archive_is_passed_over(monkeypatch):
+    firmwares = a_boot_chain_with_a_part_that_may_be_left_out(monkeypatch, in_the_archive=False)
+
+    assert firmwares.flash("first") == FlashOutcome(True, wrote=True, chip="esp32", mode="full")
+    assert firmwares.cores["first"].written() == [{
+        "0x10000": APP, "0x1000": MEMBERS["boot.bin"], "0x8000": MEMBERS["table.bin"]}]
+    assert "[info] optional member spiffs.bin not in the zip; skipping" in firmwares.said["first"]
+
+
+def test_a_part_that_may_be_left_out_and_cannot_be_copied_is_refused_in_its_own_words(
+        monkeypatch):
+    firmwares = a_boot_chain_with_a_part_that_may_be_left_out(monkeypatch, in_the_archive=True)
+    reason = met_once_it_is_kept(monkeypatch, "board_spiffs.bin", gone)
+
+    outcome = firmwares.flash("first")
+
+    words = not_copied("board_spiffs.bin", reason[0])
+    assert outcome == FlashOutcome(False, message=words, wrote=False, chip="esp32")
+    assert firmwares.cores["first"].handed == [], "nothing was written"
+    assert not any("skipping" in line for line in firmwares.said["first"])
+
+
+def test_a_part_that_may_be_left_out_and_cannot_be_taken_out_ends_the_flash(monkeypatch):
+    """It is in the archive, so the flash does not go on without it."""
+    firmwares = a_boot_chain_with_a_part_that_may_be_left_out(monkeypatch, in_the_archive=True)
+    real = flash_core.download_and_extract
+
+    def taking_out(url, cache, asset_name, member, on_line):
+        if member == "spiffs.bin":
+            raise OSError(errno.EIO, "The request could not be performed because of an I/O "
+                                     "device error")
+        return real(url, cache, asset_name, member, on_line)
+
+    monkeypatch.setattr(flash_core, "download_and_extract", taking_out)
+
+    outcome = firmwares.flash("first")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32")
+    assert firmwares.cores["first"].handed == []
+    assert any(line.startswith("[error] could not extract the boot chain from the board zip")
+               for line in firmwares.said["first"])
+
+
+#: Where a firmware keeps its boot files, on each branch of its tree.
+TREE = {"raw_base": "https://raw.githubusercontent.com/someone/firmware/{branch}/boot",
+        "branches": ["main", "master"]}
+
+
+def from_the_tree() -> str:
+    return flash_core._fetch_tree(TREE, "bootloader.bin", downloads.folder(),
+                                  "fw_esp32_bootloader.bin", lambda line: None)
+
+
+def test_a_branch_that_does_not_have_the_file_is_passed_over(monkeypatch):
+    github = serve(monkeypatch, {flash_core._tree_url(TREE, "master", "bootloader.bin"): APP})
+
+    assert Path(from_the_tree()).read_bytes() == APP
+    assert github.asked == [flash_core._tree_url(TREE, branch, "bootloader.bin")
+                            for branch in ("main", "master")]
+
+
+#: What the first branch meets that is not a file it does not have, and what is raised for it.
+NOT_ABSENT = {
+    "a download that is refused": (b"\0" * 4096, downloads.Refused,
+                                   "the app takes a download of 0 MB at most"),
+    "a network that does not answer": (urllib.error.URLError("the network is down"),
+                                       urllib.error.URLError, "the network is down"),
+}
+
+
+@pytest.mark.parametrize("met", sorted(NOT_ABSENT))
+def test_what_a_branch_meets_that_is_not_an_absent_file_is_what_is_said(monkeypatch, met):
+    """The next branch can hold another file of the same name, and it is not asked."""
+    answer, raised, said = NOT_ABSENT[met]
+    monkeypatch.setattr(downloads, "MOST_FILE_BYTES", len(APP))
+    github = serve(monkeypatch, {flash_core._tree_url(TREE, "main", "bootloader.bin"): answer,
+                                 flash_core._tree_url(TREE, "master", "bootloader.bin"): APP})
+
+    with pytest.raises(raised, match=said):
+        from_the_tree()
+
+    assert github.asked == [flash_core._tree_url(TREE, "main", "bootloader.bin")]
 
 
 #: The files of an AmebaD bundle, which Realtek's tool reads by these names from the folder it
