@@ -1,0 +1,36 @@
+"""The web app's own line in the log for each request: its method, the route's rule as written in
+the source, its status, and whether it was made at this computer. No value of the path, no query
+and no address is written: a map tile's numbers and the Flock box are places."""
+from __future__ import annotations
+
+import logging
+from ipaddress import ip_address
+
+from flask import Flask, Response, request
+
+log = logging.getLogger(__name__)
+
+
+def _rule() -> str:
+    return request.url_rule.rule if request.url_rule is not None else "(no route)"
+
+
+def _where() -> str:
+    try:
+        here = ip_address(request.remote_addr or "").is_loopback
+    except ValueError:
+        here = False
+    return "here" if here else "from the network"
+
+
+def register(app: Flask) -> None:
+    # Werkzeug's INFO log includes the client address and full URL. It only sets the
+    # level on an unconfigured logger, so this keeps warnings without leaking those values.
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+    @app.after_request
+    def _log_request(response: Response) -> Response:
+        # Routine polls would crowd errors out of the recent log.
+        level = logging.INFO if response.status_code >= 400 else logging.DEBUG
+        log.log(level, "%s %s %s %s", request.method, _rule(), response.status_code, _where())
+        return response

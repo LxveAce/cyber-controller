@@ -68,6 +68,7 @@ from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
 from src.ui.web import recon_api
 from src.ui.web import recon_boards
+from src.ui.web import request_log
 from src.ui.web import ruview_api
 from src.security import web_lockout
 from src.security.audit_trail import AuditTrail
@@ -539,6 +540,8 @@ def create_app(
         requires_csrf_header=requires_csrf_header, audit=_audit,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    request_log.register(app)
 
     board_api.register(
         app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
