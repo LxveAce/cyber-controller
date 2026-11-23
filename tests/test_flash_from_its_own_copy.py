@@ -822,6 +822,18 @@ def test_folders_that_flashes_left_more_than_a_day_ago_are_removed_when_a_flash_
         path.name for path in (just_younger, of_an_hour, *others, a_file))
 
 
+def test_a_folder_of_a_flash_that_is_a_day_old_to_the_second_stays(monkeypatch, temp):
+    """The clock stands still for the flash, so that the folder is a day old and not more."""
+    now = float(int(time.time()))
+    monkeypatch.setattr(time, "time", lambda: now)
+    of_a_day = left(temp, "cc-flash-oneday00", A_DAY)
+    a_second_more = left(temp, "cc-flash-oneday01", A_DAY + 1)
+
+    assert a_flash_of_a_build(monkeypatch).ok
+
+    assert of_a_day.exists() and not a_second_more.exists()
+
+
 def test_a_folder_a_flash_left_that_cannot_be_removed_changes_nothing(monkeypatch, temp):
     held, *removed = [left(temp, name, 2 * A_DAY) for name in FLASHES]
     real_rmtree, tried = shutil.rmtree, []
