@@ -444,7 +444,7 @@ def test_two_files_refused_for_different_reasons_each_hold_their_own_settings(
 
 
 def test_a_file_that_could_not_be_set_aside_is_held_and_not_written_over_either(
-        path, monkeypatch):
+        path, monkeypatch, caplog):
     path.write_bytes(GARBAGE)
 
     def refuse(source, target):
@@ -452,9 +452,12 @@ def test_a_file_that_could_not_be_set_aside_is_held_and_not_written_over_either(
 
     monkeypatch.setattr(S.os, "rename", refuse)
 
-    assert S.load_settings() == S._defaults_copy()
+    with caplog.at_level(logging.WARNING, logger=S.log.name):
+        assert S.load_settings() == S._defaults_copy()
     S.patch_settings({"serial": {"default_baud": 230400}})
 
     assert S.load_settings()["serial"]["default_baud"] == 230400
     untouched(path, GARBAGE)
     assert S.problem() == HELD
+    assert path not in S._KEPT_AS
+    assert not any("was kept as" in r.getMessage() for r in caplog.records)
