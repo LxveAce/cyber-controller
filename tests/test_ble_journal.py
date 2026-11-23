@@ -92,13 +92,21 @@ def test_memory_mode_does_no_filesystem_activity(tmp_path):
     assert not sub.exists()                       # nothing was created anywhere by memory mode
 
 
-def test_memory_history_is_bounded():
+def test_memory_history_refuses_past_its_limit_and_keeps_its_first_row():
     j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=3))
     with j:
-        for _ in range(10):
-            j.submit(_fact())
-        rows = j.read(max_rows=256).rows
-        assert len(rows) == 3                      # oldest evicted, bounded
+        receipts = [j.submit(_fact(label=f"r{i}")) for i in range(4)]
+        assert receipts == ["queued", "queued", "queued", "rejected:full"]
+        page = j.read(max_rows=256)
+        assert [r["label"] for r in page.rows] == ["r0", "r1", "r2"]
+        assert [r["seq"] for r in page.rows] == [1, 2, 3]
+        c = j.counters()
+        assert c["full_rejected"] == 1 and c["admitted"] == 3
+        assert j.submit(_fact(label="r4")) == "rejected:full"
+        assert j.counters()["full_rejected"] == 2
+        first = j.read(cursor=bj.Cursor(0, c["run_id"], 0), max_rows=1)
+        assert [r["label"] for r in first.rows] == ["r0"]
+        assert [r["label"] for r in j.read(cursor=first.next_cursor).rows] == ["r1", "r2"]
 
 
 def test_seq_starts_at_one_and_is_monotonic():
@@ -570,14 +578,15 @@ def test_bjm10_memory_read_detached_and_cursor_stable():
         assert all(r["source"]["connection_id"] != "HACKED" for r in page2.rows)
 
 
-def test_bjm10_memory_cursor_expiry_on_eviction():
+def test_memory_cursor_expires_only_with_its_run():
     j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=2))
     with j:
         j.submit(_fact()); j.submit(_fact())
         page = j.read(max_rows=1)                    # names seq 1
-        j.submit(_fact()); j.submit(_fact())         # evicts seq 1, 2
+        assert j.submit(_fact()) == "rejected:full"  # a full history drops nothing
         p2 = j.read(cursor=page.next_cursor)
-        assert p2.expired is True
+        assert p2.expired is False and [r["seq"] for r in p2.rows] == [2]
+        assert j.read(cursor=bj.Cursor(0, "0" * 16, 1)).expired is True    # a cursor of another run
 
 
 def test_audit_str_subclass_and_unicode_boundary():

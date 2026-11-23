@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional
 
 _MAX_ORDERING = 1_000_000_000    # reject an exhausted ordering rather than wrap/reuse an identity
+_FIRST_SEQ = 1                   # a run's seq starts here and no row of it is ever dropped
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ class ReadPage:
     next_cursor: Optional[Cursor] = None
     expired: bool = False
     earliest_ordering: Optional[int] = None
-    earliest_seq: Optional[int] = None      # memory mode: earliest retained (run_id, seq)
+    earliest_seq: Optional[int] = None      # memory mode: the first seq of this run
     scanned_bytes: int = 0
     budget_too_small: bool = False          # a page byte budget smaller than the next row (explicit outcome)
 
@@ -276,6 +277,7 @@ class _StoreLock:
 _COUNTER_NAMES = (
     "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
     "closing_rejected", "retention_deleted", "retention_failed", "undrained_at_close", "recovery_skipped",
+    "full_rejected",
 )
 
 _SEG_PREFIX = "ble-"
@@ -325,7 +327,6 @@ class BleJournal:
         self._writer: Optional[threading.Thread] = None
 
         self._mem: list[dict] = []
-        self._mem_earliest_seq = 1           # earliest retained seq (advances on eviction)
 
     def _now_iso(self) -> str:
         if self._clock is not None:
@@ -451,6 +452,9 @@ class BleJournal:
             if self._degraded:
                 self._counts["degraded_rejected"] += 1
                 return "rejected:degraded"          # reject new work until a deliberate reopen
+            if self._dir is None and len(self._mem) >= self._limits.max_mem_rows:
+                self._counts["full_rejected"] += 1
+                return "rejected:full"
             seq = self._seq + 1
             built = build_row(self._run_id, seq, observed_at, fact, self._limits)
             if built is None:
@@ -467,9 +471,6 @@ class BleJournal:
             self._counts["admitted"] += 1
             if self._dir is None:
                 self._mem.append(row)
-                while len(self._mem) > self._limits.max_mem_rows:
-                    self._mem.pop(0)
-                    self._mem_earliest_seq += 1
                 self._confirmed_seq = seq
                 self._counts["confirmed"] += 1
                 return "queued"
@@ -596,15 +597,13 @@ class BleJournal:
 
     def _read_memory(self, cursor, max_rows, max_bytes) -> ReadPage:
         with self._admit_lock:
-            earliest = self._mem_earliest_seq
             # Stable identity: the cursor names THIS run's lifetime (seg_id == run_id) and the last-returned seq.
-            # A cursor from another journal lifetime is expired, not silently re-based (BJS-02).
+            # A cursor from another journal lifetime is expired, not silently re-based (BJS-02). Nothing of
+            # this run is ever dropped, so a cursor of this run always reads.
             if cursor is not None and cursor.seg_id != self._run_id:
-                return ReadPage(earliest_seq=earliest, expired=True)
-            after = cursor.offset if cursor is not None else (earliest - 1)
-            if cursor is not None and after < earliest - 1:
-                return ReadPage(earliest_seq=earliest, expired=True)   # requested position was evicted
-            page = ReadPage(earliest_ordering=0, earliest_seq=earliest)
+                return ReadPage(earliest_seq=_FIRST_SEQ, expired=True)
+            after = cursor.offset if cursor is not None else 0
+            page = ReadPage(earliest_ordering=0, earliest_seq=_FIRST_SEQ)
             out_bytes = 0
             last_seq = after
             for row in self._mem:
