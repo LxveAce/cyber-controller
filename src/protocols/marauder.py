@@ -909,21 +909,36 @@ class MarauderProtocol(BaseProtocol):
 
 # --- Target actions: what this protocol can do to each target type ---
 
+# `select -a <n>` turns a network's mark over rather than setting it, and the attacks go to every
+# marked network (CommandLine.cpp, ESP32Marauder v1.20.0). The app does not read the marks.
+_SELECT_SWITCHES = ("Marauder's select switches this network's mark. If it was marked before, it "
+                    "is unmarked, and the attack goes to every network still marked.")
+
 TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     TargetType.AP: [
-        TargetAction("Deauth AP", "attack -t deauth", "Disconnect all clients from this AP", ActionCategory.ATTACK, requires_selection=True, pre_commands=["select -a {index}"], chain_events=["deauth_detected"]),
+        TargetAction("Deauth AP", "attack -t deauth",
+                     "Disconnect all clients from this AP. " + _SELECT_SWITCHES,
+                     ActionCategory.ATTACK, requires_selection=True,
+                     pre_commands=["select -a {index}"], chain_events=["deauth_detected"]),
         TargetAction("Beacon Clone", "attack -t beacon -l", "Broadcast cloned beacons of this AP", ActionCategory.ATTACK, pre_commands=["ssid -a -n {ssid}"]),
         TargetAction("Sniff PMKID", "sniffpmkid", "Capture PMKID handshakes on this channel", ActionCategory.CAPTURE, pre_commands=["channel -s {channel}"]),
         TargetAction("Monitor Channel", "sniffraw", "Raw-sniff all traffic on this AP's channel", ActionCategory.MONITOR, pre_commands=["channel -s {channel}"]),
-        TargetAction("Probe Flood", "attack -t probe", "Flood probe requests for this SSID",
+        TargetAction("Probe Flood", "attack -t probe",
+                     "Flood probe requests for this SSID. " + _SELECT_SWITCHES,
                      ActionCategory.ATTACK, requires_selection=True,
                      pre_commands=["select -a {index}"]),
         TargetAction("Rickroll Beacon", "attack -t rickroll", "Broadcast rickroll beacon spam", ActionCategory.ATTACK),
-        TargetAction("Evil Portal", "evilportal -c start", "Spin up a captive-portal clone of this AP to harvest credentials", ActionCategory.ATTACK, pre_commands=["evilportal -c setap {index}"]),
+        TargetAction("Evil Portal", "evilportal -c start",
+                     "Spin up a captive-portal clone of this AP to harvest credentials. It leaves "
+                     "this network marked, so a later attack that uses the marks includes it.",
+                     ActionCategory.ATTACK, pre_commands=["evilportal -c setap {index}"]),
         TargetAction("Wardrive Log", "wardrive", "Start wardrive logging (requires GPS)", ActionCategory.SCAN),
     ],
     TargetType.CLIENT: [
-        TargetAction("Deauth Client", "attack -t deauth", "Disconnect this client from its AP", ActionCategory.ATTACK, requires_selection=True, pre_commands=["select -a {index}"]),
+        TargetAction("Deauth Client", "attack -t deauth",
+                     "Disconnect this client from its AP. " + _SELECT_SWITCHES,
+                     ActionCategory.ATTACK, requires_selection=True,
+                     pre_commands=["select -a {index}"]),
         TargetAction("Track Client", "sniffbeacon", "Sniff beacons to track this client's probes", ActionCategory.MONITOR),
     ],
     TargetType.BLE: [

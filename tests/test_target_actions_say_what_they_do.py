@@ -9,7 +9,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
 from src.models.target import Target, TargetType
-from src.protocols import get_protocol
+from src.protocols import get_protocol, marauder
 
 BSSID = "AA:BB:CC:DD:EE:01"
 
@@ -68,3 +68,38 @@ def test_probe_flood_needs_the_number_the_board_that_found_the_network_gave_it()
     assert "Probe Flood" not in _offered(_network(index=None))["COM3"]
     elsewhere = _offered(_network(index=2), ("COM3", "marauder"), ("COM4", "marauder"))["COM4"]
     assert "Probe Flood" not in elsewhere
+
+
+# ── Marks ─────────────────────────────────────────────────────────────
+
+SWITCHES = ("Marauder's select switches this network's mark. If it was marked before, it is "
+            "unmarked, and the attack goes to every network still marked.")
+LEAVES_MARKED = "It leaves this network marked, so a later attack that uses the marks includes it."
+
+
+def test_every_action_that_sends_select_says_that_it_switches_the_mark():
+    # CommandLine.cpp:1860-1886: for each number given, a marked access point is unmarked and an
+    # unmarked one is marked. `attack -t deauth` (:1191-1196) and `attack -t probe` (:1304-1309)
+    # then go to every network that is marked.
+    selecting = {action.name: action for actions in marauder.TARGET_ACTIONS.values()
+                 for action in actions if "select -a {index}" in action.pre_commands}
+
+    assert sorted(selecting) == ["Deauth AP", "Deauth Client", "Probe Flood"]
+    for action in selecting.values():
+        assert action.description.endswith(". " + SWITCHES), action.name
+
+
+def test_what_a_board_offers_says_that_select_switches_the_mark():
+    offered = _offered(_network())["COM3"]
+    assert offered["Deauth AP"].description == "Disconnect all clients from this AP. " + SWITCHES
+    assert offered["Probe Flood"].description == "Flood probe requests for this SSID. " + SWITCHES
+
+
+def test_evil_portal_says_that_it_leaves_its_network_marked():
+    # CommandLine.cpp:971-981: `evilportal -c setap <n>` names the portal after network n and
+    # sets its mark, whatever it was, and nothing takes the mark off again.
+    portal = _offered(_network())["COM3"]["Evil Portal"]
+
+    assert portal.lines == ("evilportal -c setap 2", "evilportal -c start")
+    assert portal.description == ("Spin up a captive-portal clone of this AP to harvest "
+                                  "credentials. " + LEAVES_MARKED)
