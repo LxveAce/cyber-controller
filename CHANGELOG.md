@@ -229,6 +229,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
 - While a Recon survey runs, a write of its sightings that the system refuses is tried again, up to three times, 50 ms apart. On Windows a file that a virus scanner or a backup tool has open for a moment cannot be replaced, and the write was dropped until the next interval. One that still fails is said in the log, and the next write has the sightings.
+- The same for the hosts of a running Recon scan. A write of them that the system refuses is tried again, up to three times, and one that still fails is said in the log. The next host found is written at once, and not an interval later.
 
 ## [2.0.1] — 2026-09-04
 
