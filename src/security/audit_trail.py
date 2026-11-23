@@ -427,8 +427,11 @@ class AuditTrail:
             path = self._persist_path
             if path is None:
                 return len(self._memory) >= _MEMORY_ENTRIES
-            return (path.exists() and path.stat().st_size >= self._max_bytes
-                    and self._older(self._kept_files).exists())
+            try:
+                size = path.stat().st_size
+            except OSError:
+                return False    # gone, or set aside by another process: the next file is new
+            return size >= self._max_bytes and self._older(self._kept_files).exists()
 
     def described_files(self) -> list[LogFile]:
         """Each file of the log, oldest first, with its size, the times of its first and of its
@@ -636,13 +639,16 @@ class AuditTrail:
                 return list(self._memory)[-count:]
             found: list[AuditEntry] = []
             for path in reversed(self.files()):
-                for line in _lines_from_the_end(path):
-                    try:
-                        found.append(_entry(line))
-                    except ValueError:
-                        continue
-                    if len(found) == count:
-                        return found[::-1]
+                try:
+                    for line in _lines_from_the_end(path):
+                        try:
+                            found.append(_entry(line))
+                        except ValueError:
+                            continue
+                        if len(found) == count:
+                            return found[::-1]
+                except OSError:
+                    continue    # cleared or set aside by another process meanwhile
             return found[::-1]
 
     def verify_integrity(self) -> tuple[bool, int]:

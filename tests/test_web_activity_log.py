@@ -350,6 +350,29 @@ def test_the_page_is_told_when_the_log_is_full_and_what_it_did_not_write(home, f
     assert after["full"] is False and after["not_written"] is None and after["message"] is None
 
 
+def test_a_delete_that_was_done_is_answered_as_done_while_another_process_is_at_the_files(
+        home, full, monkeypatch):
+    current = home.root / "audit-trail.jsonl"
+    real_delete = audit_trail.AuditTrail.delete_oldest
+    real_exists = Path.exists
+
+    def and_another_process_sets_the_file_aside(self, name, first):
+        held = real_delete(self, name, first)
+        # It was there when the files were looked for, and is gone when they are read.
+        current.replace(home.root / "set-aside")
+        monkeypatch.setattr(Path, "exists",
+                            lambda path, **how: path == current or real_exists(path, **how))
+        return held
+
+    monkeypatch.setattr(audit_trail.AuditTrail, "delete_oldest",
+                        and_another_process_sets_the_file_aside)
+
+    answer = delete(full, "audit-trail.2.jsonl")
+
+    assert answer.status_code == 200 and answer.get_json()["deleted"] == "audit-trail.2.jsonl"
+    assert answer.get_json()["full"] is False
+
+
 def test_a_delete_sent_again_deletes_nothing_more(home, full):
     seen = full.log()["files"][0]
     kept = json.loads((home.root / "audit-trail.1.jsonl").read_bytes().split(b"\n")[0])

@@ -679,6 +679,33 @@ def test_the_last_records_are_read_from_the_end_and_across_the_files(path, monke
     assert trail.tail(10 ** 6) == whole and trail.tail(0) == []
 
 
+def test_the_last_page_leaves_out_a_file_another_process_set_aside_meanwhile(path, monkeypatch):
+    trail, _given = full(path)
+    kept = [_entry_of(line) for name in ("audit-trail.2.jsonl", "audit-trail.jsonl")
+            for line in (path.parent / name).read_bytes().split(b"\n") if line]
+    real = audit_trail._lines_from_the_end
+
+    def gone(file):
+        if file.name == "audit-trail.1.jsonl":
+            raise FileNotFoundError(2, "No such file", str(file))
+        return real(file)
+
+    monkeypatch.setattr(audit_trail, "_lines_from_the_end", gone)
+
+    assert trail.tail(10 ** 6) == kept
+
+
+def test_a_log_whose_file_is_being_set_aside_is_not_full(path, monkeypatch):
+    trail, _given = full(path)
+    # Another process has moved the file to .1 and not yet begun the next one. It was there
+    # when it was looked for, and is gone when its size is asked.
+    path.replace(path.with_name("set-aside"))
+    real = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **how: self == path or real(self, **how))
+
+    assert trail.full is False
+
+
 def test_a_record_longer_than_one_piece_is_still_found_whole(path, monkeypatch):
     monkeypatch.setattr(audit_trail, "_TAIL_BYTES", 200)
     trail = AuditTrail(path)
