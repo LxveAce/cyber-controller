@@ -186,6 +186,80 @@ def test_a_line_a_tool_prints_reaches_the_app_while_the_tool_goes_on(bounded):
     assert flash_core._tool_environment()["PYTHONUNBUFFERED"] == "1"
 
 
+def test_a_last_line_with_no_line_end_is_passed_on():
+    """esptool ends a run with a line of its own, and a tool can end with no line end."""
+    lines: list = []
+
+    assert flash_core._run_stream(tool("import sys; sys.stdout.write('Hard resetting...')"),
+                                  lines.append) == 0
+    assert lines[1:] == ["Hard resetting...", "[exit 0]"]
+
+
+def test_a_tool_whose_output_closed_as_it_ended_is_not_waited_for(bounded, monkeypatch):
+    """The wait for something a tool started that holds its output is for a tool whose
+    output is still open."""
+    monkeypatch.setattr(tool_process, "LEFT_OPEN", 60.0)
+    began = time.monotonic()
+
+    assert bounded(lambda: flash_core._run_stream(tool("print('done')"), bounded.lines.append),
+                   within=40) == 0
+    assert time.monotonic() - began < 20
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="the job is Windows'")
+
+
+@windows_only
+@pytest.mark.parametrize("fails", ["CreateJobObjectW", "AssignProcessToJobObject"])
+def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(bounded, monkeypatch,
+                                                                           fails):
+    """A tool that runs outside the app's job could not be ended with what it starts."""
+    import ctypes
+
+    def refused(*_args):
+        ctypes.set_last_error(8)
+        return 0
+
+    monkeypatch.setattr(tool_process._kernel32, fails, refused)
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    held = "a tool the app could not hold"
+
+    code = bounded(lambda: flash_core._run_stream(tool(f"# {held}\n" + SLEEPS),
+                                                  bounded.lines.append))
+
+    assert code is tool_process.NOT_STARTED
+    assert bounded.lines[1].startswith("[error] [WinError 8] ")
+    assert not [process for process in psutil.Process().children(recursive=True)
+                if held in " ".join(process.cmdline())], "it is not left running"
+
+
+@windows_only
+def test_a_run_leaves_no_handle_of_the_system_open():
+    def run():
+        assert flash_core._run_stream(tool("print('done')"), lambda line: None) == 0
+
+    run()
+    before = psutil.Process().num_handles()
+    for _ in range(10):
+        run()
+
+    assert psutil.Process().num_handles() - before < 5, "a job or a pipe of each run is left"
+
+
+def test_a_run_closes_the_pipe_it_read_the_tool_from():
+    """Python closes a file nobody holds, and warns that nobody had."""
+    import gc
+    import warnings
+
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always", ResourceWarning)
+        assert flash_core._run_stream(tool("print('done')"), lambda line: None) == 0
+        gc.collect()
+
+    assert [str(warning.message) for warning in seen
+            if issubclass(warning.category, ResourceWarning)] == []
+
+
 # -- the limit on silence -------------------------------------------------------------------------
 
 def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded, monkeypatch):
@@ -268,6 +342,23 @@ def test_esptool_has_five_minutes_and_any_other_tool_ten(monkeypatch, argv, name
     assert asked == [(name, silence)]
 
 
+@pytest.mark.parametrize("argv, warned", [
+    (flash_core.esptool_argv("--port", PORT, "flash_id"), True),
+    ([sys.executable, "--_run-esptool", "--port", PORT, "flash_id"], True),
+    (["/usr/bin/dfu-util", "-D", "fw.dfu"], False)],
+    ids=["esptool", "the esptool of a packaged build", "another tool"])
+def test_an_esptool_out_of_range_is_said_before_it_runs(monkeypatch, argv, warned):
+    monkeypatch.setattr(flash_core, "_ESPTOOL_VERSION_WARNED", False)
+    monkeypatch.setattr(flash_core, "esptool_version", lambda: "6.0.0")
+    monkeypatch.setattr(tool_process, "run", lambda argv, on_line, **how: 0)
+    lines: list = []
+
+    flash_core._run_stream(argv, lines.append)
+
+    assert [line.startswith("[warn] esptool 6.0.0 is unsupported") for line in lines] == (
+        [True, False] if warned else [False])
+
+
 def test_esptool_is_let_be_silent_longer_than_it_waits_for_any_step():
     """esptool gives up on a step after 240 s at most, and says so. A run that is silent
     longer is held by something else."""
@@ -282,7 +373,7 @@ def test_esptool_is_let_be_silent_longer_than_it_waits_for_any_step():
 
 @pytest.mark.parametrize("seconds, said", [
     (300, "5 minutes"), (600, "10 minutes"), (60, "1 minute"), (90, "90 seconds"),
-    (30, "30 seconds"), (1, "1 second"), (0.5, "0.5 seconds")])
+    (30, "30 seconds"), (1, "1 second"), (0.5, "0.5 seconds"), (0, "0 seconds")])
 def test_a_limit_is_said_as_a_person_says_it(seconds, said):
     assert tool_process._how_long(seconds) == said
 
@@ -372,16 +463,17 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     assert PASSWORD not in str(body)
 
 
-@pytest.mark.parametrize("ends", ["raise SystemExit(0)", "raise SystemExit(3)"])
-def test_an_installer_that_ends_by_itself_answers_as_before(ends, tmp_path):
+@pytest.mark.parametrize("code", [0, 3, 127])
+def test_an_installer_that_ends_by_itself_answers_as_before(code, tmp_path):
+    """Its own code, also one that is the number a start that failed answers."""
     from src.core.backends import adb_backend
 
     lines: list = []
-    code = adb_backend._default_installer_runner(
-        [sys.executable, "-c", f"print('done'); {ends}", "--admin-password", PASSWORD],
-        lines.append)
+    answer = adb_backend._default_installer_runner(
+        [sys.executable, "-c", f"print('done'); raise SystemExit({code})", "--admin-password",
+         PASSWORD], lines.append)
 
-    assert code == int(ends[-2]) and lines[1:] == ["done"]
+    assert answer == code and lines[1:] == ["done"]
     assert PASSWORD not in str(lines)
 
 

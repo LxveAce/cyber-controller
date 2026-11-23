@@ -141,6 +141,16 @@ def test_work_whose_reading_was_cut_ends_in_the_words_of_the_cut(monkeypatch, wo
     assert len(esptool.ran) == 1, "nothing is started after the reading"
 
 
+@pytest.mark.parametrize("work", sorted(WORKS))
+def test_work_whose_esptool_ended_by_itself_was_not_stopped(monkeypatch, work):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), ([], 2))
+
+    outcome = WORKS[work][0](esptool)
+
+    assert not outcome.ok and outcome.stopped == ""
+
+
 @pytest.mark.parametrize("before", [[], CHIP], ids=["before anything", "after the chip"])
 def test_a_board_whose_reading_was_cut_was_not_read(monkeypatch, before):
     esptool = Esptool(monkeypatch, (before, CUT))
