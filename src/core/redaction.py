@@ -189,6 +189,32 @@ def _paths(text: str) -> Iterator[Found]:
         yield found.start(), found.end(), mark, "path"
 
 
+#: What is named as a serial port: ``COM`` and a number, and the names of a port on macOS and
+#: Linux, which can carry the adapter's serial number.
+_PORT_NAME = (r"(?<!\w)COM[0-9]+(?![0-9])|/dev/(?:tty|cu\.)[\w.-]*"
+              r"|/dev/serial/by-(?:id|path)/[^\s\"'<>|,;]+")
+
+
+def _ports(handed: tuple[str, ...], table: dict[str, int]) -> Rule:
+    """A rule that puts ``<port-N>`` in the place of each port handed in and each name that
+    looks like a port. N is the number of the name in *table*, which gives each name the next
+    number when it is first seen."""
+    names = [_alone(name) for name in sorted(filter(None, handed), key=len, reverse=True)]
+    pattern = re.compile("|".join([*names, _PORT_NAME]), re.IGNORECASE)
+
+    def rule(text: str) -> Iterator[Found]:
+        for found in pattern.finditer(text):
+            number = table.setdefault(found.group(), len(table) + 1)
+            yield found.start(), found.end(), f"<port-{number}>", "port"
+    return rule
+
+
+def _alone(name: str) -> str:
+    """A pattern for *name* where it does not go on into a longer word."""
+    return ((r"(?<!\w)" if _word(name, 0) else "") + re.escape(name)
+            + (r"(?!\w)" if _word(name, len(name) - 1) else ""))
+
+
 _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("private-key", re.compile(
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
@@ -218,13 +244,15 @@ MOST_VALUES = 5000
 def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
     secrets, names, not_looked_for = _values(known)
+    table = {name: number for number, name in enumerate(ports, 1)}
     rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES, _home(known.homes),
-             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES)
+             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES,
+             _ports(known.ports, table))
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
         pieces = _apply(rule, pieces, removed)
-    return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, ports)
+    return Redacted("".join(piece for piece, _ in pieces), removed, not_looked_for, tuple(table))
 
 
 def _values(known: Known) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
