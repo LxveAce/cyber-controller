@@ -615,6 +615,11 @@ def create_app(
             must_finish=True),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
+    # What a board can do to a target. The hub is put on the app after it is made.
+    from src.ui.web import target_actions_api
+    target_actions_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+
     # A sink that only takes records (a test's stand-in) is no log that can be shown.
     activity_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
