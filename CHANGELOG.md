@@ -49,6 +49,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - An app of your own is not written by a table in which another partition begins in the last sector of the app's partition. esptool erases whole sectors up to the end of what it writes, and would cut off the first bytes of that partition. The answer names the partition.
 - An LxveOS board in `/api/devices` carries `tx` in its `telemetry`, from its status line: whether its build can transmit attacks at all.
 - LxveOS: a board's one-tap commands include Stop the evil portal (`evilportal stop`) and Stop BLE HID injection (`badble stop`).
+- What each connected board can do to a found network, station or device, through `/api/targets/actions`: every action with the commands it would send, its danger and the words you are asked with. One is run through `/api/targets/action`, with the same Dead Man's Switch check, consent and request limit as a typed command. It is refused before anything is sent when its commands changed since the list was made, for example after a new scan, or when the port is busy with a flash or another action. A run cut off part way says how many commands went, and one whose last write the app cannot be sure of says so. Neither is tried again. A target action is not put into a macro being recorded. The pages of the workspace do not offer this yet.
+- A target action that sent a command is in the activity log, with its commands, the target, the port and how many of its commands went.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
