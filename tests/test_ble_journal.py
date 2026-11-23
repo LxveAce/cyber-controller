@@ -398,13 +398,66 @@ def test_delete_segment_of_a_store_owned_by_another_is_refused(tmp_path):
         assert len(_segment_names(d)) == 4          # four were there, one was made, one was deleted
 
 
+def _the_store_lock_is_free(d):
+    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
+    other.acquire()
+    return other.release()
+
+
 def test_delete_segment_gives_the_store_lock_back(tmp_path):
     d = str(tmp_path / "store")
     before = _four_segments(d)
     assert bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0]) is True
-    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
-    other.acquire()
-    assert other.release() is True
+    assert _the_store_lock_is_free(d) is True
+
+
+def test_delete_segment_of_no_segment_gives_the_store_lock_back(tmp_path):
+    d = str(tmp_path / "store")
+    _four_segments(d)
+    assert bj.BleJournal(persist_path=d).delete_segment("ble-000000009-bbbbbbbbbbbb.jsonl") is False
+    assert _the_store_lock_is_free(d) is True
+
+
+def test_a_delete_that_the_system_refused_gives_the_store_lock_back(tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    before = _four_segments(d)
+
+    def refuse(path):
+        raise PermissionError(13, "Access is denied", path)
+
+    monkeypatch.setattr(os, "remove", refuse)
+    with pytest.raises(bj.JournalUnavailable):
+        bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+    assert _the_store_lock_is_free(d) is True
+
+
+def test_delete_segment_never_removes_the_segment_of_a_journal_that_is_closing(
+        tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    gate, entered = threading.Event(), threading.Event()
+    real_write = os.write
+
+    def held_write(fd, data):
+        entered.set()
+        gate.wait()
+        return real_write(fd, data)
+
+    j = bj.BleJournal(persist_path=d)
+    j.start()
+    try:
+        active = _segment_names(d)[0]
+        monkeypatch.setattr(os, "write", held_write)
+        j.submit(_fact())
+        assert entered.wait(30)                     # the writer is inside the held write
+        assert j.close(timeout=0.01).lock_released is False and j._state == "closing"
+        with pytest.raises(bj.JournalStateError) as caught:
+            j.delete_segment(active)
+        assert str(caught.value) == "The segment being written cannot be deleted."
+        assert _segment_names(d) == [active] and j.counters()["segments_deleted"] == 0
+    finally:
+        gate.set()
+        monkeypatch.undo()
+        j.close(timeout=30)
 
 
 def test_delete_segment_never_removes_the_active_segment(tmp_path):
@@ -559,9 +612,7 @@ def test_a_delete_in_a_folder_that_cannot_be_listed_says_why_gives_the_lock_back
     _says_why_and_names_no_folder(caught, d)
     monkeypatch.undo()
     assert _segment_names(d) == sorted(before)
-    other = bj._StoreLock(os.path.join(d, "ble-journal.lock"))
-    other.acquire()
-    assert other.release() is True
+    assert _the_store_lock_is_free(d) is True
 
 
 def test_a_journal_that_has_stopped_may_delete_the_last_segment_it_wrote(tmp_path):
