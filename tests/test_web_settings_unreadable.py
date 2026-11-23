@@ -83,3 +83,48 @@ def test_the_problem_belongs_to_the_file_that_was_set_aside(client, path, monkey
     monkeypatch.setattr(S, "SETTINGS_PATH", other)
 
     assert "problem" not in client.get("/api/settings").get_json()
+
+
+# -- a file the system refuses to open -------------------------------------------------------------
+
+SAVED = b'{"serial": {"default_baud": 9600}, "uploads": {"wigle_token": "secret"}}'
+REFUSED = ("Your settings could not be opened, so they are not written over. "
+           "The system said: Permission denied.")
+
+
+@pytest.fixture
+def refused(path, monkeypatch):
+    path.write_bytes(SAVED)
+    real_open = open
+
+    def opening(file, mode="r", *args, **how):
+        if file == path and "r" in mode:
+            raise PermissionError(13, "Permission denied", str(file))
+        return real_open(file, mode, *args, **how)
+
+    monkeypatch.setattr(S, "open", opening, raising=False)
+    return path
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/api/settings", {"serial": {"default_baud": 230400}}),
+    ("/api/settings", {"reset": True}),
+    ("/api/first-run", {}),
+    ("/api/ruview/config", {"url": ""}),
+], ids=["a change", "a reset", "the first-run notice", "a RuView address"])
+def test_a_route_that_saves_answers_409_with_the_words_and_writes_nothing(
+        client, refused, url, body):
+    answer = client.post(url, json=body, headers={"X-CSRF-Token": "tok"})
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"ok": False, "error": REFUSED}
+    assert refused.read_bytes() == SAVED
+    assert [f.name for f in refused.parent.iterdir() if f.name.startswith("settings")] == [
+        "settings.json"]
+
+
+def test_the_page_can_still_read_what_it_shows_while_the_file_is_refused(client, refused):
+    body = client.get("/api/settings").get_json()
+
+    assert body["ok"] is True and body["settings"]["serial"]["default_baud"] == 115200
+    assert "problem" not in body

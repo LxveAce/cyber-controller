@@ -2076,6 +2076,11 @@ def create_app(
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
+    @app.errorhandler(app_settings.SettingsNotSaved)
+    def settings_not_saved(why):
+        """Every route that saves settings: the file could not be opened, so nothing was written."""
+        return jsonify({"ok": False, "error": str(why)}), 409
+
     @app.route("/api/settings")
     @requires_auth
     def api_settings_get():
@@ -2108,6 +2113,8 @@ def create_app(
                     not safety.needs_first_run_disclaimer(app_settings.load_settings())}
             try:
                 committed = app_settings.patch_settings(kept, reset=True)
+            except app_settings.SettingsNotSaved:
+                raise
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
@@ -2219,6 +2226,8 @@ def create_app(
 
         try:
             committed = app_settings.patch_settings(changes)
+        except app_settings.SettingsNotSaved:
+            raise
         except Exception:
             log.exception("settings write failed")
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500

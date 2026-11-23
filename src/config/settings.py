@@ -174,6 +174,20 @@ _UNREADABLE = object()
 #: For each settings file that this run set aside, the name it was kept under.
 _KEPT_AS: dict[Path, str] = {}
 
+#: For each settings file that this run may not write, what the system said.
+_NOT_TO_WRITE: dict[Path, str] = {}
+
+
+class SettingsNotSaved(Exception):
+    """The settings were not written, because the file could not be opened or set aside and
+    what is in it is not ours to write over. What it says is for the person."""
+
+
+def _not_to_write(refused: OSError) -> None:
+    """Note that the system refused the settings file, so nothing is written over it."""
+    _NOT_TO_WRITE[SETTINGS_PATH] = refused.strerror or str(refused)
+    log.warning("settings.json could not be opened (%s). It is not written over.", refused)
+
 
 def _read_saved() -> Any:
     """The saved settings: a dict, None when there is no file to use, or ``_UNREADABLE`` for a
@@ -184,7 +198,7 @@ def _read_saved() -> Any:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        log.warning("Could not read settings (%s); using defaults", exc)
+        _not_to_write(exc)
         return None
     except ValueError:
         return _UNREADABLE
@@ -199,7 +213,11 @@ def _set_aside() -> None:
     while kept.exists():
         count += 1
         kept = SETTINGS_PATH.with_name(f"settings.unreadable-{stamp}_{count}.json")
-    os.rename(SETTINGS_PATH, kept)
+    try:
+        os.rename(SETTINGS_PATH, kept)
+    except OSError as exc:
+        _not_to_write(exc)
+        return
     try:
         os.chmod(kept, stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
@@ -246,9 +264,14 @@ def save_settings(settings: dict[str, Any]) -> None:
     The settings are deep-merged onto :data:`DEFAULTS` before writing so the
     on-disk file is always complete.  The containing directory is created if
     needed. Written atomically via a temp file + replace, with in-process
-    writers serialized. For read-modify-write updates, use patch_settings.
+    writers serialized. For read-modify-write updates, use patch_settings. Raises
+    :class:`SettingsNotSaved` while the file is one the system would not open or let go of.
     """
     with _WRITE_LOCK:
+        refused = _NOT_TO_WRITE.get(SETTINGS_PATH)
+        if refused is not None:
+            raise SettingsNotSaved("Your settings could not be opened, so they are not written "
+                                   f"over. The system said: {refused}.")
         _save_settings_unlocked(settings)
 
 
