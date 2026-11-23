@@ -11,7 +11,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+from src.core.device_manager import Origin
 from src.protocols import meshtastic_proto as mp
+from src.protocols.stream_framer import StreamFramer
 
 
 @dataclass
@@ -111,7 +113,7 @@ class MessageRefused(Exception):
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
          channel: int | None = None, to: int | None = None) -> None:
-    """Check a message a person wants to send from *port* against what the node told the app."""
+    """Send a message from *port* after checking it against what the node told the app."""
     backend = hub.mesh_backend(port)
     if backend is None:
         raise MessageRefused("This port has no Meshtastic node that the app has identified.")
@@ -142,3 +144,6 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
         raise MessageRefused(
             f"The message list of this port is full ({held['limit']:,} messages). "
             "Delete messages to send more.")
+    frame = StreamFramer.frame(mp.encode_text_message(
+        text, channel=channel, dest=mp.BROADCAST_NUM if to is None else to))
+    dm.send_bytes(port, dm.get_connection(port), frame, origin=Origin.AUTOMATIC)

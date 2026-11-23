@@ -403,3 +403,59 @@ def test_a_burst_the_app_lost_part_of_is_told_before_one_not_finished():
     rig = a_rig(confirmed=False)
     rig.backend.feed_bytes(bytes(70_000))
     assert refused(rig).startswith("The app lost part of what the node sent.")
+
+
+def what_went_out(rig: Rig) -> dict:
+    """The one frame that was written, read back field by field as (wire type, value)."""
+    assert len(rig.dm.writes) == 1
+    frame = rig.dm.writes[0][2]
+    payloads = StreamFramer().feed(frame)
+    assert len(payloads) == 1 and frame == StreamFramer.frame(payloads[0])
+    to_radio = list(mp.iter_fields(payloads[0], strict=True))
+    assert [number for number, _, _ in to_radio] == [1]  # packet; no want_config, no disconnect
+    packet = {number: (wire, value) for number, wire, value in mp.iter_fields(
+        to_radio[0][2], strict=True)}
+    data = {number: (wire, value) for number, wire, value in mp.iter_fields(
+        packet[4][1], strict=True)}
+    return {"packet": packet, "data": data}
+
+
+def test_a_message_to_everyone_goes_out_on_the_primary_channel():
+    rig = a_rig()
+    rig.send("hello everyone")
+    sent = what_went_out(rig)
+    # to = 2 (fixed32), channel = 3 (varint), decoded = 4 (Data). No from, no id, no want_ack.
+    assert sorted(sent["packet"]) == [2, 3, 4]
+    assert sent["packet"][2] == (mp.WT_I32, mp.BROADCAST_NUM.to_bytes(4, "little"))
+    assert sent["packet"][3] == (mp.WT_VARINT, 0)
+    assert sent["data"] == {1: (mp.WT_VARINT, 1), 2: (mp.WT_LEN, b"hello everyone")}
+
+
+def test_none_named_is_the_channel_the_node_calls_primary():
+    rig = a_rig(channels=((0, "Old", 2), (3, "Main", 1)))
+    rig.send("on the primary")
+    assert what_went_out(rig)["packet"][3] == (mp.WT_VARINT, 3)
+
+
+def test_a_direct_message_on_channel_1_goes_to_that_node_on_that_channel():
+    rig = a_rig()
+    rig.send("just you", channel=1, to=PEER)
+    sent = what_went_out(rig)
+    assert sorted(sent["packet"]) == [2, 3, 4]
+    assert sent["packet"][2] == (mp.WT_I32, PEER.to_bytes(4, "little"))
+    assert sent["packet"][3] == (mp.WT_VARINT, 1)
+    assert sent["data"] == {1: (mp.WT_VARINT, 1), 2: (mp.WT_LEN, b"just you")}
+
+
+def test_a_message_of_233_bytes_made_of_emoji_goes_out_whole():
+    rig = a_rig()
+    text = "\U0001F600" * 58 + "a"
+    assert len(text.encode("utf-8")) == 233
+    rig.send(text)
+    assert what_went_out(rig)["data"][2] == (mp.WT_LEN, text.encode("utf-8"))
+
+
+def test_the_text_is_sent_as_it_was_typed_with_no_trimming():
+    rig = a_rig()
+    rig.send("  two spaces, a newline\n")
+    assert what_went_out(rig)["data"][2][1] == b"  two spaces, a newline\n"
