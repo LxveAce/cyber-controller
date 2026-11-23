@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
-from src.core.device_manager import Origin, SendRefused
+from src.core.device_manager import Origin, PortRunning, SendRefused
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target
@@ -18,7 +18,7 @@ from src.protocols import get_protocol_module
 
 if TYPE_CHECKING:
     from src.core.cross_comm import EventBus
-    from src.core.device_manager import DeviceManager
+    from src.core.device_manager import ConnectionBinding, DeviceManager
     from src.models.device import Device
 
 log = logging.getLogger(__name__)
@@ -225,6 +225,26 @@ def _not_written(failure: Exception) -> bool:
     return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
 
 
+def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
+                 lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool]:
+    """Write *lines* to *port* in order, bound to *binding*, until one is not written. Gives
+    how many were, the words of what stopped the rest, and whether the line it stopped at may
+    have reached the board all the same."""
+    written = 0
+    for line in lines:
+        if written:
+            dm.wait_for_answer(binding)
+        try:
+            dm.send_text(port, line, origin=origin, bound=binding)
+        except SendRefused as refusal:
+            return written, str(refusal), False
+        except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
+            return written, str(failure), not _not_written(failure)
+        _echo_routed(port, line)
+        written += 1
+    return written, "", False
+
+
 def execute_action(
     action: TargetAction,
     device_port: str,
@@ -251,24 +271,26 @@ def execute_action(
 
     Raises:
         SendRefused: The board is at its Dead Man's Switch prompt, this is the app's own action
-            and the board has not been identified, or the port has another connection than the
-            one the run started on. Nothing further is sent.
+            and the board has not been identified, the port has another connection than the
+            one the run started on, or another run holds the port. Nothing further is sent.
     """
     binding = device_manager.bind(device_port)
     if binding is None:
         log.warning("No active connection on %s", device_port)
         return False
 
-    # Send pre-commands (e.g., "select -a 0")
-    for pre_cmd in action.pre_commands:
-        log.info("Pre-command -> %s: %s", device_port, pre_cmd)
-        device_manager.send_text(device_port, pre_cmd, origin=origin, bound=binding)
-        _echo_routed(device_port, pre_cmd)
+    with device_manager.hold(device_port, binding):
+        # Send pre-commands (e.g., "select -a 0")
+        for pre_cmd in action.pre_commands:
+            log.info("Pre-command -> %s: %s", device_port, pre_cmd)
+            device_manager.send_text(device_port, pre_cmd, origin=origin, bound=binding)
+            _echo_routed(device_port, pre_cmd)
 
-    # Send main command
-    log.info("Action -> %s: %s", device_port, action.command_template)
-    device_manager.send_text(device_port, action.command_template, origin=origin, bound=binding)
-    _echo_routed(device_port, action.command_template)
+        # Send main command
+        log.info("Action -> %s: %s", device_port, action.command_template)
+        device_manager.send_text(device_port, action.command_template, origin=origin,
+                                 bound=binding)
+        _echo_routed(device_port, action.command_template)
 
     # Publish event if event_bus provided
     if event_bus and hasattr(event_bus, "publish"):
@@ -334,21 +356,12 @@ def run_target_action(
     binding = dm.bind(port)
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")
+    try:
+        with dm.hold(port, binding):
+            written, stop, uncertain = _write_lines(dm, port, binding, offered.lines, origin)
+    except PortRunning as running:
+        return not_run("busy", str(running))
 
-    written, stop, uncertain = 0, "", False
-    for line in offered.lines:
-        if written:
-            dm.wait_for_answer(binding)
-        try:
-            dm.send_text(port, line, origin=origin, bound=binding)
-        except SendRefused as refusal:
-            stop = str(refusal)
-            break
-        except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
-            stop, uncertain = str(failure), not _not_written(failure)
-            break
-        _echo_routed(port, line)
-        written += 1
     total = len(offered.lines)
     if uncertain:
         outcome: RunOutcome = "unknown"

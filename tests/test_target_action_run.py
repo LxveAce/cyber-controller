@@ -40,6 +40,7 @@ from tests.ports import identified
 from tests.support.sim_gate import PROMPT, Gate
 
 BSSID = "AA:BB:CC:DD:EE:01"
+NEIGHBOUR = "AA:BB:CC:DD:EE:05"
 DEAUTH = ("select -a 3", "attack -t deauth")
 PMKID = ("channel -s 6", "sniffpmkid")
 DEFAULTS = copy.deepcopy(app_settings.DEFAULTS)
@@ -193,9 +194,10 @@ class Bench:
         table = types.SimpleNamespace(TARGET_ACTIONS={TargetType.AP: list(actions)})
         monkeypatch.setattr(action_resolver, "get_protocol_module", lambda name: table)
 
-    def found(self, index: int = 3) -> Target:
-        """The access point the board on COM3 found as number *index*, as the pool holds it now."""
-        seen = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+    def found(self, index: int = 3, mac: str = BSSID) -> Target:
+        """The access point *mac* the board on COM3 found as number *index*, as the pool holds
+        it now."""
+        seen = Target(mac=mac, target_type=TargetType.AP, ssid="Lab", channel=6,
                       device_source="COM3", extra={"index": index})
         self.pool.add(seen)
         return self.pool.get(seen.key)
@@ -553,6 +555,133 @@ def test_nothing_waits_on_a_board_the_app_has_identified(bench, waits):
 
     assert run.outcome == "sent" and board.wire == list(DEAUTH)
     assert waits == []
+
+
+# ── one run at a time on a port ───────────────────────────────────────
+
+def while_running(bench, line: str, then) -> list:
+    """Call *then* the first time *line* has been written, as the run that wrote it goes on,
+    and keep what it gave."""
+    gave: list = []
+    once = threading.Event()
+
+    def heard(_port: str, command: str) -> None:
+        if command == line and not once.is_set():
+            once.set()
+            gave.append(then())
+
+    bench.dm.on_command_sent(heard)
+    return gave
+
+
+def test_a_second_run_on_a_port_is_refused_while_the_first_runs(bench):
+    board = bench.plug()
+    neighbour = bench.found(index=5, mac=NEIGHBOUR)
+    second = while_running(bench, "select -a 3", lambda: bench.run(
+        lines=("select -a 5", "attack -t deauth"), target=neighbour))
+
+    first = bench.run()
+
+    assert (first.outcome, first.written) == ("sent", 2)
+    assert [(run.outcome, run.written, run.reason) for run in second] == [
+        ("busy", 0, "COM3 is running another action. Nothing was sent.")]
+    # Nothing came between the select of the first network and its attack.
+    assert board.wire == list(DEAUTH)
+
+
+def test_a_run_that_would_not_start_anyway_says_why_while_another_runs(bench):
+    bench.plug()
+    neighbour = bench.found(index=5, mac=NEIGHBOUR)
+    answers = while_running(bench, "select -a 3", lambda: [
+        bench.run(lines=("select -a 4", "attack -t deauth"), target=neighbour),
+        bench.run(lines=("select -a 5", "attack -t deauth"), target=neighbour, confirmed=False),
+    ])
+
+    bench.run()
+
+    assert [run.outcome for run in answers[0]] == ["changed", "needs_confirm"]
+
+
+def test_a_run_on_another_port_goes_while_one_runs(bench):
+    bench.plug()
+    other = bench.plug("COM4")
+    others = while_running(bench, "select -a 3", lambda: bench.run(
+        "Sniff PMKID", PMKID, port="COM4"))
+
+    bench.run()
+
+    assert [run.outcome for run in others] == ["sent"]
+    assert other.wire == list(PMKID)
+
+
+def test_a_line_typed_while_a_run_holds_the_port_goes_after_it(bench):
+    board = bench.plug()
+
+    def type_a_line() -> threading.Thread:
+        typing = threading.Thread(target=bench.dm.send_text, args=("COM3", "stopscan"),
+                                  kwargs={"origin": Origin.PERSON})
+        typing.start()
+        # Time enough to write it, were the port not held.
+        typing.join(0.3)
+        return typing
+
+    typed = while_running(bench, "select -a 3", type_a_line)
+
+    run = bench.run()
+    typed[0].join(5)
+
+    assert run.outcome == "sent"
+    assert board.wire == ["select -a 3", "attack -t deauth", "stopscan"]
+
+
+def test_a_run_lets_go_of_the_port_however_it_ends(bench):
+    board = bench.plug()
+    board.fails(2, RuntimeError("Not connected to COM3"))
+
+    assert bench.run().outcome == "unknown"
+    assert bench.run().outcome == "sent"
+
+
+def test_a_hold_is_let_go_when_what_ran_under_it_raised(bench):
+    bench.plug()
+    binding = bench.dm.bind("COM3")
+
+    with pytest.raises(LookupError):
+        with bench.dm.hold("COM3", binding):
+            raise LookupError("the run went wrong")
+
+    with bench.dm.hold("COM3", binding):
+        pass
+
+
+def test_the_qt_run_holds_the_port_too(bench):
+    board = bench.plug()
+    neighbour = bench.found(index=5, mac=NEIGHBOUR)
+    second = while_running(bench, "select -a 3", lambda: bench.run(
+        lines=("select -a 5", "attack -t deauth"), target=neighbour))
+
+    assert execute_action(_deauth_as_resolved(bench), "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert [run.outcome for run in second] == ["busy"]
+    assert board.wire == list(DEAUTH)
+
+
+def test_the_qt_run_is_refused_while_a_run_holds_the_port(bench):
+    board = bench.plug()
+    action = _deauth_as_resolved(bench)
+
+    def qt_run() -> str:
+        try:
+            execute_action(action, "COM3", bench.dm, origin=Origin.PERSON)
+        except SendRefused as refusal:
+            return str(refusal)
+        return "sent"
+
+    refused = while_running(bench, "select -a 3", qt_run)
+
+    assert bench.run().outcome == "sent"
+    assert refused == ["COM3 is running another action. Nothing was sent."]
+    assert board.wire == list(DEAUTH)
 
 
 # ── what the rest of the app is told ──────────────────────────────────

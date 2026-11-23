@@ -6,9 +6,10 @@ import copy
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
@@ -70,6 +71,13 @@ class PortGated(SendRefused):
             "Restart the board to get its unlock prompt back." if erase_asked else
             f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
             "Unlock the board first.")
+
+
+class PortRunning(SendRefused):
+    """Another run of several lines holds the port (see :meth:`DeviceManager.hold`)."""
+
+    def __init__(self, port: str) -> None:
+        super().__init__(f"{port} is running another action. Nothing was sent.")
 
 
 def _erase_refusal(port: str) -> SendRefused:
@@ -185,6 +193,8 @@ class DeviceManager:
         self._wires: dict[str, _Wire] = {}
         # The write lock for a connection with no serial port of its own behind it.
         self._unwired_lock = threading.RLock()
+        # Ports a run of several lines holds (see hold()).
+        self._held: set[str] = set()
 
         # Callbacks
         self._callback_lock = threading.Lock()
@@ -601,6 +611,29 @@ class DeviceManager:
         if conn is None or not getattr(conn, "is_connected", False):
             return None
         return ConnectionBinding(conn, wire, wire.epoch if wire is not None else 0)
+
+    @contextmanager
+    def hold(self, port: str, bound: ConnectionBinding) -> Iterator[None]:
+        """Hold *port* for a run of several lines on the connection *bound* was made on, from
+        its first line to its last. Any other write to that connection meanwhile, a typed line,
+        a routing rule, a probe, waits until the run lets go and then goes as it would have. A
+        second run on *port* is refused at once.
+
+        Raises:
+            PortRunning: Another run holds *port*. Nothing was written.
+        """
+        with self._lock:
+            if port in self._held:
+                raise PortRunning(port)
+            self._held.add(port)
+        try:
+            # The lock every write to that connection is made under. It is re-entrant, so the
+            # run's own writes, on this thread, go through.
+            with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
+                yield
+        finally:
+            with self._lock:
+                self._held.discard(port)
 
     def _wire_for(self, port: str) -> _Wire | None:
         """The entry for the serial port a write to *port* lands on: its own, or for a node link
