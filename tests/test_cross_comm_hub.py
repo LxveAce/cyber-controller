@@ -3,6 +3,9 @@ and device manager.
 """
 from __future__ import annotations
 
+import pytest
+
+from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, RoutingRule, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
@@ -93,3 +96,38 @@ def test_router_dispatches_through_the_hub_send_sink():
     # cannot mask a routing failure.
     hub.pool.add(Target(target_type=TargetType.AP, mac="AA:BB:CC:DD:EE:FF", ssid="lab-ap", channel=6, rssi=-50))
     assert conn.written == ["channel 6"]
+
+
+@pytest.mark.parametrize("defer", [False, True])
+def test_the_hub_hands_the_broadcast_its_question_about_a_flash(defer):
+    dm, conn = _dm_with_conn("COM7", "marauder")
+    dm.get_device("COM7").connected = True
+    asked: list[str] = []
+
+    def busy(port: str) -> bool:
+        asked.append(port)
+        return True
+
+    hub = CrossCommHub(dm, defer=defer, busy=busy)
+    if defer:
+        hub.initialize()
+    try:
+        plan = hub.broadcast.plan(BroadcastVerb.FIND_APS)
+    finally:
+        hub.close()
+
+    assert plan.concrete == []
+    assert plan.skipped == [("COM7", "marauder", "busy with a flash")]
+    assert asked == ["COM7"] and conn.written == []
+
+
+def test_a_hub_told_nothing_of_a_flash_plans_the_board():
+    dm, _conn = _dm_with_conn("COM7", "marauder")
+    dm.get_device("COM7").connected = True
+    hub = CrossCommHub(dm)
+    try:
+        plan = hub.broadcast.plan(BroadcastVerb.FIND_APS)
+    finally:
+        hub.close()
+
+    assert [(c.port, c.command) for c in plan.concrete] == [("COM7", "scanall")]
