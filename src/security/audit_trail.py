@@ -15,7 +15,8 @@ a terminal and the gate itself, which decides before the app is built, all write
 The file has a limit. At ``MAX_BYTES`` it is set aside as ``<name>.1.jsonl`` and a new one is
 started, whose first record continues the chain from the last hash of the file before it. Once
 ``KEPT_FILES`` old files are there and the file is at its limit, the log is full: no file is
-deleted, and nothing more is written.
+deleted, and nothing more is written. What is not written is counted in ``<name>.unwritten``,
+and the action it would have recorded goes ahead.
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -38,7 +39,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, TypedDict
 
 from src.security.file_lock import advisory_lock
 
@@ -135,6 +136,31 @@ def _entry(line: bytes) -> AuditEntry:
 def _fit(details: dict[str, Any]) -> dict[str, Any]:
     return {name: value[:_MAX_TEXT] + " [cut]" if type(value) is str and len(value) > _MAX_TEXT
             else value for name, value in details.items()}
+
+
+#: What a full log counted and did not write: how many records, and the times of the first and
+#: of the last of them. It is also the details of the record that says so once there is room.
+NotWritten = TypedDict("NotWritten", {"records": int, "from": str, "to": str})
+
+
+def _count_in(data: bytes) -> NotWritten | None:
+    """The count kept in *data*, or None when it holds none."""
+    try:
+        counted = json.loads(data)
+    except ValueError:
+        return None
+    if (type(counted) is not dict or type(counted.get("records")) is not int
+            or counted["records"] < 1 or type(counted.get("from")) is not str
+            or type(counted.get("to")) is not str):
+        return None
+    return {"records": counted["records"], "from": counted["from"], "to": counted["to"]}
+
+
+def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
+    """The count with one more record, not written at *at*."""
+    if counted is None:
+        return {"records": 1, "from": at, "to": at}
+    return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
 
 
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
@@ -345,6 +371,34 @@ class AuditTrail:
                                      last))
         return True
 
+    def _unwritten_path(self) -> Path:
+        assert self._persist_path is not None
+        return self._persist_path.with_name(self._persist_path.name + ".unwritten")
+
+    def not_written(self) -> NotWritten | None:
+        """What the log counted while it was full and did not write. None when it counted
+        nothing."""
+        if self._persist_path is None:
+            return None
+        with self._lock:
+            path = self._unwritten_path()
+            try:
+                with open(path, "rb") as fh:
+                    counted = _count_in(fh.read())
+            except FileNotFoundError:
+                return None
+            except OSError:
+                counted = None
+            if counted is None:
+                log.warning("The count of records not written could not be read")
+                log.debug("The count of records not written is in %s", path)
+            return counted
+
+    def _keep_count(self, counted: NotWritten) -> None:
+        # Replaced whole, so a crash leaves the count before or after, never half of it. A new
+        # file in the log's folder is the account's alone, as the folder is.
+        _atomic_write_bytes(self._unwritten_path(), json.dumps(counted).encode("utf-8"))
+
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
@@ -379,7 +433,9 @@ class AuditTrail:
                         if torn:    # another process died in the middle of its append
                             self._mend_torn_tail(self._persist_path)
                         if not self._room():
-                            return AuditEntry(self._now(), action, details, _GENESIS_HASH)
+                            at = self._now()
+                            self._keep_count(_one_more(self.not_written(), at))
+                            return AuditEntry(at, action, details, _GENESIS_HASH)
                     entry = AuditEntry(self._now(), action, details, self._head_hash())
                     self._write(self._persist_path, entry)
                     return entry
