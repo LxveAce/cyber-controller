@@ -32,6 +32,21 @@ def test_a_refused_attack_says_nothing_of_the_arm_state():
     assert _arm_state(NOT_PERMITTED) is None
 
 
+def test_a_wrong_code_reads_the_state_the_board_names():
+    assert _arm_state(
+        "arm confirm failed (ESP_ERR_INVALID_ARG) — state now safe. Re-run 'arm' to start over."
+    ) == "safe"
+    assert _arm_state(
+        "arm confirm failed (ESP_ERR_INVALID_STATE) — state now armed. Re-run 'arm' to start over."
+    ) == "armed"
+
+
+def test_a_failed_confirm_is_read_whatever_dash_arrived():
+    for dash in ("-", "â€”", "�", ""):
+        assert _arm_state(f"arm confirm failed (ESP_ERR_TIMEOUT) {dash} state now safe. "
+                          "Re-run 'arm' to start over.") == "safe"
+
+
 def test_the_help_line_of_disarm_says_nothing_of_the_arm_state():
     assert _arm_state(DISARM_HELP) is None
     assert _arm_state("disarm") is None
