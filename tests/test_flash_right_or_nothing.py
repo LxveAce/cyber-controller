@@ -265,10 +265,9 @@ def test_the_log_says_how_many_builds_there_are_for_the_chip(rig, board, asked, 
 @pytest.mark.parametrize("asked, written", [
     ("fw_cyd_2432S028.bin", "fw_cyd_2432S028.bin"),
     ("FW_CYD_2432S028.BIN", "fw_cyd_2432S028.bin"),
-    ("cyd_2432S028", "fw_cyd_2432S028.bin"),
     ("cyd_2432S028_2usb", "fw_cyd_2432S028_2usb.bin"),
-    ("Cheap Yellow", "fw_cyd_2432S028.bin"),
-], ids=["its name", "its name in capitals", "a fragment", "the longer fragment", "its label"])
+    ("old_hardware", "fw_old_hardware.bin"),
+], ids=["its name", "its name in capitals", "the longer fragment", "a fragment of one"])
 def test_a_chosen_build_for_the_boards_chip_is_the_one_written(rig, asked, written):
     r = rig()
 
@@ -276,6 +275,30 @@ def test_a_chosen_build_for_the_boards_chip_is_the_one_written(rig, asked, writt
 
     assert outcome.ok and outcome.wrote and outcome.choose_from == ()
     assert r.downloaded == [written] and r.core.written == [(PORT, "esp32", written)]
+
+
+def test_a_fragment_of_two_builds_for_the_boards_chip_is_refused_with_both(rig):
+    r = rig()
+
+    outcome = r.flash(variant="cyd_2432S028")
+
+    assert outcome == FlashOutcome(
+        False, message="Nothing was written. cyd_2432S028 fits more than one build of this "
+                       "firmware. Choose one.",
+        wrote=False, chip="esp32", choose_from=(
+            {"name": "fw_cyd_2432S028.bin", "label": "Cheap Yellow Display"},
+            {"name": "fw_cyd_2432S028_2usb.bin", "label": "CYD with two USB"}))
+    assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
+
+
+def test_a_build_is_not_named_by_its_label(rig):
+    r = rig()
+
+    outcome = r.flash(variant="Cheap Yellow")
+
+    assert outcome.wrote is False and outcome.message.startswith(
+        "Nothing was written. Cheap Yellow is not in the latest release of this firmware.")
+    assert r.nothing_happened()
 
 
 def test_a_chosen_build_for_a_chip_the_firmware_has_nothing_for_says_so(rig):

@@ -173,6 +173,42 @@ def test_a_z_stack_build_reaches_cc2538_bsl_with_the_one_hex_of_its_zip(monkeypa
     assert handed == {argv[5]: INTEL_HEX}
 
 
+R = "CC2652R_coordinator_20250321.zip"
+#: A second Intel HEX file, so that two builds' files can be told apart.
+OTHER_HEX = b":0400000001020304F2\r\n:00000001FF\r\n"
+
+
+def test_z_stack_named_by_a_chip_hands_cc2538_bsl_the_hex_of_that_chip(monkeypatch, tools):
+    """The release lists the R7 zip before the R zip, and "CC2652R" begins both names."""
+    serve(monkeypatch, served("zstack_coordinator", {R7: archive_of({"r7.hex": INTEL_HEX}),
+                                                     R: archive_of({"r.hex": OTHER_HEX})}))
+
+    assert flash("zstack_coordinator", "CC2652R") == FlashOutcome(True, wrote=True)
+    [(argv, handed)] = tools.started
+    assert os.path.basename(argv[5]) == "CC2652R_coordinator_20250321_r.hex"
+    assert handed == {argv[5]: OTHER_HEX}
+
+
+@pytest.mark.parametrize("asked, fits", [
+    ("cc2652p", ["CC1352P2_CC2652P_launchpad_coordinator_20250321.zip",
+                 "CC1352P2_CC2652P_other_coordinator_20250321.zip"]),
+    ("CC1352P2_CC2652P", ["CC1352P2_CC2652P_launchpad_coordinator_20250321.zip",
+                          "CC1352P2_CC2652P_other_coordinator_20250321.zip"]),
+    ("coordinator_20250321", list(ZSTACK)),
+], ids=["a chip of two", "the start of two names", "a piece of every name"])
+def test_a_name_that_fits_several_z_stack_builds_is_refused_with_them(
+        monkeypatch, tools, asked, fits):
+    serve(monkeypatch, served("zstack_coordinator", {}))
+
+    outcome = flash("zstack_coordinator", asked)
+
+    assert outcome == FlashOutcome(
+        False, message=f"Nothing was written. {asked} fits more than one build of this "
+                       "firmware. Choose one.",
+        wrote=False, choose_from=tuple({"name": name, "label": name} for name in fits))
+    assert tools.started == []
+
+
 @pytest.mark.parametrize("members, said", [
     ({"readme.txt": b"x", "coordinator.HEX": INTEL_HEX, "hex/": b""},
      f"Nothing was written. {R7} holds no file that ends in .hex."),

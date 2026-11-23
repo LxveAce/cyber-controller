@@ -434,6 +434,27 @@ def _not_a_build_of_this_firmware(requested: str) -> str:
             "firmware. Choose one of its builds and press Flash again.")
 
 
+def _fits_more_than_one(requested: str) -> str:
+    return (f"Nothing was written. {requested} fits more than one build of this firmware. "
+            "Choose one.")
+
+
+def _builds_named(cands, requested: str) -> list:
+    """The builds among *cands* that *requested* names, case ignored: the build whose whole
+    name it is, else the builds of the chip it is, else the builds in whose name it stands as
+    whole pieces. A piece begins at the name's start or after ``_``, ``-`` or ``.``, and ends
+    at one of them or at the name's end, so "CC2652R" is no piece of "CC2652R7_...zip"."""
+    req = requested.strip().lower()
+    whole = [build for build in cands if build.get("name", "").lower() == req]
+    if whole:
+        return whole
+    of_chip = [build for build in cands if build.get("chip", "").lower() == req]
+    if of_chip:
+        return of_chip
+    pieces = re.compile(rf"(?:^|[_.-]){re.escape(req)}(?:[_.-]|$)")
+    return [build for build in cands if pieces.search(build.get("name", "").lower())]
+
+
 def _choose_one_of(count: int, chip: str) -> str:
     named = f" for {flash_core.chip_label(chip)}" if chip else ""
     return (f"Nothing was written yet. This firmware has {count} builds{named}. Choose the one "
@@ -689,7 +710,7 @@ class FirmwareProfile:
                                      # flashing). Set by the UI from FirmwareVault.get_cached(); the engine
                                      # consults it ONLY after a release/download failure, so a board-aware
                                      # variant pick still wins whenever the network is up.
-    variant: str = ""  # explicit release-asset variant (name or label). Empty = per-chip default.
+    variant: str = ""  # explicit release-asset variant (_builds_named). Empty = per-chip default.
                        # CRITICAL for boards a chip-ID can't distinguish (CYD/M5/etc. are all 'esp32');
                        # picking the wrong one flashes the wrong display driver -> white screen.
     boards: list = field(default_factory=list)
@@ -1325,7 +1346,7 @@ class FlashEngine:
         """
         cands = core.variants_for_chip(assets, chip)
         if requested:
-            named = self._named_build(cands, requested, on_line)
+            named = self._named_build(cands, requested, on_line, progress, chip)
             if named or not cands:
                 return named
             count = len(cands)
@@ -1350,7 +1371,7 @@ class FlashEngine:
     @staticmethod
     def _is_a_build_for_another_chip(core, assets, chip: str, requested: str) -> bool:
         """True when *requested* names a build this release has for a chip other than *chip*,
-        the way :meth:`_named_build` finds one for the board's own chip. A name the release
+        the way ``_builds_named`` finds one for the board's own chip. A name the release
         does not have at all is another matter: the list a picker was filled from can be
         older than the release."""
         for other in flash_core.CHIP_IDS:
@@ -1360,7 +1381,7 @@ class FlashEngine:
                 builds = core.variants_for_chip(assets, other)
             except Exception:  # a firmware that knows nothing of that chip has no build for it
                 continue
-            if FlashEngine._named_build(builds, requested, lambda _line: None):
+            if _builds_named(builds, requested):
                 return True
         return False
 
@@ -1496,32 +1517,23 @@ class FlashEngine:
             files=(path,),
         )
 
-    @staticmethod
-    def _named_build(cands, requested, on_line):
-        """The build among *cands* that *requested* names, or None.
+    @classmethod
+    def _named_build(cls, cands, requested, on_line, progress, chip):
+        """The build among *cands* that *requested* names (``_builds_named``), the refusal when
+        it fits more than one, or None when it fits none.
 
-        By exact name, then by a fragment that is the last token before the extension, then by a
-        fragment of the name or of the label. ALWAYS logs which build was matched, so a wrong
-        board pick (e.g. old_hardware on a CYD -> white screen) is visible instead of silent.
+        The first of several that fitted was taken before, in the order GitHub lists them:
+        "CC2652R" took a CC2652R7 file, and "cyd_2432S028" could take the 2-USB board's display
+        driver. The build taken is always logged, so a wrong pick is seen.
         """
-        req = requested.strip().lower()
-        for a in cands:  # exact asset name
-            if a.get("name", "").lower() == req:
-                on_line(f"[variant] {a['name']} (selected)")
-                return a
-        # Token-boundary pass BEFORE the loose substring match: a detection fragment like
-        # "cyd_2432S028" must NOT match the superset asset "..._cyd_2432S028_2usb.bin" (a DIFFERENT
-        # display driver — flashing it yields a white/garbled screen). Require the fragment to be
-        # the final token before the extension (immediately followed by '.'), which is unambiguous
-        # regardless of the order GitHub lists the assets in.
-        for a in cands:
-            if (req + ".") in a.get("name", "").lower():
-                on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
-                return a
-        for a in cands:  # substring of asset name or friendly label
-            if req in a.get("name", "").lower() or req in a.get("label", "").lower():
-                on_line(f"[variant] {a['name']} — {a.get('label', '')} (matched '{requested}')")
-                return a
+        fits = _builds_named(cands, requested)
+        if len(fits) == 1:
+            on_line(f"[variant] {fits[0]['name']} (matched '{requested}')")
+            return fits[0]
+        if fits:
+            on_line(f"[variant] {requested} fits {len(fits)} builds")
+            return cls._refused(progress, _fits_more_than_one(requested), chip=chip,
+                                choose_from=fits)
         return None
 
     def _build_named_for(self, core, assets, profile: "FirmwareProfile",
@@ -1537,7 +1549,7 @@ class FlashEngine:
         chip = profile.chip if profile.chip not in ("", "auto") else ""
         builds = core.variants_for_chip(assets, chip) if chip else list(assets)
         if profile.variant:
-            named = self._named_build(builds, profile.variant, on_line)
+            named = self._named_build(builds, profile.variant, on_line, progress, chip)
             if named:
                 return named
             if builds:
