@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import Enum
@@ -109,6 +110,9 @@ class BroadcastResult:
     written: int = 0
     of: int = 0
 
+
+#: How long a broadcast waits for every board's lines before it gives its account, in all.
+WAIT_SECONDS = 10.0
 
 #: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
 _STATUS = {"sent": "sent", "refused": "failed", "partly": "failed", "unknown": "unknown",
@@ -314,23 +318,27 @@ class BroadcastEngine:
         # Each board is bound now, so a board plugged in on its port before its thread runs
         # gets nothing.
         threads = [threading.Thread(target=_send, args=(at, cc, self._dm.bind(cc.port)),
-                                    daemon=True)
+                                    name=f"broadcast {cc.port}", daemon=True)
                    for at, cc in enumerate(plan.concrete)]
         for t in threads:
             t.start()
-        # ONE total deadline (not 10s per thread); whatever hasn't finished by then counts as a timeout
-        # rather than vanishing from the summary.
-        deadline = time.monotonic() + 10.0
+        # ONE total deadline (not 10s per thread). A board whose thread has not returned by then
+        # is in the account as not known: its write may still reach it.
+        deadline = time.monotonic() + WAIT_SECONDS
         for t in threads:
             t.join(timeout=max(0.0, deadline - time.monotonic()))
         with lock:
             finalized = True
-            done = [res for res in results if res is not None]
-        sent = sum(1 for r in done if r.status == "sent")
-        timed_out = len(plan.concrete) - len(done)
+            done = [res or BroadcastResult(
+                        cc.port, cc.firmware, cc.command, "unknown",
+                        f"the write had not finished after {WAIT_SECONDS:g} s and may still "
+                        "reach the board", 0, len(cc.lines))
+                    for res, cc in zip(results, plan.concrete)]
+        counts = Counter(r.status for r in done)
         self._publish("broadcast.completed", {
             "verb": plan.action.verb.value, "label": plan.action.label,
-            "sent": sent, "failed": (len(done) - sent) + timed_out, "skipped": len(plan.skipped),
+            "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
+            "skipped": len(plan.skipped) + counts["skipped"],
         })
         return done
 

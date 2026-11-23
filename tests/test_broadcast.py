@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-from src.core import safety
+from src.core import broadcast, safety
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated
@@ -483,3 +483,67 @@ def test_a_board_the_app_has_not_identified_gets_each_line_after_the_settle_time
     assert waits == [GATE_SETTLE_SECONDS]
     assert unknown.wire == ["select -a all", "attack -t deauth"]
     assert known.wire == ["select -a all", "attack -d"]
+
+
+# ── the account of a broadcast ────────────────────────────────────────
+
+class StuckBoard(Board):
+    """A board whose port does not take a line until the test lets it."""
+
+    def __init__(self, port: str) -> None:
+        super().__init__(port)
+        self.let_go = threading.Event()
+
+    def write(self, text: str) -> None:
+        self.let_go.wait()
+        super().write(text)
+
+
+def completed(bus: _Bus) -> list[dict]:
+    return [payload for topic, payload in bus.events if topic == "broadcast.completed"]
+
+
+def test_the_summary_counts_each_board_by_what_became_of_it(bench):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"), ("COM3", "bw16"),
+                     ("COM4", "flipper"))
+    boards["COM2"].fails(1, not_written("scanap"))
+    boards["COM3"].fails(1, flush_failed("AT+SCAN"))
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status) for r in results] == [
+        ("COM1", "sent"), ("COM2", "failed"), ("COM3", "unknown")]
+    assert completed(bus) == [{"verb": "find_aps", "label": "Find APs",
+                               "sent": 1, "failed": 1, "unknown": 1, "skipped": 1}]
+
+
+def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_nothing(
+        bench, monkeypatch):
+    stuck = bench.plug("COM1", "marauder", board=StuckBoard("COM1"))
+    # The limit is handed in: the board is past it as soon as its thread is started.
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
+
+    try:
+        results = eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+    finally:
+        stuck.let_go.set()
+    for thread in threading.enumerate():
+        if thread.name == "broadcast COM1":
+            thread.join()
+
+    assert [(r.port, r.status, r.written, r.of) for r in results] == [("COM1", "unknown", 0, 1)]
+    assert results[0].detail == (
+        "the write had not finished after 0 s and may still reach the board")
+    assert completed(bus) == [{"verb": "find_aps", "label": "Find APs",
+                               "sent": 0, "failed": 0, "unknown": 1, "skipped": 0}]
+    # The board got the line after the account was given, and nothing more was said.
+    assert stuck.wire == ["scanall"]
+    assert [topic for topic, _ in bus.events] == ["broadcast.started", "broadcast.completed"]
+
+
+def test_a_broadcast_waits_ten_seconds_for_its_boards():
+    assert broadcast.WAIT_SECONDS == 10.0
