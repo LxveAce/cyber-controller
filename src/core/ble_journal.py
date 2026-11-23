@@ -283,6 +283,7 @@ class _StoreLock:
 _COUNTER_NAMES = (
     "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
     "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected",
+    "full_unwritten",
 )
 
 _SEG_PREFIX = "ble-"
@@ -320,6 +321,7 @@ class BleJournal:
         self._active_row: Optional[tuple[int, dict, str]] = None
         self._fenced = False
         self._degraded = False
+        self._full = False                   # the folder has no room for the next segment: admit nothing
         self._unresolved = False
         self._worker_failed = False
         self._worker_exc: Optional[str] = None
@@ -435,7 +437,9 @@ class BleJournal:
 
     # ── admission ─────────────────────────────────────────────────────────────────────────────────────
     def _is_full(self) -> bool:
-        return self._dir is None and len(self._mem) >= self._limits.max_mem_rows
+        if self._dir is None:
+            return len(self._mem) >= self._limits.max_mem_rows
+        return self._full
 
     def submit(self, fact: Mapping[str, Any]) -> str:
         if self._state != "started":
@@ -515,6 +519,9 @@ class BleJournal:
         if self._active_bytes + len(payload) > self._limits.max_segment_bytes:
             try:
                 self._rotate()                          # check-before-create; a full folder raises
+            except JournalFull:
+                self._stop_for_full()
+                return
             except (OSError, JournalUnavailable):
                 self._enter_degraded(seq)
                 return
@@ -536,6 +543,16 @@ class BleJournal:
             self._confirmed_seq = seq
             self._counts["confirmed"] += 1
             self._active_row = None
+
+    def _stop_for_full(self) -> None:
+        # The rows still waiting (the one in hand and the queue) can no longer be written. They are counted as
+        # unwritten, never as confirmed.
+        with self._admit_lock:
+            self._counts["full_unwritten"] += len(self._queue) + 1
+            self._queue.clear()
+            self._queue_bytes = 0
+            self._active_row = None
+            self._full = True
 
     def _enter_degraded(self, seq: int) -> None:
         # Keep the uncertain row charged (active_row stays set) so it is counted undrained, not discarded or
