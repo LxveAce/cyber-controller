@@ -250,9 +250,9 @@ def test_a_tree_that_was_not_seen_to_end_is_said_with_its_silence(bounded, monke
 @pytest.mark.parametrize("argv, name, silence", [
     (flash_core.esptool_argv("--port", PORT, "flash_id"), "esptool", 300),
     ([sys.executable, "--_run-esptool", "--port", PORT, "flash_id"], "esptool", 300),
-    (["/usr/bin/dfu-util", "-D", "fw.dfu"], "dfu-util", 600),
-    (["C:/tools/qFlipper-cli.exe", "update"], "qFlipper-cli.exe", 600),
-    ([sys.executable, "-m", "pip", "--version"], PYTHON, 600),
+    (["/usr/bin/dfu-util", "-D", "fw.dfu"], "/usr/bin/dfu-util", 600),
+    (["C:/tools/qFlipper-cli.exe", "update"], "C:/tools/qFlipper-cli.exe", 600),
+    ([sys.executable, "-m", "pip", "--version"], sys.executable, 600),
 ], ids=["esptool", "the esptool of a packaged build", "dfu-util", "qFlipper-cli",
         "another module"])
 def test_esptool_has_five_minutes_and_any_other_tool_ten(monkeypatch, argv, name, silence):

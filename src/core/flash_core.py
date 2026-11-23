@@ -617,7 +617,7 @@ def _run_stream(argv: List[str], on_line: Line) -> int:
     try:
         code = tool_process.run(
             argv, heard, echo="$ " + " ".join(argv),
-            name="esptool" if esptool else os.path.basename(argv[0]),
+            name="esptool" if esptool else argv[0],
             silence=tool_process.ESPTOOL_SILENCE if esptool else tool_process.TOOL_SILENCE,
             env=_tool_environment())
     except Exception as e:

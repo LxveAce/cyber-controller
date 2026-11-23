@@ -246,8 +246,8 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     lines go to a page and to a log a person can export.
 
     A tool that prints nothing for *silence* seconds is ended with everything it started, and
-    the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*.
-    A tool that prints is never ended, however long it runs.
+    the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*,
+    a path of *argv* as its name. A tool that prints is never ended, however long it runs.
 
     What is left of the tool when its run is over is ended too: what it started that still
     holds its output open after it ended, and the whole tree when *on_line* raises. The error

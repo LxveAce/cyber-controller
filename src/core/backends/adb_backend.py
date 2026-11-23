@@ -1168,8 +1168,8 @@ def _default_installer_runner(argv: List[str], on_line: Line) -> int:
     An installer that prints nothing for as long as the app lets any tool is ended with what
     it started, and the run answers -1. One that could not be started answers 1.
     """
-    code = tool_process.run(argv, on_line, echo=_redacted_cmdline(argv),
-                            name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE)
+    code = tool_process.run(argv, on_line, echo=_redacted_cmdline(argv), name=argv[0],
+                            silence=tool_process.TOOL_SILENCE)
     return 1 if code is tool_process.NOT_STARTED else code
 
 
