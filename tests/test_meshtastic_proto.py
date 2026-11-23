@@ -312,6 +312,20 @@ def test_decode_truncated_frame_is_graceful():
     assert res.node is None
 
 
+def test_a_float_sent_length_delimited_makes_the_frame_malformed():
+    # A float is a fixed 32 bits on the wire. The same four bytes sent length-delimited are not
+    # the field the node sends, and the whole row is refused rather than read half.
+    float_bytes = struct.pack("<f", 6.75)
+    as_sent = mp.field_varint(1, 0xDEADBEEF) + _float_field(4, 6.75)
+    as_bytes = mp.field_varint(1, 0xDEADBEEF) + mp.field_bytes(4, float_bytes)
+    assert mp.decode_fromradio(mp.field_bytes(4, as_sent)).kind == "node_info"
+    wrong = mp.decode_fromradio(mp.field_bytes(4, as_bytes))
+    assert wrong.kind == "other" and wrong.malformed is True and wrong.node is None
+    metrics = mp.field_bytes(6, mp.field_bytes(2, float_bytes))
+    wrong = mp.decode_fromradio(mp.field_bytes(4, mp.field_varint(1, 0xDEADBEEF) + metrics))
+    assert wrong.malformed is True and wrong.node is None
+
+
 def test_unknown_fields_are_skipped():
     # A NodeInfo with extra unknown fields of every wire type still decodes its known fields.
     extra = (

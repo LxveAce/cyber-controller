@@ -44,6 +44,11 @@ class _Dm:
         return self._c.get(port)
 
 
+def _float_field(field_no, value):
+    """A protobuf float: the tag of a fixed 32 bits, then the four bytes of the number."""
+    return mp._tag(field_no, mp.WT_I32) + struct.pack("<f", value)
+
+
 def _framed_my_info(num):
     return StreamFramer.frame(mp.field_bytes(3, mp.field_varint(1, num)))
 
@@ -55,7 +60,7 @@ def _framed_node_info(num, long_name, short_name, hw, snr):
         + mp.field_bytes(3, short_name.encode())
         + mp.field_varint(5, hw)
     )
-    ni = mp.field_varint(1, num) + mp.field_bytes(2, user) + mp.field_bytes(4, struct.pack("<f", snr))
+    ni = mp.field_varint(1, num) + mp.field_bytes(2, user) + _float_field(4, snr)
     return StreamFramer.frame(mp.field_bytes(4, ni))
 
 
@@ -167,7 +172,7 @@ def test_node_battery_column_percent_ext_and_voltage(qapp):
         if battery is not None:
             out += mp.field_varint(1, battery)
         if voltage is not None:
-            out += mp.field_bytes(2, struct.pack("<f", voltage))
+            out += _float_field(2, voltage)
         return out
 
     def _node(num, dm):
