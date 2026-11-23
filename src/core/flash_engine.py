@@ -2522,7 +2522,9 @@ class FlashEngine:
         file was not built for another chip, and it ends inside the flash. So a board that did
         not say how large its flash is gets nothing at a place. A whole image at the start of
         the flash is held against the board as it is without a place, and the size in its
-        bootloader's header binds, because the write keeps it. A caller asks the person first.
+        bootloader's header binds, because the write keeps it. The image the ROM of an ESP8266
+        loads goes at 0 as it goes without a place, with esptool setting the size in its
+        header. A caller asks the person first.
 
         A file in Intel HEX form is written neither way. esptool writes such a file where the
         file's own records say, so the app could not say where its bytes go.
@@ -2599,6 +2601,9 @@ class FlashEngine:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
             return outcome
 
+        if at == 0 and what.kind == firmware_file.ESP8266_IMAGE:
+            # With the size left to esptool, as without a place: it sets the size in the header.
+            at = None
         if at is not None:
             # esptool holds no file against a flash whose size it could not read.
             if not board.flash_mb:

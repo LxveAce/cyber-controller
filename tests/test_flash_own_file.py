@@ -744,6 +744,35 @@ def test_an_image_a_bootloader_of_an_esp8266_loads_can_be_written_at_a_place(ben
     assert b.ran == [written_as_it_is(b.copy, "0x1000", chip="esp8266")]
 
 
+@pytest.mark.parametrize("place", ["0", "0x0", 0, " 0x0 "])
+@pytest.mark.parametrize("flash_mb", [1, 4, None])
+def test_the_image_the_rom_of_an_esp8266_loads_is_written_at_0x0_as_without_a_place(
+        bench, place, flash_mb):
+    """esptool sets the size in the header of such an image when it is told to detect the size,
+    and keeps the file's own when it is not. A place of 0 does not change what the file is."""
+    kept(arduino_esp8266_bytes())
+    b = bench(board=("esp8266", flash_mb))
+
+    outcome = b.flash(place=place)
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp8266")
+    assert b.ran == [["--chip", "esp8266", "--port", PORT, "--baud", "921600", *BEFORE_THE_FILES,
+                      "0x0", b.copy]]
+    assert not [line for line in b.lines if "written as it is" in line]
+
+
+def test_the_image_the_rom_of_an_esp8266_loads_is_held_to_its_size_at_0x0_as_without_a_place(
+        bench):
+    """Past the end of the board's flash, with a place as without one."""
+    kept(arduino_esp8266_bytes().ljust(2 * MIB + 4096, b"\xff"))
+    b = bench(board=("esp8266", 2))
+
+    outcome = b.flash(place="0x0")
+
+    assert outcome.wrote is False and b.ran == []
+    assert outcome.message == bench(board=("esp8266", 2)).flash().message
+
+
 def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
     kept(app(0))
     b = bench(board=("esp8266", 4))
