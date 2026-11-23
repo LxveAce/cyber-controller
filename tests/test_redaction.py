@@ -666,6 +666,16 @@ def test_no_pattern_has_a_repeat_inside_a_repeat():
         assert not _repeats_inside(sre_parse.parse(pattern.pattern, pattern.flags)), pattern
 
 
+@pytest.mark.parametrize("pattern, text", [
+    (re.compile(redaction._written("/home/robin")), "//home/robin"),
+])
+def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
+    # From the first letter or from a later one, the same text is found. Tried again from each
+    # letter, a long run with nothing to find is read to its end once per letter.
+    assert pattern.match(text, 0)
+    assert pattern.match(text, 1) is None
+
+
 #: Near misses of every rule: each is a step short of what the rule takes out, many times over.
 _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" * 40000,
          " " * 40000, '"' * 40000, "." * 40000, "@" * 40000, "*" * 40000, "a:" * 20000,
