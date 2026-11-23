@@ -16,6 +16,7 @@ from src.models.target import Target
 from src.protocols import get_protocol_module
 
 if TYPE_CHECKING:
+    from src.core.cross_comm import EventBus
     from src.core.device_manager import DeviceManager
     from src.models.device import Device
 
@@ -276,6 +277,7 @@ def run_target_action(
     confirmed: bool,
     settings: dict[str, Any] | None,
     busy: Callable[[str], bool] | None = None,
+    bus: EventBus | None = None,
 ) -> ActionRun:
     """Run the action *name* that the board on *port* offers for *target* as it is now, if its
     lines are still *lines*, the ones the person was shown.
@@ -286,6 +288,9 @@ def run_target_action(
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
     or failed write ends the run. Nothing here asks a person anything: the caller relays
     :attr:`ActionRun.reason`.
+
+    A run that wrote at least one line says so once on *bus*, as ``action.executed``. A partial
+    run says ``partial``, which opens no capture window.
     """
     offered = next((action for offer in ActionResolver(dm).offers(target) if offer.port == port
                     for action in offer.actions if action.name == name), None)
@@ -328,4 +333,15 @@ def run_target_action(
         outcome = "partly"
         reason = (f"{written} of {total} commands went to {port}. "
                   f"Then: {reason.rstrip('.')}. The rest were not sent.")
+    if written and bus is not None:
+        bus.publish("action.executed", {
+            "action": name,
+            "port": port,
+            "target_mac": target.mac,
+            "target_ssid": target.ssid,
+            "status": "sent" if outcome == "sent" else "partial",
+            "detail": " ; ".join(offered.lines[:written]),
+            "chain_events": list(offered.chain_events),
+            "source": "target",
+        })
     return ActionRun(port, name, offered.lines, written, outcome, offered.danger, reason)

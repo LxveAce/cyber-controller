@@ -11,6 +11,7 @@ from src.config import settings as app_settings
 from src.core import device_manager as dm_module
 from src.core import safety
 from src.core.action_resolver import run_target_action
+from src.core.capture_correlate import CaptureCorrelator
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortGated
 from src.models.device import Device
@@ -112,12 +113,27 @@ class Bench:
             origin: Origin = Origin.PERSON, busy=None, target: Target | None = None):
         return run_target_action(
             self.dm, target or self.found(), port, name, lines=lines, origin=origin,
-            confirmed=confirmed, settings=DEFAULTS if settings is None else settings, busy=busy)
+            confirmed=confirmed, settings=DEFAULTS if settings is None else settings, busy=busy,
+            bus=self.bus)
+
+    def told(self, topic: str) -> list[dict]:
+        """What the bus will have been told on *topic* from here on."""
+        heard: list[dict] = []
+        self.bus.subscribe(topic, lambda _topic, payload: heard.append(payload))
+        return heard
 
 
 @pytest.fixture
 def bench(monkeypatch):
     return Bench(monkeypatch)
+
+
+@pytest.fixture
+def windows(bench):
+    """The capture window of the app, on the bench's bus."""
+    correlator = CaptureCorrelator(bench.bus)
+    yield correlator
+    correlator.close()
 
 
 # ── what is sent ──────────────────────────────────────────────────────
@@ -307,6 +323,57 @@ def test_a_first_write_that_fails_is_a_refusal_in_its_own_words(bench):
 
     assert (run.outcome, run.written, run.reason) == ("refused", 0, "the port went away")
     assert board.wire == []
+
+
+# ── what the rest of the app is told ──────────────────────────────────
+
+def test_a_full_run_opens_a_capture_window_for_the_network(bench, windows):
+    bench.plug()
+    executed = bench.told("action.executed")
+    confirmed = bench.told("capture.confirmed")
+
+    bench.run()
+
+    assert executed == [{
+        "action": "Deauth AP", "port": "COM3", "target_mac": BSSID, "target_ssid": "Lab",
+        "status": "sent", "detail": "select -a 3 ; attack -t deauth",
+        "chain_events": ["deauth_detected"], "source": "target"}]
+    assert windows.pending_count == 1
+    bench.bus.publish("capture.added", {"bssid": BSSID, "device_source": "COM3",
+                                        "capture_type": "handshake"})
+    assert [(c["bssid"], c["action"]) for c in confirmed] == [(BSSID, "Deauth AP")]
+
+
+def test_a_partial_run_says_so_and_opens_no_capture_window(bench, windows):
+    board = bench.plug()
+    bench.swap_after_first_line(board)
+    executed = bench.told("action.executed")
+
+    bench.run()
+
+    assert [(e["status"], e["detail"]) for e in executed] == [("partial", "select -a 3")]
+    assert windows.pending_count == 0
+
+
+def test_a_run_that_wrote_nothing_tells_nothing(bench, windows):
+    board = bench.plug()
+    executed = bench.told("action.executed")
+
+    asked = bench.run(confirmed=False)
+    board.prints(PROMPT)
+    refused = bench.run()
+
+    assert (asked.outcome, refused.outcome) == ("needs_confirm", "refused")
+    assert executed == [] and windows.pending_count == 0
+
+
+def test_a_run_with_no_bus_to_tell_still_sends(bench):
+    board = bench.plug()
+
+    run = run_target_action(bench.dm, bench.found(), "COM3", "Deauth AP", lines=DEAUTH,
+                            origin=Origin.PERSON, confirmed=True, settings=DEFAULTS)
+
+    assert run.outcome == "sent" and board.wire == list(DEAUTH)
 
 
 def test_what_became_of_a_run_cannot_be_changed_by_whoever_holds_it(bench):
