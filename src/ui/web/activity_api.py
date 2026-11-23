@@ -1,16 +1,19 @@
-"""The activity log from inside the app: its last records, whether its chain is whole, and
-clearing it.
+"""The activity log from inside the app: its last records, whether its chain is whole, deleting
+its oldest file and clearing it.
 
-Any signed-in session reads it. It is cleared only at this computer, and a gate that is set is
-asked again first, as for a change of the gate itself: the log is the record of what was done
-with the app, and a device on the network must not be able to wipe it.
+Any signed-in session reads it. A file of it is deleted, and it is cleared, only at this
+computer, and a gate that is set is asked again first, as for a change of the gate itself: the
+log is the record of what was done with the app, and a device on the network must not be able
+to wipe it.
 
 Clearing leaves one record, which says that the log was cleared and how many records went.
+Deleting the oldest file leaves one that names it and says how many records it held.
 """
 from __future__ import annotations
 
 from flask import jsonify
 
+from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 from src.ui.web.gate_api import asked_here, proved, refusals, sent
 
@@ -66,3 +69,30 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
                             f"The log could not be cleared ({failed}). Its older files may be "
                             "gone, and the rest is as it was."}), 500
         return jsonify({"ok": True, "removed": removed, **picture()})
+
+    @app.route("/api/activity-log/files/<name>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def activity_log_file_delete(name: str):
+        asked_here(local_only, behind_proxy, "An activity log file is deleted")
+        if trail is None:
+            return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
+        proved(sent("current"))
+        try:
+            removed = trail.delete_oldest(name)
+        except audit_trail.NoSuchFile:
+            return jsonify({"error": "no_such_file", "message":
+                            f"There is no file of the activity log called {name}."}), 404
+        except audit_trail.TheCurrentFile:
+            return jsonify({"error": "current", "message":
+                            f"{name} is the file the log is writing now. Clear the log to "
+                            "remove it."}), 409
+        except audit_trail.NotTheOldest as later:
+            return jsonify({"error": "not_oldest", "message":
+                            "Only the oldest file can be deleted, so that the log can still be "
+                            f"checked. Delete {later.oldest} first."}), 409
+        except OSError as refused:
+            return jsonify({"error": "not_deleted", "message":
+                            f"{name} was not deleted. The system said: {refused.strerror}."}), 409
+        return jsonify({"ok": True, "deleted": name, "removed": removed, **picture()})

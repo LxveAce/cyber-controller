@@ -624,7 +624,7 @@ class AuditTrail:
     def delete_oldest(self, name: str) -> int:
         """Delete the older file called *name*, and give the number of records it held. Only
         the oldest is deleted, so that the chain of the files that are left still checks from
-        their first record on.
+        their first record on. A record that names it is written afterwards.
 
         Raises:
             NoSuchFile: no file of the log has that name.
@@ -634,17 +634,19 @@ class AuditTrail:
         """
         if self._persist_path is None:
             raise NoSuchFile(name)
-        with self._lock, self._locked():
-            files = self.files()
-            if name not in [file.name for file in files]:
-                raise NoSuchFile(name)
-            if name == self._persist_path.name:
-                raise TheCurrentFile(name)
-            if name != files[0].name:
-                raise NotTheOldest(files[0].name)
-            with open(files[0], "rb") as fh:
-                held = sum(1 for line in fh if line.strip())
-            files[0].unlink()
+        with self._lock:
+            with self._locked():
+                files = self.files()
+                if name not in [file.name for file in files]:
+                    raise NoSuchFile(name)
+                if name == self._persist_path.name:
+                    raise TheCurrentFile(name)
+                if name != files[0].name:
+                    raise NotTheOldest(files[0].name)
+                with open(files[0], "rb") as fh:
+                    held = sum(1 for line in fh if line.strip())
+                files[0].unlink()
+            self.record("activity_log_file_deleted", {"name": name, "records": held})
             return held
 
     def clear(self) -> int:

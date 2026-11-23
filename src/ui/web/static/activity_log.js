@@ -219,6 +219,8 @@
       (count(d.records) ? many(d.records, "record") + (d.records === 1 ? " was" : " were") : "records were") +
       " not written" + (!when(d.from) || !when(d.to) ? "" : d.from === d.to ? " at " + when(d.from) :
         " between " + when(d.from) + " and " + when(d.to)) + ".",
+    activity_log_file_deleted: d => "Deleted the older activity log file" + named(d.name) +
+      (count(d.records) === null ? "" : ", with " + many(d.records, "record")) + ".",
   };
 
   function sent(d, how) {

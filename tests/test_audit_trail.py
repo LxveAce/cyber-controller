@@ -415,11 +415,11 @@ def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
 
     assert trail.delete_oldest("audit-trail.2.jsonl") == held
 
-    assert [file.name for file in trail.files()] == ["audit-trail.1.jsonl", "audit-trail.jsonl"]
-    assert trail.verify_integrity() == (True, -1)
-    trail.record("app_start")
-    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert actions(trail)[-3:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN,
+                                   "activity_log_file_deleted"]
     assert trail.entries[-2].details == counted
+    assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": held}
+    assert json.loads(oldest.read_bytes().split(b"\n")[0])["action"] == audit_trail.CONTINUED
     assert trail.verify_integrity() == (True, -1)
 
 

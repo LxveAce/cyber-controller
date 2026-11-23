@@ -17,3 +17,11 @@ test('a count of records a full log did not write says how many, and between whi
     'The activity log was full, and 3 records were not written.');
   assert.equal(says('log_not_written', {}), 'The activity log was full, and records were not written.');
 });
+
+test('a deleted older file of the log is named with the records it held', () => {
+  assert.equal(says('activity_log_file_deleted', { name: 'audit-trail.3.jsonl', records: 9120 }),
+    'Deleted the older activity log file audit-trail.3.jsonl, with 9120 records.');
+  assert.equal(says('activity_log_file_deleted', { name: 'audit-trail.3.jsonl', records: 1 }),
+    'Deleted the older activity log file audit-trail.3.jsonl, with 1 record.');
+  assert.equal(says('activity_log_file_deleted', {}), 'Deleted the older activity log file.');
+});

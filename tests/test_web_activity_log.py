@@ -116,7 +116,7 @@ def test_a_device_on_the_network_that_is_signed_in_reads_the_log(home, rig):
 
 @pytest.mark.parametrize("method, path", [
     ("get", "/api/activity-log"), ("post", "/api/activity-log/check"),
-    ("post", "/api/activity-log/clear")])
+    ("post", "/api/activity-log/clear"), ("delete", "/api/activity-log/files/audit-trail.jsonl")])
 def test_nothing_of_the_log_is_given_without_a_session(home, rig, method, path):
     rig.trail.record("flash", {"port": "COM7"})
     stranger = rig.app.test_client()
@@ -268,12 +268,154 @@ def test_a_flood_of_requests_with_no_session_costs_a_line_for_each_kind(home, ri
                for entry in rig.trail.entries)
 
 
-def full_rig(home, monkeypatch):
-    """The app with a small log that is full."""
-    trail = audit_trail.AuditTrail(home.root / "audit-trail.jsonl", max_bytes=2000, kept_files=1)
+def full_rig(home, monkeypatch, **how):
+    """The app with a small log that is full: two older files and the one it writes."""
+    trail = audit_trail.AuditTrail(home.root / "audit-trail.jsonl", max_bytes=2000, kept_files=2)
     while not trail.not_written():
         trail.record("flash", {"port": "COM7"})
-    return app_for(home, monkeypatch, audit=trail)
+    return app_for(home, monkeypatch, audit=trail, **how)
+
+
+@pytest.fixture
+def full(home, monkeypatch):
+    made = full_rig(home, monkeypatch)
+    yield made
+    made.app.extensions["cc_begin_close"]()
+
+
+def delete(rig, name, body=None, **how):
+    how["headers"] = {**HDR, **how.get("headers", {})}
+    return rig.client.delete(f"/api/activity-log/files/{name}", json=body or {}, **how)
+
+
+def first_of_the_oldest(home) -> str:
+    """The kind of the first record of the oldest file. The log's first record is a flash."""
+    return json.loads((home.root / "audit-trail.2.jsonl").read_bytes().split(b"\n")[0])["action"]
+
+
+def test_the_oldest_file_is_deleted_at_this_computer_and_a_record_says_so(home, full):
+    oldest = home.root / "audit-trail.2.jsonl"
+    held = sum(1 for line in oldest.read_bytes().split(b"\n") if line.strip())
+    counted = full.trail.not_written()
+
+    answer = delete(full, "audit-trail.2.jsonl")
+
+    assert answer.status_code == 200
+    reply = answer.get_json()
+    assert reply["ok"] is True and reply["deleted"] == "audit-trail.2.jsonl"
+    assert reply["removed"] == held and reply["kept"] is True
+    assert [(record["action"], record["details"]) for record in reply["records"][:3]] == [
+        ("activity_log_file_deleted", {"name": "audit-trail.2.jsonl", "records": held}),
+        (audit_trail.UNWRITTEN, counted), (audit_trail.CONTINUED, {"file_before":
+                                                                   "audit-trail.1.jsonl"})]
+    assert first_of_the_oldest(home) == audit_trail.CONTINUED
+    assert full.trail.verify_integrity() == (True, -1)
+
+
+def test_a_name_that_is_no_file_of_the_log_is_not_found(home, full):
+    answer = delete(full, "audit-trail.9.jsonl")
+
+    assert answer.status_code == 404 and answer.get_json() == {
+        "error": "no_such_file",
+        "message": "There is no file of the activity log called audit-trail.9.jsonl."}
+
+
+def test_a_file_that_is_not_the_oldest_is_refused_with_the_one_to_delete_first(home, full):
+    before = [file.name for file in full.trail.files()]
+
+    answer = delete(full, "audit-trail.1.jsonl")
+
+    assert answer.status_code == 409 and answer.get_json() == {
+        "error": "not_oldest",
+        "message": "Only the oldest file can be deleted, so that the log can still be checked. "
+                   "Delete audit-trail.2.jsonl first."}
+    assert [file.name for file in full.trail.files()] == before
+
+
+def test_the_file_the_log_is_writing_is_refused(home, full):
+    answer = delete(full, "audit-trail.jsonl")
+
+    assert answer.status_code == 409 and answer.get_json() == {
+        "error": "current",
+        "message": "audit-trail.jsonl is the file the log is writing now. Clear the log to "
+                   "remove it."}
+    assert (home.root / "audit-trail.jsonl").exists()
+
+
+def test_a_file_the_system_holds_is_kept_and_the_answer_says_why(home, full, monkeypatch):
+    oldest = home.root / "audit-trail.2.jsonl"
+
+    def held(self, missing_ok=False):
+        raise PermissionError(13, "The file is open in another program", str(self))
+
+    monkeypatch.setattr(Path, "unlink", held)
+
+    answer = delete(full, "audit-trail.2.jsonl")
+
+    assert answer.status_code == 409 and answer.get_json() == {
+        "error": "not_deleted",
+        "message": "audit-trail.2.jsonl was not deleted. The system said: The file is open in "
+                   "another program."}
+    assert str(home.root) not in answer.get_data(as_text=True)
+    assert oldest.exists()
+
+
+@pytest.mark.parametrize("how", [
+    {"environ_base": ELSEWHERE},
+    {"headers": {"X-Forwarded-For": "127.0.0.1"}},
+], ids=["from another computer", "through a proxy"])
+def test_no_file_of_the_log_is_deleted_from_anywhere_else(home, full, how):
+    answer = delete(full, "audit-trail.2.jsonl", **how)
+
+    assert answer.status_code == 403 and answer.get_json()["error"] == "not_here"
+    assert answer.get_json()["message"].startswith(
+        "An activity log file is deleted only at this computer")
+    assert first_of_the_oldest(home) == "flash", "the first record of the log went"
+
+
+@pytest.mark.parametrize("how", [{"host_shell_loopback": False},
+                                 {"trusted_proxies": ["127.0.0.1"]}],
+                         ids=["open to the network", "behind a trusted proxy"])
+def test_an_app_that_is_not_open_to_this_computer_alone_deletes_no_file(home, monkeypatch, how):
+    rig = full_rig(home, monkeypatch, **how)
+    try:
+        assert delete(rig, "audit-trail.2.jsonl").status_code == 403
+        assert first_of_the_oldest(home) == "flash", "the first record of the log went"
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
+def test_a_gate_that_is_set_is_asked_again_before_a_file_is_deleted(home, full):
+    access_gate._CURRENT_VAULT = home.with_password("p0")
+
+    nothing_typed = delete(full, "audit-trail.2.jsonl")
+    assert nothing_typed.status_code == 403
+    assert nothing_typed.get_json()["error"] == "not_proved"
+    wrong = delete(full, "audit-trail.2.jsonl", {"current": "not the password"})
+    assert wrong.status_code == 403 and wrong.get_json()["error"] == "not_proved"
+    assert first_of_the_oldest(home) == "flash", "the first record of the log went"
+
+    right = delete(full, "audit-trail.2.jsonl", {"current": "p0"})
+    assert right.status_code == 200 and first_of_the_oldest(home) == audit_trail.CONTINUED
+
+
+def test_deleting_a_file_takes_only_the_answer_to_the_gate_and_the_page_s_token(home, full):
+    assert delete(full, "audit-trail.2.jsonl", {"current": "p0", "path": "C:/"}).status_code == 400
+    no_token = full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json={})
+    assert no_token.status_code == 403
+    assert first_of_the_oldest(home) == "flash", "the first record of the log went"
+
+
+def test_an_app_that_keeps_no_log_deletes_no_file(home, monkeypatch):
+    class OnlyTakesRecords:
+        def record(self, action, details):
+            pass
+
+    rig = app_for(home, monkeypatch, audit=OnlyTakesRecords())
+    try:
+        assert delete(rig, "audit-trail.2.jsonl").status_code == 404
+    finally:
+        rig.app.extensions["cc_begin_close"]()
 
 
 def test_a_sign_in_is_let_in_while_the_log_is_full(home, monkeypatch):
