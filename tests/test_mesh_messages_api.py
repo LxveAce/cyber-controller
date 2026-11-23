@@ -300,6 +300,13 @@ def test_a_port_with_no_node_ready_is_refused_in_the_cores_words(rig):
         "error": "The node is still sending its settings and its node list. Nothing was sent."}
 
 
+def test_an_app_with_no_hub_refuses_a_send_as_it_refuses_a_port_with_no_node(rig):
+    rig.ready()
+    del rig.app.config["cc_hub"]
+    assert refused(rig, text="hi") == {
+        "error": "This port has no Meshtastic node that the app has identified. Nothing was sent."}
+
+
 def test_a_full_list_refuses_a_send(rig):
     rig.ready()
     for n in range(1, 1001):

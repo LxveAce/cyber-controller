@@ -172,14 +172,15 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
     """Send a message as the person's own, from the node on *port*, and keep it.
 
     *channel* none is the node's primary channel. *to* none is everyone on the channel. Both are
-    held against what the node told the app. Gives the record of the message with its ``words``.
+    held against what the node told the app. *hub* is the app's hub, or ``None`` when it has
+    none, which has no node on any port. Gives the record of the message with its ``words``.
     A write that fails in a way that does not say whether the node got the message is kept with
     the state ``uncertain``.
 
     Raises:
         MessageRefused: The message was not sent. Its text says why.
     """
-    backend = hub.mesh_backend(port)
+    backend = None if hub is None else hub.mesh_backend(port)
     if backend is None:
         raise MessageRefused("This port has no Meshtastic node that the app has identified.")
     node = backend.snapshot()
