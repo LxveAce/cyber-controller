@@ -227,7 +227,7 @@ def test_cursor_identity_and_expiry(tmp_path):
         assert j.read(cursor=stale).expired is True
 
 
-# ── rotation into a full folder ────────────────────────────────────────────────────────────────────────
+# ── rotation into a full folder ───────────────────────────────────────────────────────────────────
 
 def _segment_names(d):
     return sorted(n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl"))
@@ -302,7 +302,7 @@ def test_a_full_folder_counts_the_rows_that_wait_behind_the_one_that_found_it_fu
         assert c["full_unwritten"] >= 20
 
 
-# ── a start in a full folder ────────────────────────────────────────────────────────────────────────────
+# ── a start in a full folder ──────────────────────────────────────────────────────────────────────
 
 def _four_segments(d):
     os.makedirs(d)
@@ -349,7 +349,7 @@ def test_a_start_in_a_full_folder_gives_up_the_store_lock(tmp_path):
     assert other.release() is True
 
 
-# ── deleting one segment by its name ───────────────────────────────────────────────────────────────────
+# ── deleting one segment by its name ──────────────────────────────────────────────────────────────
 
 def test_delete_segment_removes_one_by_its_name_and_the_next_start_records_again(tmp_path):
     d = str(tmp_path / "store")
@@ -426,9 +426,10 @@ def test_delete_segment_of_no_segment_is_false(tmp_path, name):
 
 
 def test_delete_segment_of_a_memory_history_or_a_missing_folder_is_false(tmp_path):
-    assert bj.BleJournal(persist_path=None).delete_segment("ble-000000001-aaaaaaaaaaaa.jsonl") is False
+    name = "ble-000000001-aaaaaaaaaaaa.jsonl"
+    assert bj.BleJournal(persist_path=None).delete_segment(name) is False
     gone = str(tmp_path / "never-made")
-    assert bj.BleJournal(persist_path=gone).delete_segment("ble-000000001-aaaaaaaaaaaa.jsonl") is False
+    assert bj.BleJournal(persist_path=gone).delete_segment(name) is False
     assert not os.path.exists(gone)
 
 
@@ -504,7 +505,8 @@ def test_ble_journal_removes_a_file_only_in_delete_segment():
         for child in ast.iter_child_nodes(node):
             where = child.name if isinstance(child, ast.FunctionDef) else inside
             if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
-                    and isinstance(child.func.value, ast.Name) and child.func.value.id in ("os", "shutil")
+                    and isinstance(child.func.value, ast.Name)
+                    and child.func.value.id in ("os", "shutil")
                     and child.func.attr in removers):
                 found.append((child.func.attr, inside))
             walk(child, where)
@@ -521,12 +523,13 @@ def test_the_counters_name_what_the_journal_does_and_nothing_it_no_longer_does()
     assert not [k for k in c if k.startswith("retention")]
     assert set(c) == {
         "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
-        "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected", "full_unwritten",
-        "segments_deleted", "undrained", "degraded", "unresolved", "worker_failed", "worker_exc",
+        "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected",
+        "full_unwritten", "segments_deleted", "undrained", "degraded", "unresolved",
+        "worker_failed", "worker_exc",
         "confirmed_seq", "run_id", "full", "mem_rows"}
 
 
-# ── emptying a full history in memory ──────────────────────────────────────────────────────────────────
+# ── emptying a full history in memory ─────────────────────────────────────────────────────────────
 
 def test_clear_empties_a_full_memory_history_and_begins_a_new_run():
     j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=3))
@@ -540,7 +543,7 @@ def test_clear_empties_a_full_memory_history_and_begins_a_new_run():
         c = j.counters()
         assert j.read().rows == [] and c["full"] is False and c["mem_rows"] == 0
         assert c["full_rejected"] == 0 and c["run_id"] != old_run and c["confirmed_seq"] == -1
-        assert j.read(cursor=before.next_cursor).expired is True       # a cursor from before the clear
+        assert j.read(cursor=before.next_cursor).expired is True    # a cursor from before
         assert j.submit(_fact(label="new")) == "queued"
         rows = j.read().rows
         assert [(r["seq"], r["label"], r["run_id"]) for r in rows] == [(1, "new", c["run_id"])]
