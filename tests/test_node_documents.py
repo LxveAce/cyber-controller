@@ -129,7 +129,7 @@ def test_protocol_says_what_the_host_does_with_a_payload_over_the_limit():
     text = _words("PROTOCOL.md")
     assert f"up to **{limit} bytes** of plaintext" in text
     assert "is fragmented by the host" not in text
-    assert f"A payload over {limit} bytes is refused by the host, which does not fragment it" in text
+    assert f"A payload over {limit} bytes is refused by the host, which does not fragment" in text
 
 
 def test_node_crypto_says_an_oversize_payload_is_refused():
