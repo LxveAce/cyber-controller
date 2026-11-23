@@ -5,11 +5,12 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
-from src.core.device_manager import Origin
+from src.core.device_manager import Origin, SendRefused
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target
 from src.protocols import get_protocol_module
@@ -51,6 +52,26 @@ class PortActions:
     port: str
     firmware: str
     actions: tuple[OfferedAction, ...]
+
+
+#: What became of a run. ``missing``, ``changed``, ``busy``, ``needs_confirm`` and ``refused``
+#: wrote nothing; ``partly`` wrote some of the lines and ``sent`` all of them.
+RunOutcome = Literal["missing", "changed", "busy", "needs_confirm", "refused", "partly", "sent"]
+
+
+@dataclass(frozen=True)
+class ActionRun:
+    """What became of one run of an action. *written* counts the lines that went to the board.
+    *reason* says in plain words why the run did not start or stopped, and is empty when every
+    line went; for ``needs_confirm`` it holds the words to ask with."""
+
+    port: str
+    name: str
+    lines: tuple[str, ...]
+    written: int
+    outcome: RunOutcome
+    danger: str
+    reason: str
 
 
 class ActionResolver:
@@ -242,3 +263,69 @@ def execute_action(
         })
 
     return True
+
+
+def run_target_action(
+    dm: DeviceManager,
+    target: Target,
+    port: str,
+    name: str,
+    *,
+    lines: Sequence[str],
+    origin: Origin,
+    confirmed: bool,
+    settings: dict[str, Any] | None,
+    busy: Callable[[str], bool] | None = None,
+) -> ActionRun:
+    """Run the action *name* that the board on *port* offers for *target* as it is now, if its
+    lines are still *lines*, the ones the person was shown.
+
+    Every check is made before anything is written: the board still offers the action, its lines
+    are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed* where
+    *settings* ask for that, and the port has a live connection. Then each line goes through
+    :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
+    or failed write ends the run. Nothing here asks a person anything: the caller relays
+    :attr:`ActionRun.reason`.
+    """
+    offered = next((action for offer in ActionResolver(dm).offers(target) if offer.port == port
+                    for action in offer.actions if action.name == name), None)
+    if offered is None:
+        return ActionRun(port, name, (), 0, "missing", safety.SAFE,
+                         "That board offers no action of that name for this target now. "
+                         "Nothing was sent.")
+
+    def not_run(outcome: RunOutcome, reason: str) -> ActionRun:
+        return ActionRun(port, name, offered.lines, 0, outcome, offered.danger, reason)
+
+    if tuple(lines) != offered.lines:
+        return not_run("changed", "The commands of this action changed since the list was made, "
+                                  "for example a new scan number. Nothing was sent. "
+                                  "Look at the list again.")
+    if busy is not None and busy(port):
+        return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
+    if safety.confirmation_required(offered.danger, settings) and not confirmed:
+        return not_run("needs_confirm", safety.lab_only_warning_text(
+            " ; ".join(offered.lines), offered.danger))
+    binding = dm.bind(port)
+    if binding is None:
+        return not_run("refused", f"{port} has no live connection. Nothing was sent.")
+
+    written, reason = 0, ""
+    for line in offered.lines:
+        try:
+            dm.send_text(port, line, origin=origin, bound=binding)
+        except (SendRefused, OSError) as stop:
+            reason = str(stop)
+            break
+        _echo_routed(port, line)
+        written += 1
+    total = len(offered.lines)
+    if written == total:
+        outcome: RunOutcome = "sent"
+    elif written == 0:
+        outcome = "refused"
+    else:
+        outcome = "partly"
+        reason = (f"{written} of {total} commands went to {port}. "
+                  f"Then: {reason.rstrip('.')}. The rest were not sent.")
+    return ActionRun(port, name, offered.lines, written, outcome, offered.danger, reason)

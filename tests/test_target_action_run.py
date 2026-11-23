@@ -1,0 +1,316 @@
+"""Running one action that a board offers for a target: every check is made before anything is
+written, and every line goes to the connection the run began on."""
+from __future__ import annotations
+
+import copy
+import dataclasses
+
+import pytest
+
+from src.config import settings as app_settings
+from src.core import device_manager as dm_module
+from src.core import safety
+from src.core.action_resolver import run_target_action
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortGated
+from src.models.device import Device
+from src.models.target import Target, TargetType
+from tests.support.sim_gate import PROMPT
+
+BSSID = "AA:BB:CC:DD:EE:01"
+DEAUTH = ("select -a 3", "attack -t deauth")
+PMKID = ("channel -s 6", "sniffpmkid")
+DEFAULTS = copy.deepcopy(app_settings.DEFAULTS)
+NO_CONFIRM = {**DEFAULTS, "safety": {**DEFAULTS["safety"], "confirm_dangerous": False},
+              "_disclaimer_ack": True}
+
+
+class Board:
+    """Stands in for a serial port with a board on it. ``wire`` keeps every line that reached
+    the board."""
+
+    def __init__(self, port: str) -> None:
+        self.port = port
+        self.line_ending = "\n"
+        self.is_connected = False
+        self.wire: list[str] = []
+        #: Called once, just after the next line reached the board.
+        self.on_write = None
+        #: The number of the line that fails the way a write to a port that went away does.
+        self.fail_at: int | None = None
+        self._listeners: list = []
+
+    def on_line(self, cb) -> None:
+        self._listeners.append(cb)
+
+    def remove_line_callback(self, cb) -> None:
+        if cb in self._listeners:
+            self._listeners.remove(cb)
+
+    def on_state_change(self, cb) -> None:
+        pass
+
+    def connect(self) -> None:
+        self.is_connected = True
+
+    def disconnect(self) -> None:
+        self.is_connected = False
+
+    def prints(self, line: str) -> None:
+        for cb in list(self._listeners):
+            cb(line)
+
+    def write(self, text: str) -> None:
+        if self.fail_at == len(self.wire) + 1:
+            raise OSError("the port went away")
+        self.wire.append(text)
+        if self.on_write is not None:
+            hook, self.on_write = self.on_write, None
+            hook()
+
+
+class Bench:
+    """Boards on ports of a real device manager, and the pool the targets they found are in."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.dm = DeviceManager(identify_on_connect=lambda: False)
+        self.bus = EventBus()
+        self.pool = TargetPool(self.bus)
+        self._next: dict[str, Board] = {}
+        monkeypatch.setattr(dm_module, "SerialConnection",
+                            lambda port, *args, **kwargs: self._next.pop(port))
+
+    def plug(self, port: str = "COM3", firmware: str = "marauder") -> Board:
+        self._next[port] = board = Board(port)
+        if self.dm.get_device(port) is None:
+            self.dm.add_device(Device(port=port, firmware=firmware))
+        self.dm.open_connection(port)
+        return board
+
+    def swap_after_first_line(self, board: Board) -> Board:
+        """While its first line is written, the board is unplugged and another one is connected
+        on its port. Returns the other one."""
+        replacement = Board(board.port)
+
+        def swap() -> None:
+            self.dm.close_connection(board.port)
+            self._next[board.port] = replacement
+            self.dm.open_connection(board.port)
+
+        board.on_write = swap
+        return replacement
+
+    def found(self, index: int = 3) -> Target:
+        """The access point the board on COM3 found as number *index*, as the pool holds it now."""
+        seen = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
+                      device_source="COM3", extra={"index": index})
+        self.pool.add(seen)
+        return self.pool.get(seen.key)
+
+    def run(self, name: str = "Deauth AP", lines=DEAUTH, *, port: str = "COM3",
+            confirmed: bool = True, settings: dict | None = None,
+            origin: Origin = Origin.PERSON, busy=None, target: Target | None = None):
+        return run_target_action(
+            self.dm, target or self.found(), port, name, lines=lines, origin=origin,
+            confirmed=confirmed, settings=DEFAULTS if settings is None else settings, busy=busy)
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    return Bench(monkeypatch)
+
+
+# ── what is sent ──────────────────────────────────────────────────────
+
+def test_a_confirmed_run_writes_every_line_to_the_board(bench):
+    board = bench.plug()
+
+    # The lines as a page hands them back.
+    run = bench.run(lines=list(DEAUTH))
+
+    assert (run.port, run.name, run.lines) == ("COM3", "Deauth AP", DEAUTH)
+    assert (run.outcome, run.written, run.danger, run.reason) == ("sent", 2, "lab-only", "")
+    assert board.wire == list(DEAUTH)
+
+
+def test_a_safe_action_is_sent_without_a_confirmation(bench):
+    board = bench.plug()
+
+    run = bench.run("Sniff PMKID", PMKID, confirmed=False)
+
+    assert (run.outcome, run.written, run.danger) == ("sent", 2, "")
+    assert board.wire == list(PMKID)
+
+
+def test_a_run_echoes_each_line_it_wrote_to_the_activity_log(bench, monkeypatch):
+    pytest.importorskip("PyQt5.QtCore")
+    from src.core import activity_log
+
+    seen: list[tuple[str, str]] = []
+    monkeypatch.setattr(activity_log, "activity_log", lambda: type(
+        "Log", (), {"emit_line": staticmethod(lambda source, text: seen.append((source, text)))}))
+    board = bench.plug()
+    board.fail_at = 2
+
+    bench.run()
+
+    assert seen == [("route", "[COM3] > select -a 3")]
+
+
+# ── what is asked first ───────────────────────────────────────────────
+
+def test_a_dangerous_action_waits_for_a_confirmation_and_writes_nothing(bench):
+    board = bench.plug()
+
+    run = bench.run(confirmed=False)
+
+    assert (run.outcome, run.written, run.danger) == ("needs_confirm", 0, "lab-only")
+    assert run.reason == safety.lab_only_warning_text(
+        "select -a 3 ; attack -t deauth", "lab-only")
+    assert "Command:  select -a 3 ; attack -t deauth" in run.reason
+    assert board.wire == []
+
+
+def test_with_confirmations_turned_off_a_dangerous_action_is_sent(bench):
+    board = bench.plug()
+
+    run = bench.run(confirmed=False, settings=NO_CONFIRM)
+
+    assert (run.outcome, run.written) == ("sent", 2)
+    assert board.wire == list(DEAUTH)
+
+
+# ── what stops a run before anything is written ───────────────────────
+
+def test_lines_that_changed_since_the_list_was_made_are_not_sent(bench):
+    board = bench.plug()
+    bench.found()
+    # The board scanned again, and the network is number 5 now.
+    now = bench.found(index=5)
+
+    run = bench.run(target=now)
+
+    assert (run.outcome, run.written) == ("changed", 0)
+    assert run.lines == ("select -a 5", "attack -t deauth")
+    assert run.reason == (
+        "The commands of this action changed since the list was made, for example a new scan "
+        "number. Nothing was sent. Look at the list again.")
+    assert board.wire == []
+
+
+def test_an_action_the_board_does_not_offer_now_is_not_sent(bench):
+    found_by = bench.plug("COM3")
+    other = bench.plug("COM4")
+    gone = ("That board offers no action of that name for this target now. "
+            "Nothing was sent.")
+
+    unknown = bench.run("Self Destruct", ("self destruct",))
+    # The other board's scan has its own numbers. It does not offer the deauth of this network.
+    elsewhere = bench.run(port="COM4")
+
+    for run in (unknown, elsewhere):
+        assert (run.outcome, run.written, run.lines, run.danger) == ("missing", 0, (), "")
+        assert run.reason == gone
+    assert (unknown.port, unknown.name) == ("COM3", "Self Destruct")
+    assert (elsewhere.port, elsewhere.name) == ("COM4", "Deauth AP")
+    assert found_by.wire == [] and other.wire == []
+
+
+def test_a_port_busy_with_a_flash_gets_nothing_and_is_asked_no_confirmation(bench):
+    board = bench.plug()
+    asked: list[str] = []
+
+    def busy(port: str) -> bool:
+        asked.append(port)
+        return True
+
+    run = bench.run(confirmed=False, busy=busy)
+
+    assert (run.outcome, run.written, run.danger) == ("busy", 0, "lab-only")
+    assert run.reason == "COM3 is busy with a flash. Nothing was sent."
+    assert asked == ["COM3"] and board.wire == []
+
+
+def test_a_port_that_is_not_flashing_is_sent_to(bench):
+    board = bench.plug()
+
+    run = bench.run(busy=lambda port: port != "COM3")
+
+    assert run.outcome == "sent" and board.wire == list(DEAUTH)
+
+
+def test_a_board_whose_link_is_gone_is_refused(bench):
+    board = bench.plug()
+    board.disconnect()
+
+    run = bench.run()
+
+    assert (run.outcome, run.written) == ("refused", 0)
+    assert run.reason == "COM3 has no live connection. Nothing was sent."
+    assert board.wire == []
+
+
+def test_a_board_at_its_dead_mans_switch_prompt_is_refused_in_the_gate_s_words(bench):
+    board = bench.plug()
+    board.prints(PROMPT)
+
+    run = bench.run("Sniff PMKID", PMKID, confirmed=False)
+
+    assert (run.outcome, run.written) == ("refused", 0)
+    assert run.reason == str(PortGated("COM3"))
+    assert board.wire == []
+
+
+def test_the_run_sends_as_whoever_the_caller_says_decided(bench):
+    board = bench.plug()
+
+    run = bench.run("Sniff PMKID", PMKID, origin=Origin.AUTOMATIC)
+
+    assert (run.outcome, run.written) == ("refused", 0)
+    assert run.reason == str(NotIdentified("COM3"))
+    assert board.wire == []
+
+
+# ── what stops a run part way ─────────────────────────────────────────
+
+def test_a_board_replaced_after_the_pre_command_does_not_get_the_command(bench):
+    board = bench.plug()
+    replacement = bench.swap_after_first_line(board)
+
+    run = bench.run()
+
+    assert (run.outcome, run.written, run.lines) == ("partly", 1, DEAUTH)
+    assert run.reason == (
+        "1 of 2 commands went to COM3. Then: COM3 is not the connection this was started on. "
+        "Nothing was sent. The rest were not sent.")
+    assert board.wire == ["select -a 3"]
+    assert replacement.wire == []
+
+
+def test_a_write_that_fails_stops_the_run(bench):
+    board = bench.plug()
+    board.fail_at = 2
+
+    run = bench.run()
+
+    assert (run.outcome, run.written) == ("partly", 1)
+    assert run.reason == (
+        "1 of 2 commands went to COM3. Then: the port went away. The rest were not sent.")
+    assert board.wire == ["select -a 3"]
+
+
+def test_a_first_write_that_fails_is_a_refusal_in_its_own_words(bench):
+    board = bench.plug()
+    board.fail_at = 1
+
+    run = bench.run()
+
+    assert (run.outcome, run.written, run.reason) == ("refused", 0, "the port went away")
+    assert board.wire == []
+
+
+def test_what_became_of_a_run_cannot_be_changed_by_whoever_holds_it(bench):
+    bench.plug()
+    run = bench.run()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        run.outcome = "sent"
