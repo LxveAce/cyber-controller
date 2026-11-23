@@ -632,6 +632,57 @@ def test_a_file_of_ones_own_that_cannot_be_copied_is_refused_with_the_systems_re
     assert started == []
 
 
+def a_file_of_ones_own(monkeypatch) -> tuple:
+    from src.core import firmware_files
+
+    shutil.rmtree(firmware_files.folder())
+    firmware_files.take("mine.bin", len(APP_FOR_AN_ESP32), io.BytesIO(APP_FOR_AN_ESP32).read)
+    said = []
+    return said, lambda: FlashEngine().flash_file_outcome(
+        "PORT-OF-A-TEST", "mine.bin", lambda _percent, message: said.append(message))
+
+
+def a_flash_from_the_list(flash):
+    def flashing(monkeypatch) -> tuple:
+        firmwares, profile = flash(monkeypatch)
+        return firmwares.said["first"], lambda: firmwares.flash("first", **profile)
+
+    return flashing
+
+
+#: A flash of each kind that works in a folder of its own.
+EACH_FLASH = {
+    "a build through esptool": a_flash_from_the_list(a_full_flash),
+    "a build through a tool that is not esptool": a_flash_from_the_list(
+        a_raw_binary_for_another_tool),
+    "a file of one's own": a_file_of_ones_own,
+}
+
+
+@pytest.mark.parametrize("flash", sorted(EACH_FLASH))
+def test_a_folder_that_cannot_be_made_is_refused_with_the_systems_reason(
+        monkeypatch, temp, flash):
+    """A full disk, or a temp folder this account may not write to."""
+    said, flashing = EACH_FLASH[flash](monkeypatch)
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: started.append(argv))
+    monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: pytest.fail("read"))
+
+    def no_room(suffix=None, prefix=None, dir=None):
+        raise OSError(errno.ENOSPC, "There is not enough space on the disk",
+                      os.path.join(temp, f"{prefix}a1b2c3d4"))
+
+    monkeypatch.setattr(tempfile, "mkdtemp", no_room)
+
+    outcome = flashing()
+
+    words = ("Nothing was written. The app could not make a folder for this flash in the temp "
+             "folder. The system said: There is not enough space on the disk.")
+    assert outcome == FlashOutcome(False, message=words, wrote=False)
+    assert said[-1] == words and said.count(words) == 1
+    assert started == [] and os.listdir(temp) == []
+
+
 # -- a refused download, through the tools that are not esptool ------------------------------------
 
 #: What the store refuses before it asks for anything: a file called by the name of a device.

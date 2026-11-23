@@ -510,7 +510,7 @@ def _uf2_copy_stopped(drive: str, why) -> str:
 
 #: The names of the folders flashes work in, before what ``tempfile`` adds: of a build of a
 #: firmware in the list, of a file of the person's own, and of the two tools that make files
-#: of their own there. A folder is made under no other name (``_scratch_folder``).
+#: of their own there. A folder is made under no other name (``_in_a_scratch_folder``).
 _SCRATCH_NAMES = _A_BUILD, _A_FILE, _A_FLIPPER_PACKAGE, _AN_NRF_PACKAGE = (
     "cc-flash-", "cc-file-", "cc-flipper-fw-", "cc_nrf_dfu_")
 #: A folder a flash made, by its whole name: ``tempfile`` adds eight signs of its own
@@ -542,16 +542,25 @@ def _remove_what_flashes_left(now: float) -> None:
             pass
 
 
-@contextmanager
-def _scratch_folder(name: str):
-    """A folder that only this flash has, called *name* and what ``tempfile`` adds, removed
-    when the work in it ends, however it ends. One that the system does not let go of is left,
-    and that is logged: it changes nothing of what was written. The folders earlier flashes
-    left are removed first (``_remove_what_flashes_left``)."""
+def _no_folder(why: str) -> str:
+    return (f"Nothing was written. The app could not make a folder for this flash in the temp "
+            f"folder. The system said: {why}.")
+
+
+def _in_a_scratch_folder(name: str, progress: ProgressCallback | None,
+                         work: Callable[[str], FlashOutcome]) -> FlashOutcome:
+    """Do *work* in a folder that only this flash has, called *name* and what ``tempfile``
+    adds, and remove the folder when the work ends, however it ends. One that the system does
+    not let go of is left, and that is logged: it changes nothing of what was written. The
+    folders earlier flashes left are removed first (``_remove_what_flashes_left``). A folder
+    that cannot be made ends the flash before anything is done, with the system's reason."""
     _remove_what_flashes_left(time.time())
-    folder = tempfile.mkdtemp(prefix=name)
     try:
-        yield folder
+        folder = tempfile.mkdtemp(prefix=name)
+    except OSError as exc:
+        return FlashEngine._refused(progress, _no_folder(exc.strerror))
+    try:
+        return work(folder)
     finally:
         try:
             shutil.rmtree(folder)
@@ -562,15 +571,16 @@ def _scratch_folder(name: str):
 
 
 def _in_a_folder_of_its_own(name: str):
-    """Run a flash handler in a folder that only this flash has (``_scratch_folder``), called
-    *name*, and hand the handler that folder after its other arguments. The copies of the files
-    the flash writes go into it (``flash_core.copies_into``), and what it makes for its tool."""
+    """Run a flash handler in a folder that only this flash has (``_in_a_scratch_folder``),
+    called *name*, and hand the handler that folder after its other arguments. The copies of
+    the files the flash writes go into it (``flash_core.copies_into``), and what it makes for
+    its tool."""
 
     def made(handler):
         @functools.wraps(handler)
         def in_its_folder(self, port, profile, progress):
-            with _scratch_folder(name) as scratch:
-                return handler(self, port, profile, progress, scratch)
+            return _in_a_scratch_folder(
+                name, progress, lambda scratch: handler(self, port, profile, progress, scratch))
 
         return in_its_folder
 
@@ -2374,8 +2384,8 @@ class FlashEngine:
         is logged: it changes nothing of what was written.
         """
         def work() -> FlashOutcome:
-            with _scratch_folder(_A_FILE) as scratch:
-                return self._flash_a_file(port, name, scratch, progress_callback, baud, place)
+            return _in_a_scratch_folder(_A_FILE, progress_callback, lambda scratch: (
+                self._flash_a_file(port, name, scratch, progress_callback, baud, place)))
 
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING, work,
