@@ -129,10 +129,23 @@ def test_a_delete_needs_a_session():
     store.add(_capture(1))
     app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
                            capture_store=store)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["csrf"] = "tok"
 
-    answer = app.test_client().delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+    answer = client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
     assert answer.status_code in (401, 302, 403)
     assert store.count == 1
+
+
+def test_a_capture_whose_key_has_a_slash_is_deleted_by_it():
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="aa/bb", capture_type="pmkid"))
+
+    answer = Rig(store).client.delete("/api/captures/pmkid:aa/bb", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json(), store.count) == (
+        200, {"deleted": "pmkid:aa/bb"}, 0)
 
 
 def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_path, monkeypatch):
