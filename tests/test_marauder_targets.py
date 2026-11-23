@@ -8,6 +8,7 @@ The release is stood in for, and nothing is fetched.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -103,3 +104,49 @@ def test_the_older_class_of_the_firmware_labels_a_bffb_as_the_profile_does(build
     _tag, older = flash_core.MarauderProfile().latest_release()
 
     assert {build["name"]: build["label"] for build in older}[name] == builds[name]["label"]
+
+
+#: The builds whose label is the profile's own words and not upstream's, each with the label and
+#: why the two differ. Every other label is upstream's name for the build, with "Official " in
+#: front or a bracket after it.
+OWN_WORDS = {
+    "old_hardware": ("Generic ESP32 / original v4 hardware (ILI9341)",
+                     "upstream's OG Marauder is the original v4 hardware, and the label says so"),
+    "multiboardS3": ("Flipper MultiBoard / ESP32-S3",
+                     "the profile's name for the Flipper Zero Multi Board S3"),
+    "esp32_lddb": ("Generic ESP32 dev board, no display (LDDB/NodeMCU/Wemos)",
+                   "the profile says what boards the LDDB build serves"),
+    "rev_feather": ("Rev Feather (ESP32-S2)", "the profile's short name for the Reverse Feather"),
+    "cyd_2432S028": ('CYD 2.8"', "the board is known by the size of its screen"),
+    "cyd_2432S028_2usb": ('CYD 2.8" (2-USB)', "the board is known by the size of its screen"),
+    "cyd_2432S024_guition": ('CYD 2.4" Guition', "the board is known by the size of its screen"),
+    "cyd_3_5_inch": ('CYD 3.5"', "the board is known by the size of its screen"),
+    "m5cardputer": ("M5Cardputer (ESP32-S3)", "the profile writes the maker's name as one word"),
+    "m5cardputer_adv": ("M5Cardputer Adv (ESP32-S3)",
+                        "the profile writes the maker's name as one word"),
+    "m5nanoc6": ("M5NanoC6 (ESP32-C6)", "the profile writes the maker's name as one word"),
+    "dual_mini_c5": ("Marauder Dual Mini (ESP32-C5, dual-band)",
+                     "the profile's name for the Dual Mini C5"),
+}
+
+
+def upstreams_name_in(label: str) -> str:
+    """The label without the "Official " before it and the bracket after it."""
+    return re.sub(r" \([^)]*\)$", "", label.removeprefix("Official "))
+
+
+@pytest.mark.parametrize("target", TARGETS, ids=[target["assetSuffix"] for target in TARGETS])
+def test_each_label_is_upstreams_name_for_its_own_build(builds, target):
+    """A label on another build's name, or one that only holds a name, is no match."""
+    label = builds[asset(target)]["label"]
+
+    if target["assetSuffix"] in OWN_WORDS:
+        assert label == OWN_WORDS[target["assetSuffix"]][0]
+        assert label != target["displayName"]
+    else:
+        assert upstreams_name_in(label) == target["displayName"]
+
+
+def test_every_build_with_words_of_its_own_says_why():
+    assert all(why for _label, why in OWN_WORDS.values())
+    assert set(OWN_WORDS) <= {target["assetSuffix"] for target in TARGETS}
