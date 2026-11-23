@@ -102,6 +102,43 @@ def test_the_same_packet_number_on_another_port_is_another_message():
     assert store.heard(an_event(port="COM-OTHER")) is not None
 
 
+def test_the_list_is_read_whole_oldest_first():
+    store = a_store(limit=50)
+    kept = [store.heard(an_event(packet_id=n, text=f"message {n}")) for n in (7, 5, 9)]
+    seen = store.messages(PORT)
+    assert seen == {"port": PORT, "messages": kept, "limit": 50, "kept": 3, "not_kept": 0}
+    assert [m["text"] for m in seen["messages"]] == ["message 7", "message 5", "message 9"]
+
+
+def test_a_port_with_no_message_has_an_empty_list():
+    assert a_store().messages("COM-NONE") == {
+        "port": "COM-NONE", "messages": [], "limit": 1000, "kept": 0, "not_kept": 0}
+
+
+def test_each_port_has_its_own_list():
+    store = a_store()
+    store.heard(an_event(port="COM-A"))
+    store.heard(an_event(port="COM-B", text="other"))
+    assert [m["text"] for m in store.messages("COM-A")["messages"]] == ["hello mesh"]
+    assert [m["text"] for m in store.messages("COM-B")["messages"]] == ["other"]
+
+
+def test_what_is_read_is_a_copy():
+    store = a_store()
+    store.heard(an_event())
+    seen = store.messages(PORT)
+    seen["messages"][0]["text"] = "changed"
+    seen["messages"].clear()
+    assert store.messages(PORT)["messages"][0]["text"] == "hello mesh"
+
+
+def test_a_repeat_is_not_in_the_list_twice():
+    store = a_store()
+    store.heard(an_event())
+    store.heard(an_event())
+    assert store.messages(PORT)["kept"] == 1
+
+
 def test_a_packet_with_no_number_is_never_taken_for_a_repeat():
     store = a_store()
     for packet_id in (0, None):
