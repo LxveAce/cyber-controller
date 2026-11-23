@@ -99,6 +99,18 @@ def test_a_refusal_is_said_again_once_the_list_has_had_room_and_filled_again():
     assert said == [{"limit": 5000}, {"limit": 5000}]
 
 
+def test_a_merge_into_the_full_list_gives_it_no_room_to_be_said_full_again():
+    bus = EventBus()
+    said = _refusals(bus)
+    store = _full_store(bus)
+
+    store.add(_capture(capture_store.MOST))
+    assert store.add(_capture(0)) is False
+    store.add(_capture(capture_store.MOST + 1))
+
+    assert said == [{"limit": 5000}]
+
+
 def test_a_list_says_what_it_is_in_one_call():
     store = CaptureStore()
     assert store.state() == {"kept": 0, "limit": 5000, "refused": 0, "full": False,
