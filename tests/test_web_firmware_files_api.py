@@ -28,6 +28,7 @@ from src.core import firmware_files  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.security import web_auth  # noqa: E402
 from src.ui.web import firmware_files_api  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
 from tests.esp_image_vectors import MIB, esp_image_bytes, merged_image_bytes  # noqa: E402
@@ -304,6 +305,19 @@ def test_the_limit_on_requests_holds_for_a_file(rig):
     assert len(in_the_store()) == 60
     clock.now += 11
     assert r.send(b"x").status_code == 200 and len(in_the_store()) == 61
+
+
+def test_an_app_made_with_no_clock_counts_its_limit_by_the_monotonic_clock(rig, monkeypatch):
+    clock = HeldClock()
+    monkeypatch.setattr(web_auth.time, "monotonic", clock)
+    r = rig()
+
+    answers = [r.send(b"x").status_code for _ in range(61)]
+
+    assert answers[:60] == [200] * 60 and answers[60] == 429
+    clock.now += 10
+    assert r.send(b"x").status_code == 200, (
+        "a limit that was reached ends when the window has gone by on the clock that runs")
 
 
 # -- only at this computer ------------------------------------------------------------------------
