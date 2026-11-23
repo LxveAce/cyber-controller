@@ -461,3 +461,41 @@ def test_a_folder_that_cannot_be_removed_is_left_and_the_answer_stays(
     assert len(left) == 1 and os.listdir(temp) == [os.path.basename(left[0])]
     assert [record.getMessage() for record in caplog.records] == [
         f"the folder {left[0]} of a flash could not be removed, and is left"]
+
+
+# -- the name a tool goes by -----------------------------------------------------------------------
+
+def a_hex_file(monkeypatch):
+    from tests.tool_file_vectors import INTEL_HEX
+
+    serve(monkeypatch, {address("v1", "sniffle_cc2652.hex"): INTEL_HEX})
+    return build("v1", INTEL_HEX, "sniffle_cc2652.hex"), "sniffle_cc2652.hex"
+
+
+def a_hex_file_in_an_archive(monkeypatch):
+    from tests.tool_file_vectors import INTEL_HEX
+
+    board = archive(**{"CC2652R/CC2652R_coordinator.hex": INTEL_HEX})
+    serve(monkeypatch, {address("v1", "CC2652R_coordinator_20240710.zip"): board})
+    return (build("v1", board, "CC2652R_coordinator_20240710.zip",
+                  zip_member="CC2652R_coordinator.hex"),
+            "CC2652R_coordinator_20240710_CC2652R_coordinator.hex")
+
+
+@pytest.mark.parametrize("hex_file", [a_hex_file, a_hex_file_in_an_archive],
+                         ids=["a file of the release", "a member of an archive"])
+def test_a_copy_has_the_name_of_the_kept_file_for_a_tool_that_goes_by_its_ending(
+        monkeypatch, hex_file):
+    """cc2538-bsl reads a file as Intel HEX by the ending of its name, and else as a raw
+    binary."""
+    a_build, kept_as = hex_file(monkeypatch)
+    firmwares = Firmwares(monkeypatch, first=Release(a_build))
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
+    started = []
+    monkeypatch.setattr(flash_core, "_run_stream",
+                        lambda argv, on_line: started.append(list(argv)) or 0)
+
+    assert firmwares.flash("first", backend="cc2538_bsl").ok
+    handed = Path(started[0][-1])
+    assert handed.name == kept_as and kept(kept_as).is_file()
+    assert handed.parent != Path(downloads.folder()), "the copy, and not the kept file"
