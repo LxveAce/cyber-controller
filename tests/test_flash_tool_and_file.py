@@ -140,7 +140,7 @@ def test_a_member_that_is_not_in_the_archive_is_a_refusal(rig, monkeypatch):
 
 @pytest.mark.parametrize("backend, tool", [
     ("dfu", "dfu-util"), ("cc2538_bsl", "cc2538-bsl"), ("hackrf_spiflash", "the hackrf tools"),
-    ("nrf_dfu", "adafruit-nrfutil"), ("qflipper", "the qFlipper app"),
+    ("nrf_dfu", "adafruit-nrfutil"),
 ])
 def test_a_tool_that_is_not_there_is_looked_for_before_anything_is_downloaded(
         rig, backend, tool):
@@ -855,9 +855,7 @@ def test_qflipper_is_not_fetched_where_nothing_allows_it(rig, monkeypatch, allow
                         lambda *a, **k: pytest.fail("qFlipper was fetched without leave"))
     rig.build("fw.tgz", b"\x1f\x8b", chip="stm32wb55")
 
-    assert rig.flash("qflipper", chip="stm32wb55") == refused(
-        "Nothing was written. This firmware is flashed with the qFlipper app, which this "
-        "computer does not have.")
+    assert rig.flash("qflipper", chip="stm32wb55") == refused(NO_QFLIPPER_CLI + GET_QFLIPPER)
 
 
 @pytest.mark.parametrize("error", [OSError("the disk is full"), RuntimeError("no list")],
@@ -1497,3 +1495,28 @@ def test_two_boards_are_still_two_boards_when_one_is_named_twice(rig, monkeypatc
     assert rig.flash("uf2") == refused(
         f"Nothing was written. More than one board is in bootloader mode: {folders[0]}, "
         f"{folders[1]}. Leave one plugged in and flash again.")
+
+
+# -- what is said of a qFlipper that is not there -------------------------------------------------
+
+NO_QFLIPPER_CLI = ("Nothing was written. qFlipper-cli, which writes the firmware, was not found "
+                   "on this computer.")
+GET_QFLIPPER = " Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it."
+
+
+@pytest.mark.parametrize("gui, then", [
+    (None, GET_QFLIPPER),
+    ("C:/Program Files/qFlipper/qFlipper.exe",
+     " The qFlipper app is at C:/Program Files/qFlipper/qFlipper.exe: open it and use Install "
+     "from file on the package, for a full install with its resources."),
+], ids=["no qflipper at all", "the app with a window"])
+def test_a_qflipper_cli_that_is_not_there_is_said_with_what_the_app_knows(
+        rig, monkeypatch, gui, then):
+    """The Flipper Zero card offers Get qFlipper where no qFlipper is found, and nothing to get
+    where the app with a window is."""
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *_a: qflipper_tool.QFlipperTools(
+        cli=None, gui=gui, source="installed"))
+    rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55") == refused(NO_QFLIPPER_CLI + then)
+    assert rig.release.asked == 0 and rig.nothing_happened()

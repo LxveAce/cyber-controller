@@ -357,6 +357,17 @@ def _no_tool(tool: str) -> str:
             "does not have.")
 
 
+def _no_qflipper_cli(gui: str | None) -> str:
+    """What is said where qFlipper-cli is not found. The Flipper Zero card offers Get qFlipper
+    only where no qFlipper is found at all; where the app with a window is, that app can install
+    the package itself, with the resources qFlipper-cli leaves out."""
+    then = (f" The qFlipper app is at {gui}: open it and use Install from file on the package, "
+            "for a full install with its resources." if gui else
+            " Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it.")
+    return ("Nothing was written. qFlipper-cli, which writes the firmware, was not found on this "
+            "computer." + then)
+
+
 def _not_fetched(label: str, why) -> str:
     return f"Nothing was written. {label} could not be fetched: {why}"
 
@@ -1341,13 +1352,16 @@ class FlashEngine:
         record = flash_backends.BACKENDS[backend]
         tool = ""
         if backend == "qflipper":
-            tool = qflipper_tool.find_qflipper().cli
+            found = qflipper_tool.find_qflipper()
+            tool = found.cli
             if not tool and os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in (
                     "1", "true", "yes"):
                 try:
                     tool = qflipper_tool.provision_qflipper(on_line)
                 except Exception as exc:  # noqa: BLE001 — what the fetch met is said
                     return self._refused(progress, _not_fetched(record.label, exc))
+            if not tool:
+                return self._refused(progress, _no_qflipper_cli(found.gui))
         elif record.tool:
             names = (first, *record.programs) if first else record.programs
             tool = next((found for program in names if (found := shutil.which(program))), None)
