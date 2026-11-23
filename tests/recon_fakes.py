@@ -95,12 +95,13 @@ class StoreWrites:
     """Stands between the service and one write of its store, *name*. *measure* is called with
     what each try is handed and says what of it the test looks at: ``handed`` has that for every
     try, ``written`` for the tries the store took. The tries numbered in *refuse* (from 1) are
-    refused with an error of the system, for a test that holds no file. *after_try* is called
-    with the number of tries so far once a try is over."""
+    refused, for a test that holds no file, with an error of the system or with *error* when
+    one is given. *after_try* is called with the number of tries so far once a try is over."""
 
-    def __init__(self, store, name, measure, after_try=None, refuse=()):
+    def __init__(self, store, name, measure, after_try=None, refuse=(), error=None):
         self.handed, self.written = [], []
         self.after_try, self.refuse, self._measure = after_try, refuse, measure
+        self._error = error or OSError(errno.ENOSPC, "There is not enough space on the disk")
         self._write = getattr(store, name)
         setattr(store, name, self)
 
@@ -109,7 +110,7 @@ class StoreWrites:
         self.handed.append(what)
         try:
             if len(self.handed) in self.refuse:
-                raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+                raise self._error
             self._write(*args, **kwargs)
             self.written.append(what)
         finally:
