@@ -210,6 +210,28 @@ def test_a_list_that_cannot_be_set_aside_is_not_written_to(tmp_path, monkeypatch
         "written to it this run. The system said: Access is denied.")
 
 
+def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path):
+    path = tmp_path / "captures.json"
+    good = _capture(1, ssid="LabNet").to_dict()
+    unknown = {**_capture(2).to_dict(), "a_field_of_a_later_version": [1, 2]}
+    no_identity = {**_capture(3).to_dict(), "bssid": None}
+    path.write_text(json.dumps([unknown, good, 7, no_identity]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+    assert [record.to_dict() for record in store.all()] == [good]
+    assert store.get(_capture(2).key) is None
+    assert store.state()["unread"] == 3
+
+    store.add(_capture(4))
+    written = json.loads(path.read_text("utf-8"))
+    assert [row["bssid"] for row in written[:2]] == [_capture(1).bssid, _capture(4).bssid]
+    assert written[2:] == [unknown, 7, no_identity]
+    assert _aside(tmp_path) == []
+
+    again = CaptureStore(persist_path=str(path))
+    assert (again.count, again.state()["unread"]) == (2, 3)
+
+
 def test_a_refusal_never_raises_into_the_caller():
     bus = EventBus()
 

@@ -210,8 +210,10 @@ class CaptureStore:
                         raise ValueError("invalid capture identity")
                     key = rec.key
                 except (TypeError, ValueError, KeyError):
-                    log.warning("Skipping invalid capture row %d in %s", index, self._persist_path)
-                    continue   # skip a single malformed row, keep the rest
+                    log.warning("Holding apart capture row %d in %s, which cannot be read",
+                                index, self._persist_path)
+                    self._unread.append(d)
+                    continue
                 self._captures[key] = rec
 
     def _set_aside(self) -> None:
@@ -246,7 +248,7 @@ class CaptureStore:
             return
         with self._save_lock:
             with self._lock:
-                payload = [r.to_dict() for r in self._captures.values()]
+                payload = [r.to_dict() for r in self._captures.values()] + self._unread
             tmp = self._persist_path + ".tmp"
             try:
                 parent = os.path.dirname(self._persist_path)
