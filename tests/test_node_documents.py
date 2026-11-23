@@ -65,6 +65,13 @@ def test_protocol_does_not_say_a_key_is_written_onto_a_node():
     assert "flashed onto each node" not in _words("PROTOCOL.md")
 
 
+def test_the_sketch_says_its_key_is_a_placeholder_that_nothing_in_the_app_writes():
+    sketch = (FIRMWARE / "node" / "node.ino").read_text(encoding="utf-8")
+    comment = next(line for line in sketch.splitlines() if "PLACEHOLDER" in line)
+    assert "Nothing in the app writes a key into a node" in comment
+    assert "OVERWRITES" not in sketch
+
+
 def test_node_crypto_says_an_oversize_payload_is_refused():
     doc = " ".join(node_crypto.__doc__.split())
     assert "fragments above that" not in doc
