@@ -48,3 +48,11 @@ def test_the_matrix_does_not_call_marauder_on_a_c5_compatible():
 
     assert row.split("|")[2].strip() == "🟡 App update only"
     assert "Marauder Installer" in row
+
+
+def test_the_matrix_summary_leaves_marauder_out_of_the_c5_builds_it_calls_compatible():
+    line = next(line for line in read("docs/HARDWARE-FIRMWARE-MATRIX.md").splitlines()
+                if line.startswith("- **Untested but compatible:**"))
+
+    assert "all **C5** builds (" not in line
+    assert "all **C5** builds except Marauder's, which is an app update only" in line
