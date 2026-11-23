@@ -120,6 +120,9 @@ def test_main_reaches_the_parser_past_an_unusable_log_file(monkeypatch, root_log
 # The default log file, its rotation, and what must never be written to it.
 
 REQUEST = '127.0.0.1 - - [11/Nov/2026 21:40:03] "%s" %s %s'
+# Not the werkzeug logger: the web app sets that one to WARNING, and a test of the lines a
+# library writes has to see them whatever test made an app before it.
+LINE = "tests.log-line"
 
 
 def _log_text(handler):
@@ -150,7 +153,7 @@ def test_unusable_path_returns_no_handler(root_logger, tmp_path):
 
 def test_sign_in_token_never_reaches_the_log_file(root_logger, tmp_path):
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    logging.getLogger("werkzeug").info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
+    logging.getLogger(LINE).info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
     text = _log_text(handler)
     assert "GET /desktop-auth?token=" in text, "the request line itself is still logged"
     assert "abc" not in text
@@ -158,9 +161,9 @@ def test_sign_in_token_never_reaches_the_log_file(root_logger, tmp_path):
 
 def test_socket_session_ids_never_reach_the_log_file(root_logger, tmp_path):
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    logging.getLogger("werkzeug").info(
+    logging.getLogger(LINE).info(
         REQUEST, "POST /socket.io/?EIO=4&transport=polling&t=PfX1&sid=S3cr3tSid HTTP/1.1", 200, "-")
-    logging.getLogger("werkzeug").info(
+    logging.getLogger(LINE).info(
         REQUEST, "GET /socket.io/?EIO=4&sid=S3cr3tSid&transport=polling HTTP/1.1", 200, "-")
     text = _log_text(handler)
     assert text.count("/socket.io/?EIO=4") == 2 and "transport=polling" in text
@@ -183,7 +186,7 @@ def test_file_lines_carry_the_date(root_logger, tmp_path):
 
 def test_console_lines_are_redacted_too(root_logger, capsys):
     app._setup_logging("INFO", "")
-    logging.getLogger("werkzeug").info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
+    logging.getLogger(LINE).info(REQUEST, "GET /desktop-auth?token=abc HTTP/1.1", 302, "-")
     err = capsys.readouterr().err
     assert "GET /desktop-auth?token=" in err and "abc" not in err
 
@@ -232,7 +235,7 @@ def test_main_releases_the_log_file_when_it_returns(root_logger, stopped_main, t
 def test_terminal_colour_codes_are_not_written_to_the_file(root_logger, tmp_path):
     # The web server colours the request line of every response that is not a plain 200.
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    logging.getLogger("werkzeug").info(
+    logging.getLogger(LINE).info(
         REQUEST, "\x1b[31m\x1b[1mGET /missing HTTP/1.1\x1b[0m", 404, "-")
     text = _log_text(handler)
     assert '"GET /missing HTTP/1.1" 404 -' in text
@@ -252,7 +255,7 @@ def _ring_lines_after(setup):
 
 def test_the_ring_and_the_file_keep_no_sign_in_token_or_session_id(root_logger, tmp_path):
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
-    line = logging.getLogger("tests.log-line")
+    line = logging.getLogger(LINE)
 
     def write():
         line.info(REQUEST, "POST /socket.io/?EIO=4&sid=abc&x=1 HTTP/1.1", 200, "-")
@@ -270,7 +273,7 @@ def test_colour_codes_reach_neither_the_ring_nor_the_file_and_stay_on_the_consol
     handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
     coloured = "\x1b[31m\x1b[1mGET /missing HTTP/1.1\x1b[0m"
 
-    ring = _ring_lines_after(lambda: logging.getLogger("tests.log-line").info(coloured))
+    ring = _ring_lines_after(lambda: logging.getLogger(LINE).info(coloured))
     assert len(ring) == 1 and ring[0].endswith(" GET /missing HTTP/1.1")
     assert "\x1b[" not in _log_text(handler)
     assert coloured in capsys.readouterr().err

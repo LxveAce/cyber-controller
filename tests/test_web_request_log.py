@@ -1,0 +1,135 @@
+"""What the web app writes to the log about a request: the route's rule as written in the source,
+never a value of its path, its query or the client's address. A map tile's numbers and the Flock
+box are places."""
+from __future__ import annotations
+
+import logging
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.security import audit_trail
+from src.ui.web import app as webapp
+from tests.support.gate_home import GateHome
+
+TILE_RULE = "/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png"
+BOX = ("37.1234", "-122.5678", "37.2", "-122.4")
+#: The logger of the app's own request lines.
+REQUESTS = "src.ui.web.request_log"
+
+
+@pytest.fixture(autouse=True)
+def loggers_as_they_were():
+    """The root and the werkzeug logger, levels and handlers, put back after the test. The
+    werkzeug logger starts with no level, as in a new process."""
+    kept = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers))
+            for name in (None, "werkzeug")}
+    logging.getLogger("werkzeug").setLevel(logging.NOTSET)
+    yield
+    for name, (level, handlers) in kept.items():
+        logger = logging.getLogger(name)
+        logger.setLevel(level)
+        logger.handlers[:] = handlers
+
+
+def make_app(tmp_path, monkeypatch, **how):
+    GateHome.make(tmp_path, monkeypatch)
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    bus = EventBus()
+    app, _sio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                                  audit=audit_trail.app_trail(), host_shell_loopback=True, **how)
+    return app
+
+
+def signed_in(app, **environ):
+    client = app.test_client()
+    if environ:
+        client.environ_base.update(environ)
+    with client.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    return client
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    made = make_app(tmp_path, monkeypatch)
+    yield made
+    made.extensions["cc_begin_close"]()
+
+
+@pytest.fixture
+def lines(caplog):
+    """Every record written while the test runs, at DEBUG and above."""
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+def request_lines(caplog):
+    return [(r.levelno, r.getMessage()) for r in caplog.records if r.name == REQUESTS]
+
+
+def everything(caplog):
+    return "\n".join(r.getMessage() for r in caplog.records)
+
+
+def test_werkzeug_writes_only_its_warnings_once_the_app_is_made(app):
+    assert logging.getLogger("werkzeug").level == logging.WARNING
+
+
+def test_a_map_tile_is_written_by_its_rule_and_not_by_its_numbers(app, lines):
+    response = signed_in(app).get("/api/map-tiles/osm/17/70406/42987.png")
+
+    level = logging.INFO if response.status_code >= 400 else logging.DEBUG
+    assert request_lines(lines) == [(level, f"GET {TILE_RULE} {response.status_code} here")]
+    assert "70406" not in everything(lines) and "42987" not in everything(lines)
+
+
+def test_a_request_that_ended_well_is_written_only_at_debug(app, lines):
+    response = signed_in(app).get("/api/map-tiles/osm/17/70406/42987.png")
+
+    assert response.status_code == 204, "an uncached tile"
+    assert request_lines(lines) == [(logging.DEBUG, f"GET {TILE_RULE} 204 here")]
+
+
+def test_a_refused_flock_box_is_written_at_info_with_no_number_of_the_box(app, lines,
+                                                                          monkeypatch):
+    from src.core import flock_osm
+
+    def refuses(bbox):
+        raise ValueError("that box is too large")
+
+    monkeypatch.setattr(flock_osm, "fetch_alpr_geojson", refuses)
+    response = signed_in(app).get("/api/flock?bbox=" + ",".join(BOX))
+
+    assert response.status_code == 400
+    assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 here")]
+    assert not any(number.lstrip("-") in everything(lines) for number in BOX)
+
+
+def test_a_request_from_the_network_says_so_and_not_its_address(app, lines):
+    response = signed_in(app, REMOTE_ADDR="192.168.1.51").get("/api/flock?bbox=1")
+
+    assert response.status_code == 400
+    assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 from the network")]
+    assert "192.168.1.51" not in everything(lines)
+
+
+def test_an_address_that_is_no_address_is_not_taken_for_this_computer(app, lines):
+    signed_in(app, REMOTE_ADDR="").get("/api/flock?bbox=1")
+
+    assert request_lines(lines) == [(logging.INFO, "GET /api/flock 400 from the network")]
+
+
+def test_a_request_that_matched_no_route_is_written_without_its_path(app, lines):
+    response = signed_in(app).post("/no-such-page/Home-Net-5G?near=37.1234")
+
+    assert response.status_code == 404
+    assert request_lines(lines) == [(logging.INFO, "POST (no route) 404 here")]
+    assert "Home-Net-5G" not in everything(lines) and "37.1234" not in everything(lines)
