@@ -196,6 +196,14 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A flash whose download the app refused ends with the reason. Before, it ended as "Flash failed" with the reason in one line of the log.
 - A file of a release whose name Windows takes for a device, such as `COM3.bin`, is not downloaded, and neither is one with a colon in its name.
 - A GitHub token in `GITHUB_TOKEN` or `GH_TOKEN` is sent to GitHub's API and no longer to an address the API redirects to.
+- A build whose profile pins its SHA-256 is held against the pin as soon as it arrives. A download with other bytes is refused and leaves nothing, and the file kept before stays with its record. Before, it took the good file's place and was refused only when the flash was about to write.
+- A disk that fills up while a download is written ends the flash with the system's reason. Before, the error of closing the half file could take the place of that refusal, and the flash then wrote a kept copy for a flash without the network.
+- What an interrupted download left is removed before the room for downloads is counted. Before, such leftovers could refuse every later download with the advice to delete kept downloads, and were never removed.
+- The 2 GB for all kept downloads count every folder in `downloads`, and downloads that run at the same time are held to it again as each one is put in place. A download of no bytes is taken also when the folder is full.
+- A file of a release whose name ends in a dot or a blank is not downloaded: Windows reads such a name as another file's. Neither is one whose name has the shape the app gives a file that is still arriving, which the clean-up would have removed.
+- A kept download whose record could not be written loses nothing. The file kept before stays with its own record. Before, both were removed.
+- A file that cannot be replaced is said to be "in use" only when Windows says another program has it open. Every other refusal is said with the system's own reason. Before, every refusal read "in use by another flash".
+- A percent sign in the name of a file that is downloaded no longer moves the bar of a flash.
 
 ## [2.0.1] — 2026-09-04
 
