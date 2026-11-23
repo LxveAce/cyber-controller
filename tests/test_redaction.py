@@ -302,6 +302,7 @@ def test_credentials_after_bearer_go_where_no_word_before_them_names_a_secret(te
      '"GET /api/flock?bbox=<place> HTTP/1.1" 400'),
     ("bbox=37%2C-122.5%2C37.5%2C-122%20&x=1", "bbox=<place>&x=1"),
     ("BBOX=-3,4", "BBOX=<place>"),
+    ("bbox=37.12340,-122.56780,37.5,-122.1", "bbox=<place>"),
 ])
 def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
     check(text, Known(), out, {"place": 1})
