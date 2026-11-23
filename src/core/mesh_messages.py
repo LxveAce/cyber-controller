@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from src.core.device_manager import Origin
+from src.core.device_manager import Origin, PortGated, SendRefused
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
@@ -146,4 +146,14 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
             "Delete messages to send more.")
     frame = StreamFramer.frame(mp.encode_text_message(
         text, channel=channel, dest=mp.BROADCAST_NUM if to is None else to))
-    dm.send_bytes(port, dm.get_connection(port), frame, origin=Origin.AUTOMATIC)
+    conn = dm.get_connection(port)
+    if conn is None or getattr(conn, "mesh_backend", None) is not backend:
+        raise MessageRefused("The connection on this port changed.")
+    try:
+        dm.send_bytes(port, conn, frame, origin=Origin.PERSON)
+    except PortGated:
+        raise MessageRefused("The board is waiting at its Dead Man's Switch prompt.") from None
+    except SendRefused as refusal:
+        if dm.get_connection(port) is not conn:
+            raise MessageRefused("The connection on this port changed.") from None
+        raise MessageRefused(str(refusal)) from None
