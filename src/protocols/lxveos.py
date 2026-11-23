@@ -36,6 +36,8 @@ _RE_PROMPT = re.compile(r"^lxveos>\s*$")
 _RE_ARM_REQUEST = re.compile(r"arm\s+requested.*?\barm\s+(\d{1,20})", re.IGNORECASE | re.DOTALL)
 _RE_ARM_TXOFF = re.compile(r"compiled\s+OUT", re.IGNORECASE)
 _RE_ARM_STATE = re.compile(r"^arm\s+state:\s*(\w+)", re.IGNORECASE)
+# `disarm`'s reply and the gate's own log line. Small letters only: "auto-disarms" is no disarm.
+_RE_ARM_DISARMED = re.compile(r"\bdisarmed\b")
 _RE_ARM_ARMED = re.compile(r"\bARMED\b")  # the confirm reply; \b keeps it from matching DISARMED
 
 # Match the bit order in lxveos_cap_t. IR receive stays at bit 6 and transmit at bit 11 because
@@ -199,6 +201,8 @@ class LxveOSProtocol(BaseProtocol):
         m = _RE_ARM_STATE.match(line)
         if m:
             return ParsedEvent("arm_state", {"state": m.group(1).lower()}, line)
+        if _RE_ARM_DISARMED.search(line):
+            return ParsedEvent("arm_state", {"state": "safe"}, line)
         if _RE_ARM_ARMED.search(line):
             return ParsedEvent("arm_state", {"state": "armed"}, line)
 
