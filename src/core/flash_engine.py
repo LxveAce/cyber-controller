@@ -407,6 +407,18 @@ def _no_package_made_of(name: str) -> str:
     return f"Nothing was written. nrfutil could not make a package of {name}."
 
 
+#: The endings of a name by which cc2538-bsl reads a file as Intel HEX where python-magic is
+#: not there, as it compares them, in small letters. It writes any other file as a raw binary
+#: (cc2538-bsl, ``cc2538_bsl.py``, ``FirmwareFile``).
+_CC2538_HEX_ENDINGS = ("hex", "ihx", "ihex")
+
+
+def _named_as_a_raw_binary(name: str) -> str:
+    endings = [f".{ending}" for ending in _CC2538_HEX_ENDINGS]
+    return (f'Nothing was written. cc2538-bsl goes by a file\'s name, and "{name}" does not end '
+            f'in {", ".join(endings[:-1])} or {endings[-1]}.')
+
+
 #: What the runners give for a program they could not start, as a shell does
 #: (``flash_core._run_stream``, ``rtl8720_backend._run_stream``).
 _NOT_STARTED = 127
@@ -1489,8 +1501,9 @@ class FlashEngine:
         TI part over its ROM bootloader — this is the whole cost, and it also unlocks the
         Z-Stack-coordinator / CatSniffer ecosystem.
 
-        Look for the tool and resolve the Intel-HEX image (``_tool_and_file``), then
-        shell ``cc2538-bsl`` through the proven ``flash_core._run_stream``. The BSL entry trigger
+        Look for the tool and resolve the Intel-HEX image (``_tool_and_file``). The tool can go
+        by the ending of a file's name, so an Intel HEX file under another ending is refused.
+        Then shell ``cc2538-bsl`` through the proven ``flash_core._run_stream``. The BSL entry trigger
         comes from ``profile.raw['bsl_trigger']`` (default the Sonoff USB auto-trigger
         ``--bootloader-sonoff-usb``); ``-ewv`` = erase+write+verify. We NEVER report success when
         ``cc2538-bsl`` is missing or nothing was flashed.
@@ -1499,6 +1512,8 @@ class FlashEngine:
         ready = self._tool_and_file("cc2538_bsl", profile, progress, on_line)
         if isinstance(ready, FlashOutcome):
             return ready
+        if os.path.splitext(ready.path)[1][1:] not in _CC2538_HEX_ENDINGS:
+            return self._refused(progress, _named_as_a_raw_binary(ready.name))
         trigger = profile.raw.get("bsl_trigger", "sonoff-usb")
         argv = [ready.tool, "-p", port]
         if trigger == "sonoff-usb":

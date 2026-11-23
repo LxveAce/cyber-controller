@@ -410,6 +410,11 @@ TAKEN = {"uf2": "uf2", "cc2538_bsl": "intel hex", "dfu": "dfuse", "nrf_dfu": "nr
          "qflipper": "flipper package", "hackrf_spiflash": "unknown"}
 
 
+def named_as(kind) -> str:
+    """The name of a build of *kind*: cc2538-bsl goes by the ending of a name."""
+    return "fw.hex" if kind == "intel hex" else "fw.bin"
+
+
 def all_tools(rig):
     rig.programs.update({"dfu-util": "/usr/bin/dfu-util", "cc2538-bsl": "/usr/bin/cc2538-bsl",
                          "hackrf_spiflash": "/usr/bin/hackrf_spiflash",
@@ -422,7 +427,8 @@ def all_tools(rig):
 def test_a_tool_is_handed_the_kind_it_takes_and_no_other(rig, monkeypatch, backend, kind):
     all_tools(rig)
     a_drive(rig, monkeypatch)
-    rig.build("fw.bin", file_of(kind, rig.tmp))
+    name = named_as(kind)
+    rig.build(name, file_of(kind, rig.tmp))
 
     outcome = rig.flash(backend)
 
@@ -430,7 +436,7 @@ def test_a_tool_is_handed_the_kind_it_takes_and_no_other(rig, monkeypatch, backe
         assert outcome.ok and outcome.wrote is not False, outcome
     else:
         assert outcome == refused(f'Nothing was written. {LABEL[backend]} takes '
-                                  f'{TAKES[backend]}, and "fw.bin" is {IS[kind]}.')
+                                  f'{TAKES[backend]}, and "{name}" is {IS[kind]}.')
         assert rig.started == []
         assert os.listdir(rig.tmp / "drive") == ["INFO_UF2.TXT"]
 
@@ -607,7 +613,7 @@ def test_a_copy_that_stopped_does_not_say_whether_anything_was_written(rig, monk
 def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
         rig, monkeypatch, backend, code):
     all_tools(rig)
-    rig.build("fw.bin", file_of(TAKEN[backend], rig.tmp))
+    rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
                         or code)
 
@@ -1246,7 +1252,7 @@ FOUND = {"dfu": "/usr/bin/dfu-util", "cc2538_bsl": "/usr/bin/cc2538-bsl",
 def test_a_program_that_could_not_be_started_wrote_nothing(rig, monkeypatch, backend):
     """The runner gives 127 for a program it could not start, as a shell does."""
     all_tools(rig)
-    rig.build("fw.hex" if backend == "cc2538_bsl" else "fw.bin", file_of(TAKEN[backend], rig.tmp))
+    rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: rig.run(argv, on_line)
                         or 127)
 
@@ -1287,3 +1293,31 @@ def test_a_realtek_tool_that_could_not_be_started_wrote_nothing(rig, monkeypatch
 
     assert rig.flash("rtl8720") == refused(
         f"Nothing was written. The program {REALTEK_TOOL} could not be started.")
+
+
+# -- the name cc2538-bsl goes by ------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["sniffle_cc2652p1.bin", "sniffle.txt", "sniffle", "SNIFFLE.HEX",
+                                  "sniffle.hex.bin"])
+def test_cc2538_bsl_is_not_handed_intel_hex_under_a_name_it_takes_for_a_raw_binary(rig, name):
+    """Where python-magic is not there, the tool goes by the ending of the name, in small
+    letters, and writes any other file as a raw binary after the erase (its source,
+    ``FirmwareFile``)."""
+    all_tools(rig)
+    rig.build(name, INTEL_HEX)
+
+    outcome, heard = flash_seen(rig, "cc2538_bsl")
+
+    said = (f'Nothing was written. cc2538-bsl goes by a file\'s name, and "{name}" does not end '
+            'in .hex, .ihx or .ihex.')
+    assert outcome == refused(said) and heard[-1] == (0, said)
+    assert rig.started == []
+
+
+@pytest.mark.parametrize("name", ["sniffle.hex", "sniffle.ihx", "sniffle.ihex"])
+def test_cc2538_bsl_is_handed_intel_hex_under_each_ending_it_reads_as_one(rig, name):
+    all_tools(rig)
+    rig.build(name, INTEL_HEX)
+
+    assert rig.flash("cc2538_bsl").ok
+    assert os.path.basename(rig.started[0][-1]) == name
