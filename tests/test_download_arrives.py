@@ -944,3 +944,18 @@ def test_what_an_interrupted_download_left_is_removed_before_the_room_is_counted
 
     assert os.path.getsize(path) == 3000 and github.asked == [FILE]
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+
+
+# -- a download of nothing ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("over", [0, 1, 100])
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_folder_that_is_full_takes_a_download_of_nothing_whatever_is_said_of_it(
+        monkeypatch, over, listed):
+    monkeypatch.setattr(downloads, "_kept_bytes",
+                        lambda folder, but: downloads.MOST_KEPT_BYTES + over)
+    serve(monkeypatch, {FILE: Answer(b"", declares=None)})
+
+    path = of_build(build(size=0) if listed else build())
+
+    assert os.path.getsize(path) == 0 and downloads.record_of(path).size == 0

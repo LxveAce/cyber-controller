@@ -304,9 +304,9 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
         expected = _declared_length(answer.headers)
         if expected is not None:
             _held_to_the_limits(name, expected, most, room)
-    # A folder that is over its limit already has less than no room. Then nothing is allowed,
-    # and the one byte that is asked for shows whether there is a body at all.
-    allowed = max(min(most, room), 0) if expected is None else expected
+    # With no room nothing is allowed, and the one byte that is asked for shows whether there
+    # is a body at all.
+    allowed = min(most, room) if expected is None else expected
     digest, come, told = hashlib.sha256(), 0, time.monotonic()
     while True:
         piece = answer.read(min(_PIECE_BYTES, allowed - come + 1))
@@ -364,7 +364,9 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         # It would lie where the record of another download lies, and that record over it.
         raise Refused(not_a_name(name))
     _remove_what_an_interrupted_download_left(folder_, time.time())
-    room = MOST_KEPT_BYTES - _kept_bytes(folder_, name)
+    # A folder that is over its limit already has no room, and not less than none: a download
+    # of nothing is taken, whether it is listed so or only turns out so.
+    room = max(MOST_KEPT_BYTES - _kept_bytes(folder_, name), 0)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
     arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
