@@ -201,6 +201,11 @@ class NotTheOldest(ValueError):
         self.oldest = oldest
 
 
+class NotCleared(Exception):
+    """The log was not cleared and nothing of it was removed: the system did not let its count of
+    what a full log did not write go. The text is what the system said."""
+
+
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
     """The lines of the file that are not empty, last first, read in pieces from its end. A long
     file is not read whole for its last line or its last page."""
@@ -692,8 +697,13 @@ class AuditTrail:
     def clear(self) -> int:
         """Delete every record and start again. Returns how many there were. One record is left,
         which says that the log was cleared and how many records went. The count of what a full
-        log did not write goes with the files. A trail in memory keeps it, and writes it before
-        that record."""
+        log did not write goes first, with the files. A trail in memory keeps it, and writes it
+        before that record.
+
+        Raises:
+            NotCleared: the count could not be let go, so nothing was removed.
+            OSError: the system did not let a file of the log go, and the clear stopped there.
+        """
         with self._lock:
             if self._persist_path is None:
                 gone = len(self._memory)
@@ -701,12 +711,15 @@ class AuditTrail:
             else:
                 with self._locked():
                     gone = sum(1 for _ in self._lines())
+                    try:
+                        self._keep_count(None)
+                    except OSError as held:
+                        raise NotCleared(held.strerror) from held
                     for path in self.files():
                         if path != self._persist_path:
                             path.unlink(missing_ok=True)
                     _atomic_write_bytes(self._persist_path, b"")
                     self._harden_perms(self._persist_path)
-                    self._keep_count(None)
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)

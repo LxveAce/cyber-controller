@@ -815,6 +815,34 @@ def test_clearing_a_full_log_removes_its_count_too(path):
     assert trail.verify_integrity() == (True, -1)
 
 
+def held_by_another_program(monkeypatch, name):
+    """The system will not let the file called *name* go, as Windows does while another program
+    has it open."""
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == name:
+            raise PermissionError(13, "The file is open in another program", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_a_clear_whose_count_the_system_holds_removes_nothing(path, monkeypatch):
+    trail, _given = full(path)
+    counted = trail.not_written()
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    held_by_another_program(monkeypatch, "audit-trail.jsonl.unwritten")
+
+    with pytest.raises(audit_trail.NotCleared) as refused:
+        trail.clear()
+
+    assert str(refused.value) == "The file is open in another program"
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+    assert trail.not_written() == counted and audit_trail.CLEARED not in actions(trail)
+    assert trail.verify_integrity() == (True, -1)
+
+
 def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch, caplog):
     trail = AuditTrail(path)
 

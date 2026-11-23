@@ -238,18 +238,22 @@ def test_clearing_takes_only_the_answer_to_the_gate(home, rig):
     assert answer.status_code == 400 and answer.get_json()["error"] == "invalid"
 
 
-def test_a_log_that_cannot_be_cleared_says_so(home, rig, monkeypatch):
+def test_a_log_cleared_only_in_part_says_that_records_may_be_gone(home, rig, monkeypatch):
     rig.trail.record("flash", {"port": "COM7"})
 
     def held(self):
-        raise PermissionError("the file is open in another program")
+        raise PermissionError(13, "The file is open in another program",
+                              str(home.root / "audit-trail.1.jsonl"))
 
     monkeypatch.setattr(audit_trail.AuditTrail, "clear", held)
 
     answer = rig.clear()
 
-    assert answer.status_code == 500 and answer.get_json()["error"] == "not_cleared"
-    assert "open in another program" in answer.get_json()["message"]
+    assert answer.status_code == 500 and answer.get_json() == {
+        "error": "cleared_in_part",
+        "message": "The activity log was cleared only in part. The system said: The file is open "
+                   "in another program. Some of its records may be gone."}
+    assert str(home.root) not in answer.get_data(as_text=True)
 
 
 # -- what a client with no session can add ------------------------------------------------------
@@ -386,6 +390,30 @@ def test_a_file_the_system_holds_is_kept_and_the_answer_says_why(home, full, mon
                    "another program."}
     assert str(home.root) not in answer.get_data(as_text=True)
     assert oldest.exists()
+
+
+def test_a_clear_whose_count_the_system_holds_is_refused_and_removes_nothing(home, full,
+                                                                            monkeypatch):
+    counted = full.trail.not_written()
+    before = {file.name: file.read_bytes() for file in full.trail.files()}
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == "audit-trail.jsonl.unwritten":
+            raise PermissionError(13, "The file is open in another program", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held)
+
+    answer = full.clear()
+
+    assert answer.status_code == 409 and answer.get_json() == {
+        "error": "not_cleared",
+        "message": "The activity log could not be cleared. The system said: The file is open in "
+                   "another program. Nothing was removed."}
+    assert {file.name: file.read_bytes() for file in full.trail.files()} == before
+    assert full.trail.not_written() == counted and "log_cleared" not in full.actions()
+    assert full.trail.verify_integrity() == (True, -1)
 
 
 @pytest.mark.parametrize("how", [

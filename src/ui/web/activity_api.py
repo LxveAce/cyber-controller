@@ -72,10 +72,14 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         proved(sent("current"))
         try:
             removed = trail.clear()
-        except OSError as failed:
+        except audit_trail.NotCleared as held:
             return jsonify({"error": "not_cleared", "message":
-                            f"The log could not be cleared ({failed}). Its older files may be "
-                            "gone, and the rest is as it was."}), 500
+                            f"The activity log could not be cleared. The system said: {held}. "
+                            "Nothing was removed."}), 409
+        except OSError as failed:
+            return jsonify({"error": "cleared_in_part", "message":
+                            "The activity log was cleared only in part. The system said: "
+                            f"{failed.strerror}. Some of its records may be gone."}), 500
         return jsonify({"ok": True, "removed": removed, **picture()})
 
     @app.route("/api/activity-log/files/<name>", methods=["DELETE"])
