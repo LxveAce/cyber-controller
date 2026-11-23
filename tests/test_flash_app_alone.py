@@ -624,8 +624,8 @@ def test_a_full_flash_that_erases_has_one_erase_in_its_write(bench, extra_args, 
 
     assert outcome.ok and outcome.mode == "full"
     assert [word for word in b.writes[0] if word in ("--erase-all", "-e")] == options
-    assert ("[erase] the whole flash is erased before the write, in the same esptool call" in b.lines
-            ) is (extra_args == [])
+    said = "[erase] the whole flash is erased before the write, in the same esptool call" in b.lines
+    assert said is (extra_args == [])
 
 
 def test_an_option_of_a_profile_that_is_no_erase_is_written_with_the_app_alone(bench):
