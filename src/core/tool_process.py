@@ -41,7 +41,7 @@ _TICK = 0.02
 NOT_SEEN_GONE = "The app could not see the tool end, and it may still hold the port."
 #: How the line begins in which the runner says that the app ended a tool. It is the last
 #: line of such a run.
-ENDED = "[ended] "
+ENDED_MARK = "[ended] "
 
 
 class Cut(enum.IntEnum):
@@ -78,7 +78,7 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     """Say that the app ended the tool *name* for its silence, and give what the run answers.
     The runner calls it once it has ended the tree, and a stand-in for the runner calls it to
     cut a run the way the runner does."""
-    on_line(ENDED + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
+    on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
     return SILENT
 
 if os.name == "nt":

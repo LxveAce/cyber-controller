@@ -732,13 +732,14 @@ NO_PORT = "no port"            # the port could not be opened
 NO_TOOL = "no tool"            # esptool could not be started
 UNKNOWN_CHIP = "unknown chip"  # a chip answered, and esptool cannot say which it is
 NOT_READ = "not read"          # esptool ended in a way this app has no word for
+ENDED = "ended"                # the app ended esptool, which printed nothing for too long
 
 
 class Board(NamedTuple):
     """What a board said of itself: its chip as esptool names it, and the size of its flash.
 
-    With no chip, ``why`` is the reason, one of the five words above, and ``said`` is what
-    esptool or the system said about it.
+    With no chip, ``why`` is the reason, one of the six words above, and ``said`` is what
+    esptool or the system said about it, or for ``ENDED`` what the app said.
     """
 
     chip: Optional[str]
@@ -810,6 +811,9 @@ def read_board(port: str, on_line: Line) -> Board:
     The chip is read from the lines in which esptool states it (``_chip_said``). The command
     that is echoed first and esptool's own "Serial port ..." line both name the port, and a
     port can be called after the chip that is plugged into it.
+
+    A reading the app ended is no reading, whatever esptool said before: ``ENDED``, with what
+    the app said.
     """
     argv = esptool_argv("--port", port, "flash_id")
     said: List[str] = []
@@ -819,11 +823,36 @@ def read_board(port: str, on_line: Line) -> Board:
         on_line(s)
 
     code = _run_stream(argv, cap)
+    ended = ended_said(said)
+    if ended:
+        return Board(None, None, ENDED, ended)
     chip = _chip_said(said)
     if not chip:
         return Board(None, None, *_why_no_chip(code, said))
     sizes = [size for size in map(parse_detected_flash_mb, said) if size]
     return Board(chip, sizes[0] if sizes else None)
+
+
+def ended_said(lines) -> str:
+    """What the app said when it ended the tool of a run, from the run's *lines*, or "" when
+    the tool was not ended by the app. The runner says it in the last line of the run
+    (``tool_process.ended_silent``), and the last line of a run it did not end is another:
+    the exit line, or the error of a start that failed."""
+    last = lines[-1] if lines else ""
+    return last[len(tool_process.ENDED_MARK):] if last.startswith(tool_process.ENDED_MARK) else ""
+
+
+#: How esptool says, in 4.7.0 and in 5.3.0, that it begins to change a board's flash: the erase
+#: of the whole chip ("Erasing flash (this may take a while)..." in 4.7.0, "Erasing flash
+#: memory (this may take a while)..." in 5.3.0, ``erase_flash``), the erase a loader in ROM
+#: makes before a write ("Erasing flash...", ``write_flash``), and the progress of a write,
+#: printed first as the first block is sent ("Writing at 0x...").
+_BEGINS_TO_CHANGE = ("Erasing flash", "Writing at 0x")
+
+
+def began_to_change(lines) -> bool:
+    """Whether esptool said in *lines* that it began to erase or to write the board's flash."""
+    return any(_plain(line).startswith(_BEGINS_TO_CHANGE) for line in lines)
 
 
 _WROTE_RE = re.compile(r"\bWrote \d+ bytes\b.*\bat (0x[0-9a-fA-F]+)")
