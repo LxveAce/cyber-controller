@@ -723,6 +723,12 @@ def test_the_status_counts_the_scans_that_could_not_be_saved_and_none_is_dropped
     service.save_again(first)
     assert service.engines("")["unsaved_scans"] == 3
 
+    service.close()
+
+    assert service.engines("")["unsaved_scans"] == 0, "closing tried each of the others"
+    assert {scan.id: scan.saved for scan in service.list()} == {
+        scan_id: True for scan_id in (first, *later)}
+
 
 def test_closing_saves_a_kept_scan_once_when_the_disk_takes_it(tmp_path, engine, waits):
     service, scan_id, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
@@ -758,3 +764,15 @@ def test_closing_with_nothing_kept_writes_nothing(tmp_path, engine):
     service.close()
 
     assert writes.handed == []
+
+
+def test_what_a_caller_changes_in_the_answer_for_a_kept_scan_is_not_kept(
+        tmp_path, engine, waits):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+
+    service.get(scan_id)[0].hosts.clear()
+    found, _unreadable = service.kept()
+    found[0][0].hosts.clear()
+
+    assert [h.key for h in service.get(scan_id)[0].hosts] == ["10.0.0.5"]
+    assert service.list()[0].hosts == [] and len(service.kept()[0][0][0].hosts) == 1

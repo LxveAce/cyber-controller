@@ -385,6 +385,8 @@ def test_a_person_can_ask_for_a_scan_that_was_not_saved_to_be_saved_again(rig, m
     path, tries = f"/api/recon/scans/{scan['id']}/save", len(writes.handed)
 
     assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 1
+    assert rig.get(path).status_code == 405, "a read is no way to save"
+    assert len(writes.handed) == tries
     refused = rig.post(path)
 
     assert refused.status_code == 200 and len(writes.handed) == tries + 1

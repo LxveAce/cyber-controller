@@ -606,3 +606,37 @@ def test_a_survey_that_was_kept_is_saved_when_another_scan_is_saved(tmp_path, bo
     assert [one.address for one in again.sightings(scan_id)[0]] == [
         f"02:00:00:aa:bb:{number:02x}" for number in (1, 2, 3, 4, 5)]
     assert service.get(scan_id)[0].saved is True
+
+
+def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
+        tmp_path, boards, monkeypatch, waits):
+    monkeypatch.setattr(service_module, "SurveyLog", lambda: SurveyLog(limit=1))
+    service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW)
+    sightings = StoreWrites(service.store, "save_sightings", addresses_of,
+                            refuse=range(1, 10_000))
+    scans = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                        refuse=range(1, 10_000))
+    started = service.start_radio_survey("SIM7", "wifi", None)
+    wait_until(lambda: boards.watched() == 1 and boards.sent)
+    for last in (1, 2, 3):
+        boards.hear("SIM7", *ap_row(bssid=f"02:00:00:aa:bb:0{last}"))
+    wait_until(lambda: service.sightings(started.id)[1] == 2)
+    service.cancel(started.id)
+    wait_until(lambda: started.id not in service._live)
+
+    scan = service.get(started.id)[0]
+    assert scan.saved is False and scan.warnings == [
+        "The survey is full. It keeps 5,000 sightings, and 2 rows that would have been new ones "
+        "were not kept."]
+    assert [(one.address, one.rows) for one in service.sightings(started.id)[0]] == [
+        ("02:00:00:aa:bb:01", 1)] and service.sightings(started.id)[1] == 2
+    found, unreadable = service.kept()
+    assert unreadable == [] and [[one.address for one in rows] for _scan, rows in found] == [
+        ["02:00:00:aa:bb:01"]], "the inventory has what the survey heard"
+    assert [listed.hosts for listed in service.list()] == [[]]
+
+    sightings.refuse = scans.refuse = ()
+    assert service.save_again(started.id).saved is True
+    assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2), "the file says what was not kept"
+    again = ReconService(ScanStore(tmp_path / "scans"), boards=boards)
+    assert again.sightings(started.id)[1] == 2
