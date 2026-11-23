@@ -87,13 +87,13 @@ def test_empty_collection_and_unavailable_collection_are_distinct(scan_app):
 
 def test_report_history_response_is_bounded_and_keeps_firmware_text_literal(scan_app):
     _, client, _, conn = scan_app
+    conn.feed('-61 Device: <img src=x onerror="alert(1)">')
     for index in range(205):
         conn.feed(f"-60 Device: label {index}")
-    conn.feed('-61 Device: <img src=x onerror="alert(1)">')
     reports = client.get("/api/ble-observations").get_json()["observations"]
     assert len(reports) == 200
-    assert reports[0]["label"] == "label 6"
-    assert reports[-1]["label"] == '<img src=x onerror="alert(1)">'
+    assert reports[0]["label"] == '<img src=x onerror="alert(1)">'
+    assert reports[-1]["label"] == "label 198"
 
 
 def test_report_endpoint_does_not_accept_commands(scan_app):

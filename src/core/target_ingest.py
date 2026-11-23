@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -32,6 +31,9 @@ from src.models.target import Target, TargetType
 # key), NFC/RFID (tag serials) and ALPR (already carries a vendor) are excluded — a serial that
 # happened to be hex must never resolve to a phantom manufacturer.
 _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
+
+#: The most BLE reports the list keeps. A later one is not kept, until a person removes some.
+BLE_REPORTS_KEPT = 200
 
 log = logging.getLogger(__name__)
 
@@ -74,10 +76,12 @@ class TargetIngestor:
         # can tap fields the pool Target drops. (The Target keeps mac/name/rssi and reads the mac
         # key, so LxveOS BLE adverts, keyed addr, with tracker/company, never reach it.)
         self._event_observers: list[Callable[[Any, str], None]] = []
-        # Addressless BLE output is observation history, not a Target identity.
-        # Keep only the latest 200 records in memory; never persist raw serial data.
+        # Addressless BLE output is observation history, not a Target identity. The first
+        # BLE_REPORTS_KEPT records are kept in memory and later ones are counted, until a person
+        # removes some. Raw serial data is never persisted.
         self._ble_lock = threading.Lock()
-        self._ble_history: deque[dict] = deque(maxlen=200)
+        self._ble_history: list[dict] = []
+        self._ble_not_kept = 0
         self._ble_sessions: dict[str, tuple[int, int, Any]] = {}
         self._ble_epoch = 0
         self._ble_sequence = 0
@@ -261,7 +265,7 @@ class TargetIngestor:
         self._event_observers.clear()
 
     def ble_observations(self) -> list[dict]:
-        """Detached oldest-to-newest snapshot of the latest 200 BLE observations.
+        """Detached oldest-to-newest snapshot of the BLE observations the list keeps.
 
         Rows are reports, not unique devices: labels and reported list indices do
         not convey an address or selection authority. Epochs are local provenance
@@ -301,7 +305,11 @@ class TargetIngestor:
                 "connection_epoch": str(current[0]), "scan_epoch": str(current[1]),
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             }
-            self._ble_history.append(record)
+            # A full list keeps what it holds. The report still goes on to the BLE history.
+            if len(self._ble_history) >= BLE_REPORTS_KEPT:
+                self._ble_not_kept += 1
+            else:
+                self._ble_history.append(record)
         return record
 
     def _offer_to_journal(self, fact) -> None:
