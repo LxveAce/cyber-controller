@@ -291,6 +291,17 @@ def test_a_fragment_of_two_builds_for_the_boards_chip_is_refused_with_both(rig):
     assert r.nothing_happened() and r.progress[-1] == (0, outcome.message)
 
 
+def test_esptool_does_not_ask_whether_a_profile_can_find_a_file(rig, monkeypatch):
+    """esptool reads the board before anything else, and its resolver says its own words of a
+    firmware that is not published as a fixed version yet."""
+    from src.core import profile_loader
+
+    monkeypatch.setattr(profile_loader, "why_no_file", lambda _profile: pytest.fail("asked"))
+    r = rig()
+
+    assert r.flash(variant="fw_old_hardware.bin").ok
+
+
 def test_a_build_is_not_named_by_its_label(rig):
     r = rig()
 

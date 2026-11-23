@@ -1696,6 +1696,23 @@ def test_a_profile_that_cannot_tell_which_file_reaches_no_tool(rig, monkeypatch,
     assert (0, f"[{backend}] resolver_params.assets: {CANNOT_TELL}") in heard
 
 
+def test_a_download_refused_by_its_own_rule_ends_in_its_own_words(rig, monkeypatch):
+    rig.programs["dfu-util"] = "/usr/bin/dfu-util"
+    rig.build("fw.dfu", dfuse_file())
+    said = "Nothing was written. fw.dfu is 300 MB, and the app takes no file over 64 MB."
+
+    def refuse(build, cache, on_line):
+        raise flash_core.downloads.Refused(said)
+
+    monkeypatch.setattr(flash_core, "download_variant_image", refuse)
+
+    outcome, heard = flash_seen(rig, "dfu")
+
+    assert outcome == refused(said) and heard[-1] == (0, said)
+    assert not [words for _pct, words in heard if "download failed" in words]
+    assert rig.started == []
+
+
 @pytest.mark.parametrize("params, key", [
     ({"asset_match": {"per_board_zip": "fw_{board}.zip"}}, "resolver_params.asset_match"),
     ({"asset_match": {"include_regex": "^fw\\.zip$"}}, "resolver_params.chip_map"),

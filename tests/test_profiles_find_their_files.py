@@ -424,3 +424,173 @@ def test_the_z_stack_dongle_is_named_as_the_tool_that_flashes_it_names_it():
     for text in ((PROFILES_DIR / "zstack_coordinator.json").read_text("utf-8"), readme,
                  Path(flash_core.__file__).read_text("utf-8")):
         assert "ZBDongle-E" not in text
+
+
+# -- each board of the six, with no build named ----------------------------------------------------
+
+THE_SIX = ("sniffle", "zstack_coordinator", "catsniffer", "mayhem", "whad_butterfly", "rnode_nrf")
+
+
+def every_file_of(pid: str) -> dict:
+    """A file for each build of *pid*'s release that a board can be handed. Each Z-Stack zip
+    holds one .hex named after the zip."""
+    if pid == "sniffle":
+        return dict.fromkeys(SNIFFLE, INTEL_HEX)
+    if pid == "zstack_coordinator":
+        return {name: archive_of({name.replace(".zip", ".hex"): INTEL_HEX}) for name in ZSTACK}
+    if pid == "catsniffer":
+        return {CATSNIFFER: INTEL_HEX}
+    return {}
+
+
+def refused_with(message: str, chip: str, *names) -> FlashOutcome:
+    return FlashOutcome(False, message=message, wrote=False, chip=chip,
+                        choose_from=tuple({"name": name, "label": name} for name in names))
+
+
+ZBDONGLE_P = refused_with(
+    "Nothing was written yet. This firmware has 2 builds for CC2652P. Choose the one for your "
+    "board and press Flash again.", "",
+    "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip",
+    "CC1352P2_CC2652P_other_coordinator_20250321.zip")
+MAYHEM_BOARD = refused_with(
+    "Nothing was written yet. This firmware has 3 builds for LPC43XX. Choose the one for your "
+    "board and press Flash again.", "",
+    *(f"FIRMWARE_mayhem_v2.4.0-{word}" for word in MAYHEM_MEMBERS))
+BUTTERFLY_BOARD = refused_with(
+    "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle "
+    "(PCA10059). Name it to flash it.", "nrf52840", "butterfly-fwupgrade.zip")
+RNODE_BOARD = refused_with(
+    "Nothing was written yet. This firmware has 3 builds for NRF52840. Choose the one for your "
+    "board and press Flash again.", "", *RNODE_NRF)
+
+#: Each board each of the six names, with the file it is handed when no build is named, or
+#: the refusal it gets.
+EACH_BOARD = [
+    ("sniffle", "SONOFF CC2652P USB Dongle Plus (primary)", "sniffle_cc1352p1_cc2652p1.hex"),
+    ("sniffle", "CatSniffer V3", "sniffle_cc1352p7.hex"),
+    ("zstack_coordinator", "SONOFF Zigbee 3.0 USB Dongle Plus (ZBDongle-P, CC2652P)", ZBDONGLE_P),
+    ("zstack_coordinator", "CC2652R7 dongle",
+     "CC2652R7_coordinator_20250321_CC2652R7_coordinator_20250321.hex"),
+    ("zstack_coordinator", "CC2652RB",
+     "CC2652RB_coordinator_20250321_CC2652RB_coordinator_20250321.hex"),
+    ("zstack_coordinator", "SLZB / ZigStar CC2652P", ZBDONGLE_P),
+    ("catsniffer", "CatSniffer V3 (CC1352P7 radio)", CATSNIFFER),
+    ("catsniffer", "CatSniffer V3 (RP2040 USB bridge)", FlashOutcome(
+        False, message="Nothing was written. The latest release of this firmware has no build "
+                       "for RP2040.", wrote=False)),
+    ("mayhem", "HackRF One + PortaPack H1/H2/H4M", MAYHEM_BOARD),
+    ("mayhem", "PortaRF", MAYHEM_BOARD),
+    ("mayhem", "HackRF Pro (PRALINE) [experimental]", MAYHEM_BOARD),
+    ("whad_butterfly", "Nordic nRF52840 Dongle (PCA10059)", BUTTERFLY_BOARD),
+    ("whad_butterfly", "Makerdiary nRF52840 MDK USB Dongle", BUTTERFLY_BOARD),
+    ("rnode_nrf", "RAK4631 (WisBlock, SX1262)", RNODE_BOARD),
+    ("rnode_nrf", "LilyGo T-Echo", RNODE_BOARD),
+    ("rnode_nrf", "Heltec Mesh Node T114", RNODE_BOARD),
+]
+
+
+def test_every_board_of_the_six_is_in_the_table_of_what_it_is_handed():
+    named = {(pid, board["name"]) for pid in THE_SIX
+             for board in profile_loader.load_rich(PROFILES_DIR / f"{pid}.json")["boards"]}
+
+    assert named == {(pid, board) for pid, board, _ in EACH_BOARD}
+
+
+@pytest.mark.parametrize("pid, board, handed", EACH_BOARD,
+                         ids=[f"{pid}: {board}" for pid, board, _ in EACH_BOARD])
+def test_a_board_with_no_build_named_is_handed_its_own_file_or_refused(
+        monkeypatch, tools, pid, board, handed):
+    """The board's chip, as its profile names it, is the chip of the flash."""
+    profile = FirmwareProfile.from_file(PROFILES_DIR / f"{pid}.json")
+    [profile.chip] = [named["chip"] for named in profile.boards if named["name"] == board]
+    serve(monkeypatch, served(pid, every_file_of(pid)))
+
+    outcome = FlashEngine().flash_outcome(PORT, profile, lambda _pct, _msg: None)
+
+    if isinstance(handed, FlashOutcome):
+        assert outcome == handed and tools.started == []
+        return
+    assert outcome == FlashOutcome(True, wrote=True)
+    [(argv, files)] = tools.started
+    assert [os.path.basename(path) for path in files] == [handed]
+    assert list(files.values()) == [INTEL_HEX]
+
+
+@pytest.mark.parametrize("pid", THE_SIX)
+def test_no_build_of_the_six_is_given_the_chip_the_resolver_gives_by_default(monkeypatch, pid):
+    """A file no rule of a chip_map names is an ESP32's to the resolver, and none of these is."""
+    serve(monkeypatch, served(pid, {MAYHEM: mayhem_archive()} if pid == "mayhem" else {}))
+    _tag, found = flash_core.get_profile(profile_loader.core_id_for(pid)).latest_release()
+
+    assert found and not [build["name"] for build in found if build["chip"].startswith("esp")]
+
+
+# -- files that look like the ones a profile takes -------------------------------------------------
+
+def with_look_alikes(pid: str, names) -> dict:
+    """*pid*'s release, with files of the *names* listed after its own."""
+    import json
+
+    from tests.github_stand_in import asset
+    from tests.recorded_releases import RELEASES
+
+    release = RELEASES[pid]
+    answers = served(pid, {})
+    answer = json.loads(answers[release.api_url])
+    answer["assets"] += [asset(name, b"x", repo=release.repo, tag=release.tag) for name in names]
+    answers[release.api_url] = json.dumps(answer).encode()
+    return answers
+
+
+def look_alikes(names) -> list:
+    """For each of *names*: its checksum file, and a name that ends in it."""
+    return [made for name in names for made in (f"{name}.sha256", f"x_{name}")]
+
+
+@pytest.mark.parametrize("pid, wanted, more", [
+    ("zstack_coordinator", ZSTACK, ["CC2652R7_router_20250321.zip",
+                                    "CC2652R7_coordinator_latest.zip",
+                                    "CC2652R7_coordinator_20250321.hex"]),
+    ("sniffle", SNIFFLE, ["sniffle_cc1352p7.bin"]),
+    ("catsniffer", [CATSNIFFER], ["sniffer_fw_Catsniffer_v3.x_p1.hex"]),
+    ("whad_butterfly", ["butterfly-fwupgrade.zip"], ["butterfly-fwupgrade.uf2"]),
+    ("rnode_nrf", RNODE_NRF, ["rnode_firmware_t3s3.zip", "rnode_firmware_rak4631.bin"]),
+], ids=["zstack_coordinator", "sniffle", "catsniffer", "whad_butterfly", "rnode_nrf"])
+def test_files_that_look_like_the_builds_of_a_profile_are_not_taken(monkeypatch, pid, wanted,
+                                                                       more):
+    serve(monkeypatch, with_look_alikes(pid, look_alikes(wanted) + more))
+
+    _tag, found = flash_core.get_profile(profile_loader.core_id_for(pid)).latest_release()
+
+    assert sorted(build["name"] for build in found) == sorted(wanted)
+
+
+# -- a member taken by its ending ------------------------------------------------------------------
+
+@pytest.mark.parametrize("member", ["../../evil.hex", "..\\evil.hex", "C:evil.hex",
+                                    "/root/evil.hex", "boards/../../evil.hex"])
+def test_a_member_found_by_its_ending_is_kept_in_the_store_under_a_plain_name(
+        monkeypatch, tmp_path, member):
+    build = {"name": R7, "url": "https://github.com/o/r/releases/download/v1/" + R7,
+             "zip_member_ending": ".hex"}
+    serve(monkeypatch, {build["url"]: archive_of({member: INTEL_HEX})})
+    store = Path(flash_core.cache_dir()).resolve()
+
+    path = Path(flash_core.download_variant_image(build, str(store), lambda _line: None))
+
+    assert path.parent == store and path.name == "CC2652R7_coordinator_20250321_evil.hex"
+    assert path.read_bytes() == INTEL_HEX
+    assert not [found for found in store.parent.parent.rglob("evil.hex")]
+
+
+def test_a_member_named_whole_is_taken_before_one_named_by_its_ending(monkeypatch):
+    build = {"name": R7, "url": "https://github.com/o/r/releases/download/v1/" + R7,
+             "zip_member": "boards/a.hex", "zip_member_ending": ".hex"}
+    serve(monkeypatch, {build["url"]: archive_of({"boards/a.hex": INTEL_HEX,
+                                                  "b.hex": OTHER_HEX})})
+
+    path = flash_core.download_variant_image(build, flash_core.cache_dir(), lambda _line: None)
+
+    assert os.path.basename(path) == "CC2652R7_coordinator_20250321_a.hex"
+    assert Path(path).read_bytes() == INTEL_HEX

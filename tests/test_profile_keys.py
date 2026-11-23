@@ -140,6 +140,68 @@ def test_every_key_the_table_holds_is_named_in_the_code_outside_it():
     assert {key for keys in KEYS_READ.values() for key in keys} - named == set()
 
 
+#: The functions of ``src.core`` that read each place of a profile the table holds, by module
+#: and name. The profile itself is read all over the app, so its keys are looked for in all of
+#: ``src`` above. The app's check of a profile is no reader: it reads what it checks.
+READERS = {
+    "github_release": ("flash_core._resolve_github", "flash_core._expand_per_board_zip",
+                       "flash_core._expand_chip_zip_boards", "flash_core._expand_chip_uf2_boards",
+                       "flash_engine.FlashEngine._flash_esptool",
+                       "flash_badges._source_only_reason"),
+    "pinned_release": ("flash_core._resolve_pinned", "flash_core._pinned_url"),
+    "asset_match": ("flash_core._resolve_github",),
+    "emit": ("flash_core._resolve_github", "flash_core._emit_label"),
+    "chip_map": ("flash_core._chip_from_spec",),
+    "per_board_zip": ("flash_core._expand_per_board_zip",),
+    "chip_zip_boards": ("flash_core._expand_chip_zip_boards",),
+    "chip_uf2_boards": ("flash_core._expand_chip_uf2_boards",),
+    "pinned asset": ("flash_core._resolve_pinned",),
+    "support_files": ("flash_core.GenericProfile.support_files", "flash_core._tree_url",
+                      "flash_core._fetch_tree"),
+    "default_variant": ("flash_core.GenericProfile.default_variant",),
+    "nrf_dfu_pkg_generate": ("flash_engine.FlashEngine._nrf_dfu_pkg_from_hex",),
+}
+
+
+def functions_of_the_core() -> dict:
+    """The source of each function of ``src.core``, by module and name."""
+    found = {}
+
+    def walk(node, module, prefix, text):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.ClassDef)):
+                name = f"{prefix}{child.name}"
+                if isinstance(child, ast.FunctionDef):
+                    found[f"{module}.{name}"] = ast.get_source_segment(text, child)
+                walk(child, module, f"{name}.", text)
+
+    for path in sorted((SRC / "core").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        walk(ast.parse(text), path.stem, "", text)
+    return found
+
+
+def quoted(key: str, text: str) -> bool:
+    return re.search(rf"[\"']{re.escape(key)}[\"']", text) is not None
+
+
+def test_every_place_but_the_profile_has_its_readers():
+    functions = functions_of_the_core()
+
+    assert set(READERS) == set(KEYS_READ) - {"profile"}
+    assert {name for names in READERS.values() for name in names} - set(functions) == set()
+
+
+def test_every_key_the_table_holds_at_a_place_is_named_where_that_place_is_read():
+    """A word the app quotes elsewhere, such as "label" or "offset", is not read at a place
+    whose readers do not name it."""
+    functions = functions_of_the_core()
+    unread = {(place, key) for place, names in READERS.items() for key in KEYS_READ[place]
+              if not any(quoted(key, functions[name]) for name in names)}
+
+    assert unread == set()
+
+
 def test_the_table_is_left_out_of_what_is_searched():
     assert "KEYS_READ: dict" not in the_source_but_the_table()
     assert "def why_no_file" in the_source_but_the_table()
