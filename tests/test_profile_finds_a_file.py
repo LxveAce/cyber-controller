@@ -189,6 +189,34 @@ def test_a_profile_with_a_part_missing_is_read_and_left_to_its_resolver(profile)
     assert why_no_file(profile) is None
 
 
+@pytest.mark.parametrize("profile, key", [
+    ({"resolver": "github_release", "resolver_params": "text"}, "resolver_params"),
+    ({"resolver": "pinned_release", "resolver_params": ["x"]}, "resolver_params"),
+    (pinned(sources=["x"]), "resolver_params.url_sources"),
+    ({"resolver": "pinned_release", "resolver_params": {"url_sources": {"repo": RAW},
+                                                        "assets": {"fw.bin": "repo"}}},
+     "resolver_params.assets"),
+    (pinned({"name": "fw.bin", "source": "repo", "chip": "esp32"}, "x"),
+     "resolver_params.assets[1]"),
+    (from_github(emit=["x"]), "resolver_params.emit"),
+    (from_github(emit={"zip_member_map": ["firmware/a.bin"]}),
+     "resolver_params.emit.zip_member_map"),
+    (from_github(emit={"zip_member_ending": [".hex"]}), "resolver_params.emit.zip_member_ending"),
+], ids=["github params as text", "pinned params as a list", "sources as a list",
+        "assets as a table", "an asset as text", "emit as a list", "a map of members as a list",
+        "an ending as a list"])
+def test_a_part_of_the_wrong_type_cannot_tell_which_file(profile, key):
+    """The check is asked of every profile when the list is drawn, so it must not fail on one,
+    and the resolver would fail on such a part."""
+    assert why_no_file(profile) == NoFile(key, WHICH_FILE)
+
+
+@pytest.mark.parametrize("boards", ["esp32", [["lpc43xx"]], ["nrf52840"], 3, None],
+                         ids=["text", "a board as a list", "a board as text", "a number", "none"])
+def test_boards_of_the_wrong_type_are_left_to_their_own_check(boards):
+    assert why_no_file({**from_github(), "boards": boards}) is None
+
+
 def test_a_list_of_assets_is_the_pinned_resolver_own():
     assert why_no_file(pinned({"name": "fw.bin", "source": "repo", "chip": "esp32"},
                               {"name": "app.bin", "source": "repo", "chip": "esp32s3"})) is None

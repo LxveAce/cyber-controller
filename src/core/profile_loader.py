@@ -225,13 +225,23 @@ def why_no_file(profile: dict[str, Any]) -> NoFile | None:
     pinned address or SHA-256 the resolver hands on, and the address of a release, have to be
     fixed. A release of GitHub has to be one release, with a match that is an object holding a
     key the resolver reads, no list of assets, and a chip_map the resolver takes, or none where
-    every board is of the ESP32 family.
+    every board is of the ESP32 family. A part the resolver reads that is of another type than
+    it takes cannot tell which file either.
     """
     params = profile.get("resolver_params") or {}
     resolver = profile.get("resolver")
+    if resolver in ("pinned_release", "github_release") and not isinstance(params, dict):
+        return NoFile("resolver_params", WHICH_FILE)
     if resolver == "pinned_release":
         sources = params.get("url_sources") or {}
-        for number, asset in enumerate(params.get("assets") or []):
+        assets = params.get("assets") or []
+        if not isinstance(sources, dict):
+            return NoFile("resolver_params.url_sources", WHICH_FILE)
+        if not isinstance(assets, list):
+            return NoFile("resolver_params.assets", WHICH_FILE)
+        for number, asset in enumerate(assets):
+            if not isinstance(asset, dict):
+                return NoFile(f"resolver_params.assets[{number}]", WHICH_FILE)
             source = asset.get("source")
             if not_fixed(sources.get(source)):
                 return NoFile(f"resolver_params.url_sources.{source}", NOT_FIXED)
@@ -257,13 +267,20 @@ def why_no_file(profile: dict[str, Any]) -> NoFile | None:
         if not _chip_map_taken(params["chip_map"]):
             return NoFile("resolver_params.chip_map", WHICH_FILE)
     # With none, the resolver stamps every build esp32, unless it expands the builds itself.
-    elif not match.get("expand") and any(_of_no_esp32(board)
-                                         for board in profile.get("boards") or []):
+    elif (not match.get("expand") and isinstance(boards := profile.get("boards"), list)
+          and any(_of_no_esp32(board) for board in boards)):
         return NoFile("resolver_params.chip_map", WHICH_FILE)
+    emit = params.get("emit", {})
+    if not isinstance(emit, dict):
+        return NoFile("resolver_params.emit", WHICH_FILE)
+    if not isinstance(emit.get("zip_member_map", {}), dict):
+        return NoFile("resolver_params.emit.zip_member_map", WHICH_FILE)
+    if not isinstance(emit.get("zip_member_ending", ""), str):
+        return NoFile("resolver_params.emit.zip_member_ending", WHICH_FILE)
     return None
 
 
-def _of_no_esp32(board: dict[str, Any]) -> bool:
+def _of_no_esp32(board: Any) -> bool:
     """Whether *board* names a chip that is not of the ESP32 family."""
-    chip = board.get("chip")
+    chip = board.get("chip") if isinstance(board, dict) else None
     return isinstance(chip, str) and not chip.startswith("esp32")
