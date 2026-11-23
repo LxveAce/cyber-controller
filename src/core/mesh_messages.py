@@ -70,6 +70,11 @@ class MeshMessages:
             return {"port": port, "messages": [dict(m) for m in held.records], "limit": self.limit,
                     "kept": len(held.records), "not_kept": held.not_kept}
 
+    def not_kept(self, port: str) -> int:
+        """How many messages of *port* a full list did not keep."""
+        with self._lock:
+            return self._ports.get(port, _Port()).not_kept
+
     def delete(self, port: str, message_id: str) -> bool:
         """Remove one message of *port*. Says whether it was there."""
         with self._lock:
