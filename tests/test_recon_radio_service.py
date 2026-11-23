@@ -326,7 +326,7 @@ def hear_one_more_after_the_interval(service, boards, ticks, scan_id, number):
 
 def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards):
     """Observe writes at the store boundary because a scanner may briefly lock new files."""
-    ticks = [0.0]
+    ticks = [100.0]
     service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW,
                            clock=lambda: ticks[0])
     saves = sighting_saves(service.store)
@@ -337,7 +337,7 @@ def test_sightings_are_written_to_disk_while_a_long_survey_runs(tmp_path, boards
         wait_until(lambda: seen(service, started.id))
         assert saves.handed == [], "written before the time between two saves had passed"
 
-        ticks[0] = service_module.HOSTS_SAVE_INTERVAL_S
+        ticks[0] = 100.0 + service_module.HOSTS_SAVE_INTERVAL_S
         boards.hear("SIM7", *station_row())
 
         wait_until(lambda: saves.written == [2])
