@@ -555,7 +555,14 @@ def create_app(
     # Look up the hub lazily because the app gets it after registration.
     from src.ui.web import target_actions_api
     target_actions_api.register(
-        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth)
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(),
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
+        known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
+        load_settings=lambda: app_settings.load_settings(),
+        confirmed=lambda data: _confirmed(data),
+        confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
+        gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN)
 
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
