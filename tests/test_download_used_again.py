@@ -383,8 +383,8 @@ def test_a_member_that_is_not_its_records_is_taken_out_again(monkeypatch, what):
 
 # -- a file that is in use ------------------------------------------------------------------------
 
-IN_USE = ("Nothing was written. fw.bin is in use by another flash. Try again when that is "
-          "done.")
+IN_USE = ("Nothing was written. fw.bin is in use. Try again when that is done. The system said: "
+          "The process cannot access the file because it is being used by another process.")
 
 
 def test_a_file_the_system_will_not_replace_is_said_to_be_in_use(monkeypatch):
@@ -393,8 +393,9 @@ def test_a_file_the_system_will_not_replace_is_said_to_be_in_use(monkeypatch):
     record = Path(path + ".meta").read_bytes()
     serve(monkeypatch, {FILE: b"THE BUILD OF TUESDAY"})
 
-    def held(arriving, kept):
-        raise PermissionError(13, "Access is denied", arriving, 5, kept)
+    def held(kept, aside):
+        raise PermissionError(13, "The process cannot access the file because it is being used "
+                              "by another process", kept, 32, aside)
 
     monkeypatch.setattr(downloads.os, "replace", held)
 
@@ -510,3 +511,40 @@ def test_a_download_listed_as_nothing_is_met_by_a_record_of_nothing():
 
     assert downloads.fits(record, FILE, Said(size=0, updated_at=UPDATED), False) is True
     assert downloads.fits(record, FILE, Said(size=1, updated_at=UPDATED), True) is False
+
+
+# -- "in use" only where the system says so -------------------------------------------------------
+
+SHARING = "The process cannot access the file because it is being used by another process"
+
+
+@pytest.mark.parametrize("refusal, words", [
+    (PermissionError(13, SHARING, "fw.bin", 32, "aside.part"),
+     f"Nothing was written. fw.bin is in use. Try again when that is done. The system said: "
+     f"{SHARING}."),
+    (PermissionError(13, "Access is denied", "fw.bin", 5, "aside.part"),
+     "Nothing was written. fw.bin could not be kept on this computer. The system said: Access "
+     "is denied."),
+    (PermissionError(13, "Permission denied"),
+     "Nothing was written. fw.bin could not be kept on this computer. The system said: "
+     "Permission denied."),
+])
+def test_a_file_is_said_to_be_in_use_only_where_the_system_says_so(monkeypatch, refusal, words):
+    serve(monkeypatch, {FILE: b"THE BUILD OF MONDAY"})
+    path = of_build(build(**lists(b"THE BUILD OF MONDAY")))
+    serve(monkeypatch, {FILE: b"THE BUILD OF TUESDAY"})
+    replace = os.replace
+
+    def refused(source, target):
+        if source == path:
+            raise refusal
+        replace(source, target)
+
+    monkeypatch.setattr(downloads.os, "replace", refused)
+
+    with pytest.raises(Refused) as said:
+        of_build(build(**lists(b"THE BUILD OF TUESDAY")))
+
+    assert str(said.value) == words and path not in str(said.value)
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert Path(path).read_bytes() == b"THE BUILD OF MONDAY"

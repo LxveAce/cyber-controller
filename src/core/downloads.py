@@ -54,6 +54,10 @@ _SAY_EVERY_SECONDS = 3
 #: What the record of a kept download is called: the download's name with this after it.
 _RECORD = ".meta"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+#: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
+#: cannot access the file because it is being used by another process". To put a file in the
+#: place of such a one gives another code, the one of a file that may not be written.
+_IN_USE = 32
 
 
 class Refused(ValueError):
@@ -174,9 +178,9 @@ def _not_kept(name: str, reason: str) -> str:
             f"said: {reason}.")
 
 
-def _in_use(name: str) -> str:
-    return (f"Nothing was written. {name} is in use by another flash. Try again when that is "
-            "done.")
+def _in_use(name: str, reason: str) -> str:
+    return (f"Nothing was written. {name} is in use. Try again when that is done. The system "
+            f"said: {reason}.")
 
 
 def folder() -> str:
@@ -245,11 +249,14 @@ def fits(record: Record, address: str, said: Said, this_run: bool) -> bool:
 
 def _on_disk(name: str, do: Callable, *what):
     """Do one thing to the disk for the download called *name*. What the system does not let
-    be done is refused with its reason, and with no path."""
+    be done is refused with its reason, and with no path. It is said to be in use only where
+    the system's code says that a program has the file open: Windows does not move such a
+    file, and a tool that writes a kept download to a board has it open while it runs."""
     try:
         return do(*what)
     except OSError as exc:
-        raise Refused(_not_kept(name, exc.strerror)) from exc
+        in_use = getattr(exc, "winerror", None) == _IN_USE
+        raise Refused((_in_use if in_use else _not_kept)(name, exc.strerror)) from exc
 
 
 def _kept_bytes(folder_: str, but: Tuple[str, ...]) -> int:
@@ -411,14 +418,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
                         said.digest, said.updated_at, said.chip, said.label, said.archive)
         if recorded:
             _on_disk(name, _write_record, arriving, record)
-        try:
-            _put_in_place(arriving, path, recorded)
-        except PermissionError as exc:
-            # Windows does not move a file that a program has open, and a tool that writes a
-            # kept download to a board has it open for as long as it runs.
-            raise Refused(_in_use(name)) from exc
-        except OSError as exc:
-            raise Refused(_not_kept(name, exc.strerror)) from exc
+        _on_disk(name, _put_in_place, arriving, path, recorded)
     except BaseException:
         for left in (arriving, arriving + _RECORD):
             with contextlib.suppress(OSError):

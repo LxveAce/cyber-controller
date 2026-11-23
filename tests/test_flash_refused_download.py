@@ -91,8 +91,13 @@ def no_room(path, how, **more):
     raise OSError(errno.ENOSPC, "No space left on device", path)
 
 
-def held_by_a_tool(arriving, kept):
-    raise PermissionError(errno.EACCES, "Access is denied", arriving, 5, kept)
+def held_by_a_tool(kept, aside):
+    raise PermissionError(errno.EACCES, "The process cannot access the file because it is being "
+                          "used by another process", kept, 32, aside)
+
+
+def read_only(source, target):
+    raise PermissionError(errno.EACCES, "Access is denied", source, 5, target)
 
 
 REFUSALS = {
@@ -120,7 +125,12 @@ REFUSALS = {
         "space left on device."),
     "in use": (
         build(), BODY, (downloads.os, "replace", held_by_a_tool),
-        "Nothing was written. fw.bin is in use by another flash. Try again when that is done."),
+        "Nothing was written. fw.bin is in use. Try again when that is done. The system said: "
+        "The process cannot access the file because it is being used by another process."),
+    "a file the system will not replace": (
+        build(), BODY, (downloads.os, "replace", read_only),
+        "Nothing was written. fw.bin could not be kept on this computer. The system said: "
+        "Access is denied."),
     "not the file the release lists": (
         build(digest=digest_of(b"ANOTHER FILE")), BODY, None,
         "Nothing was written. The download of fw.bin is not the file the release lists. Its "
