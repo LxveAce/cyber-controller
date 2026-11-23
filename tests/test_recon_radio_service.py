@@ -1,7 +1,6 @@
 """A simulated board can run one job at a time. Compare live sightings with the saved survey."""
 from __future__ import annotations
 
-import json
 import time
 from datetime import datetime, timezone
 
@@ -90,26 +89,29 @@ def test_what_the_board_prints_becomes_sightings_while_the_survey_runs(service, 
     assert scan.state == "running" and scan.hosts == [] and progress is None
 
 
-def test_a_stopped_survey_is_done_and_its_sightings_are_on_disk(service, boards, tmp_path):
+def test_a_stopped_survey_is_done_and_its_sightings_are_saved(service, boards):
+    """Observe the store calls directly. Another program can lock a new file long enough to make
+    the test's own read fail.
+    """
+    sightings = StoreWrites(service.store, "save_sightings", addresses_of)
+    scans = StoreWrites(service.store, "save", lambda scan, output=None: scan)
+    output, write_output = [], service._on_output
+    service._on_output = lambda live, line: (output.append(line), write_output(live, line))
     started = service.start_radio_survey("SIM7", "wifi", None)
     wait_until(lambda: boards.watched() == 1 and boards.sent)
     boards.hear("SIM7", *ap_row())
     wait_until(lambda: seen(service, started.id))
 
     assert service.cancel(started.id) is True
-    scan = ended(service, started.id)
+    wait_until(lambda: started.id not in service._live)
 
+    scan = scans.written[-1]
     assert (scan.state, scan.message, scan.warnings) == ("done", "", [])
     assert scan.finished_at == NOW.isoformat() and scan.elapsed_s is not None
+    assert scan.hosts == []
     assert boards.sent == [("SIM7", "scanall"), ("SIM7", "stopscan")]
-    folder = tmp_path / "scans" / started.id
-    saved = json.loads((folder / "sightings.json").read_text(encoding="utf-8"))
-    assert [one["address"] for one in saved["sightings"]] == ["02:00:00:aa:bb:01"]
-    assert json.loads((folder / "hosts.json").read_text(encoding="utf-8")) == []
-    assert seen(service, started.id) == [("ap", "02:00:00:aa:bb:01", 1)]
-    output = (folder / "output.txt").read_text(encoding="utf-8")
-    assert output.splitlines()[:2] == ["#scanall",
-                                       "Scanning for APs and Stations. Stop with stopscan"]
+    assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 0)
+    assert output[:2] == ["#scanall", "Scanning for APs and Stations. Stop with stopscan"]
     assert ap_row()[2] in output and "Stopping WiFi tran/recv" in output
 
 
@@ -287,6 +289,11 @@ def waits(monkeypatch):
     return waits_not_made(monkeypatch)
 
 
+def addresses_of(scan_id, sightings, not_kept=0):
+    """What a try to save sightings was handed: their addresses and the rows not kept."""
+    return [one.address for one in sightings], not_kept
+
+
 def an_ap(number: int) -> tuple:
     return ap_row(bssid=f"02:00:00:aa:bb:{number:02x}")
 
@@ -418,6 +425,8 @@ def test_a_save_that_fails_for_another_reason_of_the_system_is_tried_again(
 def test_a_full_survey_says_so_on_its_scan(tmp_path, boards, monkeypatch):
     monkeypatch.setattr(service_module, "SurveyLog", lambda: SurveyLog(limit=1))
     service = ReconService(ScanStore(tmp_path / "scans"), boards=boards, now=lambda: NOW)
+    sightings = StoreWrites(service.store, "save_sightings", addresses_of)
+    scans = StoreWrites(service.store, "save", lambda scan, output=None: scan)
     started = service.start_radio_survey("SIM7", "wifi", None)
     wait_until(lambda: boards.watched() == 1 and boards.sent)
 
@@ -425,12 +434,12 @@ def test_a_full_survey_says_so_on_its_scan(tmp_path, boards, monkeypatch):
         boards.hear("SIM7", *ap_row(bssid=f"02:00:00:aa:bb:0{last}"))
     wait_until(lambda: service.sightings(started.id)[1] == 2)
     service.cancel(started.id)
-    scan = ended(service, started.id)
+    wait_until(lambda: started.id not in service._live)
 
-    assert scan.warnings == ["The survey is full. It keeps 5,000 sightings, and 2 rows that "
-                             "would have been new ones were not kept."]
-    assert service.sightings(started.id) == (service.store.load_sightings(started.id))
-    assert service.sightings(started.id)[1] == 2 and len(seen(service, started.id)) == 1
+    assert scans.written[-1].warnings == [
+        "The survey is full. It keeps 5,000 sightings, and 2 rows that would have been new ones "
+        "were not kept."]
+    assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2)
 
 
 def test_a_scan_that_is_no_survey_has_no_sightings(tmp_path, boards):
