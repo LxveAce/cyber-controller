@@ -122,29 +122,33 @@ def test_pending_within_the_window_and_after_it():
     assert arm_gate.view(_board("pending", 100.0), now=130.0)["words"] == LAPSED
 
 
-def test_pending_keeps_the_window_the_board_gave():
+@pytest.fixture
+def clock(monkeypatch):
+    monkeypatch.setattr(device_module.time, "monotonic", lambda: 100.0)
+
+
+def test_pending_keeps_the_window_the_board_gave(clock):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "token": 3735928559, "window": 45})
-    at = dev.arm_state_at
-    assert arm_gate.view(dev, now=at + 44.9)["words"] == _waiting(45)
-    assert arm_gate.view(dev, now=at + 45.0)["words"] == LAPSED
+    assert arm_gate.view(dev, now=144.9)["words"] == _waiting(45)
+    assert arm_gate.view(dev, now=145.0)["words"] == LAPSED
 
 
 @pytest.mark.parametrize("window", [None, "x", 0, -5])
-def test_pending_with_no_usable_window_waits_30_seconds(window):
+def test_pending_with_no_usable_window_waits_30_seconds(clock, window):
     dev = _board()
     data = {"state": "pending"} if window is None else {"state": "pending", "window": window}
     dev.apply_arm_state(data)
-    at = dev.arm_state_at
-    assert arm_gate.view(dev, now=at + 29.9)["words"] == _waiting(30)
-    assert arm_gate.view(dev, now=at + 30.0)["words"] == LAPSED
+    assert arm_gate.view(dev, now=129.9)["words"] == _waiting(30)
+    assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
 
-def test_pending_said_again_without_a_window_waits_30_seconds():
+def test_pending_said_again_without_a_window_waits_30_seconds(clock):
     dev = _board()
     dev.apply_arm_state({"state": "pending", "window": 45})
     dev.apply_device_info({"arm": "pending"})
-    assert arm_gate.view(dev, now=dev.arm_state_at + 31.0)["words"] == LAPSED
+    assert arm_gate.view(dev, now=129.9)["words"] == _waiting(30)
+    assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
 
 def test_pending_from_before_a_restart_has_lapsed():
@@ -184,11 +188,12 @@ def test_can_transmit_is_the_status_lines_tx():
     assert arm_gate.view(dev, now=1.0)["can_transmit"] is None
 
 
-def test_the_view_never_carries_the_code(monkeypatch):
-    monkeypatch.setattr(device_module.time, "monotonic", lambda: 100.0)
+def test_the_view_never_carries_the_code(clock):
     dev = _board()
     dev.apply_arm_state(LxveOSProtocol().parse_line(
         "arm requested. Confirm within 30s:  arm 3735928559").data)
     v = arm_gate.view(dev, now=110.0)
     assert v["state"] == "pending" and v["age_s"] == 10.0
     assert "3735928559" not in repr(v) and "3735928559" not in repr(dev.to_dict())
+    # nor anything the device keeps, written out or not
+    assert "3735928559" not in repr(vars(dev))

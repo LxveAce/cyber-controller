@@ -54,10 +54,25 @@ def test_a_line_with_no_state_leaves_the_time(clock):
     assert dev.arm_state == "armed" and dev.arm_state_at == 100.0
 
 
+def test_a_state_that_is_not_text_leaves_the_state_and_the_time(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    clock[0] = 150.0
+    assert dev.apply_arm_state({"state": 5}) is False
+    assert dev.arm_state == "armed" and dev.arm_state_at == 100.0
+
+
 def test_the_time_is_not_written_out(clock):
     dev = Device(port="COM5")
     dev.apply_arm_state({"state": "armed"})
     assert "arm_state_at" not in dev.to_dict()
+
+
+def test_the_window_is_not_written_out(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "pending", "window": 45})
+    assert dev.arm_window_s == 45
+    assert "arm_window_s" not in dev.to_dict()
 
 
 def test_a_board_read_back_after_a_restart_has_no_time(clock):

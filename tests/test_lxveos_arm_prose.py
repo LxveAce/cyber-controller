@@ -153,6 +153,24 @@ def test_an_armed_board_that_prints_its_disarm_reads_safe():
     assert _board_after(ARMED, DISARMED).arm_state == "safe"
 
 
+def test_a_board_that_dropped_a_late_code_reads_safe_and_when():
+    dev = _board_after(REQUESTED)
+    assert dev.arm_state == "pending"
+    asked_at = dev.arm_state_at
+    dev = _board_after(REQUESTED, FAILED.format("ESP_ERR_TIMEOUT", "safe"))
+    assert dev.arm_state == "safe" and dev.arm_state_at is not None
+    assert dev.arm_state_at >= asked_at
+
+
+def test_a_failed_confirm_of_another_command_changes_nothing():
+    dev = _board_after(REQUESTED, "disarm confirm failed (ESP_ERR_TIMEOUT) — state now safe. "
+                                  "Re-run 'arm' to start over.")
+    assert dev.arm_state == "pending"
+    dev = _board_after(REQUESTED, "Arm confirm failed (ESP_ERR_TIMEOUT) — state now safe. "
+                                  "Re-run 'arm' to start over.")
+    assert dev.arm_state == "pending"
+
+
 # The lines of the firmware that carry text other people choose (lxveos_cli.c):
 #   :474  scan:   printf("  %-32s %4ddB %3u %-8s %02x:%02x:%02x:%02x:%02x:%02x\n", ssid, ...)
 #   :777  probes: printf("  "); the probed name, control bytes as '.', padded to 32 (:780-786);
