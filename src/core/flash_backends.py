@@ -1,0 +1,48 @@
+"""The flash engine and firmware list share one record per backend, whether it uses
+esptool, another tool or a drive copy. A test checks that backend names match engine
+handlers.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from src.core import firmware_file
+
+
+@dataclass(frozen=True)
+class Backend:
+    #: What a row of the firmware list shows, and the name a sentence gives the backend.
+    label: str
+    #: The tool a person installs for it, in words. Empty when the app brings what it needs.
+    tool: str = ""
+    #: The programs it is looked up by on the PATH, in order. Empty where the app finds its tool
+    #: by a way of its own (qFlipper, the Realtek ImageTool, adb) or needs none.
+    programs: tuple[str, ...] = ()
+    #: The kinds of file (``firmware_file``) its tool is handed, held against the file before
+    #: the tool is started. Empty for a backend that is handed no single file of a release, or
+    #: that checks its file its own way (esptool).
+    takes: frozenset[str] = frozenset()
+    #: Offer a backend only after it has worked on hardware.
+    offered: bool = False
+
+
+_SD = Backend("SD card image")
+
+BACKENDS: dict[str, Backend] = {
+    "esptool": Backend("esptool bundled", offered=True),
+    "qflipper": Backend("qFlipper", "the qFlipper app",
+                        takes=frozenset({firmware_file.FLIPPER_PACKAGE}), offered=True),
+    "adb": Backend("adb", "Android platform-tools (adb)"),
+    "sd": _SD,
+    "sd-image": _SD,
+    "rtl8720": Backend("Realtek ImageTool", "the Realtek AmebaD ImageTool", offered=True),
+    "cc2538_bsl": Backend("cc2538-bsl", "cc2538-bsl", ("cc2538-bsl", "cc2538-bsl.py"),
+                          frozenset({firmware_file.INTEL_HEX})),
+    # Raw binaries have no signature. Reject anything recognisable as another format.
+    "hackrf_spiflash": Backend("hackrf_spiflash", "the hackrf tools", ("hackrf_spiflash",),
+                               frozenset({firmware_file.UNKNOWN})),
+    "dfu": Backend("dfu-util", "dfu-util", ("dfu-util",), frozenset({firmware_file.DFUSE})),
+    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2})),
+    "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
+                       frozenset({firmware_file.NRF_DFU_PACKAGE})),
+}
