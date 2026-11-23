@@ -1,6 +1,7 @@
-"""The web app's own line in the log for each request: its method, the route's rule as written in
-the source, its status, and whether it was made at this computer. No value of the path, no query
-and no address is written: a map tile's numbers and the Flock box are places."""
+"""What the web app writes to the log about a request: one line with its method, the route's rule
+as written in the source, its status, and whether it was made at this computer, and the rule again
+when it raised. No value of the path, no query and no address is written: a map tile's numbers and
+the Flock box are places."""
 from __future__ import annotations
 
 import logging
@@ -35,3 +36,9 @@ def register(app: Flask) -> None:
         level = logging.INFO if response.status_code >= 400 else logging.DEBUG
         log.log(level, "%s %s %s %s", request.method, _rule(), response.status_code, _where())
         return response
+
+    # Flask's own writes the path, with its values.
+    def log_exception(exc_info) -> None:
+        app.logger.error("Exception on %s [%s]", _rule(), request.method, exc_info=exc_info)
+
+    app.log_exception = log_exception

@@ -133,3 +133,18 @@ def test_a_request_that_matched_no_route_is_written_without_its_path(app, lines)
     assert response.status_code == 404
     assert request_lines(lines) == [(logging.INFO, "POST (no route) 404 here")]
     assert "Home-Net-5G" not in everything(lines) and "37.1234" not in everything(lines)
+
+
+def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
+    @app.route("/boom/<value>")
+    def boom(value):
+        raise RuntimeError("it went wrong")
+
+    response = signed_in(app).get("/boom/Home-Net-5G")
+
+    assert response.status_code == 500
+    (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
+    assert error.getMessage() == "Exception on /boom/<value> [GET]"
+    assert error.exc_info[0] is RuntimeError, "the traceback is written with it"
+    assert "Home-Net-5G" not in everything(lines)
+    assert request_lines(lines) == [(logging.INFO, "GET /boom/<value> 500 here")]
