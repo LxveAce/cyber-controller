@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import types
 
 import pytest
 
@@ -167,3 +168,42 @@ def test_the_settings_say_the_file_could_not_be_opened_as_soon_as_it_was_tried(c
 
     assert body["ok"] is True and body["settings"]["serial"]["default_baud"] == 115200
     assert body["problem"] == HELD
+
+
+NMAP = r"D:\tools\Nmap\nmap.exe"
+
+
+class NoRecon:
+    """The scan service as far as the Nmap path needs it: nothing is looked for or started."""
+
+    def attach_boards(self, boards):
+        pass
+
+    def cancel_all(self):
+        pass
+
+    def nmap(self, path):
+        return types.SimpleNamespace(path=path)
+
+    def engines(self, path):
+        return {"nmap": {"available": bool(path), "path": path}}
+
+
+def test_the_nmap_path_of_the_recon_routes_holds_for_the_run_while_the_file_is_refused(refused):
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           recon=lambda _start: NoRecon(), host_shell_loopback=True)
+    local = app.test_client()
+    with local.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
+        sess["csrf"] = "tok"
+    try:
+        answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
+
+        assert answer.status_code == 200
+        assert local.get("/api/settings").get_json()["problem"] == HELD
+        assert S.load_settings()["recon"]["nmap_path"] == NMAP
+        untouched(refused)
+    finally:
+        app.extensions["cc_begin_close"]()
+        app.extensions["cc_finish_close"]()
