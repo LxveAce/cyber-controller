@@ -61,7 +61,7 @@ def test_after_a_delete_the_list_has_room_for_the_next_new_capture():
     assert store.add(_capture(capture_store.MOST + 1)) is None
 
 
-# -- a refusal is said ------------------------------------------------------------------------------
+# -- a refusal is said ----------------------------------------------------------------------------
 
 FULL_WORDS = ("The capture list is full: it keeps 5,000 captures. New captures are not kept until "
               "some are deleted.")
