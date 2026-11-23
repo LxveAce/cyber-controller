@@ -46,6 +46,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
 - An LxveOS board in `/api/devices` carries `tx` in its `telemetry`, from its status line: whether its build can transmit attacks at all.
+- LxveOS: a board's one-tap commands include Stop the evil portal (`evilportal stop`) and Stop BLE HID injection (`badble stop`).
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -238,6 +239,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: Deauth AP, Probe Flood and the client's deauth say that Marauder's `select` switches a network's mark, so a network marked before is unmarked and the attack goes to every network still marked. Evil Portal says that it leaves its network marked.
 - ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
 - Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
+- LxveOS: `evilportal stop` and `badble stop` are sent without a confirmation. Each was read as the attack it stops, and a person was asked to confirm a stop as if it were one.
 
 ## [2.0.1] — 2026-09-04
 
