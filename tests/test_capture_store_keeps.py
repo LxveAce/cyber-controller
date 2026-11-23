@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -220,6 +221,46 @@ def test_a_list_is_set_aside_under_a_name_no_file_has(tmp_path, monkeypatch):
     assert "captures.unreadable-20261123_101010-2.json," in store.state()["problem"]
 
 
+def test_a_list_set_aside_takes_the_next_number_no_file_has(tmp_path, monkeypatch):
+    _stamped(monkeypatch)
+    for name in ("captures.unreadable-20261123_101010.json",
+                 "captures.unreadable-20261123_101010-2.json"):
+        (tmp_path / name).write_bytes(b"an earlier list set aside")
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+
+    CaptureStore(persist_path=str(path))
+
+    assert (tmp_path / "captures.unreadable-20261123_101010-3.json").read_bytes() == b"garbage"
+    assert len(_aside(tmp_path)) == 3
+
+
+def test_a_name_a_link_that_leads_nowhere_has_is_not_taken(tmp_path, monkeypatch):
+    _stamped(monkeypatch)
+    link = str(tmp_path / "captures.unreadable-20261123_101010.json")
+    real = os.path.lexists
+    # What the system answers for a link whose file is gone: there is a name, and no file.
+    monkeypatch.setattr(capture_store.os.path, "lexists", lambda name: name == link or real(name))
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"garbage")
+
+    CaptureStore(persist_path=str(path))
+
+    assert (tmp_path / "captures.unreadable-20261123_101010-2.json").read_bytes() == b"garbage"
+
+
+def _writes(monkeypatch) -> list[str]:
+    """Every file the store starts to write, by the folder it is made in."""
+    made: list[str] = []
+
+    def mkstemp(*args, dir=None, **kwargs):
+        made.append(dir)
+        return tempfile.mkstemp(*args, dir=dir, **kwargs)
+
+    monkeypatch.setattr(capture_store, "tempfile", SimpleNamespace(mkstemp=mkstemp))
+    return made
+
+
 def test_the_list_set_aside_is_kept_to_the_account(tmp_path, monkeypatch):
     kept: list[str] = []
     monkeypatch.setattr(kept_files, "secure_file", kept.append)
@@ -238,11 +279,13 @@ def test_a_list_that_cannot_be_set_aside_is_not_written_to(tmp_path, monkeypatch
     monkeypatch.setattr(capture_store.os, "rename", refused)
     path = tmp_path / "captures.json"
     path.write_bytes(b"garbage")
+    written = _writes(monkeypatch)
 
     store = CaptureStore(persist_path=str(path))
     assert store.add(_capture(1)) is True
     monkeypatch.undo()
 
+    assert written == []
     assert path.read_bytes() == b"garbage"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["captures.json"]
     assert store.state()["saved"] is False
@@ -251,14 +294,17 @@ def test_a_list_that_cannot_be_set_aside_is_not_written_to(tmp_path, monkeypatch
         "written to it this run. The system said: Access is denied.")
 
 
-def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path):
+def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path, caplog):
     path = tmp_path / "captures.json"
     good = _capture(1, ssid="LabNet").to_dict()
     unknown = {**_capture(2).to_dict(), "a_field_of_a_later_version": [1, 2]}
     no_identity = {**_capture(3).to_dict(), "bssid": None}
     path.write_text(json.dumps([unknown, good, 7, no_identity]), encoding="utf-8")
 
-    store = CaptureStore(persist_path=str(path))
+    with caplog.at_level(logging.WARNING, logger="src.core.capture_store"):
+        store = CaptureStore(persist_path=str(path))
+    assert [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"] == [
+        f"Holding apart capture row {n} in {path}, which cannot be read" for n in (0, 2, 3)]
     assert [record.to_dict() for record in store.all()] == [good]
     assert store.get(_capture(2).key) is None
     assert store.state()["unread"] == 3
@@ -335,11 +381,12 @@ def test_a_file_the_system_will_not_open_is_not_written_to_this_run(tmp_path, mo
         return open(name, mode, *args, **kwargs)
 
     monkeypatch.setattr(capture_store, "open", refusing_open, raising=False)
+    written = _writes(monkeypatch)
     store = CaptureStore(persist_path=str(path))
     assert store.add(_capture(1)) is True
     store.mark_cracked(_capture(1).key, "made-up-for-a-test")
 
-    assert opened == [(str(path), "r")]
+    assert (opened, written) == ([(str(path), "r")], [])
     assert path.read_bytes() == b"[]  the list as it was"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["captures.json"]
     assert store.count == 1
@@ -355,6 +402,28 @@ def test_a_file_that_is_not_there_starts_a_list_with_nothing_to_say(tmp_path):
 
     store.add(_capture(1))
     assert len(json.loads(path.read_text("utf-8"))) == 1
+
+
+def test_a_list_named_without_a_folder_is_written_beside_the_app(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    kept: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_dir", kept.append)
+    store = CaptureStore(persist_path="captures.json")
+
+    assert store.add(_capture(1)) is True
+    assert kept == [str(tmp_path / "captures.saving")]
+    assert len(json.loads((tmp_path / "captures.json").read_text("utf-8"))) == 1
+
+
+def test_a_capture_the_full_list_refused_rewrites_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(capture_store, "MOST", 2)
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    store.add(_capture(1))
+    store.add(_capture(2))
+    written = _writes(monkeypatch)
+
+    assert store.add(_capture(3)) is None
+    assert written == []
 
 
 SAVE_FAILED = ("The capture list could not be saved. The system said: No space left on device. "
@@ -391,7 +460,7 @@ def test_a_save_that_fails_is_said_once_and_the_next_that_works_clears_it(
     assert said == [{"problem": SAVE_FAILED}]
     assert str(tmp_path) not in store.state()["problem"]
     logged = [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"]
-    assert len(logged) == 1 and "No space left on device" in logged[0]
+    assert logged == [f"The capture list could not be saved to {path}: No space left on device"]
     assert not path.exists()
     assert [p.name for p in tmp_path.rglob("*") if p.is_file()] == []
 
@@ -403,6 +472,17 @@ def test_a_save_that_fails_is_said_once_and_the_next_that_works_clears_it(
     failing[0] = True
     store.add(_capture(4))
     assert said == [{"problem": SAVE_FAILED}, {"problem": SAVE_FAILED}]
+
+
+def test_a_failed_save_is_said_after_the_save_lets_go_of_the_list(tmp_path, monkeypatch):
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    saving: list[bool] = []
+    store.bus.subscribe("capture.save_failed", lambda _topic, _payload: saving.append(
+        store._save_lock.locked()))
+    _failing_replace(monkeypatch)
+
+    assert store.add(_capture(1)) is True
+    assert saving == [False]
 
 
 @pytest.mark.parametrize("error, said", [
@@ -498,12 +578,15 @@ def test_a_folder_the_person_named_keeps_its_rights(tmp_path, monkeypatch):
     assert len(json.loads(path.read_text("utf-8"))) == 1
 
 
-def test_a_refusal_never_raises_into_the_caller():
-    bus = EventBus()
+def test_a_refusal_never_raises_into_the_thread_that_reads_a_board():
+    store = _full_store()
+    ingestor = TargetIngestor(TargetPool(store.bus), captures=store)
 
-    def broken(_topic, _payload):
-        raise RuntimeError("a subscriber that fails")
+    ingestor._route(ParsedEvent(event_type="pcap_saved", data={"path": "lone.pcap"}, raw="P"),
+                    "COM7")
+    ingestor._route(ParsedEvent(event_type="pmkid_captured",
+                                data={"bssid": _capture(capture_store.MOST).bssid,
+                                      "pmkid": "00" * 16}, raw="PMKID"), "COM7")
 
-    bus.subscribe("capture.refused", broken)
-    store = _full_store(bus)
-    assert store.add(_capture(capture_store.MOST)) is None
+    assert store.get("eapol:") is None and store.get(_capture(capture_store.MOST).key) is None
+    assert (store.count, store.state()["refused"]) == (capture_store.MOST, 2)

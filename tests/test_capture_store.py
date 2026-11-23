@@ -12,7 +12,7 @@ from threading import Event
 
 import pytest
 
-from src.core import capture_store
+from src.core import capture_store, kept_files
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
@@ -191,33 +191,36 @@ def test_corrupt_persist_file_starts_empty(tmp_path):
 
 
 def test_concurrent_saves_keep_the_newest_library(tmp_path, monkeypatch):
+    # Each wait only keeps a broken store from hanging the run; no answer depends on its length.
+    hang = 120
     path = tmp_path / "captures.json"
+    monkeypatch.setattr(kept_files, "secure_dir", lambda _folder: None)
     store = CaptureStore(persist_path=str(path))
     first_waiting = Event()
     release_first = Event()
-
+    second_saving = Event()
     real_replace = capture_store.os.replace
 
     def paused_replace(source, target):
         if not first_waiting.is_set():
             first_waiting.set()
-            assert release_first.wait(5)
+            assert release_first.wait(hang)
         real_replace(source, target)
 
     monkeypatch.setattr(capture_store.os, "replace", paused_replace)
+    # The second capture is in the list, and its save comes next on its thread.
+    store.bus.subscribe("capture.added", lambda _topic, payload: (
+        payload["bssid"].endswith("02") and second_saving.set()))
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(store.add, CaptureRecord(bssid="aa:bb:cc:dd:ee:01"))
         try:
-            assert first_waiting.wait(5)
+            assert first_waiting.wait(hang)
             second = pool.submit(store.add, CaptureRecord(bssid="aa:bb:cc:dd:ee:02"))
-            try:
-                second.result(timeout=1)
-            except TimeoutError:
-                pass
+            assert second_saving.wait(hang)
         finally:
             release_first.set()
-        assert first.result(timeout=5)
-        assert second.result(timeout=5)
+        assert first.result(timeout=hang)
+        assert second.result(timeout=hang)
 
     restored = CaptureStore(persist_path=str(path))
     assert sorted(record.bssid for record in restored.all()) == [

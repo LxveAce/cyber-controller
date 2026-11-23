@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import json
 import threading
-import time
 
 import pytest
 
@@ -20,6 +19,8 @@ from src.models.capture import CaptureRecord
 from src.ui.web.app import create_app
 
 TOKEN = {"X-CSRF-Token": "tok"}
+#: How long a wait may take before the test is taken for one that hangs. No answer depends on it.
+HANG = 120
 
 
 @pytest.fixture(autouse=True)
@@ -174,6 +175,17 @@ def test_a_capture_whose_key_has_a_slash_is_deleted_by_it():
         200, "pmkid:aa/bb", 0)
 
 
+@pytest.mark.parametrize("bssid", ["aa//bb", "aa/", "/aa", "aa///bb//"])
+def test_a_capture_whose_key_has_slashes_together_or_at_an_end_is_deleted_by_it(bssid):
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid=bssid, capture_type="pmkid"))
+    store.add(CaptureRecord(bssid="aa/bb", capture_type="pmkid"))
+
+    answer = Rig(store).client.delete(f"/api/captures/pmkid:{bssid}", headers=TOKEN)
+
+    assert (answer.status_code, [c.key for c in store.all()]) == (200, ["pmkid:aa/bb"])
+
+
 def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_path, monkeypatch):
     from src.core import crack_pipeline
 
@@ -181,7 +193,7 @@ def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_pa
 
     def cracking(*_args, **_kwargs):
         started.set()
-        assert finish.wait(10)
+        assert finish.wait(HANG)
         return crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")
 
     monkeypatch.setattr(crack_pipeline, "run_native", cracking)
@@ -190,32 +202,46 @@ def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_pa
     wordlist = tmp_path / "words.txt"
     wordlist.write_text("made-up-for-a-test\n", encoding="utf-8")
     store = CaptureStore()
-    store.add(_capture(1, pcap_path=str(capture_file)))
-    store.add(_capture(2))
+    for n in (1, 2):
+        store.add(_capture(n, pcap_path=str(capture_file)))
+    store.add(_capture(3))
     rig = Rig(store)
     rig.socketio.emit = lambda *_args, **_kwargs: None
+    workers: list[threading.Thread] = []
 
-    run = rig.client.post("/api/crack/run", headers=TOKEN, json={
-        "consent": True, "capture_key": _capture(1).key, "wordlist": str(wordlist)})
-    assert run.status_code == 202 and started.wait(10)
+    def start(work, *args):
+        workers.append(threading.Thread(target=work, args=args))
+        workers[-1].start()
+        return workers[-1]
+
+    rig.socketio.start_background_task = start
+
+    def crack(n):
+        return rig.client.post("/api/crack/run", headers=TOKEN, json={
+            "consent": True, "capture_key": _capture(n).key, "wordlist": str(wordlist)})
+
+    assert crack(1).status_code == 202 and started.wait(HANG)
     try:
+        assert crack(2).status_code == 409
         held = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
         assert (held.status_code, held.get_json()) == (409, {
             "error": "That capture is being cracked. Stop the crack, or delete it when the "
                      "crack ends."})
         assert store.get(_capture(1).key) is not None
+        assert [action for action, _details in rig.records.made] == ["crack_run"]
         other = rig.client.delete(f"/api/captures/{_capture(2).key}", headers=TOKEN)
         assert other.status_code == 200
     finally:
         finish.set()
 
-    deadline = time.monotonic() + 10
-    while True:
-        after = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
-        if after.status_code != 409 or time.monotonic() > deadline:
-            break
-        time.sleep(0.05)
-    assert after.status_code == 200 and store.count == 0
+    (worker,) = workers
+    worker.join(HANG)
+    assert not worker.is_alive()
+    after = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+    assert after.status_code == 200
+    assert [c.key for c in store.all()] == [_capture(3).key]
+    assert [(action, details["key"]) for action, details in rig.records.made[1:]] == [
+        ("capture_delete", _capture(2).key), ("capture_delete", _capture(1).key)]
 
 
 def _crack_lock(app):

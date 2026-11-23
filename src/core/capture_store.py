@@ -7,9 +7,10 @@ record (bumping ``times_seen`` / refreshing ``last_seen``) instead of spawning a
 ``capture.removed`` / ``capture.cleared`` / ``capture.cracked`` so the Captures list fills
 in live — exactly the way the Targets tab rides ``target.*``.
 
-Part of punch-list #2 (smarter deauth + exportable capture log), slice 1. The auto-register
-ingest branch (slice 2), the Captures table + export (slices 3-4) and the crack wiring that calls
-:meth:`CaptureStore.mark_cracked` (slice 4) land in later slices; this module is the store itself.
+The list keeps ``MOST`` captures and refuses a new one past that. Given a file, it is read when
+the store is made and written after every change, kept to the person's account since it holds
+every recovered key. What the store cannot read is kept as it was and never written over, and
+what it cannot save is said: :meth:`CaptureStore.state` gives both.
 """
 
 from __future__ import annotations
@@ -302,6 +303,7 @@ class CaptureStore:
         save starts no program."""
         if not self._persist_path:
             return
+        said = ""
         with self._save_lock:
             with self._lock:
                 payload = [r.to_dict() for r in self._captures.values()] + self._unread
@@ -323,7 +325,10 @@ class CaptureStore:
                 if first:
                     log.warning("The capture list could not be saved to %s: %s",
                                 self._persist_path, _said(failed))
-                    self.bus.publish("capture.save_failed", {"problem": problem})
-                return
-            with self._lock:
-                self._saved, self._save_problem = True, ""
+                    said = problem
+            else:
+                with self._lock:
+                    self._saved, self._save_problem = True, ""
+        # Published once the save lock is let go: a subscriber that changes the list saves it.
+        if said:
+            self.bus.publish("capture.save_failed", {"problem": said})
