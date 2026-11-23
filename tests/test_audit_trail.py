@@ -403,6 +403,66 @@ def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
     assert not path.with_name("audit-trail.jsonl.unwritten").exists()
 
 
+def lines_of(file) -> int:
+    return sum(1 for line in file.read_bytes().split(b"\n") if line.strip())
+
+
+def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
+    trail, _given = full(path)
+    counted = trail.not_written()
+    oldest = path.parent / "audit-trail.2.jsonl"
+    held = lines_of(oldest)
+
+    assert trail.delete_oldest("audit-trail.2.jsonl") == held
+
+    assert [file.name for file in trail.files()] == ["audit-trail.1.jsonl", "audit-trail.jsonl"]
+    assert trail.verify_integrity() == (True, -1)
+    trail.record("app_start")
+    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert trail.entries[-2].details == counted
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_only_the_oldest_older_file_is_deleted(path):
+    trail, _given = full(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+
+    with pytest.raises(audit_trail.NotTheOldest) as refused:
+        trail.delete_oldest("audit-trail.1.jsonl")
+    assert refused.value.oldest == "audit-trail.2.jsonl"
+    with pytest.raises(audit_trail.TheCurrentFile):
+        trail.delete_oldest("audit-trail.jsonl")
+    for name in ("audit-trail.3.jsonl", "../audit-trail.2.jsonl", "e7/audit-trail.2.jsonl",
+                 "audit-trail.jsonl.unwritten", "audit-trail.jsonl.since", ""):
+        with pytest.raises(audit_trail.NoSuchFile):
+            trail.delete_oldest(name)
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+
+
+def test_the_current_file_alone_is_not_deleted_this_way(path):
+    trail = small(path)
+    trail.record("app_start")
+
+    with pytest.raises(audit_trail.TheCurrentFile):
+        trail.delete_oldest("audit-trail.jsonl")
+    with pytest.raises(audit_trail.NoSuchFile):
+        AuditTrail().delete_oldest("audit-trail.jsonl")
+
+    assert actions(trail) == ["app_start"]
+
+
+def test_older_records_are_no_longer_said_to_be_there_once_their_file_is_deleted(path):
+    path.write_bytes(old_record("serial_command"))
+    trail = small(path, kept=1)
+    for number in range(60):
+        trail.record("flash", {"n": number})
+
+    trail.delete_oldest("audit-trail.1.jsonl")
+
+    assert trail.holds_older_records() is False
+
+
 def test_a_first_file_that_does_not_start_the_chain_is_a_break(path):
     # Lines cut off the front of a trail that was never set aside.
     trail = AuditTrail(path)
