@@ -833,8 +833,9 @@ def test_a_partition_the_app_does_not_write_may_begin_inside_a_sector():
 
 # -- a partition that begins in the last sector the app's write erases ----------------------------
 
-@pytest.mark.parametrize("begins", [0x20800, 0x20001, 0x20FFF],
-                         ids=["half a sector in", "a byte in", "a byte before the next sector"])
+@pytest.mark.parametrize("begins", [0x20800, 0x20001, 0x20FFF, 0x20000],
+                         ids=["half a sector in", "a byte in", "a byte before the next sector",
+                              "the first byte of the sector"])
 def test_a_table_in_which_another_partition_begins_inside_the_last_sector_of_the_app_gives_no_place(
         begins):
     """esptool erases whole sectors up to the end of what it writes, and the app's partition
@@ -866,6 +867,23 @@ def test_another_partition_that_begins_where_a_sector_begins_after_the_app_is_le
 
     assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
         "factory", 0x10000, size, None)
+
+
+def test_a_partition_listed_before_the_app_is_held_against_the_end_of_the_app_as_well():
+    listed = table(VectorPartition("storage", 1, 0x81, 0x20800, 0x1000),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10800))
+
+    assert isinstance(firmware_file.app_place(listed), firmware_file.NoPlace)
+
+
+def test_only_a_partition_that_begins_in_the_last_sector_of_the_app_is_cut_into_by_its_end():
+    """One that begins deeper in the app's partition is a table that overlaps, which ESP-IDF's
+    tool does not make, and which this answer does not say anything of."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("storage", 1, 0x81, 0x1F000, 0x1000))
+
+    assert firmware_file.app_place(listed, 4 * MIB) == firmware_file.AppPlace(
+        "factory", 0x10000, 0x10800, None)
 
 
 def test_a_partition_before_the_app_does_not_matter_to_where_the_app_ends():
