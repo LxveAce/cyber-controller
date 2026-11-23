@@ -100,11 +100,9 @@ def test_flash_nrf_dfu_cleans_up_generated_pkg_dir(monkeypatch):
     from src.core import flash_core, flash_engine
     from src.core.flash_engine import FirmwareProfile, FlashEngine
 
-    monkeypatch.setattr(flash_engine.shutil, "which",
-                        lambda name: "/usr/bin/adafruit-nrfutil" if "adafruit" in name else None)
-    # _resolve_binary returns a raw .hex, so the genpkg pre-step runs and builds a temp package.
-    monkeypatch.setattr(FlashEngine, "_resolve_binary",
-                        lambda self, profile, on_line, kind: "/tmp/fw.hex")
+    # The tool and the file are a raw .hex, so the genpkg pre-step runs and builds a temp package.
+    monkeypatch.setattr(FlashEngine, "_tool_and_file", lambda self, *_a, **_k: flash_engine._Ready(
+        "/usr/bin/adafruit-nrfutil", "/tmp/fw.hex", "fw.hex"))
     seen: dict = {}
 
     def fake_run(argv, on_line):

@@ -400,6 +400,16 @@ def _rm(path: str) -> None:
 
 # -- high-level flash entry point -------------------------------------
 
+def say_what_the_cli_leaves_out(tgz_path: str, on_line: Line) -> None:
+    """Say, for a bundle that carries SD resources, that qFlipper-cli installs the Core firmware
+    alone, and how to install the rest."""
+    if bundle_has_resources(tgz_path):
+        on_line("[info] Installing the Core firmware headlessly (qFlipper-cli). SD resources "
+                "(SubGHz/IR/NFC databases, apps) are NOT installed this way. For a full install "
+                "with resources, use the qFlipper app's 'Install from file' on the package, or "
+                "the on-device updater.")
+
+
 def _default_runner(argv: list[str], on_line: Line) -> int:
     """Minimal streaming subprocess runner used when the caller doesn't inject one. The engine passes
     ``flash_core._run_stream`` instead (it has stdin/kill/reap handling); this keeps the module usable
@@ -461,11 +471,7 @@ def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
         except Exception as exc:  # noqa: BLE001
             on_line(f"[error] {exc}")
             return 1
-        if bundle_has_resources(path):
-            on_line("[info] Installing the Core firmware headlessly (qFlipper-cli). SD resources "
-                    "(SubGHz/IR/NFC databases, apps) are NOT installed this way. For a full install "
-                    "with resources, use the qFlipper app's 'Install from file' on the package, or "
-                    "the on-device updater.")
+        say_what_the_cli_leaves_out(path, on_line)
     else:
         on_line(f"[error] not a Flipper firmware package (.tgz) or DFU: {os.path.basename(path)}")
         return 1

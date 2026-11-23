@@ -25,17 +25,27 @@ import os
 import re
 import shutil
 import string
+import tarfile
 import tempfile
 import threading
 import time
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 from src.core import backup as flash_backups
-from src.core import firmware_file, firmware_files, flash_core, kept_files, profile_loader
+from src.core import (
+    firmware_file,
+    firmware_files,
+    flash_backends,
+    flash_core,
+    kept_files,
+    profile_loader,
+    qflipper_tool,
+)
 
 log = logging.getLogger(__name__)
 
@@ -340,6 +350,51 @@ def _no_place_for_an_app(port: str, why: str) -> str:
 def _app_too_large(name: str, size: int, partition: str, room: int) -> str:
     return (f"Nothing was written. {name} holds {size} bytes, and the partition {partition} of "
             f"the board holds {room}.")
+
+
+def _no_tool(tool: str) -> str:
+    return (f"Nothing was written. This firmware is flashed with {tool}, which this computer "
+            "does not have.")
+
+
+def _not_fetched(label: str, why) -> str:
+    return f"Nothing was written. {label} could not be fetched: {why}"
+
+
+NO_RELEASE = ("Nothing was written. The app has no release to download this firmware from, and "
+              "no file was given.")
+
+
+def _release_not_fetched(why) -> str:
+    return f"Nothing was written. The latest release of this firmware could not be fetched: {why}"
+
+
+def _no_build_in_the_release(chip: str) -> str:
+    named = f" for {flash_core.chip_label(chip)}" if chip else ""
+    return f"Nothing was written. The latest release of this firmware has no build{named}."
+
+
+def _not_downloaded(build: str, why) -> str:
+    return f"Nothing was written. {build} could not be downloaded: {why}"
+
+
+def _not_the_pinned_file(name: str) -> str:
+    return (f"Nothing was written. {name} does not match the SHA-256 this firmware pins, so it is "
+            "not the file that was meant.")
+
+
+def _no_firmware_in(name: str, why) -> str:
+    return f"Nothing was written. The firmware could not be taken out of {name}: {why}"
+
+
+class _Ready(NamedTuple):
+    """A tool that is there and the file it is to be handed."""
+
+    #: The program that was found, or "" for a backend that starts none.
+    tool: str
+    path: str
+    #: The file's name, as a person knows it: the build's own, or the name of a file given.
+    name: str
 
 
 @dataclass
@@ -1122,57 +1177,74 @@ class FlashEngine:
                     "set a variant if your board's display stays blank)")
         return v
 
-    def _resolve_binary(
-        self, profile: "FirmwareProfile", on_line: Callable[[str], None], label: str
-    ) -> str | None:
-        """Download-or-local resolution shared by the qFlipper/DFU/UF2 backends.
+    def _tool_and_file(self, backend: str, profile: "FirmwareProfile",
+                       progress: ProgressCallback | None, on_line: Callable[[str], None],
+                       first: str = "") -> "_Ready | FlashOutcome":
+        """The program *backend* starts and the file of the build *profile* names, or the
+        refusal that says why there are none. Every backend that is not esptool and is handed
+        one file of a release comes here.
 
-        Returns a filesystem path to the artifact to flash, or ``None`` on any failure
-        (always with a clear ``on_line`` message — this NEVER returns a path that wasn't
-        actually resolved, so a backend can't fake success on nothing).
+        The program is looked for first, by the names of the backend's record with *first*
+        before them, so that nothing is downloaded for a flash that could not start it. qFlipper
+        is found its own way, and fetched first where ``CC_QFLIPPER_AUTOFETCH`` allows it.
 
-        Order of resolution (mirrors the rewritten ``_flash_qflipper``):
-            1. ``profile.local_path`` — an explicit local file the user pointed at.
-            2. otherwise resolve ``profile.core_id`` in :data:`flash_core.PROFILES`,
-               fetch ``core.latest_release()``, pick the asset via ``_resolve_variant``,
-               ``flash_core.download_to`` it, and ``verify_sha256`` when the variant pins one.
-
-        ``label`` is a short backend tag ("dfu"/"uf2"/…) used only in log lines.
+        The file is the build's own: a build that names a member of an archive gets that member
+        (``flash_core.download_variant_image``), and the SHA-256 a build pins is held against
+        it. A file the profile names in ``local_path`` is checked as a download is.
         """
+        record = flash_backends.BACKENDS[backend]
+        tool = ""
+        if backend == "qflipper":
+            tool = qflipper_tool.find_qflipper().cli
+            if not tool and os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in (
+                    "1", "true", "yes"):
+                try:
+                    tool = qflipper_tool.provision_qflipper(on_line)
+                except Exception as exc:  # noqa: BLE001 — what the fetch met is said
+                    return self._refused(progress, _not_fetched(record.label, exc))
+        elif record.tool:
+            names = (first, *record.programs) if first else record.programs
+            tool = next((found for program in names if (found := shutil.which(program))), None)
+        if record.tool and not tool:
+            return self._refused(progress, _no_tool(record.tool))
+
         if profile.local_path:
-            on_line(f"[{label}] using local file: {profile.local_path}")
-            return profile.local_path
-        core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
-        if core_id == "custom":
-            on_line(f"[{label}] no flash-core profile for this firmware and no local file "
-                    "provided — nothing to flash")
-            return None
-        core = flash_core.get_profile(core_id)
-        try:
-            on_line(f"[release] fetching latest {core_id} release...")
-            _tag, assets = core.latest_release()
-        except Exception as exc:  # offline / API error — never fake success
-            for _line in self._release_fetch_error_lines(core_id, exc, label):
-                on_line(_line)
-            return None
-        # Prefer an explicit chip; fall back to a chip declared in the raw profile, else 'auto'
-        # (the variant resolver logs whichever asset it picks, so a wrong pick stays visible).
-        chip = profile.chip if profile.chip and profile.chip != "auto" else (
-            profile.raw.get("chip") or "auto")
-        variant = self._resolve_variant(core, assets, chip, profile.variant, on_line)
-        if not variant:
-            on_line(f"[{label}] no firmware asset in the {core_id} release")
-            return None
-        try:
-            app_path = flash_core.download_to(
-                variant["url"], flash_core.cache_dir(), variant["name"], on_line)
-            # Pinned-firmware integrity gate: reject a tampered/changed image BEFORE flashing it.
-            if variant.get("sha256"):
-                flash_core.verify_sha256(app_path, variant["sha256"], on_line)
-        except Exception as exc:
-            on_line(f"[{label}] download/verify failed: {exc}")
-            return None
-        return app_path
+            path, name = profile.local_path, os.path.basename(profile.local_path)
+            on_line(f"[{backend}] using local file: {path}")
+        else:
+            core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
+            if core_id == "custom":
+                return self._refused(progress, NO_RELEASE)
+            core = flash_core.get_profile(core_id)
+            try:
+                on_line(f"[release] fetching latest {core_id} release...")
+                _tag, assets = core.latest_release()
+            except Exception as exc:  # offline / API error — never fake success
+                for _line in self._release_fetch_error_lines(core_id, exc, backend):
+                    on_line(_line)
+                return self._refused(progress, _release_not_fetched(exc))
+            chip = profile.chip if profile.chip and profile.chip != "auto" else (
+                profile.raw.get("chip") or "auto")
+            build = self._resolve_variant(core, assets, chip, profile.variant, on_line)
+            if not build:
+                on_line(f"[{backend}] no firmware asset in the {core_id} release")
+                return self._refused(progress, _no_build_in_the_release(
+                    "" if chip == "auto" else chip))
+            name = os.path.basename(build.get("zip_member") or build["name"])
+            try:
+                path = flash_core.download_variant_image(build, flash_core.cache_dir(), on_line)
+            except Exception as exc:
+                on_line(f"[{backend}] download failed: {exc}")
+                return self._refused(progress, _not_downloaded(build["name"], exc))
+            if build.get("sha256"):
+                try:
+                    flash_core.verify_sha256(path, build["sha256"], on_line)
+                except (OSError, ValueError) as exc:
+                    on_line(f"[{backend}] {exc}")
+                    return self._refused(progress, _not_the_pinned_file(name))
+        if _nothing_in((path,)):
+            return self._refused(progress, _nothing_to_write(name))
+        return _Ready(tool, path, name)
 
     def list_variants(self, profile: "FirmwareProfile", chip: str | None = None) -> list[dict]:
         """Return the selectable firmware variants (``{name, label, chip, url}``) for *profile*'s
@@ -1232,54 +1304,31 @@ class FlashEngine:
 
     def _flash_qflipper(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """Flipper Zero (Momentum/Unleashed/RogueMaster) firmware install via qFlipper.
 
-        Flipper firmware ships as web-update ``.tgz`` packages, not esptool images. We resolve +
-        download the real release package, then hand it to :func:`qflipper_tool.flash_bundle`, which
-        drives the headless ``qFlipper-cli`` (the GUI ``qFlipper.exe`` has no ``--install`` flag — the
-        old code shelled ``qFlipper --install <pkg>``, an unknown option that just opened the GUI and
-        flashed nothing). ``flash_bundle`` extracts the bundle's ``firmware.dfu`` and runs
-        ``qFlipper-cli firmware`` through our own ``_run_stream`` (stdin + kill/reap handling). We NEVER
-        report success on a no-op — a missing CLI or a bundle with no firmware returns failure.
+        Flipper firmware ships as web-update ``.tgz`` packages, not esptool images. The headless
+        ``qFlipper-cli`` writes the package's ``firmware.dfu`` (the GUI ``qFlipper.exe`` has no
+        ``--install`` flag — the old code shelled ``qFlipper --install <pkg>``, an unknown option
+        that just opened the GUI and flashed nothing). It runs through our own ``_run_stream``
+        (stdin + kill/reap handling).
 
         qFlipper is provisioned into ``~/.cyber-controller/tools/qflipper`` (Flipper tab → Get qFlipper)
         rather than bundled into the installer; set ``CC_QFLIPPER_AUTOFETCH=1`` to let a flash fetch it
         on demand instead of erroring with the "install it first" hint.
         """
         on_line = _percent_adapter(progress)
-        if profile.local_path:
-            app_path = profile.local_path
-        else:
-            core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
-            if core_id == "custom":
-                on_line("[error] no flash-core profile for this Flipper firmware and no local "
-                        "package provided — nothing to flash")
-                return False
-            core = flash_core.get_profile(core_id)
+        ready = self._tool_and_file("qflipper", profile, progress, on_line)
+        if isinstance(ready, FlashOutcome):
+            return ready
+        with tempfile.TemporaryDirectory(prefix="cc-flipper-fw-") as scratch:
             try:
-                on_line(f"[release] fetching latest {core_id} release...")
-                _tag, assets = core.latest_release()
-            except Exception as exc:
-                for _line in self._release_fetch_error_lines(core_id, exc):
-                    on_line(_line)
-                return False
-            variant = self._resolve_variant(core, assets, "flipper", profile.variant, on_line)
-            if not variant:
-                on_line(f"[error] no firmware package in the {core_id} release")
-                return False
-            try:
-                app_path = flash_core.download_to(
-                    variant["url"], flash_core.cache_dir(), variant["name"], on_line)
-                if variant.get("sha256"):
-                    flash_core.verify_sha256(app_path, variant["sha256"], on_line)
-            except Exception as exc:
-                on_line(f"[error] download/verify failed: {exc}")
-                return False
-        from . import qflipper_tool
-        allow = os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes")
-        rc = qflipper_tool.flash_bundle(
-            app_path, on_line, allow_provision=allow, runner=flash_core._run_stream)
+                dfu = qflipper_tool.extract_firmware_dfu(ready.path, scratch)
+            except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
+                return self._refused(progress, _no_firmware_in(ready.name, exc))
+            qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
+            on_line(f"[qflipper] using {ready.tool}")
+            rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
         if progress:
             progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
         return rc == 0
@@ -1288,35 +1337,29 @@ class FlashEngine:
 
     def _flash_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """USB-DFU flashing via ``dfu-util``.
 
         HW-validation pending — argv/flow unit-tested only. Targets: RP2040/Pi Pico in
         DFU + generic USB-DFU.
 
-        We resolve the firmware image (local or downloaded+verified, via ``_resolve_binary``),
-        then shell ``dfu-util`` through the proven ``flash_core._run_stream`` (stdin/kill/reap
+        We look for ``dfu-util`` and resolve the firmware image (``_tool_and_file``), then shell
+        ``dfu-util`` through the proven ``flash_core._run_stream`` (stdin/kill/reap
         for free). Backend-specific options come from ``profile.raw``: ``dfu_alt`` (the DFU alt
         setting, default 0) and ``dfu_id`` ("VID:PID" passed to ``-d`` to disambiguate the
         device). ``-R`` resets the target after a successful download. We NEVER report success
         when ``dfu-util`` is missing or nothing was flashed.
         """
         on_line = _percent_adapter(progress)
-        if not shutil.which("dfu-util"):
-            on_line("[dfu] dfu-util not found. Install it "
-                    "(Windows: 'winget install dfu-util' or the dfu-util.sourceforge.io binaries; "
-                    "Debian/Ubuntu: 'sudo apt install dfu-util'; macOS: 'brew install dfu-util') "
-                    "and re-run.")
-            return False
-        app_path = self._resolve_binary(profile, on_line, "dfu")
-        if not app_path:
-            return False
+        ready = self._tool_and_file("dfu", profile, progress, on_line)
+        if isinstance(ready, FlashOutcome):
+            return ready
         alt = profile.raw.get("dfu_alt", 0)
         dfu_id = profile.raw.get("dfu_id")  # "VID:PID"
         argv = ["dfu-util", "-a", str(alt)]
         if dfu_id:
             argv += ["-d", dfu_id]
-        argv += ["-D", app_path, "-R"]
+        argv += ["-D", ready.path, "-R"]
         rc = flash_core._run_stream(argv, on_line)
         if progress:
             progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
@@ -1324,7 +1367,7 @@ class FlashEngine:
 
     def _flash_cc2538_bsl(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """TI CC13xx/CC26xx ROM-serial-bootloader flashing via ``cc2538-bsl``.
 
         HW-validation pending — argv/flow unit-tested only. Target: TI CC2652P / CC1352 dongles
@@ -1333,28 +1376,21 @@ class FlashEngine:
         TI part over its ROM bootloader — this is the whole cost, and it also unlocks the
         Z-Stack-coordinator / CatSniffer ecosystem.
 
-        Resolve the Intel-HEX image (local or downloaded+verified via ``_resolve_binary``), then
+        Look for the tool and resolve the Intel-HEX image (``_tool_and_file``), then
         shell ``cc2538-bsl`` through the proven ``flash_core._run_stream``. The BSL entry trigger
         comes from ``profile.raw['bsl_trigger']`` (default the Sonoff USB auto-trigger
         ``--bootloader-sonoff-usb``); ``-ewv`` = erase+write+verify. We NEVER report success when
         ``cc2538-bsl`` is missing or nothing was flashed.
         """
         on_line = _percent_adapter(progress)
-        tool = shutil.which("cc2538-bsl") or shutil.which("cc2538-bsl.py")
-        if not tool:
-            on_line("[cc2538_bsl] cc2538-bsl not found. Install the community tool "
-                    "(prefer the sultanqasim fork for the CC2652P reset fix): "
-                    "'pip install cc2538-bsl', or clone JelmerT/cc2538-bsl and put it on PATH, "
-                    "then re-run.")
-            return False
-        app_path = self._resolve_binary(profile, on_line, "cc2538_bsl")
-        if not app_path:
-            return False
+        ready = self._tool_and_file("cc2538_bsl", profile, progress, on_line)
+        if isinstance(ready, FlashOutcome):
+            return ready
         trigger = profile.raw.get("bsl_trigger", "sonoff-usb")
-        argv = [tool, "-p", port]
+        argv = [ready.tool, "-p", port]
         if trigger == "sonoff-usb":
             argv.append("--bootloader-sonoff-usb")
-        argv += ["-ewv", app_path]
+        argv += ["-ewv", ready.path]
         rc = flash_core._run_stream(argv, on_line)
         if progress:
             progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
@@ -1362,28 +1398,23 @@ class FlashEngine:
 
     def _flash_hackrf_spiflash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """HackRF SPI-flash write via ``hackrf_spiflash`` (PortaPack Mayhem etc.).
 
         HW-validation pending — argv/flow unit-tested only. The HackRF is addressed over
         libusb, not a serial ``port`` (``port`` is accepted for the uniform backend signature
-        but unused). Resolve the firmware image (a ``.bin`` extracted from the release zip, via
-        ``_resolve_binary``), then shell ``hackrf_spiflash -R -w <bin>`` (``-R`` resets into the
-        new firmware after the write) through the proven ``flash_core._run_stream``. We NEVER
-        report success when ``hackrf_spiflash`` is missing or nothing was flashed. CC only
-        *writes* the image — Mayhem's on-device apps are the transmitters.
+        but unused). Look for the tool and resolve the firmware image (a ``.bin`` extracted from
+        the release zip, via ``_tool_and_file``), then shell ``hackrf_spiflash -R -w <bin>``
+        (``-R`` resets into the new firmware after the write) through the proven
+        ``flash_core._run_stream``. We NEVER report success when ``hackrf_spiflash`` is missing
+        or nothing was flashed. CC only *writes* the image — Mayhem's on-device apps are the
+        transmitters.
         """
         on_line = _percent_adapter(progress)
-        tool = shutil.which("hackrf_spiflash")
-        if not tool:
-            on_line("[hackrf_spiflash] hackrf_spiflash not found. Install the HackRF host tools "
-                    "(Debian/Ubuntu: 'sudo apt install hackrf'; macOS: 'brew install hackrf'; "
-                    "Windows: the Great Scott Gadgets hackrf-tools build) and re-run.")
-            return False
-        app_path = self._resolve_binary(profile, on_line, "hackrf_spiflash")
-        if not app_path:
-            return False
-        argv = [tool, "-R", "-w", app_path]
+        ready = self._tool_and_file("hackrf_spiflash", profile, progress, on_line)
+        if isinstance(ready, FlashOutcome):
+            return ready
+        argv = [ready.tool, "-R", "-w", ready.path]
         rc = flash_core._run_stream(argv, on_line)
         if progress:
             progress(100 if rc == 0 else 0, "Flash complete" if rc == 0 else "Flash failed")
@@ -1391,7 +1422,7 @@ class FlashEngine:
 
     def _flash_nrf_dfu(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """Nordic nRF52 DFU flashing via ``adafruit-nrfutil`` (or legacy ``nrfutil`` 6.x).
 
         HW-validation pending — argv/flow unit-tested only. Targets: nRF52840 Nordic-DFU ``.zip``
@@ -1399,7 +1430,7 @@ class FlashEngine:
         USB-DFU, the ``dfu`` backend) — Nordic DFU is its own protocol over a serial (or BLE)
         transport.
 
-        We resolve the ``.zip`` package (local or downloaded+verified, via ``_resolve_binary``), then
+        We look for the tool and resolve the ``.zip`` package (``_tool_and_file``), then
         shell the Nordic tool through the proven ``flash_core._run_stream``. Options come from
         ``profile.raw``: ``nrf_dfu_tool`` (``adafruit-nrfutil``|``nrfutil``; auto-detected if unset),
         ``nrf_dfu_transport`` (``serial``|``ble`` — only serial is wired), ``nrf_dfu_baud`` (default
@@ -1408,21 +1439,17 @@ class FlashEngine:
         BENCH-GATED (need a real nRF52840); BLE-DFU and nrfutil v7's different CLI are out of scope.
         """
         on_line = _percent_adapter(progress)
-        # Prefer an explicit tool if it's actually on PATH; else auto-detect (adafruit-nrfutil first).
-        tool = profile.raw.get("nrf_dfu_tool")
-        tool = (shutil.which(tool) if tool else None) or shutil.which("adafruit-nrfutil") or shutil.which("nrfutil")
-        if not tool:
-            on_line("[nrf_dfu] no Nordic DFU tool found. Install one "
-                    "('pip install adafruit-nrfutil', or nRF Util from Nordic) and re-run.")
-            return False
         transport = profile.raw.get("nrf_dfu_transport", "serial")
         if transport != "serial":
             on_line(f"[nrf_dfu] transport {transport!r} not wired — only 'serial' DFU is supported "
                     "(BLE-DFU needs a real nRF52840 + a BLE link to validate).")
             return False
-        pkg_path = self._resolve_binary(profile, on_line, "nrf_dfu")
-        if not pkg_path:
-            return False
+        # A tool the profile names goes first, where it is on the PATH.
+        ready = self._tool_and_file("nrf_dfu", profile, progress, on_line,
+                                    first=profile.raw.get("nrf_dfu_tool") or "")
+        if isinstance(ready, FlashOutcome):
+            return ready
+        tool, pkg_path = ready.tool, ready.path
         # Some nRF firmware (nRF Sniffer for 802.15.4) ships a RAW .hex, not a ready DFU .zip.
         # Nordic DFU can only flash a .zip package, so build one first via the tool's pkg-generate
         # step. Chameleon/RNode already ship a .zip -> the pre-step is skipped for them.
@@ -1493,22 +1520,23 @@ class FlashEngine:
 
     def _flash_uf2(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> bool:
+    ) -> "bool | FlashOutcome":
         """UF2 mass-storage flashing (drag-drop a ``.uf2`` onto the bootloader volume).
 
         HW-validation pending — detection/copy logic unit-tested. Targets: RP2040-family
         and other UF2 bootloaders (which mount as a removable FAT volume, e.g. ``RPI-RP2``).
 
-        We resolve the ``.uf2`` (local or downloaded+verified, via ``_resolve_binary``), find the
+        We resolve the ``.uf2`` (``_tool_and_file``), find the
         target volume (``profile.raw['uf2_target']`` if set, else auto-detect a removable volume
         containing ``INFO_UF2.TXT``), copy the file onto it, then best-effort flush the OS write
         cache so the bytes land before the board reboots and unmounts. We NEVER report success
         when nothing was resolved or no bootloader volume is present.
         """
         on_line = _percent_adapter(progress)
-        app_path = self._resolve_binary(profile, on_line, "uf2")
-        if not app_path:
-            return False
+        ready = self._tool_and_file("uf2", profile, progress, on_line)
+        if isinstance(ready, FlashOutcome):
+            return ready
+        app_path = ready.path
         target = profile.raw.get("uf2_target") or self._find_uf2_volume(on_line)
         if not target:
             on_line("[uf2] no UF2 bootloader volume found. Put the board into bootloader mode "

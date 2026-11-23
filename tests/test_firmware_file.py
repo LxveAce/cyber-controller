@@ -10,8 +10,6 @@ from __future__ import annotations
 import io
 import struct
 import tarfile
-import zipfile
-import zlib
 from pathlib import Path
 
 import pytest
@@ -29,6 +27,14 @@ from tests.esp_image_vectors import (
     esp8266_rom_image_bytes,
     esp_image_bytes,
     merged_image_bytes,
+)
+from tests.tool_file_vectors import (
+    UF2_MARKS,
+    dfuse_file,
+    tar_file,
+    uf2_block,
+    uf2_file,
+    zip_file,
 )
 
 FAMILY = sorted(firmware_file.CHIP_BY_NUMBER.items())
@@ -847,55 +853,7 @@ def test_either_of_the_two_records_at_0x9000_or_later_holds_something_or_makes_n
 
 
 # -- the files of the tools that are not esptool --------------------------------------------------
-#
-# Each file is built from its layout: a UF2 block by the table of microsoft/uf2's README, a DfuSe
-# file as dfu-util's dfuse-pack.py packs one, a package of Nordic's DFU as adafruit-nrfutil's
-# package.py makes one, and a Flipper package as qflipper_tool.extract_firmware_dfu reads one.
-
-UF2_MARKS = (0x0A324655, 0x9E5D5157)
-UF2_LAST_MARK = 0x0AB16F30
-UF2_FAMILY_PRESENT = 0x00002000
-#: A board family's number. It is told as a number and held against nothing.
-FAMILY_ID = 0x12345678
-
-
-def uf2_block(number=0, total=2, *, flags=UF2_FAMILY_PRESENT, field=FAMILY_ID,
-              marks=UF2_MARKS, last=UF2_LAST_MARK) -> bytes:
-    """One block of 512 bytes: eight words, 476 bytes of data padded with zeros, the last mark."""
-    words = struct.pack("<8I", *marks, flags, 0x2000 + 256 * number, 256, number, total, field)
-    return words + bytes(range(256)).ljust(476, b"\0") + struct.pack("<I", last)
-
-
-def uf2_file(**block) -> bytes:
-    return uf2_block(0, **block) + uf2_block(1)
-
-
-def dfuse_file(*, prefix=b"DfuSe", version=1, ufd=b"UFD", body=bytes(range(256)) * 8) -> bytes:
-    """A DfuSe file with one target of one element, as dfuse-pack.py builds one."""
-    element = struct.pack("<2I", 0x08000000, len(body)) + body
-    target = struct.pack("<6sBI255s2I", b"Target", 0, 1, b"ST...", len(element), 1) + element
-    data = struct.pack("<5sBIB", prefix, version, 11 + len(target) + 16, 1) + target
-    data += struct.pack("<4H3sB", 0, 0xDF11, 0x0483, 0x011A, ufd, 16)
-    crc = 0xFFFFFFFF & -zlib.crc32(data) - 1
-    return data + struct.pack("<I", crc)
-
-
-def zip_file(path, *names) -> Path:
-    with zipfile.ZipFile(path, "w") as archive:
-        for name in names:
-            archive.writestr(name, b"{}" if name.endswith(".json") else b"\x5a" * 64)
-    return Path(path)
-
-
-def tar_file(path, *names, mode="w:gz") -> Path:
-    with tarfile.open(path, mode) as archive:
-        for name in names:
-            data = dfuse_file() if name.endswith(".dfu") else b"manifest"
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-    return Path(path)
-
+# Each file is built from its layout by ``tests/tool_file_vectors.py``.
 
 def written(tmp_path, data: bytes, name="fw") -> Path:
     path = tmp_path / name
