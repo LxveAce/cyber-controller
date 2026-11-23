@@ -14,6 +14,7 @@ import logging
 import os
 import stat
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -167,24 +168,61 @@ def _defaults_copy() -> dict[str, Any]:
     return {k: dict(v) if isinstance(v, dict) else v for k, v in DEFAULTS.items()}
 
 
+#: What ``_read_saved`` gives for a file that is not a JSON object.
+_UNREADABLE = object()
+
+
+def _read_saved() -> Any:
+    """The saved settings: a dict, None when there is no file to use, or ``_UNREADABLE`` for a
+    file that is not a JSON object."""
+    try:
+        with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        log.warning("Could not read settings (%s); using defaults", exc)
+        return None
+    except ValueError:
+        return _UNREADABLE
+    return saved if isinstance(saved, dict) else _UNREADABLE
+
+
+def _set_aside() -> None:
+    """Move the unreadable settings file to ``settings.unreadable-<time>.json`` beside it, under a
+    name no file has, and keep it to the person's account. Called with the write lock held."""
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    kept, count = SETTINGS_PATH.with_name(f"settings.unreadable-{stamp}.json"), 1
+    while kept.exists():
+        count += 1
+        kept = SETTINGS_PATH.with_name(f"settings.unreadable-{stamp}_{count}.json")
+    os.rename(SETTINGS_PATH, kept)
+    try:
+        os.chmod(kept, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError as exc:
+        log.debug("chmod 0600 on the kept settings failed: %s", exc)
+    restrict_to_current_user(kept)
+    log.warning("settings.json could not be read. It was kept as %s, and the defaults are in use.",
+                kept.name)
+
+
 # ── Public API ───────────────────────────────────────────────────────
 
 def load_settings() -> dict[str, Any]:
     """Load settings from disk, deep-merged onto :data:`DEFAULTS`.
 
-    Returns a complete settings dict even if the file is absent or partial.
-    A corrupt/unreadable file logs a warning and falls back to defaults.
+    Returns a complete settings dict even if the file is absent or partial. A file that is not
+    a JSON object is moved to ``settings.unreadable-<time>.json`` beside it, so the next save
+    cannot write over it, and the defaults are used.
     """
-    if not SETTINGS_PATH.exists():
-        return _defaults_copy()
-    try:
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
-            saved = json.load(fh)
-    except (OSError, ValueError) as exc:
-        log.warning("Could not read settings (%s); using defaults", exc)
-        return _defaults_copy()
-    if not isinstance(saved, dict):
-        log.warning("Settings file is not a JSON object; using defaults")
+    saved = _read_saved()
+    if saved is _UNREADABLE:
+        with _WRITE_LOCK:
+            # Another caller may have set the file aside, or a save may have replaced it, since.
+            saved = _read_saved()
+            if saved is _UNREADABLE:
+                _set_aside()
+    if saved is None or saved is _UNREADABLE:
         return _defaults_copy()
     return _deep_merge(DEFAULTS, saved)
 
