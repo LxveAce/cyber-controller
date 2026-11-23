@@ -24,6 +24,9 @@ from src.models.capture import CaptureRecord
 
 log = logging.getLogger(__name__)
 
+#: How many captures the list keeps. A new capture past it is not kept.
+MOST = 5000
+
 
 class CaptureStore:
     """Thread-safe store of handshakes and PMKIDs."""
@@ -53,11 +56,9 @@ class CaptureStore:
         with self._lock:
             return self._captures.get(key)
 
-    def add(self, record: CaptureRecord) -> bool:
-        """Add or upsert a capture.
-
-        Returns:
-            True if this is a new capture, False if it updated an existing one.
+    def add(self, record: CaptureRecord) -> bool | None:
+        """Return True for a new capture, False for a merge by key, or None when a new
+        capture exceeds the ``MOST`` limit.
         """
         updated_payload: dict | None = None
         added_payload: dict | None = None
@@ -66,6 +67,8 @@ class CaptureStore:
             if existing is not None:
                 existing.update_from(record)
                 updated_payload = existing.to_dict()
+            elif len(self._captures) >= MOST:
+                return None
             else:
                 self._captures[record.key] = record
                 # A concurrent add() for the same key could change the record mid-serialization.
