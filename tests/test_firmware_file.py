@@ -894,6 +894,58 @@ def test_only_a_partition_that_begins_in_the_last_sector_of_the_app_is_cut_into_
         "factory", 0x10000, 0x10800, None)
 
 
+def cut_into(name: str, begins: int) -> firmware_file.NoPlace:
+    """What a table says that has *name* begin at *begins* in the last sector of the factory."""
+    return firmware_file.NoPlace(
+        f"the partition {name} of its table is said to begin at {hex(begins)}, inside the last "
+        f"sector of the partition factory, and a write into factory would erase the start of "
+        f"{name}")
+
+
+def test_a_partition_that_is_listed_twice_is_cut_into_by_its_twin():
+    """Two records that are alike are two partitions that begin at the same place."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x800),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x800))
+
+    assert firmware_file.app_place(listed) == cut_into("factory", 0x10000)
+
+
+def test_the_data_that_says_which_slot_is_started_is_cut_into_as_any_partition_is():
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("otadata", 1, 0, 0x20000, 0x2000))
+
+    assert firmware_file.app_place(listed) == cut_into("otadata", 0x20000)
+
+
+def test_a_table_that_cuts_into_a_partition_is_refused_for_that_and_not_for_the_flash():
+    """Both are true of this table. What is wrong with the app's write is said first."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("storage", 1, 0x81, 0x20800, 0x1000))
+
+    assert firmware_file.app_place(listed, 0x20000) == cut_into("storage", 0x20800)
+
+
+def test_a_start_inside_a_sector_is_said_before_a_partition_that_is_cut_into():
+    """The app's partition begins inside a sector, and storage begins in the last sector of it."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10800, 0x1000),
+                   VectorPartition("storage", 1, 0x81, 0x11800, 0x1000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        "the partition factory of its table is said to begin at 0x10800, inside a sector of "
+        "0x1000 bytes, and a write there would erase what lies before the partition in that "
+        "sector")
+
+
+def test_a_data_partition_of_the_wrong_length_is_said_before_a_partition_that_is_cut_into():
+    listed = table(VectorPartition("otadata", 1, 0, 0xE000, 0x1000),
+                   VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("storage", 1, 0x81, 0x20800, 0x1000))
+
+    assert firmware_file.app_place(listed) == firmware_file.NoPlace(
+        "the partition otadata of its table, which says which slot is started, is said to hold "
+        "4096 bytes, and it always holds 8192")
+
+
 def test_a_partition_before_the_app_does_not_matter_to_where_the_app_ends():
     listed = table(VectorPartition("nvs", 1, 2, 0x9000, 0x6000),
                    VectorPartition("factory", 0, 0, 0x10000, 0x10800))
