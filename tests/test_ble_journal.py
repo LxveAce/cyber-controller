@@ -322,8 +322,8 @@ def test_a_start_with_every_segment_there_raises_journal_full_and_changes_nothin
     with pytest.raises(bj.JournalFull) as caught:
         bj.BleJournal(persist_path=d).start()
     assert isinstance(caught.value, bj.JournalUnavailable)
-    assert str(caught.value) == ("The BLE history folder is full: it keeps 4 segments. "
-                                 "Delete one to record again.")
+    assert str(caught.value) == ("The BLE history folder is full: it keeps 4 segments and holds 4. "
+                                 "Delete 1 to record again.")
     assert sorted(before) == _segment_names(d)
     for name, data in before.items():
         with open(os.path.join(d, name), "rb") as fh:
@@ -336,7 +336,28 @@ def test_the_full_folder_message_names_one_segment_in_the_singular(tmp_path):
     open(os.path.join(d, "ble-000000001-aaaaaaaaaaaa.jsonl"), "wb").close()
     with pytest.raises(bj.JournalFull) as caught:
         bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_data_segments=1)).start()
-    assert "it keeps 1 segment. " in str(caught.value)
+    assert "it keeps 1 segment and holds 1. " in str(caught.value)
+
+
+def test_a_folder_with_more_segments_than_the_limit_says_how_many_have_to_go(tmp_path):
+    d = str(tmp_path / "store")
+    os.makedirs(d)
+    names = [f"ble-{ordering:09d}-aaaaaa{ordering:06d}.jsonl" for ordering in range(1, 6)]
+    for name in names:
+        open(os.path.join(d, name), "wb").close()
+    limits = bj.JournalLimits(max_data_segments=4)
+    with pytest.raises(bj.JournalFull) as caught:
+        bj.BleJournal(persist_path=d, limits=limits).start()
+    assert str(caught.value) == ("The BLE history folder is full: it keeps 4 segments and holds 5. "
+                                 "Delete 2 to record again.")
+    assert bj.BleJournal(persist_path=d, limits=limits).delete_segment(names[0]) is True
+    with pytest.raises(bj.JournalFull) as caught:
+        bj.BleJournal(persist_path=d, limits=limits).start()
+    assert str(caught.value) == ("The BLE history folder is full: it keeps 4 segments and holds 4. "
+                                 "Delete 1 to record again.")
+    assert bj.BleJournal(persist_path=d, limits=limits).delete_segment(names[1]) is True
+    with bj.BleJournal(persist_path=d, limits=limits) as j:
+        assert j.submit(_fact()) == "queued"
 
 
 def test_a_start_in_a_full_folder_gives_up_the_store_lock(tmp_path):

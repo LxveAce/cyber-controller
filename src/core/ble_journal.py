@@ -13,7 +13,7 @@ Contract:
   cursor binds to that identity. A fresh segment is created each writer lifetime; prior segments are immutable
   input (never appended behind a torn tail). Capacity is checked BEFORE creating any segment
   (startup and rotation) and nothing is ever deleted to make room: a full folder refuses with
-  ``JournalFull`` until a person deletes one segment by its name. Ordering exhaustion and an
+  ``JournalFull`` until a person deletes segments by name. Ordering exhaustion and an
   incomplete ownership catalogue both fail visibly.
 * Exactly one owner holds an OS lock on the store before any enumeration/recovery/deletion/creation, and keeps
   it until the writer has actually exited — including thread-start uncertainty and a timed-out close, which
@@ -429,9 +429,11 @@ class BleJournal:
 
     def _reserve_capacity(self) -> None:
         limit = self._limits.max_data_segments
-        if len(self._list_segments_checked()) >= limit:
+        held = len(self._list_segments_checked())
+        if held >= limit:
             raise JournalFull(f"The BLE history folder is full: it keeps {limit} "
-                              f"segment{'s' if limit != 1 else ''}. Delete one to record again.")
+                              f"segment{'s' if limit != 1 else ''} and holds {held}. "
+                              f"Delete {held - limit + 1} to record again.")
 
     def _open_new_segment(self, ordering: int) -> None:
         if ordering > _MAX_ORDERING:                    # centralised exhaustion check for EVERY creation
