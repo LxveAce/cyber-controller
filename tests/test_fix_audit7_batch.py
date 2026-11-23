@@ -78,7 +78,7 @@ def test_flash_nrf_dfu_cleans_up_generated_pkg_dir(monkeypatch):
 
     # A raw .hex input requires a temporary package.
     monkeypatch.setattr(FlashEngine, "_tool_and_file", lambda self, *_a, **_k: flash_engine._Ready(
-        "/usr/bin/adafruit-nrfutil", "/tmp/fw.hex", "fw.hex"))
+        "/usr/bin/adafruit-nrfutil", "/tmp/fw.hex", "fw.hex", "intel hex"))
     seen: dict = {}
 
     def fake_run(argv, on_line):
