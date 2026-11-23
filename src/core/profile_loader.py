@@ -140,6 +140,50 @@ def firmware_url(data: dict[str, Any], version: str = "latest") -> str | None:
     return None
 
 
+#: The keys of a profile that are words for people. They can stand at any place.
+FOR_PEOPLE = frozenset({"name", "description", "note"})
+
+#: The keys the code reads at each place of a profile where the shipped ones have keys.
+#: ``github_release`` and ``pinned_release`` are ``resolver_params`` under each resolver, and a
+#: ``pinned asset`` is one of ``resolver_params.assets`` under the second. A table of data (a chip
+#: table, ``label_map``, ``zip_member_map``, ``url_sources``, ``pinned_files``, ``firmware_urls``)
+#: is no place, and neither is a board: their keys are the profile's own data.
+KEYS_READ: dict[str, frozenset[str]] = {
+    "profile": frozenset({
+        "id", "core_id", "label", "repo", "backend", "protocol", "danger", "supports_suicide",
+        "image_model", "app_offset", "default_baud", "resolver", "resolver_params",
+        "variants_for_chip", "default_variant", "boards", "firmware_urls", "firmware_sha256",
+        "support_files", "flash_freq_by_chip", "flash_mode", "bsl_trigger", "nrf_dfu_tool",
+        "nrf_dfu_transport", "nrf_dfu_baud", "nrf_dfu_flow_control", "nrf_dfu_pkg_generate"}),
+    "github_release": frozenset({
+        "api_url", "asset_match", "chip_map", "emit", "on_error", "per_board_zip",
+        "chip_zip_boards", "chip_uf2_boards"}),
+    "pinned_release": frozenset({"tag", "url_sources", "assets"}),
+    "asset_match": frozenset({
+        "include_regex", "regex_flags", "include_suffixes", "exclude_substrings", "expand"}),
+    "emit": frozenset({
+        "label_strategy", "label_map", "label_template", "label_group", "label_suffix_rules",
+        "launcher_from_group", "launcher_label_suffix", "offset", "merged", "zip_member",
+        "flash_method"}),
+    "chip_map": frozenset({"strategy", "chip", "source", "rules", "default"}),
+    "per_board_zip": frozenset({
+        "boards", "zip_template", "offsets", "support_member_templates", "console_image",
+        "app_member_template"}),
+    "chip_zip_boards": frozenset({
+        "zip_regex", "boards_by_chip", "chip_group", "version_group", "asset_name_template",
+        "label_template", "zip_name_template", "member_template"}),
+    "chip_uf2_boards": frozenset({
+        "zip_regex", "boards_by_chip", "chip_group", "version_group", "asset_name_template",
+        "label_template", "zip_name_template", "member_template"}),
+    "pinned asset": frozenset({"source", "chip", "label", "offset", "merged", "bundle", "sha256"}),
+    "support_files": frozenset({
+        "source", "raw_base", "branches", "support_dir_by_chip", "bootloader_path",
+        "partitions_path", "partitions_offset", "include_boot_app0", "boot_app0_path",
+        "boot_app0_offset", "pinned_files", "verify_sha256"}),
+    "default_variant": frozenset({"strategy", "prefer", "by_chip"}),
+    "nrf_dfu_pkg_generate": frozenset({"hw_version", "sd_req"}),
+}
+
 NOT_FIXED = ("The firmware is not published as a fixed version yet, so there is nothing to "
              "download.")
 WHICH_FILE = "The app cannot tell which file of the release to download for this firmware."
