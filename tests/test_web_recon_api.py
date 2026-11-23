@@ -124,6 +124,12 @@ class Rig:
         assert response.status_code == expect, response.get_json()
         return response.get_json()
 
+    def first_call(self):
+        """What the engine was handed. The scan's thread says when it has called the engine,
+        which on a busy machine is later than the answer to the request that started it."""
+        assert self.engine.entered.wait(5), "the engine was not called"
+        return self.engine.calls[0]
+
     def finish(self, scan_id, state="done"):
         self.engine.release.set()
         deadline = time.monotonic() + 5
@@ -330,7 +336,7 @@ def test_a_built_in_scan_starts_and_is_recorded(rig):
     assert rig.audit.records[-1] == ("recon_start", {
         "ip": "127.0.0.1", "user": "admin", "scan": scan["id"], "engine": "builtin",
         "targets": "127.0.0.1", "level": "routine"})
-    options = rig.engine.calls[0]["options"]
+    options = rig.first_call()["options"]
     assert options.discovery is True and len(options.ports) > 10
 
 
@@ -338,7 +344,7 @@ def test_built_in_options_reach_the_engine(rig):
     rig.start({**BUILTIN, "options": {"ports": "22,8000-8002", "discovery": False,
                                       "services": False, "names": False, "timeout_s": 2,
                                       "concurrency": 10}})
-    options = rig.engine.calls[0]["options"]
+    options = rig.first_call()["options"]
     assert options.ports == (22, 8000, 8001, 8002) and options.discovery is False
     assert (options.services, options.names, options.timeout_s, options.concurrency) == (
         False, False, 2.0, 10)
@@ -348,7 +354,7 @@ def test_an_nmap_scan_gets_the_command_with_the_targets_appended(rig):
     scan = rig.start(
         {"engine": "nmap", "targets": "10.0.0.5 10.0.0.6", "command": "nmap -sV -p 80"})
     assert scan["scan"]["command"] == "nmap -sV -p 80 10.0.0.5 10.0.0.6"
-    assert rig.engine.calls[0]["command"].args == ("-sV", "-p", "80", "10.0.0.5", "10.0.0.6")
+    assert rig.first_call()["command"].args == ("-sV", "-p", "80", "10.0.0.5", "10.0.0.6")
 
 
 def test_a_disruptive_scan_asks_first_and_starts_nothing(rig):
