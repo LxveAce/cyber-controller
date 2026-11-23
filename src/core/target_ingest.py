@@ -287,6 +287,25 @@ class TargetIngestor:
         return {"kept": kept, "limit": BLE_REPORTS_KEPT, "not_kept": not_kept,
                 "full": kept >= BLE_REPORTS_KEPT}
 
+    def remove_ble_observation(self, observation_id: str) -> bool:
+        """Remove the BLE report with *observation_id* from the list, for a person who asked.
+        False when the list holds no such report."""
+        with self._ble_lock:
+            for at, row in enumerate(self._ble_history):
+                if row["observation_id"] == observation_id:
+                    del self._ble_history[at]
+                    return True
+        return False
+
+    def clear_ble_observations(self) -> int:
+        """Empty the BLE report list and its count not kept, for a person who asked. Gives the
+        number of reports removed."""
+        with self._ble_lock:
+            removed = len(self._ble_history)
+            self._ble_history.clear()
+            self._ble_not_kept = 0
+        return removed
+
     def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> bool:
         data = getattr(ev, "data", None)
         if type(data) is not dict or type(port) is not str or len(port) > 512:

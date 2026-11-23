@@ -3214,6 +3214,27 @@ def create_app(
         return jsonify({"available": True, "observations": hub.ingestor.ble_observations(),
                         **state})
 
+    @app.route("/api/ble-observations/<observation_id>", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_ble_observation_remove(observation_id: str):
+        """Remove one BLE report from the list by its id."""
+        hub = app.config.get("cc_hub")
+        if hub is None or not hub.ingestor.remove_ble_observation(observation_id):
+            return jsonify({"error": f"There is no BLE report {observation_id}."}), 404
+        _audit("ble_report_removed", user=session.get("user"), observation_id=observation_id)
+        return jsonify({"removed": observation_id})
+
+    @app.route("/api/ble-observations/clear", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ble_observations_clear():
+        """Empty the BLE report list. The page asks the person first."""
+        hub = app.config.get("cc_hub")
+        n = hub.ingestor.clear_ble_observations() if hub is not None else 0
+        _audit("ble_reports_cleared", user=session.get("user"), count=n)
+        return jsonify({"status": "cleared", "count": n})
+
     @app.route("/api/targets/clear", methods=["POST"])
     @requires_auth
     @requires_csrf

@@ -81,6 +81,75 @@ def test_a_full_list_of_reports_says_so_in_words():
                     "message": FULL}
 
 
+TOKEN = {"X-CSRF-Token": "tok"}
+
+
+def _ids(rig):
+    return [row["observation_id"]
+            for row in rig.client.get("/api/ble-observations").get_json()["observations"]]
+
+
+def test_one_report_is_removed_by_its_id_and_recorded():
+    rig = Rig()
+    rig.feed(3)
+    first, second, third = _ids(rig)
+
+    answer = rig.client.delete(f"/api/ble-observations/{second}", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"removed": second})
+    assert _ids(rig) == [first, third]
+    assert rig.records.made == [("ble_report_removed", {"user": "admin",
+                                                        "observation_id": second})]
+
+
+def test_a_report_the_list_does_not_hold_is_404_with_words():
+    rig = Rig()
+    rig.feed(1)
+
+    answer = rig.client.delete("/api/ble-observations/77", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (
+        404, {"error": "There is no BLE report 77."})
+    assert len(_ids(rig)) == 1
+    assert rig.records.made == []
+
+
+def test_with_no_hub_a_report_is_404_with_words():
+    rig = Rig()
+    del rig.app.config["cc_hub"]
+
+    answer = rig.client.delete("/api/ble-observations/1", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (404, {"error": "There is no BLE report 1."})
+
+
+def test_the_list_of_reports_is_cleared_and_recorded():
+    rig = Rig()
+    rig.feed(203)
+
+    answer = rig.client.post("/api/ble-observations/clear", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": 200})
+    body = rig.client.get("/api/ble-observations").get_json()
+    assert body == {"available": True, "observations": [], "kept": 0, "limit": 200,
+                    "not_kept": 0, "full": False}
+    assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": 200})]
+
+
+@pytest.mark.parametrize("method, path", [("DELETE", "/api/ble-observations/1"),
+                                          ("POST", "/api/ble-observations/clear")])
+def test_a_removal_needs_the_request_token_and_a_session(method, path):
+    rig = Rig()
+    rig.feed(1)
+
+    without_token = rig.client.open(path, method=method)
+    without_session = rig.app.test_client().open(path, method=method, headers=TOKEN)
+
+    assert (without_token.status_code, without_session.status_code) == (403, 401)
+    assert len(_ids(rig)) == 1
+    assert rig.records.made == []
+
+
 def test_with_no_hub_there_are_no_reports():
     rig = Rig()
     del rig.app.config["cc_hub"]

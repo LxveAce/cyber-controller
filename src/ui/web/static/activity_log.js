@@ -210,6 +210,9 @@
     capture_delete: d => "Deleted the capture" + named(d.key) + "." + (d.saved === false
       ? " It could not be saved, so it is back when the app starts again." : ""),
     target_removed: d => "Removed the target" + named(d.key) + " from the list.",
+    ble_report_removed: () => "Removed a BLE report from the list.",
+    ble_reports_cleared: d => "The BLE report list was cleared" +
+      (count(d.count) === null ? "" : " (" + many(d.count, "report") + ")") + ".",
   };
 
   function sent(d, how) {
