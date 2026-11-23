@@ -251,17 +251,25 @@ def _on_disk(name: str, do: Callable, *what):
         raise Refused(_not_kept(name, exc.strerror)) from exc
 
 
-def _kept_bytes(folder_: str, but: str) -> int:
-    """How many bytes the files in *folder_* have together, without the one called *but*, whose
-    place a new download takes."""
+def _kept_bytes(folder_: str, but: Tuple[str, ...]) -> int:
+    """How many bytes the files in *folder_* have together, without those called by a name in
+    *but*: the one whose place a new download takes, and that download itself."""
     total = 0
     for entry in os.scandir(folder_):
         try:
-            if entry.name != but and entry.is_file():
+            if entry.name not in but and entry.is_file():
                 total += entry.stat().st_size
         except OSError:
             pass  # it went away while the folder was read
     return total
+
+
+def _room(folder_: str, *but: str) -> int:
+    """How many bytes *folder_* still has room for: what ``MOST_KEPT_BYTES`` leaves of the
+    files in it, those called *but* left out. A folder that is over its limit already has no
+    room, and not less than none, so that a download of nothing is taken whether it is listed
+    so or only turns out so."""
+    return max(MOST_KEPT_BYTES - _kept_bytes(folder_, but), 0)
 
 
 def _remove_what_an_interrupted_download_left(folder_: str, now: float) -> None:
@@ -364,9 +372,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         # It would lie where the record of another download lies, and that record over it.
         raise Refused(not_a_name(name))
     _remove_what_an_interrupted_download_left(folder_, time.time())
-    # A folder that is over its limit already has no room, and not less than none: a download
-    # of nothing is taken, whether it is listed so or only turns out so.
-    room = max(MOST_KEPT_BYTES - _kept_bytes(folder_, name), 0)
+    room = _room(folder_, name)
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
     arriving = os.path.join(folder_, secrets.token_hex(8) + ".part")
@@ -386,6 +392,10 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
             _on_disk(name, out.close)
         if said.digest and said.digest != "sha256:" + sha256 or said.pin and said.pin != sha256:
             raise Refused(_not_the_file_listed(name))
+        # Downloads that ran beside this one may have taken room since it was counted. What
+        # they kept is counted again, and what is still arriving beside it as well.
+        if size > _room(folder_, name, os.path.basename(arriving)):
+            raise Refused(_over_the_whole(name))
         try:
             os.replace(arriving, path)
         except PermissionError as exc:

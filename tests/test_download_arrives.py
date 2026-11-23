@@ -959,3 +959,53 @@ def test_a_folder_that_is_full_takes_a_download_of_nothing_whatever_is_said_of_i
     path = of_build(build(size=0) if listed else build())
 
     assert os.path.getsize(path) == 0 and downloads.record_of(path).size == 0
+
+
+# -- the room, held again when a file is placed ---------------------------------------------------
+
+class KeptMeanwhile(Answer):
+    """An answer during which another download is kept in the same folder: *meanwhile* bytes
+    under *name*, put there while the first piece is read."""
+
+    def __init__(self, body: bytes, name: str, meanwhile: int, **how):
+        super().__init__(body, **how)
+        self.name, self.meanwhile = name, meanwhile
+
+    def read(self, most: int = -1) -> bytes:
+        if not self.given:
+            kept(self.name, bytes(self.meanwhile))
+        return super().read(most)
+
+
+@pytest.mark.parametrize("meanwhile, taken", [(2000, True), (2001, False)])
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_room_is_held_again_just_before_a_file_gets_its_name(
+        monkeypatch, meanwhile, taken, listed):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    serve(monkeypatch, {FILE: KeptMeanwhile(bytes(3000), "other.bin", meanwhile, piece=1000)})
+    a_build = build(size=3000) if listed else build()
+
+    if taken:
+        assert os.path.getsize(of_build(a_build)) == 3000
+    else:
+        with pytest.raises(Refused, match="and fw.bin would go over it. Delete kept downloads"):
+            of_build(a_build)
+        assert in_the_store() == ["other.bin"], "nothing of the download is left"
+
+
+def test_a_download_still_arriving_beside_one_is_counted_when_it_is_placed(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    serve(monkeypatch, {FILE: KeptMeanwhile(bytes(3000), "fedcba9876543210.part", 2500)})
+
+    with pytest.raises(Refused, match="would go over it"):
+        download()
+
+    assert in_the_store() == ["fedcba9876543210.part"]
+
+
+def test_the_file_whose_place_a_download_takes_is_not_counted_when_it_is_placed(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 5000)
+    kept("fw.bin", bytes(4000))
+    serve(monkeypatch, {FILE: KeptMeanwhile(bytes(3000), "other.bin", 2000)})
+
+    assert Path(download()).read_bytes() == bytes(3000)
