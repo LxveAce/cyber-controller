@@ -43,7 +43,8 @@ def test_readme_does_not_send_a_person_to_a_key_the_app_never_gives():
 
 def test_protocol_gives_the_two_labels_as_the_host_spells_them():
     text = _words("PROTOCOL.md")
-    assert "Keys, as the host uses them today" in text
+    headings = (FIRMWARE / "PROTOCOL.md").read_text(encoding="utf-8").splitlines()
+    assert "## Keys, as the host uses them today" in [line.rstrip() for line in headings]
     for label in (node_link._LABEL_HOST_TO_NODE, node_link._LABEL_NODE_TO_HOST):
         assert label.decode("ascii") in text
     assert '"|node="' in text and "two bytes big-endian" in text
