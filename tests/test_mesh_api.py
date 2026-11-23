@@ -100,11 +100,17 @@ def test_no_node_and_no_hub_say_so(mesh_app):
     assert (r["reason"], r["message"]) == ("not-a-mesh-port", NOT_A_MESH_PORT)
 
 
-def test_the_readme_says_what_the_card_shows(repo_root):
+def test_the_readme_says_what_the_app_does_with_a_meshtastic_node_and_what_not(repo_root):
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
-    row = next(line for line in readme.splitlines() if line.startswith("| **Mesh status card** |"))
+    row = next(line for line in readme.splitlines() if line.startswith("| **Meshtastic node** |"))
     assert "link SNR" not in row and "no production transport provider" not in row
-    assert "Messages are not in it" in row
+    assert "Messages are not in it" not in row
+    for done in ("status card", "list of nodes and channels", "sent and received while it runs",
+                 "in memory", "sends a message", "no page yet"):
+        assert done in row, done
+    for not_done in ("positions of other nodes are not shown", "does not confirm delivery",
+                     "gone when the app closes"):
+        assert not_done in row, not_done
 
 
 def test_the_app_reads_the_status_by_its_own_clock(mesh_app):
