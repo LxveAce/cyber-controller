@@ -126,7 +126,7 @@ def check(text: str, known: Known, out: str, counts: dict[str, int]) -> Redacted
     ("github_pat_" + "x1" * 15, "<github-token>", {"github-token": 1}),
     ("Authorization: Bearer eyJ0.eyJz.c2ln", "Authorization: <secret>", {"secret": 1}),
     ("write to dana.ortiz@example.org now", "write to <email> now", {"email": 1}),
-    ("token=abc123 sent", "token=<secret> sent", {"secret": 1}),
+    ("token=abc123 sent", "token=<secret>", {"secret": 1}),
     ("ap AA:BB:CC:0D:0E:0F and a0-b1-c2-d3-e4-f5", "ap <mac> and <mac>", {"mac": 2}),
 ])
 def test_each_kind_has_its_own_mark_and_is_counted(text, out, counts):
@@ -153,7 +153,7 @@ def test_a_network_name_handed_in_is_taken_out_where_it_stands_as_a_name(text, o
 
 
 @pytest.mark.parametrize("text, out, counts", [
-    (f"Authorization: Basic {WIGLE}", "Authorization: <secret> <secret>", {"secret": 2}),
+    (f"Authorization: Basic {WIGLE}", "Authorization: <secret><secret>", {"secret": 2}),
     (f'{{"wigle":"{WIGLE}","gh":"{GH_TOKEN}"}}', '{"wigle":"<secret>","gh":"<secret>"}',
      {"secret": 2}),
     (f"x{WIGLE}y and {GH_TOKEN}s", "x<secret>y and <secret>s", {"secret": 2}),
@@ -223,17 +223,18 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("ap -psk hunter2", "ap -psk <secret>", {"secret": 1}),
     ("--wifi-password=hunter2", "--wifi-password=<secret>", {"secret": 1}),
     ("psk=hunter2", "psk=<secret>", {"secret": 1}),
-    ("pass=hunter2 pwd=x2", "pass=<secret> pwd=<secret>", {"secret": 2}),
-    ("key=abc&next=1", "key=<secret>&next=1", {"secret": 1}),
-    ("a=1,key=xyz,b=2", "a=1,key=<secret>,b=2", {"secret": 1}),
-    ("{passphrase:abc}", "{passphrase:<secret>}", {"secret": 1}),
+    ("pass=hunter2\npwd=x2", "pass=<secret>\npwd=<secret>", {"secret": 2}),
+    ("key=abc&next=1", "key=<secret>", {"secret": 1}),
+    ("a=1,key=xyz,b=2", "a=1,key=<secret>", {"secret": 1}),
+    ("{passphrase:abc}", "{passphrase:<secret>", {"secret": 1}),
     ("GET /socket.io/?EIO=4&sid=Qx81zT", "GET /socket.io/?EIO=4&sid=<secret>", {"secret": 1}),
     ("ap_psk: hunter2", "ap_psk: <secret>", {"secret": 1}),
-    ("api_key=abc apikey=def", "api_key=<secret> apikey=<secret>", {"secret": 2}),
-    ("X-Auth-Token: abc cookie: def", "X-Auth-Token: <secret> cookie: <secret>", {"secret": 2}),
-    ("Set-Cookie: sid=abc; Path=/", "Set-Cookie: <secret> Path=/", {"secret": 1}),
-    ("secret: s3 token: t3", "secret: <secret> token: <secret>", {"secret": 2}),
-    ("passwd=a1 auth=a2", "passwd=<secret> auth=<secret>", {"secret": 2}),
+    ("api_key=abc\napikey=def", "api_key=<secret>\napikey=<secret>", {"secret": 2}),
+    ("X-Auth-Token: abc\ncookie: def", "X-Auth-Token: <secret>\ncookie: <secret>",
+     {"secret": 2}),
+    ("Set-Cookie: sid=abc; Path=/", "Set-Cookie: <secret>", {"secret": 1}),
+    ("secret: s3\ntoken: t3", "secret: <secret>\ntoken: <secret>", {"secret": 2}),
+    ("passwd=a1\nauth=a2", "passwd=<secret>\nauth=<secret>", {"secret": 2}),
     ("url=http://cam.example/?token=abc", "url=http://cam.example/?token=<secret>",
      {"secret": 1}),
     ("Authorization: Basic dXNlcjpwdw==", "Authorization: <secret>", {"secret": 1}),
@@ -261,7 +262,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     (f"{HASH_LINE}\nnext", "<hash-line>\nnext", {"hash-line": 1}),
     (f"capture: WPA*01*{'ab' * 8}*x", "capture: <hash-line>", {"hash-line": 1}),
     ('"password": "abc\nnext"', '"password": "<secret>\nnext"', {"secret": 1}),
-    ('token=abc"next', 'token=<secret>"next', {"secret": 1}),
+    ('token=abc"next', 'token=<secret>', {"secret": 1}),
     ("at 37.77490, -122.41940", "at <place>", {"place": 1}),
     ("at 37.774,-122.419", "at <place>", {"place": 1}),
     ('{"lat": "37.7", LAT=37.5}', '{"lat": "<place>", LAT=<place>}', {"place": 2}),
@@ -272,6 +273,17 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
+
+
+@pytest.mark.parametrize("text, out", [
+    ("password: correct horse battery staple", "password: <secret>"),
+    ("password=hun,ter2", "password=<secret>"),
+    ("key=abc&next=1}", "key=<secret>"),
+    ("Cookie: a=1; csrftoken=zz9", "Cookie: <secret>"),
+    ("--psk hunter2 two\nnext", "--psk <secret>\nnext"),
+])
+def test_a_value_out_of_quotes_after_a_secret_word_goes_to_the_end_of_its_line(text, out):
+    check(text, Known(), out, {"secret": 1})
 
 
 @pytest.mark.parametrize("text, out", [
@@ -348,7 +360,7 @@ def test_what_no_pattern_names_stays(text):
     ("build 1.2.3.4", "build <address>", {"address": 1}),
     ("basic mode on", "<secret> on", {"secret": 1}),
     ("auth: ok", "auth: <secret>", {"secret": 1}),
-    ("token=  and more", "token=  <secret> more", {"secret": 1}),
+    ("token=  and more", "token=  <secret>", {"secret": 1}),
 ])
 def test_a_pattern_also_takes_out_something_harmless(text, out, counts):
     check(text, Known(), out, counts)
