@@ -288,6 +288,79 @@ def test_a_full_log_deletes_no_file_and_keeps_its_first_record(path):
     assert AuditTrail(path, max_bytes=2000, kept_files=2).verify_integrity() == (True, -1)
 
 
+def full(path, records=200) -> tuple[AuditTrail, list]:
+    """A small log written past its limit, and what each record gave back."""
+    trail = small(path, kept=2)
+    return trail, [trail.record("flash", {"n": number}) for number in range(records)]
+
+
+def test_a_full_log_counts_what_it_did_not_write_and_when(path):
+    trail, given = full(path)
+
+    written = [entry for entry in trail.entries if entry.action == "flash"]
+    first, *_, last = given[len(written):]
+    assert trail.not_written() == {"records": 200 - len(written), "from": first.timestamp,
+                                   "to": last.timestamp}
+    assert [entry.details for entry in given] == [{"n": number} for number in range(200)], (
+        "a record that was not written is still given back")
+
+
+def test_the_count_is_kept_in_a_file_of_its_own_and_survives_a_new_start(path, monkeypatch):
+    replaced = []
+    real = audit_trail._atomic_write_bytes
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes",
+                        lambda where, data: replaced.append(where.name) or real(where, data))
+    trail, _given = full(path)
+
+    counted = trail.not_written()
+    assert json.loads(path.with_name("audit-trail.jsonl.unwritten").read_bytes()) == counted
+    assert set(replaced) == {"audit-trail.jsonl.unwritten"}, "written in place"
+    assert AuditTrail(path, max_bytes=2000, kept_files=2).not_written() == counted
+
+
+def test_a_log_with_room_has_counted_nothing(path):
+    trail = small(path)
+    trail.record("flash")
+
+    assert trail.not_written() is None and AuditTrail().not_written() is None
+
+
+@pytest.mark.parametrize("kept", [b"", b"not json", b"[1]",
+                                  b'{"records": "3", "from": "a", "to": "b"}',
+                                  b'{"records": 0, "from": "a", "to": "b"}',
+                                  b'{"records": 3, "from": 1, "to": "b"}',
+                                  b'{"records": 3, "from": "a"}'],
+                         ids=["empty", "not JSON", "not an object", "a count that is text",
+                              "nothing counted", "a time that is no text", "no last time"])
+def test_a_count_that_cannot_be_read_is_started_again(path, kept, caplog):
+    trail, _given = full(path)
+    path.with_name("audit-trail.jsonl.unwritten").write_bytes(kept)
+
+    assert trail.not_written() is None and "could not be read" in caplog.text
+    entry = trail.record("flash")
+
+    assert trail.not_written() == {"records": 1, "from": entry.timestamp, "to": entry.timestamp}
+
+
+def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(path):
+    trail, _given = full(path)
+    before = trail.not_written()["records"]
+    writer = textwrap.dedent("""
+        import sys
+        from src.security import win_acl
+        win_acl._run_icacls = lambda path, grant_spec: True
+        from src.security.audit_trail import AuditTrail
+        trail = AuditTrail(sys.argv[1], max_bytes=2000, kept_files=2)
+        for number in range(40):
+            trail.record("from_" + sys.argv[2], {"n": number})
+    """)
+    running = [subprocess.Popen([sys.executable, "-c", writer, str(path), name], cwd=REPO)
+               for name in ("one", "two")]
+    assert [process.wait(120) for process in running] == [0, 0]
+
+    assert trail.not_written()["records"] == before + 80
+
+
 def test_a_first_file_that_does_not_start_the_chain_is_a_break(path):
     # Lines cut off the front of a trail that was never set aside.
     trail = AuditTrail(path)

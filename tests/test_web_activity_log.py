@@ -268,6 +268,28 @@ def test_a_flood_of_requests_with_no_session_costs_a_line_for_each_kind(home, ri
                for entry in rig.trail.entries)
 
 
+def full_rig(home, monkeypatch):
+    """The app with a small log that is full."""
+    trail = audit_trail.AuditTrail(home.root / "audit-trail.jsonl", max_bytes=2000, kept_files=1)
+    while not trail.not_written():
+        trail.record("flash", {"port": "COM7"})
+    return app_for(home, monkeypatch, audit=trail)
+
+
+def test_a_sign_in_is_let_in_while_the_log_is_full(home, monkeypatch):
+    rig = full_rig(home, monkeypatch)
+    try:
+        before = rig.trail.not_written()["records"]
+        stranger = rig.app.test_client()
+
+        answer = stranger.get("/api/activity-log", headers=basic("admin", "test-pass-123"))
+
+        assert answer.status_code == 200
+        assert rig.trail.not_written()["records"] == before + 1
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
 def test_a_failed_sign_in_does_not_record_what_was_typed_as_the_name(home, rig):
     stranger = rig.app.test_client()
 
