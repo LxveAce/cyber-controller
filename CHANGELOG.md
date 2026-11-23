@@ -255,6 +255,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A download for a tool that is not esptool that the app refused ends with the refusal's own words. They came after "could not be downloaded", with "Nothing was written." twice.
 - A build named by part of its name is taken only where that part fits one build. A name is the whole name of a build, the chip of builds, or whole pieces of a build's name, where a piece ends at `_`, `-`, `.` or the name's end. "CC2652R" took Z-Stack's CC2652R7 zip, which cc2538-bsl would have written after its erase, and a part that fitted several builds took the first GitHub listed. Such a name is now refused with the builds it fits, "Nothing was written. cyd_2432S028 fits more than one build of this firmware. Choose one.", and a build's label no longer names it.
 - WHAD ButteRFly's one build, the Nordic dongle's package, is no longer flashed where no build is named. The profile also names the Makerdiary MDK dongle, an nRF52840 that takes another file with another tool. The flash now says "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle (PCA10059). Name it to flash it." and offers that build.
+- A file of your own that is the image an ESP8266's ROM loads, at a place of 0, is no longer asked about as written as it is, and the activity log no longer says so. esptool sets the size in its header there, so it is written as a file with no place is, and nothing is asked at a place of 0 for it.
 
 ## [2.0.1] — 2026-09-04
 
