@@ -249,7 +249,8 @@ def _crack_lock(app):
     return view.__closure__[view.__code__.co_freevars.index("_crack_lock")].cell_contents
 
 
-def test_a_capture_deleted_while_its_crack_starts_is_not_cracked(tmp_path, monkeypatch):
+@pytest.mark.parametrize("put_back", [False, True], ids=["deleted", "deleted and captured again"])
+def test_a_capture_deleted_while_its_crack_starts_is_not_cracked(tmp_path, monkeypatch, put_back):
     from src.core import crack_pipeline
 
     store = CaptureStore()
@@ -260,6 +261,8 @@ def test_a_capture_deleted_while_its_crack_starts_is_not_cracked(tmp_path, monke
     def deleted_meanwhile(_wordlist):
         deleted.append(rig.client.delete(f"/api/captures/{_capture(1).key}",
                                          headers=TOKEN).status_code)
+        if put_back:
+            store.add(_capture(1, pmkid="11" * 16))
 
     monkeypatch.setattr(crack_pipeline, "validate_wordlist", deleted_meanwhile)
     monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _record: "WPA*01*made")
