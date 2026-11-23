@@ -303,8 +303,11 @@ def test_the_limit_on_requests_holds_for_a_file(rig):
 
     assert answers[:60] == [200] * 60 and answers[60] == 429
     assert len(in_the_store()) == 60
-    clock.now += 11
-    assert r.send(b"x").status_code == 200 and len(in_the_store()) == 61
+    clock.now += 9
+    assert r.send(b"x").status_code == 429, "nine seconds on, the window of ten has not gone by"
+    clock.now += 1
+    assert r.send(b"x").status_code == 200 and len(in_the_store()) == 61, (
+        "a request that is ten seconds old is out of the window")
 
 
 def test_an_app_made_with_no_clock_counts_its_limit_by_the_monotonic_clock(rig, monkeypatch):

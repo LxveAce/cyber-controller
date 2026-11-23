@@ -107,6 +107,9 @@ def test_ratelimit_is_per_real_client_behind_trusted_proxy(monkeypatch, tmp_path
     # limiter had collapsed both onto 127.0.0.1). It gets the normal 401, not a 429.
     assert client.get("/", headers=hdr_b).status_code == 401
 
-    # The budget is per minute: a minute on, client A may try again.
-    clock.now += 61
+    # The budget is per minute: a second short of it A is still refused, and a minute on A may
+    # try again.
+    clock.now += 59
+    assert client.get("/", headers=hdr_a).status_code == 429
+    clock.now += 1
     assert client.get("/", headers=hdr_a).status_code == 401
