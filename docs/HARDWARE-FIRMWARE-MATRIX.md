@@ -58,7 +58,7 @@ Same compatibility as the Gold (Marauder ✅-pattern, Bruce 🟢, DIV v1.1.0 �
 ### 6. Waveshare ESP32-C5 ×2 — ESP32-C5 (WiFi 6, N16R8)
 | Firmware | Status | Flash detail |
 |---|---|---|
-| Marauder-C5 | 🟢 Compatible | **bootloader @0x2000** (C5 gotcha), app @0x10000 |
+| Marauder-C5 | 🟡 App update only | the app alone, into the app partition of the board's own table, on a board that already runs Marauder. A blank board needs upstream's Marauder Installer first: CC has no C5 bootloader or partition table |
 | Bruce-C5 | 🟢 Compatible | `Bruce-*c5*` merged |
 | GhostESP-C5 | 🟢 Compatible | C5 build exists |
 
