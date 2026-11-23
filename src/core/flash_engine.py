@@ -802,10 +802,17 @@ class FlashEngine:
                     progress(0, "Flash failed")
                 return unwritten
 
+        # Build names can be ambiguous or newer than the profile. Check the header too because
+        # esptool won't inspect a header at 0x1000 inside a merged image.
+        name = variant["name"]
+        with open(app_path, "rb") as file:
+            what = firmware_file.read(file.read(firmware_file.HEAD))
+        if what.chip and what.chip != chip:
+            return self._refused(
+                progress, _file_for_another_chip(name, what.chip, port, chip), chip=chip,
+                mode=mode if core.image_model == flash_core.IMAGE_MULTI else "")
+
         if mode == "app":
-            name = variant["name"]
-            with open(app_path, "rb") as file:
-                what = firmware_file.read(file.read(firmware_file.HEAD))
             if what.kind != firmware_file.APP:
                 return self._refused(
                     progress, _build_not_an_app(name, what.found or f"a {what.kind}"),
