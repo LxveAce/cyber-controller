@@ -503,3 +503,10 @@ def test_a_record_of_another_address_fits_only_a_pin_and_an_archive(said, fits):
     other = "https://github.com/someone/firmware/releases/download/v2/fw.bin"
 
     assert downloads.fits(KEPT, other, said, True) is fits
+
+
+def test_a_download_listed_as_nothing_is_met_by_a_record_of_nothing():
+    record = Record(FILE, sha256(b""), 0, "20260101_000000", updated_at=UPDATED)
+
+    assert downloads.fits(record, FILE, Said(size=0, updated_at=UPDATED), False) is True
+    assert downloads.fits(record, FILE, Said(size=1, updated_at=UPDATED), True) is False

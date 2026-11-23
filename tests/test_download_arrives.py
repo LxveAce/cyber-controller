@@ -640,3 +640,239 @@ def test_an_address_of_a_build_is_the_address_and_says_what_the_build_says():
     assert address == FILE and isinstance(address, str)
     assert downloads.said_at(address).size == 1234
     assert downloads.said_at(downloads.Address.of(build())).size is None
+
+
+# -- what an interrupted download left, and what a folder has --------------------------------------
+
+def test_a_name_that_only_holds_the_name_of_an_arriving_download_is_no_leftover(monkeypatch):
+    names = ["00112233445566aa.bin", "00112233445566aa.part.old", "x00112233445566aa.part",
+             "00112233445566aa.meta", "00112233445566aa"]
+    for name in names:
+        kept(name, age=9000)
+    serve(monkeypatch, {FILE: b"x"})
+
+    download()
+
+    assert in_the_store() == sorted([*names, "fw.bin", "fw.bin.meta"])
+
+
+@pytest.mark.parametrize("age, removed", [(3599.5, False), (3600.5, True)])
+def test_what_an_interrupted_download_left_is_kept_for_an_hour(monkeypatch, age, removed):
+    kept("00112233445566aa.part", age=age)
+    serve(monkeypatch, {FILE: b"x"})
+
+    download()
+
+    assert ("00112233445566aa.part" not in in_the_store()) is removed
+
+
+def test_what_is_an_hour_old_to_the_second_is_not_yet_removed(monkeypatch):
+    now = float(int(time.time()))
+    path = kept("00112233445566aa.part")
+    os.utime(path, (now - 3600, now - 3600))
+    clock = type("Clock", (), {"time": staticmethod(lambda: now),
+                               "monotonic": staticmethod(time.monotonic),
+                               "strftime": staticmethod(time.strftime)})
+    monkeypatch.setattr(downloads, "time", clock)
+    serve(monkeypatch, {FILE: b"x"})
+
+    download()
+
+    assert "00112233445566aa.part" in in_the_store()
+
+
+def test_a_leftover_that_cannot_be_removed_does_not_end_the_next_download(monkeypatch):
+    kept("00112233445566aa.part", age=9000)
+    remove = os.remove
+
+    def held(path):
+        if os.path.basename(path) == "00112233445566aa.part":
+            raise PermissionError(errno.EACCES, "Access is denied")
+        remove(path)
+
+    monkeypatch.setattr(downloads.os, "remove", held)
+    serve(monkeypatch, {FILE: b"x"})
+
+    download()
+
+    assert in_the_store() == ["00112233445566aa.part", "fw.bin", "fw.bin.meta"]
+
+
+class Entry:
+    """What a scan of a folder gives for one thing in it."""
+
+    def __init__(self, name: str, size: int, is_file: bool = True, error=None):
+        self.name, self.size, self._is_file, self.error = name, size, is_file, error
+
+    def is_file(self) -> bool:
+        return self._is_file
+
+    def stat(self):
+        if self.error:
+            raise self.error
+        return type("Stat", (), {"st_size": self.size})
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_a_folder_has_the_files_in_it_and_no_folder_and_nothing_that_cannot_be_read(
+        monkeypatch, error):
+    monkeypatch.setattr(downloads.os, "scandir", lambda folder: [
+        Entry("a.bin", 100), Entry("a folder", 4096, is_file=False),
+        Entry("gone.bin", 7, error=error(errno.ENOENT, "it went away")), Entry("b.bin", 200),
+        Entry("fw.bin", 50)])
+
+    assert downloads._kept_bytes("a folder of nothing", "fw.bin") == 300
+
+
+# -- how a body is held to a length ---------------------------------------------------------------
+
+@pytest.mark.parametrize("length", ["²", "٣"])
+def test_a_length_that_is_not_in_the_digits_of_ascii_declares_none(monkeypatch, length):
+    answer = Answer(bytes(5000), declares=None)
+    answer.headers["Content-Length"] = length
+    serve(monkeypatch, {FILE: answer})
+
+    assert os.path.getsize(download()) == 5000
+
+
+def test_a_body_that_is_over_the_limit_of_a_download_and_of_its_folder_is_too_large(monkeypatch):
+    monkeypatch.setattr(downloads, "MOST_FILE_BYTES", 1000)
+    monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 1000)
+    serve(monkeypatch, {FILE: Answer(bytes(1001), declares=None)})
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert "is larger than" in str(refused.value)
+    assert "would go over it" not in str(refused.value)
+
+
+def test_a_download_says_how_much_is_to_come_in_megabytes_rounded_up(monkeypatch):
+    serve(monkeypatch, {FILE: Answer(bytes(3 * MIB + 1), piece=64 * 1024)})
+    a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch)
+    lines: list = []
+
+    download(lines=lines)
+
+    arriving = [line for line in lines if line.startswith("[arriving]")]
+    assert arriving and all(line.endswith("of 4 MB") for line in arriving)
+
+
+def test_a_member_that_is_taken_out_says_how_much_has_come(monkeypatch):
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.bin": bytes(3 * MIB)})})
+    a_clock_that_goes_a_second_each_time_it_is_read(monkeypatch)
+    lines: list = []
+
+    member_of(lines=lines)
+
+    arriving = [line for line in lines if line.startswith("[arriving] board_app.bin")]
+    assert len(arriving) == 16 and arriving[-1] == "[arriving] board_app.bin: 3 MB of 3 MB"
+
+
+# -- the names a download arrives under, and what a stop leaves -----------------------------------
+
+def test_downloads_that_arrive_together_arrive_under_names_of_their_own(monkeypatch):
+    import threading
+
+    other = FILE.replace("fw.bin", "other.bin")
+    halfway, go = threading.Event(), threading.Event()
+
+    class Waits(Answer):
+        def read(self, most: int = -1) -> bytes:
+            piece = super().read(most)
+            if piece and self.given == len(piece):
+                halfway.set()
+                go.wait(10)
+            return piece
+
+    serve(monkeypatch, {FILE: Waits(b"A" * 20_000, piece=1000), other: b"B" * 5000})
+    made: dict = {}
+    first = threading.Thread(target=lambda: made.update(first=download()))
+    first.start()
+    try:
+        assert halfway.wait(10)
+        second = download(other, "other.bin")
+    finally:
+        go.set()
+        first.join(10)
+
+    assert Path(made["first"]).read_bytes() == b"A" * 20_000
+    assert Path(second).read_bytes() == b"B" * 5000
+
+
+def test_nothing_is_made_before_an_answer_comes(monkeypatch):
+    github = serve(monkeypatch, {FILE: b"x"})
+    seen: list = []
+    opens = github.open
+
+    def looks(request, timeout=None):
+        seen.append(in_the_store())
+        return opens(request, timeout)
+
+    monkeypatch.setattr(github, "open", looks)
+
+    download()
+
+    assert seen == [[]]
+
+
+def test_a_download_that_is_stopped_leaves_nothing(monkeypatch):
+    class Stopped(Answer):
+        def read(self, most: int = -1) -> bytes:
+            if self.given:
+                raise KeyboardInterrupt
+            return super().read(most)
+
+    serve(monkeypatch, {FILE: Stopped(bytes(10_000), piece=1000)})
+
+    with pytest.raises(KeyboardInterrupt):
+        download()
+
+    assert in_the_store() == []
+
+
+def test_a_body_that_ends_in_an_error_of_no_system_leaves_nothing(monkeypatch):
+    import http.client
+
+    class Cut(Answer):
+        def read(self, most: int = -1) -> bytes:
+            if self.given:
+                raise http.client.IncompleteRead(b"x")
+            return super().read(most)
+
+    serve(monkeypatch, {FILE: Cut(bytes(10_000), piece=1000)})
+
+    with pytest.raises(http.client.IncompleteRead):
+        download()
+
+    assert in_the_store() == []
+
+
+# -- what a build says goes along with its address, and the name of its archive -------------------
+
+def test_a_build_that_has_no_address_is_an_address_of_nothing():
+    assert downloads.Address.of({"name": "fw.bin", "url": None}) == ""
+
+
+def test_an_archive_is_kept_under_the_name_of_the_archive_and_not_of_the_build(monkeypatch):
+    serve(monkeypatch, {ARCHIVE: archive_of({"app.bin": b"APP"})})
+
+    of_build(build(ARCHIVE, "esp32-board.bin", zip_name="board.zip", zip_member="app.bin"))
+
+    assert in_the_store() == ["board.zip", "board.zip.meta", "board_app.bin", "board_app.bin.meta"]
+
+
+def test_a_disk_that_fails_when_the_last_of_a_file_is_written_is_said_the_same_way(monkeypatch):
+    class FailsToFlush(NoRoom):
+        def flush(self) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    serve(monkeypatch, {FILE: Answer(bytes(10_000), piece=1000)})
+    monkeypatch.setattr(downloads, "open", lambda path, how: FailsToFlush(open(path, how), 10 ** 9),
+                        raising=False)
+
+    with pytest.raises(Refused) as refused:
+        download()
+
+    assert str(refused.value) == NOT_KEPT
+    assert in_the_store() == []

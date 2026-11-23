@@ -375,3 +375,115 @@ def test_what_a_release_lists_in_a_form_that_cannot_be_gone_by_is_not_passed_on(
 
 def test_a_size_of_nothing_is_a_size():
     assert downloads.what_a_release_lists({"size": 0}) == {"size": 0}
+
+
+# -- which folder has records, and what a record is written in ------------------------------------
+
+def test_the_store_is_known_by_its_whole_path_and_not_by_its_name(tmp_path):
+    assert not downloads.keeps_records(str(tmp_path / "downloads"))
+    elsewhere = Path(downloads.folder()).parent / "another" / "downloads"
+    assert not downloads.keeps_records(str(elsewhere))
+
+
+@pytest.mark.skipif(os.path.normcase("A") != "a", reason="a system whose paths have no case")
+def test_the_store_is_known_whatever_the_case_its_path_is_written_in():
+    assert downloads.keeps_records(downloads.folder().upper())
+    assert downloads.keeps_records(downloads.folder().lower())
+
+
+def test_what_a_record_says_is_written_and_read_in_utf_8(monkeypatch):
+    label = "Heltec V3 Łódź"
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build(build(label=label))
+
+    assert ("label=" + label) in Path(path + ".meta").read_bytes().decode("utf-8")
+    assert downloads.record_of(path).label == label
+
+
+def test_a_record_ends_in_a_line_end(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+
+    path = of_build(build())
+
+    assert Path(path + ".meta").read_bytes().endswith(b"\n")
+
+
+def test_a_new_record_takes_the_place_of_the_one_that_lay_there(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    path = of_build(build(chip="esp32s3", label="LilyGo"))
+    flash_core._downloaded_paths.clear()
+
+    of_build({"name": "fw.bin", "url": FILE})
+
+    assert (downloads.record_of(path).chip, downloads.record_of(path).label) == ("", "")
+    assert "chip" not in Path(path + ".meta").read_text("utf-8")
+
+
+def test_the_record_of_a_download_of_nothing_says_that_it_is_nothing(monkeypatch):
+    serve(monkeypatch, {FILE: b""})
+
+    path = flash_core.download_to(FILE, flash_core.cache_dir(), "fw.bin", lambda line: None)
+
+    assert downloads.record_of(path)[:3] == (FILE, sha256(b""), 0)
+    assert "size=0" in Path(path + ".meta").read_text("utf-8")
+
+
+@pytest.mark.parametrize("name", ["fw.meta.bin", "fw.metadata", "meta", "fw.metal", "x.META.bin"])
+def test_a_name_that_only_holds_the_ending_of_a_record_is_kept(monkeypatch, name):
+    serve(monkeypatch, {FILE.replace("fw.bin", name): BODY})
+
+    flash_core.download_to(FILE.replace("fw.bin", name), flash_core.cache_dir(), name,
+                           lambda line: None)
+
+    assert in_the_store() == sorted([name, name + ".meta"])
+
+
+# -- a record that is written and then cannot be kept ---------------------------------------------
+
+def a_record_that_cannot_be_kept_to_the_account(monkeypatch) -> None:
+    real = downloads.kept_files.secure_file
+
+    def not_kept(path):
+        if str(path).endswith(".meta"):
+            raise OSError(errno.EACCES, "Access is denied")
+        real(path)
+
+    monkeypatch.setattr(downloads.kept_files, "secure_file", not_kept)
+
+
+def test_a_download_whose_record_is_written_and_cannot_be_kept_leaves_no_record(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    a_record_that_cannot_be_kept_to_the_account(monkeypatch)
+
+    with pytest.raises(Refused) as refused:
+        of_build(build())
+
+    assert str(refused.value) == ("Nothing was written. fw.bin could not be kept on this "
+                                  "computer. The system said: Access is denied.")
+    assert in_the_store() == []
+
+
+def test_a_download_that_cannot_be_removed_does_not_keep_its_record_with_it(monkeypatch):
+    serve(monkeypatch, {FILE: BODY})
+    a_record_that_cannot_be_kept_to_the_account(monkeypatch)
+    remove = os.remove
+
+    def held(path):
+        if os.path.basename(path) == "fw.bin":
+            raise PermissionError(errno.EACCES, "Access is denied")
+        remove(path)
+
+    monkeypatch.setattr(downloads.os, "remove", held)
+
+    with pytest.raises(Refused):
+        of_build(build())
+
+    assert in_the_store() == ["fw.bin"]
+
+
+@pytest.mark.parametrize("kind", ["sha1", "sha512", "md5"])
+def test_a_digest_of_another_kind_than_sha256_is_not_listed(kind):
+    asset_of_a_release = {"size": 3, "digest": kind + ":" + "a" * 64}
+
+    assert downloads.what_a_release_lists(asset_of_a_release) == {"size": 3}

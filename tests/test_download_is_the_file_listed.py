@@ -125,3 +125,15 @@ def test_a_file_out_of_an_archive_is_not_held_against_the_archives_digest(monkey
                           digest=digest_of(buffer.getvalue())))
 
     assert Path(path).read_bytes() == b"THE APP"
+
+
+def test_a_file_whose_digest_differs_in_its_last_sign_only_is_refused(monkeypatch):
+    listed = digest_of(LISTED)
+    other = listed[:-1] + ("0" if listed[-1] != "0" else "1")
+    serve(monkeypatch, {FILE: LISTED})
+
+    with pytest.raises(Refused) as refused:
+        of_build(build(digest=other))
+
+    assert str(refused.value) == not_the_file("fw.bin")
+    assert in_the_store() == []
