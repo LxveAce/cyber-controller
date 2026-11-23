@@ -86,7 +86,8 @@ class Device:
     # statically declares nothing still surfaces wifi/ble once spoken. Empty until one lands.
     runtime_capabilities: "frozenset[str]" = frozenset()
     #: Live device telemetry from the same device_info (fw version, board, chip, ui, panel, the
-    #: ready/planned/attachable+unavailable ops tally + ops_attach, heap). Refreshed per poll.
+    #: ready/planned/attachable+unavailable ops tally + ops_attach, heap, and LxveOS's tx: whether
+    #: the build can transmit attacks at all). Refreshed per poll.
     telemetry: dict = field(default_factory=dict)
     #: Offensive-TX arm state a firmware reports over serial (an ``arm_state`` event from LxveOS
     #: ``arm``/``disarm``): "" (unknown / never reported), "safe", "pending", "armed", or
@@ -96,6 +97,9 @@ class Device:
     #: until it says it in this run of the app. Never written out, so a state read before a restart
     #: cannot pass for fresh: the board drops PENDING and ARMED on its own without a word.
     arm_state_at: float | None = None
+    #: Seconds the board gave for typing its code, with the arm line that said the state (None when
+    #: that line gave none). Not written out, as arm_state_at.
+    arm_window_s: int | None = None
     #: The most recent detector/watchlist alert this device reported (a parsed ``alert`` event's data:
     #: kind + its fields) and a session counter. A LxveOS detector firing (deauth attack, evil twin,
     #: tracker, watchlist hit, ...) would otherwise scroll past in the terminal; these let the device tab
@@ -118,7 +122,7 @@ class Device:
     #: device_info keys kept as telemetry — identifying status-line fields EXCEPT the
     #: raw caps bitmask + its decoded tokens (those drive runtime_capabilities instead).
     _TELEMETRY_KEYS = ("fw", "board", "chip", "ui", "panel", "ops", "ops_attach", "heap",
-                       "proto_version")
+                       "proto_version", "tx")
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -171,6 +175,8 @@ class Device:
         if not isinstance(state, str) or not state:
             return False
         self.arm_state_at = time.monotonic()
+        window = data.get("window")
+        self.arm_window_s = window if isinstance(window, int) and window > 0 else None
         if state == self.arm_state:
             return False
         self.arm_state = state
