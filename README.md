@@ -67,7 +67,7 @@ CC groups its work by the job you want to do. Support depends on the board, firm
 | **Flash firmware** | Choose a profile, resolve its download, and flash over the matching backend | esptool, qFlipper, ADB, SD-image writing, and the Realtek RTL8720 loader are in use; other backends have source/test coverage not yet validated on real silicon — check the [hardware test matrix](docs/HARDWARE-FIRMWARE-MATRIX.md) |
 | **Serial & device tools** | Protocol-aware serial monitor, per-device firmware selection, firmware-specific controls | Parser support does not mean every control is qualified on every board; use the current dashboard rather than the older Qt screens |
 | **Recon** | Scan networks you own or are authorized to test and keep the results: hosts, ports, services, a comparison of two scans, and an inventory | With your own Nmap installed, Recon runs it with the options you type, apart from three that clash with how results are kept. Without it, a built-in TCP connect scanner. A Marauder board can listen and scan a network it has joined; that part is tested with a simulated board and not yet confirmed on hardware. Nmap is not included. See the [Recon guide](docs/RECON.md) |
-| **Observe connected devices** | Devices share scan observations in the dashboard | An observation is not a completed device operation or a remote acknowledgement; durable BLE history and Mesh integration are still in progress |
+| **Observe connected devices** | Devices share scan observations in the dashboard | An observation is not a completed device operation or a remote acknowledgement; durable BLE history is still in progress, and the Meshtastic node's list and messages have no page yet (see the Meshtastic node row) |
 | **Meshtastic node** | A status card of the Meshtastic node the app has connected and identified: its name, number, and battery or external power. The app also reads the node's list of nodes and channels, keeps the messages sent and received while it runs, in memory, and sends a message from the node as yours | The card shows the node. The node list and the messages have no page yet. Region, preset, node counts and the time since the app last heard from the node are read but not shown on the card yet. The positions of other nodes are not shown, the mesh does not confirm delivery, and messages are gone when the app closes. It is not device qualification |
 | **Incidents workspace** | Import a locally selected `incidents.jsonl` report (the AntiHunter SD log format) and read a redacted, source-order summary | Local import only — no acquisition or network fetch; a redacted summary, never raw identifiers |
 | **Settings** | Live read and owner write-back of the real settings store, with save and reload feedback | Controller-tested |
@@ -221,7 +221,7 @@ The application includes authenticated web access, CSRF protection, restricted d
 Current development priorities include:
 
 - More complete device lifecycle and firmware-specific control paths in the current dashboard.
-- Durable BLE history and Mesh provider/UI integration.
+- Durable BLE history. A page for the Meshtastic node list and messages.
 - Packaged update transactions and platform startup testing.
 - Firmware artifact validation, offline payload coverage, maps and terminal improvements.
 
