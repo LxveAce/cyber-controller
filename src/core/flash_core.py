@@ -38,6 +38,7 @@ adds NO jamming functionality and enables nothing — it is plain firmware flash
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -3017,6 +3018,12 @@ def _is_suicide_bundle(manifest: Dict, profile: Optional["FirmwareProfile"] = No
     return False
 
 
+#: The name of the folder a bundle's images are staged in for a flash, before what ``tempfile``
+#: adds. It is one of the names of the folders of flashes (``flash_engine._SCRATCH_NAMES``), so
+#: that one that is left is removed a day later.
+STAGED_BUNDLE_FOLDER = "suicide_stage_"
+
+
 def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
                   baud: int = 921600, profile: Optional["FirmwareProfile"] = None) -> int:
     """Flash a pre-provisioned Suicide-Marauder bundle in ONE esptool write_flash.
@@ -3100,7 +3107,7 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
 
     # A file can change between verification and use. Stage private copies and check their
     # hashes against the manifest again before letting esptool read them.
-    staging = tempfile.mkdtemp(prefix="suicide_stage_")
+    staging = tempfile.mkdtemp(prefix=STAGED_BUNDLE_FOLDER)
     try:
         try:
             os.chmod(staging, 0o700)   # POSIX enforces these permission bits
@@ -3138,4 +3145,10 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
                             "write_flash", "-z", "--flash_size", "detect", *files)
         return _run_stream(argv, on_line)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            shutil.rmtree(staging)
+        except OSError:
+            # A scanner can hold a file open just after esptool read it.
+            logging.getLogger(__name__).warning(
+                "the folder %s of a flash could not be removed, and is left", staging,
+                exc_info=True)
