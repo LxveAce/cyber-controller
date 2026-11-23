@@ -185,7 +185,7 @@ def test_a_second_caller_at_the_same_moment_finds_no_file_and_takes_the_defaults
     assert loaded == [S._defaults_copy()] * 2
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
-    assert path not in S._NOT_TO_WRITE, "the second caller found the file gone and held the settings"
+    assert path not in S._NOT_TO_WRITE, "the second caller found the file gone and held settings"
     S.save_settings(loaded[0])
     assert path.is_file()
 
