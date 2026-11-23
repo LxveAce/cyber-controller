@@ -1,13 +1,6 @@
-"""Work on a board whose esptool the app ended, because it printed nothing for too long.
-
-esptool is stood in for, and with it the board: each run prints esptool's own lines and then
-ends with its code, or is cut. A stand-in cuts a run the way the runner does, with what the
-runner calls once it has ended a tool (``tool_process.ended_silent``). The real reading of a
-board (``flash_core.read_board``) reads the stand-in's lines.
-
-The lines are esptool's own: of 5.3.0 as installed (``cmds.py``, ``loader.py``) and of 4.7.0
-(``evidence/esptool-source``). No esptool is started and no port is opened, and the stores
-are those of the suite's throwaway home.
+"""Exercise read_board with simulated startup failures, silent timeouts and normal exits.
+Fixtures use esptool 4.7.0 and 5.3.0 output in a temporary store without launching esptool
+or opening ports.
 """
 from __future__ import annotations
 
@@ -255,3 +248,49 @@ def test_only_the_last_line_of_a_run_says_that_the_app_ended_it():
     assert flash_core.ended_said(["Connecting....", line]) == SILENT
     assert flash_core.ended_said([line, "[exit 0]"]) == ""
     assert flash_core.ended_said([]) == ""
+
+
+#: What the runner says and answers for a program the system would not start.
+NOT_STARTED = (["[error] [WinError 193] %1 is not a valid Win32 application"],
+               tool_process.NOT_STARTED)
+
+
+def test_a_flash_whose_esptool_could_not_be_started_wrote_nothing(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
+
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress)
+
+    message = "Nothing was written. The program esptool could not be started."
+    assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32")
+    assert esptool.said[-1] == (0, message)
+
+
+def test_a_backup_whose_esptool_could_not_be_started_was_not_made(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
+
+    outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
+
+    message = "No backup was made. The program esptool could not be started."
+    assert outcome == BackupOutcome(False, message=message, chip="esp32")
+    assert esptool.said[-1] == (0, message) and os.listdir(backup.folder()) == []
+
+
+def test_a_restore_whose_esptool_could_not_be_started_wrote_nothing(monkeypatch):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
+
+    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress)
+
+    message = "Nothing was written. The program esptool could not be started."
+    assert outcome == RestoreOutcome(False, message=message, wrote=False, chip="esp32")
+    assert esptool.said[-1] == (0, message)
+
+
+def test_an_erase_whose_esptool_could_not_be_started_did_not_begin(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
+
+    outcome = esptool.engine.erase_outcome(PORT, esptool.progress)
+
+    message = "Nothing was erased. The program esptool could not be started."
+    assert outcome == EraseOutcome(False, message=message, started=False, chip="esp32")
+    assert esptool.said[-1] == (0, message)
