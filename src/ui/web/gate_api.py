@@ -56,21 +56,33 @@ def refusals(view):
     return wrapped
 
 
+def from_loopback() -> bool:
+    """Whether the request came from this computer's own loopback address. A proxy on this
+    computer does too: :func:`made_here` says whether the request was made here."""
+    try:
+        return ip_address(request.remote_addr or "").is_loopback
+    except ValueError:
+        return False
+
+
+def made_here(behind_proxy: bool) -> bool:
+    """Whether the request was made at this computer: from its loopback address, with no
+    forwarded header. *behind_proxy* says a proxy is trusted to speak for other addresses.
+    Behind one, every request arrives from this computer, so none can be told to have been made
+    at it."""
+    return (from_loopback() and not behind_proxy
+            and not any(name in request.headers for name in _FORWARDED))
+
+
 def asked_here(local_only: bool, behind_proxy: bool,
                what: str = "The access gate is changed") -> None:
     """Refuse unless the request was made at this computer. It comes before everything else in
     a route: a device on the network must not reach the gate's failure count.
 
-    *local_only* says the app is open to this computer alone. *behind_proxy* says a proxy is
-    trusted to speak for other addresses. Behind one, every request arrives from this computer,
-    so none can be told to have been made at it.
+    *local_only* says the app is open to this computer alone. :func:`made_here` says what
+    *behind_proxy* means.
     """
-    try:
-        at_this_computer = ip_address(request.remote_addr or "").is_loopback
-    except ValueError:
-        at_this_computer = False
-    forwarded = any(name in request.headers for name in _FORWARDED)
-    if not (local_only and at_this_computer and not behind_proxy and not forwarded):
+    if not (local_only and made_here(behind_proxy)):
         raise _Refused(403, "not_here", f"{what} only at this computer: in the app's own window, "
                        "or in a browser on it while the app is open to this computer alone.")
 

@@ -5,9 +5,10 @@ the Flock box are places."""
 from __future__ import annotations
 
 import logging
-from ipaddress import ip_address
 
 from flask import Flask, Response, request
+
+from src.ui.web.gate_api import made_here
 
 log = logging.getLogger(__name__)
 
@@ -24,17 +25,13 @@ def _rule() -> str:
     return request.url_rule.rule if request.url_rule is not None else "(no route)"
 
 
-def where() -> str:
-    """Where the request was made, in the words a log line uses: "here" or "from the network".
-    Never the address."""
-    try:
-        here = ip_address(request.remote_addr or "").is_loopback
-    except ValueError:
-        here = False
-    return "here" if here else "from the network"
+def where(behind_proxy: bool) -> str:
+    """Where the request was made, in the words a log line uses: "here" when the access gate
+    takes it for made at this computer, otherwise "from the network". Never the address."""
+    return "here" if made_here(behind_proxy) else "from the network"
 
 
-def register(app: Flask) -> None:
+def register(app: Flask, *, behind_proxy: bool) -> None:
     # Werkzeug writes every request at INFO with the client's address, the path and the query. It
     # sets that level only on a logger that has none, so this one stands. Its warnings stay.
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
@@ -44,7 +41,8 @@ def register(app: Flask) -> None:
         # The page polls all the time. A request that ended well would push the lines that
         # matter out of the recent-log buffer, so it is written only when DEBUG is asked for.
         level = logging.INFO if response.status_code >= 400 else logging.DEBUG
-        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code, where())
+        log.log(level, "%s %s %s %s", _method(), _rule(), response.status_code,
+                where(behind_proxy))
         return response
 
     # Flask's own writes the path, with its values.

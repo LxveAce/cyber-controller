@@ -34,7 +34,6 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 
@@ -604,7 +603,7 @@ def create_app(
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
-    request_log.register(app)
+    request_log.register(app, behind_proxy=bool(trusted_proxy_ips))
 
     board_api.register(
         app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
@@ -905,11 +904,7 @@ def create_app(
     def desktop_auth():
         # A forwarded header never turns a remote peer into the local desktop. launch_web also
         # refuses any non-loopback bind carrying a bootstrap holder, including an opted-in LAN bind.
-        try:
-            local_peer = ip_address(request.remote_addr or "").is_loopback
-        except ValueError:
-            local_peer = False
-        if not local_peer:
+        if not gate_api.from_loopback():
             abort(404)
         result = _desktop_bootstrap.consume(str(request.args.get("token", "")))
         if result is BootstrapResult.ABSENT:
@@ -3600,7 +3595,8 @@ def create_app(
         """Reject any socket that is not from an authenticated session (current generation) with a valid
         CSRF/connection token. Returning False refuses the connection."""
         if not _socket_authed():
-            log.warning("Rejected unauthenticated WebSocket %s", request_log.where())
+            log.warning("Rejected unauthenticated WebSocket %s",
+                        request_log.where(bool(trusted_proxy_ips)))
             _audit_counted("ws_reject_unauth")
             return False
         # Coerce a non-dict handshake `auth` (client-controlled: could be a JSON string/array/number) to {}
@@ -3609,7 +3605,8 @@ def create_app(
         if not isinstance(auth, dict):
             auth = {}
         if not csrf_valid(session.get("csrf"), auth.get("csrf")):
-            log.warning("Rejected WebSocket with bad CSRF %s", request_log.where())
+            log.warning("Rejected WebSocket with bad CSRF %s",
+                        request_log.where(bool(trusted_proxy_ips)))
             _audit_counted("ws_reject_csrf")
             return False
         # Register this sid so a later rotation can actively disconnect it. Re-check the generation UNDER
@@ -3620,11 +3617,11 @@ def create_app(
         with _sids_lock:
             if not csrf_valid(creds.generation, sess_gen):
                 log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
-                            request_log.where())
+                            request_log.where(bool(trusted_proxy_ips)))
                 _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
-        log.info("WebSocket client authenticated %s", request_log.where())
+        log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
         log.debug("WebSocket client authenticated as %s", session.get("user"))
         return True
 
