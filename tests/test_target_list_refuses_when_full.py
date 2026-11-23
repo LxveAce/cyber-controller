@@ -78,3 +78,48 @@ def test_a_refused_target_reaches_no_rule():
 
     assert sent == []
     router.close()
+
+
+FULL = ("The target list is full: it keeps 5,000 targets. New ones are not added until some are "
+        "removed or the list is cleared.")
+
+
+def _said(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == cross_comm.__name__]
+
+
+def test_many_refusals_are_said_once(caplog):
+    pool, heard = _full_pool()
+    caplog.set_level("INFO", logger=cross_comm.__name__)
+
+    for n in range(5000, 5010):
+        pool.add(_ap(n))
+    pool.add(_ap(0, rssi=-20))
+    pool.add(_ap(5010))
+
+    assert heard.of("target.refused") == [{"limit": 5000}]
+    assert _said(caplog) == [FULL]
+
+
+def test_the_refusal_is_said_again_after_room_and_a_second_fill(caplog):
+    pool, heard = _full_pool()
+    caplog.set_level("INFO", logger=cross_comm.__name__)
+    pool.add(_ap(5000))
+
+    pool.remove(_ap(3).key)
+    pool.add(_ap(5001))
+    pool.add(_ap(5002))
+    pool.add(_ap(5003))
+
+    assert heard.of("target.refused") == [{"limit": 5000}, {"limit": 5000}]
+    assert _said(caplog) == [FULL, FULL]
+
+
+def test_the_refusal_is_published_with_the_list_let_go():
+    pool, _ = _full_pool()
+    seen: list[bool] = []
+    pool.bus.subscribe("target.refused", lambda _topic, _payload: seen.append(pool._lock.locked()))
+
+    pool.add(_ap(5000))
+
+    assert seen == [False]

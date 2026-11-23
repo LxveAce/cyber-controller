@@ -73,6 +73,8 @@ class EventBus:
 # could otherwise grow it until memory runs out. A full list refuses a new target and never drops
 # one a person may still act on: only a person removes a target.
 _MAX_TARGETS = 5000
+TARGETS_FULL = ("The target list is full: it keeps {:,} targets. New ones are not added until "
+                "some are removed or the list is cleared.")
 
 
 class TargetPool:
@@ -91,6 +93,7 @@ class TargetPool:
         self._lock = threading.Lock()
         self.bus = bus or EventBus()
         self._refused = 0  # new targets refused while the list was full
+        self._said_full = False  # the refusal was said, and the list has had no room since
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -122,6 +125,7 @@ class TargetPool:
             target was refused.
         """
         updated_payload: dict | None = None
+        refused = say = False
         if target.target_type is TargetType.BLE:
             # Keep pool storage independent of the parser/caller's mutable metadata. Later BLE reports
             # replace this record, so a reader holding an earlier row keeps its coherent source/signal/time.
@@ -161,11 +165,18 @@ class TargetPool:
                 self._targets.move_to_end(target.key)
             elif len(self._targets) >= _MAX_TARGETS:
                 self._refused += 1
-                return None
+                refused, say = True, not self._said_full
+                self._said_full = True
             else:
                 self._targets[target.key] = target
+                self._said_full = False
         # Publish OUTSIDE the lock: the non-reentrant pool lock must not be held across subscriber
         # callbacks, or a blocking subscriber that reads the pool would deadlock the reader thread.
+        if refused:
+            if say:
+                log.warning(TARGETS_FULL.format(_MAX_TARGETS))
+                self.bus.publish("target.refused", {"limit": _MAX_TARGETS})
+            return None
         if updated_payload is not None:
             self.bus.publish("target.updated", updated_payload)
             return False
