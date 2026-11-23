@@ -869,6 +869,14 @@ def test_another_partition_that_begins_where_a_sector_begins_after_the_app_is_le
         "factory", 0x10000, size, None)
 
 
+def test_a_partition_with_the_name_of_the_app_is_cut_into_as_any_other_is():
+    """Nothing makes the names of a hand-made table differ."""
+    listed = table(VectorPartition("factory", 0, 0, 0x10000, 0x10800),
+                   VectorPartition("factory", 1, 0x81, 0x20800, 0x1000))
+
+    assert isinstance(firmware_file.app_place(listed), firmware_file.NoPlace)
+
+
 def test_a_partition_listed_before_the_app_is_held_against_the_end_of_the_app_as_well():
     listed = table(VectorPartition("storage", 1, 0x81, 0x20800, 0x1000),
                    VectorPartition("factory", 0, 0, 0x10000, 0x10800))
