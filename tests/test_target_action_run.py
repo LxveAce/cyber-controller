@@ -10,10 +10,17 @@ import pytest
 from src.config import settings as app_settings
 from src.core import device_manager as dm_module
 from src.core import safety
-from src.core.action_resolver import run_target_action
+from src.core.action_resolver import ActionResolver, execute_action, run_target_action
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortGated
+from src.core.device_manager import (
+    DeviceManager,
+    NotIdentified,
+    Origin,
+    PortGated,
+    SendRefused,
+)
+from src.models.action import TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from tests.support.sim_gate import PROMPT
@@ -374,6 +381,33 @@ def test_a_run_with_no_bus_to_tell_still_sends(bench):
                             origin=Origin.PERSON, confirmed=True, settings=DEFAULTS)
 
     assert run.outcome == "sent" and board.wire == list(DEAUTH)
+
+
+# ── the run the Qt tabs make ──────────────────────────────────────────
+
+def _deauth_as_resolved(bench) -> TargetAction:
+    return next(action for action in ActionResolver(bench.dm).resolve(bench.found())["COM3"]
+                if action.name == "Deauth AP")
+
+
+def test_the_qt_run_sends_nothing_to_a_board_connected_in_its_place(bench):
+    board = bench.plug()
+    replacement = bench.swap_after_first_line(board)
+
+    with pytest.raises(SendRefused, match="is not the connection this was started on"):
+        execute_action(_deauth_as_resolved(bench), "COM3", bench.dm, origin=Origin.PERSON)
+
+    assert board.wire == ["select -a 3"]
+    assert replacement.wire == []
+
+
+def test_the_qt_run_says_no_for_a_board_whose_link_is_gone(bench):
+    board = bench.plug()
+    action = _deauth_as_resolved(bench)
+    board.disconnect()
+
+    assert execute_action(action, "COM3", bench.dm, origin=Origin.PERSON) is False
+    assert board.wire == []
 
 
 def test_what_became_of_a_run_cannot_be_changed_by_whoever_holds_it(bench):

@@ -226,7 +226,9 @@ def execute_action(
 
     Sends pre_commands first (e.g., select AP), then the main command, each through
     :meth:`DeviceManager.send_text`, which stamps the firmware's terminator and refuses a board
-    that may not be written to. Returns ``True`` if the command was sent.
+    that may not be written to. Every line is bound to the connection the run starts on, so a
+    command whose pre-command went to one board never goes to another connected in its place.
+    Returns ``True`` if the command was sent, ``False`` when the port has no live connection.
 
     Args:
         action: The resolved :class:`TargetAction` to execute.
@@ -237,22 +239,24 @@ def execute_action(
         origin: Who decided to run this action. The caller that took the request knows.
 
     Raises:
-        SendRefused: The board is at its Dead Man's Switch prompt, or this is the app's own
-            action and the board has not been identified. Nothing further is sent.
+        SendRefused: The board is at its Dead Man's Switch prompt, this is the app's own action
+            and the board has not been identified, or the port has another connection than the
+            one the run started on. Nothing further is sent.
     """
-    if device_manager.get_connection(device_port) is None:
+    binding = device_manager.bind(device_port)
+    if binding is None:
         log.warning("No active connection on %s", device_port)
         return False
 
     # Send pre-commands (e.g., "select -a 0")
     for pre_cmd in action.pre_commands:
         log.info("Pre-command -> %s: %s", device_port, pre_cmd)
-        device_manager.send_text(device_port, pre_cmd, origin=origin)
+        device_manager.send_text(device_port, pre_cmd, origin=origin, bound=binding)
         _echo_routed(device_port, pre_cmd)
 
     # Send main command
     log.info("Action -> %s: %s", device_port, action.command_template)
-    device_manager.send_text(device_port, action.command_template, origin=origin)
+    device_manager.send_text(device_port, action.command_template, origin=origin, bound=binding)
     _echo_routed(device_port, action.command_template)
 
     # Publish event if event_bus provided
