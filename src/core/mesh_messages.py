@@ -200,7 +200,7 @@ def _write(dm, port: str, backend, frame: bytes) -> str:
     """Write *frame* on the connection *backend* is attached to. Gives ``sent``, or ``uncertain``
     when the write failed in a way that does not say whether any of it reached the node."""
     conn = dm.get_connection(port)
-    if conn is None or getattr(conn, "mesh_backend", None) is not backend:
+    if getattr(conn, "mesh_backend", None) is not backend:
         raise MessageRefused("The connection on this port changed.")
     try:
         dm.send_bytes(port, conn, frame, origin=Origin.PERSON)
