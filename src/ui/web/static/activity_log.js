@@ -202,6 +202,7 @@
     rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
     capture_delete: d => "Deleted the capture" + named(d.key) + "." + (d.saved === false
       ? " It could not be saved, so it is back when the app starts again." : ""),
+    target_removed: d => "Removed the target" + named(d.key) + " from the list.",
   };
 
   function sent(d, how) {

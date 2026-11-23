@@ -141,6 +141,12 @@ test('a capture that is deleted has its words', () => {
     'the app starts again.');
 });
 
+test('a target that is removed by hand has its words', () => {
+  assert.equal(says('target_removed', { key: 'ap:02:00:00:00:00:01' }),
+    'Removed the target ap:02:00:00:00:00:01 from the list.');
+  assert.equal(says('target_removed', {}), 'Removed the target from the list.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');
