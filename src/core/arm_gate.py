@@ -29,11 +29,13 @@ CONFIRM_WINDOW_S = 30
 IDLE_DISARM_S = 120
 
 UNKNOWN = "The board has not said whether it is armed. Ask it."
-SAFE = "SAFE. The board refuses attacks until it is armed."
+# The board checks the gate when an attack starts, and a disarm stops nothing that runs.
+SAFE = ("SAFE. The board refuses a new attack until it is armed. Disarming does not end an attack "
+        "that is already running: stop it by its own command.")
 WAITING = ("Waiting for the code. Type the number the board printed after arm "
            "within {} seconds.")
 LAPSED = "The code has lapsed. The board is SAFE again. Ask for a new code."
-ARMED = ("ARMED. The board may transmit attacks until it is disarmed, "
+ARMED = ("ARMED. The board takes attacks until it is disarmed, "
          "or until it has sent none for 2 minutes.")
 ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes without an attack "
                "and does not say so. Ask it.")
