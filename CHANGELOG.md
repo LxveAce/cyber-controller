@@ -45,6 +45,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
+- An LxveOS board in `/api/devices` carries `tx` in its `telemetry`, from its status line: whether its build can transmit attacks at all.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -228,6 +229,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- LxveOS: a board that answers Disarm is shown as SAFE also when its event lines are off, as they are after every start. It stayed ARMED in the app.
+- LxveOS: after a wrong or late arm code the board is shown in the state it names, SAFE. It stayed waiting for a code in the app.
 
 ## [2.0.1] — 2026-09-04
 
