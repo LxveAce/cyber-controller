@@ -17,8 +17,10 @@ import os
 import pytest
 
 from src.core import node_crypto as nc
-from src.core import node_link
+from src.core import node_link, nodes_controller
+from src.core.device_manager import DeviceManager
 from src.core.node_link import NodeLink
+from src.core.nodes_controller import NodesController
 from src.core.serial_handler import ConnectionState
 from tests.node_firmware_model import NodeFirmwareModel
 
@@ -119,3 +121,27 @@ def test_the_relay_and_the_model_work_when_the_keys_are_the_ones_each_end_opens_
     ends.relay.from_the_air(from_node.seal(b"online"))
     assert ends.heard == ["online"]
     assert ends.link.authenticated_at is not None
+
+
+# ── the reason the app gives and what the two ends do cannot drift apart ─────────────────────────
+def ends_agree() -> bool:
+    """Whether a command from the host reaches the node and a line from the node reaches the host."""
+    pair = Ends()
+    pair.host_to_node()
+    pair.node_to_host()
+    return bool(pair.node.commands) and "online" in pair.heard
+
+
+def test_the_app_gives_the_firmware_reason_exactly_while_the_two_ends_disagree():
+    """When a change to the sketch or to NodeLink makes the ends agree, this fails until the reason that
+    the node firmware does not use the app's keys is taken out of REASONS."""
+    given = nodes_controller.KEYS_DIFFER in nodes_controller.REASONS
+    assert given == (not ends_agree())
+    why = NodesController(DeviceManager()).readiness()["why"]
+    assert (nodes_controller.KEYS_DIFFER in why) == given
+
+
+def test_the_two_ends_do_agree_when_the_host_uses_the_nodes_key_as_it_is(monkeypatch):
+    """The check above is not vacuous: it sees the ends agree once the host does not derive."""
+    monkeypatch.setattr(node_link, "_derive_dir_key", lambda key, label, node_id: bytes(key))
+    assert ends_agree()
