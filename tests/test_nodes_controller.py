@@ -402,8 +402,8 @@ def test_list_rows_reads_live_link_port(monkeypatch):
 
 
 WHY_TODAY = (
-    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node firmware "
-    "in firmware/node does not use the keys the app uses, so no message gets through."
+    "Wireless nodes cannot be used yet. The app cannot put a key into a node, and the node "
+    "firmware in firmware/node does not use the keys the app uses, so no message gets through."
 )
 
 
