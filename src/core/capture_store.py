@@ -19,8 +19,9 @@ import logging
 import os
 import threading
 import time
+from pathlib import Path
 
-from src.core import kept_files
+from src.core import install, kept_files
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
 
@@ -268,7 +269,9 @@ class CaptureStore:
                 if parent:
                     os.makedirs(parent, exist_ok=True)
                     if not self._folder_kept:
-                        kept_files.secure_dir(parent)
+                        # A folder the person named keeps the rights they gave it.
+                        if Path(parent).resolve().is_relative_to(install.config_dir().resolve()):
+                            kept_files.secure_dir(parent)
                         self._folder_kept = True
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(payload, f, indent=2)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core import capture_store, kept_files
+from src.core import capture_store, install, kept_files
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus
 from src.models.capture import CaptureRecord
@@ -340,7 +340,9 @@ def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, 
 
 
 def test_the_list_and_its_folder_are_kept_to_the_account(tmp_path, monkeypatch):
-    folder = tmp_path / "captures"
+    monkeypatch.setattr(install, "_CONFIG_DIR", tmp_path / ".cyber-controller")
+    monkeypatch.delenv("CC_CAPTURES_DIR")
+    folder = install.captures_dir()
     path = folder / "captures.json"
     folders: list[str] = []
     files: list[tuple[str, int]] = []
@@ -358,6 +360,21 @@ def test_the_list_and_its_folder_are_kept_to_the_account(tmp_path, monkeypatch):
 
     assert folders == [str(folder)]
     assert files == [(str(path), 1), (str(path), 2), (str(path), 4)]
+
+
+def test_a_folder_the_person_named_keeps_its_rights(tmp_path, monkeypatch):
+    folder = tmp_path / "a folder of the person's"
+    monkeypatch.setenv("CC_CAPTURES_DIR", str(folder))
+    folders: list[str] = []
+    monkeypatch.setattr(kept_files, "secure_dir", folders.append)
+    monkeypatch.setattr(kept_files, "secure_file", lambda _path: None)
+    path = install.captures_dir() / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+
+    store.add(_capture(1))
+
+    assert str(folder) not in folders
+    assert len(json.loads(path.read_text("utf-8"))) == 1
 
 
 def test_a_refusal_never_raises_into_the_caller():
