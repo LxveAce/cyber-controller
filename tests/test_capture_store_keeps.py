@@ -232,6 +232,40 @@ def test_a_row_that_cannot_be_read_is_kept_as_it_was_and_written_back(tmp_path):
     assert (again.count, again.state()["unread"]) == (2, 3)
 
 
+def test_a_file_the_system_will_not_open_is_not_written_to_this_run(tmp_path, monkeypatch):
+    path = tmp_path / "captures.json"
+    path.write_bytes(b"[]  the list as it was")
+    opened: list[tuple] = []
+
+    def refusing_open(name, mode="r", *args, **kwargs):
+        opened.append((name, mode))
+        if mode == "r":
+            raise PermissionError(13, "Access is denied", str(name))
+        return open(name, mode, *args, **kwargs)
+
+    monkeypatch.setattr(capture_store, "open", refusing_open, raising=False)
+    store = CaptureStore(persist_path=str(path))
+    assert store.add(_capture(1)) is True
+    store.mark_cracked(_capture(1).key, "made-up-for-a-test")
+
+    assert opened == [(str(path), "r")]
+    assert path.read_bytes() == b"[]  the list as it was"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["captures.json"]
+    assert store.count == 1
+    assert (store.state()["saved"], store.state()["problem"]) == (
+        False, "The saved capture list could not be opened, so nothing is written to it this "
+               "run. The system said: Access is denied.")
+
+
+def test_a_file_that_is_not_there_starts_a_list_with_nothing_to_say(tmp_path):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    assert (store.state()["saved"], store.state()["problem"]) == (True, "")
+
+    store.add(_capture(1))
+    assert len(json.loads(path.read_text("utf-8"))) == 1
+
+
 def test_a_refusal_never_raises_into_the_caller():
     bus = EventBus()
 

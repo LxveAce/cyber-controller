@@ -32,6 +32,8 @@ FULL = (f"The capture list is full: it keeps {MOST:,} captures. New captures are
         "until some are deleted.")
 UNREADABLE = ("The saved capture list could not be read. It was kept as {}, and a new list was "
               "started.")
+NOT_OPENED = ("The saved capture list could not be opened, so nothing is written to it this run. "
+              "The system said: {}.")
 NOT_SET_ASIDE = ("The saved capture list could not be read, and it could not be set aside, so "
                  "nothing is written to it this run. The system said: {}.")
 
@@ -191,11 +193,15 @@ class CaptureStore:
     def _load(self) -> None:
         """Read the saved list on construction. A file that is missing starts an empty list. A
         file that is not a list of rows is set aside before anything is written, and the list
-        starts empty: a broken file never stops the app from capturing anew."""
+        starts empty: a broken file never stops the app from capturing anew. A file the system
+        will not let be read is not written to this run."""
         try:
             with open(self._persist_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except OSError:
+        except FileNotFoundError:
+            return
+        except OSError as refused:
+            self._stop_saving(NOT_OPENED.format(refused.strerror))
             return
         except ValueError:
             data = None
