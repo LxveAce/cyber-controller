@@ -279,27 +279,86 @@ def test_a_rotation_into_a_full_folder_stops_admitting_and_counts_what_it_did_no
         assert len(_segment_names(d)) == 3
 
 
+class _HeldWrite:
+    """os.write that holds every call until the test lets go. ``inside`` is set when the writer is in
+    one, so the test goes on only once the writer is held, and the rows it then submits wait."""
+
+    def __init__(self, monkeypatch):
+        self.inside, self.release = threading.Event(), threading.Event()
+        real = os.write
+
+        def held(fd, data):
+            self.inside.set()
+            self.release.wait()
+            return real(fd, data)
+
+        monkeypatch.setattr(os, "write", held)
+
+
 def test_a_full_folder_counts_the_rows_that_wait_behind_the_one_that_found_it_full(
         tmp_path, monkeypatch):
     d = str(tmp_path / "store")
     lim = bj.JournalLimits(max_row_bytes=500, max_segment_bytes=1100, max_data_segments=1)
-    gate = threading.Event()
-    real_write = os.write
+    held = _HeldWrite(monkeypatch)
+    try:
+        with bj.BleJournal(persist_path=d, limits=lim) as j:
+            receipts = [j.submit(_fact(label="row-0"))]
+            assert held.inside.wait(30)             # the writer holds the first row
+            receipts += [j.submit(_fact(label=f"row-{i}")) for i in range(1, 30)]
+            held.release.set()
+            _drain(j)
+            c = j.counters()
+    finally:
+        held.release.set()
+    assert receipts.count("queued") == 30
+    assert c["confirmed"] + c["full_unwritten"] == 30
+    assert c["full_unwritten"] >= 20
 
-    def held_write(fd, data):
-        gate.wait(5.0)
-        return real_write(fd, data)
 
-    with bj.BleJournal(persist_path=d, limits=lim) as j:
-        monkeypatch.setattr(os, "write", held_write)
-        receipts = [j.submit(_fact(label=f"row-{i}")) for i in range(30)]
-        gate.set()
-        _drain(j)
-        monkeypatch.setattr(os, "write", real_write)
-        c = j.counters()
-        assert receipts.count("queued") == 30
-        assert c["confirmed"] + c["full_unwritten"] == 30
-        assert c["full_unwritten"] >= 20
+def test_the_rows_that_were_waiting_when_the_folder_was_found_full_do_not_count_against_the_queue(
+        tmp_path, monkeypatch):
+    d = str(tmp_path / "store")
+    probe = bj.JournalLimits()
+
+    def clock():                                     # a row's size must not vary with the time
+        return 1_700_000_000.123456
+
+    row_bytes = len(bj.build_row("0" * 16, 1, bj.BleJournal(clock=clock)._now_iso(),
+                                 _fact(label="r01"), probe)[1].encode("utf-8")) + 1
+    # One row fits a segment, a second does not. The queue holds the row the writer has and seven
+    # more, and refuses the next.
+    lim = bj.JournalLimits(max_row_bytes=row_bytes + 16, max_segment_bytes=row_bytes * 3 // 2,
+                           max_data_segments=2, max_queue_bytes=row_bytes * 8 + 100)
+
+    def fill(journal, first):
+        receipts = []
+        while True:
+            receipts.append(journal.submit(_fact(label=f"r{first + len(receipts):02d}")))
+            if receipts[-1] != "queued":
+                return receipts
+
+    held = _HeldWrite(monkeypatch)
+    try:
+        with bj.BleJournal(persist_path=d, limits=lim, clock=clock) as j:
+            assert j.submit(_fact(label="r01")) == "queued"
+            assert held.inside.wait(30)
+            assert fill(j, 2) == ["queued"] * 7 + ["rejected:queue_full"]
+            held.release.set()
+            _drain(j)
+            assert j.counters()["full"] is True and j.counters()["full_unwritten"] == 6
+            monkeypatch.undo()
+            _seen, over = _watch_the_writer_make_room(monkeypatch)
+            assert j.delete_segment(_segment_names(d)[0]) is True
+            assert over.wait(30)
+            assert j.counters()["full"] is False
+            monkeypatch.undo()
+            held = _HeldWrite(monkeypatch)
+            assert j.submit(_fact(label="r20")) == "queued"
+            assert held.inside.wait(30)
+            assert fill(j, 21) == ["queued"] * 7 + ["rejected:queue_full"]
+            held.release.set()
+    finally:
+        held.release.set()
 
 
 # ── a start in a full folder ──────────────────────────────────────────────────────────────────────
