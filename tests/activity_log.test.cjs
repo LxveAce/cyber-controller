@@ -474,20 +474,24 @@ test('the page gives the card its place, for every user, and reads it again when
 
 // -- a target action ---------------------------------------------------------------------------------
 
-test('a target action says what ran where, and how far a run that was cut off got', () => {
-  const ran = { port: 'COM7', target: 'ap:AA:BB:CC:DD:EE:01', name: 'Deauth AP',
-    command: 'select -a 3 ; attack -t deauth', offensive: true };
-  assert.equal(says('target_action', { ...ran, written: 2, of: 2 }),
-    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7.');
-  assert.equal(says('target_action', { ...ran, written: 1, of: 2 }),
-    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. Only 1 of 2 commands were sent.');
-  assert.equal(says('target_action', { ...ran, written: 1, of: 2, unknown: true }),
-    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. 1 of 2 commands were sent, and the app ' +
-    'cannot tell whether the next one reached the board.');
-  assert.equal(says('target_action', { ...ran, written: 0, of: 2, unknown: true }),
-    'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7. 0 of 2 commands were sent, and the app ' +
-    'cannot tell whether the next one reached the board.');
+test('a target action says what ran where, what went, and how far a run that was cut off got', () => {
+  const ran = { port: 'COM7', target: 'ap:AA:BB:CC:DD:EE:01', name: 'Deauth AP', offensive: true };
+  const where = 'Ran Deauth AP on ap:AA:BB:CC:DD:EE:01 through COM7';
+  const cannotTell = ' commands were sent, and the app cannot tell whether the next one reached the board: ';
+  assert.equal(says('target_action', { ...ran, command: 'select -a 3 ; attack -t deauth', written: 2, of: 2 }),
+    where + ': select -a 3 ; attack -t deauth.');
+  assert.equal(says('target_action', { ...ran, command: 'select -a 3', written: 1, of: 2 }),
+    where + ': select -a 3. Only 1 of 2 commands were sent.');
+  assert.equal(says('target_action', { ...ran, command: 'select -a 3', written: 1, of: 2,
+    not_known: 'attack -t deauth' }), where + ': select -a 3. 1 of 2' + cannotTell + 'attack -t deauth.');
+  assert.equal(says('target_action', { ...ran, command: '', written: 0, of: 2, not_known: 'select -a 3' }),
+    where + '. 0 of 2' + cannotTell + 'select -a 3.');
+  assert.equal(says('target_action', { ...ran, command: '', written: 0, of: 1, not_known: 'join -a 3 -p [removed]',
+    secret_removed: true }),
+    where + '. 0 of 1' + cannotTell + 'join -a 3 -p [removed]. A password was left out of this record.');
   assert.equal(says('target_action', {}), 'Ran an action.');
-  assert.equal(says('target_action', { name: 'Deauth AP', written: 1, unknown: true }), 'Ran Deauth AP.');
-  assert.equal(says('target_action', { name: 'Deauth AP', of: 2, unknown: true }), 'Ran Deauth AP.');
+  assert.equal(says('target_action', { name: 'Deauth AP', written: 1, not_known: 'attack -t deauth' }),
+    'Ran Deauth AP.');
+  assert.equal(says('target_action', { name: 'Deauth AP', of: 2, not_known: 'attack -t deauth' }),
+    'Ran Deauth AP.');
 });

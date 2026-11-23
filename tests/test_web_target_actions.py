@@ -730,7 +730,7 @@ def test_a_run_that_wrote_nothing_is_not_recorded(ws):
     assert records(ws) == []
 
 
-def test_a_run_cut_off_part_way_is_recorded_with_how_many_went(ws):
+def test_a_run_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
     conn = ws.board()
     ws.start()
     key = ws.found()
@@ -738,9 +738,27 @@ def test_a_run_cut_off_part_way_is_recorded_with_how_many_went(ws):
 
     ws.post("/api/targets/action", run_body(key, confirm=True))
 
+    assert conn.wire == ["select -a 3\n"]
     [record] = records(ws)
-    assert (record["written"], record["of"]) == (1, 2)
-    assert "unknown" not in record
+    assert (record["command"], record["written"], record["of"]) == ("select -a 3", 1, 2)
+    assert record["offensive"] is False, "only the selection went, and it transmits nothing"
+    assert "not_known" not in record
+
+
+def test_a_line_cut_off_before_it_went_is_not_judged_but_one_that_went_is(ws):
+    # Evil Portal's first line marks the network for the portal, which Marauder's own list of
+    # commands calls lab-only.
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    swap_after_first_line(ws, conn)
+    lines = ["evilportal -c setap 3", "evilportal -c start"]
+
+    ws.post("/api/targets/action", run_body(key, action="Evil Portal", lines=lines, confirm=True))
+
+    assert conn.wire == ["evilportal -c setap 3\n"]
+    [record] = records(ws)
+    assert (record["command"], record["offensive"]) == ("evilportal -c setap 3", True)
 
 
 def test_a_password_in_a_target_action_is_left_out_of_its_record(ws, monkeypatch):
@@ -760,19 +778,47 @@ def test_a_password_in_a_target_action_is_left_out_of_its_record(ws, monkeypatch
     assert "hunter2" not in str(ws.audit.records)
 
 
-@pytest.mark.parametrize("seen", [0, 1], ids=["at the first line", "at the second line"])
-def test_a_run_that_cannot_tell_is_recorded_as_not_known(ws, seen):
+def fail_every_line(conn, failure):
+    """The port fails the write of every line with *failure*."""
+    def write(_text):
+        raise failure
+    conn.write = write
+
+
+@pytest.mark.parametrize("seen, command, not_known, offensive", [
+    (0, "", "select -a 3", False),
+    (1, "select -a 3", "attack -t deauth", True),
+], ids=["at the first line", "at the second line"])
+def test_a_line_that_may_have_gone_is_recorded_apart_as_not_known(
+        ws, seen, command, not_known, offensive):
     conn = ws.board()
     ws.start()
     key = ws.found()
     if seen:
         fail_after_first_line(conn, OSError("The port went away"))
     else:
-        def write(_text):
-            raise OSError("The port went away")
-        conn.write = write
+        fail_every_line(conn, OSError("The port went away"))
 
     assert ws.post("/api/targets/action", run_body(key, confirm=True)).status_code == 502
 
     [record] = records(ws)
-    assert (record["written"], record["of"], record["unknown"]) == (seen, 2, True)
+    assert (record["command"], record["not_known"]) == (command, not_known)
+    assert (record["written"], record["of"], record["offensive"]) == (seen, 2, offensive)
+
+
+def test_a_password_in_a_line_that_may_have_gone_is_left_out_of_its_record(ws, monkeypatch):
+    with_table(monkeypatch, TargetAction("Join", "join -a {index} -p hunter2",
+                                         "Join this network", ActionCategory.UTILITY))
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    fail_every_line(conn, OSError("The port went away"))
+
+    answer = ws.post("/api/targets/action", {"target": key, "port": "COM7", "action": "Join",
+                                             "lines": ["join -a 3 -p hunter2"]})
+
+    assert answer.status_code == 502
+    [record] = records(ws)
+    assert (record["command"], record["not_known"]) == ("", "join -a 3 -p [removed]")
+    assert record["secret_removed"] is True
+    assert "hunter2" not in str(ws.audit.records)

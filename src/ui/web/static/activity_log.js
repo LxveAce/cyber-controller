@@ -200,10 +200,13 @@
     qflipper_control: d => "qFlipper was told to" + named(d.op) + ".",
     rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
     rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
-    target_action: d => "Ran " + (said(d.name) || "an action") + named(d.target, " on ") + named(d.port, " through ") + "." +
+    target_action: d => "Ran " + (said(d.name) || "an action") + named(d.target, " on ") + named(d.port, " through ") +
+      named(d.command, ": ") + "." +
       (count(d.written) === null || count(d.of) === null ? "" :
-        d.unknown === true ? " " + d.written + " of " + d.of + " commands were sent, and the app cannot tell whether the next one reached the board." :
-          d.written < d.of ? " Only " + d.written + " of " + d.of + " commands were sent." : ""),
+        said(d.not_known) ? " " + d.written + " of " + d.of + " commands were sent, and the app cannot tell whether the next one reached the board: " +
+          said(d.not_known) + "." :
+          d.written < d.of ? " Only " + d.written + " of " + d.of + " commands were sent." : "") +
+      (d.secret_removed === true ? " A password was left out of this record." : ""),
   };
 
   function sent(d, how) {

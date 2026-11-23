@@ -25,6 +25,7 @@ from flask import jsonify, request, session
 
 from src.core import safety
 from src.core.action_resolver import ActionRun, OfferedAction, PortActions, run_target_action
+from src.core.command_secrets import without_secrets
 from src.core.device_manager import Origin
 
 #: The longest target key taken. A key is a kind and an address, and far shorter.
@@ -78,6 +79,31 @@ def run_wrong(data: dict, max_line: int) -> str:
     return ""
 
 
+def reached(run: ActionRun) -> tuple[str, ...]:
+    """The lines of *run* that went to the board or may have: the ones the app saw written,
+    and, when the run cannot tell, the one it stopped at."""
+    return run.lines[:run.written + 1 if run.outcome == "unknown" else run.written]
+
+
+def transmits(run: ActionRun, firmware: str) -> bool:
+    """Whether what *run* put on the board, or may have, transmits. Once the last line went, or
+    may have, that is the action's own danger. Before it, each line is read as a command typed
+    to a board running *firmware* is."""
+    lines = reached(run)
+    if len(lines) == len(run.lines):
+        return bool(run.danger)
+    return any(safety.command_danger(line, firmware) for line in lines)
+
+
+def not_known(run: ActionRun) -> dict:
+    """The line of *run* that may have reached the board, without a password in it, as its
+    record holds it, or nothing when the app saw every line it wrote go."""
+    if run.outcome != "unknown":
+        return {}
+    line, removed = without_secrets(run.lines[run.written])
+    return {"not_known": line, "secret_removed": True} if removed else {"not_known": line}
+
+
 def _action(action: OfferedAction) -> dict:
     return {
         "name": action.name,
@@ -104,12 +130,14 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              known_port: Callable[[str], bool], busy: Callable[[str], bool],
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
-             gated: Callable[[str], tuple[int, dict]], max_line: int) -> None:
+             gated: Callable[[str], tuple[int, dict]], max_line: int,
+             firmware_of: Callable[[str], str]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
     device layer, or ``None``. *audit_command* records what went to a board, without a password
     in it. *busy* says whether a flash holds a port. *confirmed* reads the consent of a request,
     *confirm_body* says what is asked, and *gated* answers for a board at its Dead Man's Switch
-    prompt, as every web send does."""
+    prompt, as every web send does. *firmware_of* names the firmware a command typed to a port
+    is read with."""
 
     def layer():
         """The device layer, or the answer that says why there is none to act with."""
@@ -178,11 +206,11 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         run = run_target_action(
             found.dm, target, port, data["action"], lines=data["lines"], origin=Origin.PERSON,
             confirmed=confirmed(data), settings=load_settings(), busy=busy, bus=found.bus)
-        # A line whose write the app cannot be sure of may be on the board, so it is recorded.
-        if run.written or run.outcome == "unknown":
-            unknown = {"unknown": True} if run.outcome == "unknown" else {}
-            audit_command("target_action", as_one(run.lines), user=session.get("user"),
-                          port=port, target=target.key, name=run.name,
-                          offensive=bool(run.danger), written=run.written, of=len(run.lines),
-                          **unknown)
+        # A line whose write the app cannot be sure of may be on the board, so it is recorded,
+        # apart from the lines that went.
+        if reached(run):
+            audit_command("target_action", as_one(run.lines[:run.written]),
+                          user=session.get("user"), port=port, target=target.key,
+                          name=run.name, offensive=transmits(run, firmware_of(port)),
+                          written=run.written, of=len(run.lines), **not_known(run))
         return answer(run, found.dm.gate(port) is not None)

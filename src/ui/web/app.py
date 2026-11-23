@@ -625,7 +625,8 @@ def create_app(
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
-        gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN)
+        gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
+        firmware_of=lambda port: _firmware_of(port))
 
     # A sink that only takes records (a test's stand-in) is no log that can be shown.
     activity_api.register(
