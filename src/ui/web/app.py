@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
@@ -219,11 +220,17 @@ def create_app(
     ble_history=None,
     mesh_snapshot_provider=None,
     recon=None,
+    clock: Callable[[], float] | None = None,
 ) -> tuple[Flask, SocketIO]:
     """Return the Flask app and SocketIO server.
 
     The caller supplies and closes the manual update service (*availability*). Without it,
     version reads still work but checks do not. Requests never create or start a checker.
+
+    Sign-in and request limits use *clock* or the monotonic clock so tests can control the
+    windows independently of machine speed. A test *field* factory takes FieldContext keywords,
+    including the app's auth and CSRF decorators. *capture_store* is the optional CaptureStore
+    shared with the hub.
 
     ``capture_store`` (optional): the shared CaptureStore from the cross-comm spine. Threaded so
     the CRACK captures surface can read it once wired; ``None`` keeps every existing caller (and
@@ -294,8 +301,8 @@ def create_app(
                           else DesktopBootstrap(desktop_token))
 
     creds, _generated = resolve_web_credentials(log, _desktop_bootstrap.credential)
-    login_limiter = RateLimiter(max_events=8, window_seconds=60.0)
-    cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0)
+    login_limiter = RateLimiter(max_events=8, window_seconds=60.0, clock=clock)
+    cmd_limiter = RateLimiter(max_events=60, window_seconds=10.0, clock=clock)
 
     # In-process callers need the live generation. Never serialize this object into a response.
     app.extensions["cc_web_credentials"] = creds
