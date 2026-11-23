@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 import pytest
@@ -505,3 +506,154 @@ def test_a_port_that_has_another_connection_now_is_not_written_to():
     del rig.dm.connections[PORT]
     assert refused(rig) == "The connection on this port changed. Nothing was sent."
     assert rig.dm.attempts == 0
+
+
+def test_what_went_out_is_kept_and_handed_back_with_its_words():
+    rig = a_rig()
+    done = rig.send("hello everyone")
+    kept = rig.store.messages(PORT)["messages"]
+    assert kept == [{
+        "id": done["id"], "port": PORT, "direction": "out", "at": 1_700_000_000,
+        "to_num": mp.BROADCAST_NUM, "to_id": "broadcast", "direct": False, "channel": 0,
+        "text": "hello everyone", "state": "sent", "session_id": rig.backend.session_id,
+    }]
+    assert done == {**kept[0], "words": "Sent to the node. The mesh does not confirm delivery."}
+
+
+def test_a_direct_message_is_kept_with_the_node_and_the_channel_it_was_for():
+    rig = a_rig()
+    rig.send("just you", channel=1, to=PEER)
+    [kept] = rig.store.messages(PORT)["messages"]
+    assert (kept["to_num"], kept["to_id"], kept["direct"], kept["channel"]) == (
+        PEER, "!1ba746ac", True, 1)
+
+
+def test_a_message_that_went_out_sits_in_the_list_among_those_that_came_in():
+    rig = a_rig()
+    rig.store.heard(an_event(text="first in"))
+    rig.send("then out")
+    rig.store.heard(an_event(packet_id=9, text="then in"))
+    seen = rig.store.messages(PORT)["messages"]
+    assert [(m["direction"], m["text"]) for m in seen] == [
+        ("in", "first in"), ("out", "then out"), ("in", "then in")]
+
+
+def test_a_write_that_fails_for_another_reason_is_kept_as_uncertain():
+    rig = a_rig()
+    rig.dm.raises = OSError("the port went away")
+    done = rig.send("did it go")
+    assert done["state"] == "uncertain"
+    assert done["words"] == "The app cannot tell whether the message reached the node."
+    [kept] = rig.store.messages(PORT)["messages"]
+    assert (kept["state"], kept["text"], kept["direction"]) == ("uncertain", "did it go", "out")
+    assert rig.dm.attempts == 1
+
+
+def test_a_list_one_short_of_full_takes_a_send_and_is_then_full():
+    rig = a_rig(limit=2)
+    rig.store.heard(an_event(packet_id=1))
+    rig.send()
+    assert rig.store.messages(PORT)["kept"] == 2
+    assert rig.store.heard(an_event(packet_id=2)) is None
+    with pytest.raises(MessageRefused, match=r"full \(2 messages\)"):
+        rig.send()
+    assert len(rig.dm.writes) == 1
+
+
+def test_a_refused_write_leaves_no_message_and_keeps_its_place_free():
+    rig = a_rig(limit=1)
+    rig.dm.raises = PortGated(PORT)
+    refused(rig)
+    rig.dm.raises = SendRefused("no")
+    refused(rig)
+    rig.dm.raises = None
+    assert rig.send()["state"] == "sent"
+    assert rig.store.messages(PORT)["kept"] == 1
+
+
+def test_a_message_that_comes_in_while_one_is_written_cannot_take_its_place():
+    rig = a_rig(limit=1)
+    during: list = []
+    rig.dm.before_write = lambda: during.append(rig.store.heard(an_event()))
+    rig.send("goes out")
+    assert during == [None]
+    seen = rig.store.messages(PORT)
+    assert [m["text"] for m in seen["messages"]] == ["goes out"]
+    assert seen["not_kept"] == 1
+
+
+def test_nothing_of_a_message_reaches_a_log_or_an_exception(caplog):
+    caplog.set_level("DEBUG")
+    rig = a_rig()
+    secret = "a private sentence"
+    rig.dm.raises = OSError("the port went away")
+    rig.send(secret)
+    rig.dm.raises = PortGated(PORT)
+    with pytest.raises(MessageRefused) as caught:
+        rig.send(secret)
+    assert secret not in str(caught.value) and secret not in caplog.text
+    assert not caplog.records
+
+
+def test_a_thousand_sends_and_a_thousand_arrivals_at_once_lose_and_miscount_nothing():
+    rig = a_rig(limit=5000)
+    gate = threading.Barrier(2)
+    failures: list = []
+
+    def arrive():
+        gate.wait()
+        for n in range(1, 1001):
+            if rig.store.heard(an_event(packet_id=n, text=f"in {n}")) is None:
+                failures.append(("not kept", n))
+
+    def go_out():
+        gate.wait()
+        for n in range(1000):
+            try:
+                rig.send(f"out {n}")
+            except MessageRefused as refusal:
+                failures.append((str(refusal), n))
+
+    threads = [threading.Thread(target=arrive), threading.Thread(target=go_out)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = rig.store.messages(PORT)
+    assert failures == []
+    assert (seen["kept"], seen["not_kept"]) == (2000, 0)
+    assert len({m["id"] for m in seen["messages"]}) == 2000
+    assert sorted(int(m["text"][3:]) for m in seen["messages"] if m["direction"] == "in") == list(
+        range(1, 1001))
+    assert len(rig.dm.writes) == 1000
+
+
+def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit():
+    rig = a_rig(limit=1000)
+    gate = threading.Barrier(2)
+    outcomes = {"in": 0, "out": 0, "refused": 0}
+
+    def arrive():
+        gate.wait()
+        for n in range(1, 1001):
+            outcomes["in"] += rig.store.heard(an_event(packet_id=n)) is not None
+
+    def go_out():
+        gate.wait()
+        for _ in range(1000):
+            try:
+                rig.send()
+                outcomes["out"] += 1
+            except MessageRefused:
+                outcomes["refused"] += 1
+
+    threads = [threading.Thread(target=arrive), threading.Thread(target=go_out)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = rig.store.messages(PORT)
+    assert seen["kept"] == 1000 == outcomes["in"] + outcomes["out"]
+    assert seen["not_kept"] == 1000 - outcomes["in"]
+    assert outcomes["refused"] == 1000 - outcomes["out"]
+    assert len(rig.dm.writes) == outcomes["out"]
