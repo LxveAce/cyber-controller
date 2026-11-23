@@ -292,3 +292,104 @@ def test_a_stand_in_cuts_a_run_the_way_the_runner_does():
 
     assert tool_process.ended_silent(lines.append, "esptool", 300) is tool_process.SILENT
     assert lines == ["[ended] esptool printed nothing for 5 minutes, so the app ended it."]
+
+
+# -- the two routes that run a tool inside the request --------------------------------------------
+
+PASSWORD = "s3cr3t-pw"
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    """The real app, signed in, and its CSRF token."""
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.core.device_manager import DeviceManager
+    from src.core.flash_engine import FlashEngine
+    from src.security.web_auth import new_csrf_token
+    from src.ui.web.app import create_app
+
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["authenticated"] = True
+        session["cred_gen"] = client.application.extensions["cc_web_credentials"].generation
+        session["csrf"] = new_csrf_token()
+        client.csrf = session["csrf"]
+    return client
+
+
+def test_a_flipper_operation_that_hangs_ends_the_request_with_its_answer(bounded, client,
+                                                                         monkeypatch):
+    """qFlipper-cli waits for a Flipper with no limit of its own, and the request with it."""
+    from src.core import qflipper_tool
+
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda: qflipper_tool.QFlipperTools(sys.executable, None, "PATH"))
+    monkeypatch.setattr(qflipper_tool, "build_erase_argv",
+                        lambda cli: [cli, "-c", "print('Waiting for devices...'); " + SLEEPS])
+
+    answer = bounded(lambda: client.post("/api/qflipper/control", headers={
+        "X-CSRF-Token": client.csrf}, json={"op": "erase", "confirm": True}))
+
+    body = answer.get_json()
+    assert answer.status_code == 200
+    assert (body["ok"], body["op"], body["rc"]) == (False, "erase", -1)
+    assert body["log"][1:] == [
+        "Waiting for devices...", f"[ended] {PYTHON} printed nothing for 1 second, so the app "
+        "ended it."]
+
+
+def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, client, monkeypatch,
+                                                                  tmp_path):
+    """The Rayhunter installer was read inside the request with no limit, and the page said
+    "Installing..." for good. The Python here runs a script named as the installer's first
+    word, so that it is handed the same words the installer is."""
+    from src.core.backends import adb_backend
+
+    monkeypatch.setattr(tool_process, "TOOL_SILENCE", 1.0)
+    monkeypatch.setattr(adb_backend, "find_installer", lambda *args, **kw: sys.executable)
+    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {"conflict": False})
+    (tmp_path / "orbic").write_text("print('Logging in...', flush=True)\n" + SLEEPS,
+                                    encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    answer = bounded(lambda: client.post("/api/rayhunter/install", headers={
+        "X-CSRF-Token": client.csrf}, json={"admin_password": PASSWORD,
+                                            "admin_ip": "192.168.1.1"}))
+
+    body = answer.get_json()
+    assert answer.status_code == 200 and (body["ok"], body["rc"]) == (False, -1)
+    assert body["log"][1:] == [
+        "Logging in...", f"[ended] {PYTHON} printed nothing for 1 second, so the app ended it.",
+        "[error] rayhunter installer exited -1 - not installed"]
+    assert body["log"][0] == ("$ " + sys.executable + " orbic --admin-ip 192.168.1.1 "
+                              "--admin-username admin --admin-password ***"), (
+        "one prompt, and the password masked")
+    assert PASSWORD not in str(body)
+
+
+@pytest.mark.parametrize("ends", ["raise SystemExit(0)", "raise SystemExit(3)"])
+def test_an_installer_that_ends_by_itself_answers_as_before(ends, tmp_path):
+    from src.core.backends import adb_backend
+
+    lines: list = []
+    code = adb_backend._default_installer_runner(
+        [sys.executable, "-c", f"print('done'); {ends}", "--admin-password", PASSWORD],
+        lines.append)
+
+    assert code == int(ends[-2]) and lines[1:] == ["done"]
+    assert PASSWORD not in str(lines)
+
+
+def test_an_installer_that_could_not_be_started_answers_as_before(tmp_path):
+    from src.core.backends import adb_backend
+
+    lines: list = []
+
+    assert adb_backend._default_installer_runner(
+        [str(tmp_path / "no-installer.exe"), "--admin-password", PASSWORD], lines.append) == 1
+    assert lines[1].startswith("[error] ") and PASSWORD not in str(lines)

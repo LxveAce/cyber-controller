@@ -34,6 +34,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import requests
 
+from src.core import tool_process
+
 Line = Callable[[str], None]
 
 _UA = {"User-Agent": "universal-flasher"}
@@ -1161,18 +1163,14 @@ def _atomic_promote(staging: str, dest: str) -> None:
 
 
 def _default_installer_runner(argv: List[str], on_line: Line) -> int:
-    """Stream the installer's output; the argv is logged with the admin password masked."""
-    on_line("$ " + _redacted_cmdline(argv))
-    try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, text=True, bufsize=1)
-    except OSError as exc:
-        on_line("[error] could not launch the rayhunter installer: " + str(exc))
-        return 1
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        on_line(line.rstrip("\r\n"))
-    return proc.wait()
+    """Stream the installer's output; the argv is logged with the admin password masked.
+
+    An installer that prints nothing for as long as the app lets any tool is ended with what
+    it started, and the run answers -1. One that could not be started answers 1.
+    """
+    code = tool_process.run(argv, on_line, echo=_redacted_cmdline(argv),
+                            name=os.path.basename(argv[0]), silence=tool_process.TOOL_SILENCE)
+    return 1 if code is tool_process.NOT_STARTED else code
 
 
 def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str = "192.168.1.1",
