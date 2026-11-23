@@ -13,8 +13,10 @@ import pytest
 
 from src.core import capture_store, install, kept_files
 from src.core.capture_store import CaptureStore
-from src.core.cross_comm import EventBus
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.target_ingest import TargetIngestor
 from src.models.capture import CaptureRecord
+from src.protocols.base import ParsedEvent
 from src.security import win_acl
 
 
@@ -133,6 +135,31 @@ def test_a_full_list_says_it_is_full_and_counts_every_capture_it_did_not_keep():
     store.add(_capture(0))
 
     assert (store.state()["kept"], store.state()["refused"]) == (capture_store.MOST, 3)
+
+
+def test_a_capture_reported_again_while_the_list_is_full_is_counted_once():
+    store = _full_store()
+
+    for _ in range(3):
+        assert store.add(_capture(capture_store.MOST)) is None
+
+    assert store.state()["refused"] == 1
+
+
+def test_the_file_of_a_handshake_a_full_list_refused_goes_to_no_other_row(monkeypatch):
+    monkeypatch.setattr(capture_store, "MOST", 2)
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="", capture_type="eapol", pcap_path="first.pcap"))
+    store.add(_capture(1))
+    ingestor = TargetIngestor(TargetPool(store.bus), captures=store)
+
+    ingestor._route(ParsedEvent(event_type="handshake_captured",
+                                data={"bssid": _capture(2).bssid}, raw="HS"), "COM7")
+    ingestor._route(ParsedEvent(event_type="pcap_saved", data={"path": "second.pcap"},
+                                raw="PCAP"), "COM7")
+
+    assert store.get("eapol:").pcap_path == "first.pcap"
+    assert (store.count, store.state()["refused"]) == (2, 1)
 
 
 def test_a_list_one_short_of_full_is_not_full():
@@ -376,6 +403,24 @@ def test_a_save_that_fails_is_said_once_and_the_next_that_works_clears_it(
     failing[0] = True
     store.add(_capture(4))
     assert said == [{"problem": SAVE_FAILED}, {"problem": SAVE_FAILED}]
+
+
+@pytest.mark.parametrize("error, said", [
+    (OSError("blocked by a program that watches files"), "blocked by a program that watches files"),
+    (OSError(), "OSError")])
+def test_a_reason_the_system_gave_no_words_for_is_never_none(tmp_path, monkeypatch, error, said):
+    def refused(*_args, **_kwargs):
+        raise error
+
+    store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
+    monkeypatch.setattr(capture_store.os, "replace", refused)
+    store.add(_capture(1))
+    assert f"The system said: {said}." in store.state()["problem"]
+
+    path = tmp_path / "another.json"
+    path.write_bytes(b"[]")
+    monkeypatch.setattr(capture_store, "open", refused, raising=False)
+    assert f"The system said: {said}." in CaptureStore(persist_path=str(path)).state()["problem"]
 
 
 def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, monkeypatch):

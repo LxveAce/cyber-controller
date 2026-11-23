@@ -43,6 +43,12 @@ NOT_SET_ASIDE = ("The saved capture list could not be read, and it could not be 
                  "nothing is written to it this run. The system said: {}.")
 
 
+def _said(error: OSError) -> str:
+    """What the system said of *error*, without a path: its own words, or for an error that
+    has none, what it was raised with or else its kind."""
+    return error.strerror or str(error) or type(error).__name__
+
+
 class CaptureStore:
     """Thread-safe shared store of captured handshakes/PMKIDs (mirrors :class:`TargetPool`)."""
 
@@ -50,9 +56,9 @@ class CaptureStore:
         self._captures: dict[str, CaptureRecord] = {}
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
-        # New captures not kept because the list was full, and whether that was said since the
-        # list last had room.
-        self._refused = 0
+        # The keys of new captures not kept because the list was full, each once however often
+        # it was reported, and whether that was said since the list last had room.
+        self._refused: set[str] = set()
         self._full_said = False
         # Rows of the saved file that could not be read: never shown, written back as they were.
         self._unread: list = []
@@ -94,7 +100,8 @@ class CaptureStore:
         the person has to know about its file, in words ("" when nothing)."""
         with self._lock:
             kept = len(self._captures)
-            return {"kept": kept, "limit": MOST, "refused": self._refused, "full": kept >= MOST,
+            return {"kept": kept, "limit": MOST, "refused": len(self._refused),
+                    "full": kept >= MOST,
                     "unread": len(self._unread), "saved": self._saved,
                     "problem": self._save_problem or self._problem}
 
@@ -116,7 +123,7 @@ class CaptureStore:
                 existing.update_from(record)
                 updated_payload = existing.to_dict()
             elif len(self._captures) >= MOST:
-                self._refused += 1
+                self._refused.add(record.key)
                 say_it, self._full_said = not self._full_said, True
             else:
                 self._captures[record.key] = record
@@ -215,7 +222,7 @@ class CaptureStore:
         except FileNotFoundError:
             return
         except OSError as refused:
-            self._stop_saving(NOT_OPENED.format(refused.strerror))
+            self._stop_saving(NOT_OPENED.format(_said(refused)))
             return
         except ValueError:
             data = None
@@ -261,7 +268,7 @@ class CaptureStore:
                 aside = f"{root}.unreadable-{stamp}-{count}{ending}"
             os.rename(self._persist_path, aside)
         except OSError as refused:
-            self._stop_saving(NOT_SET_ASIDE.format(refused.strerror))
+            self._stop_saving(NOT_SET_ASIDE.format(_said(refused)))
             return
         kept_files.secure_file(aside)
         self._problem = UNREADABLE.format(os.path.basename(aside))
@@ -310,12 +317,12 @@ class CaptureStore:
                 if tmp:
                     with contextlib.suppress(OSError):
                         os.remove(tmp)
-                problem = SAVE_FAILED.format(failed.strerror)
+                problem = SAVE_FAILED.format(_said(failed))
                 with self._lock:
                     first, self._saved, self._save_problem = self._saved, False, problem
                 if first:
                     log.warning("The capture list could not be saved to %s: %s",
-                                self._persist_path, failed.strerror)
+                                self._persist_path, _said(failed))
                     self.bus.publish("capture.save_failed", {"problem": problem})
                 return
             with self._lock:

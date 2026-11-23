@@ -726,11 +726,11 @@ class TargetIngestor:
         if et == "pcap_saved":
             path = str(d.get("path", "")).strip()
             recent_key = self._recent_capture.get(port)
-            if (recent_key and self._captures is not None
-                    and self._captures.get(recent_key) is not None):
+            if recent_key and self._captures is not None:
                 # Attach the file to the capture it belongs to (the handshake that just preceded it
                 # on this port). One-shot: pop the key so a LATER unrelated pcap can't clobber this
                 # record's pcap_path, and use attach_file so the write doesn't bump times_seen.
+                # The file of a capture the list did not keep, or no longer holds, goes to no row.
                 self._captures.attach_file(recent_key, pcap_path=path)
                 self._recent_capture.pop(port, None)
                 return None
