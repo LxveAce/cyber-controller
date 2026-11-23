@@ -23,6 +23,7 @@ _COMMANDS = {"request": "arm", "status": "arm status", "disarm": "disarm"}
 _CODE = re.compile(r"[0-9]{1,10}")
 _CODE_MAX = 4294967295
 CODE_REFUSED = "The code is the number the board printed after arm: 1 to 10 digits."
+NO_SUCH_STEP = "There is no such step."
 
 # lxveos_arm.c: CONFIRM_WINDOW_US and ARM_TIMEOUT_US.
 CONFIRM_WINDOW_S = 30
@@ -45,15 +46,18 @@ SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
 
 
 def command_for(step: str, code: str | None = None) -> str:
-    """The line a board takes for one step. Only ``confirm`` takes a code, and only one the
-    board can read. Raises ``ValueError`` with words for a person otherwise."""
+    """The line a board takes for one of ``STEPS``. Only ``confirm`` takes a code, and only one
+    the board can read. Raises ``ValueError`` with words for a person otherwise."""
     if step == "confirm":
         if not (isinstance(code, str) and _CODE.fullmatch(code) and 0 < int(code) <= _CODE_MAX):
             raise ValueError(CODE_REFUSED)
         return f"arm {code}"
+    command = _COMMANDS.get(step)
+    if command is None:
+        raise ValueError(NO_SUCH_STEP)
     if code is not None:
         raise ValueError(CODE_REFUSED)
-    return _COMMANDS[step]
+    return command
 
 
 def supports_arm(firmware: str) -> bool:
