@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import ast
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -557,3 +559,41 @@ def test_the_names_that_reach_nothing_are_names_the_app_has():
     names, _unlisted, _stale = _programs_of_the_app()
 
     assert set(REACHES_NOTHING) <= set(names), sorted(set(REACHES_NOTHING) - set(names))
+
+
+# -- the drive of a board in bootloader mode -----------------------------------------------------
+
+#: The top folder of a drive that cannot be there.
+UF2_DRIVE = ("\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\" if sys.platform == "win32"
+             else "/media/NO-SUCH-DRIVE-FOR-A-TEST")
+
+
+def test_the_machine_has_no_drive_of_a_board_in_bootloader_mode():
+    """Whatever is plugged in, a flash finds no drive to copy a UF2 file to."""
+    from src.core.flash_engine import FlashEngine
+
+    assert FlashEngine()._uf2_candidate_volumes() == []
+
+
+def test_a_copy_to_the_top_folder_of_a_drive_is_refused(_no_card_of_this_machine, tmp_path):
+    """The one test that is meant to get as far as the copy. It names a drive that cannot be
+    there, and takes back what the guard noted."""
+    image = tmp_path / "fw.uf2"
+    image.write_bytes(b"\0" * 512)
+    target = os.path.join(UF2_DRIVE, "fw.uf2")
+
+    with pytest.raises(OSError, match="copies to no drive of this machine"):
+        shutil.copy2(image, target)
+
+    assert _no_card_of_this_machine == [target]
+    _no_card_of_this_machine.clear()
+
+
+def test_a_copy_into_a_folder_goes_as_always(tmp_path):
+    image = tmp_path / "fw.uf2"
+    image.write_bytes(b"UF2")
+    (tmp_path / "into").mkdir()
+
+    shutil.copy2(image, tmp_path / "into")
+
+    assert (tmp_path / "into" / "fw.uf2").read_bytes() == b"UF2"

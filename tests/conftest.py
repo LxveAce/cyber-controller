@@ -341,6 +341,45 @@ def _guard_serial_ports(record: dict) -> None:
     list_ports.comports = comports
 
 
+def _top_of_a_drive(folder: str) -> bool:
+    """Whether *folder* is the top folder of a drive: the root of a drive on Windows, and on
+    Linux and macOS anything in the folders where a removable drive is mounted, which is where
+    ``FlashEngine._uf2_candidate_volumes`` looks for one."""
+    if os.name == "nt":
+        return os.path.splitdrive(folder)[1] in ("\\", "/")
+    parts = Path(folder).parts
+    return parts[1:2] in (("media",), ("Volumes",)) or parts[1:3] == ("run", "media")
+
+
+def _guard_drive_copies(record: dict) -> None:
+    """Keep every flash off the drive of a board in bootloader mode, for the whole run.
+
+    Such a board shows itself as a drive with ``INFO_UF2.TXT`` in its top folder, and whatever
+    is copied there is written to the board. Here the machine has no such drive. A test that
+    needs one puts folders of its own in the place of ``_uf2_candidate_volumes``. A copy into the
+    top folder of a drive is refused all the same, before a byte is written, and the test fails
+    when it ends. ``shutil.copy`` copies through ``shutil.copyfile``. ``shutil.copy2`` copies
+    with the system's own call on Windows, so it is refused by itself.
+    """
+    from src.core.flash_engine import FlashEngine
+
+    FlashEngine._uf2_candidate_volumes = lambda self: []
+
+    def refusing(copy):
+        def guarded(src, dst, *args, **kwargs):
+            target = os.fsdecode(dst)
+            if os.path.isdir(target):
+                target = os.path.join(target, os.path.basename(os.fsdecode(src)))
+            if _top_of_a_drive(os.path.dirname(os.path.abspath(target))):
+                record["raw"].append(target)
+                raise OSError(f"the test suite copies to no drive of this machine: {target}")
+            return copy(src, dst, *args, **kwargs)
+
+        return guarded
+
+    shutil.copyfile, shutil.copy2 = refusing(shutil.copyfile), refusing(shutil.copy2)
+
+
 #: What each guard holds against a test, by the list it notes it in.
 _GUARDED = {
     "started": "started a tool that reaches a device",
@@ -363,6 +402,7 @@ def _device_guards() -> dict:
         record["unwatched"] = {kind: record[kind] for kind in _GUARDED}
         _guard_process_starts(record)
         _guard_serial_ports(record)
+        _guard_drive_copies(record)
         sys._cc_device_guards = record
     return record
 
