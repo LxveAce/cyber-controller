@@ -260,6 +260,12 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - LxveOS: a board that answers Disarm is shown as SAFE also when its event lines are off, as they are after every start. It stayed ARMED in the app.
 - LxveOS: after a wrong or late arm code the board is shown in the state it names, SAFE. It stayed waiting for a code in the app.
 - LxveOS: the arm state is read only from the board's own arm lines. A network named "disarmed" in a scan made an armed board show as SAFE, one named "ARMED" made a safe board show as armed, and a password typed into a portal could set any word as the state.
+- ESP32 Marauder: an access point is no longer offered Karma Clone. It sent the network's number to `karma -p`, which Marauder reads as a place in its list of probe requests, so the portal went up under a name nobody chose, or nothing happened. `karma -p` stays in Marauder's commands and the terminal.
+- ESP32 Marauder: Probe Flood marks the chosen network with `select -a` before it floods. It used to flood whatever had been marked before, or nothing. Like Deauth AP, it is offered only by the board that found the network.
+- ESP32 Marauder: Beacon Clone sends the network's name in quotes, so a name with a space is added whole and not cut at the space. A name with a quote in it cannot be quoted for Marauder, and Beacon Clone is not offered for it. Its words say that it adds the name to the board's list and then spams every name in that list, including the ones added before.
+- ESP32 Marauder: Deauth AP, Probe Flood and the client's deauth say that Marauder's `select` switches a network's mark, so a network marked before is unmarked and the attack goes to every network still marked. Evil Portal says that it leaves its network marked.
+- ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
+- Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
 
 ## [2.0.1] — 2026-09-04
 
