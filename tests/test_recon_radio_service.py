@@ -555,3 +555,31 @@ def test_a_deleted_survey_takes_its_sightings_with_it(service, boards, tmp_path)
     service.delete(started.id)
 
     assert not (tmp_path / "scans" / started.id).exists() and service.list() == []
+
+
+def a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards):
+    """Two rows are heard and saved. Then the disk refuses every write, three more rows are
+    heard, and the survey is stopped. Returns the service and the scan's id once it has ended."""
+    ticks = [0.0]
+    service, saves, scan_id = a_survey_with_a_saved_file(
+        tmp_path, boards, ticks, refuse=range(2, 10_000))
+    StoreWrites(service.store, "save", lambda scan, output=None: scan, refuse=range(1, 10_000))
+    for number in (3, 4, 5):
+        boards.hear("SIM7", *an_ap(number))
+    wait_until(lambda: len(seen(service, scan_id)) == 5)
+    assert service.cancel(scan_id) is True
+    wait_until(lambda: scan_id not in service._live)
+    return service, scan_id
+
+
+def test_a_survey_whose_last_save_is_refused_keeps_everything_it_heard(tmp_path, boards, waits):
+    service, scan_id = a_survey_that_ended_with_every_write_refused_after_the_first(
+        tmp_path, boards)
+
+    scan, progress = service.get(scan_id)
+    assert (scan.state, scan.message, progress) == ("done", "", None)
+    assert scan.finished_at == NOW.isoformat()
+    assert [address for _kind, address, _rows in seen(service, scan_id)] == [
+        f"02:00:00:aa:bb:{number:02x}" for number in (1, 2, 3, 4, 5)], (
+        "not only the two rows of the last save that was made")
+    assert [(listed.id, listed.state) for listed in service.list()] == [(scan_id, "done")]

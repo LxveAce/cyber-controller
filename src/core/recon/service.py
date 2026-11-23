@@ -66,8 +66,24 @@ class _Live:
     survey: SurveyLog | None = None
 
 
+@dataclass
+class _Unsaved:
+    """A scan that has ended and whose result could not be saved: its record as it ended, and
+    for a survey what it saw. It is kept in memory until a save of it is made."""
+
+    scan: Scan
+    survey: SurveyLog | None
+
+
 def _start_daemon_thread(run: Callable[[], None], label: str) -> None:
     threading.Thread(target=run, name=label, daemon=True).start()
+
+
+def _seen(held: _Live | _Unsaved) -> tuple[list[Sighting], int]:
+    """What a survey that is held in memory saw, and how many rows it could not keep. A scan
+    that is no survey has none."""
+    survey = held.survey
+    return (survey.sightings, survey.not_kept) if survey else ([], 0)
 
 
 def _progress(value) -> dict:
@@ -100,6 +116,7 @@ class ReconService:
         self._clock = clock
         self._lock = threading.RLock()
         self._live: dict[str, _Live] = {}
+        self._unsaved: dict[str, _Unsaved] = {}
 
     # ── what can run ─────────────────────────────────────────────────
 
@@ -354,9 +371,11 @@ class ReconService:
                         break
                     except OSError:
                         if attempt == FINAL_SAVE_TRIES - 1:
-                            # Left as "running" on disk with no thread, it reads back as
-                            # interrupted, with the hosts of the last save during the run.
+                            # On disk it is still "running", with no thread: it would read back
+                            # as interrupted, with the hosts of the last save during the run.
+                            # What the scan found is kept here instead, as it ended.
                             log.exception("scan %s: the result could not be saved", started.id)
+                            self._unsaved[started.id] = _Unsaved(final, live.survey)
                         else:
                             time.sleep(FINAL_SAVE_PAUSE_S)
             finally:
@@ -366,31 +385,35 @@ class ReconService:
     # ── reading ──────────────────────────────────────────────────────
 
     @staticmethod
-    def _copy(live: _Live) -> Scan:
-        return replace(live.scan, hosts=list(live.scan.hosts))
+    def _copy(held: _Live | _Unsaved) -> Scan:
+        return replace(held.scan, hosts=list(held.scan.hosts))
 
     def exists(self, scan_id: str) -> bool:
         return (isinstance(scan_id, str) and bool(SCAN_ID_RE.fullmatch(scan_id))
                 and (self.store.root / scan_id / "scan.json").is_file())
 
     def get(self, scan_id: str) -> tuple[Scan, dict | None]:
-        """A running scan with its hosts and progress so far, or a finished one from disk."""
+        """A running scan with its hosts and progress so far, a scan that ended and could not
+        be saved as it ended, or a saved one from disk."""
         # Reads of the store hold the lock its writers hold: on Windows a file that is open
         # for reading cannot be replaced, and a save would fail.
         with self._lock:
             live = self._live.get(scan_id)
             if live is not None:
                 return self._copy(live), live.progress
+            unsaved = self._unsaved.get(scan_id)
+            if unsaved is not None:
+                return self._copy(unsaved), None
             return self.store.load(scan_id), None
 
     def sightings(self, scan_id: str) -> tuple[list[Sighting], int]:
         """What a survey saw, so far or in all, and how many rows it could not keep. A scan
         that is no survey has none."""
         with self._lock:
-            live = self._live.get(scan_id)
-            if live is None:
+            held = self._live.get(scan_id) or self._unsaved.get(scan_id)
+            if held is None:
                 return self.store.load_sightings(scan_id)
-            return (live.survey.sightings, live.survey.not_kept) if live.survey else ([], 0)
+            return _seen(held)
 
     def kept(self) -> tuple[list[tuple[Scan, list[Sighting]]], list[str]]:
         """Every scan that has ended, with its hosts and its sightings, and the IDs of the
@@ -399,6 +422,10 @@ class ReconService:
             found, unreadable = [], []
             for summary in self.store.list():
                 if summary.id in self._live:
+                    continue
+                unsaved = self._unsaved.get(summary.id)
+                if unsaved is not None:
+                    found.append((self._copy(unsaved), _seen(unsaved)[0]))
                     continue
                 try:
                     found.append((self.store.load(summary.id),
@@ -410,7 +437,8 @@ class ReconService:
     def list(self) -> list[Scan]:
         """Every kept scan, newest first, without hosts."""
         with self._lock:
-            return self.store.list()
+            return [replace(self._unsaved[scan.id].scan, hosts=[]) if scan.id in self._unsaved
+                    else scan for scan in self.store.list()]
 
     def read_output(self, scan_id: str, offset: int) -> tuple[str, int, bool]:
         """Output text from a byte offset, where to read from next, and whether it is complete."""
@@ -440,6 +468,7 @@ class ReconService:
             if scan_id in self._live:
                 raise ReconBusy("The scan is still running. Cancel it first.")
             self.store.delete(scan_id)
+            self._unsaved.pop(scan_id, None)
 
     def import_xml(self, data: bytes, label: str) -> Scan:
         return self.store.import_xml(data, label, self._now())

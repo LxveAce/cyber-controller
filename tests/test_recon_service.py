@@ -505,20 +505,74 @@ def test_a_result_that_cannot_be_saved_at_once_is_saved_on_a_later_try(
     assert refusals == ["done", "done"] and done.state == "done"
 
 
-def test_a_result_that_can_never_be_saved_reads_back_as_interrupted(tmp_path, engine, monkeypatch):
-    monkeypatch.setattr(service_module, "FINAL_SAVE_PAUSE_S", 0)
+@pytest.mark.parametrize("state, error", [("done", None), ("failed", ValueError("a bad name"))])
+def test_a_result_that_can_never_be_saved_is_kept_by_the_service_as_it_ended(
+        tmp_path, engine, waits, state, error):
+    engine.hosts, engine.error = [host("10.0.0.5", 22)], error
     service = make(tmp_path, engine)
     started = start_builtin(service)
     assert engine.entered.wait(5)
-    tries = []
-
-    def never(scan, output=None):
-        tries.append(scan.state)
-        raise PermissionError(13, "The file is in use")
-
-    monkeypatch.setattr(service.store, "save", never)
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, 1000))
     engine.release.set()
 
-    assert wait_for(service, started.id, "interrupted").state == "interrupted"
-    assert len(tries) == service_module.FINAL_SAVE_TRIES
+    kept = wait_for(service, started.id, state)
+
+    assert writes.handed == [state] * service_module.FINAL_SAVE_TRIES and writes.written == []
     assert service._live == {}, "the scan is not left counted as running"
+    assert [h.key for h in kept.hosts] == ["10.0.0.5"]
+    assert kept.message == ("a bad name" if error else "") and kept.finished_at is not None
+    assert [(scan.id, scan.state) for scan in service.list()] == [(started.id, state)]
+    assert service.sightings(started.id) == ([], 0)
+    assert (service.store.root / started.id / "scan.json").is_file()
+
+
+def test_a_cancelled_scan_whose_result_cannot_be_saved_is_kept_as_cancelled(
+        tmp_path, engine, waits):
+    engine.hosts = [host("10.0.0.5")]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    StoreWrites(service.store, "save", lambda scan, output=None: scan, refuse=range(1, 1000))
+
+    assert service.cancel(started.id) is True
+
+    kept = wait_for(service, started.id, "cancelled")
+    assert [h.key for h in kept.hosts] == ["10.0.0.5"]
+
+
+def a_scan_that_ended_and_could_not_be_saved(tmp_path, engine, **kwargs):
+    """A built-in scan that found one host and ended done, with every write of the store
+    refused from then on. Returns the service, the scan's id and the stand-in on the store."""
+    engine.hosts = [host("10.0.0.5", 22)]
+    service = make(tmp_path, engine, **kwargs)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, 1000))
+    engine.release.set()
+    wait_for(service, started.id, "done")
+    return service, started.id, writes
+
+
+def test_a_scan_that_could_not_be_saved_has_its_hosts_among_those_that_ended(
+        tmp_path, engine, waits):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    other = service.import_xml(ONE_HOST_XML, "lab.xml")
+
+    found, unreadable = service.kept()
+
+    assert unreadable == []
+    assert {scan.id: (scan.state, [h.key for h in scan.hosts]) for scan, _seen in found} == {
+        scan_id: ("done", ["10.0.0.5"]), other.id: ("done", ["10.0.0.5"])}
+
+
+def test_deleting_a_scan_that_could_not_be_saved_deletes_it_from_memory_too(
+        tmp_path, engine, waits):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+
+    service.delete(scan_id)
+
+    assert service.list() == [] and scan_id not in service._unsaved
+    with pytest.raises(OSError):
+        service.get(scan_id)
