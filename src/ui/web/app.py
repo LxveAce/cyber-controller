@@ -636,7 +636,8 @@ def create_app(
     heard = mesh_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
         requires_csrf=requires_csrf, now=time.time, store=mesh_messages.MeshMessages(),
-        device_manager=device_manager, body=lambda: _json_body(),
+        device_manager=device_manager, emit=lambda event, payload: socketio.emit(event, payload),
+        body=lambda: _json_body(),
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port))
     callbacks.register(lambda cb: event_bus.subscribe("mesh.text", cb),

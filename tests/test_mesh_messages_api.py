@@ -450,6 +450,56 @@ def test_a_clear_needs_a_port_a_session_and_the_pages_token(rig):
     assert texts(rig) == ["first", "second"]
 
 
+# -- the socket events -----------------------------------------------------------------------------
+
+
+def mesh_events(rig):
+    return [(name, payload) for name, payload in rig.events if name.startswith("mesh_")]
+
+
+def test_each_message_that_comes_in_and_is_kept_goes_out_as_an_event(rig):
+    conn = _plug(rig.hub, PORT)
+    conn.feed(a_text("first", packet_id=1))
+    conn.feed(a_text("first", packet_id=1))           # the same packet again
+    conn.feed(a_text("second", packet_id=2))
+    kept = rig.store.messages(PORT)["messages"]
+    assert mesh_events(rig) == [("mesh_message", {"port": PORT, "message": kept[0]}),
+                                ("mesh_message", {"port": PORT, "message": kept[1]})]
+
+
+def test_a_message_a_full_list_did_not_keep_goes_out_with_the_count(rig):
+    conn = _plug(rig.hub, PORT)
+    for n in range(1, 1000):
+        rig.store.heard(an_event(port=PORT, packet_id=n))
+    conn.feed(a_text("the last place", packet_id=1))
+    conn.feed(a_text("the last place", packet_id=1))  # a repeat of one it kept: no loss
+    conn.feed(a_text("one more", packet_id=5001))
+    conn.feed(a_text("and another", packet_id=5002))
+    conn.feed(a_text("one more", packet_id=5001))     # counted once already
+    last = rig.store.messages(PORT)["messages"][-1]
+    assert mesh_events(rig) == [("mesh_message", {"port": PORT, "message": last}),
+                                ("mesh_message_not_kept", {"port": PORT, "count": 1}),
+                                ("mesh_message_not_kept", {"port": PORT, "count": 2})]
+
+
+def test_a_message_that_went_out_goes_out_as_an_event_and_a_refused_one_does_not(rig):
+    rig.ready()
+    sent = rig.send(text="hello").get_json()["message"]
+    rig.writes.raises = OSError("the port went away")
+    maybe = rig.send(text="maybe").get_json()["message"]
+    rig.send(text="")
+    assert mesh_events(rig) == [("mesh_message", {"port": PORT, "message": sent}),
+                                ("mesh_message", {"port": PORT, "message": maybe})]
+    assert maybe["state"] == "uncertain"
+
+
+def test_after_the_app_closes_no_message_goes_out(rig):
+    conn = _plug(rig.hub, PORT)
+    rig.scope.close()
+    conn.feed(a_text("after"))
+    assert mesh_events(rig) == []
+
+
 def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
     first, _ = two_messages(rig)
     for port in ("", None):

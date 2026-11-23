@@ -47,13 +47,19 @@ def node_named(value: Any) -> int | None:
 
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              now: Callable[[], float], store: MeshMessages, device_manager,
-             body: Callable[[], dict], limited: Callable[[], bool],
+             emit: Callable[[str, dict], None], body: Callable[[], dict],
+             limited: Callable[[], bool],
              known_port: Callable[[str], bool]) -> Callable[[str, dict], None]:
     """Add the routes to *app*. Everything they need of the app is handed in: *hub* gives the
     app's hub, or ``None`` when it has none, *now* gives the app's clock in epoch seconds, *store*
-    is the app's message list, *body* gives the request's JSON object, *limited* says whether a
-    request is past the limit on requests and *known_port* whether the app knows a port. Gives
-    the handler of the bus topic ``mesh.text``, for the app to subscribe."""
+    is the app's message list, *emit* sends a socket event to every page, *body* gives the
+    request's JSON object, *limited* says whether a request is past the limit on requests and
+    *known_port* whether the app knows a port. Gives the handler of the bus topic ``mesh.text``,
+    for the app to subscribe.
+
+    Each message kept, that came in or went out, goes to every page as ``mesh_message`` with its
+    port. A message a full list did not keep goes as ``mesh_message_not_kept`` with the port and
+    how many the list did not keep."""
 
     def port_asked(value: Any, *, known: bool = True):
         """The port a request names, or the answer that says what is wrong with it. With
@@ -119,6 +125,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                 return jsonify({"error": str(refusal), "gated": True}), 409
             return jsonify({"error": str(refusal)}), 400
         words = sent.pop("words")
+        emit("mesh_message", {"port": port, "message": sent})
         return jsonify({"state": sent["state"], "message": sent, "words": words})
 
     @app.route("/api/mesh/messages/<message_id>", methods=["DELETE"])
@@ -149,6 +156,16 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         return jsonify({"removed": store.clear(port)})
 
     def heard(_topic: str, event: dict) -> None:
-        store.heard(event)
+        """Keep a message the hub decoded and say so to every page: the message, or, when a
+        full list did not keep it, how many it did not keep."""
+        port = event["port"]
+        before = store.not_kept(port)
+        kept = store.heard(event)
+        if kept is not None:
+            emit("mesh_message", {"port": port, "message": kept})
+            return
+        count = store.not_kept(port)
+        if count > before:
+            emit("mesh_message_not_kept", {"port": port, "count": count})
 
     return heard
