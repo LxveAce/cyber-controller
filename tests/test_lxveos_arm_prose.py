@@ -105,6 +105,25 @@ def test_the_help_line_of_disarm_says_nothing_of_the_arm_state():
     assert _arm_state("disarm") is None
 
 
+def test_a_word_or_a_single_blank_in_place_of_the_dash_is_not_the_firmwares_line():
+    assert _arm_state("disarmed then state SAFE. Offensive TX not permitted.") is None
+    assert _arm_state("disarmed state SAFE. Offensive TX not permitted.") is None
+
+
+def test_a_disarm_in_other_letters_is_not_the_firmwares_line():
+    assert _arm_state("Disarmed — state SAFE. Offensive TX not permitted.") is None
+    assert _arm_state("DISARMED — STATE SAFE. OFFENSIVE TX NOT PERMITTED.") is None
+
+
+def test_only_the_gates_own_warning_is_its_log_line():
+    assert _arm_state("I (48211) lxveos_arm: disarmed") is None
+    assert _arm_state("W (48211) lxveos_evilportal: disarmed") is None
+
+
+def test_a_code_longer_than_20_digits_is_not_read():
+    assert _arm_state("arm requested. Confirm within 30s:  arm " + "9" * 21) is None
+
+
 def test_a_gate_line_with_more_after_it_is_not_the_gates():
     for line in (DISARMED, DISARMED_LOG, ARMED, ALREADY_ARMED, ARMED_LOG, REQUESTED,
                  ASKED.format("armed"), COMPILED_OUT, FAILED.format("ESP_ERR_TIMEOUT", "safe")):
