@@ -2080,7 +2080,11 @@ def create_app(
     @requires_auth
     def api_settings_get():
         """Live settings for the reform SETTINGS surface (secret-free). GET only, no mutation."""
-        return jsonify({"ok": True, "settings": _settings_public(app_settings.load_settings())})
+        body = {"ok": True, "settings": _settings_public(app_settings.load_settings())}
+        problem = app_settings.problem()
+        if problem:
+            body["problem"] = problem
+        return jsonify(body)
 
     @app.route("/api/settings", methods=["POST"])
     @requires_auth

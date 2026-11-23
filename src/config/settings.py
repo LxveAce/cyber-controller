@@ -171,6 +171,9 @@ def _defaults_copy() -> dict[str, Any]:
 #: What ``_read_saved`` gives for a file that is not a JSON object.
 _UNREADABLE = object()
 
+#: For each settings file that this run set aside, the name it was kept under.
+_KEPT_AS: dict[Path, str] = {}
+
 
 def _read_saved() -> Any:
     """The saved settings: a dict, None when there is no file to use, or ``_UNREADABLE`` for a
@@ -202,6 +205,7 @@ def _set_aside() -> None:
     except OSError as exc:
         log.debug("chmod 0600 on the kept settings failed: %s", exc)
     restrict_to_current_user(kept)
+    _KEPT_AS[SETTINGS_PATH] = kept.name
     log.warning("settings.json could not be read. It was kept as %s, and the defaults are in use.",
                 kept.name)
 
@@ -225,6 +229,15 @@ def load_settings() -> dict[str, Any]:
     if saved is None or saved is _UNREADABLE:
         return _defaults_copy()
     return _deep_merge(DEFAULTS, saved)
+
+
+def problem() -> str | None:
+    """What a person is told while this run has set the settings file aside, else None."""
+    kept = _KEPT_AS.get(SETTINGS_PATH)
+    if kept is None:
+        return None
+    return (f"Your settings could not be read. They were kept as {kept}, "
+            "and the defaults are in use.")
 
 
 def save_settings(settings: dict[str, Any]) -> None:
