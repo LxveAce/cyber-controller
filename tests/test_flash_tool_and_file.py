@@ -11,6 +11,7 @@ import pytest
 
 from src.core import flash_core, flash_engine, qflipper_tool
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from tests.github_stand_in import serve
 from tests.tool_file_vectors import (
     INTEL_HEX,
     dfuse_file,
@@ -38,6 +39,16 @@ class Release:
 
     def variants_for_chip(self, assets, chip):
         return [build for build in assets if build.get("chip") == chip]
+
+
+def cached_as(build) -> str:
+    """The name the download gives the file of *build*: a member of an archive is named after
+    the archive and itself (``flash_core.download_and_extract``)."""
+    member = build.get("zip_member")
+    if not member:
+        return build["name"]
+    archive = os.path.splitext(build.get("zip_name") or build["name"])[0]
+    return f"{archive}_{os.path.basename(member)}"
 
 
 class Rig:
@@ -69,7 +80,7 @@ class Rig:
 
     def download(self, build, cache, on_line):
         self.downloaded.append(build)
-        path = os.path.join(cache, build.get("zip_member") or build["name"])
+        path = os.path.join(cache, cached_as(build))
         with open(path, "wb") as file:
             file.write(self.files[build["name"]])
         return path
@@ -113,7 +124,9 @@ def test_a_build_that_names_a_member_of_an_archive_gets_the_member(rig, monkeypa
     outcome = rig.flash("uf2", chip="nrf52840", variant="meshtastic-rak4631-2.5.0")
 
     assert rig.downloaded == [build], "the build goes to the download whole, with its member"
-    assert (drive / MEMBER).read_bytes() == uf2_file()
+    on_the_board = "firmware-nrf52840-2.5.0_firmware-rak4631-2.5.0.uf2"
+    assert sorted(os.listdir(drive)) == ["INFO_UF2.TXT", on_the_board]
+    assert (drive / on_the_board).read_bytes() == uf2_file()
     assert outcome.ok
 
 
@@ -921,7 +934,7 @@ def a_member_in_the_cache(rig, monkeypatch, data):
     """A download that leaves the member of an archive in the cache, as the real one does."""
     def download(build, cache, on_line):
         rig.downloaded.append(build)
-        path = os.path.join(cache, os.path.basename(build["zip_member"]))
+        path = os.path.join(cache, cached_as(build))
         with open(path, "wb") as file:
             file.write(data)
         return path
@@ -1520,3 +1533,65 @@ def test_a_qflipper_cli_that_is_not_there_is_said_with_what_the_app_knows(
 
     assert rig.flash("qflipper", chip="stm32wb55") == refused(NO_QFLIPPER_CLI + then)
     assert rig.release.asked == 0 and rig.nothing_happened()
+
+
+# -- the stand-in for the download, held to the real one ------------------------------------------
+
+#: The download itself, kept before any test stands in for it.
+REAL_DOWNLOAD = flash_core.download_variant_image
+
+
+def test_the_stand_in_for_the_download_names_a_member_as_the_real_download_does(
+        rig, monkeypatch):
+    """The real download is run over an archive the test builds; nothing goes to the network."""
+    import io
+    import zipfile
+
+    build = rig.build("meshtastic-rak4631-2.5.0", uf2_file(), chip="nrf52840",
+                      zip_name=ARCHIVE, zip_member=MEMBER)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as packed:
+        packed.writestr(f"boards/{MEMBER}", uf2_file())
+    serve(monkeypatch, {build["url"]: archive.getvalue()})
+    (rig.tmp / "real").mkdir()
+    (rig.tmp / "stand-in").mkdir()
+
+    real = REAL_DOWNLOAD(build, str(rig.tmp / "real"), lambda line: None)
+    stood_in = rig.download(build, str(rig.tmp / "stand-in"), lambda line: None)
+
+    assert os.path.basename(stood_in) == os.path.basename(real) == (
+        "firmware-nrf52840-2.5.0_firmware-rak4631-2.5.0.uf2")
+    assert open(real, "rb").read() == open(stood_in, "rb").read() == uf2_file()
+
+
+# -- the two ends of the qFlipper handler that come after its file --------------------------------
+
+def test_a_flipper_package_that_gives_up_no_firmware_wrote_nothing(rig, monkeypatch):
+    a_flipper_build(rig)
+
+    def no_firmware(package, into):
+        raise RuntimeError("no firmware.dfu in the update bundle")
+
+    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", no_firmware)
+
+    outcome, heard = flash_seen(rig, "qflipper", chip="stm32wb55")
+
+    said = ("Nothing was written. The firmware could not be taken out of fw.tgz: no firmware.dfu "
+            "in the update bundle")
+    assert outcome == refused(said) and heard[-1] == (0, said)
+    assert rig.started == []
+
+
+def test_a_flipper_package_with_resources_is_said_to_be_written_without_them(rig):
+    from tests.tool_file_vectors import tar_file
+
+    rig.programs["qFlipper-cli"] = "/usr/bin/qFlipper-cli"
+    package = tar_file(rig.tmp / "made.tgz", "f7-update-x/firmware.dfu",
+                       "f7-update-x/resources.tar.gz")
+    rig.build("fw.tgz", package.read_bytes(), chip="stm32wb55")
+
+    assert rig.flash("qflipper", chip="stm32wb55").ok
+    assert ("[info] Installing the Core firmware headlessly (qFlipper-cli). SD resources "
+            "(SubGHz/IR/NFC databases, apps) are NOT installed this way. For a full install "
+            "with resources, use the qFlipper app's 'Install from file' on the package, or "
+            "the on-device updater.") in rig.said
