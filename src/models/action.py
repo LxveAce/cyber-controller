@@ -32,6 +32,8 @@ class TargetAction:
             (e.g. ``["select -a {index}"]``).
         chain_events: Event types this action might produce on the
             EventBus, enabling downstream automation.
+        needs_argument: The command as written makes the board print its
+            usage, because it needs a file or a key the app does not fill in.
     """
 
     name: str
@@ -41,3 +43,4 @@ class TargetAction:
     requires_selection: bool = False
     pre_commands: list[str] = field(default_factory=list)
     chain_events: list[str] = field(default_factory=list)
+    needs_argument: bool = False
