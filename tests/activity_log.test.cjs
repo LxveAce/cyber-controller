@@ -130,6 +130,12 @@ test('a firmware file that is taken in or deleted has its words', () => {
     'Started flashing the file nvs.bin to COM7, as it is, from 0x9000 on.');
 });
 
+test('a capture that is deleted has its words', () => {
+  assert.equal(says('capture_delete', { key: 'pmkid:02:00:00:00:00:01' }),
+    'Deleted the capture pmkid:02:00:00:00:00:01.');
+  assert.equal(says('capture_delete', {}), 'Deleted the capture.');
+});
+
 test('a record with no words of its own is shown with its name and what it holds', () => {
   assert.equal(says('mission_start', { ip: '127.0.0.1', user: 'admin', name: 'sweep', nodes: 3, on: true }),
     'mission start: name sweep, nodes 3, on true.');

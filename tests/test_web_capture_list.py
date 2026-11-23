@@ -1,5 +1,10 @@
-"""/api/captures says what the capture list is beside its rows."""
+"""/api/captures says what the capture list is beside its rows, and one capture is deleted by
+its key."""
 from __future__ import annotations
+
+import json
+import threading
+import time
 
 import pytest
 
@@ -60,6 +65,118 @@ def test_the_list_s_state_stands_beside_its_rows():
     assert {name: value for name, value in body.items() if name != "captures"} == {
         "kept": 1, "limit": 5000, "refused": 0, "full": False, "unread": 0, "saved": True,
         "problem": ""}
+
+
+def test_one_capture_is_deleted_by_its_key_and_recorded(tmp_path):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(1))
+    store.add(_capture(2))
+    rig = Rig(store)
+
+    answer = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"deleted": _capture(1).key})
+    assert [c.key for c in store.all()] == [_capture(2).key]
+    assert [row["bssid"] for row in json.loads(path.read_text("utf-8"))] == [_capture(2).bssid]
+    assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key})]
+
+
+def test_a_capture_with_no_bssid_is_deleted_by_its_key():
+    store = CaptureStore()
+    store.add(CaptureRecord(bssid="", capture_type="eapol"))
+
+    answer = Rig(store).client.delete("/api/captures/eapol:", headers=TOKEN)
+
+    assert (answer.status_code, store.count) == (200, 0)
+
+
+def test_a_delete_leaves_the_capture_file_the_record_names(tmp_path):
+    kept = tmp_path / "handshake.pcap"
+    kept.write_bytes(b"the bytes of a capture")
+    store = CaptureStore()
+    store.add(_capture(1, pcap_path=str(kept), hc22000_path=str(kept)))
+
+    assert Rig(store).client.delete(f"/api/captures/{_capture(1).key}",
+                                    headers=TOKEN).status_code == 200
+    assert kept.read_bytes() == b"the bytes of a capture"
+
+
+@pytest.mark.parametrize("store", [CaptureStore(), None])
+def test_a_key_the_list_does_not_hold_is_404(store):
+    rig = Rig(store)
+    answer = rig.client.delete("/api/captures/pmkid:02:00:00:00:00:09", headers=TOKEN)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "There is no capture pmkid:02:00:00:00:00:09."}
+    assert rig.records.made == []
+
+
+def test_a_delete_needs_the_page_s_token():
+    store = CaptureStore()
+    store.add(_capture(1))
+    rig = Rig(store)
+
+    for headers in ({}, {"X-CSRF-Token": "another"}):
+        assert rig.client.delete(f"/api/captures/{_capture(1).key}",
+                                 headers=headers).status_code == 403
+    assert store.count == 1
+    assert rig.records.made == []
+
+
+def test_a_delete_needs_a_session():
+    store = CaptureStore()
+    store.add(_capture(1))
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           capture_store=store)
+
+    answer = app.test_client().delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+    assert answer.status_code in (401, 302, 403)
+    assert store.count == 1
+
+
+def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_path, monkeypatch):
+    from src.core import crack_pipeline
+
+    started, finish = threading.Event(), threading.Event()
+
+    def cracking(*_args, **_kwargs):
+        started.set()
+        assert finish.wait(10)
+        return crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")
+
+    monkeypatch.setattr(crack_pipeline, "run_native", cracking)
+    capture_file = tmp_path / "handshake.pcap"
+    capture_file.write_bytes(b"a capture")
+    wordlist = tmp_path / "words.txt"
+    wordlist.write_text("made-up-for-a-test\n", encoding="utf-8")
+    store = CaptureStore()
+    store.add(_capture(1, pcap_path=str(capture_file)))
+    store.add(_capture(2))
+    rig = Rig(store)
+    rig.socketio.emit = lambda *_args, **_kwargs: None
+
+    run = rig.client.post("/api/crack/run", headers=TOKEN, json={
+        "consent": True, "capture_key": _capture(1).key, "wordlist": str(wordlist)})
+    assert run.status_code == 202 and started.wait(10)
+    try:
+        held = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+        assert (held.status_code, held.get_json()) == (409, {
+            "error": "That capture is being cracked. Stop the crack, or delete it when the "
+                     "crack ends."})
+        assert store.get(_capture(1).key) is not None
+        other = rig.client.delete(f"/api/captures/{_capture(2).key}", headers=TOKEN)
+        assert other.status_code == 200
+    finally:
+        finish.set()
+
+    deadline = time.monotonic() + 10
+    while True:
+        after = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+        if after.status_code != 409 or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
+    assert after.status_code == 200 and store.count == 0
 
 
 def test_a_full_list_says_so_in_the_answer(monkeypatch):
