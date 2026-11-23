@@ -1,0 +1,69 @@
+"""How old a board's word on its arm state is."""
+from __future__ import annotations
+
+import pytest
+
+from src.models import device as device_module
+from src.models.device import Device
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(device_module.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_a_new_board_has_said_nothing_yet():
+    assert Device(port="COM5").arm_state_at is None
+
+
+def test_the_time_moves_when_the_state_changes(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "pending"})
+    assert dev.arm_state_at == 100.0
+    clock[0] = 112.5
+    assert dev.apply_arm_state({"state": "armed"}) is True
+    assert dev.arm_state_at == 112.5
+
+
+def test_the_time_moves_when_the_state_is_said_again(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    clock[0] = 160.0
+    assert dev.apply_arm_state({"state": "armed"}) is False
+    assert dev.arm_state_at == 160.0
+
+
+def test_the_status_line_moves_the_time(clock):
+    dev = Device(port="COM5")
+    dev.apply_device_info({"arm": "safe"})
+    assert dev.arm_state == "safe" and dev.arm_state_at == 100.0
+    clock[0] = 130.0
+    dev.apply_device_info({"arm": "safe", "heap": 1000})
+    assert dev.arm_state_at == 130.0
+
+
+def test_a_line_with_no_state_leaves_the_time(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    clock[0] = 150.0
+    dev.apply_arm_state({"state": ""})
+    dev.apply_arm_state({})
+    dev.apply_device_info({"heap": 1000})
+    assert dev.arm_state == "armed" and dev.arm_state_at == 100.0
+
+
+def test_the_time_is_not_written_out(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    assert "arm_state_at" not in dev.to_dict()
+
+
+def test_a_board_read_back_after_a_restart_has_no_time(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    old = dev.to_dict()
+    assert Device.from_dict(old).arm_state_at is None
+    assert Device.from_dict(old).arm_state == "armed"
+    assert Device.from_dict({**old, "arm_state_at": 100.0}).arm_state_at is None
