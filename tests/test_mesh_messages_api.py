@@ -409,6 +409,47 @@ def test_a_message_of_a_board_that_is_gone_can_still_be_deleted(rig):
     assert texts(rig, "COM-GONE") == []
 
 
+def clear(rig, headers=TOKEN, **body):
+    return rig.client.post("/api/mesh/messages/clear", json=body, headers=headers)
+
+
+ASK = {"error": "confirm_required", "what": "clear-messages",
+       "message": f"This removes every message of {PORT} from the app. "
+                  "Send it again with confirm to go on."}
+
+
+@pytest.mark.parametrize("confirm", [None, False, "true", 1, [True]])
+def test_a_clear_that_does_not_say_it_is_meant_asks_and_removes_nothing(rig, confirm):
+    two_messages(rig)
+    body = {"port": PORT} if confirm is None else {"port": PORT, "confirm": confirm}
+    response = clear(rig, **body)
+    assert (response.status_code, response.get_json()) == (409, ASK)
+    assert texts(rig) == ["first", "second"]
+
+
+def test_a_clear_that_is_meant_removes_every_message_of_the_port_and_says_how_many(rig):
+    two_messages(rig)
+    response = clear(rig, port=PORT, confirm=True)
+    assert (response.status_code, response.get_json()) == (200, {"removed": 2})
+    assert rig.store.messages(PORT) == {"port": PORT, "messages": [], "limit": 1000, "kept": 0,
+                                        "not_kept": 0}
+    assert texts(rig, "COM-OTHER") == ["elsewhere"]
+    response = clear(rig, port="COM-GONE", confirm=True)
+    assert (response.status_code, response.get_json()) == (200, {"removed": 0})
+
+
+def test_a_clear_needs_a_port_a_session_and_the_pages_token(rig):
+    two_messages(rig)
+    for port in ("", None):
+        response = clear(rig, port=port, confirm=True)
+        assert (response.status_code, response.get_json()) == (400, {"error": "port is required"})
+    assert clear(rig, headers={}, port=PORT, confirm=True).status_code == 403
+    stranger = rig.app.test_client()
+    assert stranger.post("/api/mesh/messages/clear", json={"port": PORT, "confirm": True},
+                         headers=TOKEN).status_code == 401
+    assert texts(rig) == ["first", "second"]
+
+
 def test_a_delete_needs_a_port_a_session_and_the_pages_token(rig):
     first, _ = two_messages(rig)
     for port in ("", None):

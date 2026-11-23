@@ -21,6 +21,7 @@ from flask import jsonify, request
 
 from src.core.mesh_messages import MeshMessages, MessageRefused, send
 from src.ui.web import mesh_status_api
+from src.ui.web.board_api import CONFIRM
 
 #: A node's id as Meshtastic writes it: "!" and the node number in eight hex digits.
 _NODE_ID = re.compile(r"![0-9a-fA-F]{8}")
@@ -131,6 +132,21 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if not store.delete(port, message_id):
             return jsonify({"error": "That message is not in the list."}), 404
         return jsonify({"deleted": True})
+
+    @app.route("/api/mesh/messages/clear", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_mesh_clear():
+        """Remove every message of a port from the app, once the request says it is meant."""
+        data = body()
+        port, wrong = port_asked(data.get("port"), known=False)
+        if wrong:
+            return wrong
+        if data.get(CONFIRM) is not True:
+            return jsonify({"error": "confirm_required", "what": "clear-messages", "message": (
+                f"This removes every message of {port} from the app. "
+                "Send it again with confirm to go on.")}), 409
+        return jsonify({"removed": store.clear(port)})
 
     def heard(_topic: str, event: dict) -> None:
         store.heard(event)
