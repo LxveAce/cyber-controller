@@ -76,10 +76,35 @@ def test_one_capture_is_deleted_by_its_key_and_recorded(tmp_path):
 
     answer = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
 
-    assert (answer.status_code, answer.get_json()) == (200, {"deleted": _capture(1).key})
+    assert (answer.status_code, answer.get_json()) == (200, {
+        "deleted": _capture(1).key, "saved": True, "problem": ""})
     assert [c.key for c in store.all()] == [_capture(2).key]
     assert [row["bssid"] for row in json.loads(path.read_text("utf-8"))] == [_capture(2).bssid]
-    assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key})]
+    assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key,
+                                                    "saved": True})]
+
+
+def test_a_delete_that_was_not_saved_says_so(tmp_path, monkeypatch):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(1, crack_status="cracked", password="made-up-for-a-test"))
+    rig = Rig(store)
+
+    def full_disk(_source, _target):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(capture_store.os, "replace", full_disk)
+    answer = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+    monkeypatch.undo()
+
+    assert (answer.status_code, answer.get_json()) == (200, {
+        "deleted": _capture(1).key, "saved": False,
+        "problem": "The capture list could not be saved. The system said: No space left on "
+                   "device. Captures since then are kept until the app closes."})
+    assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key,
+                                                    "saved": False})]
+    assert CaptureStore(persist_path=str(path)).get(_capture(1).key).password == (
+        "made-up-for-a-test")
 
 
 def test_a_capture_with_no_bssid_is_deleted_by_its_key():
@@ -144,8 +169,8 @@ def test_a_capture_whose_key_has_a_slash_is_deleted_by_it():
 
     answer = Rig(store).client.delete("/api/captures/pmkid:aa/bb", headers=TOKEN)
 
-    assert (answer.status_code, answer.get_json(), store.count) == (
-        200, {"deleted": "pmkid:aa/bb"}, 0)
+    assert (answer.status_code, answer.get_json()["deleted"], store.count) == (
+        200, "pmkid:aa/bb", 0)
 
 
 def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_path, monkeypatch):
