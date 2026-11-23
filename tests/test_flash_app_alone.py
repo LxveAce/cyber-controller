@@ -1,0 +1,293 @@
+"""A firmware of parts is flashed as the app alone by the board's own partition table.
+
+The shipped profiles of ESP32 Marauder and of the BLE Collector, with the board, the release,
+the download and esptool stood in for. The lines the stand-in prints are esptool's own, from the
+source of the installed 5.3.0 (``cmds.py``, ``write_flash`` and ``read_flash``). The tables are
+the ``default_8MB`` and ``min_spiffs`` layouts of the Arduino core 2.0.11 on this machine
+(``tools/partitions``), the two that upstream names for its ESP32-C5 boards. The sizes of the
+builds are those of the release v1.20.0. No esptool is started, no port is opened and nothing is
+fetched.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.core import flash_core
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from tests.esp_image_vectors import MIB, VectorPartition, binary_partition_table, esp_image_bytes
+
+PORT = "PORT-OF-A-TEST"
+#: How the builds of the release v1.20.0 are named, before the board.
+RELEASE = "esp32_marauder_v1_20_0_20261028_"
+#: The number of a chip in an image header (esptool 5.3.0, ``targets/*.py``, ``IMAGE_CHIP_ID``).
+ESP32, C5, C6 = 0, 23, 13
+#: The bytes of the build for the Marauder v8 in the release v1.20.0.
+V8_BYTES = 2_108_656
+
+#: ``tools/partitions/default_8MB.csv`` and ``min_spiffs.csv`` of the Arduino core 2.0.11.
+DEFAULT_8MB = binary_partition_table(8 * MIB, entries=(
+    VectorPartition("nvs", 1, 2, 0x9000, 0x5000),
+    VectorPartition("otadata", 1, 0, 0xE000, 0x2000),
+    VectorPartition("app0", 0, 0x10, 0x10000, 0x330000),
+    VectorPartition("app1", 0, 0x11, 0x340000, 0x330000),
+    VectorPartition("spiffs", 1, 0x82, 0x670000, 0x180000),
+    VectorPartition("coredump", 1, 3, 0x7F0000, 0x10000)))
+MIN_SPIFFS = binary_partition_table(4 * MIB, entries=(
+    VectorPartition("nvs", 1, 2, 0x9000, 0x5000),
+    VectorPartition("otadata", 1, 0, 0xE000, 0x2000),
+    VectorPartition("app0", 0, 0x10, 0x10000, 0x1E0000),
+    VectorPartition("app1", 0, 0x11, 0x1F0000, 0x1E0000),
+    VectorPartition("spiffs", 1, 0x82, 0x3D0000, 0x20000),
+    VectorPartition("coredump", 1, 3, 0x3F0000, 0x10000)))
+#: A table with one app and no data that says which slot is started.
+FACTORY_ONLY = binary_partition_table(4 * MIB, entries=(
+    VectorPartition("nvs", 1, 2, 0x9000, 0x6000),
+    VectorPartition("factory", 0, 0, 0x10000, 0x200000)))
+#: What an erased board holds where its table would be.
+BLANK = b"\xff" * 0xC00
+
+#: What esptool prints of the read of a board's table (``cmds.py``, ``read_flash``).
+TABLE_READ = f"Reading from 0x00008c00 [{'=' * 30}] 100.0% 3072/3072 bytes... "
+NO_ANSWER = "A fatal error occurred: Failed to connect to ESP32-C5: No serial data received."
+#: The name esptool gives each chip, after ``--chip`` (``targets/*.py``, ``CHIP_NAME``).
+CHIP_NAME = {"esp32": "ESP32", "esp32s3": "ESP32-S3", "esp32c5": "ESP32-C5",
+             "esp32c6": "ESP32-C6"}
+NUMBER = {"esp32": ESP32, "esp32s3": 9, "esp32c5": C5, "esp32c6": C6}
+
+FULL_FIRST = "Flash this firmware in full first."
+INSTALLER_FIRST = "Set the board up with the firmware's own installer first."
+
+
+def build(number: int = C5, size: int = 0x1000) -> bytes:
+    """An app built for the chip with *number*, of *size* bytes."""
+    image = esp_image_bytes(kind="app", chip_id=number, flash_size_code=3)
+    return image + bytes(max(0, size - len(image)))
+
+
+class Bench:
+    """A board and an esptool that are stood in for, the release and its downloads, and what
+    was asked of each.
+
+    *builds* are the release's builds by the part of their name after the release's, with
+    their bytes. *table* is what the board holds 0x8000 in, or None for a board whose table
+    esptool cannot read.
+    """
+
+    def __init__(self, monkeypatch, tmp_path, board, builds, table):
+        self.engine, self.ran, self.said, self.written = FlashEngine(), [], [], {}
+        self.fetched, self.downloaded, self.pinned = 0, [], []
+        self.builds = {f"{RELEASE}{part}.bin": data for part, data in builds.items()}
+
+        def github_latest(api_url):
+            self.fetched += 1
+            return "v1.20.0", [{"name": name, "browser_download_url": (
+                f"https://github.com/justcallmekoko/ESP32Marauder/releases/download/v1.20.0/"
+                f"{name}")} for name in self.builds]
+
+        def download(variant, cache, on_line):
+            self.downloaded.append(variant["name"])
+            path = tmp_path / variant["name"]
+            path.write_bytes(self.builds.get(variant["name"]) or build(ESP32, 0x1000))
+            return str(path)
+
+        def run_stream(argv, on_line):
+            words = list(argv[3:])
+            self.ran.append(words)
+            chip = words[words.index("--chip") + 1]
+            if "read_flash" in words:
+                if table is None:
+                    on_line(NO_ANSWER)
+                    return 2
+                Path(words[-1]).write_bytes(table)
+                on_line(TABLE_READ)
+                on_line(f"Read 3072 bytes from 0x00008000 in 0.1 seconds (245.8 kbit/s) to "
+                        f"'{words[-1]}'.")
+                return 0
+            rest = words[words.index("detect") + 1:]
+            files = rest[next(at for at, word in enumerate(rest) if word.startswith("0x")):]
+            pairs = list(zip(files[::2], files[1::2]))
+            for _place, path in pairs:
+                data = Path(path).read_bytes()
+                if data[:1] == b"\xe9" and int.from_bytes(data[12:14], "little") != NUMBER[chip]:
+                    on_line(f"A fatal error occurred: '{path}' is not an an {CHIP_NAME[chip]} "
+                            "image. Use the force argument to flash anyway.")
+                    return 2
+            for place, path in pairs:
+                self.written[place] = Path(path).read_bytes()
+                size, at = len(self.written[place]), int(place, 16)
+                on_line(f"Writing at {at:#010x} [{' ' * 30}]   0.0% 0/{size} bytes... ")
+                on_line(f"Writing at {at + size:#010x} [{'=' * 30}] 100.0% {size}/{size} "
+                        "bytes... ")
+                on_line(f"Wrote {size} bytes ({size // 2} compressed) at {at:#010x} in 1.0 "
+                        "seconds (800.0 kbit/s).")
+                on_line("Verifying written data...")
+                on_line("Hash of data verified.")
+            return 0
+
+        monkeypatch.setattr(flash_core, "read_board",
+                            lambda port, on_line: flash_core.Board(*board))
+        monkeypatch.setattr(flash_core, "_github_latest", github_latest)
+        monkeypatch.setattr(flash_core, "download_variant_image", download)
+        monkeypatch.setattr(flash_core, "verify_sha256",
+                            lambda path, sha256, on_line: self.pinned.append(Path(path).name))
+        monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    def progress(self, percent, message):
+        self.said.append((percent, message))
+
+    def flash(self, profile="marauder", **fields) -> FlashOutcome:
+        engine_profile = FirmwareProfile.from_file(
+            Path(__file__).resolve().parents[1] / "src" / "config" / "profiles" / f"{profile}.json")
+        for name, value in fields.items():
+            setattr(engine_profile, name, value)
+        return self.engine.flash_outcome(PORT, engine_profile, self.progress)
+
+    @property
+    def lines(self) -> list:
+        return [message for _percent, message in self.said]
+
+    @property
+    def writes(self) -> list:
+        return [words for words in self.ran if "write_flash" in words]
+
+
+@pytest.fixture
+def bench(monkeypatch, tmp_path):
+    def make(board=("esp32c5", 8), builds=None, table=DEFAULT_8MB):
+        return Bench(monkeypatch, tmp_path, board, builds or {"v8": build(C5, V8_BYTES)}, table)
+
+    return make
+
+
+def write_of(chip: str, *files) -> list:
+    """The words esptool is handed for one write of *files*, places and paths, to *chip*."""
+    return ["--chip", chip, "--port", PORT, "--baud", "921600", "--before", "default_reset",
+            "--after", "hard_reset", "write_flash", "-z", "--flash_size", "detect", *files]
+
+
+# -- the app alone, by the board's own table -------------------------------------------------------
+
+def test_the_app_alone_goes_into_the_first_slot_of_the_boards_table_in_one_write(bench):
+    """A board that was last updated over the air starts its second slot. The data that says
+    which slot is started is emptied in the same write, so the board starts the new app."""
+    b = bench(board=("esp32c5", 8), table=DEFAULT_8MB)
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
+    table_read, write = b.ran
+    assert table_read[:6] == ["--chip", "esp32c5", "--port", PORT, "read_flash", "0x8000"]
+    assert table_read[6] == "0xc00"
+    assert write == write_of("esp32c5", "0xe000", write[-3], "0x10000", write[-1])
+    assert b.written == {"0xe000": b"\xff" * 0x2000, "0x10000": build(C5, V8_BYTES)}
+    assert f"[file] {RELEASE}v8.bin is an app, and goes into the partition app0 at 0x10000" in (
+        b.lines)
+    assert not Path(write[-3]).exists(), "the emptied data is not left lying"
+
+
+def test_the_app_alone_into_a_table_with_one_app_is_the_app_alone(bench):
+    b = bench(board=("esp32c5", 8), table=FACTORY_ONLY, builds={"v8": build(C5, 0x1000)})
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32c5", mode="app")
+    assert "read_flash" in b.ran[0], "the place is the table's"
+    assert b.writes == [write_of("esp32c5", "0x10000", b.writes[0][-1])]
+
+
+@pytest.mark.parametrize("table, why", [
+    (MIN_SPIFFS, f"{RELEASE}v8.bin holds {V8_BYTES} bytes, and the partition app0 of the board "
+                 "holds 1966080."),
+    (BLANK, f"An app alone would not start on the board on {PORT}: there is no partition table "
+            "on it."),
+    (None, f"The partition table of the board on {PORT} could not be read, and an app goes to "
+           "the place that table gives."),
+], ids=["the older table, too small for the build", "a blank board", "a table not read"])
+def test_the_app_alone_that_cannot_go_onto_a_c5_sends_the_person_to_the_installer(
+        bench, table, why):
+    """The firmware has no boot chain for an ESP32-C5 here, so a full flash is no way out."""
+    b = bench(board=("esp32c5", 8), table=table)
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app", message=(
+        f"Nothing was written. {why} {INSTALLER_FIRST}"))
+    assert outcome.try_mode == ""
+    assert b.writes == [] and b.said[-1] == (0, outcome.message)
+
+
+def test_the_app_alone_that_cannot_go_onto_a_classic_esp32_offers_a_full_flash(bench):
+    b = bench(board=("esp32", 4), table=BLANK, builds={"old_hardware": build(ESP32)})
+
+    outcome = b.flash(flash_mode="app", variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="app", try_mode="full",
+                                   message=(
+        f"Nothing was written. An app alone would not start on the board on {PORT}: there is no "
+        f"partition table on it. {FULL_FIRST}"))
+    assert b.writes == []
+
+
+@pytest.mark.parametrize("content, found", [
+    (b"\x00" * 4096, "no image of the ESP32 family at its start, and no partition table"),
+    (DEFAULT_8MB, "a partition table by itself"),
+], ids=["noise", "a partition table"])
+def test_a_build_that_is_not_an_app_is_not_written_as_one(bench, content, found):
+    b = bench(builds={"v8": content})
+
+    outcome = b.flash(flash_mode="app", variant="v8")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app", message=(
+        f"Nothing was written. {RELEASE}v8.bin is not an app alone, and an app alone is what "
+        f"goes into the board's app partition. It is {found}."))
+    assert b.ran == [], "the board's table is not read for it"
+
+
+def test_a_firmware_that_comes_as_one_whole_image_has_no_app_alone(bench):
+    b = bench(board=("esp32s3", 8))
+
+    outcome = b.flash(profile="m5gotchi", flash_mode="app")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", try_mode="full", message=(
+        "Nothing was written. This firmware comes as one whole image, so there is no app alone "
+        "to write. Flash it in full."))
+    assert b.fetched == 0 and b.ran == [] and b.downloaded == []
+
+
+# -- a firmware whose profile asks for the app alone --------------------------------------------
+
+def test_the_ble_collector_goes_by_the_boards_table(bench):
+    """Its profile asks for the app alone, and its release has no boot chain."""
+    b = bench(board=("esp32", 16), table=DEFAULT_8MB)
+
+    outcome = b.flash(profile="ble_collector", variant="M5Core2")
+
+    assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32", mode="app")
+    write = b.writes[0]
+    assert write[-4:-2] == ["0xe000", write[-3]] and write[-2] == "0x10000"
+    assert Path(write[-1]).name == "M5Core2-BLECollector.bin"
+    assert b.pinned == ["M5Core2-BLECollector.bin"], "its pinned SHA-256 is still checked"
+
+
+@pytest.mark.parametrize("table, why", [
+    (binary_partition_table(4 * MIB, entries=(
+        VectorPartition("factory", 0, 0, 0x10000, 0x800),)),
+     "M5Core2-BLECollector.bin holds 4096 bytes, and the partition factory of the board holds "
+     "2048."),
+    (BLANK, f"An app alone would not start on the board on {PORT}: there is no partition table "
+            "on it."),
+    (None, f"The partition table of the board on {PORT} could not be read, and an app goes to "
+           "the place that table gives."),
+], ids=["a partition too small", "a blank board", "a table not read"])
+def test_the_ble_collector_that_cannot_go_onto_a_board_sends_the_person_to_its_installer(
+        bench, table, why):
+    b = bench(board=("esp32", 16), table=table)
+
+    outcome = b.flash(profile="ble_collector", variant="M5Core2")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="app", message=(
+        f"Nothing was written. {why} {INSTALLER_FIRST}"))
+    assert b.writes == []

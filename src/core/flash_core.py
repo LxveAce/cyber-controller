@@ -2892,6 +2892,24 @@ class GenericProfile(FirmwareProfile):
             return out
         return None
 
+    def has_boot_chain(self, chip: str) -> bool:
+        """Whether a full flash of this firmware has what a board with *chip* starts from, its
+        bootloader and its partition table, known without fetching anything. A whole image
+        carries them, and so does a build that brings its own. Files from the firmware's tree
+        go by the chip, and pinned files are the firmware's own."""
+        if self.image_model == IMAGE_MERGED:
+            return True
+        match = (self.cfg.get("resolver_params") or {}).get("asset_match")
+        if isinstance(match, dict) and match.get("expand") == "per_board_zip":
+            return True
+        sf = self.cfg.get("support_files")
+        if not sf:
+            return False
+        if sf["source"] == "repo_tree":
+            by_chip = sf.get("support_dir_by_chip")
+            return by_chip is None or bool(by_chip.get(chip))
+        return sf["source"] == "pinned"
+
     def flash_assets(self, port: str, chip: str, app_path: str, on_line: Line,
                      mode: str = "app", baud: int = 921600,
                      support: Optional[Dict[str, str]] = None,

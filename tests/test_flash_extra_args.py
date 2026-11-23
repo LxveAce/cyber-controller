@@ -17,6 +17,7 @@ import pytest
 flash_engine = pytest.importorskip("src.core.flash_engine")
 from src.core import flash_core  # noqa: E402
 from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
+from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes  # noqa: E402
 
 
 def _capture_argv(prof, chip="esp32", **kw) -> list[str]:
@@ -91,6 +92,9 @@ def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tm
     class FakeCore:
         image_model = flash_core.IMAGE_MULTI
 
+        def has_boot_chain(self, chip):
+            return True
+
         def latest_release(self):
             return ("v1", [{"name": "app.bin", "url": "https://github.com/x/app.bin", "chip": "esp32"}])
 
@@ -109,10 +113,13 @@ def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tm
             return 0
 
     binp = tmp_path / "app.bin"
-    binp.write_bytes(b"x")
+    binp.write_bytes(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2))
     monkeypatch.setattr(flash_core, "get_profile", lambda cid: FakeCore())
     monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
     monkeypatch.setattr(flash_core, "download_to", lambda url, cache, name, on_line: str(binp))
+    # The app alone goes where the board's own table says.
+    monkeypatch.setattr(flash_core, "read_partition_table",
+                        lambda port, chip, on_line, folder: binary_partition_table(4 * MIB))
 
     prof = FirmwareProfile(backend="esptool", chip="esp32", core_id="marauder",
                            flash_mode="app", extra_args=["--flash_mode", "dio"])

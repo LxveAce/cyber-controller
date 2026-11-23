@@ -349,8 +349,7 @@ def _table_not_read(port: str) -> str:
 
 
 def _no_place_for_an_app(port: str, why: str) -> str:
-    return (f"Nothing was written. An app alone would not start on the board on {port}: {why}. "
-            "Flash a whole image to it first.")
+    return f"Nothing was written. An app alone would not start on the board on {port}: {why}."
 
 
 def _app_too_large(name: str, size: int, partition: str, room: int) -> str:
@@ -535,6 +534,15 @@ class _Ready(NamedTuple):
     name: str
     #: What the file is (``firmware_file``), one of the kinds the backend takes.
     kind: str
+
+
+def _build_not_an_app(name: str, found: str) -> str:
+    return (f"Nothing was written. {name} is not an app alone, and an app alone is what goes "
+            f"into the board's app partition. It is {found}.")
+
+
+_NO_APP_ALONE = ("Nothing was written. This firmware comes as one whole image, so there is no "
+                 "app alone to write. Flash it in full.")
 
 
 @dataclass
@@ -952,6 +960,10 @@ class FlashEngine:
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
             return unwritten
         core = flash_core.get_profile(core_id)
+        # What is flashed is decided before anything is fetched for it.
+        mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
+        if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
+            return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
 
         try:
             on_line(f"[release] fetching latest {core_id} release...")
@@ -1021,9 +1033,37 @@ class FlashEngine:
                     progress(0, "Flash failed")
                 return unwritten
 
+        if mode == "app":
+            name = variant["name"]
+            with open(app_path, "rb") as file:
+                what = firmware_file.read(file.read(firmware_file.HEAD))
+            if what.kind != firmware_file.APP:
+                return self._refused(
+                    progress, _build_not_an_app(name, what.found or f"a {what.kind}"),
+                    chip=chip, mode="app")
+            full = core.has_boot_chain(chip)
+            then = ("Flash this firmware in full first." if full
+                    else "Set the board up with the firmware's own installer first.")
+
+            def write(files_at: dict, app_at: int) -> FlashOutcome:
+                return replace(self._flash_with_size_warning(
+                    None, on_line, progress,
+                    lambda capture: core.flash_assets(
+                        port, chip, app_path, capture, mode="full" if files_at else "app",
+                        baud=profile.baud, support=files_at or None, app_offset=hex(app_at),
+                        extra_args=options or None),
+                    flash_mb=flash_mb, chip=chip, files=(app_path, *files_at.values())),
+                    mode="app")
+
+            with tempfile.TemporaryDirectory(prefix="cc-app-") as scratch:
+                return self._write_an_app(
+                    port, board, app_path, name, scratch, progress, on_line, write,
+                    lambda message: self._refused(progress, message, chip=chip, mode="app",
+                                                  try_mode="full" if full else ""),
+                    then)
+
         support = None
-        mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
-        if mode == "full" and variant.get("support_members"):
+        if variant.get("support_members"):
             # RNode-style: the boot chain rides in the SAME per-board zip as the app (already cached
             # by the app extraction above). Pull each member out of that one zip and map it to its
             # flash offset — no core.support_files() call (this firmware has many boards per chip, so
@@ -1036,7 +1076,7 @@ class FlashEngine:
                 if progress:
                     progress(0, "Flash failed")
                 return unwritten
-        elif mode == "full":
+        else:
             try:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
                 # is a real failure to obtain the bootloader/partitions/boot_app0 a multi-file profile
@@ -1095,14 +1135,15 @@ class FlashEngine:
 
     @staticmethod
     def _refused(progress: ProgressCallback | None, message: str, *, chip: str = "",
-                 choose_from=(), not_read: str = "") -> FlashOutcome:
+                 choose_from=(), not_read: str = "", mode: str = "",
+                 try_mode: str = "") -> FlashOutcome:
         """End a flash before anything is written, and say why."""
         if progress:
             progress(0, message)
         builds = tuple({"name": build["name"], "label": build.get("label", "")}
                        for build in choose_from if build.get("name"))
         return FlashOutcome(False, message=message, wrote=False, chip=chip, choose_from=builds,
-                            not_read=not_read)
+                            not_read=not_read, mode=mode, try_mode=try_mode)
 
     @classmethod
     def _tool_ended(cls, code: int, program: str,
@@ -2314,6 +2355,30 @@ class FlashEngine:
             return write(flash_core.read_merged_image(head, chip), {}, 0)
         if what.kind != firmware_file.APP or not what.chip:
             return refused(_file_not_known(name, what.found, port, board.flash_mb), chip=chip)
+        return self._write_an_app(
+            port, board, path, name, scratch, progress, on_line,
+            lambda files_at, app_at: write(None, files_at, app_at),
+            lambda message: refused(message, chip=chip))
+
+    def _write_an_app(self, port: str, board: "flash_core.Board", path: str, name: str,
+                      scratch: str, progress: ProgressCallback | None,
+                      on_line: Callable[[str], None], write: Callable[[dict, int], FlashOutcome],
+                      refused: Callable[[str], FlashOutcome], then: str = "") -> FlashOutcome:
+        """Write the app at *path*, known as *name*, into the partition the board's own table
+        gives for one, with the data emptied that says which slot the board starts, so that it
+        starts what was just written. ``write(files_at, app_at)`` writes both in one go, the
+        data among *files_at* by its place. The data is made in *scratch*.
+
+        Nothing is written when the board's table cannot be read, when it gives no place that
+        the board would start an app from, and when the app is larger than that place.
+        *refused* ends the flash with the words for each. *then* says what the person can do
+        instead, after each of them. Without it, a board with no place for an app is told to
+        take a whole image first.
+        """
+        chip, size = board.chip, os.path.getsize(path)
+
+        def no(message: str, instead: str = then) -> FlashOutcome:
+            return refused(f"{message} {instead}" if instead else message)
 
         def of_the_table(line: str) -> None:
             """Send a line of the table's read on. esptool counts that read up to 100, and the
@@ -2323,22 +2388,23 @@ class FlashEngine:
 
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         if table is None:
-            return refused(_table_not_read(port), chip=chip)
+            return no(_table_not_read(port))
         room = firmware_file.app_place(
             table, board.flash_mb * 1024 * 1024 if board.flash_mb else None)
         if isinstance(room, firmware_file.NoPlace):
-            return refused(_no_place_for_an_app(port, room.why), chip=chip)
+            return no(_no_place_for_an_app(port, room.why),
+                      then or "Flash a whole image to it first.")
         if size > room.size:
-            return refused(_app_too_large(name, size, room.name, room.size), chip=chip)
+            return no(_app_too_large(name, size, room.name, room.size))
         on_line(f"[file] {name} is an app, and goes into the partition {room.name} "
                 f"at {hex(room.offset)}")
         if room.which_slot is None:
-            return write(None, {}, room.offset)
+            return write({}, room.offset)
         # The name of a kept file ends in .bin, so this is not the copy's.
         empty = os.path.join(scratch, "which-slot-emptied")
         with open(empty, "wb") as f:
             f.write(b"\xff" * firmware_file.SLOT_DATA_BYTES)
-        return write(None, {hex(room.which_slot): empty}, room.offset)
+        return write({hex(room.which_slot): empty}, room.offset)
 
     # ── Backup ───────────────────────────────────────────────────────
 
