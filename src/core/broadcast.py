@@ -11,8 +11,9 @@ Design notes:
   dict ``BROADCAST_CAPABILITIES`` (``verb -> (pre_commands, command)``), resolved by name via the
   existing ``get_protocol_module()`` — the same idiom ``ActionResolver`` uses for ``TARGET_ACTIONS``.
   A firmware that omits a verb is SKIPPED + reported (never a silent drop).
-- Safety is per the project guardrails: every concrete command is classified via
-  ``safety.classify``; the whole fan-out is gated ONCE via ``safety.worst_of`` + ``should_confirm``
+- Safety is per the project guardrails: every line a board would be sent, pre-commands
+  included, is judged by its firmware with ``safety.command_danger``, as every send of the web
+  is; the whole fan-out is gated ONCE via ``safety.worst_of`` + ``should_confirm``
   (label/warn, never block). ``STOP_ALL`` is always safe and never gated.
 - No Qt here — pure logic + thin serial egress, unit-testable like ``safety``/``cross_comm``.
 - Import hygiene: this module imports only ``src.models.*`` at top; protocol modules import
@@ -59,7 +60,7 @@ class BroadcastAction:
     icon: str
     category: ActionCategory
     produces: TargetType | None = None
-    base_danger: str = ""  # baseline if a firmware doesn't annotate; real call still classifies
+    base_danger: str = ""  # the least danger each board's plan has, whatever its lines read
     description: str = ""
 
 
@@ -70,7 +71,14 @@ class ConcreteCommand:
     firmware: str
     pre_commands: tuple[str, ...]
     command: str
+    #: The worst that the firmware's reading gives any one line, and at least the action's
+    #: ``base_danger``.
     danger: str
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        """What the board is sent, in order: the pre-commands, then the command."""
+        return (*self.pre_commands, self.command)
 
 
 @dataclass
@@ -167,13 +175,12 @@ class BroadcastEngine:
         label: str = "", category: ActionCategory = ActionCategory.UTILITY,
     ) -> BroadcastPlan:
         """Plan a single RAW command on ONE device — the per-firmware Operate buttons (§OP). Goes
-        through the SAME path as a verb (danger classified via ``safety.classify`` -> the confirm
-        gate in ``_launch``; then activity log / per-firmware line-ending / threaded egress in
-        :meth:`dispatch`), with a synthetic CUSTOM action instead of a registry verb. Skips (not
-        silently) when the port has no device/firmware. Adds NO capability — the command is one
-        the firmware already exposes (the caller sources them from ``grouped_quick_commands``)."""
-        from src.core import safety
-        from src.protocols import get_protocol
+        through the SAME path as a verb (each line judged as :meth:`_plan_device` judges it -> the
+        confirm gate in ``_launch``; then activity log / per-firmware line-ending / threaded
+        egress in :meth:`dispatch`), with a synthetic CUSTOM action instead of a registry verb.
+        Skips (not silently) when the port has no device/firmware. Adds NO capability — the
+        command is one the firmware already exposes (the caller sources them from
+        ``grouped_quick_commands``)."""
         action = BroadcastAction(
             verb=BroadcastVerb.CUSTOM, label=(label or command), icon="",
             category=category, description=f"Custom command: {command}")
@@ -183,14 +190,12 @@ class BroadcastEngine:
         if not fw:
             plan.skipped.append((port, "(unknown)", "firmware unknown"))
             return plan
-        danger = safety.classify(command, get_protocol(fw).command_info(command))
-        plan.concrete.append(ConcreteCommand(port, fw, tuple(pre_commands), command, danger))
+        plan.concrete.append(_concrete(action, port, fw, tuple(pre_commands), command))
         return plan
 
     def _plan_device(self, device: Any, verb: BroadcastVerb, plan: BroadcastPlan) -> None:
         """Append *device*'s concrete command for *verb* to *plan* (or record why it's skipped)."""
-        from src.core import safety
-        from src.protocols import get_protocol, get_protocol_module
+        from src.protocols import get_protocol_module
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
         if not fw:
@@ -205,8 +210,7 @@ class BroadcastEngine:
             plan.skipped.append((port, fw, "unsupported by this firmware"))
             return
         pre, cmd = caps[verb]
-        danger = safety.classify(cmd, get_protocol(fw).command_info(cmd))
-        plan.concrete.append(ConcreteCommand(port, fw, tuple(pre), cmd, danger))
+        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd))
 
     def available_verbs(self) -> dict[BroadcastVerb, int]:
         """verb -> count of connected devices that support it (for live button enable)."""
@@ -299,6 +303,18 @@ class BroadcastEngine:
                 pub(topic, payload)
             except Exception:
                 log.debug("broadcast bus publish failed", exc_info=True)
+
+
+def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],
+              command: str) -> ConcreteCommand:
+    """*action* on the board on *port*, as *pre* then *command*, with one danger for all of its
+    lines: the worst that *firmware*'s reading gives any one of them, and at least the
+    action's ``base_danger``."""
+    from src.core import safety
+    lines = (*pre, command)
+    danger = safety.worst_of(action.base_danger,
+                             *(safety.command_danger(line, firmware) for line in lines))
+    return ConcreteCommand(port, firmware, pre, command, danger)
 
 
 def command_info_for(firmware: str, cmd: str):
