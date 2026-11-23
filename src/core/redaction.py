@@ -110,7 +110,7 @@ def _commands(text: str) -> Iterator[Found]:
             yield line.start() + at, line.end(), "<secret>", "secret"
 
 
-_V4 =r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
+_V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
 #: An IPv6 address starts where no word, colon or dot goes before it, or after a word and a
 #: colon, as in ``from:fe80::1``.
 _V6 = (r"(?:(?<![\w:.])|(?<=\w:))[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
