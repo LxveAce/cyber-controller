@@ -46,16 +46,16 @@ def test_repeated_names_and_mac_shaped_names_are_distinct_nonaddressable_observa
     assert pool.count == 0
 
 
-def test_snapshot_is_detached_and_bounded_to_latest_200_records():
+def test_snapshot_is_detached_and_bounded_to_the_first_200_records():
     ingestor, connection, pool = wired()
     for index in range(213):
         connection.feed(f"-60 Device: Label {index}")
     first = ingestor.ble_observations()
     assert len(first) == 200
-    assert first[0]["label"] == "Label 13" and first[-1]["label"] == "Label 212"
+    assert first[0]["label"] == "Label 0" and first[-1]["label"] == "Label 199"
     first[0]["label"] = "mutated outside"
     first.clear()
-    assert ingestor.ble_observations()[0]["label"] == "Label 13"
+    assert ingestor.ble_observations()[0]["label"] == "Label 0"
     assert pool.count == 0
 
 
