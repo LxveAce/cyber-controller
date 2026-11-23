@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from src.core import node_crypto, node_link
 from src.core.device_manager import DeviceManager
 from src.core.nodes_controller import NodesController
@@ -71,6 +73,35 @@ def test_the_sketch_says_its_key_is_a_placeholder_that_nothing_in_the_app_writes
     comment = next(line for line in sketch.splitlines() if "PLACEHOLDER" in line)
     assert "Nothing in the app writes a key into a node" in comment
     assert "OVERWRITES" not in sketch
+
+
+class _Gateway:
+    port = "gateway"
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def on_line(self, callback) -> None:
+        pass
+
+    def write(self, line: str) -> None:
+        self.lines.append(line)
+
+
+def test_protocol_says_what_the_host_does_with_a_payload_over_the_limit():
+    limit = node_crypto.max_plaintext(node_crypto.ESP_NOW_MTU)
+    gateway = _Gateway()
+    link = node_link.NodeLink(gateway, bytes(32), 1, epoch=1)
+    link.write_bytes(b"x" * limit)
+    assert len(gateway.lines) == 1
+    with pytest.raises(ValueError):
+        link.write_bytes(b"x" * (limit + 1))
+    assert len(gateway.lines) == 1
+
+    text = _words("PROTOCOL.md")
+    assert f"up to **{limit} bytes** of plaintext" in text
+    assert "is fragmented by the host" not in text
+    assert f"A payload over {limit} bytes is refused by the host, which does not fragment it" in text
 
 
 def test_node_crypto_says_an_oversize_payload_is_refused():

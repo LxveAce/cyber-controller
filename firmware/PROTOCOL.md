@@ -50,7 +50,8 @@ Big-endian, matching `node_crypto.py` exactly:
 - **AAD:** the whole 15-byte header is bound into the tag, so no header field can be altered without failing
   authentication.
 - **Overhead:** header 15 + tag 16 = **31 bytes**. With the ESP-NOW 250-byte payload budget a single frame
-  carries up to **219 bytes** of plaintext. Anything larger is fragmented by the host (not in W1.0).
+  carries up to **219 bytes** of plaintext. A payload over 219 bytes is refused by the host, which does not
+  fragment it.
 - **Anti-replay:** the receiver keeps a sliding-window guard (`ReplayWindow`) checked only after the tag
   verifies. **Each node must hold its own key** — sharing a key across nodes would reuse nonces and break
   GCM.
