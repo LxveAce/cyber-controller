@@ -395,6 +395,8 @@ def test_a_short_value_is_counted_once_under_the_first_kind_it_was_handed_in():
     ("seen aa:bb:cc:dd:ee:ff:01", "seen <mac>"),
     ("dec:aa:bb:cc:dd:ee:ff", "dec:<mac>"),
     ("aa:bb:cc:dd:ee:ff0", "<mac>0"),
+    ("capture aa:bb:cc:dd:ee:ff-1.pcap", "capture <mac>-1.pcap"),
+    ("aa:bb:cc:dd:ee:ff:0", "<mac>:0"),
 ])
 def test_a_mac_is_taken_out_whatever_follows_it(text, out):
     check(text, Known(), out, {"mac": 1})
