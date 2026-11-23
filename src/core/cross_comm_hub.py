@@ -71,6 +71,7 @@ class CrossCommHub:
         self._mesh_conns: dict = {}
         self._mesh_devices: dict = {}
         self._mesh_callbacks: dict = {}
+        self._mesh_heard: dict = {}
         self._mesh_attach_lock = threading.RLock()
         self._mesh_state_lock = threading.Lock()
         self._captures_persist_path = captures_persist_path
@@ -296,6 +297,12 @@ class CrossCommHub:
         def _on_event(event_type: str, data: dict, _port: str = port) -> None:
             if not _is_current():
                 return
+            # The backend also says its config status when the app asks for the config, before
+            # the node has sent anything. That is no word of the node's.
+            if event_type != "mesh_config_status":
+                heard = (backend, int(time.time()))
+                with self._mesh_state_lock:
+                    self._mesh_heard[_port] = heard
             # A source may retire after this check. Never relabel its event with a replacement's ID;
             # consumers must match the session token. Publish outside locks that subscribers reenter.
             topic = "mesh." + (event_type[5:] if event_type.startswith("mesh_") else event_type)
@@ -376,6 +383,7 @@ class CrossCommHub:
                 self._mesh_conns.pop(port, None)
                 self._mesh_devices.pop(port, None)
                 self._mesh_callbacks.pop(port, None)
+                self._mesh_heard.pop(port, None)
 
     def _on_device_changed(self, dev) -> None:
         """Reconcile the current text parser or stream backend after firmware identification."""
@@ -401,6 +409,26 @@ class CrossCommHub:
                         for port, backend in self.mesh_backends.items()]
         return sorted(port for port, conn, backend, device in attached
                       if self._mesh_live(port, conn, backend, device))
+
+    def mesh_snapshot(self, port: str) -> dict | None:
+        """The snapshot of the live Meshtastic backend of *port*, or ``None`` when it has none.
+
+        Beside what the backend holds it says what the hub knows of the connection.
+        ``transport_status`` is ``bound`` while the port is identified (the connection is the
+        port's and up, or there would be no snapshot), and ``retired`` is the backend's own
+        flag. ``last_word_epoch`` is when the hub last published an event the node caused, in
+        whole seconds of the app's clock, or ``None`` before the first."""
+        with self._mesh_state_lock:
+            conn, backend = self._mesh_conns.get(port), self.mesh_backends.get(port)
+            device, heard = self._mesh_devices.get(port), self._mesh_heard.get(port)
+        if not self._mesh_live(port, conn, backend, device):
+            return None
+        snap = backend.snapshot()
+        return {**snap,
+                "transport_status": {
+                    "bound": self.dm.port_state(port) is PortState.IDENTIFIED,
+                    "retired": snap["retired"], "cleanup_pending": False, "input_lost": False},
+                "last_word_epoch": heard[1] if heard is not None and heard[0] is backend else None}
 
     def send_to_port(self, port: str, command: str) -> bool:
         """Deliver a routed command through :meth:`DeviceManager.send_text` and say whether it

@@ -7,6 +7,11 @@ device (Marauder) is untouched.
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
+import pytest
+
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
@@ -236,3 +241,96 @@ def test_mesh_ports_are_empty_once_the_hub_is_fenced(request):
     _plug(hub, "COM-LIVE")
     hub.fence()
     assert hub.mesh_ports() == []
+
+
+# ── a port's snapshot with what the hub knows of the connection ─────────────────────────────────
+
+
+def _answer_the_config_request(conn, *, my_num=100):
+    """The node's shortest whole answer: its own number, then the end of the config."""
+    requested_id = mp.parse(StreamFramer().feed(conn.written[-1])[0])[3][0]
+    conn.feed(StreamFramer.frame(mp.field_bytes(3, mp.field_varint(1, my_num)))
+              + StreamFramer.frame(mp.field_varint(7, requested_id)))
+
+
+@pytest.fixture
+def app_clock(monkeypatch):
+    """The hub's wall clock, set by the test. Its monotonic clock stays the real one."""
+    from src.core import cross_comm_hub
+
+    clock = SimpleNamespace(now=1_700_000_000.9)
+    monkeypatch.setattr(cross_comm_hub, "time", SimpleNamespace(
+        time=lambda: clock.now, monotonic=time.monotonic))
+    return clock
+
+
+def test_mesh_snapshot_is_none_for_a_port_without_a_live_node(request):
+    from src.core.serial_handler import ConnectionState
+
+    hub = _bare_hub(request)
+    _plug(hub, "COM-NOT-IDENTIFIED", identify=False)
+    _plug(hub, "COM-MARAUDER", firmware="marauder")
+    pulled = _plug(hub, "COM-PULLED")
+    changed = _plug(hub, "COM-CHANGED")
+    dropped = _plug(hub, "COM-DROPPED")
+    pulled.is_connected = False
+    hub.dm.get_device(changed.port).firmware = "marauder"
+    dropped.fire_state(ConnectionState.DISCONNECTED)
+    for port in ("COM-NOWHERE", "COM-NOT-IDENTIFIED", "COM-MARAUDER", "COM-PULLED",
+                 "COM-CHANGED", "COM-DROPPED"):
+        assert hub.mesh_snapshot(port) is None, port
+
+
+def test_mesh_snapshot_carries_the_backend_and_a_bound_connection(request, app_clock):
+    hub = _bare_hub(request)
+    conn = _plug(hub, "COM-LIVE")
+    snap = hub.mesh_snapshot("COM-LIVE")
+    backend = hub.mesh_backend("COM-LIVE")
+    assert snap["session_id"] == backend.session_id and snap["retired"] is False
+    assert snap["nodes"] == [] and snap["config_complete"] is False
+    assert snap["transport_status"] == {
+        "bound": True, "retired": False, "cleanup_pending": False, "input_lost": False}
+    # The config request is the app's own, so nothing has been heard from the node yet.
+    assert snap["last_word_epoch"] is None
+
+    _answer_the_config_request(conn)
+    snap = hub.mesh_snapshot("COM-LIVE")
+    assert snap["config_complete"] is True and snap["my_node_num"] == 100
+    assert snap["last_word_epoch"] == 1_700_000_000   # whole seconds of the app's clock
+
+
+def test_mesh_snapshot_last_word_follows_the_latest_event_of_the_node(request, app_clock):
+    hub = _bare_hub(request)
+    conn = _plug(hub, "COM-LIVE")
+    _answer_the_config_request(conn)
+    app_clock.now = 1_700_000_042.2
+    user = mp.field_bytes(1, b"!deadbeef") + mp.field_bytes(2, b"Node")
+    conn.feed(StreamFramer.frame(mp.field_bytes(4, mp.field_varint(1, 0xDEADBEEF)
+                                                + mp.field_bytes(2, user))))
+    assert hub.mesh_snapshot("COM-LIVE")["last_word_epoch"] == 1_700_000_042
+
+
+def test_mesh_snapshot_of_a_new_connection_has_heard_nothing_yet(request, app_clock):
+    from src.core.serial_handler import ConnectionState
+
+    hub = _bare_hub(request)
+    first = _plug(hub, "COM-LIVE")
+    _answer_the_config_request(first)
+    first.fire_state(ConnectionState.DISCONNECTED)
+    _plug(hub, "COM-LIVE")
+    assert hub.mesh_snapshot("COM-LIVE")["last_word_epoch"] is None
+
+
+def test_mesh_snapshot_says_when_the_port_is_no_longer_identified(request):
+    hub = _bare_hub(request)
+    _plug(hub, "COM-LIVE")
+    hub.dm._wires["COM-LIVE"].proven_at = None   # what a new gate or a change of link leaves
+    assert hub.mesh_snapshot("COM-LIVE")["transport_status"]["bound"] is False
+
+
+def test_mesh_snapshot_says_when_the_backend_has_retired(request):
+    hub = _bare_hub(request)
+    _plug(hub, "COM-LIVE")
+    hub.mesh_backend("COM-LIVE").retire()
+    snap = hub.mesh_snapshot("COM-LIVE")
+    assert snap["retired"] is True and snap["transport_status"]["retired"] is True
