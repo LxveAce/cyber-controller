@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import queue
+import threading
+import time
 import types
 
 import pytest
@@ -15,7 +18,9 @@ from src.core import device_manager as dm_module
 from src.core.action_resolver import ActionResolver, execute_action, run_target_action
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.cross_comm import EventBus, TargetPool
+from src.core.deadman_auth import GateWatch
 from src.core.device_manager import (
+    GATE_SETTLE_SECONDS,
     DeviceManager,
     NotIdentified,
     Origin,
@@ -31,7 +36,8 @@ from src.core.serial_handler import (
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
 from src.models.target import Target, TargetType
-from tests.support.sim_gate import PROMPT
+from tests.ports import identified
+from tests.support.sim_gate import PROMPT, Gate
 
 BSSID = "AA:BB:CC:DD:EE:01"
 DEAUTH = ("select -a 3", "attack -t deauth")
@@ -115,6 +121,37 @@ class Board:
             hook()
 
 
+class GateBoard(Board):
+    """A board at its Dead Man's Switch gate, which printed its prompt before the port opened and
+    is silent until it is typed at. What it prints in answer reaches the app on a reader thread,
+    a moment after the line that made it print, as from a real port."""
+
+    #: How long after a line its answer is read.
+    LAG = 0.05
+
+    def __init__(self, port: str, gate: Gate) -> None:
+        super().__init__(port)
+        self.gate = gate
+        gate.power_on(time.monotonic())
+        self._printed: queue.Queue = queue.Queue()
+        self._reader = threading.Thread(target=self._read, name=f"reader-{port}", daemon=True)
+        self._reader.start()
+
+    def write(self, text: str) -> None:
+        super().write(text)
+        for printed in self.gate.write((text + self.line_ending).encode(), time.monotonic()):
+            self._printed.put(printed.line)
+
+    def _read(self) -> None:
+        while (line := self._printed.get()) is not None:
+            time.sleep(self.LAG)
+            self.prints(line)
+
+    def close(self) -> None:
+        self._printed.put(None)
+        self._reader.join(5)
+
+
 class Bench:
     """Boards on ports of a real device manager, and the pool the targets they found are in."""
 
@@ -126,11 +163,16 @@ class Bench:
         monkeypatch.setattr(dm_module, "SerialConnection",
                             lambda port, *args, **kwargs: self._next.pop(port))
 
-    def plug(self, port: str = "COM3", firmware: str = "marauder") -> Board:
-        self._next[port] = board = Board(port)
+    def plug(self, port: str = "COM3", firmware: str = "marauder", *,
+             board: Board | None = None, known: bool = True) -> Board:
+        """Connect *board*, or a new one, on *port*. It is *known*: identified, as Identify leaves
+        it, unless the test says otherwise."""
+        self._next[port] = board = board or Board(port)
         if self.dm.get_device(port) is None:
             self.dm.add_device(Device(port=port, firmware=firmware))
         self.dm.open_connection(port)
+        if known:
+            identified(self.dm, port)
         return board
 
     def replace(self, board: Board, replacement: Board) -> None:
@@ -184,6 +226,29 @@ def windows(bench):
     correlator = CaptureCorrelator(bench.bus)
     yield correlator
     correlator.close()
+
+
+@pytest.fixture
+def waits(monkeypatch) -> list[float]:
+    """How long each wait for a gate to show asked for. Nothing shows, and no time passes."""
+    asked: list[float] = []
+
+    def wait_for_prompt(watch, timeout: float) -> bool:
+        asked.append(timeout)
+        return False
+
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", wait_for_prompt)
+    return asked
+
+
+@pytest.fixture
+def silent_gate(bench):
+    """A board at its gate on COM3, not identified, with three wrong passwords counted from
+    earlier boots and two left before it erases itself."""
+    board = GateBoard("COM3", Gate("hunter2", max_attempts=5, attempts_before=3))
+    bench.plug(board=board, known=False)
+    yield board
+    board.close()
 
 
 # ── what is sent ──────────────────────────────────────────────────────
@@ -341,7 +406,7 @@ def test_a_board_at_its_dead_mans_switch_prompt_is_refused_in_the_gate_s_words(b
 
 
 def test_the_run_sends_as_whoever_the_caller_says_decided(bench):
-    board = bench.plug()
+    board = bench.plug(known=False)
 
     run = bench.run("Sniff PMKID", PMKID, origin=Origin.AUTOMATIC)
 
@@ -450,6 +515,44 @@ def test_no_failure_of_a_write_takes_the_account_of_the_run_with_it(bench, failu
         "Nothing after it was sent.")
     assert board.wire == ["select -a 3"]
     assert [e["status"] for e in executed] == ["unknown"]
+
+
+# ── what a board the app has not identified is given ─────────────────
+
+def test_a_silent_gate_answers_the_first_line_before_the_second_is_written(bench, silent_gate):
+    run = bench.run("Sniff PMKID", PMKID, confirmed=False)
+
+    # The gate took the first line for a wrong password. The second would have been its last.
+    assert (run.outcome, run.written) == ("partly", 1)
+    assert run.reason == (
+        "1 of 2 commands went to COM3. Then: COM3 is waiting at its Dead Man's Switch prompt. "
+        "Nothing was sent. Unlock the board first. The rest were not sent.")
+    assert silent_gate.wire == ["channel -s 6"]
+    assert silent_gate.gate.attempts_spent == 1
+    assert not silent_gate.gate.erased
+
+
+def test_a_board_that_does_not_answer_gets_each_line_after_the_settle_time(bench, waits,
+                                                                          monkeypatch):
+    bench.with_table(monkeypatch, TargetAction(
+        "Listen", "sniffpmkid", "Listen on this network's channel", ActionCategory.CAPTURE,
+        pre_commands=["channel -s {channel}", "stopscan"]))
+    board = bench.plug(known=False)
+
+    run = bench.run("Listen", ("channel -s 6", "stopscan", "sniffpmkid"))
+
+    assert (run.outcome, run.written) == ("sent", 3)
+    assert board.wire == ["channel -s 6", "stopscan", "sniffpmkid"]
+    assert waits == [GATE_SETTLE_SECONDS, GATE_SETTLE_SECONDS]
+
+
+def test_nothing_waits_on_a_board_the_app_has_identified(bench, waits):
+    board = bench.plug()
+
+    run = bench.run()
+
+    assert run.outcome == "sent" and board.wire == list(DEAUTH)
+    assert waits == []
 
 
 # ── what the rest of the app is told ──────────────────────────────────

@@ -656,6 +656,19 @@ class DeviceManager:
                 max(wire.opened_at, wire.watch.lifted_at) + settle - time.monotonic())
         return self.port_state(port)
 
+    def wait_for_answer(self, bound: ConnectionBinding) -> None:
+        """Give the board on the connection *bound* was made on the settle time to answer a
+        line just written to it, unless a probe identified it. Returns as soon as a Dead Man's
+        Switch prompt or refusal shows. Nothing is written.
+
+        A gate whose prompt went by before the port opened is silent, and its answer to a line
+        is read on the reader thread, after a next line could already have gone. A run of
+        several lines waits here between them, so it costs such a board no more attempts than
+        one typed line."""
+        wire = bound.wire
+        if wire is not None and self._state(bound.conn, wire) is not PortState.IDENTIFIED:
+            wire.watch.wait_for_prompt(GATE_SETTLE_SECONDS)
+
     def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0,
                     settle: float = GATE_SETTLE_SECONDS) -> str | None:
         """Answer the Dead Man's Switch prompt on *port* with *password*. This is the one write a

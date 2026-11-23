@@ -301,10 +301,12 @@ def run_target_action(
     are the same, *busy* (a flash) does not hold the port, a dangerous action is *confirmed* where
     *settings* ask for that, and the port has a live connection. Then each line goes through
     :meth:`DeviceManager.send_text` as *origin*, bound to that connection, and the first refusal
-    or failed write ends the run. A write counts as not made only when it was refused or the
-    serial layer says none of it was written: any other failure may have put the line on the
-    board, and the run says it cannot tell. Nothing here asks a person anything: the caller
-    relays :attr:`ActionRun.reason`.
+    or failed write ends the run. A board the app has not identified is given time to answer
+    each line before the next (:meth:`DeviceManager.wait_for_answer`), so a Dead Man's Switch
+    gate that answers the first stops the rest. A write counts as not made only when it was
+    refused or the serial layer says none of it was written: any other failure may have put the
+    line on the board, and the run says it cannot tell. Nothing here asks a person anything: the
+    caller relays :attr:`ActionRun.reason`.
 
     A run that may have put a line on the board says so once on *bus*, as ``action.executed``.
     A partial run says ``partial`` and one that cannot tell says ``unknown``, and neither opens
@@ -335,6 +337,8 @@ def run_target_action(
 
     written, stop, uncertain = 0, "", False
     for line in offered.lines:
+        if written:
+            dm.wait_for_answer(binding)
         try:
             dm.send_text(port, line, origin=origin, bound=binding)
         except SendRefused as refusal:
