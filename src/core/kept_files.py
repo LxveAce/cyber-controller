@@ -46,6 +46,25 @@ def is_device_name(name: str) -> bool:
     return bool(_DEVICE.fullmatch(str(name).split(".", 1)[0].rstrip(" ")))
 
 
+def remove_file(path: str, name: str) -> bool:
+    """Remove the file at *path*, which is called *name*. False when it is not there.
+
+    Raises ``NotDeleted`` when the system does not let the file go. Windows refuses for as long
+    as a program has the file open, and only then do the words say that it is in use and can
+    be deleted later.
+    """
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return False
+    except OSError as refused:
+        why = (f"{name} is in use, so it was not deleted. It can be deleted when that is done."
+               if getattr(refused, "winerror", None) == _IN_USE else
+               f"{name} was not deleted.")
+        raise NotDeleted(f"{why} The system said: {refused.strerror}.") from None
+    return True
+
+
 def safe_name(text: str) -> str:
     """*text* as a part of a file's name: letters, digits, dash, underscore and dot stay, and
     every other sign becomes an underscore. No part made this way leads out of a folder."""
@@ -187,17 +206,8 @@ class Kept(NamedTuple):
         it is in use and can be deleted later.
         """
         path = self.path_of(name)
-        if path is None:
+        if path is None or not remove_file(path, name):
             return False
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            return False
-        except OSError as refused:
-            why = (f"{name} is in use, so it was not deleted. It can be deleted when that is done."
-                   if getattr(refused, "winerror", None) == _IN_USE else
-                   f"{name} was not deleted.")
-            raise NotDeleted(f"{why} The system said: {refused.strerror}.") from None
         for ending in beside:
             try:
                 os.remove(path + ending)

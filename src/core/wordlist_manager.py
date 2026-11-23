@@ -37,6 +37,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from . import kept_files
 from .crack_pipeline import validate_wordlist  # BYO reuses the same non-empty-file guard
 from .resources import resource_path  # locate the bundled tiny WPA core (dev + frozen)
 
@@ -254,6 +255,26 @@ def is_installed(spec: WordlistSpec, directory: Optional[str] = None) -> bool:
     """True if this catalog entry's target file exists on disk (presence only; use verify_file for
     integrity)."""
     return os.path.isfile(target_path(spec, directory))
+
+
+def installed_path(name: str) -> Optional[str]:
+    """The path of the installed list called *name*, or None when the wordlist folder has no such
+    file. A name is the name of a ``.txt`` file in that folder and nothing else: one with a folder
+    in it, a name a device has, one with a colon, a folder and a link name no file. For the device
+    name and the colon the system is not asked."""
+    if (not name.lower().endswith(".txt") or name != os.path.basename(name)
+            or ":" in name or kept_files.is_device_name(name)):
+        return None
+    path = os.path.join(default_wordlist_dir(), name)
+    return path if os.path.isfile(path) and not os.path.islink(path) else None
+
+
+def delete_installed(name: str) -> bool:
+    """Delete the installed wordlist called *name*. False when the folder holds no such list; the
+    bundled lists and the lists read where they are never are in it. Raises
+    :class:`kept_files.NotDeleted` with the system's words when the system does not let it go."""
+    path = installed_path(name)
+    return path is not None and kept_files.remove_file(path, name)
 
 
 # -- UI copy (pure) ---------------------------------------------------
