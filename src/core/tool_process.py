@@ -81,6 +81,7 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
     return SILENT
 
+
 if os.name == "nt":
     import ctypes
     from ctypes import wintypes
