@@ -458,13 +458,18 @@ def lines_of(file) -> int:
     return sum(1 for line in file.read_bytes().split(b"\n") if line.strip())
 
 
+def delete(trail, name) -> int:
+    """Delete *name*, saying which file was seen as the oldest, as the list gives it."""
+    return trail.delete_oldest(name, trail.described_files()[0]["first"])
+
+
 def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
     trail, _given = full(path)
     counted = trail.not_written()
     oldest = path.parent / "audit-trail.2.jsonl"
     held = lines_of(oldest)
 
-    assert trail.delete_oldest("audit-trail.2.jsonl") == held
+    assert delete(trail, "audit-trail.2.jsonl") == held
 
     assert actions(trail)[-3:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN,
                                    "activity_log_file_deleted"]
@@ -480,7 +485,7 @@ def test_a_blank_line_of_a_deleted_file_is_not_counted_as_a_record(path):
     held = lines_of(oldest)
     oldest.write_bytes(oldest.read_bytes().replace(b"\n", b"\n\n", 1))
 
-    assert trail.delete_oldest("audit-trail.2.jsonl") == held
+    assert delete(trail, "audit-trail.2.jsonl") == held
 
 
 def test_only_the_oldest_older_file_is_deleted(path):
@@ -488,16 +493,34 @@ def test_only_the_oldest_older_file_is_deleted(path):
     before = {file.name: file.read_bytes() for file in trail.files()}
 
     with pytest.raises(audit_trail.NotTheOldest) as refused:
-        trail.delete_oldest("audit-trail.1.jsonl")
+        delete(trail, "audit-trail.1.jsonl")
     assert refused.value.oldest == "audit-trail.2.jsonl"
     with pytest.raises(audit_trail.TheCurrentFile):
-        trail.delete_oldest("audit-trail.jsonl")
+        delete(trail, "audit-trail.jsonl")
     for name in ("audit-trail.3.jsonl", "../audit-trail.2.jsonl", "e7/audit-trail.2.jsonl",
                  "audit-trail.jsonl.unwritten", "audit-trail.jsonl.since", ""):
         with pytest.raises(audit_trail.NoSuchFile):
-            trail.delete_oldest(name)
+            delete(trail, name)
 
     assert {file.name: file.read_bytes() for file in trail.files()} == before
+
+
+def test_a_delete_names_the_file_that_was_seen_and_a_repeat_deletes_nothing_more(path):
+    trail, _given = full(path)
+    seen = trail.described_files()[0]
+
+    trail.delete_oldest(seen["name"], seen["first"])
+    assert trail.described_files()[0]["name"] == seen["name"], "the next file took its name"
+    after = {file.name: file.read_bytes() for file in trail.files()}
+
+    with pytest.raises(audit_trail.NoLongerTheOldest):
+        trail.delete_oldest(seen["name"], seen["first"])
+    with pytest.raises(audit_trail.NoLongerTheOldest):
+        trail.delete_oldest(seen["name"], "")
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == after
+    assert actions(trail).count("activity_log_file_deleted") == 1
+    assert trail.verify_integrity() == (True, -1)
 
 
 def test_the_current_file_alone_is_not_deleted_this_way(path):
@@ -505,9 +528,9 @@ def test_the_current_file_alone_is_not_deleted_this_way(path):
     trail.record("app_start")
 
     with pytest.raises(audit_trail.TheCurrentFile):
-        trail.delete_oldest("audit-trail.jsonl")
+        delete(trail, "audit-trail.jsonl")
     with pytest.raises(audit_trail.NoSuchFile):
-        AuditTrail().delete_oldest("audit-trail.jsonl")
+        AuditTrail().delete_oldest("audit-trail.jsonl", "0" * 64)
 
     assert actions(trail) == ["app_start"]
 
@@ -518,7 +541,7 @@ def test_older_records_are_no_longer_said_to_be_there_once_their_file_is_deleted
     for number in range(60):
         trail.record("flash", {"n": number})
 
-    trail.delete_oldest("audit-trail.1.jsonl")
+    delete(trail, "audit-trail.1.jsonl")
 
     assert trail.holds_older_records() is False
 
@@ -532,7 +555,7 @@ def test_a_log_says_whether_it_is_full(path, monkeypatch):
     trail.record("flash")
     assert trail.not_written()["records"] == 1 and trail.full is True
 
-    trail.delete_oldest("audit-trail.2.jsonl")
+    delete(trail, "audit-trail.2.jsonl")
     assert trail.full is False
     monkeypatch.setattr(audit_trail, "_MEMORY_ENTRIES", 2)
     memory = AuditTrail()
@@ -552,7 +575,8 @@ def test_each_file_is_described_by_its_size_and_the_times_at_its_two_ends(path, 
 
     assert described == [{"name": file.name, "bytes": file.stat().st_size,
                           "from": whole[file.name][0].timestamp,
-                          "to": whole[file.name][-1].timestamp} for file in trail.files()]
+                          "to": whole[file.name][-1].timestamp,
+                          "first": whole[file.name][0].entry_hash} for file in trail.files()]
     assert [file["name"] for file in described] == [
         "audit-trail.2.jsonl", "audit-trail.1.jsonl", "audit-trail.jsonl"]
     assert AuditTrail().described_files() == []
@@ -567,8 +591,10 @@ def test_a_file_s_times_leave_out_its_lines_that_are_no_record(path):
     (described,) = trail.described_files()
 
     assert (described["from"], described["to"]) == (given[1].timestamp, given[1].timestamp)
+    assert described["first"] == given[1].entry_hash
     path.write_bytes(b"")
-    assert trail.described_files() == [{"name": path.name, "bytes": 0, "from": None, "to": None}]
+    assert trail.described_files() == [{"name": path.name, "bytes": 0, "from": None, "to": None,
+                                        "first": None}]
 
 
 def _entry_of(line: bytes):

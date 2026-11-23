@@ -288,8 +288,13 @@ def full(home, monkeypatch):
 
 
 def delete(rig, name, body=None, **how):
+    """Ask for the delete of *name* with the first that the list gives for the oldest file, as
+    the page does."""
     how["headers"] = {**HDR, **how.get("headers", {})}
-    return rig.client.delete(f"/api/activity-log/files/{name}", json=body or {}, **how)
+    body = dict(body or {})
+    if "first" not in body:
+        body["first"] = rig.trail.described_files()[0]["first"]
+    return rig.client.delete(f"/api/activity-log/files/{name}", json=body, **how)
 
 
 def first_of_the_oldest(home) -> str:
@@ -324,7 +329,8 @@ def test_the_page_is_told_which_files_are_kept_and_that_the_log_has_room(home, r
 
     assert shown["files"] == [{"name": "audit-trail.jsonl",
                                "bytes": (home.root / "audit-trail.jsonl").stat().st_size,
-                               "from": first.timestamp, "to": last.timestamp}]
+                               "from": first.timestamp, "to": last.timestamp,
+                               "first": first.entry_hash}]
     assert shown["full"] is False and shown["not_written"] is None and shown["message"] is None
 
 
@@ -342,6 +348,34 @@ def test_the_page_is_told_when_the_log_is_full_and_what_it_did_not_write(home, f
     after = delete(full, "audit-trail.2.jsonl").get_json()
 
     assert after["full"] is False and after["not_written"] is None and after["message"] is None
+
+
+def test_a_delete_sent_again_deletes_nothing_more(home, full):
+    seen = full.log()["files"][0]
+    kept = json.loads((home.root / "audit-trail.1.jsonl").read_bytes().split(b"\n")[0])
+
+    assert delete(full, seen["name"], {"first": seen["first"]}).status_code == 200
+    again = delete(full, seen["name"], {"first": seen["first"]})
+
+    assert again.status_code == 409 and again.get_json() == {
+        "error": "no_longer_oldest",
+        "message": "That file is no longer the oldest of the log. Look at the list again."}
+    assert kept["entry_hash"] in {entry.entry_hash for entry in full.trail.entries}
+    assert full.actions().count("activity_log_file_deleted") == 1
+
+
+def test_a_delete_that_does_not_say_which_file_was_seen_is_refused(home, full):
+    before = {file.name: file.read_bytes() for file in full.trail.files()}
+
+    for body in ({}, {"first": ""}, None):
+        answer = full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json=body,
+                                    headers=HDR)
+        assert answer.status_code == 400, body
+    assert answer.get_json()["error"] == "invalid"
+    assert full.client.delete("/api/activity-log/files/audit-trail.2.jsonl", json={},
+                              headers=HDR).get_json() == {
+        "error": "invalid", "message": "Say which file: send the first the list gave for it."}
+    assert {file.name: file.read_bytes() for file in full.trail.files()} == before
 
 
 def test_a_name_that_is_no_file_of_the_log_is_not_found(home, full):
@@ -469,7 +503,7 @@ def test_an_app_that_keeps_no_log_deletes_no_file(home, monkeypatch):
 
     rig = app_for(home, monkeypatch, audit=OnlyTakesRecords())
     try:
-        assert delete(rig, "audit-trail.2.jsonl").status_code == 404
+        assert delete(rig, "audit-trail.2.jsonl", {"first": "0" * 64}).status_code == 404
     finally:
         rig.app.extensions["cc_begin_close"]()
 

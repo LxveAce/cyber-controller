@@ -90,9 +90,13 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         asked_here(local_only, behind_proxy, "An activity log file is deleted")
         if trail is None:
             return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
-        proved(sent("current"))
+        asked = sent("current", "first")
+        if not asked.get("first"):
+            return jsonify({"error": "invalid", "message":
+                            "Say which file: send the first the list gave for it."}), 400
+        proved(asked)
         try:
-            removed = trail.delete_oldest(name)
+            removed = trail.delete_oldest(name, asked["first"])
         except audit_trail.NoSuchFile:
             return jsonify({"error": "no_such_file", "message":
                             f"There is no file of the activity log called {name}."}), 404
@@ -104,6 +108,10 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "not_oldest", "message":
                             "Only the oldest file can be deleted, so that the log can still be "
                             f"checked. Delete {later.oldest} first."}), 409
+        except audit_trail.NoLongerTheOldest:
+            return jsonify({"error": "no_longer_oldest", "message":
+                            "That file is no longer the oldest of the log. Look at the list "
+                            "again."}), 409
         except OSError as refused:
             return jsonify({"error": "not_deleted", "message":
                             f"{name} was not deleted. The system said: {refused.strerror}."}), 409
