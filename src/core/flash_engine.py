@@ -422,6 +422,45 @@ def _not_taken(label: str, takes, name: str, kind: str) -> str:
     return f'Nothing was written. {label} takes {taken}, and "{name}" is {_A_FILE_OF[kind]}.'
 
 
+#: The file a board in UF2 bootloader mode shows in the top folder of its drive, and two of the
+#: lines it holds (microsoft/uf2, ``README.md``).
+_UF2_INFO, _UF2_INFO_SAYS = "INFO_UF2.TXT", ("Model", "Board-ID")
+NO_UF2_BOARD = ("Nothing was written. No board in bootloader mode was found. Put the board in "
+                "bootloader mode, so that it shows up as a drive, and flash again.")
+
+
+def _uf2_board(drive: str) -> str:
+    """*drive*, with the Model and the Board-ID its ``INFO_UF2.TXT`` gives. A board wrote that
+    file, so only plain text of it is shown."""
+    try:
+        with open(os.path.join(drive, _UF2_INFO), "rb") as info:
+            lines = info.read(4096).decode("utf-8", "replace").splitlines()
+    except OSError:
+        lines = []
+    said = []
+    for line in lines:
+        key, _, value = line.partition(":")
+        value = "".join(sign for sign in value if sign.isprintable() and sign != "�").strip()
+        if key.strip() in _UF2_INFO_SAYS and value:
+            said.append(f"{key.strip()}: {value}")
+    return f"{drive} ({', '.join(said)})" if said else drive
+
+
+def _more_than_one_uf2_board(drives) -> str:
+    return ("Nothing was written. More than one board is in bootloader mode: "
+            f"{', '.join(_uf2_board(drive) for drive in drives)}. Leave one plugged in and flash "
+            "again.")
+
+
+def _copied_to_the_drive(drive: str) -> str:
+    return f"Copied to {drive}. The app cannot see whether the board took the file."
+
+
+def _uf2_copy_stopped(drive: str, why) -> str:
+    return (f"Flash failed. The copy to {drive} did not end, so part of the file may be on the "
+            f"board. The system said: {why}")
+
+
 class _Ready(NamedTuple):
     """A tool that is there and the file it is to be handed."""
 
@@ -1574,29 +1613,35 @@ class FlashEngine:
         HW-validation pending — detection/copy logic unit-tested. Targets: RP2040-family
         and other UF2 bootloaders (which mount as a removable FAT volume, e.g. ``RPI-RP2``).
 
-        We resolve the ``.uf2`` (``_tool_and_file``), find the
-        target volume (``profile.raw['uf2_target']`` if set, else auto-detect a removable volume
-        containing ``INFO_UF2.TXT``), copy the file onto it, then best-effort flush the OS write
-        cache so the bytes land before the board reboots and unmounts. We NEVER report success
-        when nothing was resolved or no bootloader volume is present.
+        We resolve the ``.uf2`` (``_tool_and_file``) and find the board: a drive that holds
+        ``INFO_UF2.TXT``, among the removable volumes or at ``profile.raw['uf2_target']`` where
+        the profile names one. With none, or with more than one, nothing is written. The file
+        is copied onto the one drive, then the OS write cache is flushed, best-effort, so the
+        bytes land before the board reboots and unmounts. The copy is all the app sees: whether
+        the board took the file is not known, and the answer says so.
         """
         on_line = _percent_adapter(progress)
         ready = self._tool_and_file("uf2", profile, progress, on_line)
         if isinstance(ready, FlashOutcome):
             return ready
-        app_path = ready.path
-        target = profile.raw.get("uf2_target") or self._find_uf2_volume(on_line)
-        if not target:
-            on_line("[uf2] no UF2 bootloader volume found. Put the board into bootloader mode "
-                    "(RP2040/Pi Pico: hold BOOTSEL while plugging it in — it mounts as 'RPI-RP2') "
-                    "and retry, or set 'uf2_target' in the profile.")
-            return False
+        target = profile.raw.get("uf2_target")
+        boards = [drive for drive in ([target] if target else self._uf2_candidate_volumes())
+                  if os.path.isfile(os.path.join(drive, _UF2_INFO))]
+        if not boards:
+            return self._refused(progress, NO_UF2_BOARD)
+        if len(boards) > 1:
+            return self._refused(progress, _more_than_one_uf2_board(boards))
+        drive = boards[0]
+        on_line(f"[uf2] found UF2 bootloader volume: {drive}")
         try:
-            dest = shutil.copy2(app_path, target)
-            on_line(f"[uf2] copied {app_path} -> {dest}")
-        except Exception as exc:
-            on_line(f"[uf2] copy to {target} failed: {exc}")
-            return False
+            dest = shutil.copy2(ready.path, drive)
+        except OSError as exc:
+            on_line(f"[uf2] copy to {drive} failed: {exc}")
+            message = _uf2_copy_stopped(drive, exc.strerror or exc)
+            if progress:
+                progress(0, message)
+            return FlashOutcome(False, message=message, wrote=None)
+        on_line(f"[uf2] copied {ready.path} -> {dest}")
         # Best-effort flush: push the OS write cache to disk so the .uf2 is fully committed
         # before the board reboots (many UF2 bootloaders reset the instant the file lands).
         try:
@@ -1604,9 +1649,10 @@ class FlashEngine:
                 os.sync()
         except Exception:
             pass
+        message = _copied_to_the_drive(drive)
         if progress:
-            progress(100, "Flash complete")
-        return True
+            progress(100, message)
+        return FlashOutcome(True, message=message, wrote=True)
 
     def _uf2_candidate_volumes(self) -> list[str]:
         """Return candidate removable-volume mount points to probe for a UF2 bootloader.
@@ -1614,7 +1660,7 @@ class FlashEngine:
         Windows: every ``<LETTER>:\\`` drive root. POSIX: the usual removable mount roots
         (``/media``, ``/run/media``, ``/Volumes``) plus one nested level so per-user layouts
         like ``/run/media/<user>/<label>`` and ``/media/<user>/<label>`` are covered.
-        Split out from :meth:`_find_uf2_volume` so the scan is easy to stub in tests.
+        Split out from :meth:`_flash_uf2` so the scan is easy to stub in tests.
         """
         candidates: list[str] = []
         if os.name == "nt":
@@ -1632,21 +1678,6 @@ class FlashEngine:
                     except OSError:
                         continue
         return candidates
-
-    def _find_uf2_volume(self, on_line: Callable[[str], None]) -> str | None:
-        """Auto-detect a mounted UF2 bootloader volume (one containing ``INFO_UF2.TXT``).
-
-        HW-validation pending — detection logic unit-tested. Returns the mount path of the
-        first matching removable volume, or ``None`` if none is present.
-        """
-        for vol in self._uf2_candidate_volumes():
-            try:
-                if os.path.isfile(os.path.join(vol, "INFO_UF2.TXT")):
-                    on_line(f"[uf2] found UF2 bootloader volume: {vol}")
-                    return vol
-            except OSError:
-                continue
-        return None
 
     # ── ADB (RayHunter / Orbic RC400L) ───────────────────────────────
 

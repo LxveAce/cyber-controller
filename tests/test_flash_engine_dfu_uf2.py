@@ -157,7 +157,8 @@ def test_uf2_copies_to_detected_volume(tmp_path, monkeypatch):
     monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: [str(drive)])
 
     prof = FirmwareProfile(backend="uf2", core_id="pico", local_path="")
-    assert FlashEngine()._flash_uf2("AUTO", prof, None) is True
+    outcome = FlashEngine()._flash_uf2("AUTO", prof, None)
+    assert outcome.ok is True and outcome.wrote is True and outcome.verified is False
     copied = drive / "fw.uf2"
     assert copied.is_file()
     assert copied.read_bytes() == uf2_file()
@@ -170,7 +171,9 @@ def test_uf2_uses_explicit_uf2_target_from_raw(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     cache.mkdir()
     drive = tmp_path / "explicit"
-    drive.mkdir()  # no INFO_UF2.TXT — the explicit target must be honored without detection
+    drive.mkdir()
+    # A board shows INFO_UF2.TXT on its drive, also on one the profile names.
+    (drive / "INFO_UF2.TXT").write_text("UF2 Bootloader v1.0\n")
     src_uf2 = cache / "fw.uf2"
     src_uf2.write_bytes(uf2_file())
 
@@ -183,7 +186,7 @@ def test_uf2_uses_explicit_uf2_target_from_raw(tmp_path, monkeypatch):
 
     prof = FirmwareProfile(backend="uf2", core_id="pico", local_path="",
                            raw={"uf2_target": str(drive)})
-    assert FlashEngine()._flash_uf2("AUTO", prof, None) is True
+    assert FlashEngine()._flash_uf2("AUTO", prof, None).ok is True
     assert (drive / "fw.uf2").is_file()
 
 
@@ -200,7 +203,8 @@ def test_uf2_returns_false_when_no_volume_found(tmp_path, monkeypatch):
     monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", lambda self: [str(empty)])
 
     prof = FirmwareProfile(backend="uf2", core_id="pico", local_path="")
-    assert FlashEngine()._flash_uf2("AUTO", prof, None) is False
+    outcome = FlashEngine()._flash_uf2("AUTO", prof, None)
+    assert outcome.ok is False and outcome.wrote is False
 
 
 def test_uf2_returns_false_when_nothing_to_flash(monkeypatch):

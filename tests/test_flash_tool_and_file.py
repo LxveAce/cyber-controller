@@ -482,3 +482,116 @@ def test_the_kind_of_a_file_the_profile_names_is_held_against_the_tool_too(rig):
     assert outcome.message == ('Nothing was written. dfu-util takes a DfuSe file, and "mine.uf2" '
                                'is a UF2 file.')
     assert rig.nothing_happened()
+
+
+# -- the drive of a board in bootloader mode ------------------------------------------------------
+
+def drives(rig, monkeypatch, *infos) -> list:
+    """Folders for the flash to look in, each with an INFO_UF2.TXT of *infos* where one is not
+    None. The lines of a file are those of microsoft/uf2's README."""
+    folders = []
+    for number, info in enumerate(infos):
+        folder = rig.tmp / f"drive{number}"
+        folder.mkdir()
+        if info is not None:
+            (folder / "INFO_UF2.TXT").write_text(info)
+        folders.append(folder)
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes",
+                        lambda self: [str(folder) for folder in folders])
+    return folders
+
+
+def a_uf2_build(rig) -> None:
+    rig.build("fw.uf2", uf2_file())
+
+
+def copied(folders) -> list:
+    return [folder.name for folder in folders if (folder / "fw.uf2").exists()]
+
+
+NO_BOARD = ("Nothing was written. No board in bootloader mode was found. Put the board in "
+            "bootloader mode, so that it shows up as a drive, and flash again.")
+
+
+def test_with_no_board_in_bootloader_mode_nothing_is_written(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, None, None)
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == refused(NO_BOARD)
+    assert copied(folders) == []
+
+
+def test_the_one_board_in_bootloader_mode_gets_the_file_and_the_last_word_says_what_is_known(
+        rig, monkeypatch):
+    folders = drives(rig, monkeypatch, None, "UF2 Bootloader v1.1.3 SFA\nModel: Arduino Zero\n")
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2")
+
+    said = (f"Copied to {folders[1]}. The app cannot see whether the board took the file.")
+    assert outcome == FlashOutcome(True, message=said, wrote=True, verified=False)
+    assert (folders[1] / "fw.uf2").read_bytes() == uf2_file()
+    assert rig.said[-1] == said
+
+
+def test_with_two_boards_in_bootloader_mode_nothing_is_written_and_each_is_named(
+        rig, monkeypatch):
+    folders = drives(
+        rig, monkeypatch,
+        "UF2 Bootloader v1.1.3 SFA\r\nModel: Arduino Zero\r\nBoard-ID: SAMD21G18A-Zero-v0\r\n",
+        "UF2 Bootloader\nModel: Another board\n",
+        "UF2 Bootloader\n")
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == refused(
+        "Nothing was written. More than one board is in bootloader mode: "
+        f"{folders[0]} (Model: Arduino Zero, Board-ID: SAMD21G18A-Zero-v0), "
+        f"{folders[1]} (Model: Another board), {folders[2]}. "
+        "Leave one plugged in and flash again.")
+    assert copied(folders) == []
+
+
+def test_what_a_board_says_of_itself_is_shown_as_plain_text(rig, monkeypatch):
+    drives(rig, monkeypatch, "Model: \x1b[2Jodd\x00\nBoard-ID: x\n", "Model: B\n")
+    a_uf2_build(rig)
+
+    assert "(Model: [2Jodd, Board-ID: x)" in rig.flash("uf2").message
+
+
+def test_a_drive_the_profile_names_is_a_board_only_with_its_info_file(rig, monkeypatch):
+    def no_scan(self):
+        raise AssertionError("the drives are not looked through when the profile names one")
+
+    monkeypatch.setattr(FlashEngine, "_uf2_candidate_volumes", no_scan)
+    named = rig.tmp / "named"
+    named.mkdir()
+    a_uf2_build(rig)
+
+    outcome = rig.flash("uf2", raw={"uf2_target": str(named)})
+
+    assert outcome == refused(NO_BOARD)
+    assert not (named / "fw.uf2").exists()
+    (named / "INFO_UF2.TXT").write_text("UF2 Bootloader\n")
+    assert rig.flash("uf2", raw={"uf2_target": str(named)}).ok
+    assert (named / "fw.uf2").read_bytes() == uf2_file()
+
+
+def test_a_copy_that_stopped_does_not_say_whether_anything_was_written(rig, monkeypatch):
+    folders = drives(rig, monkeypatch, "UF2 Bootloader\n")
+    a_uf2_build(rig)
+
+    def disk_full(src, dst, **_options):
+        raise OSError(28, "No space left on device", dst)
+
+    monkeypatch.setattr(flash_engine.shutil, "copy2", disk_full)
+
+    outcome = rig.flash("uf2")
+
+    assert outcome == FlashOutcome(
+        False, wrote=None,
+        message=(f"Flash failed. The copy to {folders[0]} did not end, so part of the file may "
+                 "be on the board. The system said: No space left on device"))
