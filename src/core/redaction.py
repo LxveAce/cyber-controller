@@ -129,10 +129,12 @@ def _addresses(text: str) -> Iterator[Found]:
 
 
 _HEX = "[0-9A-Fa-f]"
-#: Six pairs joined by ``:`` or ``-``, or Cisco's three fours joined by dots. Twelve hex digits
-#: alone are not a MAC here: a hash and a flash address look the same.
+#: Six pairs or more joined by ``:`` or ``-``, whatever follows them, or Cisco's three fours
+#: joined by dots. A longer run goes whole, so a word that ends in two hex letters before a MAC
+#: cannot leave its last pair behind. Twelve hex digits alone are not a MAC here: a hash and a
+#: flash address look the same.
 _MAC = re.compile(
-    rf"(?<!{_HEX})(?:{_HEX}{_HEX}[:-]){{5}}{_HEX}{_HEX}(?!{_HEX}|[:-]{_HEX})"
+    rf"(?<!{_HEX})(?:{_HEX}{_HEX}[:-]){{5,}}{_HEX}{_HEX}"
     rf"|(?<![0-9A-Fa-f.])(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
     rf"(?!{_HEX}|\.{_HEX})")
 

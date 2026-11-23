@@ -269,7 +269,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("pole 90.00000,180.00000", "pole <place>", {"place": 1}),
     (f"{PEM}\nbetween\n{PEM}", "<private-key>\nbetween\n<private-key>", {"private-key": 2}),
     ("ghs_" + "Q1" * 12, "<github-token>", {"github-token": 1}),
-    ("mac:0a:1b:2c:3d:4e:5f", "mac:<mac>", {"mac": 1}),
+    ("mac:0a:1b:2c:3d:4e:5f", "m<mac>", {"mac": 1}),
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
@@ -287,6 +287,18 @@ def test_each_pattern_takes_out_what_it_names(text, out, counts):
 ])
 def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
     check(text, Known(), out, {"place": 1})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("aa:bb:cc:dd:ee:ff-capture.pcap", "<mac>pture.pcap"),
+    ("aa:bb:cc:dd:ee:ff-lantern.pcap", "<mac>-lantern.pcap"),
+    ("AA-BB-CC-DD-EE-FF-2026-11-23.pcap", "<mac>26-11-23.pcap"),
+    ("seen aa:bb:cc:dd:ee:ff:01", "seen <mac>"),
+    ("dec:aa:bb:cc:dd:ee:ff", "dec:<mac>"),
+    ("aa:bb:cc:dd:ee:ff0", "<mac>0"),
+])
+def test_a_mac_is_taken_out_whatever_follows_it(text, out):
+    check(text, Known(), out, {"mac": 1})
 
 
 @pytest.mark.parametrize("text, out", [
