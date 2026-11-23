@@ -139,6 +139,42 @@ def test_a_repeat_is_not_in_the_list_twice():
     assert store.messages(PORT)["kept"] == 1
 
 
+def test_a_full_list_keeps_every_earlier_message_and_counts_the_one_it_refused():
+    store = a_store(limit=3)
+    first = [store.heard(an_event(packet_id=n, text=f"message {n}")) for n in (1, 2, 3)]
+    assert all(first)
+    assert store.heard(an_event(packet_id=4, text="one too many")) is None
+    assert store.heard(an_event(packet_id=5, text="and another")) is None
+    seen = store.messages(PORT)
+    assert seen["messages"] == first
+    assert (seen["kept"], seen["not_kept"], seen["limit"]) == (3, 2, 3)
+
+
+def test_a_list_one_short_of_full_takes_one_more():
+    store = a_store(limit=3)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    assert store.heard(an_event(packet_id=3)) is not None
+    assert store.messages(PORT)["not_kept"] == 0
+
+
+def test_a_full_list_is_full_for_its_own_port_only():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    assert store.heard(an_event(packet_id=2, port="COM-OTHER")) is not None
+    assert store.messages("COM-OTHER")["not_kept"] == 0
+    assert store.heard(an_event(packet_id=3)) is None
+    assert store.messages("COM-OTHER")["not_kept"] == 0
+    assert store.messages(PORT)["not_kept"] == 1
+
+
+def test_a_repeat_of_a_kept_packet_at_the_limit_is_no_loss():
+    store = a_store(limit=1)
+    store.heard(an_event())
+    assert store.heard(an_event()) is None
+    assert store.messages(PORT)["not_kept"] == 0
+
+
 def test_a_packet_with_no_number_is_never_taken_for_a_repeat():
     store = a_store()
     for packet_id in (0, None):
