@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from src.core.device_manager import Origin, PortGated, SendRefused
 from src.core.mesh_messages import MeshMessages, MessageRefused, send
 from src.protocols import meshtastic_proto as mp
 from src.protocols.meshtastic_stream import MeshtasticBackend
@@ -266,11 +267,13 @@ class FakeDeviceManager:
         self.writes: list[tuple] = []
         self.raises: BaseException | None = None
         self.before_write = None
+        self.attempts = 0
 
     def get_connection(self, port):
         return self.connections.get(port)
 
     def send_bytes(self, port, conn, payload, *, origin):
+        self.attempts += 1
         if self.before_write is not None:
             self.before_write()
         if self.raises is not None:
@@ -459,3 +462,46 @@ def test_the_text_is_sent_as_it_was_typed_with_no_trimming():
     rig = a_rig()
     rig.send("  two spaces, a newline\n")
     assert what_went_out(rig)["data"][2][1] == b"  two spaces, a newline\n"
+
+
+def test_a_message_goes_out_as_the_persons_own_send_on_the_connection_of_the_node():
+    rig = a_rig()
+    rig.send("from a person")
+    [(port, conn, _, origin)] = rig.dm.writes
+    assert (port, conn, origin) == (PORT, rig.conn, Origin.PERSON)
+
+
+def test_a_board_at_its_dead_mans_switch_prompt_is_told_so():
+    rig = a_rig()
+    rig.dm.raises = PortGated(PORT)
+    assert refused(rig) == (
+        "The board is waiting at its Dead Man's Switch prompt. Nothing was sent.")
+
+
+def test_a_refusal_of_the_device_manager_is_said_in_its_own_words_once():
+    rig = a_rig()
+    rig.dm.raises = SendRefused("The device on COM-MSG has no byte channel.")
+    assert refused(rig) == "The device on COM-MSG has no byte channel. Nothing was sent."
+    rig.dm.raises = SendRefused("The connection is shut. Nothing was sent.")
+    assert refused(rig) == "The connection is shut. Nothing was sent."
+
+
+def test_a_connection_replaced_between_the_check_and_the_write_is_told_so():
+    rig = a_rig()
+
+    def another_connection_takes_the_port():
+        rig.dm.connections[PORT] = FakeConnection(rig.backend)
+
+    rig.dm.before_write = another_connection_takes_the_port
+    rig.dm.raises = SendRefused("The connection on COM-MSG was closed. Nothing was sent.")
+    assert refused(rig) == "The connection on this port changed. Nothing was sent."
+
+
+def test_a_port_that_has_another_connection_now_is_not_written_to():
+    rig = a_rig()
+    rig.dm.connections[PORT] = FakeConnection(None)
+    assert refused(rig) == "The connection on this port changed. Nothing was sent."
+    assert rig.dm.attempts == 0
+    del rig.dm.connections[PORT]
+    assert refused(rig) == "The connection on this port changed. Nothing was sent."
+    assert rig.dm.attempts == 0
