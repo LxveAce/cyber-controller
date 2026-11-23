@@ -167,7 +167,9 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
         raise MessageRefused("The node is still sending its settings and its node list.")
     if not text.strip():
         raise MessageRefused("Type a message first.")
-    size = len(text.encode("utf-8"))
+    size = _utf8_size(text)
+    if size is None:
+        raise MessageRefused("That text holds a character that cannot be sent.")
     if size > mp.MAX_TEXT_BYTES:
         raise MessageRefused(
             f"A message holds at most {mp.MAX_TEXT_BYTES} bytes. This one has {size}.")
@@ -196,6 +198,15 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
         direct=to is not None, channel=channel, text=text, state=state,
         session_id=backend.session_id)
     return {**record, "words": _WORDS[state]}
+
+
+def _utf8_size(text: str) -> int | None:
+    """The bytes of *text*, or ``None`` when it holds a character UTF-8 cannot write, such as half
+    of an emoji. Gives no exception, because that would carry the text."""
+    try:
+        return len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
 
 
 def _write(dm, port: str, backend, frame: bytes) -> str:

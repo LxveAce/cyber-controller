@@ -360,6 +360,19 @@ def test_a_message_of_more_than_233_bytes_is_refused_by_its_bytes_and_not_its_le
         "A message holds at most 233 bytes. This one has 234. Nothing was sent.")
 
 
+@pytest.mark.parametrize(
+    "text", ["hi \ud83d", "\udc00", "a" * 300 + "\ud800"],
+    ids=["half an emoji", "a lone low half", "too long and half an emoji"])
+def test_text_that_cannot_be_sent_is_refused_in_words_and_no_exception_carries_it(text):
+    rig = a_rig()
+    with pytest.raises(MessageRefused) as caught:
+        rig.send(text)
+    assert str(caught.value) == (
+        "That text holds a character that cannot be sent. Nothing was sent.")
+    assert rig.dm.writes == [] and rig.store.messages(PORT)["kept"] == 0
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
 @pytest.mark.parametrize("channel", [2, 5, 8])
 def test_a_channel_that_is_not_set_up_is_refused(channel):
     assert refused(a_rig(), channel=channel) == (
