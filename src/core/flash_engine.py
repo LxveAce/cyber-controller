@@ -476,13 +476,8 @@ def _named_as_a_raw_binary(name: str) -> str:
             f'in {", ".join(endings[:-1])} or {endings[-1]}.')
 
 
-#: What the runners give for a program they could not start, as a shell does
-#: (``flash_core._run_stream``, ``rtl8720_backend._run_stream``).
-_NOT_STARTED = 127
-
-
-def _not_started(program: str) -> str:
-    return f"Nothing was written. The program {program} could not be started."
+def _not_started(program: str, doing: str = "flash") -> str:
+    return f"{_NOT_DONE[doing]} The program {program} could not be started."
 
 
 def _tool_silent(program: str) -> str:
@@ -1307,9 +1302,11 @@ class FlashEngine:
         program that could not be started wrote nothing. What one that the app ended for its
         silence wrote is not known.
 
-        Only the answer of ``flash_core._run_stream`` *is* ``tool_process.SILENT``: the Realtek
-        tool's runner answers -1 at a limit of its own on the whole run."""
-        if code == _NOT_STARTED:
+        Both runners answer ``tool_process.NOT_STARTED`` for a program they could not start,
+        the Realtek tool's as a plain 127. Only the answer of ``flash_core._run_stream`` *is*
+        ``tool_process.SILENT``: the Realtek tool's runner answers -1 at a limit of its own on
+        the whole run."""
+        if code == tool_process.NOT_STARTED:
             return cls._refused(progress, _not_started(program))
         if code is tool_process.SILENT:
             message = _tool_silent(program)
@@ -1440,6 +1437,8 @@ class FlashEngine:
             on_line(line)
 
         rc = run(capture)
+        if rc == tool_process.NOT_STARTED:
+            return self._refused(progress, _not_started("esptool"), chip=chip)
         cut = _cut_short(said, "flash")
         if cut:
             message, wrote = cut
@@ -2292,6 +2291,8 @@ class FlashEngine:
                 "--chip", board.chip, "--port", port, "--baud", str(baud),
                 "read_flash", "0x0", size, path), capture)
             got = os.path.getsize(path) if os.path.isfile(path) else 0
+            if code == tool_process.NOT_STARTED:
+                return ended(_not_started("esptool", "backup"), chip=board.chip)
             cut = _cut_short(said, "backup")
             if cut:
                 return ended(cut[0], chip=board.chip, stopped=STOPPED_SILENT)
@@ -2383,6 +2384,8 @@ class FlashEngine:
         code = flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
             "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", path), capture)
+        if code == tool_process.NOT_STARTED:
+            return refused(_not_started("esptool", "restore"), chip=board.chip)
         cut = _cut_short(said, "restore")
         if cut:
             message, wrote = cut
@@ -2432,6 +2435,11 @@ class FlashEngine:
             on_line(line)
 
         code = flash_core.erase(port, chip, capture)
+        if code == tool_process.NOT_STARTED:
+            message = _not_started("esptool", "erase")
+            if progress:
+                progress(0, message)
+            return EraseOutcome(False, message=message, chip=chip)
         cut = _cut_short(said, "erase")
         if cut:
             message, started = cut

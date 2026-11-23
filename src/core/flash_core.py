@@ -774,13 +774,13 @@ def _why_no_chip(code: int, lines) -> Tuple[str, str]:
       (``cmds.py``, ``detect_chip``).
 
     A Python that does not have the module says ``No module named esptool``, and a program
-    that is not there ends with 127 in ``_run_stream``. A chip that esptool names and this
-    app cannot place is an unknown chip too.
+    that could not be started answers ``tool_process.NOT_STARTED`` from ``_run_stream``. A
+    chip that esptool names and this app cannot place is an unknown chip too.
     """
     text = [_plain(line or "").strip() for line in lines]
     fatal = fatal_said(text)
     missing = [line for line in text if "No module named esptool" in line]
-    if code == 127 or missing:
+    if code == tool_process.NOT_STARTED or missing:
         errors = [line[len("[error] "):] for line in text if line.startswith("[error] ")]
         return NO_TOOL, (missing or errors or [""])[0]
     for at, line in enumerate(text):
