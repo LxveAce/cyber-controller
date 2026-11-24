@@ -81,8 +81,9 @@ def left_alone(backend: str, port: str) -> str:
 
 
 def another_flash(backend: str) -> str:
-    """The words for a flash with no port while another one through *backend* runs."""
-    record = BACKENDS[backend]
+    """The words for a flash with no port while another one through *backend* runs. A name the
+    app has no record of is its own label."""
+    record = BACKENDS.get(backend) or Backend(backend)
     return (f"Another {record.one_flash or f'flash with {record.label}'} is running. Wait for it "
             "to end and flash again.")
 

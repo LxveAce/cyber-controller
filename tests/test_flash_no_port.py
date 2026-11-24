@@ -126,6 +126,16 @@ def test_a_second_flash_with_no_port_through_one_tool_is_busy_and_says_so():
     assert inside.engine.active_ports() == []
 
 
+def test_a_second_flash_through_a_tool_the_app_has_no_record_of_is_refused_in_words():
+    inside = Inside(then=("nonesuch",))
+    inside.engine._backends["nonesuch"] = inside.handler("nonesuch")
+    another = "Another flash with nonesuch is running. Wait for it to end and flash again."
+
+    assert inside.flash("nonesuch").ok
+    assert inside.second == FlashOutcome(False, message=another, wrote=False, busy=True)
+    assert inside.said == [another]
+
+
 def test_the_engine_says_a_tool_with_no_port_is_busy_while_it_flashes():
     inside = Inside()
     asked = []
