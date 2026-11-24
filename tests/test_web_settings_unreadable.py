@@ -163,6 +163,25 @@ def test_a_route_that_saves_in_another_file_of_the_app_holds_for_the_run_as_well
     untouched(refused)
 
 
+def test_the_ruview_address_saved_while_the_file_is_refused_says_it_holds_for_the_run(client,
+                                                                                     refused):
+    answer = client.post("/api/ruview/config", json={"url": ""}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"url": "", "token_set": False, "problem": HELD}
+    untouched(refused)
+
+
+def test_the_ruview_address_saved_as_always_says_nothing_is_wrong(client, path):
+    path.write_bytes(SAVED)
+
+    answer = client.post("/api/ruview/config", json={"url": ""}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"url": "", "token_set": False}
+    assert S.load_settings()["ruview"] == {"url": "", "token": ""}
+
+
 def test_the_settings_say_the_file_could_not_be_opened_as_soon_as_it_was_tried(client, refused):
     body = client.get("/api/settings").get_json()
 
@@ -189,21 +208,36 @@ class NoRecon:
         return {"nmap": {"available": bool(path), "path": path}}
 
 
-def test_the_nmap_path_of_the_recon_routes_holds_for_the_run_while_the_file_is_refused(refused):
+@pytest.fixture
+def local():
     app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
                            recon=lambda _start: NoRecon(), host_shell_loopback=True)
-    local = app.test_client()
-    with local.session_transaction() as sess:
+    client = app.test_client()
+    with client.session_transaction() as sess:
         sess["authenticated"] = True
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
-    try:
-        answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
+    yield client
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
 
-        assert answer.status_code == 200
-        assert local.get("/api/settings").get_json()["problem"] == HELD
-        assert S.load_settings()["recon"]["nmap_path"] == NMAP
-        untouched(refused)
-    finally:
-        app.extensions["cc_begin_close"]()
-        app.extensions["cc_finish_close"]()
+
+def test_the_nmap_path_of_the_recon_routes_holds_for_the_run_while_the_file_is_refused(local,
+                                                                                      refused):
+    answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {**NoRecon().engines(NMAP), "problem": HELD}
+    assert local.get("/api/settings").get_json()["problem"] == HELD
+    assert S.load_settings()["recon"]["nmap_path"] == NMAP
+    untouched(refused)
+
+
+def test_the_nmap_path_saved_as_always_says_nothing_is_wrong(local, path):
+    path.write_bytes(SAVED)
+
+    answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == NoRecon().engines(NMAP)
+    assert S.load_settings()["recon"]["nmap_path"] == NMAP

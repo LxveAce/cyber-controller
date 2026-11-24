@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from flask import jsonify, request
 
+from src.config import settings as app_settings
 from src.integrations.ruview import client
 from src.integrations.ruview.client import RuViewError, Server
 
@@ -115,7 +116,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if url != old_url:
             recorder["active"] = None
         audit("ruview_config", url=url, token_set=bool(token))
-        return jsonify({"url": url, "token_set": bool(token)})
+        answer = {"url": url, "token_set": bool(token)}
+        if problem := app_settings.problem():
+            answer["problem"] = problem
+        return jsonify(answer)
 
     # ── what it says ──────────────────────────────────────────────────
 
