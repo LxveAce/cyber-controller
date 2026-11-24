@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 import serial
 
+from src.core import safety
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastVerb
 from src.core.device_manager import CTRL_C, as_shown
@@ -234,6 +235,47 @@ def test_an_intent_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
     [executed] = [payload for topic, payload in heard if topic == "action.executed"]
     assert (record["command"], "secret_removed" in record) == (PRESSES, False)
     assert executed["command"] == PRESSES
+
+
+# -- what a person is asked ---------------------------------------------------------------------
+
+STOP = TargetAction("Stop", PRESSES, "Stop what runs", ActionCategory.ATTACK,
+                    pre_commands=["stopscan"])
+SHOWN = "stopscan ; Ctrl+C Ctrl+C Ctrl+C"
+
+
+def test_a_person_consents_to_a_press_named_as_the_key(bench, monkeypatch):
+    bench.with_table(monkeypatch, STOP)
+    board = bench.plug()
+
+    run = bench.run("Stop", ("stopscan", PRESSES), confirmed=False)
+
+    assert (run.outcome, run.danger, run.lines) == ("needs_confirm", "lab-only",
+                                                    ("stopscan", PRESSES))
+    assert run.reason == safety.lab_only_warning_text(SHOWN, "lab-only")
+    assert board.wire == []
+
+
+def test_the_list_and_the_question_of_the_workspace_name_a_press_as_the_key(
+        ws, monkeypatch):  # noqa: F811
+    with_table(monkeypatch, STOP)
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    words = safety.lab_only_warning_text(SHOWN, "lab-only")
+
+    [board] = ws.actions(key).get_json()["boards"]
+    asked = ws.post("/api/targets/action", {"target": key, "port": "COM7", "action": "Stop",
+                                            "lines": ["stopscan", PRESSES]})
+
+    [action] = board["actions"]
+    assert (action["danger"], action["label"], action["lines"]) == (
+        "lab-only", words, ["stopscan", PRESSES])
+    assert asked.status_code == 403
+    assert asked.get_json() == {"needs_confirm": True, "danger": "lab-only", "label": words,
+                                "error": "This action transmits. Confirm authorized use to "
+                                         "run it."}
+    assert conn.wire == []
 
 
 # -- what the activity log shows ---------------------------------------------------------------

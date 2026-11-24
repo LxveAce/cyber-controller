@@ -24,7 +24,13 @@ from typing import Any, Callable
 from flask import jsonify, request, session
 
 from src.core import safety
-from src.core.action_resolver import ActionRun, OfferedAction, PortActions, run_target_action
+from src.core.action_resolver import (
+    ActionRun,
+    OfferedAction,
+    PortActions,
+    as_one,
+    run_target_action,
+)
 from src.core.device_manager import Origin
 
 #: The longest target key taken. A key is a kind and an address, and far shorter.
@@ -43,11 +49,6 @@ ASK = "This action transmits. Confirm authorized use to run it."
 NOT_STARTED = {"missing": 404, "changed": 409, "busy": 409}
 #: A run that stopped part way, or at a line the app cannot tell reached the board.
 CUT_SHORT = ("partly", "unknown")
-
-
-def as_one(lines) -> str:
-    """The lines of an action as one command, the way the consent words show them."""
-    return " ; ".join(lines)
 
 
 def key_wrong(key: Any) -> str:
