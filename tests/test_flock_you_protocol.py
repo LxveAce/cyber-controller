@@ -1,8 +1,9 @@
 """Tests for the Flock-You ALPR-detector protocol parser + ALPR target ingest (FL F1).
 
 The firmware's serial schema is grounded in upstream main.cpp (promiscious-dev, 2026-07-03) but can
-drift, so these tests pin the tolerant-parsing contract: read a detection from the JSON line, show the
-human mirror line as info, never raise on malformed input, and route detections to TargetType.ALPR.
+drift, so these tests pin the tolerant-parsing contract: read a detection from the JSON line, show
+the human mirror line as info, never raise on malformed input, and route detections to
+TargetType.ALPR.
 """
 from __future__ import annotations
 

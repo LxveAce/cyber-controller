@@ -9,8 +9,10 @@ conf=%.2f`` with no line end. A plain board's lines are cut at every run of CR o
 serial reader cuts them. No test reads the clock: the hub is handed one."""
 from __future__ import annotations
 
+import inspect
 import logging
 import re
+import time
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
@@ -126,6 +128,22 @@ def test_a_name_on_a_plain_port_cannot_say_the_room_is_empty():
     row = hub.sensing.get("node")
     assert (row.presence, row.verdicts) == (True, 1)
     assert [entry["port"] for entry in hub.sensing.not_taken()[0]] == ["COM9"]
+
+
+def test_what_else_a_plain_port_says_is_no_reading_not_taken():
+    hub = _hub()
+    board = Wire("COM9")
+    hub.dm.attach_connection(Device(port="COM9", firmware="flock-you"), board)
+
+    board.deliver("[flockyou] booting, SPIFFS ready")
+    board.deliver('{"event":"detection","mac_address":"aa:bb:cc:11:22:33","rssi":-61}')
+
+    assert len(hub.pool.all()) == 1
+    assert hub.sensing.not_taken() == ([], 0)
+
+
+def test_a_hub_not_handed_a_clock_keeps_the_time_of_the_wall_clock():
+    assert inspect.signature(CrossCommHub).parameters["clock"].default is time.time
 
 
 def test_the_log_says_it_once_for_each_port(caplog):

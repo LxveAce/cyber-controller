@@ -109,6 +109,8 @@ def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
                  '{"mac_address":"AA:BB:CC:11:22"}', '{"mac_address":"AA-BB-CC-11-22-33"}',
                  '{"event":"detection","mac_address":"AA:BB:CC:11:22:33:44"}',
                  '{"event":"detection","mac":"AA:BB:CC:11:22:3G"}',
+                 '{"event":"detection","mac_address":"a:bb:cc:11:22:33"}',
+                 '{"event":"detection","mac_address":"aabbcc112233"}',
                  '{"event":"detection","bssid":" AA:BB:CC:11:22:33"}',
                  '{"event":"detection","mac_address":"AA:BB:CC:11:22:33\\n"}',
                  '{"event":"detection","mac_address":{"x":1}}',
