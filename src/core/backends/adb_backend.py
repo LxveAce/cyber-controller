@@ -1,16 +1,20 @@
 """
-ADB backend -- firmware installation for ADB-based devices (RayHunter on Orbic RC400L, etc.).
+RayHunter on the Orbic RC400L: its install, and the adb plumbing around the device.
 
-Uses subprocess for ADB commands and urllib for GitHub downloads (SSRF-hardened, matching
-flasher.py). Provides device detection, firmware install/uninstall, port forwarding, and
-status checks through a profile-driven registry so new ADB-based firmwares can be added
-without touching the plumbing.
+Uses subprocess for adb and the installer, and urllib for GitHub downloads (SSRF-hardened,
+matching flasher.py).
 
 Key facts (RayHunter on Orbic RC400L):
   * The Orbic RC400L is a Qualcomm-based mobile hotspot (USB vendor 0x05c6).
-  * RayHunter installs via ADB: push the daemon binary + config + init scripts,
-    then reboot. The release zip is platform-specific (contains the installer binary
-    + the daemon binary + support files pre-built for the target arch).
+  * RayHunter is installed over the network, from the Orbic card on the Dashboard: the
+    project's own installer (:func:`provision_installer`, :func:`install_orbic_network`) logs
+    into the Orbic's admin page, pushes the daemon, its config and init scripts, and reboots.
+    It needs no adb. The release zip is platform-specific and holds that installer.
+  * The installer runs only on an archive held against a SHA-256: the release's ``.sha256``
+    file of the archive, else the CC_RAYHUNTER_SHA256 pin (:func:`_checksum_for`).
+  * The older install over adb (:func:`install_rayhunter`, :func:`full_install`) is kept and
+    holds the archive to the same rule. Nothing in the app starts it, and a flash from the
+    firmware list installs nothing.
   * After install, the daemon listens on port 8080. Reachable via WiFi at
     192.168.1.1:8080 or via `adb forward tcp:8080 tcp:8080` at localhost:8080.
   * /api/analysis is the primary health/status endpoint.
