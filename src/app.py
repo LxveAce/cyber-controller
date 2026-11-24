@@ -213,7 +213,7 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
         # A file outlives the day it was written on, so its lines carry the date as well.
         fh.setFormatter(LogLineFormatter(_LOG_FORMAT))
         root.addHandler(fh)
-        note_log_file(path)
+        note_log_file(path, fh)
         return fh
     return None
 

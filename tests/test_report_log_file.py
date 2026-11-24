@@ -10,7 +10,9 @@ ring and its log file are put back as they were, and so are the root logger's ha
 from __future__ import annotations
 
 import logging
+import logging.handlers
 import os
+import threading
 from datetime import datetime, timezone
 
 import pytest
@@ -36,12 +38,17 @@ def record(number: int, level: str = "INFO", message: str = "", width: int = 0) 
     return line.ljust(width, ".") if width else line
 
 
+def note(path) -> None:
+    """Note *path* as the file the app logs to, written by a handler that writes nothing."""
+    diagnostics.note_log_file(path, logging.Handler())
+
+
 def write(path, lines: list[str], *, end: str = "\n") -> None:
     path.write_bytes("".join(line + end for line in lines).encode("utf-8"))
 
 
 def end_of(path) -> str:
-    diagnostics.note_log_file(path)
+    note(path)
     return log_section(diagnostics.build_report("", facts={}, logs="log_file", known=HOST,
                                                 now=NOW).text)
 
@@ -171,7 +178,7 @@ def test_a_section_cut_to_the_limit_says_so_before_what_was_under_info(tmp_path)
     write(path, [record(n, message=f"kept {n:03d}", width=1740) for n in range(300)]
           + [record(300, "DEBUG"), record(301, "DEBUG")])
     assert path.stat().st_size <= 512 * 1024
-    diagnostics.note_log_file(path)
+    note(path)
     made = diagnostics.build_report("é" * 4000, facts={}, logs="log_file", known=HOST, now=NOW)
     first, second, *kept = log_section(made.text).splitlines()
     assert 0 < len(kept) < 300
@@ -190,7 +197,7 @@ def test_the_end_of_the_file_and_its_sentences_go_through_the_one_pass_with_the_
                  record(2, message="opened COM7, then \x1b[33mCOM3\x1b[0m"),
                  record(3, message="joined with password=hunter2"),
                  record(4, message="robin saved C:\\Users\\robin\\x.bin")])
-    diagnostics.note_log_file(path)
+    note(path)
     known = Known(user_names=("robin",), homes=("C:\\Users\\robin",), network_names=("below",))
     made = diagnostics.build_report("It broke on COM3.", facts={}, logs="log_file", known=known,
                                     now=NOW)
@@ -210,7 +217,7 @@ def test_the_end_of_the_file_and_its_sentences_go_through_the_one_pass_with_the_
 
 def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
     path = tmp_path / "robin-was-here" / "cc.log"
-    diagnostics.note_log_file(path)
+    note(path)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=Known(), now=NOW).text
     assert text.endswith(UNREAD)
     assert "robin-was-here" not in text and str(tmp_path) not in text
@@ -219,13 +226,13 @@ def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
 def test_a_file_that_cannot_be_decoded_says_so(tmp_path):
     path = tmp_path / "cc.log"
     path.write_bytes(record(1).encode("utf-8") + b" \xff\xfe\n")
-    diagnostics.note_log_file(path)
+    note(path)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert text.endswith(UNREAD)
 
 
 def test_a_folder_in_the_place_of_the_file_says_so(tmp_path):
-    diagnostics.note_log_file(tmp_path)
+    note(tmp_path)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert text.endswith(UNREAD)
 
@@ -240,7 +247,7 @@ def test_a_file_named_from_the_folder_the_app_started_in_is_found_from_any_other
     (tmp_path / "logs").mkdir()
     write(tmp_path / "logs" / "cc.log", [record(1, message="found")])
     monkeypatch.chdir(tmp_path)
-    diagnostics.note_log_file("logs/cc.log")
+    note("logs/cc.log")
     monkeypatch.chdir(tmp_path / "logs")
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert log_section(text) == record(1, message="found") + "\n"
@@ -262,7 +269,8 @@ def root_logger():
 def test_the_app_notes_the_file_it_logs_to_and_a_report_reads_it(root_logger, tmp_path):
     target = tmp_path / "logs" / "cyber-controller.log"
     handler = app._setup_logging("INFO", str(target))
-    assert os.path.samefile(diagnostics._LOG_FILE, target)
+    noted, writer = diagnostics._LOG_FILE
+    assert os.path.samefile(noted, target) and writer is handler
 
     logging.getLogger("cc.test").info("the board answered")
     handler.flush()
@@ -275,3 +283,108 @@ def test_a_file_the_app_could_not_open_is_not_noted(root_logger, tmp_path):
     blocker.write_text("x", encoding="ascii")
     assert app._setup_logging("INFO", str(blocker / "cc.log")) is None
     assert diagnostics._LOG_FILE is None
+
+
+class Writer(logging.handlers.RotatingFileHandler):
+    """The app's kind of file handler, which says when a record asks to be written and whether
+    the end of the file was still being read when it was."""
+
+    def __init__(self, path, reading: threading.Event) -> None:
+        super().__init__(path, maxBytes=2000, backupCount=3, encoding="utf-8")
+        self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"))
+        self.asked = threading.Event()
+        self.during_the_read: list[bool] = []
+        self._reading = reading
+
+    def handle(self, record):
+        self.asked.set()
+        return super().handle(record)
+
+    def emit(self, record):
+        self.during_the_read.append(self._reading.is_set())
+        super().emit(record)
+
+
+def free_to_another_thread(handler: logging.Handler) -> bool:
+    """Whether another thread could take *handler* now. It does not wait."""
+    took = []
+
+    def take() -> None:
+        took.append(handler.lock.acquire(blocking=False))
+        if took[0]:
+            handler.lock.release()
+    other = threading.Thread(target=take)
+    other.start()
+    other.join()
+    return took[0]
+
+
+def test_a_line_logged_while_the_end_is_read_is_written_after_the_read_and_kept(
+        tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    reading = threading.Event()
+    handler = Writer(path, reading)
+    logger = logging.getLogger("cc.test.reading")
+    logger.addHandler(handler)
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    # About 120 bytes a line, so 16 to a file: the first 20 roll over once, the other 30 twice.
+    lines = [f"line {number:03d} " + "x" * 60 for number in range(50)]
+    for line in lines[:20]:
+        logger.info(line)
+    handler.asked.clear()
+    diagnostics.note_log_file(path, handler)
+
+    held = []
+    meanwhile = threading.Thread(target=lambda: [logger.info(line) for line in lines[20:]])
+    real_open = open
+
+    class Read:
+        """The file as the report reads it: while it is read, another thread logs lines that
+        roll the file over."""
+
+        def __init__(self, *args, **kwargs) -> None:
+            self._file = real_open(*args, **kwargs)
+
+        def __enter__(self):
+            reading.set()
+            return self
+
+        def __exit__(self, *exc) -> None:
+            self._file.close()
+            reading.clear()
+
+        def seek(self, *args):
+            return self._file.seek(*args)
+
+        def read(self, size=-1):
+            held.append(not free_to_another_thread(handler))
+            meanwhile.start()
+            handler.asked.wait()
+            return self._file.read(size)
+
+    monkeypatch.setattr(diagnostics, "open", Read, raising=False)
+    try:
+        section = log_section(diagnostics.build_report(
+            "", facts={}, logs="log_file", known=Known(), now=NOW).text)
+        meanwhile.join()
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+        logger.setLevel(logging.NOTSET)
+        handler.close()
+
+    assert held == [True]
+    assert handler.during_the_read[20:] == [False] * 30
+    assert "line 019" in section and "line 020" not in section
+    written = "".join(file.read_text(encoding="utf-8") for file in tmp_path.iterdir())
+    assert [line for line in lines if line not in written] == []
+    assert free_to_another_thread(handler)
+
+
+def test_the_handler_is_let_go_when_the_file_could_not_be_read(tmp_path):
+    handler = logging.Handler()
+    diagnostics.note_log_file(tmp_path / "gone.log", handler)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD)
+    assert free_to_another_thread(handler)
