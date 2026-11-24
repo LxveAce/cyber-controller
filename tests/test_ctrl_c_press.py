@@ -309,3 +309,15 @@ def test_a_press_is_written_only_by_the_manager_and_asked_for_only_by_a_run(monk
 
     assert asked == {("core/action_resolver.py", "_write_lines")}
     assert written == {("core/device_manager.py", "DeviceManager.send_interrupt")}
+
+
+@pytest.mark.parametrize("receiver, writer", [
+    ("conn", "write"), ("conn", "write_bytes"), ("conn", "write_receipt"),
+    ("dm.get_connection(port)", "write_bytes"), ("dm.get_connection(port)", "send_interrupt"),
+    ("dm", "write")])
+def test_the_run_may_ask_the_manager_for_a_press_and_write_nothing_itself(receiver, writer):
+    added = ("core/action_resolver.py", "_write_lines", receiver, writer)
+
+    flagged = inventory._unexplained(inventory._sites() + [added])
+
+    assert flagged == [f"core/action_resolver.py  [_write_lines]  {receiver}.{writer}"]

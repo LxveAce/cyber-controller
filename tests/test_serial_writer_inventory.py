@@ -62,7 +62,8 @@ ALLOWED = {
         "asyncio stream to the network, never a serial port",
     ("core/log_files.py", "KeptLogHandler._put"):
         "a line of the app's own log, to its log file on disk",
-    ("core/action_resolver.py", "_write_lines"):
+    # An allowance of four names one call (receiver and writer) and no other write there.
+    ("core/action_resolver.py", "_write_lines", "dm", "send_interrupt"):
         "DeviceManager.send_interrupt, the manager's own press of Ctrl+C in a run, which admits "
         "it as send_text admits a line",
 }
@@ -108,6 +109,8 @@ def _unexplained(sites):
             continue
         if writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
             continue
+        if (rel, function, receiver, writer) in ALLOWED:
+            continue
         # A function nested in an allowed one (a closure that performs the write) is the same site.
         if any((rel, function[:end]) in ALLOWED
                for end in [len(function)] + [i for i, c in enumerate(function) if c == "."]):
@@ -136,11 +139,12 @@ def test_the_inventory_fails_on_a_write_added_outside_the_list():
 
 
 def test_every_allowance_still_names_a_real_site():
-    sites = {(rel, function) for rel, function, _receiver, _writer in _sites()}
+    calls = set(_sites())
+    sites = {(rel, function) for rel, function, _receiver, _writer in calls}
     files = {rel for rel, _function in sites}
-    stale = [key for key in ALLOWED if not any(
+    stale = [key for key in ALLOWED if key not in calls and not any(
         rel == key[0] and (function == key[1] or function.startswith(key[1] + "."))
-        for rel, function in sites)]
+        for rel, function in sites if len(key) == 2)]
     assert not stale, f"ALLOWED lists a site that no longer writes: {stale}"
     assert (QT_WINDOW | NOT_WIRED_IN) <= files, "a file allowance no longer has a write in it"
 
