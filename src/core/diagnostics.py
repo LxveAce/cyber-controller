@@ -161,6 +161,8 @@ KIND_WORDS: dict[str, tuple[str, str]] = {
     "hash-line": ("Wi-Fi password hash", "Wi-Fi password hashes"),
     "port": ("port name", "port names"),
 }
+#: The most bytes a report's text may have. Over it, the oldest log records go first.
+REPORT_MOST = 512 * 1024
 #: The most log records a report holds, the newest.
 LOG_RECORDS = 300
 #: The most of the end of the log file a report reads, in bytes.
@@ -198,14 +200,37 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     if len(note) > NOTE_MOST:
         raise ValueError("too_long")
     made_at = now or datetime.now(timezone.utc)
-    body = ["## What happened", note if note.strip() else "(no description given)",
-            "", "## This computer and this app", *_fact_lines(facts)]
-    if logs != "none":
-        log = _LOGS[logs]()
-        body += ["", f"## {log.heading}", *log.said,
-                 *(log.records or ([] if log.said else ["Nothing was logged."]))]
-    # A colour code can stand between a name and what reads it, as in "\x1b[33mCOM9".
-    redacted = redaction.redact(_TERMINAL_COLOUR.sub("", "\n".join(body)), known)
+    top = ["## What happened", note if note.strip() else "(no description given)",
+           "", "## This computer and this app", *_fact_lines(facts)]
+    log = None if logs == "none" else _LOGS[logs]()
+    records = log.records if log else []
+    sizes: list[int] = []
+    cut = 0
+    while True:
+        text, redacted = _written(made_at, top, log, cut, known)
+        data = text.encode("utf-8")
+        over = len(data) - REPORT_MOST
+        if over <= 0 or cut == len(records):
+            break
+        sizes = sizes or [len(_redacted(record, known).text.encode("utf-8")) + 1
+                          for record in records]
+        cut += _oldest_to_cut(sizes[cut:], over)
+    return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
+                  redacted.not_looked_for, logs, made_at)
+
+
+def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
+             known: redaction.Known) -> tuple[str, redaction.Redacted]:
+    """The text of a report whose log has lost its *cut* oldest records, and what the redactor
+    took out of it."""
+    body = list(top)
+    if log:
+        cut_said = [] if not cut else [
+            f"The oldest {'record was' if cut == 1 else f'{cut} records were'} left out to keep "
+            f"the report under {REPORT_MOST // 1024} KiB."]
+        body += ["", f"## {log.heading}", *cut_said, *log.said,
+                 *(log.records[cut:] if log.records or log.said else ["Nothing was logged."])]
+    redacted = _redacted("\n".join(body), known)
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "
@@ -218,10 +243,23 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
                     f"{_counted(redacted.not_looked_for)}.")
     head.append("The app cannot take out a name or a secret it was never told, written in a form "
                 "it does not know. Read the report before you send it.")
-    text = "\n".join([*head, "", redacted.text, ""])
-    data = text.encode("utf-8")
-    return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
-                  redacted.not_looked_for, logs, made_at)
+    return "\n".join([*head, "", redacted.text, ""]), redacted
+
+
+def _redacted(text: str, known: redaction.Known) -> redaction.Redacted:
+    # A colour code can stand between a name and what reads it, as in "\x1b[33mCOM9".
+    return redaction.redact(_TERMINAL_COLOUR.sub("", text), known)
+
+
+def _oldest_to_cut(sizes: list[int], over: int) -> int:
+    """How many of the oldest records, of these *sizes*, make up *over* bytes, one at least.
+    Each record was measured alone, so a text cut by this can still be a little over."""
+    total = 0
+    for count, size in enumerate(sizes, 1):
+        total += size
+        if total >= over:
+            return count
+    return len(sizes)
 
 
 def _counted(counts: dict[str, int]) -> str:

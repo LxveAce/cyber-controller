@@ -130,6 +130,19 @@ def test_a_read_that_starts_inside_a_letter_of_two_bytes_is_read(tmp_path):
     assert end_of(path).splitlines() == [record(n, message=f"tail {n}") for n in range(5)]
 
 
+def test_a_section_cut_to_the_limit_says_so_before_what_was_under_info(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(n, message=f"kept {n:03d}", width=1999) for n in range(300)]
+          + [record(300, "DEBUG"), record(301, "DEBUG")])
+    diagnostics.note_log_file(path)
+    made = diagnostics.build_report("é" * 4000, facts={}, logs="log_file", known=HOST, now=NOW)
+    first, second, *kept = log_section(made.text).splitlines()
+    cut = int(first.split()[2])
+    assert first == f"The oldest {cut} records were left out to keep the report under 512 KiB."
+    assert second == "Left out: 2 lines below INFO."
+    assert kept[-1].startswith(record(299, message="kept 299")) and made.size <= 512 * 1024
+
+
 def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
     path = tmp_path / "robin-was-here" / "cc.log"
     diagnostics.note_log_file(path)

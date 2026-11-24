@@ -244,6 +244,48 @@ def test_more_than_one_of_every_kind_has_its_words(ring):
         "2 paths outside your home folder, 2 Wi-Fi password hashes, 2 port names.")
 
 
+LIMIT = 512 * 1024
+
+
+def test_a_report_over_half_a_mebibyte_loses_its_oldest_records_and_says_how_many(ring):
+    for number in range(300):
+        said(ring, f"record {number:03d} " + "x" * 2000)
+    made = report()
+    log = made.text.split("## Log of this run\n", 1)[1].splitlines()
+    cut = int(log[0].split()[2])
+    assert log[0] == f"The oldest {cut} records were left out to keep the report under 512 KiB."
+    assert [line.split(" INFO cc.test: ")[1][:10] for line in log[1:]] == [
+        f"record {n:03d}" for n in range(cut, 300)]
+    assert made.size <= LIMIT < made.size + len(log[1]) + 1
+    assert made.size == len(made.text.encode("utf-8"))
+
+
+def test_a_report_under_the_limit_keeps_every_record(ring):
+    for number in range(250):
+        said(ring, f"record {number:03d} " + "x" * 2000)
+    made = report()
+    assert "were left out" not in made.text
+    assert f"record 000 {'x' * 2000}\n" in made.text and made.size <= LIMIT
+
+
+def test_one_record_over_the_limit_goes_and_the_report_says_so(ring):
+    said(ring, "record one " + "x" * LIMIT)
+    made = report()
+    assert made.text.endswith("## Log of this run\n"
+                              "The oldest record was left out to keep the report under 512 KiB.\n")
+    assert made.size <= LIMIT
+
+
+def test_the_records_are_cut_as_the_redactor_leaves_them(ring):
+    # Each record grows near fourfold when its names are marked: cut by its size as written,
+    # too few would go.
+    for number in range(300):
+        said(ring, f"record {number:03d} " + "abc " * 500)
+    made = report(known=Known(network_names=("abc",)))
+    log = made.text.split("## Log of this run\n", 1)[1].splitlines()
+    assert made.size <= LIMIT < made.size + len(log[1]) + 1
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)
