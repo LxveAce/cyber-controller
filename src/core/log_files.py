@@ -56,6 +56,11 @@ def _is_of(name: str, base: str) -> bool:
             or re.fullmatch(re.escape(base) + r"\.[0-9]+", name) is not None)
 
 
+def _plain_file(path: str) -> bool:
+    """True for a file that is no folder and no link."""
+    return os.path.isfile(path) and not os.path.islink(path)
+
+
 class KeptLogHandler(logging.FileHandler):
     """Write the log to *filename*. A file that would pass *file_bytes* with the next line is
     set aside, and a new one is begun, while fewer than *files* files are there. A file that
@@ -68,7 +73,7 @@ class KeptLogHandler(logging.FileHandler):
                  encoding: Optional[str] = None):
         super().__init__(filename, mode="a", encoding=encoding)
         self.file_bytes, self.files = file_bytes, files
-        self.full = self.stream.tell() >= file_bytes and len(self._names()) >= files
+        self.full = self.stream.tell() >= file_bytes and self._at_limit(self._names())
         self.not_written = 0
         self._failed = False
 
@@ -101,7 +106,7 @@ class KeptLogHandler(logging.FileHandler):
         deleted since then makes room already. A folder the system will not list leaves it
         as the last line found it."""
         try:
-            return self.full and len(self._names()) >= self.files
+            return self.full and self._at_limit(self._names())
         except OSError:
             return self.full
 
@@ -119,14 +124,22 @@ class KeptLogHandler(logging.FileHandler):
         if not self.full and (not size or size + len(text) <= self.file_bytes):
             return True
         names = self._names()
-        if len(names) >= self.files:
+        if self._at_limit(names):
             return False
         self._set_aside(names)
         return True
 
     def _names(self) -> List[str]:
+        """Every name of the log in its folder, a folder's and a link's among them, so that a
+        file set aside passes over their numbers."""
         folder, base = os.path.split(self.baseFilename)
         return [name for name in os.listdir(folder) if _is_of(name, base)]
+
+    def _at_limit(self, names: List[str]) -> bool:
+        """Whether as many of *names* as are kept are files: the ones a person sees in the list
+        and can delete."""
+        folder = os.path.dirname(self.baseFilename)
+        return sum(_plain_file(os.path.join(folder, name)) for name in names) >= self.files
 
     def _set_aside(self, names: List[str]) -> None:
         folder, base = os.path.split(self.baseFilename)
@@ -216,7 +229,7 @@ def delete(name: str) -> bool:
     if not _is_of(name, NAME):
         return False
     path = os.path.join(folder(), name)
-    if not os.path.isfile(path) or os.path.islink(path):
+    if not _plain_file(path):
         return False
     if _writes_to(writing(), path):
         raise kept_files.NotDeleted(

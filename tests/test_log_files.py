@@ -157,6 +157,44 @@ def test_when_every_number_tried_is_taken_the_lines_go_on_in_the_same_file(folde
     assert lines_of(folder / "cc.log") == [line(1), line(2), line(3), line(4)]
 
 
+def _a_folder(path, _elsewhere) -> None:
+    path.mkdir()
+
+
+def _a_link_to_a_folder(path, elsewhere) -> None:
+    """A junction on Windows, which any account may make, and a symbolic link elsewhere."""
+    elsewhere.mkdir()
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(elsewhere), str(path))
+    else:
+        os.symlink(elsewhere, path, target_is_directory=True)
+
+
+@pytest.mark.parametrize("entry", [_a_folder, _a_link_to_a_folder], ids=["folder", "link"])
+def test_a_folder_or_a_link_with_a_log_s_name_is_not_counted_and_its_number_is_passed_over(
+        folder, handler_in, tmp_path, entry):
+    entry(folder / "cc-1.log", tmp_path / "elsewhere")
+    handler = handler_in(folder, files=2)
+
+    write(handler, 1, 4)
+
+    assert not handler.full and handler.not_written == 0
+    assert names(folder) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert lines_of(folder / "cc-2.log") == [line(1), line(2), line(3)]
+    assert lines_of(folder / "cc.log") == [line(4)]
+
+
+@pytest.mark.parametrize("entry", [_a_folder, _a_link_to_a_folder], ids=["folder", "link"])
+def test_a_start_does_not_count_a_folder_or_a_link_with_a_log_s_name(folder, handler_in,
+                                                                     tmp_path, entry):
+    entry(folder / "cc-1.log", tmp_path / "elsewhere")
+    (folder / "cc.log").write_bytes(b"y" * LIMIT)
+
+    assert not handler_in(folder, files=2).full
+
+
 # -- the limit -------------------------------------------------------------------------------------
 
 FULL = ("The log file is full: 3 files of 200 bytes are kept. Nothing more is written to a file "
