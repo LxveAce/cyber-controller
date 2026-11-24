@@ -29,8 +29,16 @@ def _creds(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
 
 
+class _BusyEngine(FlashEngine):
+    """Says every port is busy, so a port that passed the registry gate is answered 409 and no
+    flash starts."""
+
+    def is_port_busy(self, port):
+        return True
+
+
 def _client(dm):
-    app, _sio = create_app(dm, FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(dm, _BusyEngine(), EventBus(), TargetPool())
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
@@ -54,11 +62,11 @@ def test_flash_accepts_startup_present_scanned_port(monkeypatch):
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
     assert dm.list_devices() == []  # confirm nothing is registered
 
-    resp = _post_flash(_client(dm), "COM5", "no-such-profile-xyz")
-    # The port passes the registry gate now, so the request proceeds to the profile check and 404s on the
-    # unknown profile. BEFORE the fix this returned 400 'Unknown/unregistered port: COM5'.
-    assert resp.status_code == 404
-    assert "Unknown profile" in resp.get_json()["error"]
+    resp = _post_flash(_client(dm), "COM5", "ESP32 Marauder")
+    # The port passes the registry gate now, so the request proceeds to the busy check, which the
+    # engine answers. BEFORE the fix this returned 400 'Unknown/unregistered port: COM5'.
+    assert resp.status_code == 409
+    assert "busy" in resp.get_json()["error"]
 
 
 def test_flash_still_rejects_absent_port(monkeypatch):
@@ -67,6 +75,6 @@ def test_flash_still_rejects_absent_port(monkeypatch):
     dm = DeviceManager()
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
 
-    resp = _post_flash(_client(dm), "COM9", "no-such-profile-xyz")
+    resp = _post_flash(_client(dm), "COM9", "ESP32 Marauder")
     assert resp.status_code == 400
     assert "Unknown/unregistered port" in resp.get_json()["error"]

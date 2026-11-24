@@ -341,3 +341,55 @@ def test_a_name_that_is_no_profile_is_still_unknown(rig):
     assert answer.status_code == 404
     assert answer.get_json() == {"error": "Unknown profile: No Such Firmware"}
     assert rig.nothing_left()
+
+
+# -- the order of the checks --------------------------------------------------------------------
+
+@pytest.mark.parametrize("port", [None, "", "COM-NOWHERE"], ids=["no port", "empty", "unknown"])
+def test_a_row_that_cannot_be_flashed_never_answers_about_a_port(rig, port):
+    row = next(row for row in flash_badges.rows(_all_tools) if row.name == "RayHunter")
+    asked = {"profile_id": row.name} if port is None else {"profile_id": row.name, "port": port}
+
+    answer = _post(rig, **asked)
+
+    assert answer.status_code == 409 and answer.get_json() == _refused(row)
+    assert rig.nothing_left()
+
+
+def test_a_flashable_row_with_no_port_is_asked_for_one(rig):
+    answer = _post(rig, profile_id="Bruce")
+
+    assert answer.status_code == 400 and answer.get_json() == {"error": "port is required"}
+    assert rig.nothing_left()
+
+
+def test_a_flashable_row_on_an_unknown_port_is_answered_as_before(rig):
+    answer = _post(rig, port="COM-NOWHERE", profile_id="Bruce")
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": "Unknown/unregistered port: COM-NOWHERE"}
+    assert rig.devices.scans == 1
+    assert (rig.devices.closed, rig.engine.asked, rig.records.made, rig.dispatched) == (
+        [], [], [], [])
+
+
+def test_a_request_that_names_no_firmware_is_asked_for_one_before_a_port(rig):
+    answer = _post(rig)
+
+    assert answer.status_code == 400 and answer.get_json() == {"error": "profile_id is required"}
+    assert rig.nothing_left()
+
+
+def test_a_mode_that_is_neither_is_refused_before_the_row(rig):
+    answer = _post(rig, profile_id="RayHunter", mode="both")
+
+    assert answer.status_code == 400
+    assert answer.get_json() == {"error": "mode must be 'app' or 'full'"}
+    assert rig.nothing_left()
+
+
+def test_a_name_that_is_no_profile_is_unknown_before_a_port(rig):
+    answer = _post(rig, profile_id="No Such Firmware")
+
+    assert answer.status_code == 404
+    assert rig.nothing_left()

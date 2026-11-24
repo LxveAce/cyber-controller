@@ -2483,8 +2483,6 @@ def create_app(
         port = str(data.get("port", ""))
         profile_name = str(data.get("profile_id", ""))
 
-        if not port:
-            return jsonify({"error": "port is required"}), 400
         if not profile_name:
             return jsonify({"error": "profile_id is required"}), 400
         # The app alone, or the app with the files the board starts from. With no mode named the
@@ -2492,18 +2490,20 @@ def create_app(
         mode = data.get("mode")
         if mode not in (None, "", "app", "full"):
             return jsonify({"error": "mode must be 'app' or 'full'"}), 400
-        if not _known_port(port):
-            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
-
         profile_path = profiles.get(profile_name)
         if not profile_path:
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
         # What the list does not offer is refused in the list's own words, so the page and a
-        # script read the same reason. A profile whose file left the folder after the app started
-        # has no row, and loading it below says so.
+        # script read the same reason, and before any port: it can never be flashed on one. A
+        # profile whose file left the folder after the app started has no row, and loading it
+        # below says so.
         row = next((row for row in flash_badges.rows() if row.name == profile_name), None)
         if row is not None and row.reason:
             return jsonify({"error": row.reason, "why": row.why, "key": row.key}), 409
+        if not port:
+            return jsonify({"error": "port is required"}), 400
+        if not _known_port(port):
+            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
 
         try:
             profile = flash_engine.load_profile(profile_path)
