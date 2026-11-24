@@ -138,11 +138,9 @@ class CaptureStore:
         return True
 
     def attach_file(self, key: str, pcap_path: str = "", hc22000_path: str = "") -> bool:
-        """Attach a written capture file to an existing record WITHOUT counting a re-observation.
-
-        A ``pcap_saved`` line is bookkeeping for a capture already logged, not a fresh sighting, so
-        it must not bump ``times_seen`` the way a full :meth:`add` upsert would. Returns True if the
-        key existed. Publishes ``capture.updated`` so the Captures list repaints with the file path.
+        """Keep the board's path as text. A ``pcap_saved`` line describes an existing
+        sighting, so leave ``times_seen`` alone. Return True if the key existed and
+        publish ``capture.updated`` to show the path.
         """
         with self._lock:
             rec = self._captures.get(key)
