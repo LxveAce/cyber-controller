@@ -652,3 +652,38 @@ def test_a_row_whose_count_is_a_whole_number_is_read_and_merged(tmp_path, count)
 
     assert store.state()["unread"] == 0 and store.count == 1
     assert store.get(_capture(1).key).times_seen == count + 1
+
+
+@pytest.mark.parametrize("second", [
+    {"password": "made-up-two"},
+    {"password": "", "password_hex": "6d6164652d75702d6f6e65"},
+    {"password": "made-up-one", "password_hex": "00"},
+], ids=["another password", "the same key as bytes", "the same text with bytes"])
+def test_two_rows_of_one_key_with_two_recovered_keys_keep_both_keys(tmp_path, second):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    other = {**first, **second}
+    path.write_text(json.dumps([first, other]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(2))
+
+    assert store.get(_capture(1).key).password == "made-up-one"
+    assert store.state()["unread"] == 1
+    written = json.loads(path.read_text("utf-8"))
+    assert [(row["bssid"], row["password"], row["password_hex"]) for row in written] == [
+        (_capture(1).bssid, "made-up-one", ""), (_capture(2).bssid, "", ""),
+        (_capture(1).bssid, other["password"], other["password_hex"])]
+
+
+def test_two_rows_of_one_key_with_one_recovered_key_are_one_capture(tmp_path):
+    path = tmp_path / "captures.json"
+    cracked = _capture(1, crack_status="cracked", password="made-up-one",
+                       password_hex="00").to_dict()
+    path.write_text(json.dumps([cracked, {**cracked, "ssid": "LabNet"}]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+
+    (one,) = store.all()
+    assert (one.ssid, one.password, one.password_hex) == ("LabNet", "made-up-one", "00")
+    assert store.state()["unread"] == 0

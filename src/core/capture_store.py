@@ -244,12 +244,17 @@ class CaptureStore:
                     rec.to_dict()
                     if type(rec.times_seen) is not int or rec.times_seen < 0:
                         raise ValueError("invalid capture count")
+                    held = self._captures.get(key)
+                    # A capture keeps one recovered key, so a second one is not merged away.
+                    if (held is not None and held.crack_status == rec.crack_status == "cracked"
+                            and (held.password, held.password_hex)
+                            != (rec.password, rec.password_hex)):
+                        raise ValueError("a second recovered key")
                 except (TypeError, ValueError, KeyError, AttributeError):
                     log.warning("Holding apart capture row %d in %s, which cannot be read",
                                 index, self._persist_path)
                     self._unread.append(d)
                     continue
-                held = self._captures.get(key)
                 if held is not None:
                     # Rows of one key are one capture, merged as a capture is merged into one
                     # the list holds. The row with a recovered key takes the other in, so the
