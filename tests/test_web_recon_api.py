@@ -1320,3 +1320,29 @@ def test_the_close_of_the_app_tries_the_kept_scans_when_the_wait_for_work_gave_u
         rig.close()
 
     assert rig.service.get(scan["id"])[0].saved is True
+
+
+class _RigWhoseScansEndAtOnce(Rig):
+    """The app with a service that runs a scan to its end inside the request that starts it."""
+
+    def _service(self, start_thread):
+        return super()._service(lambda run, _label: run())
+
+
+def test_a_kept_scan_whose_folder_is_gone_is_listed_and_deleted_from_the_list(
+        tmp_path, settings, monkeypatch):
+    waits_not_made(monkeypatch)
+    rig = _RigWhoseScansEndAtOnce(tmp_path)
+    rig.engine.release.set()
+    StoreWrites(rig.service.store, "save", lambda scan, output=None: scan.state,
+                refuse=range(1, 1000))
+    scan_id = rig.start(BUILTIN)["scan"]["id"]
+    shutil.rmtree(rig.root / scan_id)
+
+    shown = rig.get("/api/recon/scans").get_json()["scans"]
+
+    assert [(one["id"], one["state"], one["saved"]) for one in shown] == [
+        (scan_id, "done", False)]
+    assert rig.client.delete(f"/api/recon/scans/{scan_id}", headers=HDR).status_code == 204
+    assert rig.get("/api/recon/scans").get_json()["scans"] == []
+    assert rig.audit.actions()[-1] == "recon_delete"

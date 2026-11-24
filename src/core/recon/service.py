@@ -475,29 +475,33 @@ class ReconService:
             return _seen(held)
 
     def kept(self) -> tuple[list[tuple[Scan, list[Sighting]]], list[str]]:
-        """Every scan that has ended, with its hosts and its sightings, and the IDs of the
-        scans whose files could not be read."""
+        """Every scan that has ended, newest first, with its hosts and its sightings, and the
+        IDs of the scans whose files could not be read. A scan held because it could not be
+        saved is among them whether its folder is still there or not."""
         with self._lock:
             found, unreadable = [], []
-            for summary in self.store.list():
-                if summary.id in self._live:
+            on_disk = {scan.id for scan in self.store.list()}
+            for scan_id in sorted(on_disk | set(self._unsaved), reverse=True):
+                if scan_id in self._live:
                     continue
-                unsaved = self._unsaved.get(summary.id)
+                unsaved = self._unsaved.get(scan_id)
                 if unsaved is not None:
                     found.append((self._copy(unsaved), _seen(unsaved)[0]))
                     continue
                 try:
-                    found.append((self.store.load(summary.id),
-                                  self.store.load_sightings(summary.id)[0]))
+                    found.append((self.store.load(scan_id), self.store.load_sightings(scan_id)[0]))
                 except (OSError, ValueError):
-                    unreadable.append(summary.id)
+                    unreadable.append(scan_id)
             return found, unreadable
 
     def list(self) -> list[Scan]:
-        """Every kept scan, newest first, without hosts."""
+        """Every kept scan, newest first, without hosts. A scan held because it could not be
+        saved is listed whether its folder is still there or not."""
         with self._lock:
-            return [replace(self._unsaved[scan.id].scan, hosts=[]) if scan.id in self._unsaved
-                    else scan for scan in self.store.list()]
+            listed = {scan.id: scan for scan in self.store.list()}
+            listed.update((scan_id, replace(held.scan, hosts=[]))
+                          for scan_id, held in self._unsaved.items())
+            return sorted(listed.values(), key=lambda scan: scan.id, reverse=True)
 
     def read_output(self, scan_id: str, offset: int) -> tuple[str, int, bool]:
         """Output text from a byte offset, where to read from next, and whether it is complete."""

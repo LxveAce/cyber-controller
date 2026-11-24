@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -1063,3 +1063,44 @@ def test_a_name_that_is_no_scan_id_is_no_scan_whatever_is_on_disk(tmp_path, engi
     (tmp_path / "scan.json").write_text("{}", encoding="utf-8")
 
     assert service.exists(name) is False
+
+
+def a_service_whose_scans_end_at_once(tmp_path, engine):
+    """A service whose scan runs to its end inside the call that starts it, one second later
+    on its clock at every reading, so each scan has an ID of its own in the order made."""
+    ticks = []
+
+    def now():
+        ticks.append(None)
+        return datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(ticks))
+
+    engine.release.set()
+    return make(tmp_path, engine, start_thread=lambda run, _label: run(), now=now)
+
+
+def test_a_kept_scan_whose_folder_is_gone_is_listed_among_the_others_newest_first(
+        tmp_path, engine, waits):
+    service = a_service_whose_scans_end_at_once(tmp_path, engine)
+    older = service.import_xml(ONE_HOST_XML, "older.xml")
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, 1000))
+    engine.hosts = [host("10.0.0.5", 22)]
+    kept = start_builtin(service).id
+    writes.refuse = ()
+    newer = service.import_xml(ONE_HOST_XML, "newer.xml")
+    shutil.rmtree(service.store.root / kept)
+
+    listed = service.list()
+    found, unreadable = service.kept()
+
+    assert [scan.id for scan in listed] == [newer.id, kept, older.id]
+    assert [(scan.state, scan.saved, scan.hosts) for scan in listed if scan.id == kept] == [
+        ("done", False, [])]
+    assert [scan.id for scan, _seen in found] == [newer.id, kept, older.id] and unreadable == []
+    assert [[h.key for h in scan.hosts] for scan, _seen in found if scan.id == kept] == [
+        ["10.0.0.5"]]
+
+    service.delete(kept)
+
+    assert [scan.id for scan in service.list()] == [newer.id, older.id]
+    assert [scan.id for scan, _seen in service.kept()[0]] == [newer.id, older.id]
