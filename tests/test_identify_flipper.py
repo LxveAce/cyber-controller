@@ -1,0 +1,350 @@
+"""Identify asks a port with a Flipper's USB identity as a Flipper, and holds DTR high only on
+its answer.
+
+A Flipper's command line starts when DTR goes high and takes a line only on CR. When it starts it
+prints a drawing, then the line "Welcome to Flipper Zero Command Line Interface!", after a colour
+code from firmware 1.3 on, then its version and the prompt. The Flipper's USB-UART bridge has the
+same USB identity: there the command line is closed, nothing answers, and DTR goes on to a pin
+that can pull the boot pin of an ESP32 wired to it. So identify raises DTR for its probe and sends
+its line with CR, the line stays high once the welcome came, and it is low again before identify
+answers when it did not.
+
+``serial.Serial`` is stood in for: no port is opened. The stand-ins print what the firmware's
+source prints, the drawing included.
+"""
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from src.core import device_manager as dm_module
+from src.core import handshake, serial_handler
+from src.core.device_manager import DeviceManager, Origin, SendRefused
+from src.core.handshake import probe_device
+from src.models.device import BoardType, Device
+from src.protocols.flipper import is_cli_welcome
+from tests.test_port_identity import Board
+from tests.test_serial_dtr import RecordingSerial
+
+SILENT = ("This port has a Flipper Zero's USB identity, but its command line did not answer. It "
+          "may be in USB-UART bridge mode, or in use by qFlipper.")
+
+DRAWING = [
+    "              _.-------.._                    -,",
+    '          .-"```"--..,,_/ /`-,               -,  \\ ',
+    "       .:\"          /:/  /'\\  \\     ,_...,  `. |  |",
+    "      /       ,----/:/  /`\\ _\\~`_-\"`     _;",
+    "     '      / /`\"\"\"'\\ \\ \\.~`_-'      ,-\"'/ ",
+    "    |      | |  0    | | .-'      ,/`  /",
+    "   |    ,..\\ \\     ,.-\"`       ,/`    /",
+    "  ;    :    `/`\"\"\\`           ,/--==,/-----,",
+    "  |    `-...|        -.___-Z:_______J...---;",
+    "  :         `                           _-'",
+    " _L_  _     ___  ___  ___  ___  ____--\"`___  _     ___",
+    "| __|| |   |_ _|| _ \\| _ \\| __|| _ \\   / __|| |   |_ _|",
+    "| _| | |__  | | |  _/|  _/| _| |   /  | (__ | |__  | |",
+    "|_|  |____||___||_|  |_|  |___||_|_\\   \\___||____||___|",
+]
+ORANGE, WHITE, GREEN, RESET = "\x1b[38;2;255;130;0m", "\x1b[97m", "\x1b[32m", "\x1b[0m"
+WELCOME = "Welcome to Flipper Zero Command Line Interface!"
+
+# cli_main_motd, official firmware from 1.3 on (Unleashed and RogueMaster print the same bytes).
+MOTD_FROM_1_3 = (
+    ORANGE + "\r\n" + "".join(line + "\r\n" for line in DRAWING)
+    + "\r\n" + WHITE + "Welcome to Flipper Zero Command Line Interface!\r\n"
+    "Read the manual: https://docs.flipper.net/zero/development/cli\r\n"
+    "Run `help` or `?` to list available commands\r\n"
+    "\r\n" + RESET
+    + "Firmware version: dev 1.5.1 (e459e2d9 built on 20-11-2026)\r\n")
+
+# cli_motd of firmware 1.2.0: no colour codes.
+MOTD_1_2_0 = (
+    "\r\n" + "".join(line + "\r\n" for line in DRAWING)
+    + "\r\nWelcome to Flipper Zero Command Line Interface!\r\n"
+    "Read the manual: https://docs.flipper.net/development/cli\r\n"
+    "Run `help` or `?` to list available commands\r\n"
+    "\r\n"
+    "Firmware version: 1.2.0 1.2.0 (5b9b9ccd built on 26-07-2024)\r\n")
+
+PROMPT = "\r\n>: "
+HELP = ("Available commands:\r\n" + GREEN + "%-30s%-30s%-30s\r\n" % ("?", "bt", "device_info")
+        + RESET + "\r\nFind out more: https://docs.flipper.net/zero/development/cli")
+
+
+class Recorder(RecordingSerial):
+    """Notes in ``events``, in order, every line set on the open port and every write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list = []
+        self._out = bytearray()
+        self._ready = threading.Condition()
+
+    def _set(self, line: str, value: bool) -> None:
+        super()._set(line, value)
+        if self.is_open:
+            self.events.append((line, value))
+            self.line_set(line, value)
+
+    def line_set(self, line: str, value: bool) -> None:
+        pass
+
+    def print(self, text: str) -> None:
+        with self._ready:
+            self._out += text.encode()
+            self._ready.notify_all()
+
+    @property
+    def in_waiting(self) -> int:
+        return len(self._out)
+
+    def read(self, size: int) -> bytes:
+        with self._ready:
+            if not self._out:
+                self._ready.wait(0.01)
+            chunk = bytes(self._out[:size])
+            del self._out[:size]
+            return chunk
+
+    def write(self, payload: bytes) -> int:
+        self.events.append(("write", bytes(payload)))
+        self.answer(bytes(payload))
+        return len(payload)
+
+    def answer(self, payload: bytes) -> None:
+        pass
+
+    def written(self) -> bytes:
+        return b"".join(event[1] for event in self.events if event[0] == "write")
+
+
+class FlipperPort(Recorder):
+    """A Flipper's USB serial port. Its command line starts when DTR goes high and prints its
+    welcome. A real one takes at least 33 ms to start, so a line written as DTR goes high is
+    always read after the welcome: this one prints it with the first write that follows. It
+    echoes what is typed and runs a line on CR, passing over LF. It answers ``help``, and any
+    other line with its prompt. While DTR is low it prints nothing."""
+
+    def __init__(self, motd: str = MOTD_FROM_1_3) -> None:
+        super().__init__()
+        self.motd = motd
+        self.cli = False
+        self.starting = False
+        self.typed = ""
+
+    def line_set(self, line: str, value: bool) -> None:
+        if line == "dtr":
+            self.cli = self.starting = value
+
+    def answer(self, payload: bytes) -> None:
+        if not self.cli:
+            return
+        if self.starting:
+            self.starting = False
+            self.print(self.motd + PROMPT)
+        for char in payload.decode():
+            if char == "\r":
+                said = HELP if self.typed == "help" else ""
+                self.typed = ""
+                self.print("\r\n" + said + PROMPT)
+            elif " " <= char < "\x7f":
+                self.typed += char
+                self.print(char)
+
+
+class SilentPort(Recorder):
+    """A port with a Flipper's USB identity that answers nothing: its USB-UART bridge with no
+    board answering behind it, or a command line that qFlipper holds."""
+
+
+# What a board behind a Flipper's USB-UART bridge may print: names with the Flipper's words in
+# them, and the prompt marker the app's own check of a Flipper takes anywhere in a line.
+NAMES = [
+    ">: help",
+    "BT: Name: Flipper Zero | MAC: AA:BB:CC:DD:EE:FF | RSSI: -55",
+    "-62 " + WELCOME,
+    WELCOME + " (BLE)",
+]
+
+
+class BehindTheBridge(Board):
+    """A connection that answers ``help`` with those names at once, and notes the DTR line set
+    on it and the line end of each write."""
+
+    def __init__(self) -> None:
+        super().__init__(answers={"help": NAMES})
+        self.lines_set: list[bool] = []
+        self.ends: list[str] = []
+
+    def set_dtr(self, value):
+        self.lines_set.append(value)
+
+    def write(self, text):
+        self.ends.append(self.line_ending)
+        super().write(text)
+
+
+def plug(monkeypatch, port: Recorder, firmware: str = "",
+         board_type: BoardType = BoardType.FLIPPER_ZERO):
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
+    conn = dm.open_connection("COM7")
+    return dm, conn
+
+
+@pytest.fixture
+def unplug():
+    opened: list[DeviceManager] = []
+    yield opened.append
+    for dm in opened:
+        dm.close_connection("COM7")
+
+
+@pytest.mark.parametrize("motd", [MOTD_FROM_1_3, MOTD_1_2_0], ids=["from 1.3", "1.2.0"])
+def test_a_flipper_that_answers_is_identified_and_keeps_dtr_high(monkeypatch, unplug, motd):
+    port = FlipperPort(motd)
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+    assert port.at_open == {"dtr": False, "rts": False}
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+
+    assert result.identified and result.firmware == "flipper" and result.note == ""
+    assert dm.get_device("COM7").firmware == "flipper"
+    assert port.events[:2] == [("dtr", True), ("write", b"help\r")]
+    assert port.changes == [("dtr", True)]
+    assert conn.line_ending == "\r"
+
+
+def test_a_flipper_takes_its_line_end_from_then_on(monkeypatch, unplug):
+    port = FlipperPort()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+    dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+    dm.send_text("COM7", "device_info", origin=Origin.PERSON)
+    assert port.written() == b"help\rdevice_info\r"
+
+
+def test_a_port_that_answers_nothing_has_dtr_low_again_when_identify_answers(
+        monkeypatch, unplug):
+    port = SilentPort()
+    dm, conn = plug(monkeypatch, port)
+    unplug(dm)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert port.events == [("dtr", True), ("write", b"help\r"), ("dtr", False)]
+    assert port.dtr is False and port.rts is False
+    assert dm.get_device("COM7").firmware == ""
+    assert conn.line_ending == "\n"
+
+
+def test_names_that_hold_the_flippers_words_do_not_make_it_a_flipper(monkeypatch):
+    board = BehindTheBridge()
+    monkeypatch.setattr(dm_module, "SerialConnection", lambda *a, **k: board)
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.lines == tuple(NAMES)
+    assert not result.identified and result.note == SILENT
+    assert board.lines_set == [True, False] and board.ends == ["\r"]
+    assert dm.get_device("COM7").firmware == ""
+
+
+def test_a_firmware_set_on_a_flippers_usb_identity_is_asked_as_that_firmware(
+        monkeypatch, unplug):
+    port = SilentPort()
+    dm, _conn = plug(monkeypatch, port, firmware="marauder")
+    unplug(dm)
+    dm.set_firmware("COM7", "marauder", forced=True)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.note == ""
+    assert port.events == [("write", b"help\n")]
+
+
+def test_another_board_is_asked_as_before(monkeypatch, unplug):
+    port = SilentPort()
+    dm, _conn = plug(monkeypatch, port, board_type=BoardType.ESP32)
+    unplug(dm)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.note == ""
+    assert port.events == [("write", b"help\n")]
+
+
+def test_a_probe_that_may_not_write_raises_no_line(monkeypatch, unplug):
+    port = FlipperPort()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+    with pytest.raises(SendRefused):
+        dm.identify("COM7", origin=Origin.AUTOMATIC, timeout=0, settle=0)
+    assert port.events == []
+
+
+@pytest.mark.parametrize("line", [WHITE + WELCOME, WELCOME], ids=["from 1.3", "1.2.0"])
+def test_the_welcome_as_the_firmware_prints_it(line):
+    assert is_cli_welcome(line)
+
+
+@pytest.mark.parametrize("line", NAMES + [
+    "",
+    "Welcome to Flipper Zero",
+    " " + WELCOME,
+    WELCOME.lower(),
+    GREEN + "nfc" + RESET + WELCOME,
+    "Firmware version: dev 1.5.1 (e459e2d9 built on 20-11-2026)",
+])
+def test_no_other_line_is_the_welcome(line):
+    assert not is_cli_welcome(line)
+
+
+class Lines:
+    """A connection whose write prints the drawing at once, as a Flipper's first lines come."""
+
+    def __init__(self) -> None:
+        self.wire: list[str] = []
+        self._cbs: list = []
+
+    def on_line(self, cb) -> None:
+        self._cbs.append(cb)
+
+    def remove_line_callback(self, cb) -> None:
+        self._cbs.remove(cb)
+
+    def emit(self, line: str) -> None:
+        for cb in list(self._cbs):
+            cb(line)
+
+    def write(self, text: str) -> None:
+        self.wire.append(text)
+        for line in DRAWING:
+            self.emit(line)
+
+
+def test_the_probe_waits_for_the_welcome_and_not_for_a_pause_after_the_drawing(monkeypatch):
+    conn = Lines()
+    pauses = []
+    sleep, probing = handshake.time.sleep, threading.current_thread()
+
+    def pause(seconds):
+        # The welcome comes after two pauses in which nothing came.
+        if threading.current_thread() is not probing:
+            return sleep(seconds)
+        pauses.append(seconds)
+        if len(pauses) == 3:
+            conn.emit(WHITE + WELCOME)
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
+    result = probe_device(conn, Device(port="COM7"), admitted=lambda put: put(), timeout=60,
+                          expect=("flipper", is_cli_welcome))
+    assert result.identified and result.firmware == "flipper"
+    assert conn.wire == ["help"]
