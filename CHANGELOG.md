@@ -153,6 +153,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A full activity log deletes nothing. When it has reached about 16 MB in four files it stops writing, counts each record it leaves out with the times of the first and the last, and writes that count as one record once its oldest file is deleted or it is cleared. Nothing the app does is refused because the log is full: a sign-in goes ahead and is counted. The Activity Log card says so. Before, the oldest of the four files was deleted to make room. A log kept in memory, where the app could not make its file, keeps its first 5000 records and counts the rest in the same way.
 - The mesh status no longer gives a link SNR for the node itself, which a node never measures for its own row. Its freshness is the time since the app last heard from the node, by the app's clock. The node's own last-heard, which is 0 without network time, is not read.
 - The config request of a Meshtastic node refuses the two special nonces, 69420 and 69421, which ask the node for part of its state. 69420 used to be sent as 69421.
+- The firmware list says the true reason for six firmwares whose files it finds: Sniffle, Z-Stack, CatSniffer, PortaPack Mayhem, WHAD ButteRFly and RNode on the nRF52840 say that no board has shown them flashed with their tool, so the workspace does not offer it, and that the app can get the file and the command ready. They said flashing with their tool "is not available in the workspace yet".
+- The custom and ESP-AT rows of the firmware list say they are flashed as a file of your own, not from the list. They said the workspace cannot take a local file.
+- RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -336,6 +339,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A signal that is not a number, hops past 255 or a name of more than 256 characters, sent by another node on the mesh, no longer breaks the list of nodes or the list of messages. Each is none in the answer, as the status already had it, and the answers stay readable as JSON.
 - A password in the second or a later line of a target action is left out of the activity log, as one in a single command was. It stayed in the record. Lines recorded before this are still in the log until it is cleared.
 - A password in the lines of a target action or a broadcast is left out of the event the app makes of the run, as it is left out of the activity log. The Cross-Comm tab showed it in its event log and action history.
+- Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
+- A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
 
 ## [2.0.1] — 2026-09-04
 
