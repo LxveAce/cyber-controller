@@ -11,6 +11,8 @@ Deleting the oldest file leaves one that names it and says how many records it h
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from flask import jsonify
 
 from src.security import audit_trail
@@ -25,6 +27,17 @@ FULL = ("The activity log is full. Nothing more is written to it until its oldes
 #: What the card is told while the count of what a full log did not write is kept in memory.
 NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on disk. The system "
                "said: {}.")
+
+
+def where(path: Path | None, home: Path) -> str | None:
+    """Where the log is kept, as anyone signed in is shown it: below *home* from ``~``, and
+    elsewhere by its file's name alone, so that no answer names the computer's user. None for a
+    log kept in memory."""
+    if path is None:
+        return None
+    if path.is_relative_to(home):
+        return str(Path("~", path.relative_to(home)))
+    return path.name
 
 
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
@@ -42,7 +55,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             "not_written": trail.not_written(),
             "message": " ".join(said) or None,
             "kept": True,
-            "path": str(trail.path) if trail.path is not None else None,
+            "path": where(trail.path, Path.home()),
             "bytes": trail.size(),
             "limit_bytes": trail.limit_bytes,
             "older_records": trail.holds_older_records(),

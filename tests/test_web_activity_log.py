@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 from pathlib import Path
 
@@ -79,12 +80,76 @@ def test_the_log_is_shown_newest_first_with_where_it_is_and_how_large(home, rig)
 
     shown = rig.log()
 
-    assert shown["kept"] is True and shown["path"] == str(home.root / "audit-trail.jsonl")
+    assert shown["kept"] is True and shown["path"] == "audit-trail.jsonl"
     assert shown["bytes"] == (home.root / "audit-trail.jsonl").stat().st_size > 0
     assert shown["limit_bytes"] == 4 * audit_trail.MAX_BYTES and shown["older_records"] is False
     assert shown["shown"] == activity_api.SHOWN == 200
     assert [record["details"].get("n") for record in shown["records"]] == [2, 1, 0]
     assert set(shown["records"][0]) == {"at", "action", "details"}, "no hash is sent to the page"
+
+
+USER = "Jane Q. Example"
+
+
+@pytest.fixture
+def user_home(tmp_path, monkeypatch):
+    """A home folder that holds the name of the computer's user, as Windows and Linux make one."""
+    folder = tmp_path / "Users" / USER
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(folder))
+    monkeypatch.setenv("HOME", str(folder))
+    assert Path.home() == folder
+    return folder
+
+
+def shown_by(home, monkeypatch, trail):
+    rig = app_for(home, monkeypatch, audit=trail)
+    try:
+        trail.record("flash", {"port": "COM7"})
+        answer = rig.client.get("/api/activity-log")
+        return answer.get_json(), answer.get_data(as_text=True)
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+
+def test_a_log_in_the_home_folder_is_named_from_it_and_names_no_user(home, user_home,
+                                                                      monkeypatch):
+    trail = audit_trail.AuditTrail(user_home / ".cyber-controller" / "audit-trail.jsonl")
+
+    shown, text = shown_by(home, monkeypatch, trail)
+
+    assert shown["path"] == os.path.join("~", ".cyber-controller", "audit-trail.jsonl")
+    assert USER not in text and "Users" not in text and str(home.root) not in text
+
+
+def test_a_log_written_with_the_home_folder_in_other_letters_is_named_from_it(home, user_home,
+                                                                             monkeypatch):
+    if os.path.normcase("A") != "a":
+        pytest.skip("only Windows reads a path in any case")
+    trail = audit_trail.AuditTrail(Path(str(user_home).upper()) / "cc" / "audit-trail.jsonl")
+
+    shown, text = shown_by(home, monkeypatch, trail)
+
+    assert shown["path"] == os.path.join("~", "cc", "audit-trail.jsonl")
+    assert USER.upper() not in text.upper()
+
+
+@pytest.mark.parametrize("beside", [f"{USER}-files", "elsewhere"])
+def test_a_log_outside_the_home_folder_gives_its_file_s_name_alone(home, user_home, monkeypatch,
+                                                                  beside):
+    trail = audit_trail.AuditTrail(user_home.parent / beside / "audit-trail.jsonl")
+
+    shown, text = shown_by(home, monkeypatch, trail)
+
+    assert shown["path"] == "audit-trail.jsonl"
+    assert beside not in text and "Users" not in text and str(home.root) not in text
+
+
+def test_a_log_in_memory_gives_no_place(home, user_home, monkeypatch):
+    shown, text = shown_by(home, monkeypatch, audit_trail.AuditTrail())
+
+    assert shown["path"] is None and shown["kept"] is True
+    assert USER not in text and "Users" not in text
 
 
 def test_the_page_is_told_when_the_log_holds_records_an_earlier_version_wrote(home, rig):
