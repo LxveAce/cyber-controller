@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 flash_engine = pytest.importorskip("src.core.flash_engine")
+from src.core import releases  # noqa: E402
 from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
@@ -26,7 +27,7 @@ class _OfflineCore:
         return True
 
     def latest_release(self):
-        raise RuntimeError("offline: getaddrinfo failed")
+        raise releases.NotAsked(releases.NO_NETWORK, said="getaddrinfo failed")
 
 
 class _DownloadFailCore:
