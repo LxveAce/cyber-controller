@@ -126,6 +126,33 @@ def test_a_window_that_opens_and_signs_in_passes(run):
     assert report["exit_code"] is not None, "the app was stopped"
 
 
+def test_a_run_that_passes_ends_at_its_first_look_after_the_sign_in(run):
+    report = run()
+
+    assert report["ok"] is True
+    assert report["seconds"] < 0.5, "it waited on past the window and the sign-in"
+
+
+def test_a_run_whose_app_has_ended_stops_waiting_at_once(run):
+    report = run("dies")
+
+    assert report["problems"] == ["the app ended with exit code 3 and no window had opened"]
+    assert report["seconds"] < 0.5, "it waited on after the app had ended"
+
+
+def test_the_wait_ends_when_its_time_has_run_out(run):
+    report = run("nowindow", wait=1.0)
+
+    assert report["problems"] == ["no window opened within 1 seconds"]
+    assert report["seconds"] == 1.0
+
+    # As the check of an installed app calls it, with no wait named.
+    report = run("nowindow")
+
+    assert report["problems"] == ["no window opened within 60 seconds"]
+    assert report["seconds"] == 60.0
+
+
 def after_the_time(line: str) -> str:
     return line.partition("  ")[2]
 
