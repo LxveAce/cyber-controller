@@ -2975,7 +2975,7 @@ def create_app(
         attacks, its last word on its gate, and when that is not armed, that it refuses."""
         body = {"error": error, "needs_confirm": True, "danger": danger,
                 "label": safety.lab_only_warning_text(text, danger)}
-        device = device_manager.get_device(port) if port else None
+        device = device_manager.get_device(port)
         if device is not None and arm_gate.supports_arm(device.firmware):
             body["arm_state"] = device.arm_state
             if device.arm_state != "armed":
