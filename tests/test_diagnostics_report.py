@@ -26,6 +26,7 @@ HOST = Known(user_names=("robin",), computer_names=("deskbox",), homes=("C:\\Use
 def ring(monkeypatch):
     handler = diagnostics.RingLogHandler()
     monkeypatch.setattr(diagnostics, "_RING", handler)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", None)
     return handler
 
 
@@ -436,6 +437,25 @@ def test_collect_report_cuts_a_long_note_after_the_redactor_and_not_before(ring,
     assert text.endswith(" INFO cc.test: opened <port-2>\n")
     assert text.splitlines()[3] == (
         "Taken out before you saw it: 1 email address, 2 port names.")
+
+
+def test_collect_report_writes_a_name_that_is_not_text_by_its_text(ring, here):
+    lines = facts_of(diagnostics.collect_report("x", extra={1: "a", ("b", 2): 3, "c": 4}))
+    assert "1: a" in lines and "('b', 2): 3" in lines and "c: 4" in lines
+
+
+@pytest.mark.parametrize("given, said", [
+    (246, None),
+    (247, "Left out: 1 more fact, past the first 246."),
+    (300, "Left out: 54 more facts, past the first 246."),
+])
+def test_collect_report_leaves_out_the_facts_past_what_a_report_takes_and_says_how_many(
+        ring, here, given, said):
+    lines = facts_of(diagnostics.collect_report(
+        "x", extra={f"k{number:03d}": number for number in range(given)}))
+    assert [line for line in lines if line.startswith("k")] == [
+        f"k{number:03d}: {number}" for number in range(246 if said else given)]
+    assert lines[-1] == said if said else lines[-1].startswith("version: ")
 
 
 def test_collect_report_keeps_a_long_note_whole_that_the_redactor_makes_short(ring, here):

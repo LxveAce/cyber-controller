@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from src.core import redaction
-from src.core.report_preview import _render_scalar, build_preview
+from src.core.report_preview import MAX_ALLOW, _render_scalar, build_preview
 from src.version import __version__
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -170,16 +170,16 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
         raise ValueError("too_long")
     if logs not in _LOGS:
         raise ValueError("logs")
-    return _built(note, facts, REPORT_FACTS, logs, known, now)
+    return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now)
 
 
-def _built(note: str, facts: dict, allow: tuple[str, ...], logs: str, known: redaction.Known,
+def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
            now: datetime | None) -> Report:
-    """``build_report`` with the facts on *allow* written with their values, and a note of any
-    length: one longer than ``NOTE_MOST`` is cut once the redactor has read it whole."""
+    """``build_report`` with the facts in *fact_lines*, and a note of any length: one longer
+    than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
     top = ["## What happened", note if note.strip() else "(no description given)",
-           "", "## This computer and this app", *_fact_lines(facts, allow)]
+           "", "## This computer and this app", *fact_lines]
     log = _LOGS[logs]()
     records = log.records if log else []
     sizes: list[int] = []
@@ -342,6 +342,11 @@ def _whole_lines_at_the_end(path: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")[:-1]]
 
 
+#: The most facts of its own the dialog's report writes. The preview takes at most
+#: ``MAX_ALLOW`` names to write, the report's ten among them. The facts it is then handed, these
+#: and the report's five, stay under the most it takes, ``MAX_FIELDS``.
+_EXTRA_MOST = MAX_ALLOW - len(REPORT_FACTS)
+
 #: The logs a report can hold, by the word that asks for each.
 _LOGS: dict[str, Callable[[], _Log | None]] = {
     "this_run": _this_run, "log_file": _end_of_log_file, "none": lambda: None}
@@ -350,12 +355,17 @@ _LOGS: dict[str, Callable[[], _Log | None]] = {
 def collect_report(user_note: str = "", *, include_logs: bool = True,
                    extra: dict | None = None) -> str:
     """The text of a report of this run, for the Qt dialog until it is deleted. The facts of
-    *extra* are written with their values, as the dialog wrote them before, and a note as the
-    redactor leaves it is cut to ``NOTE_MOST`` characters, since the dialog has no way to say it
-    is too long."""
-    extra = extra or {}
-    return _built(user_note, extra, REPORT_FACTS + tuple(extra),
-                  "this_run" if include_logs else "none", redaction.Known.here(), None).text
+    *extra* are written with their values, as the dialog wrote them before, each under its name
+    as text, up to ``_EXTRA_MOST`` of them. A note as the redactor leaves it is cut to
+    ``NOTE_MOST`` characters, since the dialog has no way to say it is too long."""
+    given = list({str(name): value for name, value in (extra or {}).items()}.items())
+    kept = dict(given[:_EXTRA_MOST])
+    fact_lines = _fact_lines(kept, REPORT_FACTS + tuple(kept))
+    if more := len(given) - len(kept):
+        fact_lines.append(f"Left out: {more} more {'fact' if more == 1 else 'facts'}, past the "
+                          f"first {_EXTRA_MOST}.")
+    return _built(user_note, fact_lines, "this_run" if include_logs else "none",
+                  redaction.Known.here(), None).text
 
 
 def github_issue_url(title: str, body: str, *, max_body: int = 6000) -> str:
