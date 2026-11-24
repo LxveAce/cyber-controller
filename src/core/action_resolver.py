@@ -274,15 +274,10 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
     """Write *lines* to *port* in order, bound to *binding*, until one is not written. A line
     made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
     line is sent as a line. Gives how many were written, the words of what stopped the rest,
-    and whether the line it stopped at may have reached the board all the same.
-
-    A line the app never writes (:func:`_never_sent`) is refused before it is handed to the
-    manager, so the run knows that nothing of it was written. An error of the write itself
-    says nothing of that, whatever its type."""
+    and whether the line it stopped at may have reached the board all the same. An error of
+    the write itself says nothing of that, whatever its type: only its receipt does."""
     written = 0
     for line in lines:
-        if refusal := _never_sent(port, line):
-            return written, refusal, False
         try:
             if written:
                 dm.wait_for_answer(binding)
@@ -306,9 +301,15 @@ def send_held(dm: DeviceManager, port: str, binding: ConnectionBinding,
     written (see :meth:`DeviceManager.hold` and :func:`_write_lines`). A port another run
     holds is waited for up to *wait* seconds.
 
+    Every line is read first: a run that holds a line the app never writes
+    (:func:`_never_sent`) is refused whole, before the port is held, so that no line goes
+    without the ones the person was shown after it.
+
     Gives what became of them (``busy``: another run held the port and nothing was written;
     else ``refused``, ``partly``, ``sent`` or ``unknown``), how many lines the app saw written,
     and in plain words why the rest were not, empty when every line went."""
+    if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
+        return "refused", 0, refusal
     try:
         with dm.hold(port, binding, wait=wait):
             written, stop, uncertain = _write_lines(dm, port, binding, lines, origin)

@@ -25,7 +25,7 @@ from src.protocols import get_protocol_module
 from tests.ports import AUTOMATIC, PERSON
 from tests.support.sim_gate import Gate
 from tests.test_ctrl_c_press import managed, real_connection
-from tests.test_target_action_run import Bench, Board, echoed  # noqa: F401
+from tests.test_target_action_run import Bench, Board, echoed, waits  # noqa: F401
 from tests.test_web_command_records import intent_record, told
 from tests.test_web_target_actions import (  # noqa: F401
     _creds,
@@ -104,15 +104,35 @@ def test_a_line_that_is_not_one_to_three_presses_alone_writes_nothing(line):
 
 # -- a line the app never writes ---------------------------------------------------------------
 
-def test_a_line_of_more_presses_than_one_write_carries_is_refused_and_ends_the_run(bench):
+def test_a_line_of_more_presses_than_one_write_carries_refuses_the_whole_run(bench):
     board = bench.plug()
 
     outcome = held(bench.dm, "COM3", "stopscan", CTRL_C * 4, "stopscan")
 
-    assert outcome == ("partly", 1, (
-        "1 of 3 commands went to COM3. The next was not sent: COM3 is not sent 4 presses of "
-        "Ctrl+C in one write. One write carries 1 to 3. The rest were not sent."))
-    assert board.wire == ["stopscan"]
+    assert outcome == ("refused", 0, (
+        "COM3 is not sent 4 presses of Ctrl+C in one write. One write carries 1 to 3. "
+        "Nothing was sent."))
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("never", [CTRL_C * 4, "stop" + CTRL_C + "scan"],
+                         ids=["four presses", "a control byte in a line"])
+def test_a_transmit_does_not_start_when_the_line_meant_to_stop_it_is_never_written(
+        bench, waits, never):
+    board = bench.plug(known=False)
+
+    outcome, written, _words = held(bench.dm, "COM3", "attack -t beacon -l", never)
+
+    assert (outcome, written, board.wire, waits) == ("refused", 0, [], [])
+
+
+def test_a_run_the_app_never_writes_is_refused_even_while_another_run_holds_the_port(bench):
+    bench.plug()
+
+    with bench.dm.hold("COM3", bench.dm.bind("COM3")):
+        outcome = held(bench.dm, "COM3", "stopscan", CTRL_C * 4)
+
+    assert outcome[:2] == ("refused", 0)
 
 
 def test_a_line_with_a_control_character_in_it_is_refused_and_nothing_goes(bench):
