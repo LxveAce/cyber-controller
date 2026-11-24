@@ -341,6 +341,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A password in the lines of a target action or a broadcast is left out of the event the app makes of the run, as it is left out of the activity log. The Cross-Comm tab showed it in its event log and action history.
 - Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
 - A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
+- One damaged firmware file no longer stops the firmware card. A file that is not valid JSON made the whole card fail to draw, so nothing could be flashed from it. Its row now says "The app's own file for this firmware cannot be read, so it cannot be flashed.", and every other firmware can still be flashed.
 
 ## [2.0.1] — 2026-09-04
 
