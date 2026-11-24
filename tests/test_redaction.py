@@ -806,53 +806,58 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
     assert pattern.match(text, 1) is None
 
 
-#: Runs the rule for an IPv6 address reads that are no address as they are written: a time, a
-#: ratio, a MAC, an address and a port, addresses joined by colons, colons alone.
-_NO_ADDRESS = ["12:30:45", "16:9", "fe80:", "1:2:3:4", "aa:bb:cc:dd:ee:ff:01:02:03",
-               "2001:db8:1:2:3:4:5:6:443", "1:2:3:4:5:6:7:8:1:2:3:4:5:6:7:8:9",
-               "1:2:3:4:5:6:7:192.0.2.1:80", "::1:2:3:4:5:6:7:8:9:a:b:c:d:e:f:1:2",
-               "a:" * 20 + "a", "1:" * 21, ":" * 42, "a::1:" * 8, "1::1:1" * 7, "::a:" * 10]
+#: Runs the rule for addresses reads, as a text writes them: near misses (a time, a ratio, a MAC,
+#: colons alone, groups that one too long breaks, a zone, digits and dots, zeros) and addresses
+#: with more beside them.
+_RUNS = ["12:30:45", "12:30:45.250", "16:9", "fe80:", "1:2:3:4", "aa:bb:cc:dd:ee:ff:01:02:03",
+         ":" * 42, "1:2:3:4:5:6:7:abcde:" * 3, "fe80::1%" + "eth0." * 10, "12:" + "1.2." * 10,
+         "0:" * 21, "a::1:" * 8, "1::1:1" * 7, "::a:" * 10, "2001:db8::192.0.2.1:443",
+         "2001:db8:1:2:3:4:5:6:443", "1:2:3:4:5:6:7:8:1:2:3:4:5:6:7:8:9"]
 
 
-def _asking(monkeypatch, most: int) -> list[str]:
-    """What the redactor asks ipaddress about, which fails as soon as it is more than *most*."""
-    asked = []
+def _counting(monkeypatch, most: int) -> tuple[list[str], list[str]]:
+    """The runs the rule for addresses is handed and what it asks ipaddress, which fails as soon
+    as either is more than *most*."""
+    runs, asked = [], []
+    pattern = redaction._ADDRESS
+
+    def finditer(text):
+        for found in pattern.finditer(text):
+            runs.append(found.group())
+            assert sum(map(len, runs)) <= most, f"read more than {most} letters"
+            yield found
 
     def ip_address(written):
         asked.append(written)
         assert len(asked) <= most, f"asked about more than {most} times"
         return ipaddress.ip_address(written)
 
+    monkeypatch.setattr(redaction, "_ADDRESS", SimpleNamespace(finditer=finditer))
     monkeypatch.setattr(redaction, "ipaddress", SimpleNamespace(ip_address=ip_address))
-    return asked
+    return runs, asked
 
 
-@pytest.mark.parametrize("run", _NO_ADDRESS)
-def test_a_run_is_asked_about_eight_times_at_most_and_again_after_each_address(run, monkeypatch):
-    # Whole, and at the seven colons an address can end before. What follows an address it
-    # gives up is a run of its own.
-    asked = _asking(monkeypatch, 1000)
-    done = redact(f"at 14:05:09 {run} now", Known())
-    assert len(asked) <= 8 * (2 + done.removed.get("address", 0))
+@pytest.mark.parametrize("mebibyte", [False, True])
+@pytest.mark.parametrize("shape", _RUNS)
+def test_a_text_is_read_once_and_each_run_is_asked_about_once(shape, mebibyte, monkeypatch):
+    # In a line and as a mebibyte of the shape, with no other rule's mark between: the runs
+    # hold no letter twice, and the question is the run whole, however long it is.
+    text = ((shape * (1 + (1 << 20) // len(shape)))[: 1 << 20] if mebibyte
+            else f"at 14:05:09 {shape} now")
+    runs, asked = _counting(monkeypatch, len(text))
+    list(redaction._addresses(text))
+    assert runs and sum(map(len, runs)) <= len(text)
+    assert len(asked) <= len(runs)
 
 
-def test_a_run_with_no_address_is_asked_about_whole_and_at_seven_colons_at_most(monkeypatch):
-    # Before the third colon the run holds no address, and after the ninth none either.
-    asked = _asking(monkeypatch, 1000)
-    check("via 1:2:3:4:5:6:7:88888:1:2:3:4:5:6 now", Known(),
-          "via 1:2:3:4:5:6:7:88888:1:2:3:4:5:6 now", {})
-    assert len(asked) <= 8
-
-
-def test_a_mebibyte_of_runs_that_are_no_address_is_read_with_work_that_grows_with_it(
-        monkeypatch):
-    line = " ".join(_NO_ADDRESS) + "\n"
-    asked = _asking(monkeypatch, 1000)
-    redact(line, Known())
-    per_line, copies = len(asked), 1 + (1 << 20) // len(line)
-    asked = _asking(monkeypatch, copies * per_line)
-    redact((line * copies)[: 1 << 20], Known())
-    assert copies * per_line >= len(asked) > (copies - 1) * per_line // 2
+@pytest.mark.parametrize("text", [":" * 5000, "1:2:3:4:5:6:7:abcde:" * 300, "a::1:" * 1000,
+                                  "12:30:" + "1.2." * 1000])
+@pytest.mark.parametrize("after", ["", "!", " z", ":", ". ", "%"])
+def test_a_run_is_found_to_the_end_of_its_signs_whatever_follows(text, after):
+    # Once a run has started, nothing can make it fail, so it is never tried again from a later
+    # place: a text is read once, however its runs end.
+    assert redaction._ADDRESS.match(text + after).end() == len(text) + after.startswith(
+        (":", "."))
 
 
 #: Near misses of every rule: each is a step short of what the rule takes out, many times over.
