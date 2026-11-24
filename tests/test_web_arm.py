@@ -211,6 +211,7 @@ def test_a_request_asks_the_board_for_a_code_and_says_it_waits_for_it(ws, waits)
     assert body["arm"]["words"] == ("Waiting for the code. Type the number the board printed "
                                     "after arm within 30 seconds.")
     assert "words" not in body
+    assert 0 <= body["arm"]["age_s"] < 60
     assert board.wire == ["arm\n"]
     assert waits == [1.5]
 
@@ -345,6 +346,28 @@ def test_a_port_known_to_the_system_with_no_board_on_it_has_no_connection(ws, wa
 
     assert (answer.status_code, answer.get_json()) == (
         400, {"error": "COM9 has no live connection. Nothing was sent."})
+
+
+def test_a_registered_board_that_is_not_connected_has_no_live_connection(ws, waits):
+    ws.dm.add_device(Device(port="COM9", firmware="lxveos"))
+    ws.start()
+
+    answer = step(ws, "disarm", port="COM9")
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "COM9 has no live connection. Nothing was sent."})
+
+
+def test_no_port_is_looked_for_among_the_system_s_ports(ws, waits, monkeypatch):
+    ws.start()
+    scans: list = []
+    monkeypatch.setattr(ws.dm, "scan_ports", lambda: scans.append(1) or [])
+
+    assert ws.client.get("/api/arm").status_code == 400
+    for port in (None, "", 7):
+        assert step(ws, "status", port=port).status_code == 400
+
+    assert scans == []
 
 
 @pytest.mark.parametrize("name", ["request", "disarm"])
@@ -607,6 +630,18 @@ def test_a_board_that_says_it_is_armed_arms_the_lamp_and_is_named(ws, waits):
     assert 0 <= board["age_s"] < 60
 
 
+def test_a_named_board_s_age_is_since_it_last_said_its_state(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    ws.dm.get_device("COM7").arm_state_since -= 500.0
+
+    [board] = safety(ws)["armed_boards"]
+
+    assert 0 <= board["age_s"] < 60
+
+
 def test_a_board_waiting_for_its_code_is_named_and_does_not_arm_the_lamp(ws, waits):
     ws.lxveos()
     ws.start()
@@ -821,6 +856,20 @@ def test_an_attack_to_a_firmware_with_no_arm_gate_asks_as_before(ws):
     assert body["label"] == label_of("attack -t deauth")
 
 
+def test_an_attack_asked_about_for_several_boards_at_once_names_no_board_s_state(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    asked = ws.post("/api/broadcast", {"command": "evilportal MyNet", "ports": ["COM7"]})
+
+    assert asked.status_code == 403
+    body = asked.get_json()
+    assert "arm_state" not in body
+    assert body["label"] == label_of("evilportal MyNet")
+    assert board.wire == ["arm status\n"]
+
+
 def test_the_app_does_not_refuse_an_attack_to_an_arming_board_that_is_not_armed(
         ws, waits, safety_settings):  # noqa: F811
     safety_settings(confirm=False)
@@ -874,6 +923,15 @@ def test_a_disarm_is_never_refused_by_the_limit(ws, waits, clock):  # noqa: F811
     assert answer.status_code == 200
     assert board.wire[-1] == "disarm\n"
     assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 429
+
+
+def test_a_disarm_in_other_letters_draws_on_the_limit(ws, waits, clock):  # noqa: F811
+    ws.lxveos()
+    ws.start()
+    for _ in range(LIMIT):
+        assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 200
+
+    assert step(ws, "Disarm").status_code == 429
 
 
 def test_a_disarm_does_not_count_against_the_limit(ws, waits, clock):  # noqa: F811
@@ -942,6 +1000,25 @@ def test_disarm_pressed_three_times_at_once_reaches_the_board_once(ws, monkeypat
     bodies = [answer.get_json() for answer in answers]
     assert bodies[:2] == [ALREADY, ALREADY]
     assert (bodies[2]["status"], bodies[2]["answered"]) == ("sent", True)
+    assert board.wire == ["disarm\n"]
+
+
+def test_a_third_disarm_while_the_first_is_on_its_way_is_answered_the_same(ws, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+    holding, go = first_wait_holds(monkeypatch)
+    first = threading.Thread(target=lambda: page(ws).post(
+        "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
+    first.start()
+    holding.wait()
+
+    try:
+        second, third = step(ws, "disarm").get_json(), step(ws, "disarm").get_json()
+    finally:
+        go.set()
+        first.join()
+
+    assert (second, third) == (ALREADY, ALREADY)
     assert board.wire == ["disarm\n"]
 
 
