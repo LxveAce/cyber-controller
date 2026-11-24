@@ -114,32 +114,44 @@ _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![
 #: An IPv6 address starts where no word goes before it, also after a colon or a dot, as in
 #: ``from:fe80::1`` and ``gw.fe80::1``, and it starts with a group or with ``::``. A lone colon
 #: before it is no part of it. It may end in an IPv4 address after a colon, as in
-#: ``::ffff:192.0.2.1``.
+#: ``::ffff:192.0.2.1``, and that in a port.
 _V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{0,40}"
-       r"(?:(?<=:)(?P<tail>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}))?(?:%[\w.-]+)?"
-       r"(?![\w:]|\.[0-9])")
+       r"(?:(?<=:)(?P<tail>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?::[0-9]{1,5})?)?"
+       r"(?:%[\w.-]+)?(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
 
 
 def _addresses(text: str) -> Iterator[Found]:
-    """Each address that is not loopback or unspecified. An address is read with any leading
-    zeros of its parts dropped, and an IPv6 address without one colon after it, as in
-    ``2001:db8::7: timed out``. Where an IPv6 address that ends in an IPv4 address is no
-    address, the IPv4 address is read alone."""
+    """Each address that is not loopback or unspecified. A run of the pattern that is no
+    address gives up the longest address it starts with, as in ``2001:db8::7: timed out`` or
+    an address with a port written straight after it, and what follows is read again. A run
+    that starts with none gives up only an IPv4 address at its end."""
     for found in _ADDRESS.finditer(text):
-        written, end = _LEADING_ZEROS.sub("", found.group()), found.end()
-        if written.endswith(":") and not written.endswith("::"):
-            written, end = written[:-1], end - 1
+        start, run = found.start(), found.group()
+        size, address = _first_address(run)
+        if address is None:
+            size = found.start("tail") - start if found["tail"] else len(run)
+        elif not (address.is_loopback or address.is_unspecified):
+            yield start, start + size, "<address>", "address"
+        for begin, stop, mark, kind in _addresses(run[size:]):
+            yield start + size + begin, start + size + stop, mark, kind
+
+
+def _first_address(run: str) -> tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address | None]:
+    """The longest address *run* starts with, read with any leading zeros of its parts dropped,
+    and its length: the whole run, or else the run cut before one of its colons, from the most
+    an address holds down. A run that holds six pairs or more is left to the rule for a MAC."""
+    cuts = [len(run)]
+    if not _MAC.search(run):
+        cuts += reversed([at for at, sign in enumerate(run) if sign == ":"][2:9])
+    for cut in cuts:
         try:
-            address = ipaddress.ip_address(written)
+            return cut, ipaddress.ip_address(_LEADING_ZEROS.sub("", run[:cut]))
         except ValueError:
-            for start, stop, mark, kind in _addresses(found["tail"] or ""):
-                yield found.start("tail") + start, found.start("tail") + stop, mark, kind
-            continue
-        if not (address.is_loopback or address.is_unspecified):
-            yield found.start(), end, "<address>", "address"
+            pass
+    return 0, None
 
 
 _HEX = "[0-9A-Fa-f]"

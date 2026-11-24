@@ -399,6 +399,38 @@ def test_every_other_address_with_an_ipv4_tail_goes(address):
     check(f"from {address} at 14:05:09", Known(), "from <address> at 14:05:09", {"address": 1})
 
 
+@pytest.mark.parametrize("around", AROUND)
+@pytest.mark.parametrize("written, out, counts", [
+    ("2001:db8:1:2:3:4:5:6:443", "<address>:443", {"address": 1}),
+    ("fe80:0:0:0:0:0:0:1:5353%eth0", "<address>:5353%eth0", {"address": 1}),
+    ("2001:db8:1:2:3:4:5:6:8080:", "<address>:8080:", {"address": 1}),
+    ("2001:db8:0:0:0:0:0:1:2001:db8::2", "<address>:<address>", {"address": 2}),
+    ("1:2:3:4:5:6:7:8:2001:db8::192.0.2.1", "<address>:<address>", {"address": 2}),
+    ("2001:db8:1:2:3:4:5:6:7:192.0.2.1", "<address>:7:<address>", {"address": 2}),
+    ("fe80::1:fe80::2", "<address><address>", {"address": 2}),
+    ("2001:db8::192.0.2.1:443", "<address>:443", {"address": 1}),
+    ("::ffff:192.0.2.1:8080", "<address>:8080", {"address": 1}),
+])
+def test_what_is_no_address_gives_up_the_address_it_starts_with(written, out, counts, around):
+    check(around.format(written), Known(), around.format(out), counts)
+
+
+@pytest.mark.parametrize("around", AROUND)
+@pytest.mark.parametrize("written", ["12:30:45", "1:2:3", "fe80:", "16:9", "1:2:3:4",
+                                     "ab:cd:ef", "0:0:0:0:0:0:0:1:8080", "::ffff:127.0.0.1:80"])
+def test_what_is_no_address_and_starts_with_none_to_take_out_stays(written, around):
+    check(around.format(written), Known(), around.format(written), {})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("0a:1b:2c:3d:4e:5f:6a:7b:8c", "<mac>"),
+    ("abc:0a:1b:2c:3d:4e:5f:6a:7b", "abc:<mac>"),
+    ("seen 2001:aa:bb:cc:dd:ee:ff:01:02 x", "seen 2001:<mac> x"),
+])
+def test_a_run_of_six_pairs_or_more_is_left_to_the_rule_for_a_mac(text, out):
+    check(text, Known(), out, {"mac": 1})
+
+
 def test_a_crack_key_handed_in_as_a_secret_is_one_mark():
     check("KEY RECOVERED for HomeNet: hunter2", Known(secrets=("hunter2",)),
           "KEY RECOVERED for HomeNet: <secret>", {"secret": 1})
@@ -724,9 +756,9 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
 
 #: Near misses of every rule: each is a step short of what the rule takes out, many times over.
 _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" * 40000,
-         " " * 40000, '"' * 40000, "." * 40000, "@" * 40000, "*" * 40000, "a:" * 20000,
-         ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000, "a@" * 20000,
-         "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000,
+         " " * 40000, '"' * 40000, "." * 40000, "@" * 40000, "*" * 40000,
+         "a:" * 20000 + "z", ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000,
+         "a@" * 20000, "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000 + "z",
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
          "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
