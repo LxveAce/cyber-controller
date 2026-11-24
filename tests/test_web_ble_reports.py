@@ -178,15 +178,14 @@ def test_a_removal_needs_the_request_token_and_a_session(method, path):
     assert rig.records.made == []
 
 
-def test_the_card_says_what_the_list_does_when_it_is_full():
+def test_the_card_says_that_the_list_shows_the_latest_reports():
     page = (Path(__file__).resolve().parents[1] / "src/ui/web/templates/reform.html").read_text(
         "utf-8")
     start = page.index("Recent scan output from connected devices.")
     footnote = page[start:page.index("</p>", start)]
 
-    assert footnote.endswith("Up to 200 reports stay here until CC closes. Later ones are not "
-                             "kept until some are removed.")
-    assert "latest" not in footnote
+    assert footnote.endswith("The latest 200 reports stay here until CC closes.")
+    assert "not kept" not in footnote
 
 
 def test_with_no_hub_there_are_no_reports():
