@@ -241,14 +241,24 @@ def test_a_packet_with_no_number_that_went_is_never_taken_for_a_repeat():
     assert store.messages(PORT)["dropped"] == 3
 
 
-def test_a_list_remembers_the_newest_packets_that_went_as_many_as_its_limit():
+def test_a_flood_the_size_of_the_list_does_not_bring_an_old_message_back_as_new():
     store = a_store(limit=2)
     for n in (1, 2, 3, 4, 5):
         store.heard(an_event(packet_id=n))
-    assert store.heard(an_event(packet_id=3)) is None
+    assert store.heard(an_event(packet_id=1)) is None
+    assert [m["packet_id"] for m in store.messages(PORT)["messages"]] == [4, 5]
+    assert store.messages(PORT)["dropped"] == 3
+
+
+def test_a_list_remembers_the_newest_packets_that_went_ten_times_its_limit():
+    store = a_store(limit=2)
+    for n in range(1, 23):                            # 20 went: packets 1 to 20
+        store.heard(an_event(packet_id=n))
+    assert store.heard(an_event(packet_id=1)) is None
+    store.heard(an_event(packet_id=23))               # 21 went, and 1 is forgotten
     assert store.heard(an_event(packet_id=2)) is None
     assert store.heard(an_event(packet_id=1)) is not None
-    assert store.messages(PORT)["dropped"] == 4
+    assert store.messages(PORT)["dropped"] == 22
 
 
 def test_clear_forgets_the_packets_that_went():
