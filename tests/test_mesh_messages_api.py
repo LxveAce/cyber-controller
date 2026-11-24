@@ -558,8 +558,8 @@ def test_a_message_that_goes_from_the_list_to_make_room_goes_out_as_an_event(rig
     assert [name for name, _ in events] == [
         "mesh_message", "mesh_message", "mesh_message_dropped", "mesh_message",
         "mesh_message_dropped", "mesh_message"]
-    assert events[2] == ("mesh_message_dropped", {"port": PORT, "id": ids[0], "dropped": 1})
-    assert events[4] == ("mesh_message_dropped", {"port": PORT, "id": ids[1], "dropped": 2})
+    assert events[2] == ("mesh_message_dropped", {"port": PORT, "id": ids[0]})
+    assert events[4] == ("mesh_message_dropped", {"port": PORT, "id": ids[1]})
     assert [m["id"] for m in rig.store.messages(PORT)["messages"]] == ids[2:]
 
 
@@ -569,7 +569,7 @@ def test_a_send_that_makes_room_says_which_message_went_before_it_goes_out(rig):
     oldest = rig.store.heard(an_event(port=PORT, packet_id=1))
     sent = rig.send(text="hello").get_json()["message"]
     assert mesh_events(rig) == [
-        ("mesh_message_dropped", {"port": PORT, "id": oldest["id"], "dropped": 1}),
+        ("mesh_message_dropped", {"port": PORT, "id": oldest["id"]}),
         ("mesh_message", {"port": PORT, "message": sent})]
 
 

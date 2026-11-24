@@ -274,9 +274,47 @@ def test_the_store_tells_of_each_message_that_went_with_its_port_id_and_the_coun
     store.heard(an_event(packet_id=9, port="COM-OTHER"))
     store.delete(PORT, made[1]["id"])
     store.heard(an_event(packet_id=4))
-    assert told == [(PORT, made[0]["id"], 1)]
+    assert told == [(PORT, made[0]["id"])]
     store.heard(an_event(packet_id=5))
-    assert told == [(PORT, made[0]["id"], 1), (PORT, made[2]["id"], 2)]
+    assert told == [(PORT, made[0]["id"]), (PORT, made[2]["id"])]
+
+
+def test_two_messages_that_make_room_at_once_are_each_told_once_and_the_count_is_right():
+    store = a_store(limit=1)
+    first = store.heard(an_event(packet_id=1))
+    a_is_telling, b_is_done = threading.Event(), threading.Event()
+    told: list = []
+    wrong: list = []
+
+    def tell(*what):
+        if not store._lock.acquire(blocking=False):
+            wrong.append(("told while the list is locked", what))
+            return
+        store._lock.release()
+        told.append(what)
+        if threading.current_thread() is a and not a_is_telling.is_set():
+            a_is_telling.set()                        # the first holds until the second is done
+            b_is_done.wait()
+
+    def keep(packet_id, done):
+        try:
+            kept[packet_id] = store.heard(an_event(packet_id=packet_id))
+        finally:
+            done.set()
+
+    store.on_dropped = tell
+    kept: dict = {}
+    a = threading.Thread(target=keep, args=(2, a_is_telling))
+    b = threading.Thread(target=keep, args=(3, b_is_done))
+    a.start()
+    a_is_telling.wait()
+    b.start()
+    b.join()
+    a.join()
+    assert wrong == []
+    assert sorted(told) == sorted([(PORT, first["id"]), (PORT, kept[2]["id"])])
+    seen = store.messages(PORT)
+    assert (seen["messages"], seen["dropped"]) == ([kept[3]], 2)
 
 
 def test_the_message_kept_longest_ago_goes_first_whatever_its_time_and_its_direction():
