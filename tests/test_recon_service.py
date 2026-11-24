@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import threading
 import time
 from dataclasses import replace
@@ -919,3 +920,39 @@ def test_closing_goes_on_when_the_try_of_one_kept_scan_raises(
     assert [r.getMessage() for r in caplog.records] == [
         f"scan {first}: the result could not be saved when the app closed"]
     assert {scan.id: scan.saved for scan in service.list()} == {first: False, second: True}
+
+
+def test_a_kept_scan_whose_folder_is_gone_can_be_deleted(tmp_path, engine, waits):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    shutil.rmtree(tmp_path / "scans" / scan_id)
+    assert service.exists(scan_id), "it is held, so it can be asked for and deleted"
+    assert service.get(scan_id)[0].saved is False
+
+    service.delete(scan_id)
+
+    assert scan_id not in service._unsaved and service.engines("")["unsaved_scans"] == 0
+    assert not service.exists(scan_id)
+
+
+def test_a_delete_that_the_store_refuses_leaves_a_kept_scan_kept(
+        tmp_path, engine, waits, monkeypatch):
+    service, scan_id, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+
+    def refused(_scan_id):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(service.store, "delete", refused)
+
+    with pytest.raises(PermissionError):
+        service.delete(scan_id)
+
+    assert scan_id in service._unsaved
+    assert (service.get(scan_id)[0].saved, [h.key for h in service.get(scan_id)[0].hosts]) == (
+        False, ["10.0.0.5"])
+
+
+def test_a_scan_that_is_not_held_and_has_no_folder_is_not_deleted_quietly(tmp_path, engine):
+    service = make(tmp_path, engine)
+
+    with pytest.raises(FileNotFoundError):
+        service.delete("20260101-000000-abcd")

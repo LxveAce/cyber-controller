@@ -5,6 +5,7 @@ import contextlib
 import copy
 import io
 import json
+import shutil
 import time
 
 import pytest
@@ -1287,3 +1288,18 @@ def test_a_scan_the_store_cannot_use_is_answered_as_not_saved_when_a_person_asks
         "They are kept until the app closes."))
     monkeypatch.setattr(rig.service.store, "save", keeps)
     assert rig.post(f"/api/recon/scans/{scan['id']}/save").get_json()["scan"]["saved"] is True
+
+
+def test_a_person_can_delete_a_scan_that_could_not_be_saved_when_its_folder_is_gone(
+        rig, monkeypatch):
+    scan, _writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    shutil.rmtree(rig.root / scan["id"])
+
+    shown = rig.get(f"/api/recon/scans/{scan['id']}")
+    deleted = rig.client.delete(f"/api/recon/scans/{scan['id']}", headers=HDR)
+
+    assert shown.status_code == 200 and shown.get_json()["scan"]["saved"] is False
+    assert deleted.status_code == 204
+    assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 0
+    assert rig.get(f"/api/recon/scans/{scan['id']}").status_code == 404
+    assert rig.audit.records[-1][0] == "recon_delete"

@@ -446,8 +446,10 @@ class ReconService:
         return replace(held.scan, hosts=list(held.scan.hosts))
 
     def exists(self, scan_id: str) -> bool:
+        """Whether there is a scan of this ID: on disk, or held because it could not be saved."""
         return (isinstance(scan_id, str) and bool(SCAN_ID_RE.fullmatch(scan_id))
-                and (self.store.root / scan_id / "scan.json").is_file())
+                and (scan_id in self._unsaved
+                     or (self.store.root / scan_id / "scan.json").is_file()))
 
     def get(self, scan_id: str) -> tuple[Scan, dict | None]:
         """A running scan with its hosts and progress so far, a scan that ended and could not
@@ -537,7 +539,13 @@ class ReconService:
         with self._lock:
             if scan_id in self._live:
                 raise ReconBusy("The scan is still running. Cancel it first.")
-            self.store.delete(scan_id)
+            try:
+                self.store.delete(scan_id)
+            except FileNotFoundError:
+                # A scan that could not be saved may have lost its folder to something else.
+                # It is still the person's to delete.
+                if scan_id not in self._unsaved:
+                    raise
             self._unsaved.pop(scan_id, None)
 
     def import_xml(self, data: bytes, label: str) -> Scan:
