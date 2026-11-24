@@ -233,7 +233,7 @@ def test_an_intent_goes_to_each_board_that_can_do_it_in_its_own_lines(ws):
     assert answer.status_code == 200
     assert answer.get_json() == {
         "verb": "find_aps", "label": "Find APs", "sent": 1, "failed": 0, "unknown": 0,
-        "skipped": 1,
+        "already_stopping": 0, "skipped": 1,
         "results": [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
                      "status": "sent", "written": 1, "of": 1, "detail": ""}],
         "skipped_boards": [{"port": "COM8", "firmware": "flipper",
@@ -386,6 +386,191 @@ def test_stop_all_asks_for_no_signature(ws):
     assert answer.status_code == 200
     assert (answer.get_json()["sent"], answer.get_json()["skipped"]) == (1, 1)
     assert (marauder.wire, flipper.wire) == (["stopscan\n"], [])
+
+
+# -- STOP ALL pressed again while one is on its way ---------------------------------------------
+
+def page(ws):
+    """Another page of the same signed-in session, for a request made beside the test's own."""
+    client = ws.app.test_client()
+    with client.session_transaction() as sess:
+        sess.update(user="admin", authenticated=True, csrf="tok",
+                    cred_gen=ws.app.extensions["cc_web_credentials"].generation)
+    return client
+
+
+def first_dispatch_waits(ws, monkeypatch):
+    """The first broadcast the engine is handed waits, before it sends anything, until the test
+    lets it go, if a request made in the background handed it. Every other one goes at once, so
+    the test's own request never waits. Gives the event set when the first is waiting, the event
+    that lets it go, and the plans the engine was handed."""
+    waiting, go, plans = threading.Event(), threading.Event(), []
+    dispatch = ws.hub.broadcast.dispatch
+
+    def held(plan, confirmed=False, *, origin):
+        plans.append(plan)
+        if len(plans) == 1 and threading.current_thread() is not threading.main_thread():
+            waiting.set()
+            go.wait()
+        return dispatch(plan, confirmed, origin=origin)
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch", held)
+    return waiting, go, plans
+
+
+def in_the_background(request, waiting):
+    """*request* made on a thread of its own, which sets *waiting* once it has answered too, so
+    that a request that never reached the engine leaves no test waiting. Gives the thread and
+    the list its answer goes in."""
+    answers: list = []
+
+    def make():
+        answers.append(request())
+        waiting.set()
+    thread = threading.Thread(target=make)
+    thread.start()
+    return thread, answers
+
+
+def already(port):
+    return {"port": port, "firmware": "marauder", "lines": ["stopscan"],
+            "status": "already_stopping", "written": 0, "of": 1,
+            "detail": f"STOP ALL is already being sent to {port}."}
+
+
+def test_stop_all_pressed_three_times_at_once_reaches_each_board_once(ws, monkeypatch):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    _waiting, go, plans = first_dispatch_waits(ws, monkeypatch)
+    together, answered, answers = threading.Barrier(3), threading.Semaphore(0), []
+
+    def press():
+        client = page(ws)
+        together.wait()
+        answers.append(client.post("/api/broadcast/intent", json={"verb": "stop_all"},
+                                   headers=HDR))
+        answered.release()
+    threads = [threading.Thread(target=press) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    # The first STOP ALL waits in the engine. The other two answer while it does.
+    answered.acquire()
+    answered.acquire()
+    go.set()
+    for thread in threads:
+        thread.join()
+
+    assert [answer.status_code for answer in answers] == [200, 200, 200]
+    bodies = sorted((answer.get_json() for answer in answers), key=lambda body: body["sent"])
+    assert [(body["sent"], body["already_stopping"]) for body in bodies] == [(0, 2), (0, 2), (2, 0)]
+    assert bodies[0]["results"] == [already("COM7"), already("COM8")]
+    assert len(plans) == 1
+    assert (com7.wire, com8.wire) == (["stopscan\n"], ["stopscan\n"])
+    assert sorted(record["port"] for record in records(ws)) == ["COM7", "COM8"]
+
+
+def test_stop_all_to_a_board_already_being_stopped_still_goes_to_the_others(ws, monkeypatch):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    waiting, go, _plans = first_dispatch_waits(ws, monkeypatch)
+    first, first_answer = in_the_background(
+        lambda: page(ws).post("/api/broadcast/intent", headers=HDR,
+                              json={"verb": "stop_all", "ports": ["COM7"]}), waiting)
+    waiting.wait()
+
+    try:
+        answer = send(ws, "stop_all")
+        sent_to = (list(com7.wire), list(com8.wire))
+    finally:
+        go.set()
+        first.join()
+
+    assert (answer.status_code, answer.get_json()) == (200, {
+        "verb": "stop_all", "label": "STOP ALL", "sent": 1, "failed": 0, "unknown": 0,
+        "already_stopping": 1, "skipped": 0,
+        "results": [already("COM7"),
+                    {"port": "COM8", "firmware": "marauder", "lines": ["stopscan"],
+                     "status": "sent", "written": 1, "of": 1, "detail": ""}],
+        "skipped_boards": []})
+    assert sent_to == ([], ["stopscan\n"]), "the second STOP ALL did not wait for the first"
+    assert first_answer[0].get_json()["sent"] == 1
+    assert (com7.wire, com8.wire) == (["stopscan\n"], ["stopscan\n"])
+    assert [record["port"] for record in records(ws)] == ["COM8", "COM7"]
+
+
+def test_stop_all_to_boards_all_being_stopped_answers_at_once(ws, monkeypatch):
+    com7 = ws.board("COM7")
+    ws.start()
+    waiting, go, plans = first_dispatch_waits(ws, monkeypatch)
+    first, _answer = in_the_background(lambda: page(ws).post(
+        "/api/broadcast/intent", headers=HDR, json={"verb": "stop_all"}), waiting)
+    waiting.wait()
+
+    try:
+        answer = send(ws, "stop_all")
+    finally:
+        go.set()
+        first.join()
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    assert (body["sent"], body["already_stopping"], body["results"]) == (0, 1, [already("COM7")])
+    assert len(plans) == 1, "the engine was handed nothing for the second"
+    assert com7.wire == ["stopscan\n"]
+
+
+def test_another_intent_is_sent_while_stop_all_is_on_its_way(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    waiting, go, _plans = first_dispatch_waits(ws, monkeypatch)
+    first, _answer = in_the_background(lambda: page(ws).post(
+        "/api/broadcast/intent", headers=HDR, json={"verb": "stop_all"}), waiting)
+    waiting.wait()
+
+    try:
+        answer = send(ws, "find_aps", signature=signature)
+    finally:
+        go.set()
+        first.join()
+
+    assert (answer.status_code, answer.get_json()["sent"]) == (200, 1)
+    assert conn.wire == ["scanall\n", "stopscan\n"]
+
+
+def test_stop_all_goes_to_a_board_again_once_the_last_one_ended_even_if_it_failed(
+        ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    dispatch, calls = ws.hub.broadcast.dispatch, []
+
+    def fails_once(plan, confirmed=False, *, origin):
+        calls.append(plan)
+        if len(calls) == 1:
+            raise RuntimeError("can't start new thread")
+        return dispatch(plan, confirmed, origin=origin)
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch", fails_once)
+
+    send(ws, "stop_all")
+    answer = send(ws, "stop_all")
+
+    assert (answer.status_code, answer.get_json()["sent"]) == (200, 1)
+    assert conn.wire == ["stopscan\n"]
+
+
+def test_stop_all_to_a_board_another_action_holds_is_said_not_to_have_gone(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        answer = send(ws, "stop_all")
+
+    body = answer.get_json()
+    assert (answer.status_code, body["failed"], body["skipped"]) == (200, 1, 0)
+    [result] = body["results"]
+    assert result["status"] == "failed"
+    assert result["detail"].startswith("STOP ALL did not go to COM7")
+    assert conn.wire == []
 
 
 GATED = ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent to any board. "

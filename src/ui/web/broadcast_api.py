@@ -13,7 +13,11 @@ build it has none. Every route asks for it when it is called and says so when th
 """
 from __future__ import annotations
 
+import threading
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from typing import Any, Callable
 
 from flask import jsonify, request, session
@@ -41,6 +45,8 @@ CHANGED = ("What would be sent changed since you looked: a board came or went, o
            "changed. Nothing was sent. Look again.")
 NONE_READY = "No connected board can do this. Nothing was sent."
 ASK = "This intent transmits. Confirm authorized use to send it."
+#: A board's account when another request's STOP ALL is being sent to it now.
+ALREADY_STOPPING = "STOP ALL is already being sent to {port}."
 
 
 def ports_wrong(ports: Any, known_port: Callable[[str], bool]) -> str:
@@ -86,12 +92,26 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
     return any(safety.command_danger(line, board.firmware) for line in lines)
 
 
+def _dispatched(engine: Any, plan: BroadcastPlan,
+                boards: list[ConcreteCommand]) -> list[BroadcastResult]:
+    """Each board of *plan* as *engine* sent it, in the plan's order. Only *boards* are handed
+    to it: any other board of the plan is said to be stopped by another request already."""
+    results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
+                               origin=Origin.PERSON) if boards else [])
+    sent = dict(zip((board.port for board in boards), results))
+    return [sent.get(board.port) or BroadcastResult(
+                board.port, board.firmware, board.command, "already_stopping",
+                ALREADY_STOPPING.format(port=board.port), 0, len(board.lines))
+            for board in plan.concrete]
+
+
 def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
     """What became of *plan*, with each board's account in *results*."""
     counts = Counter(result.status for result in results)
     return {
         "verb": plan.action.verb.value, "label": plan.action.label,
         "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
+        "already_stopping": counts["already_stopping"],
         "skipped": len(plan.skipped) + counts["skipped"],
         "results": [{"port": result.port, "firmware": result.firmware, "lines": list(board.lines),
                      "status": result.status, "written": result.written, "of": result.of,
@@ -117,6 +137,22 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     in it. *limited* says whether a request is over the limit that typed commands share, and
     *known_port* whether the app knows a port. *confirmed* reads the consent of a request and
     *confirm_body* says what is asked, as every web send does."""
+    #: The ports a STOP ALL is being sent to now, by any request.
+    stopping: set[str] = set()
+    stopping_lock = threading.Lock()
+
+    @contextmanager
+    def first_stops(plan: BroadcastPlan) -> Iterator[list[ConcreteCommand]]:
+        """The boards of the STOP ALL *plan* that no other STOP ALL is being sent to now. They
+        are held as being stopped until the block ends, however it ends."""
+        with stopping_lock:
+            mine = [board for board in plan.concrete if board.port not in stopping]
+            stopping.update(board.port for board in mine)
+        try:
+            yield mine
+        finally:
+            with stopping_lock:
+                stopping.difference_update(board.port for board in mine)
 
     @app.route("/api/broadcast/intents")
     @requires_auth
@@ -162,7 +198,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         danger = plan.worst_danger
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
             return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
-        results = found.broadcast.dispatch(plan, confirmed=True, origin=Origin.PERSON)
+        # One STOP ALL at a time goes to a port. Another request's is answered at once.
+        with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
+            results = _dispatched(found.broadcast, plan, boards)
         for board, result in zip(plan.concrete, results):
             if not reached(board, result):
                 continue
