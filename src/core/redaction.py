@@ -111,14 +111,12 @@ def _commands(text: str) -> Iterator[Found]:
 
 
 _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
-#: An IPv6 address starts where no word goes before it, also after a colon or a dot, as in
-#: ``from:fe80::1`` and ``gw.fe80::1``, and it starts with a group or with ``::``. A lone colon
-#: before it is no part of it. It may end in an IPv4 address after a colon, as in
-#: ``::ffff:192.0.2.1``, and that in a port.
-_V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{0,40}"
-       r"(?:(?<=:)(?P<tail>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?::[0-9]{1,5})?)?"
-       r"(?:%[\w.-]+)?(?![\w:]|\.[0-9])")
-_ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
+#: A run that may hold an IPv6 address starts where no word goes before it, also after a colon
+#: or a dot, as in ``from:fe80::1`` and ``gw.fe80::1``, and with a group or with ``::``. A lone
+#: colon before it is no part of it. It goes on over every hex digit, colon and dot, and a zone.
+#: Nothing after its start can fail, so the runs of a text are found in one pass over it.
+_RUN = r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:.]*(?:%[\w.-]+)?"
+_ADDRESS = re.compile(f"(?P<v4>{_V4})|{_RUN}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
 _GROUP = re.compile("[0-9A-Fa-f]{1,4}")
@@ -127,12 +125,12 @@ _IPV4 = re.compile(_V4)
 
 def _addresses(text: str) -> Iterator[Found]:
     """Each run of the pattern that holds an address that is not loopback or unspecified, whole,
-    with everything written together with the address: a port, a second address. A colon at the
-    end of a run is no part of it, as in ``2001:db8::7: timed out``."""
+    with everything written together with the address: a port, a second address. A colon or a
+    dot that no group follows is no part of a run, as in ``2001:db8::7: timed out`` and
+    ``fe80::1.``, but a double colon is, as in ``2001:db8::``."""
     for found in _ADDRESS.finditer(text):
-        run = found.group()
-        if run.endswith(":") and not run.endswith("::"):
-            run = run[:-1]
+        kept = found.group().rstrip(":.")
+        run = kept + "::" if found.group().startswith("::", len(kept)) else kept
         if _goes(run):
             yield found.start(), found.start() + len(run), "<address>", "address"
 
