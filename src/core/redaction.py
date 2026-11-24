@@ -111,11 +111,13 @@ def _commands(text: str) -> Iterator[Found]:
 
 
 _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
-#: A run that may hold an IPv6 address starts where no word goes before it, also after a colon
-#: or a dot, as in ``from:fe80::1`` and ``gw.fe80::1``, and with a group or with ``::``. A lone
-#: colon before it is no part of it. It goes on over every hex digit, colon and dot, and a zone.
-#: Nothing after its start can fail, so the runs of a text are found in one pass over it.
-_RUN = r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:.]*(?:%[\w.-]+)?"
+#: A run that may hold an IPv6 address starts with a group or with ``::``, also after a colon or a
+#: dot, as in ``from:fe80::1`` and ``gw.fe80::1``. A lone colon before it is no part of it. The
+#: letters, digits and underscores of a word written right before it, as in ``ip_2001:db8::1``,
+#: go with it, so it is tried only from the start of a word. It goes on over every hex digit,
+#: colon and dot, and a zone. Nothing after its first colon can fail, so the runs of a text are
+#: found in one pass over it.
+_RUN = r"(?<!\w)\w*?(?P<run>(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:.]*(?:%[\w.-]+)?)"
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_RUN}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
@@ -125,14 +127,15 @@ _IPV4 = re.compile(_V4)
 
 def _addresses(text: str) -> Iterator[Found]:
     """Each run of the pattern that holds an address that is not loopback or unspecified, whole,
-    with everything written together with the address: a port, a second address. A colon or a
-    dot that no group follows is no part of a run, as in ``2001:db8::7: timed out`` and
-    ``fe80::1.``, but a double colon is, as in ``2001:db8::``."""
+    with everything written together with the address: the word before it, a port, a second
+    address. A colon or a dot that no group follows is no part of a run, as in
+    ``2001:db8::7: timed out`` and ``fe80::1.``, but a double colon is, as in ``2001:db8::``."""
     for found in _ADDRESS.finditer(text):
-        kept = found.group().rstrip(":.")
-        run = kept + "::" if found.group().startswith("::", len(kept)) else kept
+        part = "v4" if found["v4"] else "run"
+        kept = found[part].rstrip(":.")
+        run = kept + "::" if found[part].startswith("::", len(kept)) else kept
         if _goes(run):
-            yield found.start(), found.start() + len(run), "<address>", "address"
+            yield found.start(), found.start(part) + len(run), "<address>", "address"
 
 
 def _goes(run: str) -> bool:
@@ -160,12 +163,13 @@ def _holds_an_address(body: str) -> bool:
 
 _HEX = "[0-9A-Fa-f]"
 #: Six pairs or more joined by ``:`` or ``-``, whatever follows them, or Cisco's three fours
-#: joined by dots. A longer run goes whole, so a word that ends in two hex letters before a MAC
-#: cannot leave its last pair behind. Twelve hex digits alone are not a MAC here: a hash and a
-#: flash address look the same.
+#: joined by dots, each with the letters, digits and underscores of a word written right before
+#: it, as in ``ch10a:1b:2c:3d:4e:5f``. A longer run goes whole, so a word that ends in two hex
+#: letters before a MAC cannot leave its last pair behind. Twelve hex digits alone are not a MAC
+#: here: a hash and a flash address look the same.
 _MAC = re.compile(
-    rf"(?<!{_HEX})(?:{_HEX}{_HEX}[:-]){{5,}}{_HEX}{_HEX}"
-    rf"|(?<![0-9A-Fa-f.])(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
+    rf"(?<!\w)\w*?(?:{_HEX}{_HEX}[:-]){{5,}}{_HEX}{_HEX}"
+    rf"|(?<![\w.])\w*?(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
     rf"(?!{_HEX}|\.{_HEX})")
 _PAIRS = re.compile(rf"(?:{_HEX}{_HEX}:)*{_HEX}{_HEX}")
 
