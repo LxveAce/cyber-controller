@@ -6,6 +6,7 @@ The check is handed its clock and its start. The clock stands still while the st
 no case rests on how fast this computer is, and a wait that runs out is steps of the clock."""
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import json
 import logging
@@ -16,9 +17,12 @@ import time
 from pathlib import Path
 
 import pytest
+import smoke_fake_window
+from webview_double import fake_webview
 
 from src import app as entry
 from src.core.diagnostics import LogLineFormatter
+from src.ui.web import desktop
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows desktops and windows")
 
@@ -126,10 +130,10 @@ def after_the_time(line: str) -> str:
     return line.partition("  ")[2]
 
 
-def test_the_stand_in_writes_the_sign_in_line_as_the_app_writes_it(run):
-    app_line = LogLineFormatter(entry._LOG_FORMAT).format(logging.makeLogRecord({
-        "name": "src.ui.web.app", "levelno": logging.INFO, "levelname": "INFO",
-        "msg": "WebSocket client authenticated %s", "args": ("here",)}))
+def test_the_stand_in_writes_its_sign_in_line_in_the_app_s_format(run, caplog):
+    caplog.set_level(logging.INFO)
+    smoke_fake_window.sign_in()
+    app_line = LogLineFormatter(entry._LOG_FORMAT).format(caplog.records[-1])
 
     report = run()
 
@@ -171,6 +175,27 @@ def test_an_app_that_falls_short_fails_for_that_reason(run, wrong, chooser, said
 
     assert report["ok"] is False and report["cannot_tell"] is None
     assert said in report["problems"], report["problems"]
+
+
+def test_the_stand_in_writes_the_app_s_own_lines_for_a_computer_without_webview2(
+        run, monkeypatch, caplog):
+    report = run("nowebview2")
+
+    # The app's own code for that case, run here: no server, and a pywebview on Internet
+    # Explorer's engine, as pywebview picks without WebView2.
+    webview = fake_webview(renderer="mshtml")
+    webview.__spec__ = importlib.machinery.ModuleSpec("webview", None)
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    monkeypatch.setattr(desktop, "launch_desktop", lambda *_args, **_kwargs:
+                        desktop._run_desktop_window(webview, 50000, "a one-time token"))
+    monkeypatch.setenv("CC_DESKTOP_SHELL", "pywebview")
+    caplog.set_level(logging.INFO)
+    assert entry._launch_desktop(None, None, None, None) == 1
+    file_format = LogLineFormatter(entry._LOG_FORMAT)
+    app_lines = [after_the_time(file_format.format(record)) for record in caplog.records]
+
+    assert [after_the_time(line) for line in report["log_tail"]] == app_lines
+    assert smoke_window.NO_WEBVIEW2 in app_lines[1]
 
 
 def test_a_computer_without_webview2_cannot_tell_and_does_not_fail_the_build(run, capsys):

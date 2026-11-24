@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import smoke_fake_window
 from webview_double import fake_webview
 
 pytest.importorskip("flask")
@@ -73,6 +74,20 @@ def test_the_workspace_signing_in_writes_the_line_the_window_check_waits_for(app
     sock.disconnect()
 
     assert smoke_window.SIGNED_IN in log()
+
+
+def test_the_window_check_s_stand_in_signs_in_with_the_app_s_own_line(app, caplog):
+    caplog.set_level(logging.INFO)
+    client = signed_in(app)
+    socket(app, client, csrf=page_token(client.get("/reform"))).disconnect()
+    app_said = [(r.name, r.levelno, r.getMessage()) for r in caplog.records
+                if smoke_window.SIGNED_IN in r.getMessage()]
+    caplog.clear()
+
+    smoke_fake_window.sign_in()
+
+    assert [(r.name, r.levelno, r.getMessage()) for r in caplog.records] == app_said
+    assert len(app_said) == 1
 
 
 @pytest.mark.parametrize("level", [BUILD_LEVEL, "DEBUG"])
