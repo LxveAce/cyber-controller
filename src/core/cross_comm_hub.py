@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from src.core import arm_gate
 from src.core.capture_correlate import CaptureCorrelator
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
@@ -198,10 +199,14 @@ class CrossCommHub:
             self._detach_stream_backend(port)
 
     def _on_parsed_event(self, ev, port: str) -> None:
-        """Fold a CSI ``sensing_verdict`` into the sensing model (RX-only). Fires on the serial
-        reader thread for every parsed event; a cheap event-type gate keeps other firmware clear."""
-        if getattr(ev, "event_type", "") == "sensing_verdict":
+        """Fold a CSI ``sensing_verdict`` into the sensing model (RX-only), and say on the bus
+        when a board spoke of its arm gate or of what it runs. Fires on the serial reader thread
+        for every parsed event; a cheap event-type gate keeps other firmware clear."""
+        etype = getattr(ev, "event_type", "")
+        if etype == "sensing_verdict":
             self.sensing.observe(getattr(ev, "data", None), time.monotonic())
+        elif etype in arm_gate.SAID_EVENTS:
+            self.bus.publish(arm_gate.SAID, {"port": port})
 
     def _attach_ingestor(self, port: str, conn) -> None:
         """Attach the shared TargetIngestor to a newly-opened *conn*, parsing with the device's own

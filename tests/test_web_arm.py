@@ -1089,6 +1089,91 @@ def test_a_board_that_started_again_forgets_the_word_it_said_before(ws, waits):
     assert safety(ws)["sure"] is False
 
 
+# -- the lamp hears of a change ----------------------------------------------------------------
+
+@pytest.fixture
+def told(ws, monkeypatch):
+    """Starts the app and keeps each time it tells pages that the SAFE lamp's answer moved."""
+    ws.start()
+    events: list = []
+    emit = ws.sio.emit
+
+    def kept(event, *args, **kwargs):
+        if event == "safety_changed":
+            events.append(event)
+        return emit(event, *args, **kwargs)
+    monkeypatch.setattr(ws.sio, "emit", kept)
+    return events
+
+
+def test_a_board_s_word_that_moves_the_lamp_tells_the_page_once(ws, told):
+    board = ws.lxveos()
+    told.clear()
+
+    board.emit("arm state: armed")
+    assert told == ["safety_changed"]
+    board.emit("arm state: armed")
+    board.emit(STATUS.format("armed"))
+    assert told == ["safety_changed"], "a word said again moves nothing"
+    board.emit(DISARMED)
+    assert told == ["safety_changed"] * 2
+
+
+def test_an_attack_seen_start_or_stop_tells_the_page(ws, told):
+    board = ws.lxveos()
+    board.emit("arm state: safe")
+    told.clear()
+
+    board.emit(PORTAL_UP)
+    board.emit("evil-portal stopped (0 credential(s) captured)")
+
+    assert told == ["safety_changed"] * 2
+
+
+def test_a_board_that_started_again_tells_the_page(ws, told):
+    board = ws.lxveos()
+    board.emit("arm state: safe")
+    told.clear()
+
+    board.emit(STARTED)
+
+    assert told == ["safety_changed"]
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_the_end_of_a_connection_tells_the_page(ws, told, end):
+    ws.lxveos()
+    ws.stand_ins["COM7"].emit("arm state: armed")
+    told.clear()
+
+    end(ws)
+
+    assert told and set(told) == {"safety_changed"}
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["ended_armed"]
+
+
+def test_a_step_that_moves_the_lamp_tells_the_page(ws, told, waits):
+    ws.lxveos()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    told.clear()
+
+    step(ws, "disarm")
+
+    assert told == ["safety_changed"]
+
+
+def test_a_line_that_says_nothing_of_the_gate_tells_the_page_nothing(ws, told):
+    board = ws.lxveos()
+    board.emit("arm state: safe")
+    told.clear()
+
+    board.emit("scan done")
+    board.emit(NOT_PERMITTED)
+
+    assert told == []
+
+
 # -- an attack sent keeps the board armed -----------------------------------------------------
 
 def test_an_attack_sent_to_an_armed_board_is_kept_as_its_last(ws, waits):
