@@ -43,6 +43,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
              dispatch: Callable[[Callable[[], None], str], Any],
              local_only: bool, behind_proxy: bool) -> None:
     """See gate_api.asked_here for local_only and behind_proxy."""
+    # A failed window can leave this engine closed to new work. The next window reuses it.
+    engine.let_work_in()
 
     def port_named(data: dict):
         """The port a request names, or the answer that says what is wrong with it."""
