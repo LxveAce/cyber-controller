@@ -236,9 +236,9 @@ def _written(folder: str) -> str:
     return rf"(?<![\\/])[\\/]+{way}" if folder[0] in "\\/" else way
 
 
-#: Where a path starts: on a drive or a share, or under a folder of a person or of a drive that
-#: was put in.
-_PATH = re.compile(r"(?:(?<!\w)[A-Za-z]:[\\/]|(?<![\w\\])\\\\\w"
+#: Where a path starts: on a drive or a share, also a share with its backslashes doubled as JSON
+#: writes them, or under a folder of a person or of a drive that was put in.
+_PATH = re.compile(r"(?:(?<!\w)[A-Za-z]:[\\/]|(?<![\w\\])\\\\(?:\\\\)?\w"
                    r"|(?<![\w.])/(?:home|Users|media|mnt|run/media|Volumes)/)", re.IGNORECASE)
 #: Where a path out of quotes stops looking for more folders: a quote or the end of the line.
 _OPEN_END = re.compile(r"[\"'\r\n]")

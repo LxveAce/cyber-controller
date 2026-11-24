@@ -23,6 +23,8 @@ MISSES = [
     ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n"
      "MIIEowIBAAKCAQEA\nit stopped there", ["ENCRYPTED", "0A1B2C3D", "MIIEow"],
      ["it stopped there"], "private-key"),
+    (r'saved {"file": "\\\\nas\\share\\x.pcap"} then', ["nas", "share"], ["saved", ".pcap"],
+     "path"),
 ]
 
 

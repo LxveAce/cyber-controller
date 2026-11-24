@@ -1129,3 +1129,20 @@ def test_the_end_line_of_private_keys_is_looked_for_once_over_the_text(monkeypat
     monkeypatch.setattr(redaction, "_KEY_END", SimpleNamespace(search=search))
     assert redact(text, Known()).removed == {"private-key": 2000}
     assert sum(read) <= len(text)
+
+
+@pytest.mark.parametrize("text, out", [
+    (r'{"file": "\\\\nas\\share\\x.pcap"}', '{"file": "<path>.pcap"}'),
+    (r"{'file': '\\\\nas\\share\\x.pcap'}", "{'file': '<path>.pcap'}"),
+    (r"saved to \\\\nas\\share\\captures\\x.pcap now", "saved to <path>.pcap now"),
+    (r"\\\\nas\\share", "<path>"),
+    (r"\\nas\share\x.pcap", "<path>.pcap"),
+    (r'"\\nas\share\x.pcap"', '"<path>.pcap"'),
+])
+def test_a_share_is_a_path_with_its_backslashes_doubled_or_not(text, out):
+    check(text, Known(), out, {"path": 1})
+
+
+@pytest.mark.parametrize("text", [r"x\\\\nas\\y", r"\\\\\\nas", r"a \\\\ b", r"\\\\-x"])
+def test_doubled_backslashes_that_start_no_share_stay(text):
+    check(text, Known(), text, {})
