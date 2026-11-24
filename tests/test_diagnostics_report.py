@@ -231,9 +231,10 @@ def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_it
         "Nothing private that the app knows of was found.",
         "Not looked for, as shorter than three letters (four for a secret) or past the first "
         "5,000 values: 1 secret.",
-        "The app could not list its secrets, so they were not looked for.",
-        "The app could not list its network names, so they were not looked for.",
-        "The app could not list its port names, so they were not looked for.",
+        "The app could not list all of its secrets, so some may not have been looked for.",
+        "The app could not list all of its network names, so some may not have been looked "
+        "for.",
+        "The app could not list all of its port names, so some may not have been looked for.",
         CANNOT,
     ]
 

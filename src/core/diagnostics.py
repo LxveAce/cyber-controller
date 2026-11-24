@@ -179,8 +179,8 @@ def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
     """``build_report`` with the facts in *fact_lines*, and a note of any length: one longer
     than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
-    unlisted = [f"The app could not list its {KIND_WORDS[kind][1]}, so they were not looked for."
-                for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
+    unlisted = [f"The app could not list all of its {KIND_WORDS[kind][1]}, so some may not have "
+                "been looked for." for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
     top = ["## What happened", note if note.strip() else "(no description given)",
            "", "## This computer and this app", *fact_lines]
     log = _LOGS[logs]()

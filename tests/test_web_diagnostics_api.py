@@ -562,7 +562,8 @@ def broken(*_args, **_kwargs):
 
 
 def could_not_list(*kinds):
-    return [f"The app could not list its {kind}, so they were not looked for." for kind in kinds]
+    return [f"The app could not list all of its {kind}, so some may not have been looked for."
+            for kind in kinds]
 
 
 def head_of(text):
@@ -627,6 +628,19 @@ def test_no_settings_file_is_settings_with_no_secret(rig):
     assert not app_settings.SETTINGS_PATH.exists()
     _facts, known, not_listed = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
+
+
+def test_a_kind_that_was_listed_in_part_is_not_said_to_be_left_whole(rig, ring, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
+    made = rig()
+    made.settings = b"{not the settings"
+    logged(ring, f"a record that holds {GITHUB}")
+
+    head = head_of(made.make(note="it broke").get_json()["text"])
+
+    assert "Taken out before you saw it: 1 secret." in head
+    assert "The app could not list all of its secrets, so some may not have been looked for." in (
+        head)
 
 
 def test_a_source_that_answers_is_not_said_to_have_failed(rig, ring):
