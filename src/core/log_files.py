@@ -36,9 +36,9 @@ def full_words(files: int, file_bytes: int) -> str:
             "to a file until one is deleted.")
 
 
-def _not_written_words(count: int) -> str:
+def _not_written_words(count: int, failed: bool) -> str:
     lines = "1 line was" if count == 1 else f"{count} lines were"
-    return f"{lines} not written to a file while the log was full."
+    return f"{lines} not written to a file{'' if failed else ' while the log was full'}."
 
 
 def _number(name: str, base: str) -> Optional[int]:
@@ -61,8 +61,8 @@ class KeptLogHandler(logging.FileHandler):
     set aside, and a new one is begun, while fewer than *files* files are there. A file that
     holds nothing yet takes any line.
 
-    ``full`` is True while no file takes a line, and ``not_written`` counts the lines that were
-    not written then."""
+    ``full`` is True while no file takes a line. ``not_written`` counts every line that reached
+    no file, because the log was full or because writing failed."""
 
     def __init__(self, filename: str, file_bytes: int, files: int,
                  encoding: Optional[str] = None):
@@ -70,6 +70,7 @@ class KeptLogHandler(logging.FileHandler):
         self.file_bytes, self.files = file_bytes, files
         self.full = self.stream.tell() >= file_bytes and len(self._names()) >= files
         self.not_written = 0
+        self._failed = False
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -78,17 +79,22 @@ class KeptLogHandler(logging.FileHandler):
                 self.stream = self._open()
             if not self._room_for(text):
                 if not self.full:
-                    self.full = True
                     self._put(self._said(full_words(self.files, self.file_bytes)))
+                    self.full = True
                 self.not_written += 1
                 return
             self.full = False
             if self.not_written:
-                self._put(self._said(_not_written_words(self.not_written)))
-                self.not_written = 0
+                self._put(self._said(_not_written_words(self.not_written, self._failed)))
+                self.not_written, self._failed = 0, False
             self._put(text)
-        except Exception:
-            self.handleError(record)
+        except Exception as error:
+            self.not_written += 1
+            self._failed = True
+            # At the limit of the stack the report of the error fails the same way, and would
+            # raise into the caller of logging.
+            if not isinstance(error, RecursionError):
+                self.handleError(record)
 
     def still_full(self) -> bool:
         """Whether no file takes a line now. ``full`` changes only with the next line, so a file

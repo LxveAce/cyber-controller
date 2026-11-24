@@ -368,6 +368,114 @@ def test_a_line_that_cannot_be_put_together_raises_nothing_into_the_caller(folde
     assert refused == [broken]
 
 
+# -- every line that reached no file is counted ----------------------------------------------------
+
+NOT_WRITTEN = "{} lines were not written to a file."
+
+
+def _refusing(handler, monkeypatch, refuse) -> None:
+    """The handler's file, and each it opens after it, refuses each write of a text for which
+    *refuse* says so."""
+    def refusing(stream):
+        real = stream.write
+
+        def write(text):
+            if refuse(text):
+                raise OSError(28, "No space left on device")
+            return real(text)
+
+        monkeypatch.setattr(stream, "write", write)
+        return stream
+
+    refusing(handler.stream)
+    opened = handler._open
+    monkeypatch.setattr(handler, "_open", lambda: refusing(opened()))
+
+
+def test_lines_a_full_disk_refused_are_counted_and_said_once_it_takes_lines_again(
+        folder, handler_in, monkeypatch, capsys):
+    handler = handler_in(folder)
+    write(handler, 1, 1)
+    refusing = [True]
+    _refusing(handler, monkeypatch, lambda text: refusing[0])
+
+    write(handler, 2, 4)
+    assert handler.not_written == 3 and not handler.full
+    assert capsys.readouterr().err.count("--- Logging error ---") == 3
+
+    refusing[0] = False
+    write(handler, 5, 5)
+
+    assert lines_of(folder / "cc.log") == [line(1), NOT_WRITTEN.format(3), line(5)]
+    assert handler.not_written == 0
+
+
+def test_lines_written_while_the_folder_is_gone_are_counted(folder, handler_in, monkeypatch):
+    import shutil
+
+    handler = handler_in(folder)
+    write(handler, 1, 1)
+    handler.stream.close()
+    handler.stream = None
+    shutil.rmtree(folder)
+    monkeypatch.setattr(handler, "handleError", lambda record: None)
+    write(handler, 2, 3)
+    assert handler.not_written == 2
+
+    folder.mkdir()
+    write(handler, 4, 4)
+
+    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(2), line(4)]
+
+
+def test_a_last_line_the_disk_refused_is_counted_and_written_with_the_next(folder, handler_in,
+                                                                           monkeypatch):
+    handler = handler_in(folder, files=2)
+    write(handler, 1, 6)
+    once = ["The log file is full"]
+    _refusing(handler, monkeypatch, lambda text: once and once[0] in text and once.pop())
+    monkeypatch.setattr(handler, "handleError", lambda record: None)
+
+    write(handler, 7, 8)
+
+    assert lines_of(folder / "cc.log") == [line(4), line(5), line(6), FULL.replace("3 files",
+                                                                                   "2 files")]
+    assert handler.full and handler.not_written == 2
+    os.remove(folder / "cc-1.log")
+    write(handler, 9, 9)
+    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(2), line(9)]
+
+
+def test_a_count_line_the_disk_refused_is_counted_with_the_others(folder, handler_in,
+                                                                  monkeypatch):
+    handler = handler_in(folder, files=2)
+    write(handler, 1, 8)
+    os.remove(folder / "cc-1.log")
+    once = ["not written"]
+    _refusing(handler, monkeypatch, lambda text: once and once[0] in text and once.pop())
+    monkeypatch.setattr(handler, "handleError", lambda record: None)
+
+    write(handler, 9, 10)
+
+    assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(3), line(10)]
+
+
+def test_a_line_past_the_limit_of_the_stack_is_counted_and_raises_nothing(folder, handler_in,
+                                                                         monkeypatch):
+    handler = handler_in(folder)
+    refused = []
+    monkeypatch.setattr(handler, "handleError", refused.append)
+
+    class TooDeep(logging.Formatter):
+        def format(self, record):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    handler.setFormatter(TooDeep())
+    handler.handle(record(line(1)))
+
+    assert refused == [] and handler.not_written == 1
+
+
 # -- what breaking the handler on purpose asked for ------------------------------------------------
 
 def test_a_handler_whose_file_was_closed_opens_it_again_for_the_next_line(folder, handler_in):
