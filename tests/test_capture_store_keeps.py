@@ -612,3 +612,43 @@ def test_a_refusal_never_raises_into_the_thread_that_reads_a_board():
 
     assert store.get("eapol:") is None and store.get(_capture(capture_store.MOST).key) is None
     assert (store.count, store.state()["refused"]) == (capture_store.MOST, 2)
+
+
+# -- rows this version cannot use --------------------------------------------------------------
+
+def _pmkid_report(ingestor: TargetIngestor, n: int) -> None:
+    ingestor._route(ParsedEvent(event_type="pmkid_captured",
+                                data={"bssid": _capture(n).bssid, "pmkid": "00" * 16},
+                                raw="PMKID"), "COM7")
+
+
+@pytest.mark.parametrize("count", ["3", True, 2.5, None, -1], ids=repr)
+def test_a_row_whose_count_is_no_whole_number_is_held_apart_and_its_network_captured_anew(
+        tmp_path, count):
+    path = tmp_path / "captures.json"
+    wrong = {**_capture(1).to_dict(), "times_seen": count}
+    good = _capture(2, ssid="LabNet").to_dict()
+    path.write_text(json.dumps([wrong, good]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+    _pmkid_report(TargetIngestor(TargetPool(store.bus), captures=store), 1)
+
+    assert store.state()["unread"] == 1
+    assert store.get(_capture(1).key).times_seen == 1
+    assert store.get(_capture(2).key).to_dict() == good
+    written = json.loads(path.read_text("utf-8"))
+    assert [row["bssid"] for row in written[:2]] == [_capture(2).bssid, _capture(1).bssid]
+    assert written[2:] == [wrong] and store.state()["saved"] is True
+
+
+@pytest.mark.parametrize("count", [0, 7])
+def test_a_row_whose_count_is_a_whole_number_is_read_and_merged(tmp_path, count):
+    path = tmp_path / "captures.json"
+    path.write_text(json.dumps([{**_capture(1).to_dict(), "times_seen": count}]),
+                    encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+    _pmkid_report(TargetIngestor(TargetPool(store.bus), captures=store), 1)
+
+    assert store.state()["unread"] == 0 and store.count == 1
+    assert store.get(_capture(1).key).times_seen == count + 1

@@ -239,8 +239,11 @@ class CaptureStore:
                         raise ValueError("invalid capture identity")
                     key = rec.key
                     # A field of the wrong kind, such as a time that is no text, fails here
-                    # and not in every save after it.
+                    # and not in every save after it, and a count that is no whole number
+                    # here and not in the merge of every later report of its network.
                     rec.to_dict()
+                    if type(rec.times_seen) is not int or rec.times_seen < 0:
+                        raise ValueError("invalid capture count")
                 except (TypeError, ValueError, KeyError, AttributeError):
                     log.warning("Holding apart capture row %d in %s, which cannot be read",
                                 index, self._persist_path)
