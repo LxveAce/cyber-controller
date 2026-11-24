@@ -58,6 +58,8 @@ OTHER_ST_DEVICES = {
                             "STM32 Virtual ComPort"),
     "a name that has the letters in it": linux_or_macos(
         "/dev/ttyACM1", "0flip_206A", "STMicroelectronics", "STM32 Virtual ComPort"),
+    "a name that begins with the word and no underscore": linux_or_macos(
+        "/dev/ttyACM1", "FLIPDOT0042", "STMicroelectronics", "STM32 Virtual ComPort"),
 }
 
 
@@ -68,6 +70,12 @@ def test_a_flipper_is_known_by_its_port_record(info):
 
 @pytest.mark.parametrize("info", OTHER_ST_DEVICES.values(), ids=OTHER_ST_DEVICES.keys())
 def test_another_st_device_with_the_same_ids_is_not_a_flipper(info):
+    assert _guess_board_type(info) is BoardType.UNKNOWN
+
+
+def test_another_vendors_port_with_such_a_serial_number_is_not_a_flipper():
+    info = linux_or_macos("/dev/ttyACM2", "flip_Uhrem", "Raspberry Pi", "Pico")
+    info.vid, info.pid = 0x2E8A, 0x000A
     assert _guess_board_type(info) is BoardType.UNKNOWN
 
 
