@@ -1328,6 +1328,49 @@ def test_a_flash_held_by_a_tool_left_on_the_port_offers_no_other_mode(monkeypatc
     assert bench.writes == [] and bench.said[-1] == (0, NOT_GONE)
 
 
+@pytest.mark.parametrize("left_by", ["the package", "the write"])
+def test_only_a_tool_run_on_the_port_leaves_something_on_it(monkeypatch, tmp_path, left_by):
+    """nrfutil makes a package of an Intel HEX file on this computer and never opens the port.
+    What that step left that the app could not see gone ended the flash, told the person to
+    unplug the board, and held the port. What the write left, on the port, holds it on."""
+    engine = FlashEngine()
+    (tmp_path / "fw.hex").write_bytes(INTEL_HEX)
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    leaves = {"the package": "genpkg", "the write": "serial"}[left_by]
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: leaves not in tree.process.args[-1])
+    started, ended, run, end = [], [], tool_process.run, tool_process._Tree.end
+
+    def recorded(argv, on_line, **how):
+        started.append(argv[1:3])
+        return run([sys.executable, "-c", f"# {argv[2]}\nprint('done')"], on_line, **how)
+
+    def ending(tree):
+        ended.append(tree.process.args[-1].split("\n")[0])
+        return end(tree)
+
+    monkeypatch.setattr(tool_process, "run", recorded)
+    monkeypatch.setattr(tool_process._Tree, "end", ending)
+    profile = FirmwareProfile(backend="nrf_dfu", local_path=str(tmp_path / "fw.hex"),
+                              raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
+    said = []
+
+    outcome = within(lambda: engine.flash_outcome(
+        PORT, profile, lambda percent, message: said.append(message), work_id=WORK))
+
+    assert started == [["dfu", "genpkg"], ["dfu", "serial"]]
+    assert outcome == FlashOutcome(True, wrote=True)
+    assert ended == [f"# {leaves}"], "what was not seen gone was ended"
+    if left_by == "the package":
+        assert f"[note] {tool_process.NOT_SEEN_END}" in said
+        assert not any(tool_process.NOT_SEEN_GONE in line or NOT_GONE in line for line in said)
+        assert not engine.is_port_busy(PORT) and engine.held_ports() == []
+    else:
+        assert f"[note] {tool_process.NOT_SEEN_GONE}" in said
+        assert engine.held_ports() == [PORT]
+        assert engine.busy_words(PORT, "running") == NOT_GONE
+
+
 def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):
     engine = FlashEngine()
     writing_tool("Connecting...")

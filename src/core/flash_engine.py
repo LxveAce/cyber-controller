@@ -1089,7 +1089,8 @@ class _Work:
     can_stop: bool = True
     #: Set once the work is asked to stop. The runner of its tools looks at it.
     stop: threading.Event = field(default_factory=threading.Event)
-    #: The trees of its tools that the app ended and did not see gone (``tool_process``).
+    #: The trees of its tools on the port that the app ended and did not see gone
+    #: (``tool_process``).
     held: list = field(default_factory=list)
     #: The work has ended. It holds its port on while a tree it left is not seen gone.
     over: bool = False
@@ -2339,7 +2340,9 @@ class FlashEngine:
             argv = [tool, "pkg", "generate", "--hw-version", hw, "--sd-req", sd,
                     "--application", hex_path, out_zip]
         on_line(f"[nrf_dfu] building DFU package from raw hex {os.path.basename(hex_path)}")
-        rc = flash_core._run_stream(argv, on_line)
+        # A file into a file on this computer: the step never opens the port.
+        with tool_process.off_the_port():
+            rc = flash_core._run_stream(argv, on_line)
         if rc != 0:
             on_line("[nrf_dfu] pkg generate failed — cannot build the DFU package from the hex.")
             return None

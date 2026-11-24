@@ -835,6 +835,64 @@ def test_a_stand_in_cuts_a_cancelled_run_the_way_the_runner_does():
         "[cancelled] The work was cancelled, so the app did not start esptool."]
 
 
+# -- a tool that never takes the port -------------------------------------------------------------
+
+def test_a_tool_that_never_takes_the_port_leaves_nothing_with_the_work(bounded, monkeypatch):
+    """A tool that makes a file of a file on this computer cannot hold the port. What the app
+    ended of it and did not see gone was kept with the work, which held the port for it, and
+    was said to hold the port maybe. A tool after the block is on the port again."""
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    held: list = []
+
+    def runs():
+        with tool_process.for_work(threading.Event(), held):
+            with tool_process.off_the_port():
+                made = flash_core._run_stream(tool("print('made')"), bounded.lines.append)
+            written = flash_core._run_stream(tool("print('written')"), bounded.lines.append)
+        return made, written
+
+    try:
+        assert bounded(runs) == (0, 0)
+        assert [tree.process.args[-1] for tree in held] == ["print('written')"]
+    finally:
+        for tree in held:
+            tree.close()
+    assert [line for line in bounded.lines if line.startswith("[note]")] == [
+        "[note] The app could not see the tool end.",
+        "[note] The app could not see the tool end, and it may still hold the port."]
+
+
+def test_a_tool_that_never_takes_the_port_is_stopped_with_its_work(bounded):
+    stop = threading.Event()
+    stop.set()
+
+    def runs():
+        with tool_process.for_work(stop, []), tool_process.off_the_port():
+            return flash_core._run_stream(tool(SLEEPS), bounded.lines.append)
+
+    assert bounded(runs) is tool_process.CANCELLED
+    assert bounded.lines == [
+        f"[cancelled] The work was cancelled, so the app did not start {PYTHON}."]
+
+
+def test_a_tool_off_the_port_that_the_app_ended_is_not_said_to_hold_the_port():
+    lines: list = []
+
+    with tool_process.off_the_port():
+        tool_process.ended_cancelled(lines.append, "nrfutil", gone=False)
+        tool_process.ended_silent(lines.append, "nrfutil", 600, gone=False)
+    tool_process.ended_cancelled(lines.append, "nrfutil", gone=False)
+
+    assert lines == [
+        "[ended] The work was cancelled, so the app ended nrfutil. The app could not see the "
+        "tool end.",
+        "[ended] nrfutil printed nothing for 10 minutes, so the app ended it. The app could not "
+        "see the tool end.",
+        "[ended] The work was cancelled, so the app ended nrfutil. The app could not see the "
+        "tool end, and it may still hold the port."]
+
+
 # -- the two routes that run a tool inside the request --------------------------------------------
 
 PASSWORD = "s3cr3t-pw"

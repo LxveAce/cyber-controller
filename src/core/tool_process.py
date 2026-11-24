@@ -41,6 +41,8 @@ LEFT_OPEN = 1.0
 _TICK = 0.02
 
 NOT_SEEN_GONE = "The app could not see the tool end, and it may still hold the port."
+#: The same, for a tool that never takes the port (``off_the_port``).
+NOT_SEEN_END = "The app could not see the tool end."
 #: How the line begins in which the runner says that the app ended a tool. It is the last
 #: line of such a run.
 ENDED_MARK = "[ended] "
@@ -88,6 +90,31 @@ def for_work(stop: Optional[threading.Event], held: Optional[list] = None):
         _work.stop, _work.held = before
 
 
+@contextmanager
+def off_the_port():
+    """Run the tools of this thread, while the block lasts, as tools that never take the port,
+    such as one that makes a file of a file on this computer. Such a tool is ended as any other,
+    and its work's stop stops it. What the app ended of it and did not see gone cannot hold the
+    port: it is let go of and not put in the work's *held* (``for_work``), and the words for it
+    do not say that it may hold the port."""
+    before = _on_the_port()
+    _work.on_port = False
+    try:
+        yield
+    finally:
+        _work.on_port = before
+
+
+def _on_the_port() -> bool:
+    """Whether the tools this thread runs now may take the port (``off_the_port``)."""
+    return getattr(_work, "on_port", True)
+
+
+def _not_seen_gone() -> str:
+    """The words for a tool of this thread that the app ended and did not see gone."""
+    return NOT_SEEN_GONE if _on_the_port() else NOT_SEEN_END
+
+
 def stop_asked() -> bool:
     """Whether the work this thread runs tools for was asked to stop."""
     stop = getattr(_work, "stop", None)
@@ -113,14 +140,15 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     """Say that the app ended the tool *name* for its silence, and give what the run answers.
     The runner calls it once it has ended the tree, and a stand-in for the runner calls it to
     cut a run the way the runner does."""
-    on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
+    on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + _not_seen_gone()))
     return SILENT
 
 
 def ended_cancelled(on_line: Callable[[str], None], name: str, *, gone: bool = True) -> Cut:
     """Say that the app ended the tool *name* because its work was cancelled, and give what the
     run answers. The runner calls it once it has ended the tree, and so can a stand-in."""
-    on_line(f"{ENDED_MARK}{WORK_CANCELLED}ended {name}." + ("" if gone else " " + NOT_SEEN_GONE))
+    on_line(f"{ENDED_MARK}{WORK_CANCELLED}ended {name}." + (
+        "" if gone else " " + _not_seen_gone()))
     return CANCELLED
 
 
@@ -335,9 +363,10 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     What is left of the tool when its run is over is ended too: what it started that still
     holds its output open after it ended, and the whole tree when *on_line* raises. The error
     is then raised on. A tree the app ended and did not see gone goes to the work of the thread
-    (``for_work``), where there is one. A tool that could not be started, whatever the system's
-    reason, answers ``NOT_STARTED`` after a line with that reason. An interrupt that comes
-    before the app holds the tool ends the tool, and is raised on.
+    (``for_work``), where there is one, unless the tool never takes the port (``off_the_port``).
+    A tool that could not be started, whatever the system's reason, answers ``NOT_STARTED``
+    after a line with that reason. An interrupt that comes before the app holds the tool ends
+    the tool, and is raised on.
     """
     names = _as_names(argv)
 
@@ -361,7 +390,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
         gone = tree.end()
         raise
     finally:
-        held = getattr(_work, "held", None)
+        held = getattr(_work, "held", None) if _on_the_port() else None
         if gone or held is None:
             tree.close()
         else:
@@ -372,5 +401,5 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     if cut is CANCELLED:
         return ended_cancelled(say, name, gone=gone)
     if not gone:
-        say(f"[note] {NOT_SEEN_GONE}")
+        say(f"[note] {_not_seen_gone()}")
     return tree.process.returncode
