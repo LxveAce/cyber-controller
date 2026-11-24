@@ -172,27 +172,22 @@ def test_oversized_fact_rejected_and_counted(tmp_path):
 
 
 def test_queue_overflow_drops_and_counts(tmp_path, monkeypatch):
-    # Block the writer inside os.write so the bounded queue fills, then confirm excess submits are dropped
+    # The writer is held inside os.write, so the bounded queue fills: excess submits are dropped
     # and counted (drop-incoming-and-count), never retaining the payload.
     d = str(tmp_path / "store")
-    gate = threading.Event()
-    real_write = os.write
-
-    def slow(fd, data):
-        gate.wait(2.0)
-        return real_write(fd, data)
-
     j = bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_queue_rows=2))
     j.start()
+    held = _HeldWrite(monkeypatch)
     try:
-        monkeypatch.setattr(os, "write", slow)
-        results = [j.submit(_fact()) for _ in range(8)]
-        assert "rejected:queue_full" in results
-        assert j.counters()["queue_full"] >= 1
+        results = [j.submit(_fact())]
+        assert held.inside.wait(HANG)                # the writer holds the first row
+        results += [j.submit(_fact()) for _ in range(7)]
+        assert results == ["queued"] * 3 + ["rejected:queue_full"] * 5
+        assert j.counters()["queue_full"] == 5
     finally:
-        gate.set()
-        monkeypatch.setattr(os, "write", real_write)
-        j.close()
+        held.release.set()
+        held.put_back()
+        j.close(timeout=HANG)
 
 
 # ── restart / recovery: new segment, fresh seq, prior rows readable ────────────────────────────────────
@@ -281,7 +276,8 @@ def test_a_rotation_into_a_full_folder_stops_admitting_and_counts_what_it_did_no
 class _HeldWrite:
     """os.write, or the call of os named, that holds every call until the test lets go.
     ``inside`` is set when the writer is in one, so the test goes on only once the writer is
-    held, and the rows it then submits wait."""
+    held, and the rows it then submits wait. ``put_back`` gives os its own call again, and
+    nothing else that was changed for the test."""
 
     def __init__(self, monkeypatch, name="write"):
         self.inside, self.release = threading.Event(), threading.Event()
@@ -293,6 +289,23 @@ class _HeldWrite:
             return real(*args)
 
         monkeypatch.setattr(os, name, held)
+        self.put_back = lambda: monkeypatch.setattr(os, name, real)
+
+
+#: How long a call may take before the test is taken for one that hangs. No answer depends on it.
+HANG = 120
+
+
+def _close_or_fail(journal, timeout):
+    """``close(timeout)`` from a thread of its own, so that a close which never returns fails the
+    test with words and does not hang it."""
+    answer = []
+    closing = threading.Thread(target=lambda: answer.append(journal.close(timeout=timeout)),
+                               daemon=True)
+    closing.start()
+    closing.join(HANG)
+    assert answer, "close did not return while the writer was held"
+    return answer[0]
 
 
 def test_a_full_folder_counts_the_rows_that_wait_behind_the_one_that_found_it_full(
@@ -346,12 +359,12 @@ def test_the_rows_that_were_waiting_when_the_folder_was_found_full_do_not_count_
             held.release.set()
             _drain(j)
             assert j.counters()["full"] is True and j.counters()["full_unwritten"] == 6
-            monkeypatch.undo()
-            _seen, over = _watch_the_writer_make_room(monkeypatch)
-            assert j.delete_segment(_segment_names(d)[0]) is True
-            assert over.wait(30)
+            held.put_back()
+            with monkeypatch.context() as watched:
+                _seen, over = _watch_the_writer_make_room(watched)
+                assert j.delete_segment(_segment_names(d)[0]) is True
+                assert over.wait(30)
             assert j.counters()["full"] is False
-            monkeypatch.undo()
             held = _HeldWrite(monkeypatch)
             assert j.submit(_fact(label="r20")) == "queued"
             assert held.inside.wait(30)
@@ -521,7 +534,7 @@ def test_delete_segment_never_removes_the_segment_of_a_journal_that_is_closing(
         assert _segment_names(d) == [active] and j.counters()["segments_deleted"] == 0
     finally:
         gate.set()
-        monkeypatch.undo()
+        monkeypatch.setattr(os, "write", real_write)
         j.close(timeout=30)
 
 
@@ -687,13 +700,13 @@ def test_a_delete_in_a_folder_that_cannot_be_listed_says_why_gives_the_lock_back
     def refuse(path):
         raise PermissionError(13, "Access is denied", str(path))
 
-    monkeypatch.setattr(os, "scandir", refuse)
-    with pytest.raises(bj.JournalUnavailable) as caught:
-        bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
+    with monkeypatch.context() as refused:
+        refused.setattr(os, "scandir", refuse)
+        with pytest.raises(bj.JournalUnavailable) as caught:
+            bj.BleJournal(persist_path=d).delete_segment(sorted(before)[0])
     assert str(caught.value) == ("The BLE history folder could not be read. "
                                  "The system said: Access is denied.")
     _says_why_and_names_no_folder(caught, d)
-    monkeypatch.undo()
     assert _segment_names(d) == sorted(before)
     assert _the_store_lock_is_free(d) is True
 
@@ -1042,16 +1055,18 @@ def test_close_with_blocked_writer_reports_unresolved_handle(tmp_path, monkeypat
     try:
         j.submit(_fact())
         assert held.inside.wait(30)                   # the writer holds the row
-        res = j.close(timeout=0.2)
+        res = _close_or_fail(j, 0.2)
         assert res.lock_released is False             # a timed-out live writer retains ownership
         assert res.undrained >= 1                     # reported honestly, not asserted drained
     finally:
         held.release.set()
-        monkeypatch.undo()
+        held.put_back()
         if j._writer:
             j._writer.join(30)
         if j._lock:
             j._lock.release()
+    assert os.environ["CC_CAPTURES_DIR"] == str(tmp_path / "captures"), (
+        "the test put back more than it changed")
 
 
 def test_restart_after_torn_tail_appends_to_new_segment(tmp_path):
@@ -1098,6 +1113,7 @@ def _raise_oserror(*a):
 
 def test_bjm01_short_write_is_not_acknowledged(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
+    real_write = os.write
     j = bj.BleJournal(persist_path=d)
     j.start()
     try:
@@ -1109,12 +1125,13 @@ def test_bjm01_short_write_is_not_acknowledged(tmp_path, monkeypatch):
         assert c["confirmed"] == 0 and c["uncertain"] == 1
         monkeypatch.setattr(os, "write", lambda *a: (_ for _ in ()).throw(AssertionError))  # no more writes
     finally:
-        monkeypatch.undo()
+        monkeypatch.setattr(os, "write", real_write)
         j.close()
 
 
 def test_bjm02_degraded_rejects_new_work_and_keeps_counts(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
+    real_write = os.write
     j = bj.BleJournal(persist_path=d)
     j.start()
     try:
@@ -1127,7 +1144,7 @@ def test_bjm02_degraded_rejects_new_work_and_keeps_counts(tmp_path, monkeypatch)
         # every admitted row is accounted (the uncertain row is counted in `uncertain`, not lost):
         assert c["admitted"] == c["confirmed"] + c["uncertain"] + c["undrained"]
     finally:
-        monkeypatch.undo()
+        monkeypatch.setattr(os, "write", real_write)
         j.close()
 
 
@@ -1139,17 +1156,17 @@ def test_bjm04_timed_out_close_is_retryable(tmp_path, monkeypatch):
     try:
         j.submit(_fact())
         assert held.inside.wait(30)                  # the writer holds the row
-        r1 = j.close(timeout=0.2)
+        r1 = _close_or_fail(j, 0.2)
         assert r1.resolved is False and r1.lock_released is False and r1.undrained >= 1
-        r2 = j.close(timeout=0.2)                    # retry while still blocked: honest, still unresolved
+        r2 = _close_or_fail(j, 0.2)                  # retry while still blocked: still unresolved
         assert r2.resolved is False and r2.undrained >= 1
         held.release.set()
-        monkeypatch.undo()
+        held.put_back()
         r3 = j.close(timeout=30)                     # worker exits -> resolves and releases
         assert r3.resolved is True and r3.lock_released is True
     finally:
         held.release.set()
-        monkeypatch.undo()
+        held.put_back()
         if j._lock:
             j._lock.release()
 
@@ -1177,9 +1194,12 @@ def test_bjm07_read_does_not_cross_unconfirmed_boundary(tmp_path, monkeypatch):
         page = j.read()
         assert all(r.get("label") != "pending" for r in page.rows)
         assert j.counters()["confirmed_seq"] == -1
+        held.release.set()
+        assert j.flush(HANG).confirmed_seq == 1
+        assert [r["label"] for r in j.read().rows] == ["pending"], "a read that gives no row"
     finally:
         held.release.set()
-        monkeypatch.undo()
+        held.put_back()
         j.close(timeout=30)
 
 
@@ -1387,6 +1407,7 @@ def test_bjt03_unexpected_worker_exit_fences_admission(tmp_path, monkeypatch):
     def fail_write(item):
         raise RuntimeError("fixture unexpected writer failure")
 
+    real_hook = threading.excepthook
     monkeypatch.setattr(j, "_write_one", fail_write)
     monkeypatch.setattr(threading, "excepthook", lambda args: exited.set())
     j.start()
@@ -1399,7 +1420,7 @@ def test_bjt03_unexpected_worker_exit_fences_admission(tmp_path, monkeypatch):
         assert c["worker_failed"] is True and c["degraded"] is True
         assert j.submit(_fact()) in ("rejected:degraded", "rejected:closing")   # no worker -> new work rejected
     finally:
-        monkeypatch.undo()
+        monkeypatch.setattr(threading, "excepthook", real_hook)
         j.close(1)
 
 
@@ -1444,6 +1465,7 @@ def test_bju02_bad_repr_worker_exception_preserves_primary(tmp_path, monkeypatch
         captured.append(args.exc_value)
         exited.set()
 
+    real_hook = threading.excepthook
     monkeypatch.setattr(j, "_write_one", fail_write)
     monkeypatch.setattr(threading, "excepthook", hook)
     j.start()
@@ -1453,7 +1475,7 @@ def test_bju02_bad_repr_worker_exception_preserves_primary(tmp_path, monkeypatch
         assert captured == [primary]                     # the exact primary reached the hook (repr not called)
         assert j.counters()["worker_failed"] is True and j.counters()["worker_exc"] == "unexpected_worker_failure"
     finally:
-        monkeypatch.undo()
+        monkeypatch.setattr(threading, "excepthook", real_hook)
         j.close(1)
 
 
