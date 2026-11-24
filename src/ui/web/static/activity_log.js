@@ -228,12 +228,14 @@
     mesh_messages_cleared: d => "Removed " +
       (count(d.count) === null ? "the Meshtastic messages" : many(d.count, "Meshtastic message")) +
       named(d.port, " of ") + ".",
-    broadcast_intent: d => "Sent the intent" + named(d.label) + named(d.port, " to ") + ", as one of several boards" +
-      named(d.command, ": ") + "." +
-      (d.status === "unknown" ? " The app did not see the write end" +
-        named(d.not_known, " and cannot tell whether this reached the board: ") + "." :
-        count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
-          " Only " + d.written + " of " + d.of + " commands were sent." : ""),
+    broadcast_intent: d => (d.status === "unknown" ? "Tried to send the intent" : "Sent the intent") +
+      named(d.label) + named(d.port, " to ") + (count(d.boards) > 1 ? ", as one of several boards" : "") +
+      (d.status === "unknown" ? "." + (said(d.command) ? " These went: " + said(d.command) + "." : "") +
+        " The app did not see the write end and cannot tell whether it reached the board" +
+        named(d.not_known, ": ") + "." :
+        named(d.command, ": ") + "." +
+        (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
+          " Only " + d.written + " of " + d.of + " commands were sent." : "")),
   };
 
   function sent(d, how) {
