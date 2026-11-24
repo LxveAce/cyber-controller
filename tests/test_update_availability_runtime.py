@@ -53,7 +53,7 @@ class Fetch:
 class Hub:
     captures = router = sensing = None
 
-    def __init__(self, *args, captures_persist_path=None, defer=False):
+    def __init__(self, *args, captures_persist_path=None, defer=False, busy=None):
         self.fences = self.closes = 0
         self.initialized = False
         self.injected_journal = None
