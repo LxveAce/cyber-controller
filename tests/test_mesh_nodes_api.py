@@ -251,9 +251,18 @@ def test_a_channel_named_at_length_is_given_with_no_name(mesh_app):
     assert channel == {"index": 1, "name": None, "role": "SECONDARY"}
 
 
+def _row(num, *, battery=None, heard=0, own=False):
+    return {"num": num, "node_id": mp.node_id_str(num), "long_name": "Own" if own else "Far",
+            "short_name": "O", "hw_model": None, "role": None, "snr": None, "last_heard": heard,
+            "battery": battery, "voltage": None, "hops_away": None, "via_mqtt": False,
+            "is_local": own}
+
+
 class _Hub:
-    def __init__(self, row):
-        self.row = row
+    """A hub that holds one node's snapshot, with the rows in the order they are given."""
+
+    def __init__(self, *rows):
+        self.rows = list(rows)
 
     def mesh_ports(self):
         return ["COM-MESH"]
@@ -264,11 +273,7 @@ class _Hub:
                                   "resync_required": False, "inventory_confirmed": True},
                 "transport_status": {"bound": True, "retired": False, "cleanup_pending": False,
                                      "input_lost": False},
-                "nodes": [{"num": 7, "node_id": "!00000007", "long_name": "Own", "short_name": "O",
-                           "hw_model": None, "role": None, "snr": None, "last_heard": 0,
-                           "battery": None, "voltage": None, "hops_away": None, "via_mqtt": False,
-                           "is_local": True}, self.row],
-                "channels": [], "last_word_epoch": 1}
+                "nodes": self.rows, "channels": [], "last_word_epoch": 1}
 
 
 @pytest.mark.parametrize("heard, said", [
@@ -277,8 +282,24 @@ class _Hub:
 def test_the_time_a_node_was_heard_is_a_whole_second_in_range_or_none(heard, said):
     from src.ui.web.mesh_status_api import nodes_for
 
-    row = {"num": 9, "node_id": "!00000009", "long_name": "Far", "short_name": "F",
-           "hw_model": None, "role": None, "snr": None, "last_heard": heard, "battery": None,
-           "voltage": None, "hops_away": None, "via_mqtt": False, "is_local": False}
-    answer = nodes_for(_Hub(row), None, now=10)
+    answer = nodes_for(_Hub(_row(7, own=True), _row(9, heard=heard)), None, now=10)
     assert answer["nodes"][1]["last_heard_epoch"] == said
+
+
+def test_the_status_reads_the_owners_row_wherever_it_stands_in_the_list():
+    from src.ui.web.mesh_status_api import status_for
+
+    hub = _Hub(_row(9, battery=10), _row(7, battery=80, own=True))
+    answer = status_for(hub, None, now=10)
+    assert (answer["identity"]["num"], answer["battery"]["percent"]) == (7, 80)
+
+
+def test_a_row_the_mapper_cannot_read_is_an_unread_status_and_not_a_server_error(monkeypatch):
+    from src.ui.web import mesh_status_api
+
+    def fails(_node):
+        raise ValueError("a row of another shape")
+
+    monkeypatch.setattr(mesh_status_api, "node_to_readings", fails)
+    answer = mesh_status_api.status_for(_Hub(_row(7, own=True)), None, now=10)
+    assert (answer["available"], answer["reason"]) == (False, "provider-error")

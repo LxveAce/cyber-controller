@@ -211,7 +211,9 @@ def test_a_signal_that_is_no_number_is_kept_as_none_and_every_answer_is_json(rig
 def test_after_the_app_closes_a_message_is_no_longer_kept(rig):
     conn = _plug(rig.hub, PORT)
     conn.feed(a_text("before", packet_id=1))
+    assert "mesh.text" in rig.hub.bus.topics
     rig.scope.close()
+    assert "mesh.text" not in rig.hub.bus.topics
     conn.feed(a_text("after", packet_id=2))
     assert [m["text"] for m in rig.store.messages(PORT)["messages"]] == ["before"]
 
