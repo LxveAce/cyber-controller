@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import datetime
 import errno
+import io
 import os
 import shutil
+import zipfile
 from pathlib import Path
 
 import conftest
@@ -18,11 +20,12 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core import downloads, kept_files  # noqa: E402
+from src.core import downloads, flash_core, kept_files  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
+from tests.github_stand_in import serve  # noqa: E402
 
 KEPT = "/api/downloads"
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -178,17 +181,133 @@ def test_a_stranger_can_neither_list_nor_delete():
     kept("fw.bin")
     stranger = Rig(signed_in=False)
 
-    assert stranger.client.get(KEPT).status_code in (401, 302)
-    assert stranger.client.delete(f"{KEPT}/fw.bin", headers=TOKEN).status_code in (401, 302)
+    assert stranger.client.get(KEPT).status_code == 401
+    assert stranger.client.delete(f"{KEPT}/fw.bin", headers=TOKEN).status_code == 401
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert stranger.records.made == []
 
 
 def test_a_delete_without_the_request_token_is_refused():
     kept("fw.bin")
+    rig = Rig()
 
-    answer = Rig().client.delete(f"{KEPT}/fw.bin")
+    answer = rig.client.delete(f"{KEPT}/fw.bin")
 
-    assert answer.status_code in (400, 403)
+    assert answer.status_code == 403
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert rig.records.made == []
+
+
+@pytest.mark.parametrize("method", ["get", "post", "put"])
+def test_a_kept_download_is_deleted_by_the_delete_method_alone(method):
+    kept("fw.bin")
+
+    answer = getattr(Rig().client, method)(f"{KEPT}/fw.bin", headers=TOKEN)
+
+    assert answer.status_code == 405
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+
+
+@pytest.mark.parametrize("name", ["a" * 300 + ".bin", "fw.bin%00", "fw.bin.", "fw.bin%20",
+                                  "fw.bin%00.meta"],
+                         ids=["very long", "a NUL", "a dot after it", "a space after it",
+                              "a NUL before an ending"])
+def test_a_name_the_system_reads_otherwise_deletes_nothing(name):
+    kept("fw.bin")
+    rig = Rig()
+
+    answer = rig.client.delete(f"{KEPT}/{name}", headers=TOKEN)
+
+    assert answer.status_code == 404
+    assert downloads.folder() not in answer.get_data(as_text=True)
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert rig.records.made == []
+
+
+def test_a_download_that_is_gone_when_it_is_deleted_is_no_kept_download(monkeypatch):
+    kept("fw.bin")
+    rig = Rig()
+
+    def gone(path):
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
+
+    monkeypatch.setattr(kept_files.os, "remove", gone)
+
+    answer = rig.client.delete(f"{KEPT}/fw.bin", headers=TOKEN)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "There is no kept download called fw.bin."}
+    assert rig.records.made == []
+
+
+# -- a delete while a flash uses the file ---------------------------------------------------------
+
+IN_USE_BY_A_FLASH = ("{} is in use by a flash, so it was not deleted. It can be deleted when the "
+                     "flash is done.")
+
+
+def address_of(name: str) -> str:
+    return f"https://github.com/x/y/releases/download/v/{name}"
+
+
+def a_delete_while_it_is_used(rig, name: str, line: str):
+    """A hook for a download's lines that asks for *name* to be deleted when the line that
+    begins with *line* is said: then the download holds the file. Gives what was answered."""
+    answers = []
+
+    def on_line(said: str):
+        if said.startswith(line):
+            answers.append(rig.client.delete(f"{KEPT}/{name}", headers=TOKEN))
+    return on_line, answers
+
+
+def test_a_download_a_flash_is_fetching_is_not_deleted(monkeypatch):
+    kept("fw.bin")
+    rig = Rig()
+    serve(monkeypatch, {address_of("fw.bin"): b"a newer build"})
+    on_line, answers = a_delete_while_it_is_used(rig, "fw.bin", "[download] fw.bin")
+
+    flash_core.download_to(address_of("fw.bin"), downloads.folder(), "fw.bin", on_line)
+
+    (answer,) = answers
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": IN_USE_BY_A_FLASH.format("fw.bin")}
+    assert not [action for action, _details in rig.records.made if action == "kept_download_delete"]
+    assert Path(downloads.folder(), "fw.bin").read_bytes() == b"a newer build"
+    assert rig.client.delete(f"{KEPT}/fw.bin", headers=TOKEN).status_code == 200, (
+        "once the flash is done, it can be deleted")
+
+
+@pytest.mark.parametrize("asked, line", [
+    ("fw.zip", "[download] fw.zip"), ("fw_app.bin", "[extract] app.bin")],
+    ids=["the archive", "the member taken out of it"])
+def test_an_archive_or_its_member_a_flash_is_taking_out_is_not_deleted(monkeypatch, asked, line):
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("app.bin", b"the app")
+    kept("fw.zip", body=b"the archive of an earlier release")
+    serve(monkeypatch, {address_of("fw.zip"): packed.getvalue()})
+    rig = Rig()
+    on_line, answers = a_delete_while_it_is_used(rig, asked, line)
+
+    flash_core.download_and_extract(address_of("fw.zip"), downloads.folder(), "fw.zip",
+                                    "app.bin", on_line)
+
+    assert [(answer.status_code, answer.get_json()) for answer in answers] == [
+        (409, {"error": IN_USE_BY_A_FLASH.format(asked)})]
+    assert in_the_store() == ["fw.zip", "fw.zip.meta", "fw_app.bin", "fw_app.bin.meta"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reads a name in any case")
+def test_a_name_in_other_letters_is_held_as_the_file_it_names_on_windows(monkeypatch):
+    kept("fw.bin")
+    rig = Rig()
+    serve(monkeypatch, {address_of("fw.bin"): b"a newer build"})
+    on_line, answers = a_delete_while_it_is_used(rig, "FW.BIN", "[download] fw.bin")
+
+    flash_core.download_to(address_of("fw.bin"), downloads.folder(), "fw.bin", on_line)
+
+    assert [answer.status_code for answer in answers] == [409]
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 

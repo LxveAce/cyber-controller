@@ -11,7 +11,7 @@ from typing import Callable
 
 from flask import jsonify, session
 
-from src.core import downloads, kept_files, releases
+from src.core import downloads, flash_core, kept_files, releases
 
 
 def _row(name: str, record: downloads.Record) -> dict:
@@ -38,10 +38,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None]) -
     @requires_auth
     @requires_csrf
     def api_download_delete(name: str):
-        """Remove one kept download and its record. One that the system does not let go of
-        stays, and the answer says why."""
+        """Remove one kept download and its record. One that a flash is using, or that the
+        system does not let go of, stays, and the answer says why."""
         try:
-            deleted = downloads.delete(name)
+            deleted = flash_core.delete_download(name)
         except kept_files.NotDeleted as why:
             return jsonify({"error": str(why)}), 409
         if not deleted:

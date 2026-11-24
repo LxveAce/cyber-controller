@@ -1150,19 +1150,25 @@ KEPT_AS = {"a file of the release": a_file_of_the_release,
 
 def as_the_lock_is_let_go(monkeypatch, keep_the_newer) -> dict:
     """Keep the newer file, on a thread of its own, right after the flash lets go of the
-    store's lock, and before the download the flash asked for returns."""
-    real_lock, seen = flash_core._path_lock, {}
+    store's locks, and before the download the flash asked for returns. A member of an archive
+    is held by the archive's lock and its own, and the newer file is kept once both are let go."""
+    real_lock, seen, held = flash_core._path_lock, {}, []
 
     class LetGo:
         def __init__(self, lock):
             self.lock = lock
 
         def __enter__(self):
+            if threading.current_thread() is threading.main_thread():
+                held.append(self)
             return self.lock.__enter__()
 
         def __exit__(self, *failure):
             self.lock.__exit__(*failure)
-            if threading.current_thread() is threading.main_thread() and not seen:
+            if threading.current_thread() is not threading.main_thread():
+                return
+            held.remove(self)
+            if not held and not seen:
                 keeper = threading.Thread(target=keep_the_newer)
                 keeper.start()
                 keeper.join(60)
