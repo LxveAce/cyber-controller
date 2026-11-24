@@ -1,13 +1,9 @@
 """Preview and download a diagnostics report. POST returns the full text for review before saving.
 GET by id returns those same bytes. The app writes no file and sends nothing elsewhere.
 
-``POST /api/diagnostics`` makes a report and answers its whole text, so that a person reads all
-of it before anything is saved. Nothing is written to a file and nothing is sent anywhere.
-
-A report can leave the computer, and these routes are its door. They answer only at this
-computer, to a signed-in session, and making a report needs the request token. The values
-``gather`` hands over are used to take them out of a report and for nothing else: they are
-never logged, never written, never put in an answer and never kept once the report is made.
+Reports can leave this computer, so only signed-in local requests qualify. Creating one also
+requires the request token. Use private values from gather only for redaction. Never log,
+write or return them. Discard them as soon as the report is ready.
 """
 from __future__ import annotations
 
@@ -15,7 +11,7 @@ import secrets
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
 
-from flask import jsonify
+from flask import Response, jsonify
 
 from src.core import diagnostics, redaction
 from src.ui.web.gate_api import asked_here, refusals, sent
@@ -92,3 +88,18 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                         "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
                         "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
                         "message": MESSAGE})
+
+    @app.route("/api/diagnostics/<report_id>")
+    @requires_auth
+    @refusals
+    def diagnostics_give(report_id: str):
+        """Serve the preview bytes as a download without rebuilding the report."""
+        asked_here(local_only, behind_proxy, "A diagnostics report is made")
+        report = kept.get(report_id)
+        if report is None:
+            return jsonify({"error": "gone",
+                            "message": "This report is no longer kept. Make it again."}), 404
+        name = f"cc-diagnostics-{report.made_at:%Y%m%d-%H%M%S}Z.txt"
+        return Response(report.text.encode("utf-8"), content_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                 "X-Content-SHA256": report.sha256})
