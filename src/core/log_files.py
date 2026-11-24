@@ -120,10 +120,20 @@ class KeptLogHandler(logging.FileHandler):
                       default=0)
         self.stream.close()
         self.stream = None
-        try:
-            os.rename(self.baseFilename, os.path.join(folder, f"{stem}-{highest + 1}{ending}"))
-        except OSError:
-            pass  # another program holds the file: the lines go on in it, and the next tries again
+        for number in range(highest + 1, highest + 1 + self.files):
+            aside = os.path.join(folder, f"{stem}-{number}{ending}")
+            # The name is taken only while nothing has it, so another run of the app that saw the
+            # same highest number takes the next one, and no file is ever replaced.
+            try:
+                open(aside, "x").close()
+            except FileExistsError:
+                continue
+            try:
+                os.replace(self.baseFilename, aside)
+            except OSError:
+                # Another program holds the file: the lines go on in it, and the next tries again.
+                os.remove(aside)
+            break
         self.stream = self._open()
 
 

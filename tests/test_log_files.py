@@ -114,6 +114,49 @@ def test_a_line_longer_than_a_file_is_written_whole_in_a_file_of_its_own(folder,
     assert lines_of(folder / "cc.log") == ["y" * 300]
 
 
+def _sees_the_folder_as(monkeypatch, folder, names) -> None:
+    """From now on the handlers see *folder* as it was when *names* were listed."""
+    real = os.listdir
+    monkeypatch.setattr(log_files.os, "listdir",
+                        lambda path: list(names) if path == str(folder) else real(path))
+
+
+def test_two_handlers_on_one_folder_that_see_the_same_highest_number_lose_no_file(
+        folder, handler_in, monkeypatch):
+    first = handler_in(folder)
+    write(first, 1, 3)
+    before = os.listdir(folder)
+    write(first, 4, 4)
+    first.stream.close()
+    first.stream = None
+    second = handler_in(folder)
+    write(second, 5, 6)
+    _sees_the_folder_as(monkeypatch, folder, before)
+
+    write(second, 7, 7)
+
+    assert names(folder) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert lines_of(folder / "cc-1.log") == [line(1), line(2), line(3)]
+    assert lines_of(folder / "cc-2.log") == [line(4), line(5), line(6)]
+    assert lines_of(folder / "cc.log") == [line(7)]
+
+
+def test_when_every_number_tried_is_taken_the_lines_go_on_in_the_same_file(folder, handler_in,
+                                                                           monkeypatch):
+    handler = handler_in(folder, files=3)
+    write(handler, 1, 3)
+    for n in (1, 2, 3):
+        (folder / f"cc-{n}.log").write_text(f"another's {n}\n", encoding="utf-8")
+    _sees_the_folder_as(monkeypatch, folder, ["cc.log"])
+
+    write(handler, 4, 4)
+
+    assert names(folder) == ["cc-1.log", "cc-2.log", "cc-3.log", "cc.log"]
+    for n in (1, 2, 3):
+        assert lines_of(folder / f"cc-{n}.log") == [f"another's {n}"]
+    assert lines_of(folder / "cc.log") == [line(1), line(2), line(3), line(4)]
+
+
 # -- the limit -------------------------------------------------------------------------------------
 
 FULL = ("The log file is full: 3 files of 200 bytes are kept. Nothing more is written to a file "
