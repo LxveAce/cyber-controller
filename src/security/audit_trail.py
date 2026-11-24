@@ -20,7 +20,8 @@ and the action it would have recorded goes ahead. When that file cannot be writt
 kept in memory for the run. The first record written once there is room
 again comes after one that says how many were not written, and between which times. Room comes
 back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
-the log.
+the log. A file that another program holds cannot be moved to make room, and the records that
+find no room for that reason are counted the same way (:attr:`AuditTrail.held`).
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -266,6 +267,7 @@ class AuditTrail:
         # The count of a trail in memory, and of one whose count file could not be written.
         self._unwritten: NotWritten | None = None
         self._not_on_disk: str | None = None     # what the system said when it could not
+        self._held = False
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -414,18 +416,24 @@ class AuditTrail:
     def _room(self) -> bool:
         """Whether the log takes another record. At the limit the file becomes ``.1`` and the
         older ones move up, and the new file's first record continues the chain. When the
-        oldest place is taken nothing is moved: the log is full. A trail in memory is full at
-        ``_MEMORY_ENTRIES``."""
+        oldest place is taken nothing is moved: the log is full. When the system will not let a
+        file be moved, because another program holds it, there is no room either, and
+        :attr:`held` says so. A trail in memory is full at ``_MEMORY_ENTRIES``."""
+        self._held = False
         if self.full:
             return False
         path = self._persist_path
         if path is None or not path.exists() or path.stat().st_size < self._max_bytes:
             return True
         last = self._head_hash()
-        for number in range(self._kept_files - 1, 0, -1):
-            if self._older(number).exists():
-                os.replace(self._older(number), self._older(number + 1))
-        os.replace(path, self._older(1))
+        try:
+            for number in range(self._kept_files - 1, 0, -1):
+                if self._older(number).exists():
+                    os.replace(self._older(number), self._older(number + 1))
+            os.replace(path, self._older(1))
+        except OSError:
+            self._held = True
+            return False
         self._write(path, AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name},
                                      last))
         return True
@@ -442,6 +450,13 @@ class AuditTrail:
             except OSError:
                 return False    # gone, or set aside by another process: the next file is new
             return size >= self._max_bytes and self._older(self._kept_files).exists()
+
+    @property
+    def held(self) -> bool:
+        """Whether the last record that found no room found none because a file of the log that
+        had to be moved or mended could not be: another program holds it."""
+        with self._lock:
+            return self._held
 
     def described_files(self) -> list[LogFile]:
         """Each file of the log, oldest first, with its size, the times of its first and of its
@@ -543,7 +558,13 @@ class AuditTrail:
                             fh.seek(-1, os.SEEK_END)
                             torn = fh.read(1) != b"\n"
                         if torn:    # another process died in the middle of its append
-                            self._mend_torn_tail(path)
+                            try:
+                                self._mend_torn_tail(path)
+                            except OSError:
+                                # The mended file replaces this one, which a program that
+                                # holds it does not let happen: no room, as for a move.
+                                self._held = True
+                                return self._count(action, details, self.not_written())
                     return self._put(action, details)
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)

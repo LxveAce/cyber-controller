@@ -1294,3 +1294,92 @@ def test_a_blank_line_is_not_counted_among_the_records_a_clear_removed(path):
     path.write_bytes(path.read_bytes().replace(b"\n", b"\n\n", 1))
 
     assert trail.clear() == there
+
+
+# -- a file of the log that another program holds -------------------------------------------------
+
+def written_or_counted(trail, action, details) -> tuple[bool, bool]:
+    """Record, and say whether the record was written and whether it was counted."""
+    before = (trail.not_written() or {"records": 0})["records"]
+    entry = trail.record(action, details)
+    written = trail.entries[-1].entry_hash == entry.entry_hash
+    return written, (trail.not_written() or {"records": 0})["records"] == before + 1
+
+
+@pytest.mark.parametrize("held", ["audit-trail.2.jsonl", "audit-trail.1.jsonl",
+                                  "audit-trail.jsonl"],
+                         ids=["the oldest file", "an older file", "the current file"])
+def test_no_record_goes_uncounted_after_a_clear_stopped_at_a_held_file(path, monkeypatch, held,
+                                                                      caplog):
+    trail, _given = full(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, held)
+        with pytest.raises(PermissionError):
+            trail.clear()
+        stopped = [entry.entry_hash for entry in trail.entries]
+
+        for number in range(3):
+            assert written_or_counted(trail, "flash", {"after": number}) == (False, True)
+            assert trail.full or trail.held, "a record went and nothing says the log stopped"
+        assert [entry.entry_hash for entry in trail.entries] == stopped
+        assert trail.verify_integrity() == (True, -1)
+        counted = trail.not_written()
+
+    if trail.full:
+        delete(trail, trail.files()[0].name)
+    trail.record("app_start")
+
+    assert [entry.details for entry in trail.entries if entry.action == audit_trail.UNWRITTEN
+            ] == [counted]
+    assert actions(trail)[-1] == "app_start" and trail.held is False
+    assert trail.not_written() is None
+    assert caplog.text.count("Failed to append") == 0
+    assert trail.verify_integrity() == (True, -1)
+
+
+@pytest.mark.parametrize("held", ["audit-trail.1.jsonl", "audit-trail.jsonl"],
+                         ids=["an older file", "the current file"])
+def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room(
+        path, monkeypatch, held, caplog):
+    trail = AuditTrail(path, max_bytes=2000, kept_files=3)
+    for number in range(20):
+        trail.record("flash", {"n": number})
+    assert not trail.full and path.with_name("audit-trail.1.jsonl").exists()
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, held)
+        seen = []
+        for number in range(40):
+            seen.append(written_or_counted(trail, "flash", {"held": number}))
+            # Files moved before the held one leave the log full: it says that instead.
+            assert seen[-1][0] or trail.held or trail.full, number
+        assert trail.verify_integrity() == (True, -1)
+
+    assert all(written != counted for written, counted in seen), seen
+    went = sum(counted for _written, counted in seen)
+    assert went > 0 and trail.not_written()["records"] == went
+    if trail.full:
+        delete(trail, trail.files()[0].name)
+    trail.record("app_start")
+
+    assert [entry.details["records"] for entry in trail.entries
+            if entry.action == audit_trail.UNWRITTEN] == [went]
+    assert actions(trail)[-1] == "app_start" and trail.held is False
+    assert caplog.text.count("Failed to append") == 0
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
+    trail = small(path)
+    trail.record("app_start")
+    with path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, "audit-trail.jsonl")
+        assert written_or_counted(trail, "flash", {"n": 1}) == (False, True)
+        assert trail.held is True
+
+    trail.record("flash", {"n": 2})
+
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"]
+    assert caplog.text.count("Failed to append") == 0
+    assert trail.verify_integrity() == (True, -1)

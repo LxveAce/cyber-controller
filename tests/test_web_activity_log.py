@@ -1011,3 +1011,48 @@ def test_a_clear_stopped_part_way_whose_record_is_refused_too_says_the_log_does_
                    "records may be gone."}
     assert "log_cleared_in_part" not in full.actions()
     assert full.trail.verify_integrity() == (True, -1)
+
+
+def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, monkeypatch):
+    real_unlink, real_replace = Path.unlink, audit_trail.os.replace
+
+    def held(self, missing_ok=False):
+        if self.name == "audit-trail.1.jsonl":
+            raise PermissionError(13, "The file is open in another program", str(self))
+        return real_unlink(self, missing_ok=missing_ok)
+
+    def not_moved(source, target):
+        if "audit-trail.1.jsonl" in (Path(source).name, Path(target).name):
+            raise PermissionError(13, "The file is open in another program", str(source))
+        return real_replace(source, target)
+
+    with monkeypatch.context() as holding:
+        holding.setattr(Path, "unlink", held)
+        holding.setattr(audit_trail.os, "replace", not_moved)
+        assert full.clear().status_code == 500
+        said = []
+        for number in range(2):
+            full.trail.record("flash", {"n": number})
+            shown = full.log()
+            assert shown["full"] is False and shown["not_written"] == full.trail.not_written()
+            said.append((shown["not_written"]["records"], shown["message"]))
+        count = home.root / "audit-trail.jsonl.unwritten"
+        kept = count.read_bytes()
+        count.write_bytes(b"not json")
+        assert full.log()["message"] == activity_api.NOT_RECORDING
+        count.write_bytes(kept)
+
+    assert said == [
+        (1, "The activity log is not recording. A file of the log is held by another program, "
+            "so no room can be made. 1 record was not written."),
+        (2, "The activity log is not recording. A file of the log is held by another program, "
+            "so no room can be made. 2 records were not written.")]
+    assert full.trail.verify_integrity() == (True, -1)
+
+    full.trail.record("app_start")
+    after = full.log()
+
+    assert after["message"] is None and after["not_written"] is None
+    assert [record["action"] for record in after["records"][:2]] == [
+        "app_start", audit_trail.UNWRITTEN]
+    assert full.trail.verify_integrity() == (True, -1)
