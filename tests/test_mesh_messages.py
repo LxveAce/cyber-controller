@@ -279,6 +279,20 @@ def test_the_store_tells_of_each_message_that_went_with_its_port_id_and_the_coun
     assert told == [(PORT, made[0]["id"], 1), (PORT, made[2]["id"], 2)]
 
 
+def test_the_message_kept_longest_ago_goes_first_whatever_its_time_and_its_direction():
+    now = [500.0]
+    store = MeshMessages(limit=2, clock=lambda: now[0])
+    first = store.heard(an_event(packet_id=1))
+    now[0] = 100.0                                    # the clock was set back
+    sent = store.sent(PORT, text="out", state="sent")
+    later = store.heard(an_event(packet_id=2))
+    assert store.messages(PORT)["messages"] == [sent, later]
+    assert first["at"] > sent["at"]
+    last = store.heard(an_event(packet_id=3))
+    assert store.messages(PORT)["messages"] == [later, last]
+    assert store.messages(PORT)["dropped"] == 2
+
+
 def test_a_store_that_nobody_listens_to_lets_messages_go_all_the_same():
     store = a_store(limit=1)
     store.heard(an_event(packet_id=1))
