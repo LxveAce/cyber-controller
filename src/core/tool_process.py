@@ -19,7 +19,9 @@ import io
 import os
 import signal
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from typing import Callable, Optional
 
 #: How long esptool may print nothing before the app ends it, in seconds. esptool gives up
@@ -57,6 +59,28 @@ class Cut(enum.IntEnum):
 
 
 NOT_STARTED, SILENT = Cut.NOT_STARTED, Cut.SILENT
+
+
+#: The work each thread runs tools for: an event that is set once that work is asked to stop.
+_work = threading.local()
+
+
+@contextmanager
+def for_work(stop: threading.Event):
+    """Run the tools of this thread, while the block lasts, for work that *stop* is set for
+    once it is asked to stop. The work that was the thread's before is its work again after."""
+    before = getattr(_work, "stop", None)
+    _work.stop = stop
+    try:
+        yield
+    finally:
+        _work.stop = before
+
+
+def stop_asked() -> bool:
+    """Whether the work this thread runs tools for was asked to stop."""
+    stop = getattr(_work, "stop", None)
+    return stop is not None and stop.is_set()
 
 
 def _how_long(seconds: float) -> str:
