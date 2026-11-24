@@ -8,6 +8,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import conftest
 import pytest
@@ -23,6 +24,7 @@ from src.core.flash_engine import FlashEngine
 from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.models.target import Target, TargetType
+from src.security import web_auth
 from src.ui.web import diagnostics_api
 from src.ui.web.app import create_app
 
@@ -434,10 +436,21 @@ def test_a_report_is_made_only_at_this_computer(rig, ring, how, headers, environ
     assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
 
 
-def test_making_reports_is_held_to_the_limit_on_requests(rig, ring):
+@pytest.fixture
+def limit_clock(monkeypatch):
+    """The clock the limit on requests counts its window by, held still until the test moves
+    it: ``RateLimiter`` reads it as ``web_auth.time.monotonic``."""
+    held = Clock(1000.0)
+    monkeypatch.setattr(web_auth, "time", SimpleNamespace(monotonic=held))
+    return held
+
+
+def test_making_reports_is_held_to_the_limit_on_requests(rig, ring, limit_clock):
     made = rig()
     answers = [made.make(logs="none").status_code for _ in range(61)]
     assert answers == [200] * 60 + [429]
+    limit_clock.now += 11
+    assert made.make(logs="none").status_code == 200
 
 
 def given(made, report_id, environ_base=None, client=None, **how):
