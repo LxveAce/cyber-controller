@@ -114,6 +114,12 @@ def refused(message: str) -> FlashOutcome:
     return FlashOutcome(False, message=message, wrote=False)
 
 
+def of_its_release(build: dict) -> dict:
+    """*build* as the download is handed it: with the firmware's id and the tag of its release,
+    which the record beside the download notes."""
+    return {**build, "firmware": "fw", "release": "v1"}
+
+
 # -- a member out of an archive -------------------------------------------------------------------
 
 def test_a_build_that_names_a_member_of_an_archive_gets_the_member(rig, monkeypatch):
@@ -123,7 +129,8 @@ def test_a_build_that_names_a_member_of_an_archive_gets_the_member(rig, monkeypa
 
     outcome = rig.flash("uf2", chip="nrf52840", variant="meshtastic-rak4631-2.5.0")
 
-    assert rig.downloaded == [build], "the build goes to the download whole, with its member"
+    assert rig.downloaded == [of_its_release(build)], (
+        "the build goes to the download whole, with its member, its firmware and its release")
     on_the_board = "firmware-nrf52840-2.5.0_firmware-rak4631-2.5.0.uf2"
     assert sorted(os.listdir(drive)) == ["INFO_UF2.TXT", on_the_board]
     assert (drive / on_the_board).read_bytes() == uf2_file()
@@ -349,7 +356,7 @@ def test_a_named_build_is_found_among_several(rig):
     builds = three_builds(rig)
 
     assert rig.flash("dfu", variant="tiny").ok
-    assert rig.downloaded == [builds[1]]
+    assert rig.downloaded == [of_its_release(builds[1])]
 
 
 def test_several_builds_and_none_named_end_the_flash_with_the_builds_to_choose_from(rig):
@@ -370,7 +377,7 @@ def test_the_one_build_for_the_chip_is_taken(rig):
     rig.build("fw-nucleo.dfu", dfuse_file(), chip="stm32f4")
 
     assert rig.flash("dfu").ok
-    assert rig.downloaded == [only]
+    assert rig.downloaded == [of_its_release(only)]
 
 
 def test_a_profile_that_names_no_chip_chooses_among_all_the_builds(rig):
@@ -388,7 +395,7 @@ def test_a_profile_that_names_no_chip_takes_a_release_of_one_build(rig):
     only = rig.build("fw-any.dfu", dfuse_file(), chip="whatever the resolver stamped")
 
     assert rig.flash("dfu", chip="auto").ok
-    assert rig.downloaded == [only]
+    assert rig.downloaded == [of_its_release(only)]
 
 
 # -- the kind of file each tool takes -------------------------------------------------------------

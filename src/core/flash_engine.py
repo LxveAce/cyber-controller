@@ -1753,7 +1753,7 @@ class FlashEngine:
             core = flash_core.get_profile(core_id)
             try:
                 on_line(f"[release] fetching latest {core_id} release...")
-                _tag, assets = core.latest_release()
+                tag, assets = core.latest_release()
             except Exception as exc:
                 not_given = releases.why_no_release(exc)
                 _not_asked_by(not_given)
@@ -1762,10 +1762,12 @@ class FlashEngine:
             if isinstance(build, FlashOutcome):
                 return build
             name = os.path.basename(build.get("zip_member") or build["name"])
+            # The record beside the download names the firmware, its release and the build.
+            of_its_release = {**build, "firmware": core_id, "release": tag}
             try:
                 with flash_core.copies_into(scratch):
-                    path = flash_core.download_variant_image(build, flash_core.cache_dir(),
-                                                             on_line)
+                    path = flash_core.download_variant_image(of_its_release,
+                                                             flash_core.cache_dir(), on_line)
             except flash_core.downloads.Refused as refused:
                 return self._refused(progress, str(refused))
             except Exception as exc:

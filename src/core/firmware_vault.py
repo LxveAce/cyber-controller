@@ -57,19 +57,24 @@ def vault_dir_problem(raw: str) -> str | None:
 def check_updates_cli() -> int:
     """CLI for ``--check-firmware-updates``: ask GitHub for the latest release of each firmware a
     download is kept of, through the lookup a flash makes (``releases``), and print those whose
-    kept builds are of an earlier release. One GitHub was not asked for says why, and is never
-    said to be up to date. One request a firmware at most, and none while a limit holds. Exit 0
-    always: what is found is no error. The firmware is named by its id, which is ASCII."""
+    kept builds are of an earlier release. It says only what it asked: one GitHub was not asked
+    for says why, one whose release the app pins says so, and a kept download whose record names
+    no firmware is said to be kept and not known. None of these is ever said to be up to date.
+    One request a firmware at most, and none while a limit holds. Exit 0 always: what is found
+    is no error. The firmware is named by its id, and a download by its name, which are ASCII."""
     from src.core import downloads, flash_core, releases
 
     kept: dict[str, set] = {}
-    for _name, record in downloads.kept():
+    unknown = []
+    for name, record in downloads.kept():
         if record.firmware:
             kept.setdefault(record.firmware, set()).add(record.release)
-    if not kept:
+        else:
+            unknown.append(name)
+    if not kept and not unknown:
         print("[firmware] No firmware is kept on this computer.")
         return 0
-    said = False
+    said = bool(unknown)
     for firmware in sorted(kept):
         try:
             core = flash_core.get_profile(firmware)
@@ -78,15 +83,27 @@ def check_updates_cli() -> int:
             said = True
             continue
         try:
-            tag, _assets = core.latest_release()
+            # What the lookup came to says what was asked: a release the app pins asks GitHub
+            # nothing, and leaves no answer.
+            with releases.asking() as asked:
+                tag, _assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 - each reason is said in its own words
             print(f"[firmware] {firmware}: {releases.why_no_release(exc).reason(firmware)}")
             said = True
             continue
-        if kept[firmware] != {tag}:
+        if asked.not_asked is not None:
+            print(f"[firmware] {firmware}: {asked.not_asked.reason(firmware)}")
+        elif asked.answer is None:
+            print(f"[firmware] {firmware}: the app pins its release ({tag}), so GitHub was not "
+                  "asked.")
+        elif kept[firmware] != {tag}:
             print(f"[firmware] {firmware}: kept {', '.join(sorted(kept[firmware]))}, latest "
                   f"{tag}.")
-            said = True
+        else:
+            continue
+        said = True
+    for name in sorted(unknown):
+        print(f"[firmware] {name} is kept, and the firmware it is of is not known.")
     if not said:
         print("[firmware] Every kept firmware is at GitHub's latest release.")
     return 0

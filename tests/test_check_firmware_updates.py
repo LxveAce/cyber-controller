@@ -16,7 +16,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, firmware_vault, releases
+from src.core import downloads, firmware_vault, flash_core, releases
 from tests.github_stand_in import serve
 
 RNODE_API = "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest"
@@ -119,11 +119,54 @@ def test_a_firmware_the_app_has_no_profile_of_any_more_is_said(monkeypatch, caps
     assert github.asked == []
 
 
-def test_a_download_whose_record_names_no_firmware_is_not_checked(monkeypatch, capsys):
-    path = Path(downloads.folder(), "fw.bin")
+def a_download_that_names_no_firmware(name: str) -> None:
+    path = Path(downloads.folder(), name)
     path.write_bytes(b"x")
     Path(f"{path}.meta").write_text("address=a\nsha256=0\nsize=1\nfetched=20261120_140300\n")
+
+
+def test_a_download_whose_record_names_no_firmware_is_said_to_be_kept_and_not_known(
+        monkeypatch, capsys):
+    a_download_that_names_no_firmware("fw.bin")
     github = serve(monkeypatch, {})
 
-    assert check(capsys) == ["[firmware] No firmware is kept on this computer."]
+    assert check(capsys) == [
+        "[firmware] fw.bin is kept, and the firmware it is of is not known."]
     assert github.asked == []
+
+
+def test_a_download_of_no_firmware_known_is_never_called_up_to_date(monkeypatch, capsys):
+    kept("rnode_firmware_t3s3.zip", "rnode", "1.86")
+    a_download_that_names_no_firmware("fw.bin")
+    serve(monkeypatch, {RNODE_API: listed("1.86")})
+
+    assert check(capsys) == [
+        "[firmware] fw.bin is kept, and the firmware it is of is not known."]
+
+
+WARDRIVER = "esp32_wardriver"
+
+
+def test_a_firmware_whose_release_the_app_pins_is_said_so_and_github_is_not_asked(monkeypatch,
+                                                                                 capsys):
+    tag = flash_core.get_profile(WARDRIVER).cfg["resolver_params"]["tag"]
+    kept("esp32_wardriver.bin", WARDRIVER, tag)
+    github = serve(monkeypatch, {})
+
+    assert check(capsys) == [
+        f"[firmware] {WARDRIVER}: the app pins its release ({tag}), so GitHub was not asked."]
+    assert github.asked == []
+
+
+def test_a_firmware_github_cannot_be_asked_for_with_an_answer_kept_is_never_up_to_date(
+        monkeypatch, capsys):
+    """An answer GitHub gave before is kept, and names the release that is kept."""
+    kept("rnode_firmware_t3s3.zip", "rnode", "1.86")
+    serve(monkeypatch, {RNODE_API: listed("1.86")})
+    with releases.asking(releases.PICKER_SECONDS):
+        flash_core._github_latest(RNODE_API)
+    serve(monkeypatch, {RNODE_API: urllib.error.URLError("the network is down")})
+
+    assert check(capsys) == [
+        "[firmware] rnode: GitHub could not be reached. The system said: the network is down. "
+        "Check the connection and flash again."]
