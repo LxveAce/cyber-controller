@@ -13,6 +13,7 @@ import struct
 import urllib.error
 from pathlib import Path
 
+import conftest
 import pytest
 
 from src.core import downloads, flash_core, flash_engine, releases
@@ -571,11 +572,17 @@ SOMEONES = "https://github.com/someone/firmware/releases/download/v0/"
 API = "https://api.github.com/repos/someone/firmware/releases/latest"
 
 
+def _remove_the_kept_answers() -> None:
+    folder = Path(releases._STORE.folder()).resolve()
+    assert Path(conftest.TEST_HOME).resolve() in folder.parents, folder
+    shutil.rmtree(folder)
+
+
 @pytest.fixture
 def no_kept_answer():
-    shutil.rmtree(releases._STORE.folder())
+    _remove_the_kept_answers()
     yield
-    shutil.rmtree(releases._STORE.folder())
+    _remove_the_kept_answers()
 
 
 def github_cannot_be_asked(r, monkeypatch, tmp_path, step: str, image: bytes) -> None:

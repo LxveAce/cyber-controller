@@ -179,6 +179,10 @@ def test_rnode_is_flashed_from_its_kept_copy_in_a_later_run_and_says_which(monke
     assert said[-1] == message
     assert esptool.handed == [written_rnode("1.86")]
     assert github.asked == [RNODE_API], "nothing but the release was asked for"
+    assert (f"[release] {NO_NETWORK} The list of builds kept on this computer is used, and "
+            "nothing is downloaded.") in said
+    assert "[kept] rnode_firmware_t3s3.bin: the copy kept on this computer" in said
+    assert "[kept] rnode_firmware_t3s3.bootloader: the copy kept on this computer" in said
 
 
 def test_a_kept_copy_is_handed_to_esptool_as_a_copy_of_the_flashs_own(monkeypatch):
@@ -358,13 +362,15 @@ def test_the_boot_chain_comes_out_of_the_archive_the_kept_app_came_out_of(monkey
     github = serve(monkeypatch, newer)
     esptool = Esptool(monkeypatch)
 
-    outcome, _said = flash_rnode(monkeypatch)
+    outcome, said = flash_rnode(monkeypatch)
 
     assert outcome.ok and esptool.handed == [written_rnode("1.86")]
     assert outcome.message == (
         f"Flashed the copy of {RNODE_ZIP} from release 1.86, kept on this computer on "
         f"{kept_on(RNODE_APP)}. GitHub could not answer just now (HTTP 503).")
     assert github.asked == [RNODE_API, rnode_address("1.87")]
+    assert ("[download] GitHub could not answer just now (HTTP 503). A copy kept on this "
+            "computer is looked for.") in said
 
 
 def test_a_boot_chain_taken_out_of_another_archive_than_the_app_is_not_written(monkeypatch):
@@ -853,6 +859,27 @@ def test_a_picker_under_a_limit_says_until_when(monkeypatch):
 
     assert (listed.not_asked, listed.wait_until) == ("limit", releases.iso(NOW + 900))
     assert listed.builds and listed.builds[0]["kept"] == "1.86"
+
+
+def test_a_flash_asks_github_though_a_picker_was_given_a_list_a_moment_ago(monkeypatch):
+    github = serve(monkeypatch, rnode_release("1.86"))
+    assert a_picker().builds
+    github.files = rnode_release("1.87")
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok and esptool.handed == [written_rnode("1.87")]
+    assert github.asked == [RNODE_API, RNODE_API, rnode_address("1.87")]
+
+
+def test_nothing_is_left_asking_after_a_picker(monkeypatch):
+    serve(monkeypatch, rnode_release("1.86"))
+    a_picker()
+    assert releases._ASKING.get() is None
+    serve(monkeypatch, {RNODE_API: refusal(404)})
+    a_picker()
+    assert releases._ASKING.get() is None
 
 
 def test_a_picker_given_a_list_by_github_now_says_when(monkeypatch):

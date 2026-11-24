@@ -7,6 +7,7 @@ and so is the clock: nothing is fetched and nothing waits.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import types
@@ -201,10 +202,14 @@ def test_an_answer_that_cannot_be_read_names_no_release(monkeypatch, clock, body
     assert refused.value.why == releases.REFUSED
 
 
-def test_an_answer_that_cannot_be_kept_is_still_the_answer(monkeypatch, clock):
+def test_an_answer_that_cannot_be_kept_is_still_the_answer(monkeypatch, clock, caplog):
     github = serve(monkeypatch, {API: release("1.86")})
     os.makedirs(kept_file())   # a folder where the file would go
-    assert flash_core._github_latest(API)[0] == "1.86"
+    with caplog.at_level(logging.WARNING, logger=releases.__name__):
+        assert flash_core._github_latest(API)[0] == "1.86"
+    (logged,) = [record for record in caplog.records if record.name == releases.__name__]
+    assert logged.getMessage().startswith("GitHub's answer for a release could not be kept: ")
+    assert kept_file() not in logged.getMessage(), "the log names no path"
     assert a_picker()[0] == "1.86"
     assert github.asked == [API, API]
     assert [name for name in os.listdir(releases._STORE.folder())] == [
