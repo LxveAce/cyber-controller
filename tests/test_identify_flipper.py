@@ -168,12 +168,12 @@ NAMES = [
 ]
 
 
-class BehindTheBridge(Board):
-    """A connection that answers ``help`` with those names at once, and notes the DTR line set
-    on it and the line end of each write."""
+class Noting(Board):
+    """A connection that answers ``help`` with *lines* at once, and notes the DTR line set on it
+    and the line end of each write."""
 
-    def __init__(self) -> None:
-        super().__init__(answers={"help": NAMES})
+    def __init__(self, lines) -> None:
+        super().__init__(answers={"help": lines})
         self.lines_set: list[bool] = []
         self.ends: list[str] = []
 
@@ -242,12 +242,22 @@ def test_a_port_that_answers_nothing_has_dtr_low_again_when_identify_answers(
     assert conn.line_ending == "\n"
 
 
-def test_names_that_hold_the_flippers_words_do_not_make_it_a_flipper(monkeypatch):
-    board = BehindTheBridge()
-    monkeypatch.setattr(dm_module, "SerialConnection", lambda *a, **k: board)
+def plug_noting(monkeypatch, board: Noting, firmware: str = "",
+                board_type: BoardType = BoardType.FLIPPER_ZERO) -> DeviceManager:
+    def build(port, baud=115200, line_ending="\n", dtr=False):
+        board.line_ending = line_ending
+        return board
+
+    monkeypatch.setattr(dm_module, "SerialConnection", build)
     dm = DeviceManager(identify_on_connect=lambda: False)
-    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     dm.open_connection("COM7")
+    return dm
+
+
+def test_names_that_hold_the_flippers_words_do_not_make_it_a_flipper(monkeypatch):
+    board = Noting(NAMES)
+    dm = plug_noting(monkeypatch, board)
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
@@ -255,6 +265,26 @@ def test_names_that_hold_the_flippers_words_do_not_make_it_a_flipper(monkeypatch
     assert not result.identified and result.note == SILENT
     assert board.lines_set == [True, False] and board.ends == ["\r"]
     assert dm.get_device("COM7").firmware == ""
+
+
+MARAUDER_HELP = ["ESP32 Marauder v1.9.1", "  scanall", "  sniffpmkid"]
+
+
+def test_a_firmware_identify_names_moves_the_line_and_the_line_end(monkeypatch):
+    # An ESP32 left marked as a Flipper from an earlier time, not by a person's choice.
+    board = Noting(MARAUDER_HELP)
+    dm = plug_noting(monkeypatch, board, firmware="flipper", board_type=BoardType.ESP32)
+    told = []
+    dm.on_device_changed(lambda dev: told.append((dev.firmware, board.lines_set[:],
+                                                  board.line_ending)))
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.identified and result.firmware == "marauder"
+    assert dm.get_device("COM7").firmware == "marauder"
+    assert board.ends == ["\r", "\r"]
+    assert board.lines_set == [False] and board.line_ending == "\n"
+    assert told == [("marauder", [False], "\n")]
 
 
 def test_a_firmware_set_on_a_flippers_usb_identity_is_asked_as_that_firmware(
