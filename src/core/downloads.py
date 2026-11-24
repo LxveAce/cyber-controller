@@ -282,6 +282,8 @@ def kept_for(record: Record, address: str, said: Said) -> bool:
     itself still has to be its record's.
 
     - A pinned file is its pin's.
+    - A member asked for out of an archive by that archive's SHA-256, as the boot files of a
+      kept app are, came out of that archive, wherever it was fetched from.
     - The file of a build, or a member taken out for one, names the same firmware and build. It
       may be of an earlier release, and its record says which.
     - Any other file, a boot file of a firmware's tree or a member asked for by the archive's
@@ -289,6 +291,8 @@ def kept_for(record: Record, address: str, said: Said) -> bool:
     """
     if said.pin:
         return record.sha256 == said.pin
+    if said.archive:
+        return record.archive == said.archive
     if said.build:
         return (record.firmware, record.build) == (said.firmware, said.build)
     return record.address == address
