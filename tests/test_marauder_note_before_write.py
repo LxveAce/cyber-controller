@@ -206,7 +206,7 @@ def test_a_port_with_no_parser_or_a_parser_that_keeps_no_notes_is_left_alone():
 
     assert ingest.note_command_writing("COM_NONE", "scanall") is None
     other = TargetIngestor(TargetPool(EventBus()))
-    other.attach(Board("COM9"), get_protocol("ghostesp"))
+    other.attach(Board("COM9"), get_protocol("esp32-div"))
     assert other.note_command_writing("COM9", "scanall") is None
 
 
