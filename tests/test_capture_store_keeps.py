@@ -720,6 +720,8 @@ def test_a_capture_taken_out_takes_the_rows_of_its_other_keys_and_leaves_what_ca
                                 {**first, "password": "made-up-four"}, later,
                                 _capture(2).to_dict()]), encoding="utf-8")
     store = CaptureStore(persist_path=str(path))
+    assert (store.state()["other_key_rows"], store.state()["unread"]) == (2, 1)
+    assert len(store.other_keys(_capture(1).key)) == 2
 
     taken, other_rows = store.take(_capture(1).key)
     store.save()

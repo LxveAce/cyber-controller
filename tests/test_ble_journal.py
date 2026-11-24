@@ -293,7 +293,8 @@ class _HeldWrite:
 
 
 #: How long a call may take before the test is taken for one that hangs. No answer depends on it.
-HANG = 120
+#: Half of what a run of the tests is given, so a close that never returns fails the run first.
+HANG = 60
 
 
 def _close_or_fail(journal, timeout):
@@ -527,7 +528,7 @@ def test_delete_segment_never_removes_the_segment_of_a_journal_that_is_closing(
         monkeypatch.setattr(os, "write", held_write)
         j.submit(_fact())
         assert entered.wait(30)                     # the writer is inside the held write
-        assert j.close(timeout=0.01).lock_released is False and j._state == "closing"
+        assert _close_or_fail(j, 0.01).lock_released is False and j._state == "closing"
         with pytest.raises(bj.JournalStateError) as caught:
             j.delete_segment(active)
         assert str(caught.value) == "The segment being written cannot be deleted."
