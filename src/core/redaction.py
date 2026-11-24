@@ -8,6 +8,7 @@ computer's name.
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import ipaddress
 import os
@@ -38,6 +39,7 @@ class Known:
         homes = {home for home in (os.path.expanduser("~"), os.environ.get("USERPROFILE", ""),
                                    os.environ.get("HOME", "")) if _below_a_root(home)}
         homes |= {os.path.realpath(home) for home in homes}
+        homes |= _short_forms(homes)
         users = {_login(), os.environ.get("USERNAME", ""), os.environ.get("USER", ""),
                  *(_parts(home)[-1] for home in homes)}
         host = {platform.node(), socket.gethostname()}
@@ -211,12 +213,15 @@ def _on_earth(first: float, second: float) -> bool:
 
 def _home(homes: tuple[str, ...]) -> Rule:
     """A rule that puts ``~`` in the place of each home folder, in either slash and any case,
-    the longer first. The separator after it goes into the mark, so that what is below the home
-    folder is not read again as a path of its own. A home that is a drive, a root or nothing is
-    not looked for."""
+    the longer first. The home ends at a separator, which goes into the mark so that what is
+    below the home folder is not read again as a path of its own, or at the end of its path: a
+    quote or the end of the line. A folder whose name only begins with the home's, as
+    ``Jane.old`` or ``Jane old`` beside ``Jane``, is left to the rule for a path. A home that is
+    a drive, a root or nothing is not looked for."""
     homes = tuple(filter(_below_a_root, homes))
     ways = sorted(map(_written, homes), key=len, reverse=True)
-    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?!\w))", re.IGNORECASE)
+    pattern = re.compile(rf"(?:{'|'.join(ways)})(?:(?P<sep>[\\/]+)|(?![^\r\n\"']))",
+                         re.IGNORECASE)
 
     def rule(text: str) -> Iterator[Found]:
         for found in pattern.finditer(text) if homes else ():
@@ -509,6 +514,21 @@ def _apply(rule: Rule, pieces: Pieces, removed: dict[str, int]) -> Pieces:
             at = end
         out.append((piece[at:], False))
     return out
+
+
+def _short_forms(folders: set[str]) -> set[str]:
+    """The short form Windows gives each of *folders*, as ``C:\\Users\\JANEQ~1.EXA`` for
+    ``C:\\Users\\Jane Q. Example``, read from the system and never made up. Another system has
+    no ``_winapi``, and a folder that is not there has none."""
+    try:
+        from _winapi import GetShortPathName
+    except ImportError:
+        return set()
+    forms = set()
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            forms.add(GetShortPathName(folder))
+    return forms
 
 
 def _login() -> str:

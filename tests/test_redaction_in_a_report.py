@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from tests.test_diagnostics_report import report, ring, said  # noqa: F401
+from tests.test_redaction import _here, _short_names
 
 #: A text a report is given, what of it must not be in the report, what of it must stay, and the
 #: kind it is counted under.
@@ -37,6 +38,8 @@ MISSES = [
     ("HTTPSConnectionPool(host='objects.githubusercontent.com', port=443): Max retries exceeded "
      "with url: /a/b?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=0a1b2c3d (Caused by x)",
      ["AKIAEXAMPLE", "0a1b2c3d"], ["Max retries exceeded", "/a/b", "(Caused by x)"], "secret"),
+    ("copied from C:\\Users\\robin.old\\fw.bin", ["robin", "~.old"], ["copied from", ".bin"],
+     "path"),
 ]
 
 
@@ -56,3 +59,14 @@ def test_what_the_redactor_once_let_through_leaves_a_log_record(ring, text, gone
     assert not [part for part in gone if part in made.text], made.text
     assert all(part in made.text for part in [*stays, "the record after it"]), made.text
     assert made.removed.get(kind)
+
+
+def test_the_short_form_of_the_home_leaves_the_note_and_a_log_record(ring, monkeypatch):
+    _short_names(monkeypatch, {"C:\\Users\\Robin Q. Example": "C:\\Users\\ROBINQ~1.EXA"})
+    known = _here(monkeypatch, home="C:\\Users\\Robin Q. Example", environment={},
+                  login="robin", node="deskbox", hostname="deskbox")
+    said(ring, "unpacked into C:\\Users\\ROBINQ~1.EXA\\AppData\\Local\\Temp\\fw")
+    made = report("temp is C:\\Users\\ROBINQ~1.EXA\\AppData\\Local\\Temp", known=known)
+    assert "ROBINQ~1" not in made.text
+    assert "unpacked into ~\\AppData\\Local\\Temp\\fw" in made.text
+    assert "temp is ~\\AppData\\Local\\Temp" in made.text

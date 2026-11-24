@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import socket
+import sys
 from collections import Counter
 from re import _constants as sre_constants
 from re import _parser as sre_parse
@@ -694,7 +695,8 @@ ROBIN = Known(homes=("C:\\Users\\Robin", "/home/robin"), user_names=("Robin", "r
     ("c:/users/robin/x", "~/x", {"home": 1}),
     ("C:\\USERS\\ROBIN", "~", {"home": 1}),
     ('{"path": "C:\\\\Users\\\\Robin\\\\fw.bin"}', '{"path": "~\\\\fw.bin"}', {"home": 1}),
-    ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and ~.", {"home": 2}),
+    ("/home/robin/media/x.bin and /home/robin.", "~/media/x.bin and <path><user>.",
+     {"home": 1, "path": 1, "user": 1}),
     ("/home/robin//media/x", "~//media/x", {"home": 1}),
     ("C:\\Users\\Robin\\x by Robin", "~\\x by <user>", {"home": 1, "user": 1}),
     ("D:\\Users\\Other\\fw.bin", "<path>.bin", {"path": 1}),
@@ -1214,6 +1216,82 @@ def test_a_link_with_no_signed_field_in_its_query_stays(text):
 def test_a_signed_query_is_one_mark_also_with_a_secret_handed_in_inside_it():
     check(f"{ASSET}?token=hunter22&X-Amz-Signature=0a1b2c", Known(secrets=("hunter22",)),
           f"{ASSET}<secret>", {"secret": 1})
+
+
+JANE = Known(homes=("C:\\Users\\Jane", "/home/jane"))
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    ("C:\\Users\\Jane.old\\x.bin", "<path>.bin", {"path": 1}),
+    ("C:\\Users\\Jane-old\\x.bin", "<path>.bin", {"path": 1}),
+    ("C:\\Users\\Jane old\\x.bin", "<path>.bin", {"path": 1}),
+    ("/home/jane.bak/x and /home/jane_2/y", "<path>", {"path": 1}),
+    ("saved to C:\\Users\\Jane.old", "saved to <path>", {"path": 1}),
+    ("in C:\\Users\\Jane and more", "in <path> and more", {"path": 1}),
+    ("/home/jane.", "<path>", {"path": 1}),
+])
+def test_a_folder_whose_name_only_begins_with_the_homes_is_a_path(text, out, counts):
+    check(text, JANE, out, counts)
+
+
+@pytest.mark.parametrize("text, out", [
+    ("C:\\Users\\Jane", "~"),
+    ("C:\\Users\\Jane\\x", "~\\x"),
+    ("C:\\Users\\Jane\nnext", "~\nnext"),
+    ("C:\\Users\\Jane\r\nnext", "~\r\nnext"),
+    ('{"home": "C:\\\\Users\\\\Jane"}', '{"home": "~"}'),
+    ("'/home/jane'", "'~'"),
+])
+def test_the_home_folder_ends_at_a_separator_or_at_the_end_of_its_path(text, out):
+    check(text, JANE, out, {"home": 1})
+
+
+def _short_names(monkeypatch, answers: dict[str, str]):
+    """The system stood in for: it gives the short form of each folder in *answers*, and says
+    that any other folder is not there."""
+    def short(path):
+        if path in answers:
+            return answers[path]
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    monkeypatch.setitem(sys.modules, "_winapi", SimpleNamespace(GetShortPathName=short))
+
+
+def test_here_knows_the_short_form_windows_gives_the_home(monkeypatch):
+    _short_names(monkeypatch, {"C:\\Users\\Jane Q. Example": "C:\\Users\\JANEQ~1.EXA"})
+    known = _here(monkeypatch, home="C:\\Users\\Jane Q. Example", environment={}, login="jane",
+                  node="box", hostname="box")
+    assert set(known.homes) == {"C:\\Users\\Jane Q. Example", "C:\\Users\\JANEQ~1.EXA"}
+    assert "JANEQ~1.EXA" in known.user_names
+    check("temp C:\\Users\\JANEQ~1.EXA\\AppData\\Local\\Temp\\x.bin and C:\\Users\\janeq~1.exa",
+          known, "temp ~\\AppData\\Local\\Temp\\x.bin and ~", {"home": 2})
+
+
+def test_here_reads_the_short_form_of_every_home_it_knows(monkeypatch):
+    _short_names(monkeypatch, {"C:\\Users\\Jane Q. Example": "C:\\Users\\JANEQ~1.EXA",
+                               "D:\\Profiles\\Jane Q. Example": "D:\\PROFIL~1\\JANEQ~1.EXA"})
+    known = _here(monkeypatch, home="C:\\Users\\Jane Q. Example",
+                  environment={"USERPROFILE": "D:\\Profiles\\Jane Q. Example"}, login="",
+                  node="", hostname="")
+    assert {"C:\\Users\\JANEQ~1.EXA", "D:\\PROFIL~1\\JANEQ~1.EXA"} <= set(known.homes)
+
+
+@pytest.mark.parametrize("system", [None, SimpleNamespace()])
+def test_here_guesses_no_short_form_where_the_system_gives_none(monkeypatch, system):
+    # None: a system with no _winapi, as Linux and macOS. An empty one: a Python without the
+    # function.
+    monkeypatch.setitem(sys.modules, "_winapi", system)
+    known = _here(monkeypatch, home="C:\\Users\\Jane Q. Example", environment={}, login="",
+                  node="", hostname="")
+    assert known.homes == ("C:\\Users\\Jane Q. Example",)
+
+
+def test_here_reads_on_when_the_system_has_no_short_form_for_a_home(monkeypatch):
+    # The system gives one home as it is, and says the other is not there.
+    _short_names(monkeypatch, {"C:\\Users\\Jane": "C:\\Users\\Jane"})
+    known = _here(monkeypatch, home="C:\\Users\\Jane",
+                  environment={"USERPROFILE": "C:\\Users\\Gone"}, login="", node="", hostname="")
+    assert set(known.homes) == {"C:\\Users\\Jane", "C:\\Users\\Gone"}
 
 
 def test_a_pmkid_line_is_one_mark_also_with_a_network_name_in_it():
