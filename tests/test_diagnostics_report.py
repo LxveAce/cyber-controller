@@ -200,7 +200,8 @@ def test_a_port_is_the_same_mark_in_every_section(ring):
     assert "A50285BI" not in text
 
 
-@pytest.mark.parametrize("name", ["happened", "computer", "oldest", "below", "logged", "python"])
+@pytest.mark.parametrize("name", ["happened", "computer", "oldest", "below", "logged", "python",
+                                  "description", "included"])
 def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_own_words(
         ring, monkeypatch, tmp_path, name):
     known = dataclasses.replace(HOST, network_names=(name,))
@@ -209,8 +210,8 @@ def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_
                     f"2026-11-23 10:00:01,000  INFO      cc  joined {name} on COM3\n", "utf-8")
     diagnostics.note_log_file(path, logging.Handler())
 
-    made = build_report(f"It broke on COM3 near {name}.", facts={"ui": "web"}, logs="log_file",
-                        known=known, now=NOW)
+    made = build_report(f"It broke on COM3 near {name}.", facts={"ui": "web", "board": "x"},
+                        logs="log_file", known=known, now=NOW)
 
     assert made.text.split("\n\n", 1)[1] == "\n".join([
         "## What happened",
@@ -223,6 +224,7 @@ def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_
         f"python: {diagnostics.platform.python_version()}",
         "ui: web",
         f"version: {diagnostics.__version__}",
+        "Not included: board",
         "",
         "## End of the log file",
         "Left out: 1 line below INFO.",
@@ -338,8 +340,9 @@ def test_more_than_one_of_every_kind_has_its_words(ring):
     assert made.text.splitlines()[3] == (
         "Taken out before you saw it: 2 secrets, 2 private keys, 2 GitHub tokens, "
         "2 email addresses, 2 user names, 2 computer names, 2 network names, "
-        "2 device names or serial numbers, 2 addresses, 2 MAC addresses, 2 places, 2 paths in your home folder, "
-        "2 paths outside your home folder, 2 Wi-Fi password hashes, 2 port names.")
+        "2 device names or serial numbers, 2 addresses, 2 MAC addresses, 2 places, "
+        "2 paths in your home folder, 2 paths outside your home folder, "
+        "2 Wi-Fi password hashes, 2 port names.")
 
 
 LIMIT = 512 * 1024
@@ -541,6 +544,14 @@ def test_collect_report_leaves_out_the_facts_past_what_a_report_takes_and_says_h
     assert [line for line in lines if line.startswith("k")] == [
         f"k{number:03d}: {number}" for number in range(246 if said else given)]
     assert lines[-1] == said if said else lines[-1].startswith("version: ")
+
+
+def test_collect_report_s_line_of_the_facts_past_the_first_stands_as_written(ring, monkeypatch):
+    monkeypatch.setattr(diagnostics.redaction.Known, "here",
+                        lambda: dataclasses.replace(HOST, network_names=("first",)))
+    lines = facts_of(diagnostics.collect_report(
+        "x", extra={f"k{number:03d}": number for number in range(247)}))
+    assert lines[-1] == "Left out: 1 more fact, past the first 246."
 
 
 def test_collect_report_keeps_a_long_note_whole_that_the_redactor_makes_short(ring, here):

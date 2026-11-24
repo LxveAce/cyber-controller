@@ -393,6 +393,7 @@ def no_network(*_args, **_kwargs):
     ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"]),
     ("http://viewer:a7f3k9@192.168.1.40:8080", []),
     ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"]),
+    ("http://p/a7f3k9-token", ["/a7f3k9-token"]),
 ])
 def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
         rig, monkeypatch, url, handed):
@@ -410,6 +411,13 @@ def test_a_plain_ruview_address_is_not_handed_over(rig, monkeypatch, url):
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
+    _facts, known, not_listed = made.gather()
+    assert (known.secrets, not_listed) == (("test-pass-123",), ())
+
+
+def test_a_ruview_section_that_is_no_object_holds_no_address(rig):
+    made = rig()
+    made.settings["ruview"] = "http://192.168.1.40:8080/a7f3k9"
     _facts, known, not_listed = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
 

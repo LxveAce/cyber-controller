@@ -350,11 +350,14 @@ def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
 NOT_PLAIN = "## End of the log file\nThe log file is not a plain file, so it was not read.\n"
 
 
-class NeverHeld(logging.Handler):
-    """A handler a report must not hold."""
+class Watched(logging.Handler):
+    """A handler that says whether a report held it."""
+
+    held = False
 
     def acquire(self):
-        raise AssertionError("the handler was held")
+        self.held = True
+        super().acquire()
 
 
 def never_opened(*_args, **_kwargs):
@@ -379,9 +382,14 @@ def asked_of(monkeypatch, path, answer) -> list:
 
 
 def of_the_log_file(monkeypatch, path, known=HOST) -> str:
-    monkeypatch.setattr(diagnostics, "_LOG_FILE", (path, NeverHeld()))
+    """The report of the log file noted as *path*, which the report must neither open nor hold
+    the handler of."""
+    handler = Watched()
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (path, handler))
     monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
-    return diagnostics.build_report("", facts={}, logs="log_file", known=known, now=NOW).text
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=known, now=NOW).text
+    assert not handler.held
+    return text
 
 
 @pytest.mark.parametrize("name", ["COM3", "com3.log", "NUL", "nul.txt", "CONOUT$", "LPT1",
@@ -408,12 +416,12 @@ def test_a_path_in_windows_space_of_devices_is_not_read_and_nothing_is_asked_of_
 
 @pytest.mark.skipif(os.name != "nt", reason="the name of a device is a path of its own on Windows")
 def test_a_device_named_alone_is_noted_in_windows_space_of_devices_and_not_read(monkeypatch):
-    diagnostics.note_log_file("COM3", NeverHeld())
-    noted, _handler = diagnostics._LOG_FILE
+    diagnostics.note_log_file("COM3", Watched())
+    noted, handler = diagnostics._LOG_FILE
     asked = asked_of(monkeypatch, noted, AssertionError("the system was asked"))
     monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
-    assert text.endswith(NOT_PLAIN) and asked == []
+    assert text.endswith(NOT_PLAIN) and asked == [] and not handler.held
 
 
 def test_a_drive_s_path_written_in_windows_space_of_devices_is_read(tmp_path, monkeypatch):
