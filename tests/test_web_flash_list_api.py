@@ -386,6 +386,29 @@ def test_a_name_that_is_no_profile_is_still_unknown(rig):
     assert rig.nothing_left()
 
 
+def _other_spellings(row):
+    return {"lower case": row.name.lower(), "upper case": row.name.upper(),
+            "spaces around": f" {row.name} ", "the id": row.id}
+
+
+@MACHINES
+def test_another_spelling_of_a_refused_firmware_is_no_profile(monkeypatch, unlimited, tools):
+    made = _Rig(monkeypatch, tools)
+    try:
+        chosen = _one_of_each_why(tools)
+        assert len(chosen) == (8 if tools is _no_tools else 7)
+        for row in chosen.values():
+            for how, spelled in _other_spellings(row).items():
+                assert spelled not in flash_badges.profiles(), (row.name, how)
+                answer = _post(made, port=PORT, profile_id=spelled, unproven=True)
+
+                assert answer.status_code == 404, (row.name, how)
+                assert answer.get_json() == {"error": f"Unknown profile: {spelled}"}
+        assert made.nothing_left()
+    finally:
+        made.close()
+
+
 # -- the order of the checks --------------------------------------------------------------------
 
 @pytest.mark.parametrize("port", [None, "", "COM-NOWHERE"], ids=["no port", "empty", "unknown"])
