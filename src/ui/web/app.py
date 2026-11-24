@@ -2288,7 +2288,8 @@ def create_app(
             profile.baud = int(_saved_flash_baud)
         # Two writers on one UART can brick the board. Refuse busy ports here and let
         # the engine guard against races after this check. Portless jobs lock by tool.
-        if flash_engine.is_port_busy(port or flash_backends.held_as(row.backend)):
+        held = port or flash_backends.held_as(row.backend)
+        if flash_engine.is_port_busy(held):
             return jsonify({"error": f"Port {port} is busy with another operation" if port
                             else flash_backends.another_flash(row.backend)}), 409
         # A row with a reason can only reach this point with explicit consent.
@@ -2308,11 +2309,13 @@ def create_app(
         # Two requests can name the same port. Identify the flash and firmware on every event.
         flash_id = secrets.token_hex(4)
         which = {"port": port, "profile": profile_name, "flash": flash_id}
+        # Use the tool's lock name for portless jobs. An empty port can match another card.
+        heard = {**which, "port": held}
 
         def progress_cb(pct: int, msg: str) -> None:
             nonlocal last_message
             last_message = msg
-            socketio.emit("flash_progress", {**which, "percent": pct, "message": msg})
+            socketio.emit("flash_progress", {**heard, "percent": pct, "message": msg})
 
         import threading
 
@@ -2331,7 +2334,7 @@ def create_app(
             socketio.emit(
                 "flash_progress",
                 {
-                    **which,
+                    **heard,
                     "percent": 100 if outcome.ok else 0,
                     "message": (outcome.message or "Flash complete") if outcome.ok else failure,
                     "done": True,
