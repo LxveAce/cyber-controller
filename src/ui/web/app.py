@@ -2509,10 +2509,12 @@ def create_app(
         if refused:
             return jsonify(refused), 409
         # A tool that finds its board itself needs no port. One named all the same is not looked
-        # up, held or closed, since it may be another board's at work, and the flash says so.
+        # up, held or closed, since it may be another board's at work, and the flash says so
+        # where a port was named.
         left_alone = ""
         if row.port == "none":
-            left_alone, port = port, ""
+            named = data.get("port")
+            left_alone, port = (named.strip() if isinstance(named, str) else ""), ""
         elif not port:
             return jsonify({"error": "port is required"}), 400
         elif not _known_port(port):
@@ -2584,8 +2586,7 @@ def create_app(
 
         def flash_thread() -> None:
             if left_alone:
-                progress_cb(0, f"{row.label} finds the board itself, so {left_alone} is left "
-                               "alone.")
+                progress_cb(0, flash_backends.left_alone(row.backend, left_alone))
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb)
             if outcome.busy:
                 # The port is held by a flash that is still running. It has its own ending to

@@ -173,7 +173,7 @@ def test_a_meshtastic_build_for_a_uf2_board_is_held_under_the_uf2_copy():
     assert inside.ran == [("uf2", "", ["uf2 (no port)"])]
     assert inside.second.busy is True
     assert inside.said == [
-        "Another flash with A UF2 bootloader is running. Wait for it to end and flash again."]
+        "Another copy to a UF2 drive is running. Wait for it to end and flash again."]
 
 
 @pytest.mark.parametrize("backend", sorted(BACKENDS))

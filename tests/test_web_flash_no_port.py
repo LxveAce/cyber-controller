@@ -233,6 +233,25 @@ def test_a_port_named_for_a_tool_that_takes_none_is_left_alone_and_said_so(rig, 
     assert rig.devices.scans == 0
 
 
+@pytest.mark.parametrize("named", [None, "", "   ", 5, [PORT]], ids=repr)
+def test_no_port_is_said_to_be_left_alone_where_none_was_named(rig, offered, named):
+    answer = _post(rig, port=named, profile_id=PORTAPACK)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert [event["message"] for event in _progress(rig)] == ["Flash complete"]
+    assert [seen[0] for seen in rig.engine.profiles] == [""]
+
+
+def test_a_port_named_for_a_uf2_copy_is_left_alone_in_the_words_of_the_copy(rig):
+    answer = _post(rig, port=PORT, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert _progress(rig)[0]["message"] == (
+        f"The app looks for the board's UF2 drive itself, so {PORT} is left alone.")
+
+
 def test_a_firmware_no_board_has_shown_with_a_tool_that_takes_no_port_needs_none(rig):
     answer = _post(rig, profile_id=PORTAPACK, unproven=True)
     rig.close()
@@ -297,6 +316,15 @@ def test_a_flash_through_a_tool_with_no_port_while_another_runs_is_refused(rig, 
             rig.devices.scans, rig.events) == ([], [], [], [], 0, [])
 
 
+def test_a_uf2_copy_while_another_runs_is_refused_in_the_words_of_the_copy(rig):
+    with rig.engine._port_guard("uf2 (no port)"):
+        answer = _post(rig, port=PORT, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "Another copy to a UF2 drive is running. Wait for it to end and flash again."})
+    assert (rig.records.made, rig.dispatched, rig.events) == ([], [], [])
+
+
 def test_a_flash_through_another_tool_runs_while_one_with_no_port_runs(rig, offered):
     with rig.engine._port_guard(HACKRF_HELD):
         on_the_port = _post(rig, port=PORT, profile_id="Bruce")
@@ -339,9 +367,9 @@ def test_every_tool_offered_one_day_is_handed_the_port_or_leaves_it_alone_by_its
     assert made.devices.scans == 0
     assert {event["port"] for event in _progress(made)} == {
         flash_backends.held_as(backend) if takes_none else PORT}
-    label = flash_backends.BACKENDS[backend].label
     said = [event["message"] for event in _progress(made)]
-    assert (said[0] == f"{label} finds the board itself, so {PORT} is left alone.") is takes_none
+    assert (said[0] == flash_backends.left_alone(backend, PORT)) is takes_none
+    assert ("is left alone" in str(said)) is takes_none
 
 
 def test_a_port_that_is_busy_is_refused_in_its_own_words_as_before(rig):

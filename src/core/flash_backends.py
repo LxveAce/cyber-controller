@@ -33,6 +33,12 @@ class Backend:
     #: handed, but the app lets go of its own connection on it first; "none", where the tool
     #: finds its board itself or nothing is started, so a port is not needed and left alone.
     port: Literal["handed", "freed", "none"] = "handed"
+    #: Where it takes no port: what finds the board, as the line that says a port named all the
+    #: same is left alone begins. Empty for "<label> finds the board itself".
+    finds_board: str = ""
+    #: One flash through it, as a sentence names it after "Another". Empty for
+    #: "flash with <label>".
+    one_flash: str = ""
 
 
 _SD = Backend("SD card image", port="none")
@@ -53,7 +59,9 @@ BACKENDS: dict[str, Backend] = {
                                frozenset({firmware_file.UNKNOWN}), port="none"),
     "dfu": Backend("dfu-util", "dfu-util", ("dfu-util",), frozenset({firmware_file.DFUSE}),
                    port="none"),
-    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2}), port="none"),
+    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2}), port="none",
+                   finds_board="The app looks for the board's UF2 drive itself",
+                   one_flash="copy to a UF2 drive"),
     "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
                        frozenset({firmware_file.NRF_DFU_PACKAGE})),
 }
@@ -65,10 +73,18 @@ def held_as(backend: str) -> str:
     return f"{backend} (no port)"
 
 
+def left_alone(backend: str, port: str) -> str:
+    """The first line of a flash through *backend*, which takes no port, where *port* was named."""
+    record = BACKENDS[backend]
+    finds = record.finds_board or f"{record.label} finds the board itself"
+    return f"{finds}, so {port} is left alone."
+
+
 def another_flash(backend: str) -> str:
     """The words for a flash with no port while another one through *backend* runs."""
-    return (f"Another flash with {BACKENDS[backend].label} is running. Wait for it to end and "
-            "flash again.")
+    record = BACKENDS[backend]
+    return (f"Another {record.one_flash or f'flash with {record.label}'} is running. Wait for it "
+            "to end and flash again.")
 
 
 def backend_of(raw: Mapping[str, Any], build: str = "") -> tuple[str, str]:

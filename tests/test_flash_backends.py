@@ -75,6 +75,21 @@ def test_each_backend_says_what_it_does_with_a_port():
         "sd-image": "none"}
 
 
+@pytest.mark.parametrize("backend, left_alone, another", [
+    ("dfu", "dfu-util finds the board itself, so COM5 is left alone.",
+     "Another flash with dfu-util is running. Wait for it to end and flash again."),
+    ("hackrf_spiflash", "hackrf_spiflash finds the board itself, so COM5 is left alone.",
+     "Another flash with hackrf_spiflash is running. Wait for it to end and flash again."),
+    # No tool finds a UF2 board: the app looks among the drives for the one it shows.
+    ("uf2", "The app looks for the board's UF2 drive itself, so COM5 is left alone.",
+     "Another copy to a UF2 drive is running. Wait for it to end and flash again."),
+])
+def test_a_tool_that_takes_no_port_says_in_its_own_words_what_finds_the_board(
+        backend, left_alone, another):
+    assert flash_backends.left_alone(backend, "COM5") == left_alone
+    assert flash_backends.another_flash(backend) == another
+
+
 def _shipped(stem: str) -> dict:
     return json.loads((PROFILES_DIR / f"{stem}.json").read_text(encoding="utf-8"))
 
