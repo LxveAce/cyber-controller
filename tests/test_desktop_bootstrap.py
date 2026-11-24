@@ -182,6 +182,8 @@ def test_launch_web_passes_shared_holder_to_factory_unchanged(monkeypatch):
     monkeypatch.setattr("werkzeug.serving.make_server", lambda *_a, **_k: types.SimpleNamespace(
         server_port=5000, service_actions=lambda: None, serve_forever=lambda: None,
         server_close=lambda: None))
-    assert webapp.launch_web(object(), object(), object(), object(), desktop_token=holder) == 0
+    flash_engine = types.SimpleNamespace(is_port_busy=lambda _port: False)
+    assert webapp.launch_web(object(), flash_engine, object(), object(),
+                             desktop_token=holder) == 0
     assert received["desktop_token"] is holder
     assert received["host_shell_loopback"] is True

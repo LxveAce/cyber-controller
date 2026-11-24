@@ -242,7 +242,9 @@ def launched(env, monkeypatch):
 
     def run(port, bound):
         _make(monkeypatch, FakeServer(port=bound), [])
-        rc = webapp.launch_web(object(), object(), object(), object(), port=port, ready=Ready())
+        flash_engine = SimpleNamespace(is_port_busy=lambda _port: False)
+        rc = webapp.launch_web(object(), flash_engine, object(), object(), port=port,
+                               ready=Ready())
         return rc, given
 
     return run

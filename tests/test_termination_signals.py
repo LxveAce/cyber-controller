@@ -20,7 +20,9 @@ import pytest
 from src import app
 from src.ui.web import app as webapp
 
-ARGS = tuple(object() for _ in range(4))
+#: The device manager, the flash engine, the bus and the pool. The runtime asks the flash engine
+#: whether a flash holds a port.
+ARGS = (object(), types.SimpleNamespace(is_port_busy=lambda _port: False), object(), object())
 SIGNALS = [signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else [])
 
 

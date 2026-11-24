@@ -4163,7 +4163,8 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     # The capture library (handshakes, PMKIDs, recovered keys) is user data. Give the store its
     # file so it is loaded at start and rewritten after every change.
     hub = CrossCommHub(device_manager, event_bus, target_pool,
-                       captures_persist_path=str(captures_dir() / "captures.json"), defer=True)
+                       captures_persist_path=str(captures_dir() / "captures.json"), defer=True,
+                       busy=flash_engine.is_port_busy)
     owner = WebRuntimeCleanup(callbacks, hub, history=history)
     try:
         history.start()
