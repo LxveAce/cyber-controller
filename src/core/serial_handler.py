@@ -1455,7 +1455,7 @@ class SerialConnection:
             return
         try:
             handle.dtr = self.dtr
-        except (OSError, serial.SerialException) as exc:
+        except OSError as exc:  # pyserial's own SerialException is an OSError too
             self._safe_log(logging.WARNING, "Could not set DTR on %s: %s", self.port, exc)
             return
         self._dtr_set = (handle, self.dtr)
