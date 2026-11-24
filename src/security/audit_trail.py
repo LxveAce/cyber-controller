@@ -756,8 +756,8 @@ class AuditTrail:
     def clear(self) -> int:
         """Delete every record and start again. Returns how many there were. One record is left,
         which says that the log was cleared and how many records went. The count of what a full
-        log did not write goes first, with the files. A trail in memory keeps it, and writes it
-        before that record.
+        log did not write goes with the files, and stays when the system stops the clear before
+        any file went. A trail in memory keeps it, and writes it before that record.
 
         Raises:
             NotCleared: the count could not be let go, so nothing was removed.
@@ -771,8 +771,9 @@ class AuditTrail:
                 gone = len(self._memory)
                 self._memory.clear()
             else:
-                gone = 0
+                gone, removed_any = 0, False
                 with self._locked():
+                    counted = self.not_written()
                     try:
                         self._drop_count()
                     except OSError as held:
@@ -789,6 +790,9 @@ class AuditTrail:
                         except FileNotFoundError:
                             continue    # gone since the files were listed
                         except OSError as stopped:
+                            # The count goes with the files, and none went.
+                            if not removed_any and counted is not None:
+                                self._keep_count(counted)
                             # Appended to the current file as it stands, which may pass its
                             # size by this record: making room would move the file the system
                             # holds, and that would stop the record too.
@@ -797,7 +801,7 @@ class AuditTrail:
                             except OSError:
                                 raise NotRecorded(stopped.strerror) from stopped
                             raise
-                        gone += lines
+                        gone, removed_any = gone + lines, True
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)

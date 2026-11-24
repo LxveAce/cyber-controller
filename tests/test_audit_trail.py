@@ -1177,6 +1177,7 @@ def test_a_clear_the_system_stops_says_in_the_log_how_many_records_went(
     assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": went})
     assert [entry.entry_hash for entry in trail.entries][:-1] == left
     assert audit_trail.CLEARED not in actions(trail)
+    assert trail.not_written() is None, "the count stays when the files it was kept for went"
     assert trail.verify_integrity() == (True, -1)
 
 
@@ -1185,6 +1186,7 @@ def test_a_clear_the_system_stops_at_the_first_file_says_no_record_went(
         path, monkeypatch, records):
     trail, _given = full(path, records)
     there = [entry.entry_hash for entry in trail.entries]
+    counted = trail.not_written()
     held_by_another_program(monkeypatch, trail.files()[0].name)
 
     with pytest.raises(PermissionError):
@@ -1193,6 +1195,8 @@ def test_a_clear_the_system_stops_at_the_first_file_says_no_record_went(
     *kept, last = trail.entries
     assert [entry.entry_hash for entry in kept] == there
     assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": 0})
+    assert trail.not_written() == counted, "a clear that removed nothing let the count go"
+    assert (records == 200) is (counted is not None)
     assert trail.verify_integrity() == (True, -1)
 
 
