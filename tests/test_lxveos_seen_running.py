@@ -180,6 +180,14 @@ def test_a_stop_the_app_did_not_send_ends_nothing():
         assert dev.seen_running == ("the BLE keyboard",), line
 
 
+def test_a_stop_of_another_thing_than_the_app_stopped_ends_nothing():
+    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"),
+                       Asked("evilportal stop"), KEYBOARD_STOPPED)
+    assert dev.seen_running == ("the BLE keyboard", "the evil portal")
+    dev = _board_after(ARMED, KEYBOARD_UP, Asked("badble stop"), PORTAL_STOPPED.format(0))
+    assert dev.seen_running == ("the BLE keyboard",)
+
+
 def test_a_start_said_after_the_connection_came_back_is_of_this_connection():
     dev = _fed(_ended_running("the evil portal"), KEYBOARD_UP)
     assert (dev.seen_running, dev.running_when_ended) == (("the BLE keyboard",),

@@ -158,6 +158,10 @@ class _Pool:
         pass
 
 
+#: The quiet time as the parser is built, before a test hands in another.
+QUIET_AS_BUILT = lxveos.QUIET_S
+
+
 class _Still:
     """The clock the board's parser reads, handed in. It moves only when a test moves it."""
 
@@ -345,6 +349,45 @@ def test_a_question_sent_while_the_board_was_printing_is_answered_as_printing(bo
     board_time.now += QUIET_S - 0.01
     parser.note_command("disarm")
     assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_the_board_must_have_printed_nothing_for_a_second(board_time, monkeypatch):
+    monkeypatch.setattr(lxveos, "QUIET_S", QUIET_AS_BUILT)
+    parser = LxveOSProtocol()
+    parser.parse_line(ROW)
+    board_time.now += 0.99
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+    parser.parse_line(ROW)
+    board_time.now += 1.0
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {}
+
+
+def test_a_line_of_blanks_is_a_line_heard(board_time, quiet):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S
+    assert parser.parse_line("   ") is None
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_a_question_not_written_after_all_ends_a_run_of_questions(board_time, quiet):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S
+    parser.note_command("arm status")
+    parser.forget_command("arm status")
+    parser.parse_line(ROW)
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_an_answer_belongs_to_the_newest_question_that_asks_it(board_time, quiet):
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    board_time.now += QUIET_S
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {}
 
 
 def test_a_question_right_after_the_connection_opened_is_not_quiet(board_time, quiet):

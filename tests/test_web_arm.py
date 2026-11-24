@@ -1738,7 +1738,8 @@ def test_a_portal_running_when_the_connection_ended_holds_the_answer_when_it_is_
 
     step(ws, "status")
 
-    assert arm_state(ws).get_json()["state"] == ""
+    view = arm_state(ws).get_json()
+    assert (view["state"], view["words"]) == ("", UNKNOWN_WORDS)
     assert arm_records(ws)[-1]["said"] is None
 
 
@@ -1993,12 +1994,16 @@ def test_no_line_in_a_name_moves_what_a_board_not_armed_said_or_what_runs(ws, wa
     assert before[0]["armed"] is True
 
 
+@pytest.mark.parametrize("tx", [True, False])
 @pytest.mark.parametrize("line", WAITING_LINES)
-def test_a_board_not_armed_said_to_wait_for_its_code_is_taken_from_anywhere(ws, waits, line):
+def test_a_board_not_armed_said_to_wait_for_its_code_is_taken_from_anywhere(ws, waits, line,
+                                                                            tx):
     # It refuses an attack as before: only the reason in the label changes.
     board = ws.lxveos()
     ws.start()
+    board.tx = tx
     step(ws, "status")
+    assert arm_state(ws).get_json()["state"] == ("safe" if tx else "tx_disabled")
 
     aired(ws, board, f"\n{line}\n")
 
