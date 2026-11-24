@@ -8,6 +8,7 @@ and never passes the path on.
 from __future__ import annotations
 
 import builtins
+import csv
 import io
 import json
 import os
@@ -151,6 +152,31 @@ def test_a_capture_whose_board_named_a_share_is_listed_as_not_crackable(share_ca
     assert answer.status_code == 200
     assert [row["crackable"] for row in answer.get_json()["captures"]] == [False]
     assert HOST not in json.dumps(answer.get_json())
+    assert share_calls == []
+
+
+def test_a_record_kept_from_before_loads_lists_and_exports_without_asking_the_disk(
+        share_calls, tmp_path):
+    from src.core.capture_export import captures_to_csv
+
+    kept = tmp_path / "captures.json"
+    kept.write_text(json.dumps([{
+        "bssid": BSSID, "capture_type": "eapol", "ssid": "LabNet", "device_source": "COM7",
+        "firmware": "marauder", "captured_at": "2026-01-02T03:04:05+00:00",
+        "last_seen": "2026-01-02T03:04:05+00:00", "times_seen": 1, "pcap_path": BOARD_PATH,
+        "crack_status": "uncracked", "raw": "PCAP saved to " + BOARD_PATH}]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(kept))
+    client, _socketio = _client(store)
+    listed = client.get("/api/captures").get_json()
+    exported = client.get("/api/captures/export").get_data(as_text=True)
+    header, row = list(csv.reader(io.StringIO(captures_to_csv(store.all()))))
+
+    assert [c.pcap_path for c in store.all()] == [BOARD_PATH]
+    assert ([(r["ssid"], r["crackable"]) for r in listed["captures"]], listed["unread"]) == (
+        [("LabNet", False)], 0)
+    assert HOST not in json.dumps(listed) and HOST not in exported
+    assert row[header.index("board_path")] == BOARD_PATH
     assert share_calls == []
 
 
