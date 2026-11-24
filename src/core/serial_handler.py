@@ -127,6 +127,16 @@ class ManagedSerialUnavailable(RuntimeError):
     """An exclusive protocol write was refused before transport entry."""
 
 
+def nothing_written(failure: Exception, requested: int) -> Exception:
+    """*failure*, raised before any of the *requested* bytes of a write was handed to the port,
+    carrying the receipt of a write the port took none of. Its type and words stay its own. A
+    write of no bytes gets none: that receipt counts at least one byte."""
+    if requested:
+        failure.receipt = WriteReceipt(WriteDisposition.DEFINITELY_NOT_WRITTEN, requested, 0,
+                                       WriteErrorCode.ZERO_WRITE)
+    return failure
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class ManagedSerialLease:
     """Opaque identity; possession alone does not bypass current provider admission."""
@@ -1534,32 +1544,41 @@ class SerialConnection:
         # Keep the lifetime barrier through flush: disconnect cannot close/null the handle while
         # this attempt may still be performing I/O. State/error callbacks are deliberately deferred
         # until after the lock is released because callbacks may synchronously call disconnect().
+        # Nothing reaches the port before ``write_entered``: a refusal raised until then says
+        # so in its receipt.
         with self._io_lock:
             if self._managed_stream is not None or transaction.managed_lease is not None:
                 if not self._managed_write_current_locked(transaction.managed_lease,
                                                            transaction.expected_incarnation):
-                    raise ManagedSerialUnavailable("Exclusive managed serial admission refused")
+                    raise nothing_written(
+                        ManagedSerialUnavailable("Exclusive managed serial admission refused"),
+                        transaction.requested)
             serial_handle = self._serial
             incarnation = self._serial_incarnation
             starting_state_generation = self._state_generation
             starting_state = self._state
             starting_quarantine = self._write_quarantined
             if serial_handle is None:
-                raise RuntimeError(f"Not connected to {self.port}")
+                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
+                                      transaction.requested)
             if starting_quarantine:
-                raise RuntimeError("Serial transport is quarantined; reconnect required")
+                raise nothing_written(
+                    RuntimeError("Serial transport is quarantined; reconnect required"),
+                    transaction.requested)
             # ``connect()`` publishes CONNECTED while its outer call is still in progress. A
             # CONNECTED callback may perform its first synchronous write, but ERROR callbacks and
             # every earlier startup phase must remain unable to touch the transport.
             if starting_state is not ConnectionState.CONNECTED:
-                raise RuntimeError(f"Not connected to {self.port}")
+                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
+                                      transaction.requested)
 
             active_transaction = self._write_transaction
             if (
                 active_transaction is not None
                 and self._write_incarnation_is_current_locked(active_transaction)
             ):
-                raise RuntimeError("Serial write already in progress")
+                raise nothing_written(RuntimeError("Serial write already in progress"),
+                                      transaction.requested)
             transaction.serial_handle = serial_handle
             transaction.incarnation = incarnation
             transaction.starting_state_generation = starting_state_generation
@@ -1573,16 +1592,20 @@ class SerialConnection:
                 or self._state is not starting_state
                 or self._write_quarantined is not starting_quarantine
             ):
-                raise RuntimeError("Serial connection changed before write")
+                raise nothing_written(RuntimeError("Serial connection changed before write"),
+                                      transaction.requested)
             if serial_is_open is not True:
-                raise RuntimeError(f"Not connected to {self.port}")
+                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
+                                      transaction.requested)
             if transaction.managed_lease is not None:
                 # Resolve descriptors before actual transport entry, then recheck both authorities.
                 transaction.adapter_write = serial_handle.write
                 if (not self._managed_write_current_locked(transaction.managed_lease,
                                                             transaction.expected_incarnation)
                         or not self._write_incarnation_is_current_locked(transaction)):
-                    raise ManagedSerialUnavailable("Managed serial changed before write")
+                    raise nothing_written(
+                        ManagedSerialUnavailable("Managed serial changed before write"),
+                        transaction.requested)
 
             # The marker precedes the helper call. A control exception before actual adapter entry
             # is conservatively uncertain; the call opcode remains protected by this ``with`` so an

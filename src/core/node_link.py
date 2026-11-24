@@ -58,7 +58,7 @@ from src.core.node_crypto import (
     max_plaintext,
     unseal,
 )
-from src.core.serial_handler import ConnectionState
+from src.core.serial_handler import ConnectionState, nothing_written
 
 log = logging.getLogger(__name__)
 
@@ -299,10 +299,10 @@ class NodeLink:
     def _send_sealed(self, payload: bytes) -> None:
         if len(payload) > self._max_pt:
             # No fragmentation yet (W1.x) — refuse rather than silently truncate a command.
-            raise ValueError(
+            raise nothing_written(ValueError(
                 f"payload {len(payload)}B exceeds the node MTU budget ({self._max_pt}B); "
                 f"fragmentation is not implemented yet"
-            )
+            ), len(payload))
         # Hold the I/O lock across seal + write: the sealer's counter read/increment is not atomic, so two
         # concurrent writers must be serialized here or they reuse a (key, nonce) pair (GCM break).
         with self._io_lock:
