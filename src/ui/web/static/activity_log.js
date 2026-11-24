@@ -200,6 +200,7 @@
     qflipper_control: d => "qFlipper was told to" + named(d.op) + ".",
     rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
     rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
+    diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
   };
 
   function sent(d, how) {
