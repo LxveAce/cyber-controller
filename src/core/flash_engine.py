@@ -2055,8 +2055,7 @@ class FlashEngine:
         here looks for no program, fetches nothing and starts nothing."""
         if profile.core_id != "rayhunter":
             return self._refused(progress, (
-                f"[adb] no ADB install flow for profile '{profile.core_id}' — this backend only "
-                "supports 'rayhunter'. Add a dispatch branch before flashing another ADB device."))
+                "Nothing was written. The app installs RayHunter this way and no other firmware."))
         return self._refused(progress, (
             "Nothing was written. RayHunter is installed over the network from the Orbic card on "
             "the Dashboard, not from the firmware list."))

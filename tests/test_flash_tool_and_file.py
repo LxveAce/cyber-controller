@@ -809,8 +809,9 @@ def test_another_firmware_on_the_adb_backend_starts_nothing(rig, monkeypatch):
 
     outcome = rig.flash("adb", core_id="not-rayhunter")
 
-    assert outcome.wrote is False and "only supports 'rayhunter'" in outcome.message
-    assert rig.nothing_happened()
+    assert outcome == refused(
+        "Nothing was written. The app installs RayHunter this way and no other firmware.")
+    assert rig.said == [outcome.message] and rig.nothing_happened()
 
 
 # -- what the progress hears ----------------------------------------------------------------------
