@@ -52,12 +52,12 @@ from flask import (
 from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
-from src.core import host_shell, node_provision
+from src.core import flash_badges, host_shell, node_provision
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FirmwareProfile, FlashEngine
+from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import NodesController
@@ -89,7 +89,6 @@ from src.security.web_auth import (
 
 log = logging.getLogger(__name__)
 
-_PROFILES_DIR = resource_path("src", "config", "profiles")
 # Resolve bundled web assets via resource_path (sys._MEIPASS-aware), NOT Path(__file__): in the frozen
 # build __file__ points into a MEIPASS path that was never populated, so Flask would raise
 # TemplateNotFound (HTTP 500) on every page and 404 every /static asset. build.py bundles both dirs.
@@ -116,42 +115,8 @@ _MAX_LABEL_LEN = 64
 
 
 def _load_profiles() -> dict[str, Path]:
-    """Load firmware profile names and paths from the profiles directory."""
-    profiles: dict[str, Path] = {}
-    if _PROFILES_DIR.is_dir():
-        for f in sorted(_PROFILES_DIR.glob("*.json")):
-            try:
-                p = FirmwareProfile.from_file(f)
-                name = p.name or f.stem
-            except Exception:
-                name = f.stem
-            profiles[name] = f
-    return profiles
-
-
-# Presentation-only buckets for the flasher UI so the ~50-profile list groups + filters instead of
-# being one long scroll. Ordered = display order; keywords match the profile's display name (first hit
-# wins) and are kept non-overlapping. This never touches which binary flashes — purely how the picker reads.
-_FLASH_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Wi-Fi / BLE multitools", ("marauder", "ghost", "bruce", "esp32-div", "halehound", "nemo", "t-rex", "esp-at", "poseidon")),
-    ("Wardriving", ("wardriver", "wardrive")),
-    ("Mesh / LoRa", ("meshtastic", "meshcore", "mclite", "rnode")),
-    ("Sub-GHz / RF & SDR", ("nautilus", "portapack", "mayhem", "catsniffer", "sniffle", "z-stack", "bit pirate")),
-    ("Detectors & counter-surveillance", ("airtag", "oui-spy", "sky-spy", "drone", "flock", "rayhunter", "collector", "whad", "nrf sniffer", "chasing")),
-    ("Pwnagotchi", ("pwnagotchi", "gotchi")),
-    ("Flipper Zero", ("flipper",)),
-    ("Launchers & OS", ("launcher", "kali", "raspyjack", "lxveos")),
-    ("Offensive / lab-only", ("deauth", "jammer", "bluejammer", "nullifier", "wifiduck", "wifi duck", "porkchop", "bluestress", "penetration", "hydra")),
-)
-
-
-def _flash_category(name: str) -> str:
-    """Bucket a firmware profile by its display name for the flasher UI grouping/filter."""
-    n = name.lower()
-    for cat, keys in _FLASH_CATEGORY_RULES:
-        if any(k in n for k in keys):
-            return cat
-    return "Other"
+    """Firmware profile names and paths, as the firmware list has them."""
+    return flash_badges.profiles()
 
 
 def _flash_rows(profiles: dict[str, Path], installed=None) -> dict[str, list]:
@@ -163,17 +128,17 @@ def _flash_rows(profiles: dict[str, Path], installed=None) -> dict[str, list]:
     Which group a profile lands in is decided by ``flash_badges.workspace_flash_reason`` alone.
     *installed* states which external tools are present. It defaults to the real machine.
     """
-    from src.core import flash_badges, profile_loader
+    from src.core import profile_loader
 
     installed = installed or flash_badges.tool_installed
-    order = [c for c, _ in _FLASH_CATEGORY_RULES] + ["Other"]
+    order = list(flash_badges.CATEGORIES)
     rows = []
     for name, path in profiles.items():
         profile = profile_loader.load_rich(path)
         backend = str(profile.get("backend") or "esptool").lower()
         rows.append({
             "name": name,
-            "cat": _flash_category(name),
+            "cat": flash_badges._category(name),
             "backend": backend,
             "label": flash_badges.WORKSPACE_BACKENDS.get(backend, ""),
             "danger": str(profile.get("danger") or ""),

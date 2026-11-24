@@ -24,13 +24,18 @@ badge the UI showed).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import functools
+from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
 from src.core import profile_loader
-from src.core.flash_backends import BACKENDS
+from src.core.flash_backends import BACKENDS, Backend
+from src.core.flash_engine import FirmwareProfile
+from src.core.resources import resource_path
+
+PROFILES_DIR = resource_path("src", "config", "profiles")
 
 
 class Badge(Enum):
@@ -194,6 +199,109 @@ def workspace_flash_reason(profile: dict[str, Any], installed: Callable[[str], b
     if backend in _MISSING_TOOL and not installed(backend):
         return _MISSING_TOOL[backend]
     return ""
+
+
+# Groups of the list, in the order a page shows them. A profile goes to the first group whose
+# words its display name holds. This decides how the list reads, never what is flashed.
+_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Wi-Fi / BLE multitools", ("marauder", "ghost", "bruce", "esp32-div", "halehound", "nemo",
+                                "t-rex", "esp-at", "poseidon")),
+    ("Wardriving", ("wardriver", "wardrive")),
+    ("Mesh / LoRa", ("meshtastic", "meshcore", "mclite", "rnode")),
+    ("Sub-GHz / RF & SDR", ("nautilus", "portapack", "mayhem", "catsniffer", "sniffle", "z-stack",
+                            "bit pirate")),
+    ("Detectors & counter-surveillance", ("airtag", "oui-spy", "sky-spy", "drone", "flock",
+                                          "rayhunter", "collector", "whad", "nrf sniffer",
+                                          "chasing")),
+    ("Pwnagotchi", ("pwnagotchi", "gotchi")),
+    ("Flipper Zero", ("flipper",)),
+    ("Launchers & OS", ("launcher", "kali", "raspyjack", "lxveos")),
+    ("Offensive / lab-only", ("deauth", "jammer", "bluejammer", "nullifier", "wifiduck",
+                              "wifi duck", "porkchop", "bluestress", "penetration", "hydra")),
+)
+
+CATEGORIES: tuple[str, ...] = tuple(cat for cat, _words in _CATEGORY_RULES) + ("Other",)
+
+
+def _category(name: str) -> str:
+    lowered = name.lower()
+    return next((cat for cat, words in _CATEGORY_RULES if any(w in lowered for w in words)),
+                "Other")
+
+
+@dataclass(frozen=True)
+class Row:
+    """One firmware of the list, as a page or a script reads it."""
+
+    id: str
+    #: The display name, which is what ``POST /api/flash`` takes as ``profile_id``.
+    name: str
+    cat: str
+    backend: str
+    label: str
+    danger: str
+    #: Why the workspace cannot flash it on this computer. Empty when it can.
+    reason: str
+    #: The tool a person installs for its backend, in words. Empty where none is needed.
+    tool: str
+    #: Whether that tool was found. None where no tool is needed.
+    tool_found: bool | None
+    #: Each board of the profile, as ``{"name", "chip"}``.
+    boards: tuple[dict[str, str], ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def profiles() -> dict[str, Path]:
+    """Every firmware profile of the app, from the name a person sees to its file.
+
+    A file that cannot be read is listed under its file name, so that a flash of it says why.
+    """
+    found: dict[str, Path] = {}
+    for path in sorted(PROFILES_DIR.glob("*.json")):
+        try:
+            name = FirmwareProfile.from_file(path).name or path.stem
+        except Exception:  # noqa: BLE001 - a broken file is still listed
+            name = path.stem
+        found[name] = path
+    return found
+
+
+def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
+    profile = profile_loader.load_rich(path)
+    backend = str(profile.get("backend") or "esptool").strip().lower()
+    record = BACKENDS.get(backend) or Backend(backend, backend)
+    return Row(
+        id=str(profile.get("id") or path.stem),
+        name=name,
+        cat=_category(name),
+        backend=backend,
+        label=record.label,
+        danger=str(profile.get("danger") or ""),
+        reason=workspace_flash_reason(profile, installed),
+        tool=record.tool,
+        tool_found=installed(backend) if record.tool else None,
+        boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
+                     for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
+    )
+
+
+def rows(installed: Callable[[str], bool] | None = None) -> list[Row]:
+    """The firmware list: a row for every profile, sorted by group and then by name.
+
+    *installed* answers whether a backend's tool is on this computer. It is :func:`tool_installed`
+    when not given, looked up when the list is made, and asked once a backend.
+    """
+    asked = functools.cache(installed or tool_installed)
+    made = [_row(name, path, asked) for name, path in profiles().items()]
+    made.sort(key=lambda row: (CATEGORIES.index(row.cat), row.name.lower()))
+    return made
+
+
+def categories(listing: list[Row]) -> list[str]:
+    """The groups that *listing* uses, in the order a page shows them."""
+    return [cat for cat in CATEGORIES if any(row.cat == cat for row in listing)]
 
 
 def _profiles_dir() -> Path:

@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-import src.ui.web.app as web_app
+from src.core import flash_badges
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -29,7 +29,7 @@ def _make_client(monkeypatch, tmp_path, *, profile_body: str):
     prof_dir.mkdir()
     (prof_dir / "corrupt.json").write_text(profile_body, encoding="utf-8")
     # Point the loader at our tmp dir so 'corrupt' becomes a registered, selectable profile_id.
-    monkeypatch.setattr(web_app, "_PROFILES_DIR", prof_dir)
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", prof_dir)
 
     dm = DeviceManager()
     dm.add_device(Device(port="COM7", name="Marauder", firmware="marauder", connected=True))

@@ -1,0 +1,161 @@
+"""The firmware list in the core (``src/core/flash_badges.py``): one row a profile, as data.
+
+Runs over the shipped profiles. Which tools are on the computer is handed in, so the result does
+not depend on the machine that runs the tests.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import PROFILES_DIR
+
+from src.core import flash_badges
+from src.core.flash_backends import BACKENDS
+from src.core.flash_badges import Row, categories, profiles, rows
+
+
+def _no_tools(_backend):
+    return False
+
+
+def _all_tools(_backend):
+    return True
+
+
+def _shipped():
+    return {path.stem: json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(PROFILES_DIR.glob("*.json"))}
+
+
+def _by_id(listing):
+    return {row.id: row for row in listing}
+
+
+# -- one record a row --------------------------------------------------------------------------
+
+def test_every_shipped_profile_is_one_row_once_with_its_id_name_and_boards():
+    listing = rows(_no_tools)
+    shipped = _shipped()
+
+    assert sorted(row.id for row in listing) == sorted(data["id"] for data in shipped.values())
+    by_id = _by_id(listing)
+    for data in shipped.values():
+        row = by_id[data["id"]]
+        assert row.name == data["name"]
+        # A board with no chip of its own (a Raspberry Pi) has "" for its chip.
+        assert row.boards == tuple({"name": board["name"], "chip": board["chip"] or ""}
+                                   for board in data.get("boards") or [])
+        assert row.danger == str(data.get("danger") or "")
+        assert row.backend == str(data.get("backend") or "esptool")
+
+
+def test_the_name_of_a_row_is_the_name_the_flash_route_takes():
+    names = profiles()
+
+    assert [row.name for row in rows(_no_tools)] == sorted(
+        names, key=lambda name: (flash_badges.CATEGORIES.index(flash_badges._category(name)),
+                                 name.lower()))
+    assert set(names.values()) == set(PROFILES_DIR.glob("*.json"))
+
+
+def test_a_profile_file_that_cannot_be_read_is_listed_under_its_file_name(tmp_path, monkeypatch):
+    (tmp_path / "broken.json").write_text("{ not json", encoding="utf-8")
+    (tmp_path / "fine.json").write_text(json.dumps({"id": "fine", "name": "A Fine One"}),
+                                        encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+
+    assert profiles() == {"broken": tmp_path / "broken.json", "A Fine One": tmp_path / "fine.json"}
+
+
+def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order():
+    listing = rows(_no_tools)
+    cats = categories(listing)
+
+    assert [row.cat for row in listing] == sorted((row.cat for row in listing), key=cats.index)
+    for cat in cats:
+        names = [row.name for row in listing if row.cat == cat]
+        assert names == sorted(names, key=str.lower)
+    assert cats == [cat for cat in flash_badges.CATEGORIES if any(r.cat == cat for r in listing)]
+    assert cats[-1] == "Other" and cats[0] == "Wi-Fi / BLE multitools"
+    assert categories([]) == []
+
+
+def test_each_category_is_found_by_the_words_of_the_name():
+    category = flash_badges._category
+
+    assert category("ESP32 Marauder") == "Wi-Fi / BLE multitools"
+    assert category("ESP32 Dual-Band Wardriver") == "Wardriving"
+    assert category("BW16 Deauther") == "Offensive / lab-only"
+    assert category("Meshtastic") == "Mesh / LoRa"
+    assert category("Custom / local `.bin`") == "Other"
+    assert category("PWNAGOTCHI") == "Pwnagotchi"
+
+
+def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found():
+    with_none, with_all = _by_id(rows(_no_tools)), _by_id(rows(_all_tools))
+
+    assert (with_none["sniffle"].tool, with_none["sniffle"].tool_found) == ("cc2538-bsl", False)
+    assert with_all["sniffle"].tool_found is True
+    assert (with_none["marauder"].tool, with_none["marauder"].tool_found) == ("", None)
+    assert with_all["marauder"].tool_found is None
+    assert (with_none["pwnagotchi"].tool, with_none["pwnagotchi"].tool_found) == ("", None)
+    assert with_none["rayhunter"].tool == "Android platform-tools (adb)"
+    for row in with_none.values():
+        assert row.tool == BACKENDS[row.backend].tool
+        assert row.label == BACKENDS[row.backend].label
+
+
+def test_the_tools_are_asked_once_a_backend_in_one_list():
+    asked = []
+
+    def installed(backend):
+        asked.append(backend)
+        return False
+
+    rows(installed)
+
+    assert sorted(asked) == sorted(set(asked))
+    assert "esptool" not in asked
+
+
+def test_a_stand_in_for_the_tool_check_is_what_the_list_asks(monkeypatch):
+    monkeypatch.setattr(flash_badges, "tool_installed", _all_tools)
+
+    assert _by_id(rows())["sniffle"].tool_found is True
+
+
+def test_a_row_as_data_has_every_field_a_route_sends():
+    row = _by_id(rows(_no_tools))["marauder"]
+    data = row.as_dict()
+
+    assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "tool",
+                          "tool_found", "boards"]
+    assert data["id"] == "marauder" and data["tool_found"] is None
+    assert json.loads(json.dumps(data))["boards"][0] == {"name": row.boards[0]["name"],
+                                                         "chip": row.boards[0]["chip"]}
+
+
+def test_a_row_cannot_be_changed():
+    row = rows(_no_tools)[0]
+
+    with pytest.raises(AttributeError):
+        row.reason = ""  # type: ignore[misc]
+    assert isinstance(row, Row)
+
+
+def _odd(tmp_path, monkeypatch):
+    (tmp_path / "odd.json").write_text(json.dumps(
+        {"name": "Odd", "backend": " Teleport ", "boards": ["no", {"name": "B"}]}),
+        encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    (row,) = rows()
+    return row
+
+
+def test_a_profile_with_a_backend_the_app_has_no_record_of_is_listed_by_that_name(
+        tmp_path, monkeypatch):
+    row = _odd(tmp_path, monkeypatch)
+
+    assert (row.id, row.backend, row.label, row.tool) == ("odd", "teleport", "teleport", "teleport")
+    assert row.reason and row.boards == ({"name": "B", "chip": ""},)

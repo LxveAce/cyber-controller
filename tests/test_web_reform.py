@@ -862,13 +862,3 @@ def test_api_gps_returns_a_fed_fix():
         assert round(data["lat"], 2) == 37.86
     finally:
         tr.reset()   # don't leak a fix into other tests (module-singleton tracker)
-
-
-def test_flash_category_classifier_buckets_are_sane():
-    from src.ui.web.app import _flash_category
-
-    assert _flash_category("ESP32 Marauder") == "Wi-Fi / BLE multitools"
-    assert _flash_category("ESP32 Dual-Band Wardriver") == "Wardriving"
-    assert _flash_category("BW16 Deauther") == "Offensive / lab-only"
-    assert _flash_category("Meshtastic") == "Mesh / LoRa"
-    assert _flash_category("Custom / local `.bin`") == "Other"
