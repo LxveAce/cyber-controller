@@ -2970,9 +2970,17 @@ def create_app(
     def _needs_confirm(danger: str) -> bool:
         return safety.confirmation_required(danger, app_settings.load_settings())
 
-    def _confirm_body(danger: str, text: str, error: str) -> dict:
-        return {"error": error, "needs_confirm": True, "danger": danger,
+    def _confirm_body(danger: str, text: str, error: str, port: str = "") -> dict:
+        """What is asked before *text* goes. For a board on *port* that must be armed before it
+        attacks, its last word on its gate, and when that is not armed, that it refuses."""
+        body = {"error": error, "needs_confirm": True, "danger": danger,
                 "label": safety.lab_only_warning_text(text, danger)}
+        device = device_manager.get_device(port) if port else None
+        if device is not None and arm_gate.supports_arm(device.firmware):
+            body["arm_state"] = device.arm_state
+            if device.arm_state != "armed":
+                body["label"] += "\n\n" + arm_gate.not_armed(device.arm_state)
+        return body
 
     def _gate_body(port: str) -> dict | None:
         """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel.
@@ -2996,7 +3004,7 @@ def create_app(
         danger = safety.command_danger(command, _firmware_of(port))
         if _needs_confirm(danger) and not confirmed:
             return 403, _confirm_body(
-                danger, command, "This command is dangerous. Confirm it to send it.")
+                danger, command, "This command is dangerous. Confirm it to send it.", port)
         try:
             # Every path through here starts at a person's own request.
             device_manager.send_text(port, command, origin=Origin.PERSON)

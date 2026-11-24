@@ -14,6 +14,7 @@ pytest.importorskip("flask")
 
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.safety import lab_only_warning_text
 from src.models.device import Device
 from src.ui.web import arm_api
 from tests.ports import identified
@@ -743,6 +744,92 @@ def test_an_attack_to_another_board_is_not_kept_for_this_one(ws, waits):
     ws.post("/api/command", {"port": "COM8", "command": "evilportal MyNet", "confirm": True})
 
     assert ws.dm.get_device("COM7").attack_sent_at is None
+
+
+# -- an attack to a board that did not say it is armed ------------------------------------------
+
+def attack(ws, port="COM7", **fields):
+    return ws.post("/api/command", {"port": port, "command": "evilportal MyNet", **fields})
+
+
+def label_of(command):
+    return lab_only_warning_text(command, "lab-only")
+
+
+def test_an_attack_to_a_board_that_said_safe_asks_with_its_state_and_goes_with_consent(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    asked = attack(ws)
+
+    assert asked.status_code == 403
+    body = asked.get_json()
+    assert body["arm_state"] == "safe"
+    assert body["label"] == label_of("evilportal MyNet") + (
+        "\n\nThe board last said safe. It refuses attacks until it is armed.")
+    assert board.wire == ["arm status\n"]
+
+    sent = attack(ws, confirm=True)
+
+    assert sent.status_code == 200
+    assert board.wire == ["arm status\n", "evilportal MyNet\n"]
+
+
+def test_an_attack_to_a_board_waiting_for_its_code_says_so(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == "pending"
+    assert body["label"].endswith(
+        "\n\nThe board last said pending. It refuses attacks until it is armed.")
+
+
+def test_an_attack_to_a_board_that_said_nothing_of_its_gate_says_that(ws):
+    ws.lxveos()
+    ws.start()
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == ""
+    assert body["label"].endswith(
+        "\n\nThe board has not said whether it is armed. It refuses attacks until it is armed.")
+
+
+def test_an_attack_to_an_armed_board_asks_as_before(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == "armed"
+    assert body["label"] == label_of("evilportal MyNet")
+
+
+def test_an_attack_to_a_firmware_with_no_arm_gate_asks_as_before(ws):
+    ws.board("COM7", "marauder")
+    ws.start()
+
+    body = ws.post("/api/command", {"port": "COM7", "command": "attack -t deauth"}).get_json()
+
+    assert "arm_state" not in body
+    assert body["label"] == label_of("attack -t deauth")
+
+
+def test_the_app_does_not_refuse_an_attack_to_an_arming_board_that_is_not_armed(
+        ws, waits, safety_settings):  # noqa: F811
+    safety_settings(confirm=False)
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    assert attack(ws).status_code == 200
+    assert board.wire == ["arm status\n", "evilportal MyNet\n"]
 
 
 # -- the limit on requests ---------------------------------------------------------------------

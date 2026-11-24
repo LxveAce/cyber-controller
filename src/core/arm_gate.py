@@ -46,6 +46,16 @@ ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes 
 TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to arm."
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
 SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
+# Said beside the consent of an attack to a board that did not say it is armed. It is sent all
+# the same: the board refuses it itself, and what the app last heard can be old.
+NOT_ARMED = "The board last said {}. It refuses attacks until it is armed."
+NOT_SAID = "The board has not said whether it is armed. It refuses attacks until it is armed."
+
+
+def not_armed(state: str) -> str:
+    """What the consent of an attack adds for a board whose last word on its gate is *state*,
+    not armed."""
+    return NOT_ARMED.format(state) if state else NOT_SAID
 
 
 def command_for(step: str, code: str | None = None) -> str:
