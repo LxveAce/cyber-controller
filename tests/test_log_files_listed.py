@@ -155,6 +155,54 @@ def test_the_app_s_own_file_named_in_other_letters_is_the_one_being_written(fold
         log_files.delete(NAME)
 
 
+CURRENT = "{} is the file the app is writing now, so it is not deleted."
+
+
+@pytest.mark.parametrize("name", ["cyber-controller-3.log", "cyber-controller.log.1"])
+def test_a_file_of_the_folder_named_at_the_start_is_the_one_being_written(folder, writing, name):
+    at(folder / NAME, 100)
+    writing(folder / name)
+
+    assert {row["name"]: row["current"] for row in log_files.known()} == {
+        NAME: False, name: True}
+    with pytest.raises(log_files.kept_files.NotDeleted) as refused:
+        log_files.delete(name)
+    assert str(refused.value) == CURRENT.format(name)
+    assert (folder / name).is_file()
+
+
+def _linked_folder(folder: Path, linked: Path) -> Path:
+    """*linked*, made a link to *folder*: a junction on Windows, a symbolic link elsewhere."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(folder), str(linked))
+    else:
+        os.symlink(folder, linked, target_is_directory=True)
+    return linked
+
+
+def _long_path(folder: Path, _linked: Path) -> Path:
+    if os.name != "nt":
+        pytest.skip("only Windows reads a path that begins with \\\\?\\")
+    return Path("\\\\?\\" + str(folder))
+
+
+@pytest.mark.parametrize("spelled", [_linked_folder, _long_path], ids=["linked", "long-path"])
+def test_the_app_s_own_file_reached_by_another_spelling_is_the_one_being_written(
+        folder, writing, tmp_path, spelled):
+    at(folder / NAME, 100)
+    handler = writing(spelled(folder, tmp_path / "linked") / NAME)
+    assert os.path.normcase(handler.baseFilename) != os.path.normcase(str(folder / NAME))
+
+    (row,) = log_files.known()
+    assert row["current"] is True and log_files.writes_here(handler)
+    with pytest.raises(log_files.kept_files.NotDeleted) as refused:
+        log_files.delete(NAME)
+    assert str(refused.value) == CURRENT.format(NAME)
+    assert (folder / NAME).is_file()
+
+
 def test_no_file_is_current_while_the_app_writes_to_no_file(folder):
     at(folder / NAME, 100)
 

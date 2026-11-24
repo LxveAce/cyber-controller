@@ -264,6 +264,19 @@ def test_the_file_the_app_writes_now_is_409_and_stays(folder, writing, rig):
     assert (folder / NAME).is_file() and one.records.made == []
 
 
+def test_a_file_of_the_folder_the_app_was_started_with_is_409_and_stays(folder, writing, rig):
+    writing(folder / "cyber-controller-3.log")
+    one = rig()
+
+    answer = one.delete("cyber-controller-3.log")
+
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": "cyber-controller-3.log is the file the app is writing "
+                                          "now, so it is not deleted."}
+    assert (folder / "cyber-controller-3.log").is_file() and one.records.made == []
+    assert one.logs().get_json()["files"][0]["current"] is True
+
+
 @pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that is open")
 def test_a_file_another_program_holds_is_409_with_the_system_s_words(folder, rig):
     path = at(folder / "cyber-controller-1.log", 100)

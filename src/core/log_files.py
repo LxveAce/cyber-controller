@@ -138,10 +138,19 @@ def writing() -> Optional[KeptLogHandler]:
     return found[-1] if found else None
 
 
+def _writes_to(handler: Optional[KeptLogHandler], path: str) -> bool:
+    """True when *handler* writes to the file at *path*. The system says whether two names are
+    one file, so the file is known however it was named at the start: in other letters, through
+    a linked folder, or with a prefix."""
+    try:
+        return handler is not None and os.path.samefile(handler.baseFilename, path)
+    except OSError:
+        return False
+
+
 def writes_here(handler: Optional[KeptLogHandler]) -> bool:
     """True when *handler* writes to the app's own file in the app's own folder."""
-    return handler is not None and (os.path.normcase(handler.baseFilename)
-                                    == os.path.normcase(os.path.join(folder(), NAME)))
+    return _writes_to(handler, os.path.join(folder(), NAME))
 
 
 def known() -> List[dict]:
@@ -153,7 +162,7 @@ def known() -> List[dict]:
         names = os.listdir(here)
     except FileNotFoundError:
         return []
-    current = writes_here(writing())
+    handler = writing()
     found = []
     for name in names:
         path = os.path.join(here, name)
@@ -166,7 +175,7 @@ def known() -> List[dict]:
         if stat.S_ISREG(there.st_mode):
             found.append((there.st_mtime, name, {
                 "name": name, "size": there.st_size, "written": int(there.st_mtime),
-                "current": current and name == NAME}))
+                "current": _writes_to(handler, path)}))
     return [row for _, _, row in sorted(found, key=lambda each: each[:2], reverse=True)]
 
 
@@ -183,7 +192,7 @@ def delete(name: str) -> bool:
     path = os.path.join(folder(), name)
     if not os.path.isfile(path) or os.path.islink(path):
         return False
-    if name == NAME and writes_here(writing()):
+    if _writes_to(writing(), path):
         raise kept_files.NotDeleted(
             f"{name} is the file the app is writing now, so it is not deleted.")
     return kept_files.remove_file(path, name)
