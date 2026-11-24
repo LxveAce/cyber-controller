@@ -425,14 +425,15 @@ def test_the_nodes_own_number_is_refused():
     assert refused(a_rig(), to=OWN) == "That is this node's own number. Nothing was sent."
 
 
-def test_a_full_list_refuses_a_send_and_says_how_many_it_holds():
-    rig = a_rig()
-    for n in range(1, 1001):
-        assert rig.store.heard(an_event(packet_id=n)) is not None
-    assert refused(rig) == (
-        "The message list of this port is full (1,000 messages). Delete messages to send more. "
-        "Nothing was sent.")
-    assert rig.store.messages(PORT)["dropped"] == 0
+def test_at_the_limit_a_send_goes_out_is_kept_and_the_oldest_goes():
+    rig = a_rig(limit=3)
+    first = [rig.store.heard(an_event(packet_id=n)) for n in (1, 2, 3)]
+    done = rig.send("past the limit")
+    assert done["state"] == "sent"
+    assert what_went_out(rig)["data"][2] == (mp.WT_LEN, b"past the limit")
+    seen = rig.store.messages(PORT)
+    assert seen["messages"] == [*first[1:], {k: v for k, v in done.items() if k != "words"}]
+    assert (seen["kept"], seen["dropped"]) == (3, 1)
 
 
 def a_full_rig(**kw) -> Rig:
@@ -452,7 +453,7 @@ def test_every_fault_at_once_is_refused_for_the_first_the_person_can_mend():
     assert refused(a_full_rig(), " ", **wrong).startswith("Type a message first.")
     assert refused(a_full_rig(), "hi", **wrong).startswith("Channel 2 is not set up")
     assert refused(a_full_rig(), "hi", to=0x12345678).startswith("Node !12345678 is not")
-    assert refused(a_full_rig(), "hi").startswith("The message list of this port is full")
+    assert a_full_rig().send("hi")["state"] == "sent"
 
 
 def test_a_burst_the_app_lost_part_of_is_told_before_one_not_finished():
@@ -630,27 +631,30 @@ def test_a_write_that_fails_for_another_reason_is_kept_as_uncertain():
     assert rig.dm.attempts == 1
 
 
-def test_a_list_one_short_of_full_takes_a_send_and_is_then_full():
+def test_a_list_at_its_limit_takes_sends_and_messages_that_come_in_alike():
     rig = a_rig(limit=2)
     rig.store.heard(an_event(packet_id=1))
-    rig.send()
+    rig.send("first out")
     assert rig.store.messages(PORT)["kept"] == 2
     assert rig.store.heard(an_event(packet_id=2)) is not None
-    assert rig.store.messages(PORT)["dropped"] == 1
-    with pytest.raises(MessageRefused, match=r"full \(2 messages\)"):
-        rig.send()
-    assert len(rig.dm.writes) == 1
+    rig.send("second out")
+    seen = rig.store.messages(PORT)
+    assert [(m["direction"], m.get("packet_id"), m["text"]) for m in seen["messages"]] == [
+        ("in", 2, "hello mesh"), ("out", None, "second out")]
+    assert (seen["kept"], seen["dropped"]) == (2, 2)
+    assert len(rig.dm.writes) == 2
 
 
-def test_a_refused_write_leaves_no_message_and_keeps_its_place_free():
+def test_a_refused_write_at_the_limit_keeps_nothing_and_lets_nothing_go():
     rig = a_rig(limit=1)
+    rig.store.heard(an_event())
     rig.dm.raises = PortGated(PORT)
     refused(rig)
     rig.dm.raises = SendRefused("no")
     refused(rig)
     rig.dm.raises = None
     assert rig.send()["state"] == "sent"
-    assert rig.store.messages(PORT)["kept"] == 1
+    assert (rig.store.messages(PORT)["kept"], rig.store.messages(PORT)["dropped"]) == (1, 1)
 
 
 def test_a_message_that_comes_in_while_one_is_written_is_kept_first_and_goes_first():
@@ -746,10 +750,10 @@ def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit(
     for thread in threads:
         thread.join()
     seen = rig.store.messages(PORT)
-    assert seen["kept"] == 1000 == outcomes["in"]
-    assert seen["dropped"] == outcomes["out"]
-    assert outcomes["refused"] == 1000 - outcomes["out"]
-    assert len(rig.dm.writes) == outcomes["out"]
+    assert outcomes == {"in": 1000, "out": 1000, "refused": 0}
+    assert (seen["kept"], seen["dropped"]) == (1000, 1000)
+    assert len({m["id"] for m in seen["messages"]}) == 1000
+    assert len(rig.dm.writes) == 1000
 
 
 def test_a_node_asked_for_its_settings_again_is_not_ready_though_it_was_confirmed():
@@ -787,11 +791,13 @@ def test_a_list_takes_as_many_sends_as_its_limit():
     assert (rig.store.messages(PORT)["kept"], rig.store.messages(PORT)["dropped"]) == (3, 1)
 
 
-def test_a_send_that_is_cut_short_gives_its_place_back():
+def test_a_send_that_is_cut_short_keeps_nothing_and_lets_nothing_go():
     rig = a_rig(limit=1)
+    kept = rig.store.heard(an_event())
     rig.dm.raises = KeyboardInterrupt()
     with pytest.raises(KeyboardInterrupt):
         rig.send()
+    assert rig.store.messages(PORT)["messages"] == [kept]
     rig.dm.raises = None
     rig.send()
     assert rig.store.messages(PORT)["kept"] == 1
@@ -955,11 +961,11 @@ WRONG_NODE = {"to": 0x12345678}
     (a_full_rig, "hi", {"to": OWN, "channel": 5}, "Channel 5 is not set up"),
     (a_full_rig, "hi", {"to": OWN}, "That is this node's own number."),
 ], ids=[
-    "blank before a full list", "blank before a channel", "bytes before a channel",
-    "bytes before a node", "bytes before a full list", "unsendable before a channel",
-    "unsendable before a node", "unsendable before a full list", "unfinished before unsendable",
-    "unfinished before bytes", "a low node before a full list", "not in the list before a low node",
-    "a channel before the node's own number", "the node's own number before a full list",
+    "blank at the limit", "blank before a channel", "bytes before a channel",
+    "bytes before a node", "bytes at the limit", "unsendable before a channel",
+    "unsendable before a node", "unsendable at the limit", "unfinished before unsendable",
+    "unfinished before bytes", "a low node at the limit", "not in the list before a low node",
+    "a channel before the node's own number", "the node's own number at the limit",
 ])
 def test_the_checks_of_a_send_run_in_their_order(rig, text, kw, begins):
     assert refused(rig(), text, **kw).startswith(begins)

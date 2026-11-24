@@ -21,7 +21,6 @@ from src.protocols.stream_framer import StreamFramer
 class _Port:
     records: list[dict] = field(default_factory=list)  # oldest first, in the order they were kept
     dropped: int = 0  # records that went to make room, since the list was last cleared
-    reserved: int = 0  # places held for messages that are being written to the node
 
 
 class MeshMessages:
@@ -84,30 +83,11 @@ class MeshMessages:
             removed, held.records, held.dropped = len(held.records), [], 0
             return removed
 
-    def reserve(self, port: str) -> bool:
-        """Hold a place on *port* for a message about to be written, so that a message arriving
-        meanwhile cannot take it. Says whether the list had room. Give the place back with
-        :meth:`release`, or use it with :meth:`sent`."""
+    def sent(self, port: str, **message) -> dict:
+        """Keep a message that went out. Gives the record."""
         with self._lock:
             held = self._ports.setdefault(port, _Port())
-            if self._full_locked(held):
-                return False
-            held.reserved += 1
-            return True
-
-    def release(self, port: str) -> None:
-        with self._lock:
-            self._ports[port].reserved -= 1
-
-    def sent(self, port: str, **message) -> dict:
-        """Keep a message that went out, in the place :meth:`reserve` held. Gives the record."""
-        with self._lock:
-            held = self._ports[port]
-            held.reserved -= 1
             return self._append_locked(held, {"direction": "out", "port": port, **message})
-
-    def _full_locked(self, held: _Port) -> bool:
-        return len(held.records) + held.reserved >= self.limit
 
     def _append_locked(self, port: _Port, record: dict) -> dict:
         if len(port.records) >= self.limit:
@@ -201,15 +181,7 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
             raise MessageRefused(f"Node {mp.node_id_str(to)} cannot be written to.")
     dest = mp.BROADCAST_NUM if to is None else to
     frame = StreamFramer.frame(mp.encode_text_message(text, channel=channel, dest=dest))
-    if not store.reserve(port):
-        raise MessageRefused(
-            f"The message list of this port is full ({store.limit:,} messages). "
-            "Delete messages to send more.")
-    try:
-        state = _write(dm, port, backend, frame)
-    except BaseException:
-        store.release(port)
-        raise
+    state = _write(dm, port, backend, frame)
     record = store.sent(
         port, to_num=dest, to_id="broadcast" if to is None else mp.node_id_str(to),
         direct=to is not None, channel=channel, text=text, state=state,

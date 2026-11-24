@@ -320,16 +320,19 @@ def test_an_app_with_no_hub_refuses_a_send_as_it_refuses_a_port_with_no_node(rig
         "error": "This port has no Meshtastic node that the app has identified. Nothing was sent."}
 
 
-def test_a_full_list_refuses_a_send(rig):
+def test_a_send_to_a_list_at_its_limit_goes_out_and_the_oldest_goes(rig):
     rig.ready()
-    for n in range(1, 1001):
-        assert rig.store.heard(an_event(port=PORT, packet_id=n)) is not None
+    rig.store.limit = 2
+    for n in (1, 2):
+        rig.store.heard(an_event(port=PORT, packet_id=n))
     response = rig.send(text="one more")
-    assert response.status_code == 400
-    assert response.get_json() == {"error": (
-        "The message list of this port is full (1,000 messages). Delete messages to send more. "
-        "Nothing was sent.")}
-    assert rig.writes.tried == []
+    assert response.status_code == 200
+    r = response.get_json()
+    assert (r["state"], r["words"]) == ("sent", SENT)
+    assert went_out(rig) == {"to": mp.BROADCAST_NUM, "channel": 0, "text": "one more"}
+    kept = rig.store.messages(PORT)
+    assert [m.get("packet_id") for m in kept["messages"]] == [2, None]
+    assert kept["messages"][-1] == r["message"] and kept["dropped"] == 1
 
 
 @pytest.mark.parametrize("erase_asked, words", [
