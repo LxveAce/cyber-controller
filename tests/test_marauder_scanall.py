@@ -54,11 +54,9 @@ def test_multiline_ap_form_still_works():
     assert ev.data["ssid"] == "MultiNet" and ev.data["bssid"] == "99:88:77:66:55:44"
 
 
-def test_scanall_aps_get_stable_incrementing_indices():
+def test_scanall_aps_get_incrementing_indices():
     p = scanning()
     a = p.parse_line("-40 Ch: 1 aa:aa:aa:aa:aa:aa ESSID: A 11 01")
     b = p.parse_line("-50 Ch: 6 bb:bb:bb:bb:bb:bb ESSID: B 11 06")
-    a2 = p.parse_line("-42 Ch: 1 aa:aa:aa:aa:aa:aa ESSID: A 11 01")  # re-seen keeps its index
     assert a.data["index"] == 0
     assert b.data["index"] == 1
-    assert a2.data["index"] == 0

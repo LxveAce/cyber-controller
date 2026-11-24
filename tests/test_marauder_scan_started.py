@@ -10,6 +10,8 @@ BLUETOOTH_START = "StartingBluetooth scan. Stop with stopscan"      # CommandLin
 SCANALL_START = "Scanning for APs and Stations. Stop with stopscan"  # CommandLine.cpp:985-986
 STOP_LINE = "Stopping WiFi tran/recv"                                # CommandLine.cpp:392
 AP_ROW = "-40 Ch: 1 02:00:00:aa:bb:0a ESSID: A 11 04"
+# Carries the number of AP_ROW's network while that is known (WiFiScan.cpp:7791-7807).
+STATION_OF_AP_ROW = "1: ap: 02:00:00:aa:bb:0a -> sta: 02:00:00:cc:dd:01"
 
 
 def answers(parser, command, *printed):
@@ -93,7 +95,7 @@ def test_a_bluetooth_start_leaves_the_numbers_of_the_wifi_list_alone():
     answers(parser, "stopscan", "#stopscan", "Stopping WiFi tran/recv")
 
     answers(parser, "sniffbt", "#sniffbt", BLUETOOTH_START)
-    again = parser.parse_line("-41 Ch: 1 02:00:00:aa:bb:0a ESSID: A 11 04")
+    again = parser.parse_line(STATION_OF_AP_ROW)
 
     assert first.data["index"] == 0 and again.data.get("index") == 0
 
@@ -108,7 +110,7 @@ def test_a_bluetooth_row_between_the_echo_and_the_start_line_keeps_the_wifi_numb
     events = answers(parser, "scanall", "#scanall", "-60 Device: x", SCANALL_START)
 
     assert "ap_list_restarted" not in kinds(events), "a name from the air restarted the numbers"
-    assert parser.parse_line(AP_ROW).data["index"] == 0
+    assert parser.parse_line(STATION_OF_AP_ROW).data["index"] == 0
 
 
 # -- the board says that it stopped -------------------------------------------------------------

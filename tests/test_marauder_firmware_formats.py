@@ -29,6 +29,9 @@ STARTS = {
 AP_A = "-40 Ch: 1 02:00:00:aa:bb:0a ESSID: A 11 04"
 AP_B = "-50 Ch: 6 02:00:00:aa:bb:0b ESSID: B 31 04"
 AP_C = "-60 Ch: 11 02:00:00:aa:bb:0c ESSID: C 11 14"
+# A station of A carries A's number while that is known. The board prints a network once a list,
+# so a second row of A would say the list had started again.
+STATION_A = "1: ap: 02:00:00:aa:bb:0a -> sta: 02:00:00:cc:dd:01"
 
 
 def send(parser, command, *printed):
@@ -131,20 +134,22 @@ def test_no_number_before_the_board_was_seen_to_start_its_list():
     assert number(parser, "5: ap: 02:00:00:aa:bb:0a -> sta: 02:00:00:cc:dd:01") is None
 
 
-def test_numbers_follow_the_order_the_board_listed_them_and_a_reseen_one_keeps_its_own():
+def test_numbers_follow_the_order_the_board_listed_them():
     parser = started()
 
-    assert [number(parser, row) for row in (AP_A, AP_B, AP_A, AP_C)] == [0, 1, 0, 2]
+    assert [number(parser, row) for row in (AP_A, AP_B, AP_C)] == [0, 1, 2]
+    assert number(parser, STATION_A) == 0
 
 
-def test_a_row_the_firmware_did_not_keep_takes_no_number_and_moves_no_other():
+def test_a_row_the_firmware_did_not_keep_takes_no_number_and_none_is_given_after_it():
+    # A row without its two bytes can also be the head of a row whose name held a line end.
     parser = started()
 
     assert number(parser, AP_A) == 0
     assert number(parser, "-75 Ch: 9 02:00:00:aa:bb:05 ESSID: NoRoom") is None
-    assert number(parser, AP_B) == 1
-    # Seen again once there was room, it is listed after the others.
-    assert number(parser, "-75 Ch: 9 02:00:00:aa:bb:05 ESSID: NoRoom 11 04") == 2
+    assert number(parser, AP_B) is None
+    assert number(parser, "-75 Ch: 9 02:00:00:aa:bb:05 ESSID: NoRoom 11 04") is None
+    assert number(parser, STATION_A) == 0, "a number given before it is still the board's"
 
 
 def test_the_start_line_restarts_the_numbers_and_says_so():
@@ -168,7 +173,7 @@ def test_a_scanall_the_board_ignored_restarts_nothing():
     events = send(parser, "scanall", "#scanall")
 
     assert [event.event_type for event in events] == ["info"]
-    assert number(parser, AP_A) == 0 and number(parser, AP_B) == 1
+    assert number(parser, STATION_A) == 0 and number(parser, AP_B) == 1
 
 
 @pytest.mark.parametrize("injected", [
@@ -186,7 +191,7 @@ def test_lines_the_host_did_not_cause_change_no_numbers(injected):
     events = [parser.parse_line(line) for line in injected]
 
     assert all(event.event_type == "info" for event in events), events
-    assert number(parser, AP_A) == 0 and number(parser, AP_B) == 1
+    assert number(parser, STATION_A) == 0 and number(parser, AP_B) == 1
 
 
 def test_a_start_line_without_its_echo_is_not_a_start():

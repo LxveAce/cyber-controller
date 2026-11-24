@@ -1,0 +1,256 @@
+"""A number for a network in a Marauder board's list is given only while it can be the board's own.
+
+``select -a <n>`` takes the number the board gave a network in its list. The board prints no
+number on a scan row, so the parser counts the rows. A network's name is printed byte for byte,
+line ends among them, so a name can split its own row and move every later count. At the first
+sign that the count and the board's list differ, every number of the list goes.
+
+Every line here is what the app's reader makes of what the firmware prints (ESP32 Marauder
+v1.20.0): the reader cuts the text at every run of CR or LF (src/core/serial_handler.py).
+"""
+from __future__ import annotations
+
+import re
+
+from src.protocols.marauder import MarauderProtocol
+from tests.marauder_lines import scanning
+from tests.test_marauder_index_ingest import PORT, numbers, scanall, wire
+
+
+def printed(bssid: str, name: str, *, kept: bool = True, rssi: int = -50, channel: int = 6) -> str:
+    """What scanall prints for a network it has not listed yet (WiFiScan.cpp:7580-7678).
+
+    The signal, the channel and the address, then the name byte for byte with nothing cleaned
+    (:7599-7609) and a space (:7619). A hidden network prints its address as the name
+    (:7626-7629). Then, only when the board puts the network in its list, two bytes of the
+    beacon as upper-case hex, each with a space behind it (:7631-7661). Arduino's println
+    ends the row with CR LF (:7678)."""
+    text = f"{rssi} Ch: {channel} {bssid} ESSID: {name} "
+    if not name:
+        text += f"{bssid} "
+    if kept:
+        text += "31 04 "
+    return text + "\r\n"
+
+
+def read(*texts: str) -> list[str]:
+    """The lines the app's reader hands over for *texts* (serial_handler.py:2284-2289)."""
+    return [line for line in re.split(r"[\r\n]+", "".join(texts)) if line]
+
+
+def parse(parser, lines):
+    return [parser.parse_line(line) for line in lines]
+
+
+def given(events):
+    """The numbers the events gave, in order, with None for a network given none."""
+    return [event.data.get("index") for event in events if event.event_type == "ap_found"]
+
+
+def not_sure(events):
+    return [event.data for event in events if event.event_type == "ap_list_restarted"]
+
+
+A = "02:00:00:00:00:0a"
+B = "02:00:00:00:00:0b"
+C = "02:00:00:00:00:0c"
+D = "02:00:00:00:00:0d"
+E = "02:00:00:00:00:0e"
+
+
+def four_networks(second_name):
+    return read(printed(A, "Home"), printed(B, second_name), printed(C, "Lab"),
+                printed(D, "Shop"))
+
+
+def test_a_name_that_is_one_line_end_takes_every_number_of_the_list_away():
+    lines = four_networks("\n")
+    assert lines[1:3] == [f"-50 Ch: 6 {B} ESSID: ", " 31 04 "]
+
+    events = parse(scanning(), lines)
+
+    assert given(events) == [0, None, None, None]
+    assert not_sure(events) == [{"cause": "not_sure", "why": "line_end"}]
+    assert events[2].event_type == "ap_list_restarted", "the tail of the split row"
+
+
+def test_a_name_that_ends_in_a_line_end_takes_every_number_of_the_list_away():
+    lines = four_networks("Cafe\n")
+    assert lines[1:3] == [f"-50 Ch: 6 {B} ESSID: Cafe", " 31 04 "]
+
+    events = parse(scanning(), lines)
+
+    assert given(events) == [0, None, None, None]
+    assert not_sure(events) == [{"cause": "not_sure", "why": "line_end"}]
+
+
+def test_names_that_keep_their_rows_whole_and_forge_a_record_give_no_number_after_it():
+    # Each of these names is 32 bytes or less. Each real row still ends in two bytes, and the
+    # lines between make a record of the older multi-line form.
+    lines = read(printed(A, " 00 00\nSSID:\n"), printed(B, " 00 00\nBSSID:02:00:00:00:00:01\n"),
+                 printed(C, " 00 00\nRSSI:1\n"), printed(D, "Lab"), printed(E, "Shop"))
+    assert lines[:3] == [f"-50 Ch: 6 {A} ESSID:  00 00", "SSID:", " 31 04 "]
+
+    events = parse(scanning(), lines)
+
+    # The board did list the first network first. Every number after the tail of its row goes.
+    assert given(events)[0] == 0 and set(given(events)[1:]) == {None}
+    assert not_sure(events) == [{"cause": "not_sure", "why": "line_end"}]
+    assert events[2].event_type == "ap_list_restarted"
+
+
+def test_a_tail_behind_the_rest_of_a_name_is_a_sign_too():
+    lines = read(printed(A, "Home"), printed(B, " 00 00\nrest of the name"), printed(C, "Lab"))
+    assert lines[2] == "rest of the name 31 04 "
+
+    events = parse(scanning(), lines)
+
+    assert given(events) == [0, 1, None]
+    assert not_sure(events) == [{"cause": "not_sure", "why": "line_end"}]
+
+
+def test_a_tail_behind_a_prompt_is_a_sign_too():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+
+    event = parser.parse_line("> 31 04")
+
+    assert event.event_type == "ap_list_restarted"
+    assert event.data == {"cause": "not_sure", "why": "line_end"}
+
+
+def test_a_hidden_network_and_a_name_that_ends_in_two_numbers_are_whole_rows():
+    parser = scanning()
+
+    events = parse(parser, read(printed(A, ""), printed(B, "Room 12 34"), printed(C, "AB CD")))
+
+    assert given(events) == [0, 1, 2] and not_sure(events) == []
+
+
+def test_the_tail_of_a_row_means_nothing_while_no_number_stands():
+    parser = MarauderProtocol()
+
+    events = parse(parser, ["31 04", "text 31 04"])
+
+    assert [event.event_type for event in events] == ["info", "info"]
+
+
+def test_a_row_without_its_two_bytes_during_scanall_ends_the_numbers():
+    # Either its name held a line end, or the board did not keep it (WiFiScan.cpp:7631).
+    parser = scanning()
+
+    events = parse(parser, read(printed(A, "Home"), printed(B, "NoRoom", kept=False),
+                                printed(C, "Lab"), printed(D, "Shop")))
+
+    assert given(events) == [0, None, None, None]
+    # The numbers given before it are still the board's own: the board printed this row after
+    # every one of theirs. A later sign takes them away.
+    late = parser.parse_line(" 31 04 ")
+    assert late.data == {"cause": "not_sure", "why": "line_end"}
+
+
+def test_a_sniffbeacon_row_has_no_two_bytes_and_changes_no_number():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+    parser.note_command("stopscan")
+    parse(parser, ["#stopscan", "Stopping WiFi tran/recv"])
+    parser.note_command("sniffbeacon")
+    parse(parser, ["#sniffbeacon", "StartingBeacon sniff. Stop with stopscan"])
+
+    # sniffbeacon prints no two bytes (WiFiScan.cpp:9040-9083).
+    events = parse(parser, read(f"-58 Ch: 6 {B} ESSID: Lab \r\n", f"-41 Ch: 1 {A} ESSID: Home \r\n"))
+
+    assert given(events) == [None, 0]
+    assert not_sure(events) == []
+
+
+def test_a_network_printed_twice_in_one_list_ends_the_numbers():
+    # The board prints a network once a list (WiFiScan.cpp:7567, 7580). A second row means the
+    # list started again with no line the app read, or the first was not kept after all.
+    parser = scanning()
+
+    events = parse(parser, read(printed(A, "Home"), printed(B, "Lab"), printed(A, "Home"),
+                                printed(C, "Shop")))
+
+    assert given(events) == [0, 1, None]
+    assert not_sure(events) == [{"cause": "not_sure", "why": "listed_twice"}]
+    assert events[2].event_type == "ap_list_restarted"
+
+
+def test_the_same_address_in_either_case_is_the_same_network():
+    parser = scanning()
+
+    events = parse(parser, read(printed(A, "Home"), printed(A.upper(), "Home")))
+
+    assert not_sure(events) == [{"cause": "not_sure", "why": "listed_twice"}]
+
+
+def test_an_add_the_app_sent_ends_the_numbers():
+    # add -a -b appends a network and marks it (CommandLine.cpp:2015-2099).
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+    parser.note_command("add -a -b 02:00:00:00:00:01")
+
+    echo, added = parse(parser, ["#add -a -b 02:00:00:00:00:01",
+                                 "Added AP [1][CH:1] 02:00:00:00:00:01 (selected)"])
+
+    assert echo.event_type == "ap_list_restarted"
+    assert echo.data == {"cause": "not_sure", "why": "added"}
+    assert given(parse(parser, read(printed(B, "Lab")))) == [None]
+
+
+def test_a_load_the_app_sent_ends_the_numbers():
+    # load -a appends the saved networks (CommandLine.cpp:1996-2004, WiFiScan.cpp:4166-4219).
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+    parser.note_command("load -a")
+
+    echo = parser.parse_line("#load -a")
+
+    assert echo.data == {"cause": "not_sure", "why": "added"}
+
+
+def test_an_add_of_a_station_is_no_add_to_the_list_of_networks():
+    # The board looks for "-a" as a word of its own (CommandLine.cpp:130-140).
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+    parser.note_command("add -c -b 02:00:00:00:00:01 -ap 0")
+
+    echo = parser.parse_line("#add -c -b 02:00:00:00:00:01 -ap 0")
+
+    assert echo.event_type == "info"
+    assert given(parse(parser, read(printed(B, "Lab")))) == [1]
+
+
+def test_the_echo_of_an_add_the_app_did_not_send_changes_nothing():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+
+    events = parse(parser, ["#add -a -b 02:00:00:00:00:01", "#load -a"])
+
+    assert [event.event_type for event in events] == ["info", "info"]
+    assert given(parse(parser, read(printed(B, "Lab")))) == [1]
+
+
+def test_numbers_come_back_only_with_the_next_scanall_start():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home"), printed(B, "\n")))
+    parser.note_command("clearlist -a")
+    parse(parser, ["#clearlist -a"])
+    assert given(parse(parser, read(printed(C, "Lab")))) == [None]
+
+    parser.note_command("scanall")
+    parse(parser, ["#scanall", "Scanning for APs and Stations. Stop with stopscan"])
+
+    assert given(parse(parser, read(printed(C, "Lab"), printed(A, "Home")))) == [0, 1]
+
+
+def test_the_ingestor_keeps_no_number_of_the_port_after_a_split_row():
+    ingest, conn, pool, _captures = wire()
+    scanall(ingest, conn)
+
+    conn.feed(*four_networks("\n"))
+
+    assert set(numbers(pool).values()) == {None}
+    assert set(numbers(pool)) == {A, B, C, D}
+    assert all(target.device_source == PORT for target in pool.all())

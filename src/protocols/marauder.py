@@ -122,6 +122,9 @@ _RE_STATION_ENTRY = re.compile(rf"\[(\d{{1,5}})\] ({_MAC})( \(selected\))?")   #
 # Pwnagotchi and detector rows, a loaded access point (CommandLine.cpp:1683-1765,
 # WiFiScan.cpp:8050, 8416, 8702, 4183). They stay plain output whatever the name says.
 _RE_LABEL_ROW = re.compile(r"(?:\[\d{1,9}\]|Name: |Pwnd #: |MAC: |Got: )")
+# The two bytes scanall prints behind a name (WiFiScan.cpp:7653-7661), ending a line that is no
+# whole row: the tail of a row whose name held a line end, alone or behind the rest of the name.
+_RE_ROW_TAIL = re.compile(r"(?:.* )?[0-9A-F]{2} [0-9A-F]{2}")
 _MAX_NAME = 32       # a network name is at most 32 octets
 _SENT_KEPT = 8       # commands remembered while their echo is awaited
 _ECHO_WITHIN_LINES = 64   # the echo comes at once, behind at most the rows already on the way
@@ -210,6 +213,16 @@ class MarauderProtocol(BaseProtocol):
         self.reset_scan_index()
         self._numbering = numbering
         return ParsedEvent(event_type="ap_list_restarted", data={"cause": cause}, raw=raw)
+
+    def _not_sure(self, why: str, raw: str) -> ParsedEvent:
+        """The count and the board's list may differ from here on, so every number goes."""
+        event = self._restart("not_sure", raw, numbering=False)
+        event.data["why"] = why
+        return event
+
+    def _numbers_stand(self) -> bool:
+        """Numbers are given, or some given ones may still be in use."""
+        return self._numbering or bool(self._ap_indices)
 
     def _assign_index(self, bssid: str, *, listed: bool = True, name: str = "") -> int | None:
         """The number of *bssid* in the board's list, or None when it cannot be known.
@@ -329,6 +342,10 @@ class MarauderProtocol(BaseProtocol):
             if words[:1] == ["reboot"]:
                 self._net = ""
                 return self._restart("reboot", line, numbering=False)
+            # Both append to the list, with no row the count could follow
+            # (CommandLine.cpp:1996-2099, WiFiScan.cpp:4166-4219).
+            if words[:1] in (["add"], ["load"]) and "-a" in words[1:] and self._numbers_stand():
+                return self._not_sure("added", line)
             return plain        # an echo is never anything else, whatever text follows the #
         confirmed, self._echo = self._echo, ""
         stopping, self._stop_lines = self._stop_lines, max(0, self._stop_lines - 1)
@@ -480,9 +497,16 @@ class MarauderProtocol(BaseProtocol):
         # cannot come to disagree about what one is.
         row = scan_row(line, capability_bytes=not self._beacon_rows)
         if row is not None:
-            return self._ap_event(line, str(row["bssid"]), str(row["ssid"]),
-                                  listed=bool(row["kept"]), rssi=row["rssi"],
-                                  channel=row["channel"])
+            bssid = str(row["bssid"])
+            if row["kept"] and bssid in self._ap_indices:
+                # The board prints a network once a list (WiFiScan.cpp:7567, 7580).
+                return self._not_sure("listed_twice", line)
+            if not (row["kept"] or self._beacon_rows):
+                # Its name held a line end, or the board did not keep it (:7631). The numbers
+                # given so far are still the board's own: it printed this row after theirs.
+                self._numbering = False
+            return self._ap_event(line, bssid, str(row["ssid"]), listed=bool(row["kept"]),
+                                  rssi=row["rssi"], channel=row["channel"])
         if _RE_LABEL_ROW.match(line):
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
         return None
@@ -497,6 +521,8 @@ class MarauderProtocol(BaseProtocol):
         # First, because it also uses an echo up: only the line directly behind the echo of a
         # command may be that command's start line. A Bluetooth row is such a line in between.
         state = self._state_line(line)
+        if self._numbers_stand() and _RE_ROW_TAIL.fullmatch(line) and scan_row(line) is None:
+            return self._not_sure("line_end", line)
         if state is not None:
             return state
 

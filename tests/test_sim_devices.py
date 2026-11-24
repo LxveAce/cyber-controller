@@ -605,11 +605,12 @@ def test_the_rows_are_the_ones_the_parser_fixture_was_built_from():
 # ── what the app's own parser makes of the model ──────────────────────
 
 def test_the_parser_gives_each_access_point_its_place_in_the_boards_list():
+    # A row the board did not keep ends the numbering, so it comes last here.
     air = [
-        AccessPoint("02:00:00:aa:bb:05", "NoRoom", 9, -75, kept=False),
         AccessPoint("02:00:00:aa:bb:01", "HomeNet", 6, -52),
         AccessPoint("02:00:00:aa:bb:04", "", 3, -80),
         AccessPoint("02:00:00:aa:bb:02", "Cafe Guest", 11, -61, capability=(0x1A, 0xFF)),
+        AccessPoint("02:00:00:aa:bb:05", "NoRoom", 9, -75, kept=False),
         Station("02:00:00:cc:dd:01", ap="02:00:00:aa:bb:01"),
         Station("02:00:00:cc:dd:02", ap="02:00:00:aa:bb:02", from_ap=False),
     ]
