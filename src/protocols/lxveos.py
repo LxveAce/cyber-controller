@@ -76,6 +76,11 @@ _RE_ARM_ARMED = re.compile(
     r"|" + _GATE_LOG + r"ARMED" + _DASH + r"offensive TX permitted until disarm/timeout"
     + _LOG_END + r")$")
 
+# What the board logs once a boot, when its console starts (lxveos_cli.c:84-85, :2941-2948). Its
+# gate starts SAFE (lxveos_arm.c:19), and nothing it ran before goes on.
+_RE_STARTED = re.compile(r"^(?:\x1b\[[0-9;]*m)?I \([^)]*\) lxveos_cli: LxveOS ready on '[^']*' "
+                         r"\(ui: [^,)]*, boot #\d{1,10}\)\." + _LOG_END + r"$")
+
 # The attacks that go on after their command, by the lines that start and stop them (lxveos_cli.c
 # cmd_evilportal and cmd_badble). A disarm does not end them. The karma access point is the evil
 # portal under a probed name, so the portal's stop ends it too.
@@ -277,6 +282,8 @@ class LxveOSProtocol(BaseProtocol):
         for rule, seen in _ATTACK_LINES:
             if rule.match(line):
                 return ParsedEvent("attack_seen", dict(seen), line)
+        if _RE_STARTED.match(line):
+            return ParsedEvent("board_started", {}, line)
 
         # Anything else (boot log, help text, ack-gate messages) — surfaced as benign info.
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)

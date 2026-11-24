@@ -164,3 +164,59 @@ def test_what_was_seen_running_is_not_written_out():
     dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"))
     assert "seen_running" not in dev.to_dict()
     assert Device.from_dict(dev.to_dict()).seen_running == ()
+
+
+# -- what was running when a connection ended ------------------------------------------------
+
+def _ended_running(*names: str) -> Device:
+    return Device(port="COM23", firmware="lxveos", running_when_ended=names,
+                  armed_when_ended=True)
+
+
+def _fed(dev: Device, *lines: str) -> Device:
+    ingest = TargetIngestor(pool=_Pool(), devices=_Devices({"COM23": dev}))
+    conn = _Conn("COM23")
+    ingest.attach(conn, LxveOSProtocol())
+    for line in lines:
+        conn.feed(line)
+    return dev
+
+
+def test_a_stop_said_after_the_connection_came_back_ends_what_was_running():
+    dev = _fed(_ended_running("the BLE keyboard", "the evil portal"), PORTAL_STOPPED.format(0))
+    assert dev.running_when_ended == ("the BLE keyboard",)
+    _fed(dev, KEYBOARD_STOPPED)
+    assert dev.running_when_ended == ()
+
+
+def test_a_start_said_after_the_connection_came_back_is_of_this_connection():
+    dev = _fed(_ended_running("the evil portal"), KEYBOARD_UP)
+    assert (dev.seen_running, dev.running_when_ended) == (("the BLE keyboard",),
+                                                          ("the evil portal",))
+
+
+# lxveos_cli.c:2947-2948, logged by ESP-IDF at info, coloured or not.
+STARTED = "I (412) lxveos_cli: LxveOS ready on 'bare_esp32_headless' (ui: headless, boot #7)."
+STARTED_COLOURED = "\x1b[0;32m" + STARTED + "\x1b[0m"
+
+
+def test_the_line_a_board_logs_once_a_boot_is_read_as_a_start():
+    for line in (STARTED, STARTED_COLOURED, "I (5) lxveos_cli: LxveOS ready on 'x' (ui: lcd, "
+                                            "boot #4294967295)."):
+        assert LxveOSProtocol().parse_line(line).event_type == "board_started", line
+
+
+def test_a_start_is_read_only_from_the_start_of_its_line():
+    for line in (f"  {STARTED:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff",
+                 f"  user='{STARTED}' pass='x'",
+                 "x " + STARTED, STARTED + " -40dB", STARTED.replace("I (", "W ("),
+                 STARTED.replace("lxveos_cli", "lxveos_evilportal"),
+                 STARTED.replace("boot #7", "boot #many")):
+        assert LxveOSProtocol().parse_line(line).event_type != "board_started", line
+
+
+def test_a_board_that_started_again_runs_nothing_and_has_said_nothing_of_its_gate():
+    dev = _ended_running("the evil portal")
+    _fed(dev, ARMED, KEYBOARD_UP, STARTED)
+    assert (dev.seen_running, dev.running_when_ended, dev.armed_when_ended) == ((), (), False)
+    assert (dev.arm_state, dev.arm_state_at, dev.arm_state_since) == ("", None, None)

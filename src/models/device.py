@@ -216,13 +216,26 @@ class Device:
         self.running_when_ended += tuple(
             name for name in self.seen_running if name not in self.running_when_ended)
         self.seen_running = ()
+        self._forget_gate()
+
+    def apply_board_started(self, data: dict) -> None:
+        """Absorb a parsed ``board_started`` event: the board started again. Nothing it ran goes
+        on, and its gate is what it says next."""
+        self.seen_running = self.running_when_ended = ()
+        self.armed_when_ended = False
+        self._forget_gate()
+
+    def _forget_gate(self) -> None:
         self.arm_state = ""
         self.arm_state_at = self.arm_state_since = self.attack_sent_at = None
         self.arm_window_s = None
 
     def apply_attack_seen(self, data: dict) -> None:
-        """Absorb a parsed ``attack_seen`` event: an attack the board started, or those it ended."""
-        running = tuple(name for name in self.seen_running if name not in data.get("stopped", ()))
+        """Absorb a parsed ``attack_seen`` event: an attack the board started, or those it ended,
+        in this connection or before it."""
+        stopped = data.get("stopped", ())
+        self.running_when_ended = tuple(n for n in self.running_when_ended if n not in stopped)
+        running = tuple(name for name in self.seen_running if name not in stopped)
         started = data.get("started")
         if started and started not in running:
             running += (started,)

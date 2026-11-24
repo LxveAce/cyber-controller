@@ -746,27 +746,125 @@ def test_a_board_disarmed_again_leaves_the_lamp(ws, waits):
     assert (state["armed"], state["armed_boards"]) == (False, [])
 
 
-@pytest.mark.parametrize("said", ["safe", "tx_disabled", "?"])
-def test_a_board_that_says_anything_but_armed_or_pending_is_not_named(ws, said):
+@pytest.mark.parametrize("said", ["safe", "tx_disabled"])
+def test_a_board_that_says_it_is_safe_or_cannot_transmit_is_not_named(ws, said):
     board = ws.lxveos()
     ws.start()
     board.emit(f"arm state: {said}")
 
     state = safety(ws)
 
-    assert (state["armed"], state["armed_boards"]) == (False, [])
+    assert (state["armed"], state["sure"], state["armed_boards"], state["not_known"]) == (
+        False, True, [], [])
 
 
-def test_a_board_whose_connection_ended_is_not_named(ws, waits):
+def not_known(port, why, words, **more):
+    return {"port": port, "why": why, "words": words, **more}
+
+
+def test_a_connected_board_that_has_not_said_its_state_is_not_known(ws):
+    ws.lxveos()
+    ws.start()
+
+    state = safety(ws)
+
+    assert (state["armed"], state["sure"], state["armed_boards"]) == (True, False, [])
+    assert state["not_known"] == [not_known(
+        "COM7", "not_said", "COM7 has not said whether it is armed since it was connected. "
+                            "Ask it.")]
+
+
+STATUS = ("LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0.1.0-m0 "
+          "panel=none caps=0x007 ops=12/3/6 ops_attach=0 heap=184988 arm={} tx=1")
+
+
+def test_a_board_that_said_a_word_the_app_does_not_know_is_not_known(ws):
+    # lxveos_arm.c:44: the firmware's own word for a state it cannot name.
+    board = ws.lxveos()
+    ws.start()
+    board.emit(STATUS.format("?"))
+
+    state = safety(ws)
+
+    assert (state["armed"], state["sure"], state["armed_boards"]) == (True, False, [])
+    assert state["not_known"] == [not_known(
+        "COM7", "not_said", "COM7 said a state this app does not know. Ask it.")]
+
+
+def test_a_board_whose_firmware_has_no_arm_gate_is_not_named(ws):
+    ws.board("COM8", "marauder")
+    ws.start()
+
+    state = safety(ws)
+
+    assert (state["armed"], state["sure"], state["not_known"]) == (False, True, [])
+
+
+def test_a_board_that_says_its_state_is_known_again(ws, waits):
+    ws.lxveos()
+    ws.start()
+    assert safety(ws)["sure"] is False
+
+    step(ws, "status")
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+
+
+ENDED_ARMED = "COM7 said it was armed when its connection ended. The app cannot see it now."
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_a_board_whose_connection_ended_while_it_said_armed_is_not_known(ws, waits, end):
     ws.lxveos()
     ws.start()
     step(ws, "request")
     step(ws, "confirm", code=CODE)
-    ws.dm.close_connection("COM7", owner="web")
+    end(ws)
 
     state = safety(ws)
 
-    assert (state["armed"], state["armed_boards"]) == (False, [])
+    assert (state["armed"], state["sure"], state["armed_boards"]) == (True, False, [])
+    assert state["not_known"] == [not_known("COM7", "ended_armed", ENDED_ARMED)]
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_a_board_whose_connection_ended_while_it_said_safe_is_not_named(ws, waits, end):
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+    end(ws)
+
+    state = safety(ws)
+
+    assert (state["armed"], state["sure"], state["not_known"]) == (False, True, [])
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_a_board_that_ended_armed_is_asked_again_once_it_is_connected_again(ws, waits, end):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    end(ws)
+    ws.connect()
+
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_said"]
+    step(ws, "status")
+    state = safety(ws)
+    assert (state["sure"], [b["state"] for b in state["armed_boards"]]) == (True, ["armed"])
+
+
+def test_a_board_taken_out_of_the_list_takes_its_entry_with_it(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    closed(ws)
+    assert safety(ws)["sure"] is False
+
+    ws.dm.remove_device("COM7")
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
 
 
 PORTAL_UP = ('evil-portal up: OPEN AP "MyNet" — captive login at http://192.168.4.1/  (armed)')
@@ -821,15 +919,116 @@ def test_each_board_with_attacks_still_running_is_named_with_them(ws, waits):
         {"port": "COM8", "what": ["the evil portal"]}]
 
 
-def test_a_board_whose_connection_ended_is_not_named_as_still_running(ws, waits):
+ENDED_RUNNING = ("COM7 was running the evil portal when its connection ended, and the app did "
+                 "not see it stop. It may still be sending. ")
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_an_attack_running_when_the_connection_ended_is_not_known(ws, waits, end):
     board = ws.lxveos()
     ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
     board.emit(PORTAL_UP)
-    ws.dm.close_connection("COM7", owner="web")
+    step(ws, "disarm")
+    end(ws)
 
     state = safety(ws)
 
-    assert (state["armed"], state["still_running"]) == (False, [])
+    assert (state["armed"], state["sure"], state["still_running"]) == (True, False, [])
+    assert state["not_known"] == [not_known(
+        "COM7", "ended_running", ENDED_RUNNING + "Stop it at the board, or connect it again.",
+        what=["the evil portal"])]
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_an_attack_running_when_the_connection_ended_is_not_known_when_it_is_back(ws, waits,
+                                                                               end):
+    # A disarm leaves a portal running, and a connection that ends sees no stop.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+    end(ws)
+    ws.connect()
+    step(ws, "status")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["sure"], state["still_running"]) == (True, False, [])
+    assert state["not_known"] == [not_known(
+        "COM7", "ended_running", ENDED_RUNNING + "Stop it from its terminal.",
+        what=["the evil portal"])]
+    assert arm_state(ws).get_json()["state"] == "safe"
+
+
+def test_several_attacks_running_when_the_connection_ended_are_all_named(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+    board.emit(PORTAL_UP)
+    closed(ws)
+
+    [entry] = safety(ws)["not_known"]
+
+    assert entry["what"] == ["the BLE keyboard", "the evil portal"]
+    assert entry["words"] == (
+        "COM7 was running the BLE keyboard and the evil portal when its connection ended, and "
+        "the app did not see them stop. It may still be sending. Stop them at the board, or "
+        "connect it again.")
+
+
+def test_an_attack_the_board_says_it_stopped_once_it_is_back_is_no_longer_named(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+    board.emit(PORTAL_UP)
+    closed(ws)
+    back = ws.connect()
+
+    back.emit("evil-portal stopped (0 credential(s) captured)")
+    assert [entry["what"] for entry in safety(ws)["not_known"]] == [["the BLE keyboard"]]
+    back.emit("badble stopped")
+    step(ws, "status")
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+
+
+# lxveos_cli.c:2947-2948, as ESP-IDF logs it at info.
+STARTED = "I (412) lxveos_cli: LxveOS ready on 'bare_esp32_headless' (ui: headless, boot #7)."
+
+
+def test_a_board_that_started_again_runs_nothing_and_has_not_said_its_state(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    closed(ws)
+    back = ws.connect()
+    back.emit(KEYBOARD_UP)
+
+    back.emit(STARTED)
+
+    state = safety(ws)
+    assert (state["still_running"], state["armed_boards"]) == ([], [])
+    assert state["not_known"] == [not_known(
+        "COM7", "not_said", "COM7 has not said whether it is armed since it was connected. "
+                            "Ask it.")]
+    assert arm_state(ws).get_json()["words"] == UNKNOWN_WORDS
+
+
+def test_a_board_that_started_again_forgets_the_word_it_said_before(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    board.emit(STARTED)
+
+    assert arm_state(ws).get_json()["state"] == ""
+    assert safety(ws)["sure"] is False
 
 
 # -- an attack sent keeps the board armed -----------------------------------------------------

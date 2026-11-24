@@ -3107,24 +3107,21 @@ def create_app(
     @requires_auth
     def api_safety_state():
         """What the SAFE lamp and the unlock panel show. ``armed`` is true while an enabled rule
-        can send a dangerous command on its own, a connected board says it is armed, or the app
-        saw an attack start on a connected board and not stop. ``armed_boards`` lists the
-        connected boards that say they are armed or wait for their arm code, ``still_running``
-        those attacks, which a disarm does not end. ``gates`` lists the boards waiting at a Dead
-        Man's Switch prompt, with what each printed."""
+        can send a dangerous command on its own, a connected board says it is armed, the app
+        saw an attack start on a connected board and not stop, or the app is not ``sure``.
+        ``armed_boards`` lists the connected boards that say they are armed or wait for their
+        arm code, ``still_running`` those attacks, which a disarm does not end, and
+        ``not_known`` each board the app cannot be sure of, with why in words. ``gates`` lists
+        the boards waiting at a Dead Man's Switch prompt, with what each printed."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
-        now = time.monotonic()
-        said = [(d.port, arm_gate.view(d, now)) for d in device_manager.list_connected()]
-        armed_boards = [{"port": port, "state": view["state"], "age_s": view["age_s"]}
-                        for port, view in said if view["state"] in ("armed", "pending")]
-        still_running = [{"port": port, "what": view["seen_running"]}
-                         for port, view in said if view["seen_running"]]
-        armed = (bool(armed_rules) or any(b["state"] == "armed" for b in armed_boards)
-                 or bool(still_running))
-        return jsonify({"armed": armed, "armed_rules": armed_rules, "gates": gates,
-                        "armed_boards": armed_boards, "still_running": still_running})
+        boards = arm_gate.lamp(device_manager.list_devices(), time.monotonic())
+        sure = not boards["not_known"]
+        armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
+                 or bool(boards["still_running"]) or not sure)
+        return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+                        **boards})
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth

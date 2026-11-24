@@ -97,9 +97,9 @@ def test_which_firmware_arms():
 
 # ── the view ──
 
-def _board(state: str = "", at: float | None = None, **fields) -> Device:
+def _board(state: str = "", at: float | None = None, port: str = "COM23", **fields) -> Device:
     """A board that said *state* at *at*, and began it then."""
-    return Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=at,
+    return Device(port=port, firmware="lxveos", arm_state=state, arm_state_at=at,
                   arm_state_since=at, **fields)
 
 
@@ -333,3 +333,76 @@ def test_an_attack_before_the_board_was_armed_again_does_not_count(ticks):
 
     assert arm_gate.view(dev, now=219.9)["words"] == ARMED
     assert arm_gate.view(dev, now=220.0)["words"] == ARMED_STALE
+
+
+# ── what the lamp cannot be sure of ──
+
+NOT_SAID = "COM23 has not said whether it is armed since it was connected. Ask it."
+
+
+def test_a_connected_board_that_has_not_said_its_state_is_not_known():
+    assert arm_gate.not_known(_board(connected=True)) == {
+        "port": "COM23", "why": "not_said", "words": NOT_SAID}
+
+
+def test_a_connected_board_that_said_a_word_the_app_does_not_know_is_not_known():
+    assert arm_gate.not_known(_board("?", 1.0, connected=True)) == {
+        "port": "COM23", "why": "not_said",
+        "words": "COM23 said a state this app does not know. Ask it."}
+
+
+@pytest.mark.parametrize("state", ["safe", "pending", "armed", "tx_disabled"])
+def test_a_connected_board_that_said_a_known_word_is_known(state):
+    assert arm_gate.not_known(_board(state, 1.0, connected=True)) is None
+
+
+def test_a_board_whose_firmware_has_no_gate_is_known():
+    assert arm_gate.not_known(Device(port="COM3", firmware="marauder", connected=True)) is None
+    assert arm_gate.not_known(Device(port="COM3", connected=True)) is None
+
+
+def test_a_board_that_is_not_connected_and_ended_with_nothing_is_known():
+    assert arm_gate.not_known(_board()) is None
+    assert arm_gate.not_known(_board("safe", 1.0)) is None
+
+
+def test_a_board_whose_connection_ended_armed():
+    assert arm_gate.not_known(_board(armed_when_ended=True)) == {
+        "port": "COM23", "why": "ended_armed",
+        "words": "COM23 said it was armed when its connection ended. The app cannot see it now."}
+
+
+def test_a_board_that_ended_armed_and_is_back_is_asked_again():
+    dev = _board(armed_when_ended=True, connected=True)
+    assert arm_gate.not_known(dev)["why"] == "not_said"
+    dev.arm_state = "safe"
+    assert arm_gate.not_known(dev) is None
+
+
+@pytest.mark.parametrize("connected, advice", [
+    (False, "Stop it at the board, or connect it again."), (True, "Stop it from its terminal.")])
+def test_an_attack_running_when_a_connection_ended_comes_first(connected, advice):
+    dev = _board("safe", 1.0, armed_when_ended=True, connected=connected,
+                 running_when_ended=("the evil portal",))
+    assert arm_gate.not_known(dev) == {
+        "port": "COM23", "why": "ended_running", "what": ["the evil portal"],
+        "words": "COM23 was running the evil portal when its connection ended, and the app did "
+                 "not see it stop. It may still be sending. " + advice}
+
+
+def test_the_lamp_names_each_board_by_what_the_app_knows_of_it():
+    boards = [
+        _board("armed", 100.0, port="COM1", connected=True),
+        _board("pending", 100.0, port="COM2", connected=True),
+        _board("safe", 100.0, port="COM3", connected=True, seen_running=("the evil portal",)),
+        _board(port="COM4", connected=True),
+        _board("armed", 100.0, port="COM5"),
+        _board(port="COM6", armed_when_ended=True),
+        _board("safe", 100.0, port="COM7"),
+    ]
+    lamp = arm_gate.lamp(boards, now=101.0)
+    assert lamp["armed_boards"] == [{"port": "COM1", "state": "armed", "age_s": 1.0},
+                                    {"port": "COM2", "state": "pending", "age_s": 1.0}]
+    assert lamp["still_running"] == [{"port": "COM3", "what": ["the evil portal"]}]
+    assert [(e["port"], e["why"]) for e in lamp["not_known"]] == [("COM4", "not_said"),
+                                                                 ("COM6", "ended_armed")]

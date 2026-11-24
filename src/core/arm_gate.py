@@ -14,6 +14,7 @@ an attack the app sent while the board was armed starts its 2 minutes again.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from src.core import safety
 from src.models.device import Device
@@ -51,6 +52,16 @@ SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
 # the same: the board refuses it itself, and what the app last heard can be old.
 NOT_ARMED = "The board last said {}. It refuses attacks until it is armed."
 NOT_SAID = "The board has not said whether it is armed. It refuses attacks until it is armed."
+# Why the lamp cannot be sure of a board. The status line says the state and no more, not what
+# runs (lxveos_cli.c:200-212), and the board may be armed by more than the console the app holds.
+NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask it."
+SAID_UNKNOWN = "{} said a state this app does not know. Ask it."
+ENDED_ARMED = "{} said it was armed when its connection ended. The app cannot see it now."
+ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did not see {} stop. "
+                 "It may still be sending. {}")
+STOP_AWAY = "Stop {} at the board, or connect it again."
+STOP_HERE = "Stop {} from its terminal."
+_KNOWN = ("safe", "pending", "armed", "tx_disabled")
 
 
 def not_armed(state: str) -> str:
@@ -109,8 +120,7 @@ def view(device: Device, now: float) -> dict:
     words = _words(device.arm_state, since, _age(_armed_from(device), now),
                    device.arm_window_s or CONFIRM_WINDOW_S)
     if running and device.arm_state:
-        names = running[0] if len(running) == 1 else f"{', '.join(running[:-1])} and {running[-1]}"
-        words += " " + SEEN_RUNNING.format(names, "it" if len(running) == 1 else "them")
+        words += " " + SEEN_RUNNING.format(_names(running), _it(running))
     return {
         "supports_arm": supports_arm(device.firmware),
         "state": device.arm_state,
@@ -120,6 +130,53 @@ def view(device: Device, now: float) -> dict:
         "seen_running": list(running),
         "words": words,
     }
+
+
+def _names(running: tuple[str, ...]) -> str:
+    return running[0] if len(running) == 1 else f"{', '.join(running[:-1])} and {running[-1]}"
+
+
+def _it(running: tuple[str, ...]) -> str:
+    return "it" if len(running) == 1 else "them"
+
+
+def not_known(device: Device) -> dict | None:
+    """Why the app cannot be sure whether *device* is armed or sending, or None when it can.
+    ``why`` is ``ended_running`` (its connection ended while the app saw an attack run, and no
+    line said it stopped), ``ended_armed`` (its connection ended while it said armed) or
+    ``not_said`` (connected, and it has not said in this connection a state the app knows)."""
+    port, running = device.port, device.running_when_ended
+    if running:
+        advice = (STOP_HERE if device.connected else STOP_AWAY).format(_it(running))
+        return {"port": port, "why": "ended_running", "what": list(running),
+                "words": ENDED_RUNNING.format(port, _names(running), _it(running), advice)}
+    if not device.connected:
+        if device.armed_when_ended:
+            return {"port": port, "why": "ended_armed", "words": ENDED_ARMED.format(port)}
+        return None
+    if supports_arm(device.firmware) and device.arm_state not in _KNOWN:
+        said = SAID_UNKNOWN if device.arm_state else NOT_SAID_YET
+        return {"port": port, "why": "not_said", "words": said.format(port)}
+    return None
+
+
+def lamp(devices: Iterable[Device], now: float) -> dict:
+    """What the SAFE lamp says of *devices* as of *now*: the connected boards that say they are
+    armed or wait for their code, what the app saw start on a connected board and not stop, and
+    each board the app cannot be sure of (:func:`not_known`)."""
+    armed_boards, still_running, unsure = [], [], []
+    for device in devices:
+        if device.connected:
+            said = view(device, now)
+            if said["state"] in ("armed", "pending"):
+                armed_boards.append(
+                    {"port": device.port, "state": said["state"], "age_s": said["age_s"]})
+            if said["seen_running"]:
+                still_running.append({"port": device.port, "what": said["seen_running"]})
+        entry = not_known(device)
+        if entry is not None:
+            unsure.append(entry)
+    return {"armed_boards": armed_boards, "still_running": still_running, "not_known": unsure}
 
 
 def _words(state: str, since: float | None, idle: float | None, window: int) -> str:
