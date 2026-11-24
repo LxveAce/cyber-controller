@@ -2,15 +2,16 @@
 
 The esptool path of the flash engine with the real download functions under it. The board and
 the firmware's release are stood in for, and so is GitHub (``tests/github_stand_in.py``): no
-esptool is started, no port is opened and nothing is fetched. A kept copy for a flash without
-the network lies ready in every test, and a refused download must not take it.
+esptool is started, no port is opened and nothing is fetched. A copy of the build that a flash
+on an earlier day kept lies ready in every test, with its record, and a refused download must
+not take it.
 """
 from __future__ import annotations
 
 import errno
 import hashlib
-import os
 import shutil
+import urllib.error
 from pathlib import Path
 
 import conftest
@@ -59,25 +60,28 @@ class Core:
         return "0x0"
 
     def flash_assets(self, port, chip, app_path, on_line, **options):
-        self.written.append(os.path.basename(app_path))
+        self.written.append(Path(app_path).read_bytes())
         return 0
 
-    flash_local = flash_assets
+
+KEPT = b"\xe9" + b"A KEPT COPY" * 8
 
 
 class Flash:
-    """One flash of a build, with a kept copy lying ready."""
+    """One flash of a build, with a copy of fw.bin that an earlier flash kept lying ready."""
 
     def __init__(self, monkeypatch, tmp_path, a_build: dict):
-        self.core, self.kept_copy, self.said = Core(a_build), Core(a_build), []
-        monkeypatch.setattr(flash_core, "get_profile",
-                            lambda core_id: self.kept_copy if core_id == "custom" else self.core)
-        self.copy = tmp_path / "kept-for-a-flash-without-the-network.bin"
-        self.copy.write_bytes(b"\xe9" + b"A KEPT COPY" * 8)
+        self.core, self.said = Core(a_build), []
+        monkeypatch.setattr(flash_core, "get_profile", lambda core_id: self.core)
+        # Written with the plain file functions: a test stands in for the store's.
+        kept = Path(downloads.folder(), "fw.bin")
+        kept.write_bytes(KEPT)
+        Path(f"{kept}.meta").write_text("".join(f"{line}\n" for line in (
+            f"address={FILE}", f"sha256={hashlib.sha256(KEPT).hexdigest()}", f"size={len(KEPT)}",
+            "fetched=20261120_140300", "firmware=marauder", "release=v0", "build=fw.bin")))
 
     def outcome(self) -> FlashOutcome:
-        profile = FirmwareProfile(chip="auto", core_id="marauder",
-                                  offline_fallback_path=str(self.copy))
+        profile = FirmwareProfile(chip="auto", core_id="marauder")
         return FlashEngine().flash_outcome(
             PORT, profile, lambda percent, message: self.said.append((percent, message)))
 
@@ -90,7 +94,10 @@ def digest_of(content: bytes) -> str:
     return "sha256:" + hashlib.sha256(content).hexdigest()
 
 
-def no_room(path, how, **more):
+def no_room(path, how="r", **more):
+    """A disk that takes no more: what is on it can still be read."""
+    if "w" not in how:
+        return open(path, how, **more)
     raise OSError(errno.ENOSPC, "No space left on device", path)
 
 
@@ -153,9 +160,8 @@ def test_a_refused_download_ends_the_flash_with_its_words(monkeypatch, tmp_path,
 
     assert outcome == FlashOutcome(False, message=words, wrote=False, chip="esp32")
     assert flash.said[-1] == (0, words)
-    assert flash.core.written == [], "nothing was written to the board"
-    assert flash.kept_copy.written == [], "and the kept copy was not taken in its place"
-    assert not any("[vault]" in message for _percent, message in flash.said)
+    assert flash.core.written == [], "nothing was written, and no kept copy in its place"
+    assert not any("[kept]" in message for _percent, message in flash.said)
 
 
 def test_a_download_that_is_not_refused_is_written(monkeypatch, tmp_path):
@@ -165,21 +171,32 @@ def test_a_download_that_is_not_refused_is_written(monkeypatch, tmp_path):
     outcome = flash.outcome()
 
     assert outcome.ok and outcome.wrote and outcome.message == ""
-    assert flash.core.written == ["fw.bin"] and flash.kept_copy.written == []
+    assert flash.core.written == [BODY]
 
 
-def test_a_download_that_fails_for_another_reason_goes_on_to_the_kept_copy(monkeypatch, tmp_path):
-    serve(monkeypatch, {})
+def test_a_download_github_could_not_answer_goes_on_to_the_kept_copy(monkeypatch, tmp_path):
+    serve(monkeypatch, {FILE: urllib.error.URLError("the network is down")})
     flash = Flash(monkeypatch, tmp_path, build())
 
     outcome = flash.outcome()
 
     assert outcome.ok and outcome.wrote
+    assert flash.core.written == [KEPT]
+
+
+def test_a_download_github_does_not_have_takes_no_kept_copy(monkeypatch, tmp_path):
+    serve(monkeypatch, {})
+    flash = Flash(monkeypatch, tmp_path, build())
+
+    outcome = flash.outcome()
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", message=(
+        "Nothing was written. GitHub has no release of marauder at its address. The repository "
+        "may be private, or the release gone."))
     assert flash.core.written == []
-    assert flash.kept_copy.written == ["kept-for-a-flash-without-the-network.bin"]
 
 
-def test_a_download_that_fails_with_a_value_error_of_no_refusal_goes_on_to_the_kept_copy(
+def test_a_download_that_fails_with_a_value_error_of_no_refusal_takes_no_kept_copy(
         monkeypatch, tmp_path):
     import io
     import zipfile
@@ -192,9 +209,10 @@ def test_a_download_that_fails_with_a_value_error_of_no_refusal_goes_on_to_the_k
 
     outcome = flash.outcome()
 
-    assert outcome.ok and outcome.wrote
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", message=(
+        "Nothing was written. board.zip could not be downloaded: zip 'board.zip' has no member "
+        "named 'app.bin' (has: another.bin)"))
     assert flash.core.written == []
-    assert flash.kept_copy.written == ["kept-for-a-flash-without-the-network.bin"]
 
 
 def test_a_disk_that_is_full_when_the_file_is_closed_takes_no_kept_copy(monkeypatch, tmp_path):
@@ -216,8 +234,9 @@ def test_a_disk_that_is_full_when_the_file_is_closed_takes_no_kept_copy(monkeypa
             self.close()
 
     serve(monkeypatch, {FILE: BODY})
-    monkeypatch.setattr(downloads, "open", lambda path, how: FullWhenClosed(open(path, how)),
-                        raising=False)
+    monkeypatch.setattr(downloads, "open", lambda path, how="r", **more: (
+        FullWhenClosed(open(path, how)) if "w" in how else open(path, how, **more)),
+        raising=False)
     flash = Flash(monkeypatch, tmp_path, build())
 
     outcome = flash.outcome()
@@ -225,4 +244,4 @@ def test_a_disk_that_is_full_when_the_file_is_closed_takes_no_kept_copy(monkeypa
     words = ("Nothing was written. fw.bin could not be kept on this computer. The system said: "
              "No space left on device.")
     assert outcome == FlashOutcome(False, message=words, wrote=False, chip="esp32")
-    assert flash.core.written == [] and flash.kept_copy.written == []
+    assert flash.core.written == []

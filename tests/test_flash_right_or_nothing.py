@@ -7,13 +7,17 @@ opened and nothing is fetched.
 """
 from __future__ import annotations
 
+import hashlib
+import shutil
 import struct
+import urllib.error
 from pathlib import Path
 
 import pytest
 
-from src.core import flash_core, flash_engine, releases
+from src.core import downloads, flash_core, flash_engine, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from tests.github_stand_in import serve
 
 PORT = "PORT-OF-A-TEST"
 VERIFIED = ["Wrote 1052672 bytes (642318 compressed) at 0x00000000 in 9.6 seconds (877.2 kbit/s).",
@@ -562,18 +566,45 @@ def no_network(*_args, **_kwargs):
     raise releases.NotAsked(releases.NO_NETWORK, said="no network")
 
 
+REAL_DOWNLOAD = flash_core.download_variant_image
+SOMEONES = "https://github.com/someone/firmware/releases/download/v0/"
+API = "https://api.github.com/repos/someone/firmware/releases/latest"
+
+
+@pytest.fixture
+def no_kept_answer():
+    shutil.rmtree(releases._STORE.folder())
+    yield
+    shutil.rmtree(releases._STORE.folder())
+
+
+def github_cannot_be_asked(r, monkeypatch, tmp_path, step: str, image: bytes) -> None:
+    """GitHub cannot be asked at *step*, for the release or for the download of the build, and
+    a copy of fw_old_hardware.bin is kept with its record, as a flash on an earlier day left
+    it. GitHub's list was kept then too."""
+    r.core.builds = [{**build, "url": SOMEONES + build["name"]} for build in r.core.builds]
+    kept = tmp_path / "fw_old_hardware.bin"
+    kept.write_bytes(image)
+    downloads._write_record(str(kept), downloads.Record(
+        SOMEONES + kept.name, hashlib.sha256(image).hexdigest(), len(image), "20261120_140300",
+        firmware="marauder", release="v0", build=kept.name))
+    serve(monkeypatch, {API: b'{"tag_name": "v0"}'})
+    flash_core._github_latest(API)
+    offline = urllib.error.URLError("no network")
+    serve(monkeypatch, {API: offline, SOMEONES + kept.name: offline})
+    monkeypatch.setattr(flash_core, "download_variant_image", REAL_DOWNLOAD)
+    if step == "the release":
+        monkeypatch.setattr(r.core, "latest_release",
+                            lambda: (flash_core._github_latest(API)[0], r.core.builds))
+
+
 @pytest.mark.parametrize("step", ["the release", "the download"])
 def test_a_copy_kept_for_offline_use_is_held_against_the_board_before_it_is_written(
-        rig, monkeypatch, tmp_path, step):
-    kept = tmp_path / "kept.bin"
-    kept.write_bytes(merged(4))
+        rig, monkeypatch, tmp_path, no_kept_answer, step):
     r = rig(board=("esp32", 4))
-    if step == "the release":
-        monkeypatch.setattr(r.core, "latest_release", no_network)
-    else:
-        monkeypatch.setattr(flash_core, "download_variant_image", no_network)
+    github_cannot_be_asked(r, monkeypatch, tmp_path, step, merged(4))
 
-    outcome = r.flash(variant="fw_old_hardware.bin", offline_fallback_path=str(kept))
+    outcome = r.flash(variant="fw_old_hardware.bin")
 
     assert outcome.ok is False and outcome.wrote is False and "needs 16MB" in outcome.message
     assert r.core.written == []
@@ -889,15 +920,15 @@ def test_a_file_of_ones_own_is_erased_for_in_its_write(rig, tmp_path):
     assert r.core.options[0]["extra_args"] == ["--erase-all"]
 
 
-def test_a_copy_kept_for_offline_use_is_erased_for_in_its_write(rig, monkeypatch, tmp_path):
-    kept = tmp_path / "kept.bin"
-    kept.write_bytes(merged(2))
+def test_a_copy_kept_for_offline_use_is_erased_for_in_its_write(rig, monkeypatch, tmp_path,
+                                                                no_kept_answer):
     r = rig()
-    monkeypatch.setattr(r.core, "latest_release", no_network)
+    github_cannot_be_asked(r, monkeypatch, tmp_path, "the release", merged(2))
 
-    outcome = r.flash(erase_first=True, offline_fallback_path=str(kept))
+    outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 
-    assert outcome.ok and r.core.written == [(PORT, "esp32", "kept.bin")]
+    assert outcome.ok and r.core.written == [(PORT, "esp32", "fw_old_hardware.bin")]
+    assert outcome.message.startswith("Flashed the copy of fw_old_hardware.bin from release v0")
     assert r.core.options[0]["extra_args"] == ["--erase-all"]
 
 

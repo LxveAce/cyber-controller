@@ -22,7 +22,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, flash_core, flash_engine, releases
+from src.core import flash_core, flash_engine, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from tests.github_stand_in import Answer, asset, serve
 
@@ -173,7 +173,7 @@ def test_what_is_no_failure_of_github_is_no_refusal_of_it(monkeypatch, clock):
     serve(monkeypatch, {API: ValueError("not this")})
     with pytest.raises(ValueError, match="not this"):
         flash_core._github_latest(API)
-    assert releases.not_asked_for(ValueError("not this"), NOW) is None
+    assert releases.not_asked_for(ValueError("not this")) is None
 
 
 def test_nothing_is_sent_to_github_while_a_limit_holds(monkeypatch, clock):
@@ -250,14 +250,14 @@ RNODE = "RNode"
 ], ids=["limit", "no network", "server", "no release", "refused"])
 def test_a_flash_ends_in_the_words_of_why_github_gave_no_release(monkeypatch, clock, failure,
                                                                  words):
-    serve(monkeypatch, {API: failure})
+    github = serve(monkeypatch, {API: failure})
     outcome, said = flash_rnode(monkeypatch)
     message = f"Nothing was written. {words}"
     assert (outcome.ok, outcome.wrote, outcome.message, outcome.chip) == (
         False, False, message, "esp32s3")
     assert said[-1] == message
     assert not any("vault" in line for line in said)
-    assert sorted(Path(downloads.folder()).iterdir()) == []
+    assert github.asked == [API], "nothing was downloaded"
 
 
 def test_a_profile_that_cannot_find_its_builds_says_it_is_the_apps_fault(monkeypatch, clock):

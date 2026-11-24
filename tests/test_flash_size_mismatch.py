@@ -78,7 +78,7 @@ def test_no_warning_when_either_size_unknown():
 
 
 # ── flash_engine glue (covers BOTH the download and local_path merged flash paths) ────────────
-from src.core.flash_engine import FlashEngine  # noqa: E402
+from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 
 #: A merged image for a classic ESP32 whose bootloader declares 16MB: the header binds there.
 CLASSIC_16MB = flash_core.MergedImage(16, False, None)
@@ -271,57 +271,93 @@ def test_the_line_in_which_esptool_says_it_left_the_header_alone(line, kept):
     assert flash_core.header_was_kept(line) is kept
 
 
-import types  # noqa: E402
+class _KeptCore:
+    """A merged firmware whose build cannot be downloaded: GitHub cannot be reached for it. A
+    copy of it was kept by a flash on an earlier day. Its write prints what esptool prints for
+    a 4MB board."""
+
+    image_model = flash_core.IMAGE_MERGED
+    BUILD = {"name": "fw.bin", "chip": "esp32",
+             "url": "https://github.com/someone/firmware/releases/download/v0/fw.bin"}
+
+    def __init__(self):
+        self.written = []
+
+    def latest_release(self):
+        return ("v0", [self.BUILD])
+
+    def variants_for_chip(self, assets, chip):
+        return list(assets)
+
+    def has_boot_chain(self, chip):
+        return True
+
+    def support_files(self, chip, cache, on_line):
+        return None
+
+    def app_offset(self, chip):
+        return "0x0"
+
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        self.written.append(app_path)
+        on_line("Detected flash size: 4MB")
+        on_line("Hash of data verified.")
+        return 0
 
 
-def test_offline_vault_fallback_fails_on_size_mismatch(tmp_path, monkeypatch):
-    """The offline-vault fallback path (the 3rd merged-flash path) must ALSO fail on a size mismatch,
-    not report a clean 'Flash complete (offline vault)' on a board it will bootloop."""
-    blob = tmp_path / "cached.bin"
-    blob.write_bytes(b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x4F]) + b"\x00" * 64)  # 16MB header
+def _flash_a_kept_copy(tmp_path, monkeypatch, image: bytes):
+    """Flash the kept copy *image* to a board that did not say how large its flash is."""
+    import hashlib
+    import urllib.error
 
-    class FakeCustom:
-        image_model = flash_core.IMAGE_MERGED
+    from src.core import downloads
+    from tests.github_stand_in import serve
 
-        def flash_local(self, port, chip, path, on_line, baud=115200, extra_args=None):
-            on_line("Detected flash size: 4MB")  # what esptool prints for this 4MB board
-            on_line("Hash of data verified.")
-            return 0
-
-    monkeypatch.setattr(flash_core, "get_profile", lambda k: FakeCustom())
-    eng = FlashEngine()
-    prof = types.SimpleNamespace(offline_fallback_path=str(blob), baud=115200)
+    kept = tmp_path / "fw.bin"
+    kept.write_bytes(image)
+    downloads._write_record(str(kept), downloads.Record(
+        _KeptCore.BUILD["url"], hashlib.sha256(image).hexdigest(), len(image), "20261120_140300",
+        firmware="marauder", release="v0", build="fw.bin"))
+    serve(monkeypatch, {_KeptCore.BUILD["url"]: urllib.error.URLError("no network")})
+    core = _KeptCore()
+    monkeypatch.setattr(flash_core, "get_profile", lambda k: core)
+    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", None))
     lines: list[str] = []
     progress: list[tuple[int, str]] = []
-    ret = eng._flash_offline_fallback("COM_TEST", "esp32", prof,
-                                      lines.append, lambda p, m: progress.append((p, m)), "offline")
-    assert ret.ok is False
+
+    def said(percent, message):
+        lines.append(message)
+        progress.append((percent, message))
+
+    outcome = FlashEngine().flash_outcome(
+        "COM_TEST", FirmwareProfile(core_id="marauder", chip="esp32"), said)
+    return outcome, core, lines, progress
+
+
+def test_a_kept_copy_fails_on_size_mismatch(tmp_path, monkeypatch):
+    """A kept copy (the 3rd merged-flash path) must ALSO fail on a size mismatch, not report a
+    clean end on a board it will bootloop."""
+    outcome, core, lines, progress = _flash_a_kept_copy(
+        tmp_path, monkeypatch,
+        b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x4F]) + b"\x00" * 64)  # 16MB header
+    assert outcome.ok is False and len(core.written) == 1
     assert any("FLASH-SIZE MISMATCH" in ln for ln in lines)
-    # must NOT claim a clean offline-vault success on a board that will bootloop
-    assert not any(msg == "Flash complete (offline vault)" for _, msg in progress)
+    # must NOT claim a clean end on a board that will bootloop
+    assert not any(msg.startswith("Flashed the copy") for _, msg in progress)
     assert progress and "will not boot" in progress[-1][1]
 
 
-def test_offline_vault_fallback_clean_when_sizes_match(tmp_path, monkeypatch):
-    """A matching-size cached image still reports the normal offline-vault success (no false warning)."""
-    blob = tmp_path / "cached.bin"
-    blob.write_bytes(b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x2F]) + b"\x00" * 64)  # 4MB header
-
-    class FakeCustom:
-        image_model = flash_core.IMAGE_MERGED
-
-        def flash_local(self, port, chip, path, on_line, baud=115200, extra_args=None):
-            on_line("Detected flash size: 4MB")
-            return 0
-
-    monkeypatch.setattr(flash_core, "get_profile", lambda k: FakeCustom())
-    eng = FlashEngine()
-    prof = types.SimpleNamespace(offline_fallback_path=str(blob), baud=115200)
-    progress: list[tuple[int, str]] = []
-    ret = eng._flash_offline_fallback("COM_TEST", "esp32", prof,
-                                      lambda ln: None, lambda p, m: progress.append((p, m)), "offline")
-    assert ret.ok is True
-    assert progress[-1] == (100, "Flash complete (offline vault)")
+def test_a_kept_copy_ends_clean_when_sizes_match(tmp_path, monkeypatch):
+    """A matching-size kept copy still ends well and says it was the kept copy."""
+    outcome, core, _lines, progress = _flash_a_kept_copy(
+        tmp_path, monkeypatch,
+        b"\xFF" * 0x1000 + bytes([0xE9, 0x02, 0x02, 0x2F]) + b"\x00" * 64)  # 4MB header
+    assert outcome.ok is True and len(core.written) == 1
+    assert progress[-1][0] == 100
+    assert progress[-1][1].startswith("Flashed the copy of fw.bin from release v0, kept on this "
+                                      "computer on 2026-11-20 at 14:03.")
 
 
 # ── strip_reserved_extra_args: a profile must not override the --flash_size detect safeguard ───

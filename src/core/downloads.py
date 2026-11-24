@@ -17,6 +17,7 @@ functions that fetch and that decide are the flash core's (``flash_core.download
 from __future__ import annotations
 
 import contextlib
+import datetime
 import hashlib
 import io
 import os
@@ -82,6 +83,10 @@ class Said(NamedTuple):
     archive: str = ""
     #: The SHA-256 a profile pins the build to, in small letters.
     pin: str = ""
+    #: The firmware the build is of, by its id, the tag of its release, and the build's name.
+    firmware: str = ""
+    release: str = ""
+    build: str = ""
 
 
 class Record(NamedTuple):
@@ -99,6 +104,9 @@ class Record(NamedTuple):
     chip: str = ""
     label: str = ""
     archive: str = ""
+    firmware: str = ""
+    release: str = ""
+    build: str = ""
 
 
 class Address(str):
@@ -109,11 +117,16 @@ class Address(str):
 
     @classmethod
     def of(cls, build: dict) -> "Address":
+        """The address of *build*'s file. A build that names its firmware is noted as that
+        firmware's, of its release, by its name."""
         address = cls(build["url"] or "")
+        firmware = build.get("firmware") or ""
         address.said = Said(size=build.get("size"), digest=build.get("digest", ""),
                             updated_at=build.get("updated_at", ""),
                             chip=build.get("chip") or "", label=build.get("label") or "",
-                            pin=(build.get("sha256") or "").lower())
+                            pin=(build.get("sha256") or "").lower(), firmware=firmware,
+                            release=build.get("release") or "",
+                            build=build["name"] if firmware else "")
         return address
 
 
@@ -258,6 +271,42 @@ def fits(record: Record, address: str, said: Said, this_run: bool) -> bool:
     if said.size is not None and said.updated_at:
         return (record.size, record.updated_at) == (said.size, said.updated_at)
     return this_run
+
+
+def kept_for(record: Record, address: str, said: Said) -> bool:
+    """Whether the kept download that *record* speaks of is the one asked for at *address*,
+    with what is *said* of it, where GitHub cannot be asked and nothing is fetched. The file
+    itself still has to be its record's.
+
+    - A pinned file is its pin's.
+    - The file of a build, or a member taken out for one, names the same firmware and build. It
+      may be of an earlier release, and its record says which.
+    - Any other file, a boot file of a firmware's tree or a member asked for by the archive's
+      address, came from that address.
+    """
+    if said.pin:
+        return record.sha256 == said.pin
+    if said.build:
+        return (record.firmware, record.build) == (said.firmware, said.build)
+    return record.address == address
+
+
+def kept_on(record: Record) -> Optional[datetime.datetime]:
+    """When the download that *record* speaks of was kept, as this computer's clock showed it,
+    or None where the record does not say it in the way it is written."""
+    try:
+        return datetime.datetime.strptime(record.fetched, "%Y%m%d_%H%M%S")
+    except ValueError:
+        return None
+
+
+class NotKept(Exception):
+    """No kept download is the one asked for, where nothing is fetched: none is kept that fits
+    (``kept_for``), or the one that fits has *changed*: its bytes are not its record's."""
+
+    def __init__(self, name: str, changed: bool = False) -> None:
+        super().__init__(name, changed)
+        self.name, self.changed = name, changed
 
 
 def _on_disk(name: str, do: Callable, *what):
@@ -435,7 +484,8 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         if size > _room(path, arriving):
             raise Refused(_over_the_whole(name))
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
-                        said.digest, said.updated_at, said.chip, said.label, said.archive)
+                        said.digest, said.updated_at, said.chip, said.label, said.archive,
+                        said.firmware, said.release, said.build)
         if recorded:
             _on_disk(name, _write_record, arriving, record)
         _on_disk(name, _put_in_place, arriving, path, recorded)

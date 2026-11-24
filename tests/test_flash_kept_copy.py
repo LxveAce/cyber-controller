@@ -1,0 +1,485 @@
+"""When GitHub cannot be asked, a flash writes the kept copy of the build that was asked for.
+
+The esptool path with the real profiles of RNode and Marauder, the real lookup of a release and
+the real store of downloads. GitHub is stood in for (``tests/github_stand_in.py``), and so are
+the board and esptool: no tool is started, no port is opened and nothing is fetched. The
+stand-in for esptool reads the files it is handed when it is started, as esptool does.
+
+A kept copy is written only where GitHub cannot be asked: a limit, no network, a server that
+cannot answer. It is the copy whose record names the same firmware and build, held against the
+SHA-256 of its record, with its boot files of the same archive or of the address asked for.
+Anything else ends the flash with nothing written.
+"""
+from __future__ import annotations
+
+import email.message
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import urllib.error
+import zipfile
+from pathlib import Path
+
+import conftest
+import pytest
+
+from src.core import downloads, flash_core, releases
+from src.core.flash_engine import FirmwareProfile, FlashEngine
+from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes
+from tests.github_stand_in import Answer, asset, serve
+
+PORT = "PORT-OF-A-TEST"
+RNODE_API = "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest"
+MARAUDER_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
+TREE = "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/{branch}/FlashFiles/"
+VERIFIED = ["Wrote 1052672 bytes (642318 compressed) at 0x00010000 in 9.6 seconds.",
+            "Hash of data verified."]
+OFFLINE = urllib.error.URLError("the network is down")
+NO_NETWORK = "GitHub could not be reached. The system said: the network is down."
+CHECK = "Check the connection and flash again."
+
+
+@pytest.fixture(autouse=True)
+def empty_stores(monkeypatch, tmp_path):
+    for folder in (downloads.folder(), releases._STORE.folder()):
+        assert Path(conftest.TEST_HOME).resolve() in Path(folder).resolve().parents, folder
+        shutil.rmtree(folder)
+    a_new_run(monkeypatch)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+
+def a_new_run(monkeypatch) -> None:
+    """What a run of the app keeps in memory is gone when it starts again."""
+    flash_core._downloaded_paths.clear()
+    monkeypatch.setattr(releases, "_held_until", 0.0)
+
+
+def archive(**members: bytes) -> bytes:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        for name, content in members.items():
+            z.writestr(zipfile.ZipInfo(name, date_time=(2026, 4, 24, 8, 51, 44)), content)
+    return packed.getvalue()
+
+
+def refusal(status: int, **named) -> urllib.error.HTTPError:
+    headers = email.message.Message()
+    for name, value in named.items():
+        headers[name.replace("_", "-")] = str(value)
+    return urllib.error.HTTPError("https://api.github.com/", status, "refused", headers, None)
+
+
+class Esptool:
+    """esptool, stood in for: each start notes the files it was handed by their places, with
+    their bytes as they were when it started."""
+
+    def __init__(self, monkeypatch):
+        self.handed: list[dict] = []
+        monkeypatch.setattr(flash_core, "_run_stream", self.run)
+
+    def run(self, argv, on_line):
+        self.handed.append({place: Path(path).read_bytes()
+                            for place, path in zip(argv, argv[1:])
+                            if place.startswith("0x") and os.path.isfile(path)})
+        for line in VERIFIED:
+            on_line(line)
+        return 0
+
+
+def a_board(monkeypatch, chip: str, flash_mb: int = 8) -> None:
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board(chip, flash_mb))
+
+
+def flash(name: str, core_id: str, **profile):
+    said = []
+    outcome = FlashEngine().flash_outcome(
+        PORT, FirmwareProfile(name=name, core_id=core_id, **profile),
+        lambda percent, message: said.append(message))
+    return outcome, said
+
+
+# -- RNode: one archive a board, with its boot chain in it ----------------------------------------
+
+RNODE_ZIP = "rnode_firmware_t3s3.zip"
+RNODE_APP = "rnode_firmware_t3s3_rnode_firmware_t3s3.bin"
+
+
+def rnode_files(tag: str) -> dict:
+    return {"rnode_firmware_t3s3.bin": esp_image_bytes(kind="app", chip_id=9, flash_size_code=2)
+            + f"the app of {tag}".encode(),
+            "rnode_firmware_t3s3.bootloader": f"the bootloader of {tag}".encode(),
+            "rnode_firmware_t3s3.partitions": f"the table of {tag}".encode(),
+            "rnode_firmware_t3s3.boot_app0": f"boot_app0 of {tag}".encode(),
+            "console_image.bin": f"the console of {tag}".encode()}
+
+
+def written_rnode(tag: str) -> dict:
+    files = rnode_files(tag)
+    return {"0x0": files["rnode_firmware_t3s3.bootloader"],
+            "0x8000": files["rnode_firmware_t3s3.partitions"],
+            "0xe000": files["rnode_firmware_t3s3.boot_app0"],
+            "0x210000": files["console_image.bin"],
+            "0x10000": files["rnode_firmware_t3s3.bin"]}
+
+
+def rnode_address(tag: str) -> str:
+    return f"https://github.com/markqvist/RNode_Firmware/releases/download/{tag}/{RNODE_ZIP}"
+
+
+def rnode_release(tag: str, **more) -> dict:
+    """What GitHub answers for RNode's release *tag*: its list, and its archive."""
+    body = archive(**{**rnode_files(tag), **more})
+    listed = {"tag_name": tag, "assets": [asset(RNODE_ZIP, body, repo="markqvist/RNode_Firmware",
+                                               tag=tag)]}
+    return {RNODE_API: json.dumps(listed).encode(), rnode_address(tag): body}
+
+
+def flash_rnode(monkeypatch):
+    a_board(monkeypatch, "esp32s3")
+    return flash("RNode", "rnode")
+
+
+def rnode_was_flashed_once(monkeypatch, tag: str = "1.86") -> Esptool:
+    serve(monkeypatch, rnode_release(tag))
+    esptool = Esptool(monkeypatch)
+    outcome, _said = flash_rnode(monkeypatch)
+    assert outcome.ok and esptool.handed == [written_rnode(tag)]
+    return esptool
+
+
+def kept_on(name: str) -> str:
+    when = downloads.kept_on(downloads.record_of(os.path.join(downloads.folder(), name)))
+    return f"{when:%Y-%m-%d} at {when:%H:%M}"
+
+
+def test_rnode_is_flashed_from_its_kept_copy_in_a_later_run_and_says_which(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    a_new_run(monkeypatch)
+    github = serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    message = (f"Flashed the copy of {RNODE_ZIP} from release 1.86, kept on this computer on "
+               f"{kept_on(RNODE_APP)}. {NO_NETWORK}")
+    assert (outcome.ok, outcome.wrote, outcome.verified, outcome.message) == (
+        True, True, True, message)
+    assert said[-1] == message
+    assert esptool.handed == [written_rnode("1.86")]
+    assert github.asked == [RNODE_API], "nothing but the release was asked for"
+
+
+@pytest.mark.parametrize("cannot", [
+    refusal(429, Retry_After=120), refusal(403, X_RateLimit_Remaining=0), OFFLINE, refusal(502),
+    TimeoutError("timed out")],
+    ids=["limit", "used up", "no network", "server", "a time-out"])
+def test_every_way_github_cannot_be_asked_takes_the_kept_copy(monkeypatch, cannot):
+    rnode_was_flashed_once(monkeypatch)
+    a_new_run(monkeypatch)
+    serve(monkeypatch, {RNODE_API: cannot})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok and outcome.message.startswith(f"Flashed the copy of {RNODE_ZIP}")
+    assert esptool.handed == [written_rnode("1.86")]
+
+
+@pytest.mark.parametrize("failure, words", [
+    (refusal(404), "GitHub has no release of RNode at its address. The repository may be "
+                   "private, or the release gone."),
+    (refusal(401), "GitHub refused to give the latest release of RNode (HTTP 401)."),
+    (Answer(b"", declares=4 * MIB + 1),
+     "GitHub's answer is 5 MB, and the app takes a download of 4 MB at most."),
+    (Answer(b'{"tag_name": "1.87"}', declares=40),
+     "The download of GitHub's answer ended early. Try again."),
+    (json.dumps({"assets": []}).encode(), "GitHub's answer for RNode names no release."),
+], ids=["no release", "refused", "too long", "ended early", "no tag"])
+def test_a_refusal_that_is_not_a_failure_to_ask_takes_no_kept_copy(monkeypatch, failure, words):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: failure})
+    esptool = Esptool(monkeypatch)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (
+        False, False, f"Nothing was written. {words}")
+    assert esptool.handed == [] and not any("[kept]" in line for line in said)
+
+
+def test_a_profile_that_cannot_find_its_builds_takes_no_kept_copy(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    monkeypatch.setitem(flash_core.get_profile("rnode").cfg["resolver_params"]["per_board_zip"],
+                        "boards", [{"board": "t3s3"}])
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == ("Nothing was written. The profile of RNode cannot find its "
+                               "builds: 'chip'. That is a fault of the app, not of the board.")
+    assert esptool.handed == []
+
+
+def test_without_a_kept_answer_nothing_is_written(monkeypatch):
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (
+        False, False, f"Nothing was written. {NO_NETWORK} {CHECK}")
+    assert esptool.handed == []
+
+
+def test_with_the_list_kept_and_no_copy_of_the_build_nothing_is_written(monkeypatch):
+    serve(monkeypatch, rnode_release("1.86"))
+    with releases.asking(releases.PICKER_SECONDS):
+        flash_core._github_latest(RNODE_API)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, False, (
+        f"Nothing was written. {NO_NETWORK} {CHECK} No copy of {RNODE_ZIP} is kept on this "
+        "computer."))
+    assert esptool.handed == []
+
+
+def test_a_kept_copy_whose_bytes_changed_is_not_written(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    kept = Path(downloads.folder(), RNODE_APP)
+    kept.write_bytes(kept.read_bytes() + b"and one more byte")
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, False, (
+        f"Nothing was written. The copy of {RNODE_ZIP} kept on this computer has changed. Its "
+        "SHA-256 differs. Delete it, and flash again when GitHub can be asked."))
+    assert esptool.handed == []
+
+
+@pytest.mark.parametrize("field, value", [("firmware", "rnode_nrf"), ("build", "other.zip"),
+                                          ("fetched", "yesterday")],
+                         ids=["another firmware", "another build", "no time"])
+def test_a_file_of_that_name_kept_for_another_firmware_or_build_is_not_written(monkeypatch, field,
+                                                                               value):
+    rnode_was_flashed_once(monkeypatch)
+    meta = Path(downloads.folder(), RNODE_APP + ".meta")
+    noted = dict(line.split("=", 1) for line in meta.read_text().splitlines())
+    noted[field] = value
+    meta.write_text("".join(f"{key}={line}\n" for key, line in noted.items()))
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message.endswith(f"No copy of {RNODE_ZIP} is kept on this computer.")
+    assert esptool.handed == []
+
+
+def test_the_boot_chain_comes_out_of_the_archive_the_kept_app_came_out_of(monkeypatch):
+    """GitHub lists a newer release, and its archive cannot be fetched. The app of the release
+    before is kept, and so is its boot chain: the board gets the two of one release."""
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    a_new_run(monkeypatch)
+    newer = rnode_release("1.87")
+    newer[rnode_address("1.87")] = refusal(503)
+    github = serve(monkeypatch, newer)
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok and esptool.handed == [written_rnode("1.86")]
+    assert outcome.message == (
+        f"Flashed the copy of {RNODE_ZIP} from release 1.86, kept on this computer on "
+        f"{kept_on(RNODE_APP)}. GitHub could not answer just now (HTTP 503).")
+    assert github.asked == [RNODE_API, rnode_address("1.87")]
+
+
+def test_a_boot_chain_taken_out_of_another_archive_than_the_app_is_not_written(monkeypatch):
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    serve(monkeypatch, rnode_release("1.87"))
+    monkeypatch.setattr(flash_core, "read_partition_table",
+                        lambda port, chip, on_line, folder: binary_partition_table(8 * MIB))
+    outcome, _said = flash("RNode", "rnode", flash_mode="app")
+    assert outcome.ok, "the app of 1.87 alone was written"
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == (f"Nothing was written. {NO_NETWORK} {CHECK} No copy of "
+                               "rnode_firmware_t3s3.bootloader is kept on this computer.")
+    assert esptool.handed == []
+
+
+def test_a_download_that_is_refused_after_a_fresh_list_takes_no_kept_copy(monkeypatch):
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    newer = rnode_release("1.87")
+    newer[rnode_address("1.87")] = refusal(404)
+    serve(monkeypatch, newer)
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == ("Nothing was written. GitHub has no release of RNode at its "
+                               "address. The repository may be private, or the release gone.")
+    assert esptool.handed == []
+
+
+def test_a_download_that_fails_in_another_way_takes_no_kept_copy(monkeypatch):
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    newer = rnode_release("1.87")
+    newer[rnode_address("1.87")] = ValueError("a broken answer")
+    serve(monkeypatch, newer)
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == (f"Nothing was written. {RNODE_ZIP} could not be downloaded: "
+                               "a broken answer")
+    assert esptool.handed == []
+
+
+def test_an_optional_part_that_was_never_in_the_archive_is_passed_over_offline(monkeypatch):
+    files = rnode_files("1.86")
+    del files["console_image.bin"]
+    body = archive(**files)
+    serve(monkeypatch, {RNODE_API: json.dumps({"tag_name": "1.86", "assets": [asset(
+        RNODE_ZIP, body, repo="markqvist/RNode_Firmware", tag="1.86")]}).encode(),
+        rnode_address("1.86"): body})
+    Esptool(monkeypatch)
+    a_board(monkeypatch, "esp32s3")
+    assert flash("RNode", "rnode")[0].ok
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    expected = written_rnode("1.86")
+    del expected["0x210000"]
+    assert outcome.ok and esptool.handed == [expected]
+    assert "[info] optional member console_image.bin has no copy kept; skipping" in said
+
+
+# -- Marauder: an app in the release, its boot files from the firmware's tree --------------------
+
+C5_APP = "esp32_marauder_v1_13_0_mini_v3.bin"
+ESP32_APP = "esp32_marauder_v1_13_0_old_hardware.bin"
+BOOT = {"0x1000": "MarauderV4/esp32_marauder.ino.bootloader.bin",
+        "0x8000": "MarauderV4/esp32_marauder.ino.partitions.bin",
+        "0xe000": "FlipperZeroMultiBoardS3/boot_app0.bin"}
+KEPT_BOOT = {"0x1000": "marauder_esp32_bootloader.bin", "0x8000": "marauder_esp32_partitions.bin",
+             "0xe000": "marauder_boot_app0.bin"}
+
+
+def marauder_release(branch: str = "master") -> dict:
+    apps = {ESP32_APP: esp_image_bytes(kind="app", chip_id=0, flash_size_code=2) + b"v1.13.0",
+            C5_APP: esp_image_bytes(kind="app", chip_id=23, flash_size_code=2) + b"v1.13.0"}
+    listed = {"tag_name": "v1.13.0", "assets": [
+        asset(name, body, repo="justcallmekoko/ESP32Marauder", tag="v1.13.0")
+        for name, body in apps.items()]}
+    served = {MARAUDER_API: json.dumps(listed).encode()}
+    served.update({asset(name, repo="justcallmekoko/ESP32Marauder",
+                         tag="v1.13.0")["browser_download_url"]: body
+                   for name, body in apps.items()})
+    served.update({TREE.format(branch=branch) + path: f"{path} of the tree".encode()
+                   for path in BOOT.values()})
+    return served
+
+
+def written_marauder() -> dict:
+    return {**{place: f"{path} of the tree".encode() for place, path in BOOT.items()},
+            "0x10000": esp_image_bytes(kind="app", chip_id=0, flash_size_code=2) + b"v1.13.0"}
+
+
+def marauder_was_flashed_once(monkeypatch, branch: str = "master") -> None:
+    serve(monkeypatch, marauder_release(branch))
+    esptool = Esptool(monkeypatch)
+    a_board(monkeypatch, "esp32", 4)
+    outcome, _said = flash("Marauder", "marauder")
+    assert outcome.ok and esptool.handed == [written_marauder()]
+
+
+@pytest.mark.parametrize("branch", ["master", "main"])
+def test_boot_files_all_kept_are_written_with_the_kept_app(monkeypatch, branch):
+    marauder_was_flashed_once(monkeypatch, branch)
+    a_new_run(monkeypatch)
+    github = serve(monkeypatch, {MARAUDER_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash("Marauder", "marauder")
+
+    assert outcome.ok and esptool.handed == [written_marauder()]
+    assert outcome.message.startswith(f"Flashed the copy of {ESP32_APP} from release v1.13.0")
+    assert github.asked == [MARAUDER_API]
+
+
+def test_a_boot_file_that_is_not_kept_writes_nothing(monkeypatch):
+    marauder_was_flashed_once(monkeypatch)
+    os.remove(os.path.join(downloads.folder(), KEPT_BOOT["0x8000"]))
+    serve(monkeypatch, {MARAUDER_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash("Marauder", "marauder")
+
+    assert outcome.message == (f"Nothing was written. {NO_NETWORK} {CHECK} No copy of "
+                               f"{KEPT_BOOT['0x8000']} is kept on this computer.")
+    assert esptool.handed == []
+
+
+def test_a_boot_file_whose_bytes_changed_writes_nothing(monkeypatch):
+    marauder_was_flashed_once(monkeypatch, "main")
+    Path(downloads.folder(), KEPT_BOOT["0x1000"]).write_bytes(b"another bootloader")
+    serve(monkeypatch, {MARAUDER_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash("Marauder", "marauder")
+
+    assert outcome.message == (
+        f"Nothing was written. The copy of {KEPT_BOOT['0x1000']} kept on this computer has "
+        "changed. Its SHA-256 differs. Delete it, and flash again when GitHub can be asked.")
+    assert esptool.handed == []
+
+
+def test_an_app_alone_on_a_c5_is_written_from_its_kept_copy_where_the_board_says(monkeypatch):
+    table = binary_partition_table(4 * MIB)
+    monkeypatch.setattr(flash_core, "read_partition_table",
+                        lambda port, chip, on_line, folder: table)
+    serve(monkeypatch, marauder_release())
+    Esptool(monkeypatch)
+    a_board(monkeypatch, "esp32c5", 4)
+    assert flash("Marauder", "marauder", flash_mode="app")[0].ok
+    a_new_run(monkeypatch)
+    serve(monkeypatch, {MARAUDER_API: refusal(429)})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash("Marauder", "marauder", flash_mode="app")
+
+    app = esp_image_bytes(kind="app", chip_id=23, flash_size_code=2) + b"v1.13.0"
+    assert (outcome.ok, outcome.mode) == (True, "app")
+    assert esptool.handed == [{"0x10000": app}]
+    assert outcome.message.startswith(f"Flashed the copy of {C5_APP} from release v1.13.0")
+    assert "GitHub takes no more requests from this computer until" in outcome.message
+
+
+def test_what_is_kept_beside_a_download_names_the_firmware_its_release_and_the_build(
+        monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    for name in (RNODE_ZIP, RNODE_APP):
+        record = downloads.record_of(os.path.join(downloads.folder(), name))
+        assert (record.firmware, record.release) == ("rnode", "1.86"), name
+    assert downloads.record_of(os.path.join(downloads.folder(), RNODE_APP)).build == RNODE_ZIP
+    body = rnode_release("1.86")[rnode_address("1.86")]
+    assert downloads.record_of(os.path.join(downloads.folder(), RNODE_ZIP)).sha256 == (
+        hashlib.sha256(body).hexdigest())

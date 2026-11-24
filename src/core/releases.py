@@ -6,8 +6,9 @@ release address: the tag, the files the release lists, and when GitHub gave them
 answer replaces the older.
 
 A picker takes a kept answer that is younger than ``PICKER_SECONDS`` and sends nothing
-(``asking``). A flash asks first. GitHub's answer is read here and nowhere else, and one that
-names no release is refused.
+(``asking``). A flash asks first. Where GitHub cannot be asked, both go on from the kept
+answer, whatever its age, and are told why GitHub was not asked. GitHub's answer is read here
+and nowhere else, and one that names no release is refused.
 
 Why GitHub gave no release has a name (``NotAsked``). A limit is told from a network that does
 not answer by the status and the headers GitHub's docs give, and while the time it names lasts
@@ -160,11 +161,11 @@ def _system_said(reason) -> str:
     return reason.strerror if isinstance(reason, OSError) and reason.strerror else str(reason)
 
 
-def not_asked_for(exc: BaseException, now: float) -> Optional[NotAsked]:
-    """Why a request to GitHub that raised *exc* at *now* gave nothing, by its name. None for
-    what is no answer of GitHub and no failure of the way to it."""
+def not_asked_for(exc: BaseException) -> Optional[NotAsked]:
+    """Why a request to GitHub that raised *exc* gave nothing, by its name. None for what is no
+    answer of GitHub and no failure of the way to it."""
     if isinstance(exc, urllib.error.HTTPError):
-        return _refusal(exc.code, exc.headers, now)
+        return _refusal(exc.code, exc.headers, time.time())
     if isinstance(exc, downloads.Refused):
         return NotAsked(REFUSED, said=str(exc).removeprefix("Nothing was written. "))
     if isinstance(exc, urllib.error.URLError):
@@ -174,20 +175,31 @@ def not_asked_for(exc: BaseException, now: float) -> Optional[NotAsked]:
     return None
 
 
-#: How old a kept answer may be and still be taken without asking GitHub (``asking``).
-_KEPT_YOUNGER_THAN: contextvars.ContextVar[float] = contextvars.ContextVar(
-    "kept_younger_than", default=0.0)
+class Asked:
+    """What a look at a release came to, inside ``asking``."""
+
+    def __init__(self, kept_younger_than: float) -> None:
+        #: How old a kept answer may be and still be taken without asking GitHub.
+        self.kept_younger_than = kept_younger_than
+        #: Why GitHub was not asked, where it was not. The answer is then a kept one.
+        self.not_asked: Optional[NotAsked] = None
+
+
+_ASKING: contextvars.ContextVar[Optional[Asked]] = contextvars.ContextVar("asking", default=None)
 
 
 @contextmanager
-def asking(kept_younger_than: float) -> Iterator[None]:
+def asking(kept_younger_than: float = 0.0) -> Iterator[Asked]:
     """While this lasts, a look at a release takes a kept answer that is younger than
-    *kept_younger_than* seconds, and sends nothing. It holds for the thread that is in it."""
-    token = _KEPT_YOUNGER_THAN.set(kept_younger_than)
+    *kept_younger_than* seconds, and sends nothing. Where GitHub cannot be asked it takes the
+    kept answer, whatever its age, and the ``Asked`` it yields says why GitHub was not asked.
+    It holds for the thread that is in it."""
+    asked = Asked(kept_younger_than)
+    token = _ASKING.set(asked)
     try:
-        yield
+        yield asked
     finally:
-        _KEPT_YOUNGER_THAN.reset(token)
+        _ASKING.reset(token)
 
 
 def latest(address: str, ask: Callable[[], bytes]) -> Answer:
@@ -195,15 +207,23 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
     the body of the answer. What GitHub gives is kept, in the place of the answer kept before.
 
     Inside ``asking`` a kept answer that is young enough is given instead, and *ask* is not
-    called. Raises ``NotAsked`` for an answer that names no release, and for a request that
-    GitHub or the way to it did not answer."""
+    called. There the kept answer is given too where GitHub cannot be asked. Raises
+    ``NotAsked`` for an answer that names no release, and for a request that GitHub or the way
+    to it did not answer, where no answer stands in."""
     now = time.time()
-    young = _KEPT_YOUNGER_THAN.get()
-    if young:
-        kept = _kept(address)
-        if kept is not None and 0 <= now - kept.given < young:
-            return kept
-    answer = _read(address, _asked(ask, now), now)
+    asked = _ASKING.get()
+    kept = None if asked is None else _kept(address)
+    if kept is not None and 0 <= now - kept.given < asked.kept_younger_than:
+        return kept
+    try:
+        answer = _read(address, _asked(ask, now), now)
+    except NotAsked as not_asked:
+        if asked is None:
+            raise
+        asked.not_asked = not_asked
+        if kept is None or not_asked.why not in CANNOT_BE_ASKED:
+            raise
+        return kept
     _keep(answer)
     return answer
 
@@ -217,7 +237,7 @@ def _asked(ask: Callable[[], bytes], now: float) -> bytes:
     try:
         return ask()
     except Exception as exc:
-        not_asked = not_asked_for(exc, now)
+        not_asked = not_asked_for(exc)
         if not_asked is None:
             raise
         if not_asked.why == LIMIT:

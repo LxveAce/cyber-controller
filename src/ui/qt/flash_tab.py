@@ -1149,16 +1149,6 @@ class FlashTab(QWidget):
                 profile.baud = int(cfg_baud)
             except (TypeError, ValueError):
                 pass
-        # Offline vault fallback (read side of the FirmwareVault "offline cache" contract): if this
-        # firmware is cached in the vault, hand its path to the engine so a flash with no network can
-        # still succeed. The engine uses it ONLY if the live download fails, so the online path keeps
-        # its board-aware variant selection.
-        try:
-            cached = self._vault.get_cached(profile.id)
-            if cached:
-                profile.offline_fallback_path = str(cached)
-        except Exception:  # noqa: BLE001 — a vault lookup must never block a normal flash
-            log.debug("vault get_cached lookup failed", exc_info=True)
         if variant:
             self._log(f"Flashing {profile.name} [{variant}] to {port} at {profile.baud} baud...")
         else:
@@ -1319,19 +1309,13 @@ class FlashTab(QWidget):
         # Flash the board/variant that was queued with this job (parity with _on_flash) — not the per-chip
         # default. This is what makes a queued CYD flash its real panel instead of the generic ILI9341 build.
         profile.variant = variant
-        # Honor the user-configured Flash Baud (parity with _on_flash) and the offline vault fallback.
+        # Honor the user-configured Flash Baud (parity with _on_flash).
         try:
             cfg_baud = load_settings().get("flash", {}).get("flash_baud")
             if cfg_baud:
                 profile.baud = int(cfg_baud)
         except Exception:  # noqa: BLE001
             pass
-        try:
-            cached = self._vault.get_cached(profile.id)
-            if cached:
-                profile.offline_fallback_path = str(cached)
-        except Exception:  # noqa: BLE001
-            log.debug("vault get_cached lookup failed", exc_info=True)
         self._log(f"Batch [{self._batch_idx + 1}/{len(self._batch_jobs)}]: flashing {profile.name} "
                   f"to {port} at {profile.baud} baud...")
         self._release_port_for_flash(port)  # release an open monitor so esptool can claim the port

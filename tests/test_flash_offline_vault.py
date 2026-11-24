@@ -1,49 +1,47 @@
-"""The FirmwareVault "offline cache" contract, wired end-to-end.
+"""A flash with no network writes a kept copy only by its record, and never a file put in its place.
 
-A firmware the user pre-downloaded into the vault must ACTUALLY be flashed when the live
-download can't run (no network) — instead of the flash failing despite the binary sitting in
-the "offline cache". Before this was wired, ``FirmwareVault.get_cached()`` had zero callers:
-the vault was write-only from the app's perspective and an offline flash failed with the
-firmware present. The fix hands the cached path to the engine via
-``FirmwareProfile.offline_fallback_path``; the engine flashes it ONLY when the release fetch or
-download fails, so the online (board-aware variant) path is untouched.
+Before, the offline copy was any file at a path the Qt window handed in, written at 0x0 as one
+whole image whatever it was: sixteen bytes that are no image were flashed and reported as
+flashed. Now a profile has no such path. Where GitHub cannot be asked, the copy is the kept
+download whose record names the firmware and the build, with the SHA-256 of its record.
+GitHub is stood in for (``tests/github_stand_in.py``): nothing is fetched, no tool is started
+and no port is opened.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+import urllib.error
+
 import pytest
 
-flash_engine = pytest.importorskip("src.core.flash_engine")
-from src.core import releases  # noqa: E402
-from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
+from src.core import downloads, flash_core
+from src.core.flash_engine import FirmwareProfile, FlashEngine
+from tests.github_stand_in import serve
 
 pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
 
-
-class _OfflineCore:
-    """A core profile whose release fetch fails — simulates being offline."""
-
-    def has_boot_chain(self, chip):
-        return True
-
-    def latest_release(self):
-        raise releases.NotAsked(releases.NO_NETWORK, said="getaddrinfo failed")
+ADDRESS = "https://github.com/justcallmekoko/ESP32Marauder/releases/download/v1/esp32_marauder.bin"
+NOT_AN_IMAGE = b"0123456789abcdef"
 
 
-class _DownloadFailCore:
-    """Release metadata resolves, but the binary download fails (offline mid-transfer / 404)."""
+class _Core:
+    """A release whose build cannot be downloaded: GitHub cannot be reached for it."""
+
+    image_model = flash_core.IMAGE_MERGED
+
+    def __init__(self):
+        self.written = []
 
     def has_boot_chain(self, chip):
         return True
 
     def latest_release(self):
-        return ("v1", [{"name": "esp32_marauder.bin", "url": "https://x/y.bin", "chip": "esp32"}])
+        return ("v1", [{"name": "esp32_marauder.bin", "url": ADDRESS, "chip": "esp32"}])
 
     def variants_for_chip(self, assets, chip):
         return list(assets)
-
-    def default_variant(self, assets, chip):
-        return assets[0] if assets else None
 
     def app_offset(self, chip):
         return "0x0"
@@ -51,126 +49,59 @@ class _DownloadFailCore:
     def support_files(self, chip, cache, on_line):
         return None
 
-
-class _RecordingCustom:
-    """Stands in for flash_core's 'custom' local profile; records the flashed path."""
-
-    def __init__(self):
-        self.flashed_path = None
-        self.flashed_chip = None
-
-    def flash_local(self, port, chip, app_path, on_line, app_offset="0x0",
-                    baud=921600, support=None, flash_freq=None, extra_args=None):
-        self.flashed_path = app_path
-        self.flashed_chip = chip
-        on_line(f"[custom] flashing {app_path}")
-        return 0  # esptool-style success
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        self.written.append(app_path)
+        return 0
 
 
-def _patch_cores(monkeypatch, marauder_core, custom):
-    def _get_profile(cid):
-        return custom if cid == "custom" else marauder_core
-    monkeypatch.setattr(flash_engine.flash_core, "get_profile", _get_profile)
+@pytest.fixture
+def core(monkeypatch, tmp_path) -> _Core:
+    core = _Core()
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: core)
+    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+    serve(monkeypatch, {ADDRESS: urllib.error.URLError("getaddrinfo failed")})
+    return core
 
 
-def test_offline_flash_uses_vaulted_binary(monkeypatch, tmp_path):
-    """Release fetch fails (offline) -> the vaulted binary is flashed and the flash SUCCEEDS."""
-    cached = tmp_path / "marauder_cyd.bin"
-    cached.write_bytes(b"\x00firmware-image\xff")
-
-    custom = _RecordingCustom()
-    _patch_cores(monkeypatch, _OfflineCore(), custom)
-
-    eng = FlashEngine()
-    prof = FirmwareProfile(
-        name="Marauder",
-        id="marauder",
-        backend="esptool",
-        chip="esp32",
-        core_id="marauder",    # present in flash_core.PROFILES
-        offline_fallback_path=str(cached),
-    )
-    msgs: list[str] = []
-    ok = eng._flash_esptool("COM5", prof, lambda pct, msg: msgs.append(msg))
-
-    assert ok.ok is True                              # offline flash succeeds via the vault
-    assert custom.flashed_path == str(cached)      # the vaulted binary is what got flashed
-    assert custom.flashed_chip == "esp32"
-    assert any("offline vault" in m.lower() for m in msgs)
+def _flash():
+    return FlashEngine().flash_outcome(
+        "COM5", FirmwareProfile(name="Marauder", chip="esp32", core_id="marauder"))
 
 
-def test_download_failure_falls_back_to_vaulted_binary(monkeypatch, tmp_path):
-    """Metadata resolves but the binary download fails -> still flash the cached binary."""
-    cached = tmp_path / "marauder.bin"
-    cached.write_bytes(b"cached")
-
-    custom = _RecordingCustom()
-    _patch_cores(monkeypatch, _DownloadFailCore(), custom)
-    monkeypatch.setattr(flash_engine.flash_core, "cache_dir", lambda: str(tmp_path))
-
-    def _boom(*a, **k):
-        raise RuntimeError("offline: connection reset")
-    monkeypatch.setattr(flash_engine.flash_core, "download_to", _boom)
-
-    eng = FlashEngine()
-    prof = FirmwareProfile(
-        name="Marauder", id="marauder", backend="esptool", chip="esp32",
-        core_id="marauder", offline_fallback_path=str(cached),
-    )
-    ok = eng._flash_esptool("COM5", prof, None)
-
-    assert ok.ok is True
-    assert custom.flashed_path == str(cached)
+def _kept(tmp_path, content: bytes, **noted) -> None:
+    path = tmp_path / "esp32_marauder.bin"
+    path.write_bytes(content)
+    downloads._write_record(str(path), downloads.Record(
+        ADDRESS, hashlib.sha256(content).hexdigest(), len(content), "20261120_140300", **noted))
 
 
-def test_an_empty_kept_copy_is_not_handed_to_esptool(monkeypatch, tmp_path):
-    """esptool skips a file of no bytes and ends well. A kept copy that holds nothing is
-    refused like any other empty file."""
-    cached = tmp_path / "marauder.bin"
-    cached.write_bytes(b"")
-    custom = _RecordingCustom()
-    _patch_cores(monkeypatch, _OfflineCore(), custom)
-    prof = FirmwareProfile(
-        name="Marauder", id="marauder", backend="esptool", chip="esp32",
-        core_id="marauder", offline_fallback_path=str(cached),
-    )
+def test_a_profile_has_no_path_of_an_offline_copy_any_more():
+    assert "offline_fallback_path" not in {f.name for f in dataclasses.fields(FirmwareProfile)}
 
-    outcome = FlashEngine()._flash_esptool("COM5", prof, None)
+
+def test_a_file_put_where_the_build_is_kept_is_not_flashed_offline(core, tmp_path):
+    (tmp_path / "esp32_marauder.bin").write_bytes(NOT_AN_IMAGE)
+
+    outcome = _flash()
 
     assert (outcome.ok, outcome.wrote) == (False, False)
-    assert custom.flashed_path is None
-    assert outcome.message == ("Nothing was written. marauder.bin is empty or cannot be read, "
-                               "so there is nothing in it to write.")
+    assert outcome.message.endswith("No copy of esp32_marauder.bin is kept on this computer.")
+    assert core.written == []
 
 
-def test_offline_flash_without_vault_still_fails(monkeypatch, tmp_path):
-    """Negative guard: no cached binary => the offline flash fails (no fake success)."""
-    custom = _RecordingCustom()
-    _patch_cores(monkeypatch, _OfflineCore(), custom)
+def test_an_empty_kept_copy_is_not_handed_to_esptool(core, tmp_path):
+    _kept(tmp_path, b"", firmware="marauder", release="v0", build="esp32_marauder.bin")
 
-    eng = FlashEngine()
-    prof = FirmwareProfile(
-        name="Marauder", id="marauder", backend="esptool", chip="esp32",
-        core_id="marauder",  # no offline_fallback_path
-    )
-    ok = eng._flash_esptool("COM5", prof, None)
+    outcome = _flash()
 
-    assert ok.ok is False
-    assert custom.flashed_path is None  # nothing flashed
+    assert core.written == []
+    assert outcome.message == ("Nothing was written. esp32_marauder.bin is empty or cannot be "
+                               "read, so there is nothing in it to write.")
 
 
-def test_missing_cached_file_is_not_flashed(monkeypatch, tmp_path):
-    """A stale index entry pointing at a deleted file must NOT be treated as flashable."""
-    custom = _RecordingCustom()
-    _patch_cores(monkeypatch, _OfflineCore(), custom)
+def test_a_kept_copy_of_another_firmware_is_not_flashed(core, tmp_path):
+    _kept(tmp_path, NOT_AN_IMAGE, firmware="ghost_esp", release="v0", build="esp32_marauder.bin")
 
-    eng = FlashEngine()
-    prof = FirmwareProfile(
-        name="Marauder", id="marauder", backend="esptool", chip="esp32",
-        core_id="marauder",
-        offline_fallback_path=str(tmp_path / "does_not_exist.bin"),
-    )
-    ok = eng._flash_esptool("COM5", prof, None)
+    outcome = _flash()
 
-    assert ok.ok is False
-    assert custom.flashed_path is None
+    assert outcome.wrote is False and core.written == []

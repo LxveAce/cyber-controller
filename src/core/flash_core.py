@@ -1011,6 +1011,26 @@ def copies_into(folder: str):
         _COPIES_INTO.reset(token)
 
 
+#: The records of the kept files a flash that may fetch nothing was handed, in order
+#: (``only_what_is_kept``), or None where a flash fetches.
+_ONLY_KEPT: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar(
+    "only_kept", default=None)
+
+
+@contextmanager
+def only_what_is_kept():
+    """While this lasts, ``download_to`` and ``download_and_extract`` fetch nothing. They give
+    the kept file that is asked for (``downloads.kept_for``), as they would give a download,
+    and raise ``downloads.NotKept`` where none is. Yields the records of what they gave, in
+    order. It holds for the thread that is in it."""
+    taken: list = []
+    token = _ONLY_KEPT.set(taken)
+    try:
+        yield taken
+    finally:
+        _ONLY_KEPT.reset(token)
+
+
 def copy_into(path: str, folder: str) -> str:
     """Copy the file at *path* into *folder* under the same name, and give the copy's path. A
     tool that goes by the ending of a file's name reads the copy as it would the file."""
@@ -1052,6 +1072,24 @@ def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
             and _sha256_file(dest) == record.sha256)
 
 
+def _the_kept(dest: str, url: str, said: downloads.Said, name: str, taken: list,
+              on_line: Line) -> str:
+    """What a download gives for the kept file at *dest* where nothing is fetched: the file
+    whose record fits what is asked for (``downloads.kept_for``) and says when it was kept, as
+    ``_handed`` gives it. Its SHA-256 is held against its record on what is handed. *name* is
+    what the person knows the file as. The caller holds the lock of *dest*."""
+    record = downloads.record_of(dest) if os.path.isfile(dest) else None
+    if (record is None or downloads.kept_on(record) is None
+            or not downloads.kept_for(record, url, said)):
+        raise downloads.NotKept(name)
+    path = _handed(dest)
+    if _sha256_file(path) != record.sha256:
+        raise downloads.NotKept(name, changed=True)
+    taken.append(record)
+    on_line(f"[kept] {downloads.shown(name)}: the copy kept on this computer")
+    return path
+
+
 def _have(url: str, dest: str, most: int, on_line: Line) -> None:
     """Have the download of *url* at *dest*: the kept one where it is still that, and else
     fetched now, with *most* bytes at most. The caller holds the lock of *dest*."""
@@ -1086,6 +1124,9 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     # cache file, and reuse an already-downloaded copy instead of re-truncating a path another
     # in-flight flash may be reading. See the concurrent-cache note above.
     with _path_lock(dest):
+        taken = _ONLY_KEPT.get()
+        if taken is not None:
+            return _the_kept(dest, url, downloads.said_at(url), safe, taken, on_line)
         _have(url, dest, downloads.MOST_FILE_BYTES, on_line)
         return _handed(dest)
 
@@ -1138,20 +1179,32 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     # thread is reading, and reuse an already-extracted member instead of re-truncating out_path
     # (which a concurrent flash's esptool may be mid-read of). See the concurrent-cache note above.
     with _path_lock(zip_path):
-        # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many boards'
-        # images, so the archive is kept and is not fetched again for each board or member.
-        _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
-        if by_ending:
-            member = _the_member_ending_in(zip_path, asset_name, member)
+        of_build = downloads.said_at(url)
+        of_the_build = downloads.Said(firmware=of_build.firmware, release=of_build.release,
+                                      build=of_build.build)
+        taken = _ONLY_KEPT.get()
+        if taken is None:
+            # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many
+            # boards' images, so the archive is kept and is not fetched again for each board or
+            # member.
+            _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
+            if by_ending:
+                member = _the_member_ending_in(zip_path, asset_name, member)
         want = os.path.basename(member)
         out_path = os.path.join(cache_dir,
                                 _safe_cache_name(f"{os.path.splitext(safe_zip)[0]}_{want}"))
+        if taken is not None:
+            # Only the member is asked for: it is kept with a record of its own, and an
+            # archive that holds the builds of many boards names one build in its record.
+            # A member named by its ending has its name in the archive, which is not read
+            # here, so no copy of it is found.
+            return _the_kept(out_path, url, of_the_build, want, taken, on_line)
         # A member is its archive's: its record names the archive it came out of, with the
         # build's chip and label. One taken out of an archive that has since been replaced is
         # taken out again.
-        archive, of_build = downloads.record_of(zip_path), downloads.said_at(url)
-        of_member = downloads.Said(archive=archive.sha256 if archive else "",
-                                   chip=of_build.chip, label=of_build.label)
+        archive = downloads.record_of(zip_path)
+        of_member = of_the_build._replace(archive=archive.sha256 if archive else "",
+                                          chip=of_build.chip, label=of_build.label)
         out_name = downloads.shown(os.path.basename(out_path))
         if _is_still(out_path, url, of_member):
             on_line(f"[cache] reusing {out_name} ({os.path.getsize(out_path)} bytes)")
@@ -2897,13 +2950,19 @@ def _tree_url(sf: Dict, branch: str, rel_path: str) -> str:
 def _fetch_tree(sf: Dict, rel_path: str, cache: str, dest_name: str, on_line: Line) -> str:
     """Fetch a support file from a repo raw tree, trying configured branches in order. Only a
     branch that does not have the file (404) is passed over: the next one can hold another
-    file of the same name. What else a branch meets, a refused download too, is raised."""
-    absent: Optional[urllib.error.HTTPError] = None
+    file of the same name. What else a branch meets, a refused download too, is raised. Where
+    nothing is fetched (``only_what_is_kept``), a branch the kept file did not come from is
+    passed over too, and one whose kept file has changed is raised."""
+    absent: Optional[Exception] = None
     for branch in sf.get("branches", ["main", "master"]):
         try:
             return download_to(_tree_url(sf, branch, rel_path), cache, dest_name, on_line)
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
+                raise
+            absent = exc
+        except downloads.NotKept as exc:
+            if exc.changed:
                 raise
             absent = exc
     raise absent if absent else RuntimeError("no branches configured for support files")

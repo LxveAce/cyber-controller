@@ -1,37 +1,41 @@
-"""Beat 264 — flash_engine pinned-SHA verify-launder (cc-deep-audit-10 [3] MED).
+"""A pinned build whose SHA-256 does not match ends the flash, and takes no kept copy instead.
 
-`_flash_esptool` ran the pinned-firmware integrity gate `flash_core.verify_sha256(app_path,
-variant["sha256"], ...)` INSIDE the same try/except that wraps the download, and the broad
-`except Exception` fell through to `_flash_offline_fallback(...)`. So a hash mismatch — a TAMPER
-signal — was treated exactly like a network failure and silently flashed the cached offline-vault
-copy, which `_flash_offline_fallback` never re-verifies against the pin (get_cached stores it
-TOFU/unverified). The gate that exists to reject a tampered/MITM'd image was bypassed instead of
-aborting. The sibling paths (`_resolve_binary`, `_flash_qflipper`, `_flash_rtl8720`) already
-hard-fail on the same exception; only `_flash_esptool` laundered it. 44 real profiles carry a
-variant `sha256` pin and flash through `_flash_esptool`, so once any is cached the bypass is real.
+`_flash_esptool` once ran the pin check inside the try that wrapped the download, and the broad
+`except Exception` fell through to the offline copy, which nothing held against the pin. A
+tamper signal was taken for a network that did not answer. The pin is now held after the
+download, outside it, and a kept copy is taken only where GitHub cannot be asked. A pinned
+kept copy is held against its pin too.
 
-Fix: verify runs OUTSIDE the download try/except; a mismatch hard-fails (returns False, no
-fallback), while a genuine download failure still falls back to the offline vault (its purpose).
-
-Discriminating: test_pinned_sha_mismatch_hard_fails_no_offline_fallback fails on HEAD (the tamper
-failure calls the fallback and returns its True) and passes on the fix. The download-failure guard
-passes on both. Network + the destructive write are mocked.
+The write is stood in for, and so is GitHub (``tests/github_stand_in.py``): nothing is fetched
+and no port is opened.
 """
 from __future__ import annotations
 
+import hashlib
+import urllib.error
+
 import pytest
 
-from src.core import flash_core
-from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
+from src.core import downloads, flash_core
+from src.core.flash_engine import FirmwareProfile, FlashEngine
+from tests.esp_image_vectors import esp_image_bytes
+from tests.github_stand_in import serve
 
 pytestmark = pytest.mark.usefixtures("an_esp32_on_the_port")
 
-_PIN = "a" * 64
-_VARIANT = {"name": "app.bin", "url": "https://example/app.bin", "chip": "esp32",
-            "sha256": _PIN, "offset": "0x10000"}
+_APP = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
+_PIN = hashlib.sha256(_APP).hexdigest()
+_ADDRESS = "https://github.com/someone/firmware/releases/download/v1/app.bin"
+_VARIANT = {"name": "app.bin", "url": _ADDRESS, "chip": "esp32", "sha256": _PIN,
+            "offset": "0x10000"}
 
 
 class _FakeCore:
+    image_model = flash_core.IMAGE_MERGED
+
+    def __init__(self):
+        self.written = []
+
     def has_boot_chain(self, chip):
         return True
 
@@ -41,67 +45,64 @@ class _FakeCore:
     def variants_for_chip(self, assets, chip):
         return [_VARIANT]
 
-    def default_variant(self, assets, chip):
-        return _VARIANT
+    def support_files(self, chip, cache, on_line):
+        return None
+
+    def app_offset(self, chip):
+        return "0x0"
+
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        with open(app_path, "rb") as f:
+            self.written.append(f.read())
+        return 0
 
 
-def _profile(fallback_path):
+def _a_pinned_copy_is_kept(folder) -> None:
+    kept = folder / "app.bin"
+    kept.write_bytes(_APP)
+    downloads._write_record(str(kept), downloads.Record(
+        _ADDRESS, _PIN, len(_APP), "20261120_140300", firmware="bluejammer-esp32",
+        release="v0", build="app.bin"))
+
+
+@pytest.fixture
+def core(monkeypatch, tmp_path) -> _FakeCore:
+    core = _FakeCore()
+    monkeypatch.setattr(flash_core, "get_profile", lambda pid: core)
+    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+    _a_pinned_copy_is_kept(tmp_path)
+    return core
+
+
+def _flash():
     # core_id must be a real flash_core.PROFILES key so _flash_esptool doesn't bail early;
-    # get_profile is monkeypatched to _FakeCore, so which real key we pick doesn't matter.
-    return FirmwareProfile(chip="esp32", core_id="bluejammer-esp32",
-                           offline_fallback_path=str(fallback_path))
+    # get_profile is monkeypatched, so which real key we pick doesn't matter.
+    return FlashEngine().flash_outcome(
+        "COM5", FirmwareProfile(chip="esp32", core_id="bluejammer-esp32"))
 
 
-def _engine_with_spied_fallback(monkeypatch):
-    engine = FlashEngine()
-    calls: list = []
+def test_pinned_sha_mismatch_hard_fails_and_takes_no_kept_copy(monkeypatch, core):
+    serve(monkeypatch, {_ADDRESS: b"downloaded-but-tampered"})
 
-    def spy(*a, **k):
-        calls.append((a, k))
-        # pretend the offline-vault flash "succeeded" (HEAD's tamper-failure behavior)
-        return FlashOutcome(True, wrote=True)
+    outcome = _flash()
 
-    monkeypatch.setattr(engine, "_flash_offline_fallback", spy)
-    return engine, calls
+    assert outcome.ok is False, "a pinned-hash mismatch must HARD-FAIL, not report success"
+    assert core.written == [], "a tamper failure must NOT be laundered into a kept copy"
 
 
-def test_pinned_sha_mismatch_hard_fails_no_offline_fallback(monkeypatch, tmp_path):
-    app = tmp_path / "app.bin"
-    app.write_bytes(b"downloaded-but-tampered")
-    monkeypatch.setattr(flash_core, "get_profile", lambda pid: _FakeCore())
-    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(flash_core, "download_to", lambda u, c, n, cap: str(app))
+def test_a_download_github_could_not_answer_writes_the_pinned_kept_copy(monkeypatch, core):
+    serve(monkeypatch, {_ADDRESS: urllib.error.URLError("network down")})
 
-    def tampered_verify(path, expected, on_line):
-        raise ValueError("SHA-256 mismatch (pinned firmware integrity check failed)")
+    outcome = _flash()
 
-    monkeypatch.setattr(flash_core, "verify_sha256", tampered_verify)
-    engine, fallback_calls = _engine_with_spied_fallback(monkeypatch)
-
-    result = engine._flash_esptool("COM5", _profile(app), None)
-
-    assert result.ok is False, "a pinned-hash mismatch must HARD-FAIL, not report success"
-    assert fallback_calls == [], "a tamper failure must NOT be laundered into an offline flash"
+    assert outcome.ok is True and core.written == [_APP]
+    assert outcome.message.startswith("Flashed the copy of app.bin from release v0")
 
 
-def test_download_failure_still_uses_offline_fallback(monkeypatch, tmp_path):
-    """No-regression: a genuine DOWNLOAD failure still falls back to the offline vault.
-    Passes on HEAD and on the fix — guards that pulling verify out of the try/except kept the
-    legitimate offline-fallback-on-download-failure path."""
-    monkeypatch.setattr(flash_core, "get_profile", lambda pid: _FakeCore())
-    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+def test_a_pinned_kept_copy_that_is_not_its_pins_is_not_written(monkeypatch, core, tmp_path):
+    (tmp_path / "app.bin").write_bytes(b"another file")
+    serve(monkeypatch, {_ADDRESS: urllib.error.URLError("network down")})
 
-    def broken_download(u, c, n, cap):
-        raise OSError("network down")
+    outcome = _flash()
 
-    monkeypatch.setattr(flash_core, "download_to", broken_download)
-    engine, fallback_calls = _engine_with_spied_fallback(monkeypatch)
-
-    result = engine._flash_esptool("COM5", _profile(tmp_path / "cached.bin"), None)
-
-    assert result.ok is True, "a download failure with a cached copy should flash the offline vault"
-    assert len(fallback_calls) == 1, "the offline fallback must run on a download failure"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+    assert outcome.ok is False and core.written == []
