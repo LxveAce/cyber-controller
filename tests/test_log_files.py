@@ -311,3 +311,80 @@ def test_a_file_another_program_holds_is_written_on_and_nothing_raises(folder, h
     assert refused == []
     assert lines_of(folder / "cc-1.log") == [line(n) for n in range(1, 6)]
     assert lines_of(folder / "cc.log") == [line(6)]
+
+
+def test_a_line_that_cannot_be_put_together_raises_nothing_into_the_caller(folder, handler_in,
+                                                                            monkeypatch):
+    handler = handler_in(folder)
+    refused = []
+    monkeypatch.setattr(handler, "handleError", refused.append)
+    broken = logging.LogRecord("tests.log-files", logging.INFO, __file__, 0, "%d lines", ("x",),
+                               None)
+    handler.handle(broken)
+
+    assert refused == [broken]
+
+
+# -- what breaking the handler on purpose asked for ------------------------------------------------
+
+def test_a_handler_whose_file_was_closed_opens_it_again_for_the_next_line(folder, handler_in):
+    handler = handler_in(folder)
+    write(handler, 1, 1)
+    handler.stream.close()
+    handler.stream = None
+
+    write(handler, 2, 2)
+
+    assert lines_of(folder / "cc.log") == [line(1), line(2)]
+
+
+def test_a_first_line_longer_than_a_file_sets_no_empty_file_aside(folder, handler_in):
+    handler = handler_in(folder)
+    handler.handle(record("y" * 300))
+
+    assert names(folder) == ["cc.log"]
+
+
+def _two_lines_bytes() -> int:
+    """A limit that two lines fill exactly: the first as it lies on the disk, the second as it
+    is handed over."""
+    return len(line(1)) + len(os.linesep) + len(line(2)) + 1
+
+
+def test_a_line_that_fills_the_file_exactly_is_written_into_it(folder, handler_in):
+    handler = handler_in(folder, file_bytes=_two_lines_bytes())
+    write(handler, 1, 2)
+
+    assert names(folder) == ["cc.log"]
+
+
+def test_a_line_one_byte_too_long_goes_into_a_new_file(folder, handler_in):
+    handler = handler_in(folder, file_bytes=_two_lines_bytes() - 1)
+    write(handler, 1, 2)
+
+    assert names(folder) == ["cc-1.log", "cc.log"]
+    assert lines_of(folder / "cc.log") == [line(2)]
+
+
+def test_a_number_of_two_digits_is_the_highest_there(folder, handler_in):
+    (folder / "cc-12.log").write_text("twelfth\n", encoding="utf-8")
+    (folder / "cc-9.log").write_text("ninth\n", encoding="utf-8")
+    handler = handler_in(folder)
+    write(handler, 1, 4)
+
+    assert names(folder) == ["cc-12.log", "cc-13.log", "cc-9.log", "cc.log"]
+
+
+def test_a_name_that_differs_where_the_log_s_name_has_a_dot_is_not_the_log_s(folder, made):
+    for other in ("myxapp-5.log", "my.app-7xlog", "my.app.log.txt"):
+        (folder / other).write_text("not of the log\n", encoding="utf-8")
+    handler = log_files.KeptLogHandler(str(folder / "my.app.log"), LIMIT, 2, encoding="utf-8")
+    made.append(handler)
+    write(handler, 1, 6)
+
+    assert "my.app-1.log" in names(folder)
+    assert not handler.full
+
+
+def test_the_size_of_a_file_is_said_in_mebibytes_of_1024_kibibytes():
+    assert "1 files of 32 MiB are kept" in log_files.full_words(1, 32 * 1024 * 1024)

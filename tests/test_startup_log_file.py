@@ -326,7 +326,7 @@ def test_a_start_that_finds_every_log_file_full_says_so_once_and_writes_nothing_
     (tmp_path / "cc-1.log").write_bytes(b"x" * 100)
     (tmp_path / "cc.log").write_bytes(b"y" * 100)
 
-    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    handler = app._setup_logging("WARNING", str(tmp_path / "cc.log"))
     logging.getLogger(LINE).warning("a line after the start")
 
     err = capsys.readouterr().err
@@ -334,6 +334,28 @@ def test_a_start_that_finds_every_log_file_full_says_so_once_and_writes_nothing_
     assert "a line after the start" in err
     assert (tmp_path / "cc.log").read_bytes() == b"y" * 100
     assert handler.not_written == 1
+
+
+def test_a_start_that_finds_room_in_the_log_says_nothing_of_a_full_log(root_logger, tmp_path,
+                                                                       capsys, monkeypatch):
+    from src.core import log_files
+
+    monkeypatch.setattr(log_files, "FILE_BYTES", 100)
+    monkeypatch.setattr(log_files, "FILES", 2)
+    (tmp_path / "cc-1.log").write_bytes(b"x" * 100)
+    (tmp_path / "cc.log").write_bytes(b"y" * 40)
+
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+
+    assert not handler.full
+    assert "The log file is full" not in capsys.readouterr().err
+
+
+def test_the_log_file_is_written_in_utf_8(root_logger, tmp_path):
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger(LINE).warning("café ✓ ж")
+
+    assert "café ✓ ж" in _log_text(handler)
 
 
 def test_a_log_file_named_elsewhere_keeps_every_file_there(root_logger, tmp_path, monkeypatch):

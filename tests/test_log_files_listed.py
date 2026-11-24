@@ -97,7 +97,8 @@ def test_a_newer_file_is_listed_first_whatever_its_number(folder):
 def test_what_is_not_a_file_of_the_log_is_not_listed(folder):
     at(folder / "cyber-controller-1.log", 100)
     for other in ("notes.txt", "cyber-controller.txt", "cyber-controller-x.log",
-                  "cyber-controller.log.old", "other-1.log", "cyber-controller-1.log.part"):
+                  "cyber-controller.log.old", "other-1.log", "cyber-controller-1.log.part",
+                  "cyber-controller.log.1.bak", "cyber-controller-3xlog"):
         at(folder / other, 200)
     (folder / "cyber-controller-2.log").mkdir()
 
@@ -112,6 +113,46 @@ def test_a_link_is_not_listed(folder, monkeypatch):
                         lambda path: path.endswith("-2.log") or real(path))
 
     assert [row["name"] for row in log_files.known()] == ["cyber-controller-1.log"]
+
+
+def test_a_file_an_earlier_version_numbered_past_3_is_listed_too(folder):
+    at(folder / "cyber-controller.log.12", 100)
+
+    assert [row["name"] for row in log_files.known()] == ["cyber-controller.log.12"]
+
+
+def test_the_time_a_file_was_written_is_given_in_whole_seconds(folder):
+    at(folder / "cyber-controller-1.log", 100)
+    os.utime(folder / "cyber-controller-1.log", (1000.75, 1000.75))
+
+    (row,) = log_files.known()
+    assert row["written"] == 1000 and type(row["written"]) is int
+
+
+def test_a_file_that_goes_while_the_list_is_made_is_left_out(folder, monkeypatch):
+    at(folder / "cyber-controller-1.log", 100)
+    at(folder / "cyber-controller-2.log", 200)
+    real = os.stat
+
+    def gone(path, *rest, **how):
+        if str(path).endswith("-2.log"):
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+        return real(path, *rest, **how)
+
+    monkeypatch.setattr(log_files.os, "stat", gone)
+
+    assert [row["name"] for row in log_files.known()] == ["cyber-controller-1.log"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows takes other letters for the same name")
+def test_the_app_s_own_file_named_in_other_letters_is_the_one_being_written(folder, writing):
+    at(folder / NAME, 100)
+    writing(Path(str(folder / NAME).upper()))
+
+    (row,) = log_files.known()
+    assert row["current"] is True
+    with pytest.raises(log_files.kept_files.NotDeleted):
+        log_files.delete(NAME)
 
 
 def test_no_file_is_current_while_the_app_writes_to_no_file(folder):
