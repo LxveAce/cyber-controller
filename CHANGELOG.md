@@ -156,6 +156,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The firmware list says the true reason for six firmwares whose files it finds: Sniffle, Z-Stack, CatSniffer, PortaPack Mayhem, WHAD ButteRFly and RNode on the nRF52840 say that no board has shown them flashed with their tool, so the workspace does not offer it, and that the app can get the file and the command ready. They said flashing with their tool "is not available in the workspace yet".
 - The custom and ESP-AT rows of the firmware list say they are flashed as a file of your own, not from the list. They said the workspace cannot take a local file.
 - RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
+- A flash of RayHunter from the firmware list starts nothing and says "Nothing was written. RayHunter is installed over the network from the Orbic card on the Dashboard, not from the firmware list." It used to look for adb, download the latest release and run the older installer, and its end did not say whether anything was written. Another firmware that names the adb backend says "Nothing was written. The app installs RayHunter this way and no other firmware."
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -342,6 +343,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
 - A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
 - One damaged firmware file no longer stops the firmware card. A file that is not valid JSON made the whole card fail to draw, so nothing could be flashed from it. Its row now says "The app's own file for this firmware cannot be read, so it cannot be flashed.", and every other firmware can still be flashed.
+- A flash of Pwnagotchi, Kali Linux ARM or RaspyJack ends with "Nothing was written." and the reason its row in the firmware list gives. It ended with the names of the app's own functions for writing an SD card.
 
 ## [2.0.1] — 2026-09-04
 
