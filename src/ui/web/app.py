@@ -2381,14 +2381,20 @@ def create_app(
         """Wi-Fi CSI sensing rollup for a future Sense view: per-node presence/motion/confidence
         + a room-occupied summary, from the shared SensingModel (fed by a connected sensing node).
         Read-only, passive — CC authors no RF and a sensed person is NEVER a scan target. Reports
-        only the PROVEN tier (presence + motion) on commodity 2.4 GHz Wi-Fi CSI."""
+        only the PROVEN tier (presence + motion) on commodity 2.4 GHz Wi-Fi CSI.
+
+        ``not_taken`` lists, newest first, the ports whose reading was not taken because it did
+        not come over a sealed node link, each with when and why; ``not_taken_dropped`` says how
+        many older ones went from that list."""
         import time as _time
 
         empty = {"total": 0, "fresh": 0, "occupied": 0, "any_occupied": False}
         if sensing_model is None:
-            return jsonify({"supported": True, "summary": empty, "nodes": []})
+            return jsonify({"supported": True, "summary": empty, "nodes": [],
+                            "not_taken": [], "not_taken_dropped": 0})
         now = _time.monotonic()
         rows = sensing_model.nodes(now=now)
+        not_taken, dropped = sensing_model.not_taken()
         return jsonify({
             "supported": True,
             "summary": sensing_model.summary(now),
@@ -2399,6 +2405,8 @@ def create_app(
                  "freshness": round(n.freshness(now), 3), "verdicts": n.verdicts}
                 for n in rows
             ],
+            "not_taken": not_taken,
+            "not_taken_dropped": dropped,
         })
 
     @app.route("/api/host-shell")

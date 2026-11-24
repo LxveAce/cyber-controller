@@ -70,6 +70,27 @@ def test_sensing_endpoint_never_leaks_a_target_shape():
     assert "sensing_verdict" not in text   # the event name is internal; the API exposes fields only
 
 
+def test_sensing_says_which_readings_it_did_not_take_newest_first():
+    m = SensingModel()
+    m.observe({"presence": True, "motion": 0.5, "confidence": 0.6, "node_id": "n1"}, now=1.0)
+    for n in range(18):
+        m.not_taken_from(f"COM{n}", 100.0 + n, f"Not taken from COM{n}.")
+
+    body = _client(m).get("/api/sensing").get_json()
+
+    assert body["not_taken"] == [
+        {"port": f"COM{n}", "said_at": 100.0 + n, "words": f"Not taken from COM{n}."}
+        for n in range(17, 1, -1)]
+    assert body["not_taken_dropped"] == 2
+    assert [n["node_id"] for n in body["nodes"]] == ["n1"]
+    assert body["summary"]["total"] == 1
+
+
+def test_sensing_with_no_model_has_nothing_not_taken():
+    body = _client(None).get("/api/sensing").get_json()
+    assert (body["not_taken"], body["not_taken_dropped"]) == ([], 0)
+
+
 # ── the hub observer: a sensing_verdict parsed event folds into hub.sensing, nothing else does ──
 class _Gateway:
     port = "COM5"
