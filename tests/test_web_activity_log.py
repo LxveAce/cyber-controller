@@ -172,26 +172,6 @@ class NoRecon:
         return {"nmap": {"available": bool(path), "path": path}}
 
 
-def test_the_nmap_path_is_recorded_from_the_home_folder(home, user_home, monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    nmap = str(user_home / "scoop" / "apps" / "nmap" / "current" / "nmap.exe")
-    trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
-    rig = app_for(home, monkeypatch, audit=trail, recon=lambda _start: NoRecon())
-    try:
-        assert rig.client.post("/api/recon/engines/nmap", json={"path": nmap},
-                               headers=HDR).status_code == 200
-        answer = rig.client.get("/api/activity-log")
-    finally:
-        rig.app.extensions["cc_begin_close"]()
-
-    written = os.path.join("~", "scoop", "apps", "nmap", "current", "nmap.exe")
-    assert [entry.details["path"] for entry in trail.entries
-            if entry.action == "recon_nmap_path"] == [written]
-    assert [record["details"]["path"] for record in answer.get_json()["records"]
-            if record["action"] == "recon_nmap_path"] == [written]
-    assert USER not in answer.get_data(as_text=True)
-
-
 def test_records_written_with_the_home_folder_name_it_as_tilde(home, user_home, monkeypatch,
                                                                 tmp_path):
     trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
@@ -275,6 +255,44 @@ def test_each_spelling_of_a_path_is_shown_with_no_part_of_the_home_folder(path, 
     assert answer == shown
     for part in ("Users", USER, "JANEQ~1", "jane", "profiles", "homes"):
         assert part.casefold() not in (answer or "").casefold()
+
+
+#: A path of the Nmap program that was set, the home folder and the user name of the computer,
+#: and what the log's answer gives of the path.
+SET_PATHS = {
+    "below the home": (rf"{HOME}\scoop\apps\nmap\current\nmap.exe", HOME, USER,
+                       r"~\scoop\apps\nmap\current\nmap.exe"),
+    "in a folder whose name holds the login": (r"C:\Users\Me\Documents\nmap\nmap.exe",
+                                              r"C:\Users\Me", "Me", r"~\Documents\nmap\nmap.exe"),
+    "in a folder named after the user": (rf"{HOME}\{USER}-tools\nmap.exe", HOME, USER,
+                                         rf"~\{USER}-tools\nmap.exe"),
+    "outside the home": (r"D:\tools\Nmap\nmap.exe", HOME, USER, r"D:\tools\Nmap\nmap.exe"),
+}
+
+
+@pytest.mark.parametrize("path, home_folder, user, shown", SET_PATHS.values(),
+                         ids=SET_PATHS.keys())
+def test_a_set_nmap_path_is_recorded_as_given_and_never_read_as_a_clear(
+        home, monkeypatch, tmp_path, path, home_folder, user, shown):
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(redaction.Known, "here", classmethod(
+        lambda cls: redaction.Known(homes=(home_folder,), user_names=(user,))))
+    trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
+    rig = app_for(home, monkeypatch, audit=trail, recon=lambda _start: NoRecon())
+    try:
+        for given in (path, ""):
+            assert rig.client.post("/api/recon/engines/nmap", json={"path": given},
+                                   headers=HDR).status_code == 200
+        answer = rig.client.get("/api/activity-log")
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+    assert [entry.details["path"] for entry in trail.entries
+            if entry.action == "recon_nmap_path"] == [path, ""]
+    assert [record["details"]["path"] for record in answer.get_json()["records"]
+            if record["action"] == "recon_nmap_path"] == ["", shown]
+    assert "users" not in answer.get_data(as_text=True).casefold()
+    assert trail.verify_integrity()[0] is True
 
 
 @pytest.mark.parametrize("home_is", ["the drive's root", "not found"])
