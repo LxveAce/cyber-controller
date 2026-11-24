@@ -185,12 +185,12 @@ def split_action(monkeypatch, first, second):
     nothing secret. Gives them as they are sent for the network numbered 3."""
     with_table(monkeypatch, TargetAction("Join", "channel -s 6", "Join this network",
                                          ActionCategory.UTILITY, pre_commands=[first, second]))
-    return [first.format(index=3), second, "channel -s 6"]
+    return [first.format(index=3), second.format(index=3), "channel -s 6"]
 
 
 def split_intent(monkeypatch, first, second):
     """Find APs is sent to a Marauder as *first* and then *second*. Gives the two lines."""
-    lines = (first.format(index=3), second)
+    lines = (first.format(index=3), second.format(index=3))
     monkeypatch.setitem(get_protocol_module("marauder").BROADCAST_CAPABILITIES,
                         BroadcastVerb.FIND_APS, (lines[:1], lines[1]))
     return lines
@@ -272,3 +272,49 @@ def test_a_password_that_begins_the_next_line_of_an_intent_is_left_out(
     assert (record["command"], record.get("not_known"), record["secret_removed"]) == (
         " ; ".join(held), None if sure else "[removed]", True)
     assert "hunter2" not in str(ws.audit.records)
+
+
+#: Runs with a password: inside a line, and at the start of the line after its flag or name.
+RUNS = [("select -a {index}", "join -a {index} -p hunter2 two"), *SPLIT]
+RUN_IDS = ["inside a line", *(f"beginning the line {split}" for split in SPLIT_IDS)]
+
+
+def told(bus):
+    """Every event *bus* carries from now on, as ``(topic, payload)``."""
+    heard = []
+    bus.subscribe("*", lambda topic, payload: heard.append((topic, payload)))
+    return heard
+
+
+@pytest.mark.parametrize("first, second", RUNS, ids=RUN_IDS)
+def test_a_password_of_a_target_action_is_in_no_record_and_in_no_event_of_its_run(
+        ws, monkeypatch, first, second):  # noqa: F811
+    sent = split_action(monkeypatch, first, second)
+    ws.board()
+    ws.start()
+    heard = told(ws.bus)
+
+    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
+                                             "action": "Join", "lines": sent, "confirm": True})
+
+    assert answer.status_code == 200
+    [record] = records(ws)
+    [executed] = [payload for topic, payload in heard if topic == "action.executed"]
+    assert executed["detail"] == record["command"]
+    assert "hunter2" not in str(ws.audit.records) + str(heard)
+
+
+@pytest.mark.parametrize("first, second", RUNS, ids=RUN_IDS)
+def test_a_password_of_an_intent_is_in_no_record_and_in_no_event_of_its_run(
+        ws, monkeypatch, first, second):  # noqa: F811
+    split_intent(monkeypatch, first, second)
+    ws.board()
+    ws.start()
+    heard = told(ws.bus)
+
+    answer, record = intent_record(ws, "find_aps")
+
+    assert answer.status_code == 200
+    [executed] = [payload for topic, payload in heard if topic == "action.executed"]
+    assert executed["command"] == record["command"].split(" ; ")[-1]
+    assert "hunter2" not in str(ws.audit.records) + str(heard)

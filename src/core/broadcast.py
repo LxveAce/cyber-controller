@@ -370,6 +370,7 @@ class BroadcastEngine:
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
+        from src.core.command_secrets import lines_without_secrets
         if plan.worst_danger and confirmed is not True:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
         stop = plan.action.verb is BroadcastVerb.STOP_ALL
@@ -423,7 +424,8 @@ class BroadcastEngine:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
                 self._publish("action.executed", {
-                    "port": cc.port, "firmware": cc.firmware, "command": cc.command,
+                    "port": cc.port, "firmware": cc.firmware,
+                    "command": lines_without_secrets(cc.lines)[0][-1],
                     "status": res.status, "detail": res.detail, "source": "broadcast",
                 })
 
