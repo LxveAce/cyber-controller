@@ -6,6 +6,8 @@ connection its plan was made on, and only once the person has seen what would go
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import types
 
@@ -139,6 +141,51 @@ def test_every_intent_is_listed_in_order_with_what_each_board_would_be_sent(ws):
             "verb": action.verb.value, "label": action.label, "category": action.category.value,
             "description": action.description, "ready": len(plan.concrete),
             "plan": plan.to_dict(), "signature": plan.signature}
+
+
+def test_an_intent_is_listed_with_its_words_its_plan_and_the_signature_of_its_lines(ws):
+    marauder_and_flipper(ws)
+
+    listed = ws.client.get("/api/broadcast/intents").get_json()
+
+    assert [intent["verb"] for intent in listed] == [
+        "find_aps", "scan_stations", "ble_scan", "subghz_scan", "capture_handshakes",
+        "deauth_all", "beacon_spam", "ble_spam", "stop_all"]
+    # The verb, then each board's port, firmware, lines and the number of its connection.
+    lines = json.dumps(["find_aps", [["COM7", "marauder", ["scanall"], 1]]])
+    assert listed[0] == {
+        "verb": "find_aps", "label": "Find APs", "category": "scan",
+        "description": "Scan for WiFi access points on every capable radio at once.", "ready": 1,
+        "plan": {"verb": "find_aps", "label": "Find APs", "category": "scan", "danger": "",
+                 "words": "",
+                 "boards": [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
+                             "danger": ""}],
+                 "skipped": [{"port": "COM8", "firmware": "flipper",
+                              "reason": "unsupported by this firmware"}]},
+        "signature": hashlib.sha256(lines.encode("utf-8")).hexdigest()}
+
+
+def test_a_board_at_its_prompt_is_listed_as_left_out_and_why(ws):
+    ws.board("COM7")
+    com8 = ws.board("COM8")
+    ws.start()
+    com8.emit(PROMPT_LINE)
+
+    find = intents(ws)["find_aps"]
+
+    assert (find["ready"], find["plan"]["skipped"]) == (1, [
+        {"port": "COM8", "firmware": "marauder",
+         "reason": "waiting at its Dead Man's Switch prompt"}])
+
+
+def test_ports_the_app_cannot_take_are_named_before_the_missing_device_layer(ws):
+    ws.board()
+    ws.start(hub=False)
+
+    answer = ws.client.get("/api/broadcast/intents", query_string={"ports": ""})
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "ports must be a list of port names"})
 
 
 def test_each_intent_says_how_many_boards_are_ready_and_why_the_others_are_not(ws):
@@ -1040,13 +1087,17 @@ def test_an_intent_that_wrote_nothing_is_not_recorded(ws):
     ws.start()
     signature = shown(ws, "deauth_all")
 
-    send(ws, "deauth_all", signature=signature)
-    send(ws, "deauth_all", signature="another", confirm=True)
+    asked = send(ws, "deauth_all", signature=signature)
+    changed = send(ws, "deauth_all", signature="another", confirm=True)
     com8.emit(PROMPT_LINE)
-    send(ws, "deauth_all", signature=signature, confirm=True)
+    gated = send(ws, "deauth_all", signature=shown(ws, "deauth_all"), confirm=True)
     with ws.dm.hold("COM7", ws.dm.bind("COM7")):
-        send(ws, "find_aps", ports=["COM7"], signature=shown(ws, "find_aps", ports="COM7"))
+        held = send(ws, "find_aps", ports=["COM7"], signature=shown(ws, "find_aps", ports="COM7"))
 
+    assert (asked.status_code, changed.get_json(), gated.get_json()["gated"]) == (
+        403, {"error": CHANGED}, True)
+    assert (changed.status_code, gated.status_code, held.status_code) == (409, 409, 200)
+    assert (held.get_json()["skipped"], held.get_json()["results"][0]["status"]) == (1, "skipped")
     assert (com7.wire, com8.wire, records(ws)) == ([], [], [])
 
 
@@ -1123,11 +1174,14 @@ def swap_after(ws, conn, count):
     conn.write = write
 
 
+@pytest.mark.parametrize("first, second", [
+    ("select -a all", "randapmac"), ("randapmac", "select -a all")],
+    ids=["the last that went", "the first that went"])
 def test_lines_that_went_transmit_when_one_of_them_does_on_the_board_s_own_firmware(
-        ws, monkeypatch):
+        ws, monkeypatch, first, second):
     # Marauder's own list of commands calls randapmac lab-only. Its words alone do not say so.
     monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.DEAUTH_ALL,
-                        (("select -a all", "randapmac"), "attack -t deauth"))
+                        ((first, second), "attack -t deauth"))
     conn = ws.board()
     ws.start()
     signature = shown(ws, "deauth_all")
@@ -1135,9 +1189,9 @@ def test_lines_that_went_transmit_when_one_of_them_does_on_the_board_s_own_firmw
 
     send(ws, "deauth_all", signature=signature, confirm=True)
 
-    assert conn.wire == ["select -a all\n", "randapmac\n"]
+    assert conn.wire == [first + "\n", second + "\n"]
     [record] = records(ws)
-    assert (record["command"], record["written"]) == ("select -a all ; randapmac", 2)
+    assert (record["command"], record["written"]) == (f"{first} ; {second}", 2)
     assert record["offensive"] is True
 
 
