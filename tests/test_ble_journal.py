@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-import time
 
 import pytest
 
@@ -280,19 +279,20 @@ def test_a_rotation_into_a_full_folder_stops_admitting_and_counts_what_it_did_no
 
 
 class _HeldWrite:
-    """os.write that holds every call until the test lets go. ``inside`` is set when the writer is
-    in one, so the test goes on only once the writer is held, and the rows it then submits wait."""
+    """os.write, or the call of os named, that holds every call until the test lets go.
+    ``inside`` is set when the writer is in one, so the test goes on only once the writer is
+    held, and the rows it then submits wait."""
 
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, name="write"):
         self.inside, self.release = threading.Event(), threading.Event()
-        real = os.write
+        real = getattr(os, name)
 
-        def held(fd, data):
+        def held(*args):
             self.inside.set()
             self.release.wait()
-            return real(fd, data)
+            return real(*args)
 
-        monkeypatch.setattr(os, "write", held)
+        monkeypatch.setattr(os, name, held)
 
 
 def test_a_full_folder_counts_the_rows_that_wait_behind_the_one_that_found_it_full(
@@ -1036,27 +1036,20 @@ def test_close_releases_lock_and_reports(tmp_path):
 
 def test_close_with_blocked_writer_reports_unresolved_handle(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
-    gate = threading.Event()
-    real_write = os.write
-
-    def block(fd, data):
-        gate.wait(5.0)
-        return real_write(fd, data)
-
     j = bj.BleJournal(persist_path=d)
     j.start()
+    held = _HeldWrite(monkeypatch)
     try:
-        monkeypatch.setattr(os, "write", block)
         j.submit(_fact())
-        time.sleep(0.05)                              # let the writer pick up and block on the row
+        assert held.inside.wait(30)                   # the writer holds the row
         res = j.close(timeout=0.2)
         assert res.lock_released is False             # a timed-out live writer retains ownership
         assert res.undrained >= 1                     # reported honestly, not asserted drained
     finally:
-        gate.set()
-        monkeypatch.setattr(os, "write", real_write)
+        held.release.set()
+        monkeypatch.undo()
         if j._writer:
-            j._writer.join(2.0)
+            j._writer.join(30)
         if j._lock:
             j._lock.release()
 
@@ -1140,29 +1133,22 @@ def test_bjm02_degraded_rejects_new_work_and_keeps_counts(tmp_path, monkeypatch)
 
 def test_bjm04_timed_out_close_is_retryable(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
-    gate = threading.Event()
-    real_write = os.write
-
-    def block(fd, data):
-        gate.wait(5.0)
-        return real_write(fd, data)
-
     j = bj.BleJournal(persist_path=d)
     j.start()
+    held = _HeldWrite(monkeypatch)
     try:
-        monkeypatch.setattr(os, "write", block)
         j.submit(_fact())
-        time.sleep(0.05)
+        assert held.inside.wait(30)                  # the writer holds the row
         r1 = j.close(timeout=0.2)
         assert r1.resolved is False and r1.lock_released is False and r1.undrained >= 1
         r2 = j.close(timeout=0.2)                    # retry while still blocked: honest, still unresolved
         assert r2.resolved is False and r2.undrained >= 1
-        gate.set()
-        monkeypatch.setattr(os, "write", real_write)
-        r3 = j.close(timeout=3.0)                    # worker exits -> resolves and releases
+        held.release.set()
+        monkeypatch.undo()
+        r3 = j.close(timeout=30)                     # worker exits -> resolves and releases
         assert r3.resolved is True and r3.lock_released is True
     finally:
-        gate.set()
+        held.release.set()
         monkeypatch.undo()
         if j._lock:
             j._lock.release()
@@ -1180,26 +1166,21 @@ def test_bjm06_incomplete_catalog_fails_visibly(tmp_path):
 
 def test_bjm07_read_does_not_cross_unconfirmed_boundary(tmp_path, monkeypatch):
     d = str(tmp_path / "store")
-    gate = threading.Event()
-    real_fsync = os.fsync
-
-    def blocked(fd):
-        gate.wait(5.0)
-        return real_fsync(fd)
-
     j = bj.BleJournal(persist_path=d)
     j.start()
+    held = _HeldWrite(monkeypatch, "fsync")
     try:
-        monkeypatch.setattr(os, "fsync", blocked)
         j.submit(_fact(label="pending"))
-        time.sleep(0.1)                             # bytes written, writer blocked before fsync ack
+        assert held.inside.wait(30)                 # bytes written, writer held before fsync ack
+        with open(os.path.join(d, _segment_names(d)[0]), "rb") as segment:
+            assert b"pending" in segment.read(), "the row is on disk and not yet confirmed"
         page = j.read()
         assert all(r.get("label") != "pending" for r in page.rows)
         assert j.counters()["confirmed_seq"] == -1
     finally:
-        gate.set()
+        held.release.set()
         monkeypatch.undo()
-        j.close()
+        j.close(timeout=30)
 
 
 def test_bjm08_read_respects_byte_budget_even_first_row(tmp_path):
