@@ -7,11 +7,13 @@ import json
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("flask")
 
+from src.config import settings
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -150,6 +152,63 @@ def test_a_log_in_memory_gives_no_place(home, user_home, monkeypatch):
 
     assert shown["path"] is None and shown["kept"] is True
     assert USER not in text and "Users" not in text
+
+
+class NoRecon:
+    """The scan service as far as the Nmap path needs it: nothing is looked for or started."""
+
+    def attach_boards(self, boards):
+        pass
+
+    def cancel_all(self):
+        pass
+
+    def nmap(self, path):
+        return SimpleNamespace(path=path)
+
+    def engines(self, path):
+        return {"nmap": {"available": bool(path), "path": path}}
+
+
+def test_the_nmap_path_is_recorded_from_the_home_folder(home, user_home, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    nmap = str(user_home / "scoop" / "apps" / "nmap" / "current" / "nmap.exe")
+    trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
+    rig = app_for(home, monkeypatch, audit=trail, recon=lambda _start: NoRecon())
+    try:
+        assert rig.client.post("/api/recon/engines/nmap", json={"path": nmap},
+                               headers=HDR).status_code == 200
+        answer = rig.client.get("/api/activity-log")
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+    written = os.path.join("~", "scoop", "apps", "nmap", "current", "nmap.exe")
+    assert [entry.details["path"] for entry in trail.entries
+            if entry.action == "recon_nmap_path"] == [written]
+    assert [record["details"]["path"] for record in answer.get_json()["records"]
+            if record["action"] == "recon_nmap_path"] == [written]
+    assert USER not in answer.get_data(as_text=True)
+
+
+def test_records_written_with_the_home_folder_name_it_as_tilde(home, user_home, monkeypatch,
+                                                                tmp_path):
+    trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
+    inside = str(user_home / "scoop" / "nmap.exe")
+    trail.record("recon_nmap_path", {"path": inside, "user": "admin"})
+    trail.record("note", {"said": f"copied {user_home}{os.sep}a.bin to D:{os.sep}b.bin",
+                          "paths": [inside, {"deeper": str(user_home).upper()}], "n": 3})
+    stored = trail.path.read_bytes()
+
+    shown, text = shown_by(home, monkeypatch, trail)
+
+    note, nmap = shown["records"][1:3]
+    assert nmap["details"] == {"path": os.path.join("~", "scoop", "nmap.exe"), "user": "admin"}
+    assert note["details"] == {"said": f"copied ~{os.sep}a.bin to D:{os.sep}b.bin",
+                               "paths": [os.path.join("~", "scoop", "nmap.exe"),
+                                         {"deeper": "~"}], "n": 3}
+    assert USER.upper() not in text.upper()
+    assert trail.path.read_bytes().startswith(stored)
+    assert trail.verify_integrity()[0] is True
 
 
 def test_the_page_is_told_when_the_log_holds_records_an_earlier_version_wrote(home, rig):

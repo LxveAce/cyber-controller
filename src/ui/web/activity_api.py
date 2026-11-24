@@ -11,10 +11,13 @@ Deleting the oldest file leaves one that names it and says how many records it h
 """
 from __future__ import annotations
 
-from pathlib import Path
+import os
+from pathlib import PurePath
+from typing import Any
 
 from flask import jsonify
 
+from src.core.redaction import Known, from_home
 from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
 from src.ui.web.gate_api import asked_here, proved, refusals, sent
@@ -29,15 +32,25 @@ NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on d
                "said: {}.")
 
 
-def where(path: Path | None, home: Path) -> str | None:
-    """Where the log is kept, as anyone signed in is shown it: below *home* from ``~``, and
-    elsewhere by its file's name alone, so that no answer names the computer's user. None for a
-    log kept in memory."""
+def where(path: PurePath | None, known: Known) -> str | None:
+    """Where a file is, as anyone signed in is shown it: below a home folder of *known* from
+    ``~``, and elsewhere by its name alone, so that no answer names the computer's user. None
+    for a log kept in memory."""
     if path is None:
         return None
-    if path.is_relative_to(home):
-        return str(Path("~", path.relative_to(home)))
-    return path.name
+    shown = from_home(str(path), known.homes)
+    return shown if shown.startswith("~" + os.sep) else path.name
+
+
+def _from_home(value: Any, homes: tuple[str, ...]) -> Any:
+    """*value*, the details of a record, with each home folder in every text it holds as ``~``."""
+    if isinstance(value, str):
+        return from_home(value, homes)
+    if isinstance(value, list):
+        return [_from_home(item, homes) for item in value]
+    if isinstance(value, dict):
+        return {name: _from_home(item, homes) for name, item in value.items()}
+    return value
 
 
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
@@ -49,18 +62,20 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return {"kept": False}
         full, why = trail.full, trail.count_not_on_disk()
         said = ([FULL] if full else []) + ([NOT_ON_DISK.format(why)] if why is not None else [])
+        known = Known.here()
         return {
             "files": trail.described_files(),
             "full": full,
             "not_written": trail.not_written(),
             "message": " ".join(said) or None,
             "kept": True,
-            "path": where(trail.path, Path.home()),
+            "path": where(trail.path, known),
             "bytes": trail.size(),
             "limit_bytes": trail.limit_bytes,
             "older_records": trail.holds_older_records(),
             "shown": SHOWN,
-            "records": [{"at": entry.timestamp, "action": entry.action, "details": entry.details}
+            "records": [{"at": entry.timestamp, "action": entry.action,
+                         "details": _from_home(entry.details, known.homes)}
                         for entry in reversed(trail.tail(SHOWN))],
         }
 
