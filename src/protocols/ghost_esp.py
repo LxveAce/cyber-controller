@@ -741,9 +741,9 @@ class GhostESPProtocol(BaseProtocol):
     # ── Auto-detection ───────────────────────────────────────────────
 
     def identify(self, line: str) -> bool:
-        """Return True if line looks like GhostESP output."""
-        markers = ("GhostESP", "[Ghost]", "Ghost ESP", "ghost_esp")
-        return any(m in line for m in markers)
+        """True for a line that begins with GhostESP's own words, such as its answer to `help`,
+        "Ghost ESP Command Categories:" (cmd_help.c:893). A name in a row claims nothing."""
+        return line.strip().startswith(("GhostESP", "[Ghost]", "Ghost ESP"))
 
 
 # --- Target actions: what this protocol can do to each target type ---
