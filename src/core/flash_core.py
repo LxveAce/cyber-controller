@@ -1151,17 +1151,19 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
 
 def delete_download(name: str) -> bool:
     """Delete the kept download called *name* and its record (``downloads.delete``), under the
-    hold a flash takes on that file while it fetches, checks and copies it. False when the
-    store keeps no download of that name. While a flash holds the file nothing is deleted, and
-    ``kept_files.NotDeleted`` says so."""
-    if downloads.kept_as(name) is None:
+    hold a flash takes on that file while it fetches, checks and copies it, whatever letters
+    *name* is written in (``downloads.listed_as``). False when the store keeps no download of
+    that name. While a flash holds the file nothing is deleted, and ``kept_files.NotDeleted``
+    says so."""
+    listed = downloads.listed_as(name)
+    if listed is None:
         return False
-    hold = _path_lock(os.path.join(downloads.folder(), name))
+    hold = _path_lock(os.path.join(downloads.folder(), listed))
     if not hold.acquire(blocking=False):
         raise kept_files.NotDeleted(f"{name} is in use by a flash, so it was not deleted. It "
                                     "can be deleted when the flash is done.")
     try:
-        return downloads.delete(name)
+        return downloads.delete(listed)
     finally:
         hold.release()
 

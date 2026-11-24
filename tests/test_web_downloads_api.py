@@ -11,6 +11,7 @@ import datetime
 import errno
 import io
 import os
+import posixpath
 import shutil
 import threading
 import urllib.parse
@@ -333,6 +334,42 @@ def test_a_name_in_other_letters_is_held_as_the_file_it_names_on_windows(monkeyp
     flash_core.download_to(address_of("fw.bin"), downloads.folder(), "fw.bin", on_line)
 
     assert [answer.status_code for answer in answers] == [409]
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+
+
+def a_volume_that_ignores_case(monkeypatch) -> None:
+    """A volume that opens a file by its name in other letters, on a system whose own rule for
+    names does not say so: macOS on its own volume, Linux on exFAT. The system's rule is stood
+    in for by the one that changes nothing, and the volume is the one the suite runs on."""
+    if not os.path.isfile(os.path.join(downloads.folder(), "FW.BIN")):
+        pytest.skip("this volume reads a name only in its own letters")
+    monkeypatch.setattr(os.path, "normcase", posixpath.normcase)
+
+
+@pytest.mark.parametrize("asked", ["FW.BIN", "Fw.bin"])
+def test_a_delete_in_other_letters_takes_the_hold_of_the_file_it_would_delete(monkeypatch, asked):
+    kept("fw.bin")
+    a_volume_that_ignores_case(monkeypatch)
+
+    with flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin")):
+        with pytest.raises(kept_files.NotDeleted) as refused:
+            flash_core.delete_download(asked)
+
+    assert str(refused.value) == IN_USE_BY_A_FLASH.format(asked)
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert flash_core.delete_download(asked) is True, "once the flash is done, it can be deleted"
+    assert in_the_store() == []
+
+
+@pytest.mark.parametrize("asked", ["fw.bin.", "fw.bin ", "FW.BIN."],
+                         ids=["a dot after it", "a space after it", "other letters and a dot"])
+def test_a_name_windows_takes_for_the_file_deletes_nothing_while_it_is_held(monkeypatch, asked):
+    kept("fw.bin")
+    a_volume_that_ignores_case(monkeypatch)
+
+    with flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin")):
+        assert flash_core.delete_download(asked) is False
+
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 

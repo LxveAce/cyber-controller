@@ -308,6 +308,26 @@ def kept_as(name) -> Optional[Record]:
     return record_of(path)
 
 
+def listed_as(name) -> Optional[str]:
+    """The name the store lists the kept download that *name* opens under, or None where it
+    opens none. A volume that ignores case opens a file by its name in other letters, and the
+    system does not say so on every such volume (macOS, exFAT on Linux), so the file is found
+    by what it is: what holds a kept file holds it by this name."""
+    if kept_as(name) is None:
+        return None
+    names = os.listdir(folder())
+    if name in names:
+        return name
+    asked = os.path.join(folder(), name)
+    for listed in names:
+        try:
+            if os.path.samefile(os.path.join(folder(), listed), asked):
+                return listed
+        except OSError:
+            pass  # a file that went while the folder was read is none of these
+    return None
+
+
 def kept() -> List[Tuple[str, Record]]:
     """Every download that is kept in the store, by its name, with its record."""
     return [(name, record) for name in os.listdir(folder())
