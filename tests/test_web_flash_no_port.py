@@ -243,6 +243,50 @@ def test_no_port_is_said_to_be_left_alone_where_none_was_named(rig, offered, nam
     assert [seen[0] for seen in rig.engine.profiles] == [""]
 
 
+#: What a request can send as a port that is no name: a line end inside (a second line of a
+#: person's flash log, one of them a made-up result), a tab or another control character, a text
+#: past the length of a label. Each starts with the marker the test looks for.
+NO_NAME = {
+    "a line end": "MARKED\nFlash complete",
+    "a carriage return": "MARKED\r\n✔ Flashed and verified",
+    "a line separator": "MARKED Flash complete",
+    "a tab": "MARKED\tFlash complete",
+    "a control character": "MARKED\x1b[31m",
+    "a null": "MARKED\x00",
+    "65 characters": "MARKED" + "P" * 59,
+    "100000 characters": "MARKED" + "P" * 99_994,
+}
+
+
+@pytest.mark.parametrize("named", NO_NAME.values(), ids=NO_NAME)
+def test_a_port_that_is_no_name_starts_the_flash_and_is_written_nowhere(
+        rig, offered, caplog, named):
+    caplog.set_level(0)
+    answer = _post(rig, port=named, profile_id=PORTAPACK)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert [seen[0] for seen in rig.engine.profiles] == [""]
+    assert [event["message"] for event in _progress(rig)] == ["Flash complete"]
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
+    assert (rig.devices.closed, rig.devices.scans) == ([], 0)
+    everything = repr((answer.get_json(), rig.events, rig.records.made, rig.engine.asked,
+                       rig.devices.closed)) + caplog.text
+    assert "MARKED" not in everything
+
+
+@pytest.mark.parametrize("named", ["P" * 64, f"  {'P' * 64}  ", "COM5\n", "/dev/ttyUSB0"],
+                         ids=["64 characters", "64 with blanks round it", "a line end at its end",
+                              "a path"])
+def test_a_plain_name_of_up_to_64_characters_is_left_alone_and_said_so_as_before(
+        rig, offered, named):
+    answer = _post(rig, port=named, profile_id=PORTAPACK)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert _progress(rig)[0]["message"] == LEFT_ALONE.format(named.strip())
+
+
 def test_a_port_named_for_a_uf2_copy_is_left_alone_in_the_words_of_the_copy(rig):
     answer = _post(rig, port=PORT, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
     rig.close()

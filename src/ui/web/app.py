@@ -115,6 +115,17 @@ _MAX_COMMAND_LEN = 256
 _MAX_LABEL_LEN = 64
 
 
+def _named_port(value: object) -> str:
+    """The port a request names, or "" where it names none. A port is named by a text that is one
+    printed line of the length of a label, with the blanks at its ends taken off. A line end, a tab
+    or another control character in it, or a text past that length, is no name: it would write
+    lines of its own into a flash log that every page listens to."""
+    if not isinstance(value, str):
+        return ""
+    name = value.strip()
+    return name if len(name) <= _MAX_LABEL_LEN and name.isprintable() else ""
+
+
 def _load_profiles() -> dict[str, Path]:
     """Firmware profile names and paths, as the firmware list has them."""
     return flash_badges.profiles()
@@ -2513,8 +2524,7 @@ def create_app(
         # where a port was named.
         left_alone = ""
         if row.port == "none":
-            named = data.get("port")
-            left_alone, port = (named.strip() if isinstance(named, str) else ""), ""
+            left_alone, port = _named_port(data.get("port")), ""
         elif not port:
             return jsonify({"error": "port is required"}), 400
         elif not _known_port(port):
