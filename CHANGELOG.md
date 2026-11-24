@@ -159,6 +159,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
 - A flash of RayHunter from the firmware list starts nothing and says "Nothing was written. RayHunter is installed over the network from the Orbic card on the Dashboard, not from the firmware list." It used to look for adb, download the latest release and run the older installer, and its end did not say whether anything was written. Another firmware that names the adb backend says "Nothing was written." and the reason the firmware list gives its row: "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 - The older flash page lists only the firmware the workspace can flash on this computer. It listed all 52.
+- An access point of GhostESP's older one-line form, `SSID: ... | BSSID: ... | CH: ... | RSSI: ...`, carries no list number, so no deauth by number is offered for it, as for any row the board did not number. The app used to count one itself, and the board knows no such number, so `select -a` could pick another network. The form counts only as a whole line. GhostESP 2.2.2 does not print it.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -353,6 +354,11 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A clear of the BLE history asked for while a page of it is read waits until the page is answered, so the page's rows, cursor and status are of one run, and the next read is told the cursor is of an earlier run. A page used to carry the old run's rows with the new run's status, and could skip the first reports after the clear.
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
+- A GhostESP handshake is listed only from the board's own three lines in a row, `Handshake found!`, `AP=` and `Pair=`, and it carries the pair. While a probe listen ran, two probe requests from a phone nearby, whose names the board prints as they came, listed a handshake that was never taken, for any access point the phone named.
+- A GhostESP station is listed only from the board's own whole lines in their order. Three probe requests from a phone nearby made a station that does not exist under a real access point's list number, and "Deauth Client" was then offered against that access point.
+- The last access point of a GhostESP scan is in the target list as soon as the board prints it. It waited for the next command, and the line after it lost its own event. A BSSID, RSSI or Channel line that came after an access point is no longer taken into it.
+- GhostESP's echo of a command the app sent is no longer read as the board's answer, so a name you type into a command such as `beaconadd` or `connect` is not read as a row. A record the board prints right behind its prompt is still read.
+- A board is taken for GhostESP only by a line that begins with GhostESP's own words, such as its answer to `help`. A network or device named "GhostESP" or "[Ghost]" nearby made a board that was scanning pass for one.
 
 ## [2.0.1] — 2026-09-04
 
