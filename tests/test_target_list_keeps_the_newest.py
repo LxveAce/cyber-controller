@@ -133,15 +133,69 @@ def test_the_state_says_what_the_list_is(small):
     pool = TargetPool(EventBus())
     pool.add(_ap(1))
 
-    assert pool.state() == {"count": 1, "limit": LIMIT, "full": False}
+    assert pool.state() == {"count": 1, "limit": LIMIT, "dropped": 0, "full": False}
 
 
-def test_the_state_of_a_full_list(full):
+def test_the_state_of_a_full_list_counts_every_target_that_went(full):
     pool, _ = full
 
     pool.add(_ap(LIMIT))
+    pool.add(_ap(LIMIT + 1))
+    pool.add(_ap(LIMIT))
+    pool.add(_ap(2, rssi=-20))
 
-    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "full": True}
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True}
+
+
+def test_a_full_list_is_full_before_anything_went(full):
+    pool, _ = full
+
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+
+
+def test_the_list_one_short_of_its_limit_is_not_full(full):
+    pool, _ = full
+    pool.remove(_ap(1).key)
+
+    assert pool.state() == {"count": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False}
+
+
+FULL = ("The target list is full: it holds the 5,000 targets seen most recently, and those seen "
+        "longest ago go from it.")
+DROPPED = ("The list holds the 5,000 targets seen most recently. 1,234 seen longer ago have gone "
+           "from the list since it was last cleared.")
+
+
+def test_the_words_of_a_full_list():
+    assert cross_comm.TARGETS_FULL.format(5000) == FULL
+    assert cross_comm.TARGETS_DROPPED.format(5000, 1234) == DROPPED
+
+
+def _said(caplog) -> list[str]:
+    """The lines the list logged. A target that went is a warning: a person has to see it."""
+    lines = [record for record in caplog.records if record.name == cross_comm.__name__]
+    assert {record.levelname for record in lines} <= {"WARNING"}
+    return [record.getMessage() for record in lines]
+
+
+def test_the_first_target_to_go_is_said_once(full, caplog):
+    pool, _ = full
+    caplog.set_level("INFO", logger=cross_comm.__name__)
+
+    for n in range(LIMIT, LIMIT + 5):
+        pool.add(_ap(n))
+    pool.add(_ap(LIMIT + 1, rssi=-20))
+
+    assert _said(caplog) == [cross_comm.TARGETS_FULL.format(LIMIT)]
+
+
+def test_a_full_list_says_nothing_until_a_target_goes(full, caplog):
+    pool, _ = full
+    caplog.set_level("INFO", logger=cross_comm.__name__)
+
+    pool.add(_ap(0, rssi=-20))
+
+    assert _said(caplog) == []
 
 
 def test_a_clear_empties_the_list(full):
@@ -149,7 +203,7 @@ def test_a_clear_empties_the_list(full):
 
     assert pool.clear() == LIMIT
 
-    assert pool.state() == {"count": 0, "limit": LIMIT, "full": False}
+    assert pool.state() == {"count": 0, "limit": LIMIT, "dropped": 0, "full": False}
     assert heard.of("target.cleared") == [{"count": LIMIT}]
 
 

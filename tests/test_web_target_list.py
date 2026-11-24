@@ -67,15 +67,27 @@ def test_the_state_of_the_list_is_given():
     answer = rig.client.get("/api/targets/state")
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"count": 1, "limit": 5000, "full": False}
+    assert answer.get_json() == {"count": 1, "limit": 5000, "dropped": 0, "full": False}
 
 
-def test_the_state_of_a_full_list(small):
+def test_a_full_list_gives_no_words_until_a_target_went(small):
     rig = Rig()
     _fill(rig.pool)
 
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": LIMIT, "limit": LIMIT, "full": True}
+        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+
+
+def test_the_state_says_in_words_how_many_went(small):
+    rig = Rig()
+    _fill(rig.pool)
+    rig.pool.add(_ap(LIMIT))
+    rig.pool.add(_ap(LIMIT + 1))
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+        "message": f"The list holds the {LIMIT} targets seen most recently. 2 seen longer ago "
+                   "have gone from the list since it was last cleared."}
 
 
 def test_the_state_needs_a_session():
@@ -163,7 +175,7 @@ def test_a_removal_from_a_full_list_makes_room_for_the_next_target(small):
 
     assert [t.key for t in rig.pool.all()] == [_ap(0).key, _ap(2).key, _ap(LIMIT).key]
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": LIMIT, "limit": LIMIT, "full": True}
+        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
 
 
 def test_the_targets_are_still_a_list(small):

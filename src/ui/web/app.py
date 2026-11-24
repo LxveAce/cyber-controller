@@ -3195,8 +3195,14 @@ def create_app(
     @app.route("/api/targets/state")
     @requires_auth
     def api_targets_state():
-        """What the target list is: its count, its limit and whether it is full."""
-        return jsonify(target_pool.state())
+        """What the target list is: its count, its limit, how many went because it was full and
+        whether it is full, with the words to show once some went."""
+        from src.core.cross_comm import TARGETS_DROPPED
+
+        state = target_pool.state()
+        if state["dropped"]:
+            state["message"] = TARGETS_DROPPED.format(state["limit"], state["dropped"])
+        return jsonify(state)
 
     @app.route("/api/targets/<path:key>", methods=["DELETE"])
     @requires_auth

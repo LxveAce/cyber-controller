@@ -72,6 +72,10 @@ class EventBus:
 # could otherwise grow it until memory runs out. The list is a view of what is around now, so a
 # full list takes a new target in and lets the one seen longest ago go.
 _MAX_TARGETS = 5000
+TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
+                "seen longest ago go from it.")
+TARGETS_DROPPED = ("The list holds the {:,} targets seen most recently. {:,} seen longer ago have "
+                   "gone from the list since it was last cleared.")
 
 
 class TargetPool:
@@ -89,6 +93,7 @@ class TargetPool:
         self._targets: OrderedDict[str, Target] = OrderedDict()
         self._lock = threading.Lock()
         self.bus = bus or EventBus()
+        self._dropped = 0  # targets that went because the list was full
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -111,10 +116,12 @@ class TargetPool:
             return self._targets.get(normalize_target_key(key))
 
     def state(self) -> dict[str, Any]:
-        """How many targets the list holds, its limit, and whether it is full."""
+        """How many targets the list holds, its limit, how many went because it was full, and
+        whether it is full."""
         with self._lock:
-            count = len(self._targets)
-        return {"count": count, "limit": _MAX_TARGETS, "full": count >= _MAX_TARGETS}
+            count, dropped = len(self._targets), self._dropped
+        return {"count": count, "limit": _MAX_TARGETS, "dropped": dropped,
+                "full": count >= _MAX_TARGETS}
 
     # ── Mutation ─────────────────────────────────────────────────────
 
@@ -127,6 +134,7 @@ class TargetPool:
         """
         updated_payload: dict | None = None
         gone: Target | None = None
+        first_gone = False
         if target.target_type is TargetType.BLE:
             # Keep pool storage independent of the parser/caller's mutable metadata. Later BLE reports
             # replace this record, so a reader holding an earlier row keeps its coherent source/signal/time.
@@ -169,9 +177,13 @@ class TargetPool:
                 # at the end), so the one seen longest ago is at the front.
                 if len(self._targets) >= _MAX_TARGETS:
                     _key, gone = self._targets.popitem(last=False)
+                    self._dropped += 1
+                    first_gone = self._dropped == 1
                 self._targets[target.key] = target
         # Publish OUTSIDE the lock: the non-reentrant pool lock must not be held across subscriber
         # callbacks, or a blocking subscriber that reads the pool would deadlock the reader thread.
+        if first_gone:
+            log.warning(TARGETS_FULL.format(_MAX_TARGETS))
         if gone is not None:
             self.bus.publish("target.removed", gone.to_dict())
         if updated_payload is not None:
