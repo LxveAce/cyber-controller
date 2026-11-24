@@ -216,6 +216,21 @@ def test_the_sha256_is_held_against_the_copy_that_is_handed(monkeypatch):
     assert esptool.handed == []
 
 
+def test_a_kept_copy_that_cannot_be_copied_for_the_flash_writes_nothing(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+    monkeypatch.setattr(flash_core, "copy_into",
+                        raises(OSError(errno.ENOSPC, "No space left on device")))
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, False, (
+        f"Nothing was written. {RNODE_APP} could not be copied for this flash. The system said: "
+        "No space left on device."))
+    assert esptool.handed == [] and said[-1] == outcome.message
+
+
 def test_nothing_a_flash_noted_of_its_release_is_left_after_it(monkeypatch):
     rnode_was_flashed_once(monkeypatch)
     assert flash_engine._OF_ITS_RELEASE.get() is None
@@ -702,6 +717,55 @@ def test_another_tool_says_why_it_got_no_release(monkeypatch):
     outcome, _said = flash("Mayhem", "mayhem", backend="hackrf_spiflash")
 
     assert (outcome.ok, outcome.not_asked) == (False, "limit") and outcome.wait_until
+
+
+MAYHEM_API = "https://api.github.com/repos/portapack-mayhem/mayhem-firmware/releases/latest"
+REALTEK_API = "https://api.github.com/repos/someone/bw16-deauther/releases/latest"
+LIMIT_WORDS = "Nothing was written. GitHub takes no more requests from this computer until"
+
+
+def a_kept_answer(monkeypatch, address: str, age: float) -> None:
+    """An answer GitHub gave *age* seconds ago for *address*, kept, with a build in it."""
+    clock = Clock(NOW)
+    monkeypatch.setattr(releases, "time", types.SimpleNamespace(time=clock.time))
+    releases._keep(releases.Answer(address, "v2.4.0", [asset(
+        "FIRMWARE_mayhem_v2.4.0.zip", b"a build", repo="portapack-mayhem/mayhem-firmware",
+        tag="v2.4.0")], NOW - age))
+
+
+@pytest.mark.parametrize("cannot, words", [
+    (refusal(429, Retry_After=60), LIMIT_WORDS), (OFFLINE, f"Nothing was written. {NO_NETWORK}")],
+    ids=["limit", "no network"])
+@pytest.mark.parametrize("age", [60, 86400], ids=["a young kept answer", "an old kept answer"])
+def test_a_tool_that_is_not_esptool_takes_no_kept_list(monkeypatch, cannot, words, age):
+    a_kept_answer(monkeypatch, MAYHEM_API, age)
+    github = serve(monkeypatch, {MAYHEM_API: cannot})
+    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/" + program)
+
+    outcome, _said = flash("Mayhem", "mayhem", backend="hackrf_spiflash")
+
+    assert (outcome.ok, outcome.wrote) == (False, False) and outcome.message.startswith(words)
+    assert github.asked == [MAYHEM_API], "GitHub was asked, and nothing was downloaded"
+
+
+@pytest.mark.parametrize("age", [60, 86400], ids=["a young kept answer", "an old kept answer"])
+def test_the_realtek_tool_takes_no_kept_list(monkeypatch, age):
+    from src.core.backends import rtl8720_backend
+
+    a_kept_answer(monkeypatch, REALTEK_API, age)
+    github = serve(monkeypatch, {REALTEK_API: refusal(429, Retry_After=60)})
+    monkeypatch.setattr(flash_core.get_profile("rtl8720"), "latest_release",
+                        lambda: flash_core._github_latest(REALTEK_API))
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda *_a: "/opt/realtek/tool")
+    flashed = []
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd",
+                        lambda port, bundle, **_options: flashed.append(port) or 0)
+
+    outcome, _said = flash("BW16 deauther", "rtl8720", backend="rtl8720")
+
+    assert (outcome.ok, outcome.wrote) == (False, False)
+    assert outcome.message.startswith(LIMIT_WORDS)
+    assert flashed == [] and github.asked == [REALTEK_API]
 
 
 # -- the picker ----------------------------------------------------------------------------------
