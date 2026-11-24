@@ -318,3 +318,16 @@ def test_a_password_of_an_intent_is_in_no_record_and_in_no_event_of_its_run(
     [executed] = [payload for topic, payload in heard if topic == "action.executed"]
     assert executed["command"] == record["command"].split(" ; ")[-1]
     assert "hunter2" not in str(ws.audit.records) + str(heard)
+
+
+def test_an_intent_cut_off_part_way_records_the_lines_that_went_and_none_as_not_known(
+        ws):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    swap_after(ws, conn, 1)
+
+    answer, record = intent_record(ws, "deauth_all")
+
+    assert answer.get_json()["failed"] == 1
+    assert (record["command"], record["status"], "not_known" in record) == (
+        "select -a all", "failed", False)
