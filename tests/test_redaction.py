@@ -8,6 +8,7 @@ hands them in, or stands in for the function that gives them.
 from __future__ import annotations
 
 import getpass
+import ipaddress
 import os
 import platform
 import re
@@ -16,6 +17,7 @@ import time
 from collections import Counter
 from re import _constants as sre_constants
 from re import _parser as sre_parse
+from types import SimpleNamespace
 
 import pytest
 
@@ -407,7 +409,8 @@ def test_every_other_address_with_an_ipv4_tail_goes(address):
     ("2001:db8:0:0:0:0:0:1:2001:db8::2", "<address>:<address>", {"address": 2}),
     ("1:2:3:4:5:6:7:8:2001:db8::192.0.2.1", "<address>:<address>", {"address": 2}),
     ("2001:db8:1:2:3:4:5:6:7:192.0.2.1", "<address>:7:<address>", {"address": 2}),
-    ("fe80::1:fe80::2", "<address><address>", {"address": 2}),
+    ("fe80::1:fe80::2", "<address>:<address>", {"address": 2}),
+    ("2001:db8:::443", "<address>:443", {"address": 1}),
     ("2001:db8::192.0.2.1:443", "<address>:443", {"address": 1}),
     ("::ffff:192.0.2.1:8080", "<address>:8080", {"address": 1}),
 ])
@@ -752,6 +755,47 @@ def test_a_rule_tries_a_run_from_its_first_letter_only(pattern, text):
     # letter, a long run with nothing to find is read to its end once per letter.
     assert pattern.match(text, 0)
     assert pattern.match(text, 1) is None
+
+
+#: Runs the rule for an IPv6 address reads that are no address as they are written: a time, a
+#: ratio, a MAC, an address and a port, addresses joined by colons, colons alone.
+_NO_ADDRESS = ["12:30:45", "16:9", "fe80:", "1:2:3:4", "aa:bb:cc:dd:ee:ff:01:02:03",
+               "2001:db8:1:2:3:4:5:6:443", "1:2:3:4:5:6:7:8:1:2:3:4:5:6:7:8:9",
+               "1:2:3:4:5:6:7:192.0.2.1:80", "::1:2:3:4:5:6:7:8:9:a:b:c:d:e:f:1:2",
+               "a:" * 20 + "a", "1:" * 21, ":" * 42, "a::1:" * 8, "1::1:1" * 7, "::a:" * 10]
+
+
+def _asking(monkeypatch, most: int) -> list[str]:
+    """What the redactor asks ipaddress about, which fails as soon as it is more than *most*."""
+    asked = []
+
+    def ip_address(written):
+        asked.append(written)
+        assert len(asked) <= most, f"asked about more than {most} times"
+        return ipaddress.ip_address(written)
+
+    monkeypatch.setattr(redaction, "ipaddress", SimpleNamespace(ip_address=ip_address))
+    return asked
+
+
+@pytest.mark.parametrize("run", _NO_ADDRESS)
+def test_a_run_is_asked_about_eight_times_at_most_and_again_after_each_address(run, monkeypatch):
+    # Whole, and at the seven colons an address can end before. What follows an address it
+    # gives up is a run of its own.
+    asked = _asking(monkeypatch, 1000)
+    done = redact(f"at 14:05:09 {run} now", Known())
+    assert len(asked) <= 8 * (2 + done.removed.get("address", 0))
+
+
+def test_a_mebibyte_of_runs_that_are_no_address_is_read_with_work_that_grows_with_it(
+        monkeypatch):
+    line = " ".join(_NO_ADDRESS) + "\n"
+    asked = _asking(monkeypatch, 1000)
+    redact(line, Known())
+    per_line, copies = len(asked), 1 + (1 << 20) // len(line)
+    asked = _asking(monkeypatch, copies * per_line)
+    redact((line * copies)[: 1 << 20], Known())
+    assert copies * per_line >= len(asked) > (copies - 1) * per_line // 2
 
 
 #: Near misses of every rule: each is a step short of what the rule takes out, many times over.
