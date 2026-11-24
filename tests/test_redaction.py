@@ -641,7 +641,6 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "a MAC with no separator: 0a1b2c3d4e5f",
     "1.2.3.4.5 is a version, 999.1.1.1 and 1234.1.1.1 are no address",
     "xyz::1 stays, and so does f0a:1b:2c:3d:4e",
-    "xWPA*01*abc",
     "the key is here, a keyboard=us, a monkey=1, flat=3.5",
     "token=\npassword:",
     "200.12345,190.12345",
@@ -1145,4 +1144,38 @@ def test_a_share_is_a_path_with_its_backslashes_doubled_or_not(text, out):
 
 @pytest.mark.parametrize("text", [r"x\\\\nas\\y", r"\\\\\\nas", r"a \\\\ b", r"\\\\-x"])
 def test_doubled_backslashes_that_start_no_share_stay(text):
+    check(text, Known(), text, {})
+
+
+#: A PMKID, made up: 32 hex digits.
+A_PMKID = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+
+
+@pytest.mark.parametrize("text, out, counts", [
+    (f"[PMKID] AA:BB:CC:DD:EE:FF {A_PMKID}", "[PMKID] <hash-line>", {"hash-line": 1}),
+    (f"12:00:01 [pmkid]{A_PMKID} from HomeNet\nnext", "12:00:01 [pmkid]<hash-line>\nnext",
+     {"hash-line": 1}),
+    ("PMKID bssid=AA:BB:CC:DD:EE:FF pmkid=deadbeefcafe",
+     "PMKID bssid=<mac> pmkid=<hash-line>", {"mac": 1, "hash-line": 1}),
+    (f"PMKID: {A_PMKID} for ch 6", "PMKID: <hash-line>", {"hash-line": 1}),
+    (f'{{"bssid": "x", "pmkid": "{A_PMKID}"}}', '{"bssid": "x", "pmkid": <hash-line>',
+     {"hash-line": 1}),
+    (f"ap_pmkid = {A_PMKID}", "ap_pmkid = <hash-line>", {"hash-line": 1}),
+    (f"{HASH_LINE.lower()}\nnext", "<hash-line>\nnext", {"hash-line": 1}),
+    (f"xWPA*01*{A_PMKID}*aabb and on", "x<hash-line>", {"hash-line": 1}),
+    (f"hash:Wpa*02*{A_PMKID}", "hash:<hash-line>", {"hash-line": 1}),
+])
+def test_the_lines_of_a_pmkid_and_a_hash_line_in_any_case_go(text, out, counts):
+    check(text, Known(), out, counts)
+
+
+def test_a_pmkid_line_is_one_mark_also_with_a_network_name_in_it():
+    check(f"[PMKID] AA:BB:CC:DD:EE:FF {A_PMKID} HomeNet", Known(network_names=("HomeNet",)),
+          "[PMKID] <hash-line>", {"hash-line": 1})
+
+
+@pytest.mark.parametrize("text", ["pmkid start", "pmkid stop", "Capture PMKID hashes",
+                                  "pmkid=", "pmkid:  \nnext", "[PMKID]", "xpmkid=1",
+                                  "PMKID capture started", "WPA*03*not a hash line"])
+def test_a_pmkid_named_with_no_value_after_it_stays(text):
     check(text, Known(), text, {})

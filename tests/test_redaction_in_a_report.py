@@ -25,6 +25,12 @@ MISSES = [
      ["it stopped there"], "private-key"),
     (r'saved {"file": "\\\\nas\\share\\x.pcap"} then', ["nas", "share"], ["saved", ".pcap"],
      "path"),
+    ("[PMKID] AA:BB:CC:DD:EE:FF 0a1b2c3d4e5f60718293a4b5c6d7e8f9", ["AA:BB", "0a1b2c3d"],
+     ["[PMKID]"], "hash-line"),
+    ("PMKID bssid=AA:BB:CC:DD:EE:FF pmkid=0a1b2c3d4e5f60718293a4b5c6d7e8f9", ["0a1b2c3d"],
+     ["pmkid="], "hash-line"),
+    ("wpa*02*0a1b2c3d4e5f60718293a4b5c6d7e8f9*aabbccddeeff", ["0a1b2c3d", "aabbcc"], [],
+     "hash-line"),
 ]
 
 
