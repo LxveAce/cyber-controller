@@ -14,17 +14,21 @@ Serial output (read from upstream ``main.cpp`` on the ``promiscious-dev`` branch
        "mac_address":"AA:BB:CC:11:22:33","oui":"AABBCC","device_name":"","rssi":-61,"channel":6,
        "frequency":2437,"ssid":""}
 
-  * and a human mirror line::
+  * and, before it, a human mirror line of the same detection::
 
       [flockyou] DETECT-SSID type=<frame> mac=<MAC> ssid="<ssid>" rssi=<int> ch=<n> count=<n>
       [flockyou] DETECT-OUI  mac=<MAC> oui=<oui> rssi=<int> ch=<n> addr=<addr2> count=<n>
 
   * plus ``[flockyou]`` status / heartbeat / boot lines.
 
+A detection is read from the JSON line only. The firmware escapes every byte under 0x20 of a
+name in it, so a name heard from the air stays inside its field. The human line prints the
+name as it came, so a name with a line end in it writes a line of its own; that line, like
+the human line itself, is shown as ``info`` and never makes a camera.
+
 The exact schema can still drift (upstream is an active dev branch, and GPS lat/lon is added
-host-side by the Flask API — it is NOT present on the wire). So this parser is deliberately
-TOLERANT: it prefers the JSON line, falls back to the human line, never raises on a malformed or
-partial line, and emits ``alpr_found`` from whatever identifier fields it can recover.
+host-side by the Flask API — it is NOT present on the wire). So this parser never raises on a
+malformed or partial line.
 ``verify:`` field-exactness against ONE real device capture before relying on it in the field
 (hardware gate).
 """
@@ -35,17 +39,7 @@ import re
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
-# Human-mirror line marker: "[flockyou] DETECT-SSID ..." / "[flockyou] DETECT-OUI ..."
-_RE_HUMAN = re.compile(r"\[flockyou\]\s+DETECT-(?:SSID|OUI)\b", re.IGNORECASE)
-# Field pulls from a human line (order-independent, each optional).
-_RE_MAC = re.compile(r"\bmac=([0-9a-fA-F:]{17})")
-_RE_SSID = re.compile(r'\bssid="((?:[^"\\]|\\.)*)"')
-_RE_RSSI = re.compile(r"\brssi=(-?\d+)")
-_RE_CH = re.compile(r"\bch=(\d+)")
-# Firmware's ouiFromMac() emits colon-hex ("%02x:%02x:%02x", e.g. oui=70:c9:4e), so accept the
-# colon-delimited form as well as the older no-separator 6-hex form (source: flock-you main.cpp).
-_RE_OUI = re.compile(r"\boui=([0-9a-fA-F:]{6,8})")
-# Any other "[flockyou] ..." line (heartbeat / boot / status) -> surfaced as info, not a target.
+# Any other "[flockyou] ..." line (the human DETECT- lines, heartbeat, boot, status) -> info.
 _RE_STATUS = re.compile(r"\[flockyou\]\s*(.*)", re.IGNORECASE)
 
 
@@ -68,8 +62,8 @@ class FlockYouProtocol(BaseProtocol):
 
     Passive / receive-only: there is no command channel to the firmware, so ``get_commands()``
     is empty (a connected Flock-You device is a *sensor*, not a controllable target surface).
-    ``parse_line`` recognises the JSON detection line, the human mirror line, and plain
-    ``[flockyou]`` status lines; everything else is treated as noise.
+    ``parse_line`` reads a detection from the JSON line, and any ``[flockyou]`` line, the human
+    mirror line among them, as ``info``; everything else is treated as noise.
     """
 
     # Passive receive-only sensor: no text CLI, so mark it non-"text-cli" (like halehound) — the
@@ -97,16 +91,12 @@ class FlockYouProtocol(BaseProtocol):
                 return ev
             # JSON was malformed/partial -> fall through to the other shapes rather than drop.
 
-        # 2) Human mirror line: [flockyou] DETECT-SSID / DETECT-OUI ...
-        if _RE_HUMAN.search(line):
-            return self._parse_human(line)
-
-        # 3) Any other [flockyou] line (heartbeat / boot / status) -> info event, not a target.
+        # 2) Any [flockyou] line, the human DETECT- line among them -> info event, not a target.
         status = _RE_STATUS.search(line)
         if status:
             return ParsedEvent(event_type="info", data={"message": status.group(1).strip()}, raw=line)
 
-        # 4) Unknown line -> noise.
+        # 3) Unknown line -> noise.
         return None
 
     @staticmethod
@@ -133,22 +123,6 @@ class FlockYouProtocol(BaseProtocol):
             "oui": str(obj.get("oui") or "").strip(),
             "detection_method": str(obj.get("detection_method") or "").strip(),
             "frequency": _to_int(obj.get("frequency")),
-        }
-        return ParsedEvent(event_type="alpr_found", data=data, raw=line)
-
-    @staticmethod
-    def _parse_human(line: str) -> ParsedEvent:
-        def grp(rx: "re.Pattern[str]", default: str = "") -> str:
-            m = rx.search(line)
-            return m.group(1) if m else default
-
-        data = {
-            "mac": grp(_RE_MAC),
-            "ssid": grp(_RE_SSID),
-            "rssi": _to_int(grp(_RE_RSSI, "0")),
-            "channel": _to_int(grp(_RE_CH, "0")),
-            "oui": grp(_RE_OUI),
-            "detection_method": "",
         }
         return ParsedEvent(event_type="alpr_found", data=data, raw=line)
 

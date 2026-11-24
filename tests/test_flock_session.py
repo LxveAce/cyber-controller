@@ -57,12 +57,12 @@ def test_dedup_by_mac_keeps_strongest_and_relocates():
     assert s.camera_count == 1                         # still one unique camera
 
 
-def test_human_line_detection_recorded():
+def test_the_human_line_places_no_camera():
+    # The map places no camera from the human line: its JSON line follows and is the detection.
     s = FlockSession()
     s.update_gps(FIX_A)
-    assert s.observe(HUMAN_OUI) is True
-    assert "DE:AD:BE:EF:00:11" in s.cameras
-    assert s.cameras["DE:AD:BE:EF:00:11"].rssi == -70
+    assert s.observe(HUMAN_OUI) is False
+    assert s.camera_count == 0
 
 
 def test_empty_and_nested_mac_dropped():

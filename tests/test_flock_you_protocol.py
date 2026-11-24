@@ -1,8 +1,8 @@
 """Tests for the Flock-You ALPR-detector protocol parser + ALPR target ingest (FL F1).
 
 The firmware's serial schema is grounded in upstream main.cpp (promiscious-dev, 2026-07-03) but can
-drift, so these tests pin the tolerant-parsing contract: recognise the JSON line and the human mirror
-line, never raise on malformed input, and route detections to TargetType.ALPR.
+drift, so these tests pin the tolerant-parsing contract: read a detection from the JSON line, show the
+human mirror line as info, never raise on malformed input, and route detections to TargetType.ALPR.
 """
 from __future__ import annotations
 
@@ -95,21 +95,17 @@ def test_json_missing_optional_fields_degrades_not_raises(proto):
 
 # ── Human mirror lines ───────────────────────────────────────────────
 def test_human_ssid_line(proto):
+    # Shown, not a detection: the human line prints a name raw, and its JSON line follows.
     ev = proto.parse_line(HUMAN_SSID)
-    assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "AA:BB:CC:11:22:33"
-    assert ev.data["ssid"] == "FlockCam"
-    assert ev.data["rssi"] == -55
-    assert ev.data["channel"] == 6
+    assert ev is not None and ev.event_type == "info"
+    assert ev.data["message"] == HUMAN_SSID.removeprefix("[flockyou] ")
 
 
 def test_human_oui_line(proto):
+    # Shown, not a detection: the camera comes from the JSON line printed after it.
     ev = proto.parse_line(HUMAN_OUI)
-    assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "DE:AD:BE:EF:00:11"
-    assert ev.data["oui"] == "DEADBE"
-    assert ev.data["rssi"] == -70
-    assert ev.data["channel"] == 1
+    assert ev is not None and ev.event_type == "info"
+    assert ev.data["message"] == HUMAN_OUI.removeprefix("[flockyou] ")
 
 
 # ── Tolerance: malformed / status / noise never raise ────────────────
@@ -228,11 +224,9 @@ def test_no_protocol_arms_alpr():
 
 # ── End-to-end (human OUI line) + serialization round-trip ───────────
 def test_human_oui_end_to_end():
+    # No target from the human line: one detection is one camera, from its JSON line.
     ev = FlockYouProtocol().parse_line(HUMAN_OUI)
-    t = TargetIngestor._event_to_target(ev, "COM4")
-    assert t is not None and t.target_type is TargetType.ALPR
-    assert t.mac == "DE:AD:BE:EF:00:11" and t.channel == 1
-    assert t.extra.get("oui") == "DEADBE"
+    assert TargetIngestor._event_to_target(ev, "COM4") is None
 
 
 def test_alpr_target_roundtrips_through_dict():
