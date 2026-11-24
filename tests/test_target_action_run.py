@@ -75,13 +75,13 @@ def timed_out(line: str) -> serial.SerialTimeoutException:
 
 class Board:
     """Stands in for a serial port with a board on it. ``wire`` keeps every line that reached
-    the board."""
+    the board, and each write of bytes as one item."""
 
     def __init__(self, port: str) -> None:
         self.port = port
         self.line_ending = "\n"
         self.is_connected = False
-        self.wire: list[str] = []
+        self.wire: list[str | bytes] = []
         #: Called once, just after the next line reached the board.
         self.on_write = None
         self._fail_at: int | None = None
@@ -114,10 +114,16 @@ class Board:
             cb(line)
 
     def write(self, text: str) -> None:
+        self._put(text)
+
+    def write_bytes(self, payload: bytes) -> None:
+        self._put(payload)
+
+    def _put(self, written: str | bytes) -> None:
         self._writes += 1
         if self._writes == self._fail_at:
             raise self._failure
-        self.wire.append(text)
+        self.wire.append(written)
         if self.on_write is not None:
             hook, self.on_write = self.on_write, None
             hook()

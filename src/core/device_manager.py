@@ -32,6 +32,10 @@ GATE_SETTLE_SECONDS = 1.5
 #: byte below 0x20 could carry a command of its own. In a run, a line made only of it is that
 #: many presses (:func:`presses_in`).
 CTRL_C = "\x03"
+#: The most presses one write carries. A Flipper's ``subghz tx_from_file`` of a RAW file looks
+#: for a press three times before it ends, and only presses already waiting are found: three in
+#: one write end it, where one ends one of its repeats.
+MOST_PRESSES = 3
 
 
 def presses_in(line: str) -> int:
@@ -834,12 +838,7 @@ class DeviceManager:
                 text command channel.
             ValueError: *command* carries a control character (see ``SerialConnection.write``).
         """
-        conn = self.get_connection(port)
-        if conn is None:
-            raise SendRefused(f"No active connection on {port}")
-        dev = self.get_device(port)
-
-        def write() -> bool:
+        def write(conn: Any, dev: Device | None) -> bool:
             take_back = []
             for cb in self._callback_snapshot(self._on_command_writing):
                 try:
@@ -856,8 +855,7 @@ class DeviceManager:
                             undo()
             return written
 
-        if not self._admitted(port, conn, origin, write, bound):
-            raise SendRefused(f"The device on {port} has no text command channel.")
+        self._deliver(port, origin, bound, write)
         for cb in self._callback_snapshot(self._on_command_sent):
             try:
                 cb(port, command)
@@ -865,6 +863,42 @@ class DeviceManager:
                 # The command is already on the wire. A listener bug must not report it unsent
                 # and invite a retry of something that may not be safe to repeat.
                 log.exception("on_command_sent callback error")
+
+    def send_interrupt(self, port: str, presses: int, *, origin: Origin,
+                       bound: ConnectionBinding | None = None) -> None:
+        """Press Ctrl+C *presses* times on the board on *port*: that many bytes 0x03 in one
+        write, and nothing after them. A line end after a press is read as the next key, and a
+        command that read it goes on.
+
+        Admitted as a line of :meth:`send_text` is, with the same refusals in the same words. No
+        listener of :meth:`on_command_writing` or :meth:`on_command_sent` is told: a key is no
+        command a parser keeps a note of.
+
+        Raises:
+            ValueError: *presses* is not 1 to :data:`MOST_PRESSES`. Nothing was written.
+            PortGated, NotIdentified, SendRefused: As for a line.
+        """
+        if not 1 <= presses <= MOST_PRESSES:
+            raise ValueError(
+                f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses}.")
+        self._deliver(port, origin, bound,
+                      lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
+
+    def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
+                 deliver: Callable[[Any, Device | None], bool]) -> None:
+        """Run *deliver* with the live connection of *port* and its device, admitted by
+        :meth:`_admitted`. *deliver* gives whether the device's driver has a text command
+        channel to write to.
+
+        Raises:
+            SendRefused: No live connection, not admitted, or no text command channel.
+        """
+        conn = self.get_connection(port)
+        if conn is None:
+            raise SendRefused(f"No active connection on {port}")
+        dev = self.get_device(port)
+        if not self._admitted(port, conn, origin, lambda: deliver(conn, dev), bound):
+            raise SendRefused(f"The device on {port} has no text command channel.")
 
     def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
         """Write raw bytes to the stream device on *conn*, the live connection of *port*, under

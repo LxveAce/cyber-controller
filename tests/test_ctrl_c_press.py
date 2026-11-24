@@ -9,10 +9,19 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.device_manager import CTRL_C, DeviceManager, presses_in
+from src.core.device_manager import (
+    CTRL_C,
+    DeviceManager,
+    NotIdentified,
+    PortGated,
+    SendRefused,
+    presses_in,
+)
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
-from tests.ports import PERSON, identified
+from tests.ports import AUTOMATIC, PERSON, identified
+from tests.support.sim_gate import PROMPT
+from tests.test_target_action_run import Bench, Board
 
 
 class Port:
@@ -88,3 +97,121 @@ def test_no_line_carries_any_control_byte_to_a_board(byte):
     with pytest.raises(ValueError, match="possible command injection"):
         dm.send_text(conn.port, f"stop{byte}scan", origin=PERSON)
     assert conn._serial.written == []
+
+
+# -- the manager presses it --------------------------------------------------------------------
+
+@pytest.mark.parametrize("presses", [1, 2, 3])
+def test_presses_go_in_one_write_of_0x03_with_nothing_after_them(presses):
+    conn = real_connection()
+    dm = managed(conn)
+
+    dm.send_interrupt(conn.port, presses, origin=PERSON)
+
+    assert conn._serial.written == [b"\x03" * presses]
+
+
+@pytest.mark.parametrize("presses", [0, 4, -1])
+def test_a_count_of_presses_outside_one_to_three_is_refused_before_anything_is_written(presses):
+    conn = real_connection()
+    dm = managed(conn)
+
+    with pytest.raises(ValueError, match="1 to 3 times"):
+        dm.send_interrupt(conn.port, presses, origin=PERSON)
+    assert conn._serial.written == []
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    return Bench(monkeypatch)
+
+
+def at_its_gate(bench):
+    board = bench.plug()
+    board.prints(PROMPT)
+    return PERSON, None, [board]
+
+
+def the_apps_own_to_a_board_not_identified(bench):
+    return AUTOMATIC, None, [bench.plug(known=False)]
+
+
+def on_another_connection(bench):
+    board = bench.plug()
+    bound = bench.dm.bind(board.port)
+    replacement = Board(board.port)
+    bench.replace(board, replacement)
+    identified(bench.dm, board.port)
+    return PERSON, bound, [board, replacement]
+
+
+def closed(bench):
+    board = bench.plug()
+    bench.dm.close_connection(board.port)
+    return PERSON, None, [board]
+
+
+def with_its_link_down(bench):
+    board = bench.plug()
+    board.disconnect()
+    return PERSON, None, [board]
+
+
+#: Each state a line is refused in, the refusal and its words.
+REFUSED = {
+    "at its gate": (at_its_gate, PortGated,
+                    "COM3 is waiting at its Dead Man's Switch prompt. Nothing was sent. "
+                    "Unlock the board first."),
+    "the app's own, not identified": (
+        the_apps_own_to_a_board_not_identified, NotIdentified,
+        "COM3 has not been identified on this connection, so nothing was sent to it "
+        "automatically. Press Identify for that board first."),
+    "on another connection": (on_another_connection, SendRefused,
+                              "COM3 is not the connection this was started on. "
+                              "Nothing was sent."),
+    "closed": (closed, SendRefused, "No active connection on COM3"),
+    "with its link down": (with_its_link_down, SendRefused, "No active connection on COM3"),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_a_press_is_refused_as_a_line_is_in_the_same_words_and_nothing_is_written(bench, case):
+    make, kind, words = REFUSED[case]
+    origin, bound, boards = make(bench)
+
+    with pytest.raises(SendRefused) as line:
+        bench.dm.send_text("COM3", "help", origin=origin, bound=bound)
+    with pytest.raises(SendRefused) as press:
+        bench.dm.send_interrupt("COM3", 3, origin=origin, bound=bound)
+
+    assert type(press.value) is type(line.value) is kind
+    assert str(press.value) == str(line.value) == words
+    assert [board.wire for board in boards] == [[] for _board in boards]
+
+
+def test_a_persons_press_goes_to_a_board_not_identified_as_their_line_does(bench):
+    board = bench.plug(known=False)
+
+    bench.dm.send_text(board.port, "help", origin=PERSON)
+    bench.dm.send_interrupt(board.port, 3, origin=PERSON)
+
+    assert board.wire == ["help", b"\x03\x03\x03"]
+
+
+def test_a_press_bound_to_the_connection_it_started_on_goes(bench):
+    board = bench.plug()
+
+    bench.dm.send_interrupt(board.port, 1, origin=AUTOMATIC, bound=bench.dm.bind(board.port))
+
+    assert board.wire == [b"\x03"]
+
+
+def test_a_press_tells_no_listener_of_a_command(bench):
+    board = bench.plug()
+    heard = []
+    bench.dm.on_command_writing(lambda port, command: heard.append(("writing", command)))
+    bench.dm.on_command_sent(lambda port, command: heard.append(("sent", command)))
+
+    bench.dm.send_interrupt(board.port, 2, origin=PERSON)
+
+    assert (heard, board.wire) == ([], [b"\x03\x03"])
