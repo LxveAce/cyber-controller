@@ -2437,8 +2437,9 @@ def create_app(
         # the engine guard against races after this check. Portless jobs lock by tool.
         held = port or flash_backends.held_as(row.backend)
         if flash_engine.is_port_busy(held):
-            return jsonify({"error": f"Port {port} is busy with another operation" if port
-                            else flash_backends.another_flash(row.backend)}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with another operation")
+                if port else flash_backends.another_flash(row.backend)}), 409
         # A row with a reason can only reach this point with explicit consent.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
                **({"mode": mode} if mode else {}),
@@ -2572,7 +2573,8 @@ def create_app(
             return jsonify({"error": "port is required"}), 400
         # A second opener on esptool's UART can corrupt a flash and brick the board.
         if flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with a flash operation")}), 409
         if device_manager.get_device(port) is None:
             match = next((d for d in device_manager.scan_ports() if d.port == port), None)
             if match is None:
@@ -2640,7 +2642,8 @@ def create_app(
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with a flash operation")}), 409
         conn = device_manager.get_connection(port)
         if not conn or not conn.is_connected:
             return jsonify({"error": f"No active connection on {port}"}), 400
@@ -2855,7 +2858,8 @@ def create_app(
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         # A stray write to the UART during a flash can brick the board.
         if flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with a flash operation")}), 409
 
         conn = device_manager.get_connection(port)
         if not conn or not conn.is_connected:
@@ -2891,7 +2895,8 @@ def create_app(
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with a flash operation")}), 409
         from src.core.deadman_auth import UNLOCKED
 
         try:
@@ -2969,7 +2974,8 @@ def create_app(
                 results.append({"port": port, "error": "unknown/unregistered port"})
                 continue
             if flash_engine.is_port_busy(port):
-                results.append({"port": port, "error": "busy with a flash operation"})
+                results.append({"port": port, "error": flash_engine.busy_words(
+                    port, "busy with a flash operation")})
                 continue
             conn = device_manager.get_connection(port)
             if not conn or not conn.is_connected:
@@ -3267,7 +3273,8 @@ def create_app(
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with a flash operation"}), 409
+            return jsonify({"error": flash_engine.busy_words(
+                port, f"Port {port} is busy with a flash operation")}), 409
         # The run is tied to the connection that is checked and judged here.
         bound = device_manager.bind(port)
         if bound is None:
@@ -3577,6 +3584,7 @@ def create_app(
                 "target_count": target_pool.count,
                 "flash_status": "flashing" if active else flash_engine.status.value,
                 "busy_ports": active,
+                "held_ports": flash_engine.held_ports(),
             }
         )
 
@@ -3714,7 +3722,8 @@ def create_app(
             return
         # A terminal write during a flash can brick the board.
         if flash_engine.is_port_busy(port):
-            emit("serial_output", {"port": port, "line": f"[Port {port} is busy with a flash]"})
+            busy = flash_engine.busy_words(port, f"Port {port} is busy with a flash")
+            emit("serial_output", {"port": port, "line": f"[{busy}]"})
             return
         conn = device_manager.get_connection(port)
         if not (conn and conn.is_connected):
