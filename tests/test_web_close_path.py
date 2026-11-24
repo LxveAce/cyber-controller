@@ -482,7 +482,8 @@ def noted(monkeypatch, engine, name):
 
 
 def an_esp32_with_4_mb(monkeypatch):
-    monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: flash_core.Board("esp32", 4))
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", 4))
 
 
 def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monkeypatch):
@@ -796,49 +797,75 @@ class StuckToolProcess:
         raise PermissionError("the tool could not be terminated")
 
 
-def test_a_crack_tool_that_cannot_be_terminated_does_not_stop_the_other_stops(
-        desktop, monkeypatch, tmp_path):
-    recorder = MacroRecorder(tmp_path / "macros")
+def a_crack_that_cannot_be_stopped(monkeypatch):
+    """A crack whose tool cannot be terminated, and that runs until the test lets it go, with no
+    time of its own. Gives the event set once it runs, and the one that lets it go."""
     running, release = threading.Event(), threading.Event()
 
     def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
         on_proc(StuckToolProcess())
         running.set()
-        release.wait(10)
+        release.wait()
         return crack_pipeline.CrackResult(detail="stopped")
 
     monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
     monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    return running, release
+
+
+def let_go_of(monkeypatch, label):
+    """The event set once the app's tracker of running work has let go of the work *label*. It
+    does so when the work's thread has run to its end, after the work's own ``finally``. A
+    crack forgets its tool there, and a close before that would find the tool and fail on it."""
+    gone, reserve = threading.Event(), WorkTracker.reserve
+
+    def reserve_and_watch(tracker, name=server_lifecycle._UNNAMED_WORK, *, must_finish=False):
+        release = reserve(tracker, name, must_finish=must_finish)
+        if name != label:
+            return release
+
+        def release_and_say():
+            release()
+            gone.set()
+
+        return release_and_say
+
+    monkeypatch.setattr(WorkTracker, "reserve", reserve_and_watch)
+    return gone
+
+
+def test_a_crack_tool_that_cannot_be_terminated_does_not_stop_the_other_stops(
+        desktop, monkeypatch, tmp_path):
+    from src.core import tool_jobs
+    from src.core.recon.service import ReconService
+
+    recorder = MacroRecorder(tmp_path / "macros")
+    running, release = a_crack_that_cannot_be_stopped(monkeypatch)
+    crack_gone = let_go_of(monkeypatch, "crack")
     live = desktop(macro_recorder=recorder)
     told = []
     monkeypatch.setattr(recorder, "stop_playback", lambda: told.append("macro"))
-    from src.core import tool_jobs
-
-    registry_cancel = tool_jobs.JobRegistry.cancel_all
-    monkeypatch.setattr(tool_jobs.JobRegistry, "cancel_all",
-                        lambda self: (told.append("installs"), registry_cancel(self))[1])
+    for owner, name, said in ((tool_jobs.JobRegistry, "cancel_all", "installs"),
+                              (ReconService, "cancel_all", "scans")):
+        monkeypatch.setattr(owner, name, lambda self, real=getattr(owner, name), said=said: (
+            told.append(said), real(self))[1])
+    cancel_all = live.engine.cancel_all
+    monkeypatch.setattr(live.engine, "cancel_all", lambda: (told.append("boards"), cancel_all()))
     start_crack(live, tmp_path, "aircrack")
-    assert running.wait(5)
+    assert running.wait(HANG)
     try:
         with pytest.raises(ExceptionGroup) as failure:
             live.app.extensions["cc_begin_close"]()
-        assert told == ["macro", "installs"], "the macro and the installs were never told to stop"
+        assert told == ["macro", "installs", "scans", "boards"], "a stop was not sent"
         assert [type(error) for error in failure.value.exceptions] == [PermissionError]
     finally:
         release.set()
+    assert crack_gone.wait(HANG), "the crack was not let go"
 
 
 def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeypatch, tmp_path):
-    running, release = threading.Event(), threading.Event()
-
-    def run_aircrack(_capture, _wordlist, _on_line, tools=None, bssid="", on_proc=None):
-        on_proc(StuckToolProcess())
-        running.set()
-        release.wait(10)
-        return crack_pipeline.CrackResult(detail="stopped")
-
-    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
-    monkeypatch.setattr(crack_pipeline, "run_aircrack", run_aircrack)
+    running, release = a_crack_that_cannot_be_stopped(monkeypatch)
+    crack_gone = let_go_of(monkeypatch, "crack")
     monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 0.3)
     waits = []
     tracker_close = WorkTracker.close
@@ -846,17 +873,19 @@ def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeyp
         waits.append(args), tracker_close(self, *args))[1])
     live = desktop()
     start_crack(live, tmp_path, "aircrack")
-    assert running.wait(5)
+    assert running.wait(HANG)
     closing = Closing(live.server)
     try:
-        assert closing.finished_within(PROMPT)
-        assert waits, "the wait for running work was skipped"
-        assert closing.error is not None, "a stop that failed must be reported"
-        assert "could be told to stop" in str(closing.error)
-        assert any(isinstance(error, PermissionError) for error in causes(closing.error))
+        assert closing.finished_within(HANG), "the wait for running work has no limit"
     finally:
         release.set()
-        closing.finished_within(10)
+    assert crack_gone.wait(HANG), "the crack was not let go"
+    assert waits == [(0.3, server_lifecycle.FLASH_WAIT_SECONDS)], "the wait was skipped"
+    assert closing.error is not None, "a stop that failed must be reported"
+    assert "could be told to stop" in str(closing.error)
+    assert any(isinstance(error, PermissionError) for error in causes(closing.error))
+    assert [str(error) for error in causes(closing.error) if isinstance(error, TimeoutError)] == [
+        "still running after the close wait: crack"]
 
 
 def test_close_cancels_a_running_scan(desktop, monkeypatch, tmp_path):
