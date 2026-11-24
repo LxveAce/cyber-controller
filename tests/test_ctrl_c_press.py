@@ -120,8 +120,9 @@ def test_a_count_of_presses_outside_one_to_three_is_refused_before_anything_is_w
     conn = real_connection()
     dm = managed(conn)
 
-    with pytest.raises(ValueError, match="1 to 3 times"):
+    with pytest.raises(ValueError) as refused:
         dm.send_interrupt(conn.port, presses, origin=PERSON)
+    assert str(refused.value) == f"Ctrl+C is pressed 1 to 3 times in one write, not {presses}."
     assert conn._serial.written == []
 
 

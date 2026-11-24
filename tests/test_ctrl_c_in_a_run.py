@@ -20,7 +20,7 @@ from src.core.serial_handler import (
 )
 from src.models.action import ActionCategory, TargetAction
 from src.protocols import get_protocol_module
-from tests.ports import PERSON
+from tests.ports import AUTOMATIC, PERSON
 from tests.test_ctrl_c_press import managed, real_connection
 from tests.test_target_action_run import Bench, echoed  # noqa: F401
 from tests.test_web_command_records import intent_record, told
@@ -73,6 +73,17 @@ def test_a_press_after_a_line_is_held_to_the_connection_the_line_went_to(bench):
         "1 of 2 commands went to COM3. The next was not sent: COM3 is not the connection this "
         "was started on. The rest were not sent."))
     assert (board.wire, replacement.wire) == (["stopscan"], [])
+
+
+def test_the_apps_own_run_presses_nothing_on_a_board_not_identified(bench):
+    board = bench.plug(known=False)
+
+    outcome = send_held(bench.dm, "COM3", bench.dm.bind("COM3"), (PRESSES,), AUTOMATIC)
+
+    assert outcome == ("refused", 0, (
+        "COM3 has not been identified on this connection, so nothing was sent to it "
+        "automatically. Press Identify for that board first."))
+    assert board.wire == []
 
 
 @pytest.mark.parametrize("line", [CTRL_C + "stopscan", "stopscan" + CTRL_C, CTRL_C + "\r\n",
