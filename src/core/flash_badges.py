@@ -151,6 +151,8 @@ _MISSING_TOOL: dict[str, str] = {
     "rtl8720": "Needs the Realtek AmebaD ImageTool, which was not found on this computer.",
 }
 
+NO_IMAGE = ("The app has no single image of this firmware to write, so there is nothing to "
+            "flash.")
 SD_CARD = "Writing SD card images is not available in the workspace yet."
 OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 
@@ -210,15 +212,17 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
     if no_file:
         why = "not published" if no_file.reason == profile_loader.NOT_FIXED else "no file"
         return why, no_file.reason, no_file.key
+    pid = str(profile.get("id") or "").replace("-", "_").lower()
+    if pid in NO_FLASHABLE_IMAGE:
+        return "no image", NO_IMAGE, ""
     if not record.offered:
         why, reason = _NOT_IN_WORKSPACE.get(backend, (
             "not shown", f"Flashing with {record.tool or f'the {backend} method'} is not "
                          "available in the workspace yet."))
         return why, reason, ""
-    pid = str(profile.get("id") or "").replace("-", "_").lower()
     reason = _source_only_reason(pid, profile)
     if reason is not None:
-        return ("no image" if pid in NO_FLASHABLE_IMAGE else "source only"), reason, ""
+        return "source only", reason, ""
     if profile.get("resolver") == "local":
         return "your file", ("Needs a firmware file from this computer. "
                              "The workspace cannot take a local file yet."), ""

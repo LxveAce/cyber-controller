@@ -82,7 +82,7 @@ def test_an_installed_tool_makes_its_firmware_flashable(profiles):
 
 
 @pytest.mark.parametrize("name, needle", [
-    ("Kali Linux ARM", "SD card"),                     # sd backend
+    ("Kali Linux ARM", "no single image"),             # no image to write at all
     ("Pwnagotchi", "SD card"),
     ("RayHunter", "Orbic"),                            # adb backend, installed from its own card
     ("CatSniffer V3 (multiprotocol sniffer)", "cc2538-bsl"),
