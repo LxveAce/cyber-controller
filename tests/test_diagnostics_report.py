@@ -154,6 +154,23 @@ def test_no_log_asked_for_gives_no_log_section(ring):
     assert text.endswith(f"version: {diagnostics.__version__}\n")
 
 
+def test_a_port_is_the_same_mark_in_every_section(ring):
+    said(ring, "opened /dev/cu.usbserial-A50285BI at 115200")
+    said(ring, "opened COM7 at 115200")
+    text = report("It stopped on /dev/cu.usbserial-A50285BI, then COM7.",
+                  facts={"ports": "COM7"}).text
+    assert "It stopped on <port-1>, then <port-2>." in text
+    assert "ports: <port-2>" in text
+    assert "opened <port-1> at 115200" in text and "opened <port-2> at 115200" in text
+    assert "A50285BI" not in text
+
+
+def test_colour_codes_are_taken_out_before_anything_else(ring):
+    text = report("pasted: \x1b[33mCOM9\x1b[0m busy, \x1b[1;31mpassword=hunter2\x1b[0m").text
+    assert "pasted: <port-1> busy, password=<secret>\n" in text
+    assert "\x1b" not in text and "hunter2" not in text
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)

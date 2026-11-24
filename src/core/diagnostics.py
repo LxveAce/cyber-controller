@@ -185,7 +185,8 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
         log = _LOGS[logs]()
         body += ["", f"## {log.heading}", *log.said,
                  *(log.records or ([] if log.said else ["Nothing was logged."]))]
-    redacted = redaction.redact("\n".join(body), known)
+    # A colour code can stand between a name and what reads it, as in "\x1b[33mCOM9".
+    redacted = redaction.redact(_TERMINAL_COLOUR.sub("", "\n".join(body)), known)
     text = "\n".join(["Cyber Controller diagnostics report",
                       f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
                       "", redacted.text, ""])
