@@ -79,20 +79,32 @@ class Handed:
         #: A handle of the test's own on each process started, kept after the check closes its
         #: own, so that the test can tell whether the process has ended.
         self.handles: list = []
+        #: The desktop each start asked for. The stand-in is started on one of its own all the
+        #: same, so that nothing reaches the screen.
+        self.visible: list[bool] = []
+        #: The app's log as it was when the check closed the app.
+        self.logs: list[str] = []
 
     def start(self, command, env, cwd, *, visible=False):
-        process = self._start(command, env, cwd, visible=visible)
+        self.visible.append(visible)
+        process = self._start(command, env, cwd)
         self.processes.append(process)
         self.handles.append(KERNEL32.OpenProcess(SYNCHRONIZE, False, process.pid))
         self.home = Path(cwd)
-        looked = process.windows
+        log = Path(command[command.index("--log-file") + 1])
+        looked, closing = process.windows, process.close
 
         def windows():
             seen = looked()
             if self._ready() == "ends":
                 (self.home / "go").touch()
             return seen
-        process.windows = windows
+
+        def close():
+            closing()
+            if log.is_file():
+                self.logs.append(log.read_text(encoding="utf-8"))
+        process.windows, process.close = windows, close
         return process
 
     def _ready(self) -> str:
@@ -243,7 +255,7 @@ WINDOW_CLOSED = SIGNED_OUT + " before the app ended with exit code 0"
     # whose script ran. This app keeps its window open until the wait runs out.
     ("werkzeug", False, SIGNED_OUT + " within 60 seconds"),
     ("dies", False, "the app ended with exit code 3 and no window had opened"),
-    ("error", False, "the app's log has 1 error(s)"),
+    ("error", False, "the app's log has 21 error(s)"),
     # The chooser's dialog is not the window, and the window is not the chooser.
     ("othertitle", False, "the app ended with exit code 0 and no window had opened"),
     ("othertitle", True, "the app ended with exit code 0 and no window had opened"),
@@ -306,6 +318,41 @@ def test_a_window_that_opened_and_signed_in_is_never_cannot_tell(run):
 
     assert any(smoke_window.NO_WEBVIEW2 in line for line in report["log_tail"])
     assert report["ok"] is True and report["cannot_tell"] is None
+
+
+def test_the_report_keeps_the_first_twenty_errors_and_the_last_fifteen_lines(run, handed):
+    report = run("error")
+
+    assert report["problems"] == ["the app's log has 21 error(s)"]
+    assert [entry.rpartition("  ")[2] for entry in report["log_errors"]] == [
+        f"a thing went wrong, {number}" for number in range(1, 21)]
+    lines = handed.logs[-1].splitlines()
+    assert report["log_lines"] == len(lines) > 15
+    assert report["log_tail"] == lines[-15:]
+
+
+def test_the_check_asks_for_the_ordinary_desktop_only_when_it_is_told_to(run, handed):
+    run()
+    run(visible=True)
+
+    assert handed.visible == [False, True]
+
+
+def test_the_command_line_hands_the_check_its_app_its_wait_and_its_desktop(monkeypatch):
+    asked = []
+
+    def smoke(command, **how):
+        asked.append((command, how))
+        return {"ok": True, "cannot_tell": None, "problems": [], "windows": [],
+                "window": "desktop"}
+
+    monkeypatch.setattr(smoke_window, "smoke", smoke)
+    assert smoke_window.main(["app.exe"]) == 0
+    assert smoke_window.main(["app.exe", "--app-arg", "x", "--chooser", "--wait", "5",
+                              "--visible-desktop"]) == 0
+
+    assert asked == [(["app.exe"], {"chooser": False, "wait": 60.0, "visible": False}),
+                     (["app.exe", "x"], {"chooser": True, "wait": 5.0, "visible": True})]
 
 
 def test_the_command_line_writes_the_report_and_returns_the_verdict(monkeypatch, tmp_path, capsys):
