@@ -229,17 +229,21 @@ def test_a_clear_asked_for_while_a_page_is_read_falls_wholly_after_it(at, from_t
     assert _seqs(rt.read_page()) == [1, 2, 3, 4, 5]
 
 
-def test_a_clear_holds_the_history_as_a_read_does():
+def test_a_clear_holds_the_history_as_a_read_does_until_it_follows_the_new_run():
     rt = _ready(3)
     journal, held = rt._journal, []
 
     def clear():
-        held.append(rt._hold.locked())
+        held.append(("clear", rt._hold.locked()))
         return type(journal).clear(journal)
 
-    journal.clear = clear
+    def counters():
+        held.append(("run", rt._hold.locked()))
+        return type(journal).counters(journal)
 
-    assert rt.clear() == 3 and held == [True]
+    journal.clear, journal.counters = clear, counters
+
+    assert rt.clear() == 3 and held == [("clear", True), ("run", True)]
     assert not rt._hold.locked()
 
 

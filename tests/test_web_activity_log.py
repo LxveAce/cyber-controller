@@ -110,6 +110,7 @@ def shown_by(home, monkeypatch, trail):
     try:
         trail.record("flash", {"port": "COM7"})
         answer = rig.client.get("/api/activity-log")
+        assert answer.status_code == 200
         return answer.get_json(), answer.get_data(as_text=True)
     finally:
         rig.app.extensions["cc_begin_close"]()
@@ -235,6 +236,10 @@ SPELLINGS = {
                      r"~\cc\audit-trail.jsonl"),
     "forward slashes": (rf"C:/Users/{USER}/cc/audit-trail.jsonl", (HOME,),
                         r"~\cc\audit-trail.jsonl"),
+    "a home written with forward slashes": (rf"{HOME}\cc\audit-trail.jsonl",
+                                            (HOME.replace("\\", "/"),), r"~\cc\audit-trail.jsonl"),
+    "a home written with a separator at its end": (rf"{HOME}\cc\audit-trail.jsonl",
+                                                   (HOME + "\\",), r"~\cc\audit-trail.jsonl"),
     "the short form": (r"C:\Users\JANEQ~1.EXA\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
     "a long-path prefix": (rf"\\?\{HOME}\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
     "a share beside it": (rf"\\server\share\Users\{USER}\cc\audit-trail.jsonl", (HOME,),

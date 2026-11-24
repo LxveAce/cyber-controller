@@ -162,6 +162,19 @@ def test_a_list_of_reports_full_again_after_a_remove_says_only_how_many_went(sma
                    "was full."}
 
 
+def test_a_remove_of_an_id_the_list_does_not_hold_leaves_its_words(small):
+    rig = Rig()
+    rig.feed(LIMIT + 1)
+
+    assert rig.client.delete("/api/ble-observations/999", headers=TOKEN).status_code == 404
+
+    assert _state(rig) == {
+        "available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 1, "full": True,
+        "removed_since_cleared": False,
+        "message": f"The list shows the {LIMIT} newest scan reports. 1 older one has gone from "
+                   "the list since it was last cleared."}
+
+
 @pytest.mark.parametrize("removed", [0, 1])
 def test_after_a_clear_the_reports_have_no_words(small, removed):
     rig = Rig()
