@@ -384,6 +384,26 @@ def test_a_boot_chain_taken_out_of_another_archive_than_the_app_is_not_written(m
     assert esptool.handed == []
 
 
+def test_a_boot_chain_of_another_archive_at_the_same_address_is_not_written(monkeypatch):
+    """The release's archive was put there again with another app in it, under the same tag.
+    The app of the new archive was flashed alone, so the boot chain kept is the old archive's."""
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    rebuilt = esp_image_bytes(kind="app", chip_id=9, flash_size_code=2) + b"rebuilt"
+    serve(monkeypatch, rnode_release("1.86", **{"rnode_firmware_t3s3.bin": rebuilt}))
+    monkeypatch.setattr(flash_core, "read_partition_table",
+                        lambda port, chip, on_line, folder: binary_partition_table(8 * MIB))
+    outcome, _said = flash("RNode", "rnode", flash_mode="app")
+    assert outcome.ok, "the app of the new archive alone was written"
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == (f"Nothing was written. {NO_NETWORK} {CHECK} No copy of "
+                               "rnode_firmware_t3s3.bootloader is kept on this computer.")
+    assert esptool.handed == []
+
+
 def test_a_download_that_is_refused_after_a_fresh_list_takes_no_kept_copy(monkeypatch):
     rnode_was_flashed_once(monkeypatch, "1.86")
     newer = rnode_release("1.87")

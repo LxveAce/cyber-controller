@@ -1377,8 +1377,13 @@ class FlashEngine:
             # by the app extraction above). Pull each member out of that one zip and map it to its
             # flash offset — no core.support_files() call (this firmware has many boards per chip, so
             # the boot chain can't be keyed on chip alone; it must come from the selected board's zip).
-            # A kept app came out of the archive its record names, and so must its boot chain.
-            of_the_app = variant if kept is None else {**variant, "url": kept.address}
+            # A kept app came out of the archive its record names, and so must its boot chain:
+            # the archive of that SHA-256, as an address can be given another archive.
+            of_the_app = variant
+            if kept is not None:
+                archive = flash_core.downloads.Address(kept.address)
+                archive.said = flash_core.downloads.Said(archive=kept.archive)
+                of_the_app = {**variant, "url": archive}
             try:
                 with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
                     support = _support_from_zip_members(of_the_app, cache, on_line)

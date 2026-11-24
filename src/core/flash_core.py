@@ -1234,7 +1234,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     with _path_lock(zip_path), ExitStack() as held:
         of_build = downloads.said_at(url)
         of_the_build = downloads.Said(firmware=of_build.firmware, release=of_build.release,
-                                      build=of_build.build)
+                                      build=of_build.build, archive=of_build.archive)
         taken = _ONLY_KEPT.get()
         if taken is None:
             # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many
