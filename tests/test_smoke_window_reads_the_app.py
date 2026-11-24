@@ -17,6 +17,7 @@ from webview_double import fake_webview
 pytest.importorskip("flask")
 
 from src import app as entry
+from src.ui.web import app as webapp
 from src.ui.web import desktop
 from tests.test_web_request_log import make_app, signed_in, socket
 
@@ -137,6 +138,29 @@ def test_what_a_page_does_without_its_script_writes_no_line_taken_for_a_sign_in(
             case
 
     assert smoke_window.SIGNED_IN not in log()
+
+
+def test_a_socket_whose_password_changed_while_it_connected_writes_no_sign_in(app_log, app,
+                                                                              monkeypatch):
+    log = app_log()
+    client = signed_in(app)
+    token = page_token(client.get("/reform"))
+    credentials = app.extensions["cc_web_credentials"]
+    checked = webapp.csrf_valid
+
+    def and_then_the_password_changes(expected, provided):
+        valid = checked(expected, provided)
+        if provided == token:
+            credentials.rotate_generation()
+        return valid
+
+    monkeypatch.setattr(webapp, "csrf_valid", and_then_the_password_changes)
+    assert not socket(app, client, csrf=token).is_connected()
+
+    text = log()
+    assert [line for line in messages(text) if "WebSocket" in line] == [
+        "WARNING   src.ui.web.app  Rejected WebSocket whose generation rotated mid-connect (here)"]
+    assert smoke_window.SIGNED_IN not in text
 
 
 @pytest.mark.parametrize("level", [BUILD_LEVEL, "DEBUG"])
