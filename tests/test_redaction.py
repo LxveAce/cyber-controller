@@ -411,6 +411,40 @@ def test_a_run_that_holds_an_address_goes_whole(run, around):
     check(around.format(run), Known(), around.format("<address>"), {"address": 1})
 
 
+#: Every way an IPv6 address is written: all groups, a double colon at the start, in the middle
+#: and at the end, an IPv4 tail after each of those, a zone, upper case, and leading zeros in a
+#: group and in the tail.
+FORMS = ["2001:db8:85a3:8d3:1319:8a2e:370:7348", "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+         "::8a2e:370:7334", "2001:db8::8a2e:370:7334", "2001:db8:85a3::",
+         "2001:db8:85a3:8d3:1319:8a2e:192.0.2.33", "::ffff:192.0.2.33", "2001:db8::5:192.0.2.33",
+         "2001:db8::192.0.2.33", "fe80::8a2e:370:7334%eth0", "fe80::192.0.2.33%wlan0",
+         "FE80::8A2E:370:7334", "2001:DB8::C0A8:1", "2001:0db8:0000::0001",
+         "2001:db8::192.168.001.023"]
+#: Everything an address stands beside in a log: ``{}`` is the address, ``{other}`` a second one.
+BESIDE = ["ip:{} up", "addr={} up", '"{}"', "'{}'", "[{}]:443", "{}/64", "{}, next", "via {}.",
+          "{}: timed out", "{}:443", "{}:65535", "{}:{other}", "{},{other}", "{}-{other}"]
+OTHER = "fd00:6:7::9"
+_HEX_RUN = re.compile("[0-9A-Fa-f]+")
+
+
+@pytest.mark.parametrize("beside", BESIDE)
+@pytest.mark.parametrize("address", FORMS)
+def test_no_group_of_an_address_is_left_whatever_it_stands_beside(address, beside):
+    done = redact(beside.format(address, other=OTHER), Known())
+    groups = {group.lower() for group in _HEX_RUN.findall(f"{address.partition('%')[0]}:{OTHER}")}
+    assert not groups & {left.lower() for left in _HEX_RUN.findall(done.text)}, done.text
+    assert set(done.removed) == {"address"}
+
+
+@pytest.mark.parametrize("text, out", [
+    ("x 1:2:3:4:5:6:7:00008 y", "x <address> y"),
+    ("x 2001:db8::00001 y", "x <address> y"),
+    ("x 1:2:3:4:5:6:7:12345 y", "x 1:2:3:4:5:6:7:12345 y"),
+])
+def test_a_group_of_five_digits_is_a_group_only_when_its_first_are_zeros(text, out):
+    check(text, Known(), out, {"address": 1} if "<" in out else {})
+
+
 @pytest.mark.parametrize("text, out", [
     ("Connection to 2001:db8::192.0.2.1: timed out", "Connection to <address>: timed out"),
     ("::ffff:192.0.2.1: refused", "<address>: refused"),
