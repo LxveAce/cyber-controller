@@ -84,17 +84,15 @@ class Gathered(NamedTuple):
     not_listed: tuple[str, ...]
 
 
-def _saved(path: Path) -> dict:
-    """What the settings file at *path* holds: nothing when there is none. A file that cannot
-    be read, or holds no object, raises. ``load_settings`` takes the defaults in its place, and
-    the secrets it holds are then not known."""
+def _saved(path: Path):
+    """Read the saved settings or return {} for a missing file. Read errors raise and _secrets_of
+    rejects non-objects. Falling back to defaults as load_settings does would hide saved secrets
+    from the redactor.
+    """
     try:
-        saved = json.loads(path.read_text("utf-8"))
+        return json.loads(path.read_text("utf-8"))
     except FileNotFoundError:
         return {}
-    if not isinstance(saved, dict):
-        raise ValueError("the settings file holds no object")
-    return saved
 
 
 def _secrets_of(settings: Mapping) -> list[str]:
