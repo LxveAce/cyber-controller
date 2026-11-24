@@ -361,6 +361,90 @@ def test_the_orbic_card_hears_why_a_sha256_file_is_refused(monkeypatch, tmp_path
     assert rc == 1 and said[-1] == f"[error] could not get the rayhunter installer: {NO_DIGEST}"
 
 
+PIN_SAID = "[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest"
+
+
+class NetworkProvision(OlderInstall):
+    """Unpack the fixture archive into a temporary Windows tools folder."""
+
+    def __init__(self, monkeypatch, tmp_path, assets, sidecar=b""):
+        super().__init__(monkeypatch, tmp_path, assets, sidecar)
+        self.tools = tmp_path / "tools"
+
+    def provision(self) -> str:
+        return adb_backend.provision_installer(self.said.append, directory=str(self.tools))
+
+    def versions(self) -> list[str]:
+        return sorted(entry.name for entry in self.tools.iterdir()
+                      if entry.is_dir() and not entry.name.startswith("."))
+
+
+def test_the_network_install_with_a_pin_that_matches_unpacks_the_installer_and_says_so(
+        monkeypatch, tmp_path):
+    provision = NetworkProvision(monkeypatch, tmp_path, listing(sidecars=False))
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", provision.digest)
+    provision.forbid("_http_get")
+
+    installer = provision.provision()
+
+    assert installer == str(provision.tools / TAG / f"rayhunter-{TAG}-windows-x86_64"
+                            / "installer.exe")
+    assert PIN_SAID in provision.said and "[rayhunter] SHA-256 verified" in provision.said
+    assert provision.said.index(PIN_SAID) < provision.said.index("[rayhunter] SHA-256 verified")
+
+
+def test_the_network_install_with_a_pin_that_does_not_match_unpacks_nothing(
+        monkeypatch, tmp_path):
+    provision = NetworkProvision(monkeypatch, tmp_path, listing(sidecars=False))
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", "4" * 64)
+    provision.forbid("_http_get", "_extract_zip")
+
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        provision.provision()
+
+    assert PIN_SAID in provision.said and provision.versions() == []
+
+
+@pytest.mark.parametrize("held", ["sha256 file", "pin"])
+def test_the_network_install_holds_the_sha256_file_over_a_pin(monkeypatch, tmp_path, held):
+    provision = NetworkProvision(monkeypatch, tmp_path, listing())
+    right, wrong = provision.digest, "5" * 64
+    provision.sidecar = sidecar_of(right if held == "sha256 file" else wrong)
+    monkeypatch.setenv("CC_RAYHUNTER_SHA256", wrong if held == "sha256 file" else right)
+
+    if held == "sha256 file":
+        assert provision.provision().endswith("installer.exe") and provision.versions() == [TAG]
+    else:
+        with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+            provision.provision()
+        assert provision.versions() == []
+    assert PIN_SAID not in provision.said
+
+
+def test_the_whole_older_install_with_no_checksum_ends_before_the_forward_and_the_check(
+        monkeypatch, tmp_path):
+    older = OlderInstall(monkeypatch, tmp_path, listing(sidecars=False))
+    older.forbid("cache_dir", "_download_to", "_http_get", "_extract_zip", "_run_adb",
+                 "setup_forward", "check_status")
+
+    assert adb_backend.full_install(older.said.append) == 1
+    assert older.said[-1] == NO_CHECKSUM
+
+
+def test_the_whole_older_install_with_a_checksum_installs_then_forwards_and_checks(
+        monkeypatch, tmp_path):
+    older = OlderInstall(monkeypatch, tmp_path, listing())
+    older.sidecar = sidecar_of(older.digest)
+    after: list[str] = []
+    monkeypatch.setattr(adb_backend, "setup_forward",
+                        lambda on_line, serial=None: after.append("forward") or 0)
+    monkeypatch.setattr(adb_backend, "check_status",
+                        lambda on_line: after.append("check") or {"running": True})
+
+    assert adb_backend.full_install(older.said.append) == 0
+    assert older.ran_the_installer() and after == ["forward", "check"]
+
+
 #: The module's own fetch, kept before any test stands in for it.
 REAL_HTTP_GET = adb_backend._http_get
 
