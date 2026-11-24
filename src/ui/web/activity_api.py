@@ -32,7 +32,8 @@ NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on d
                "said: {}.")
 #: What the card is told while a file of the log that another program holds leaves no room.
 NOT_RECORDING = ("The activity log is not recording. A file of the log is held by another "
-                 "program, so no room can be made.")
+                 "program, so no room can be made. Closing that program lets the log record "
+                 "again.")
 
 
 def _not_recording(counted: audit_trail.NotWritten | None) -> str:

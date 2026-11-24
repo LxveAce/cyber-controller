@@ -1055,9 +1055,11 @@ def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, m
 
     assert said == [
         (1, "The activity log is not recording. A file of the log is held by another program, "
-            "so no room can be made. 1 record was not written."),
+            "so no room can be made. Closing that program lets the log record again. 1 record "
+            "was not written."),
         (2, "The activity log is not recording. A file of the log is held by another program, "
-            "so no room can be made. 2 records were not written.")]
+            "so no room can be made. Closing that program lets the log record again. 2 records "
+            "were not written.")]
     assert full.trail.verify_integrity() == (True, -1)
 
     full.trail.record("app_start")

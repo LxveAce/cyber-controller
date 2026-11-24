@@ -1362,15 +1362,13 @@ def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room
         seen = []
         for number in range(40):
             seen.append(written_or_counted(trail, "flash", {"held": number}))
-            # Files moved before the held one leave the log full: it says that instead.
-            assert seen[-1][0] or trail.held or trail.full, number
+            assert seen[-1][0] or trail.held, number
+            assert not trail.full, number
         assert trail.verify_integrity() == (True, -1)
 
     assert all(written != counted for written, counted in seen), seen
     went = sum(counted for _written, counted in seen)
     assert went > 0 and trail.not_written()["records"] == went
-    if trail.full:
-        delete(trail, trail.files()[0].name)
     trail.record("app_start")
 
     assert [entry.details["records"] for entry in trail.entries
@@ -1380,22 +1378,64 @@ def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_a_log_that_a_refused_move_left_full_says_it_is_full_and_not_that_a_file_is_held(
-        path, monkeypatch):
+def at_its_size_with_two_older_files(path) -> AuditTrail:
+    """A log of three older places whose current file is at its size, with ``.1`` and ``.2``:
+    the next record moves every file."""
     trail = AuditTrail(path, max_bytes=2000, kept_files=3)
-    for number in range(20):
+    number = 0
+    while not (path.with_name("audit-trail.2.jsonl").exists() and path.stat().st_size >= 2000):
         trail.record("flash", {"n": number})
-    with monkeypatch.context() as holding:
-        held_by_another_program(holding, "audit-trail.1.jsonl")
-        for number in range(40):
-            if not written_or_counted(trail, "flash", {"held": number})[0]:
-                break
-        # The file before the held one was moved, and took the last place.
-        assert (trail.held, path.with_name("audit-trail.3.jsonl").exists()) == (True, True)
+        number += 1
+    return trail
 
-        assert written_or_counted(trail, "flash", {"held": "after"}) == (False, True)
-        assert (trail.full, trail.held) == (True, False)
+
+@pytest.mark.parametrize("held", ["audit-trail.jsonl", "audit-trail.1.jsonl",
+                                  "audit-trail.2.jsonl"],
+                         ids=["the current file", "an older file", "the oldest file"])
+def test_a_move_refused_to_make_room_leaves_every_file_where_it_stood(path, monkeypatch, held):
+    trail = at_its_size_with_two_older_files(path)
+    kept = {file.name: file.read_bytes() for file in trail.files()}
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, held)
+        for number in range(3):
+            assert written_or_counted(trail, "flash", {"held": number}) == (False, True)
+            assert {file.name: file.read_bytes() for file in trail.files()} == kept
+            assert (trail.full, trail.held) == (False, True)
+
+        # A delete of the oldest file while the hold lasts pulls no file into the last place.
+        if held != "audit-trail.2.jsonl":
+            delete(trail, "audit-trail.2.jsonl")
+            del kept["audit-trail.2.jsonl"]
+            assert {file.name: file.read_bytes() for file in trail.files()} == kept
+            assert written_or_counted(trail, "flash", {"held": "after"}) == (False, True)
+            assert {file.name: file.read_bytes() for file in trail.files()} == kept
+            assert (trail.full, trail.held) == (False, True)
         assert trail.verify_integrity() == (True, -1)
+
+    trail.record("app_start")
+
+    assert path.with_name("audit-trail.1.jsonl").read_bytes() == kept["audit-trail.jsonl"]
+    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_first_record_of_a_new_file_that_cannot_be_written_moves_every_file_back(
+        path, monkeypatch):
+    trail = at_its_size_with_two_older_files(path)
+    kept = {file.name: file.read_bytes() for file in trail.files()}
+    real = AuditTrail._write
+
+    def full_disk(self, file, entry):
+        if entry.action == audit_trail.CONTINUED:
+            raise OSError(28, "There is not enough space on the disk")
+        return real(self, file, entry)
+
+    monkeypatch.setattr(AuditTrail, "_write", full_disk)
+
+    assert written_or_counted(trail, "flash", {}) == (False, True)
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == kept
+    assert trail.verify_integrity() == (True, -1)
 
 
 def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
