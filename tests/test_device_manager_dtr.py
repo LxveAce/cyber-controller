@@ -49,20 +49,27 @@ def _opened(dm: DeviceManager, ports, device: Device) -> dict[str, bool]:
         dm.close_connection(device.port)
 
 
+@pytest.mark.parametrize("forced", [True, False], ids=["a person's choice", "not"])
 @pytest.mark.parametrize("board_type", list(BoardType), ids=lambda b: b.name)
-def test_only_a_flipper_opens_with_dtr_high_and_none_with_rts_high(ports, board_type):
+def test_only_a_flipper_a_person_chose_opens_with_dtr_high_and_none_with_rts_high(
+        ports, board_type, forced):
+    # A Flipper named by a probe answers again on each connection before its line goes high.
     dm = DeviceManager()
     wrong = []
     for number, firmware in enumerate(FIRMWARES):
-        device = Device(port=f"COM{number + 1}", firmware=firmware, board_type=board_type)
-        if _opened(dm, ports, device) != {"dtr": firmware == "flipper", "rts": False}:
+        device = Device(port=f"COM{number + 1}", firmware=firmware, firmware_forced=forced,
+                        board_type=board_type)
+        wanted = {"dtr": forced and firmware == "flipper", "rts": False}
+        if _opened(dm, ports, device) != wanted:
             wrong.append((firmware, ports[device.port].at_open))
     assert wrong == []
 
 
-def _live(ports, firmware: str, board_type: BoardType = BoardType.UNKNOWN):
+def _live(ports, firmware: str, board_type: BoardType = BoardType.UNKNOWN,
+          forced: bool = False):
     dm = DeviceManager()
-    dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
+    dm.add_device(Device(port="COM7", firmware=firmware, firmware_forced=forced,
+                         board_type=board_type))
     dm.open_connection("COM7")
     return dm, ports["COM7"]
 
@@ -78,7 +85,7 @@ def _live(ports, firmware: str, board_type: BoardType = BoardType.UNKNOWN):
 ])
 def test_a_firmware_a_person_sets_on_a_live_connection_moves_the_line(
         ports, before, after, moves):
-    dm, port = _live(ports, before)
+    dm, port = _live(ports, before, forced=True)
     try:
         assert dm.set_firmware("COM7", after, forced=True) is True
         assert port.changes == moves
@@ -114,7 +121,7 @@ def test_a_port_with_a_flippers_usb_identity_opens_low_until_it_is_set_a_flipper
 
 def test_a_firmware_a_person_sets_lowers_the_line_on_a_flippers_usb_identity(ports):
     # The Flipper's USB-UART bridge has the Flipper's identity, with an ESP32 wired behind it.
-    dm, port = _live(ports, "flipper", BoardType.FLIPPER_ZERO)
+    dm, port = _live(ports, "flipper", BoardType.FLIPPER_ZERO, forced=True)
     try:
         dm.set_firmware("COM7", "marauder", forced=True)
         assert port.at_open["dtr"] is True and port.changes == [("dtr", False)]
@@ -127,12 +134,12 @@ def test_a_firmware_a_person_sets_lowers_the_line_on_a_flippers_usb_identity(por
 def test_a_firmware_set_with_no_live_connection_moves_nothing(ports):
     dm = DeviceManager()
     dm.add_device(Device(port="COM7", firmware="marauder"))
-    assert dm.set_firmware("COM7", "flipper") is True
+    assert dm.set_firmware("COM7", "flipper", forced=True) is True
     assert ports == {}
     dm.open_connection("COM7")
     dm.close_connection("COM7")
     closed = ports["COM7"]
-    dm.set_firmware("COM7", "marauder")
+    dm.set_firmware("COM7", "marauder", forced=True)
     assert closed.at_open["dtr"] is True and closed.changes == []
 
 
@@ -301,7 +308,8 @@ def test_a_firmware_set_while_the_port_opens_is_applied_once_it_is_open(
     board = Opening()
     monkeypatch.setattr(dm_module, "SerialConnection", board.build)
     dm = DeviceManager()
-    dm.add_device(Device(port="COM7", firmware=before, board_type=board_type))
+    dm.add_device(Device(port="COM7", firmware=before, firmware_forced=True,
+                         board_type=board_type))
     opener = threading.Thread(target=dm.open_connection, args=("COM7",), daemon=True)
     opener.start()
     try:
@@ -312,6 +320,23 @@ def test_a_firmware_set_while_the_port_opens_is_applied_once_it_is_open(
         opener.join(60)
     assert board.dtr is (after == "flipper")
     assert board.line_ending == ("\r" if after == "flipper" else "\n")
+
+
+def test_a_persons_word_given_while_the_port_opens_is_applied_once_it_is_open(monkeypatch):
+    # The firmware stays the Flipper's: only who chose it changes.
+    board = Opening()
+    monkeypatch.setattr(dm_module, "SerialConnection", board.build)
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware="flipper", board_type=BoardType.FLIPPER_ZERO))
+    opener = threading.Thread(target=dm.open_connection, args=("COM7",), daemon=True)
+    opener.start()
+    try:
+        assert board.connecting.wait(60)
+        dm.set_firmware("COM7", "flipper", forced=True)
+    finally:
+        board.release.set()
+        opener.join(60)
+    assert board.dtr is True
 
 
 class HeldAtTheLock(WatchedLock):
@@ -364,13 +389,13 @@ def test_a_firmware_that_did_not_change_takes_no_lock_and_tells_nothing(monkeypa
     assert not asked.is_set() and told == [] and board.events == []
 
 
-def test_who_chose_the_firmware_alone_is_told_and_moves_no_line(ports):
+def test_who_chose_the_firmware_alone_is_told_and_moves_the_line_on_a_persons_word(ports):
     dm, port = _live(ports, "flipper")
     told = []
     dm.on_device_changed(told.append)
     try:
         dm.set_firmware("COM7", "flipper", forced=True)
-        assert told == [dm.get_device("COM7")] and port.changes == []
+        assert told == [dm.get_device("COM7")] and port.changes == [("dtr", True)]
     finally:
         dm.close_connection("COM7")
 

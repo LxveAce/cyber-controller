@@ -495,10 +495,11 @@ class DeviceManager:
                 if stale is not None:
                     self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
-                # The firmware alone decides. A Flipper's USB-UART bridge has the Flipper's USB
-                # identity and hands DTR on to a pin, which pulls the boot pin of an ESP32
-                # behind it.
-                dtr = holds_dtr_for(fw)
+                forced = self._devices[port].firmware_forced
+                # Only a person's choice holds the line from the open. A Flipper a probe named
+                # answers again on this connection first: its port can be its USB-UART bridge
+                # by now, which hands DTR on to a pin that pulls the boot pin of an ESP32.
+                dtr = forced and holds_dtr_for(fw)
 
             # Build + connect OUTSIDE the state lock (connect() can block / join a thread, and fires a
             # state callback that itself takes self._lock — holding it here would deadlock). The build
@@ -572,7 +573,7 @@ class DeviceManager:
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
                     # A firmware set while the port opened found no connection to move.
-                    moved = (dev.firmware or "") != fw
+                    moved = ((dev.firmware or ""), dev.firmware_forced) != (fw, forced)
             if to_close is not None:
                 to_close.disconnect()  # outside the lock (disconnect joins the reader thread)
             if removed:
@@ -997,14 +998,15 @@ class DeviceManager:
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
 
-        A port that is a Flipper Zero's by its USB identity, with no firmware set, is asked as a
-        Flipper. Its command line starts only once DTR is high and takes a line only on CR, but
-        its USB-UART bridge has the same identity and hands DTR on to a pin. So DTR goes high
-        with the probe's one line: a fresh random word that is no command, sent with CR. The
-        probe waits *timeout* for the command line's own sentence for a line that is no command,
-        whole, with that word in it. That alone makes the port a Flipper's, and the line stays
-        high: a name a board prints from the air cannot hold a word made a moment ago here.
-        Otherwise DTR is low again before this returns, and the result's ``note`` is
+        A port that is a Flipper Zero's by its USB identity, with no firmware a person chose, is
+        asked as a Flipper, also when a probe named it one on an earlier connection. Its command
+        line starts only once DTR is high and takes a line only on CR, but its USB-UART bridge
+        has the same identity and hands DTR on to a pin. So DTR goes high with the probe's one
+        line: a fresh random word that is no command, sent with CR. The probe waits *timeout*
+        for the command line's own sentence for a line that is no command, whole, with that
+        word in it. That alone makes the port a Flipper's, and the line stays high on this
+        connection: a name a board prints from the air cannot hold a word made a moment ago
+        here. Otherwise DTR is low again before this returns, and the result's ``note`` is
         :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
         high on their word, since no line a board prints by itself names a Flipper.
@@ -1034,7 +1036,7 @@ class DeviceManager:
             token = object()
             self._probe_tokens[port] = token
             flipper_identity = dev.board_type is BoardType.FLIPPER_ZERO
-            ask_flipper = ((not dev.firmware and flipper_identity)
+            ask_flipper = ((flipper_identity and not dev.firmware_forced)
                            or (dev.firmware == "flipper" and dev.firmware_forced))
         from src.core.handshake import NOT_WRITTEN, probe_device
         from src.protocols import line_ending_for

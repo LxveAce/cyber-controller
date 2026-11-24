@@ -490,6 +490,86 @@ def test_a_board_a_person_marked_a_flipper_keeps_dtr_high_when_it_is_silent(
     assert port.changes == [("dtr", True)] and port.dtr is True
 
 
+class Opened:
+    """Builds a stand-in connection for each open, as the device manager builds a serial
+    connection, and notes the DTR line each was built with. A stand-in Flipper answers the word;
+    the port of a Flipper's USB-UART bridge answers nothing."""
+
+    def __init__(self, *kinds: str) -> None:
+        self.kinds = list(kinds)
+        self.boards: list[Board] = []
+        self.built_with: list[bool] = []
+
+    def __call__(self, port, baud=115200, line_ending="\n", dtr=False):
+        said = [FROM_1_3.format(WORD)] if self.kinds.pop(0) == "flipper" else []
+        board = Board(port, baud, line_ending, answers={WORD: said})
+        board.dtr = dtr
+        self.boards.append(board)
+        self.built_with.append(dtr)
+        return board
+
+
+def lose(board: Board) -> None:
+    """The serial link of *board* dropped, and the device stays in the list."""
+    board.is_connected = False
+    for cb in list(board._states):
+        cb("error")
+
+
+def opened_twice(monkeypatch, opened: Opened, forced: bool = False):
+    """A Flipper identified by the word on one connection, whose link is then lost, and the port
+    opened again. Returns the manager."""
+    monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    dm.open_connection("COM7")
+    if forced:
+        dm.set_firmware("COM7", "flipper", forced=True)
+    assert dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0).identified
+    assert opened.boards[0].dtr is True and dm.get_device("COM7").firmware == "flipper"
+    lose(opened.boards[0])
+    dm.open_connection("COM7")
+    return dm
+
+
+def test_a_flipper_a_probe_named_opens_low_on_the_next_connection(monkeypatch):
+    # The same port can by then be the Flipper's bridge, with another board behind it.
+    opened = Opened("flipper", "bridge")
+    dm = opened_twice(monkeypatch, opened)
+
+    assert opened.built_with == [False, False]
+    assert opened.boards[1].wire == []
+    assert dm.port_state("COM7") is PortState.UNKNOWN
+
+
+def test_its_line_goes_high_again_when_it_answers_on_that_connection(monkeypatch):
+    opened = Opened("flipper", "flipper")
+    dm = opened_twice(monkeypatch, opened)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+
+    assert result.identified and opened.boards[1].wire == [WORD]
+    assert opened.boards[1].dtr is True
+    assert dm.port_state("COM7") is PortState.IDENTIFIED
+
+
+def test_its_bridge_on_the_next_connection_is_asked_and_left_low(monkeypatch):
+    opened = Opened("flipper", "bridge")
+    dm = opened_twice(monkeypatch, opened)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == SILENT
+    assert opened.boards[1].wire == [WORD] and opened.boards[1].dtr is False
+    assert dm.get_device("COM7").firmware == "flipper"
+
+
+def test_a_board_a_person_marked_a_flipper_opens_high_on_the_next_connection(monkeypatch):
+    opened = Opened("flipper", "flipper")
+    opened_twice(monkeypatch, opened, forced=True)
+    assert opened.built_with == [False, True]
+
+
 def test_the_word_is_written_to_the_board_and_nowhere_else(monkeypatch, unplug, caplog):
     port = FlipperPort()
     dm, _conn = plug(monkeypatch, port)
