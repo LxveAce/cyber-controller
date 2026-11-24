@@ -124,3 +124,114 @@ def test_a_folder_that_was_never_made_lists_nothing(folder):
     shutil.rmtree(folder)
 
     assert log_files.known() == []
+
+
+# -- one file deleted by its name ------------------------------------------------------------------
+
+#: What Windows says of a file that another program has open, when it is asked to delete it.
+IN_USE = "The process cannot access the file because it is being used by another process"
+
+
+def test_one_file_is_deleted_by_its_name_and_the_others_stay(folder, writing):
+    writing()
+    for name in ("cyber-controller-1.log", "cyber-controller-2.log", "cyber-controller.log.2"):
+        at(folder / name, 100)
+
+    assert log_files.delete("cyber-controller-1.log") is True
+    assert log_files.delete("cyber-controller.log.2") is True
+
+    assert sorted(os.listdir(folder)) == ["cyber-controller-2.log", NAME]
+
+
+def test_a_file_that_is_not_there_is_no_file_of_the_log(folder):
+    assert log_files.delete("cyber-controller-4.log") is False
+
+
+def test_the_file_the_app_writes_now_is_never_deleted(folder, writing):
+    writing()
+
+    with pytest.raises(log_files.kept_files.NotDeleted) as refused:
+        log_files.delete(NAME)
+
+    assert str(refused.value) == (
+        "cyber-controller.log is the file the app is writing now, so it is not deleted.")
+    assert (folder / NAME).is_file()
+
+
+@pytest.fixture
+def outside(folder):
+    """Files a wrong name could reach: in the app's own folder above the log folder, and in the
+    home folder."""
+    above = folder.parent
+    made = [at(above / "cyber-controller-1.log", 100), at(above / "settings.json", 100),
+            at(above.parent / "cyber-controller-1.log", 100),
+            at(folder / "cyber-controller-1.log", 100)]
+    (folder / "cyber-controller-2.log").mkdir()
+    yield made
+    for path in made[:3]:
+        path.unlink(missing_ok=True)
+
+
+def _names_that_are_no_file_of_the_folder(folder: Path) -> list[str]:
+    return [
+        "../cyber-controller-1.log", "..\\cyber-controller-1.log", "../settings.json",
+        "../../cyber-controller-1.log", "logs/cyber-controller-1.log",
+        "logs\\cyber-controller-1.log", str(folder / "cyber-controller-1.log"),
+        str(folder.parent / "cyber-controller-1.log"),
+        "\\\\?\\" + str(folder / "cyber-controller-1.log"),
+        "C:cyber-controller-1.log", "cyber-controller-1.log:stream",
+        "cyber-controller-1.log::$DATA", "cyber-controller-1.log.", "cyber-controller-1.log ",
+        " cyber-controller-1.log", "cyber-controller-1.log/", "CYBER-CONTROLLER-1.LOG",
+        "cyber-controller-١.log", "cyber-controller-1.log\0", "", ".", "..", "settings.json",
+        "CON", "NUL", "COM3", "COM3.log", "LPT1.log", "cyber-controller-2.log",
+    ]
+
+
+def test_a_name_that_is_not_a_plain_file_of_the_folder_removes_nothing(folder, outside,
+                                                                       monkeypatch):
+    names = _names_that_are_no_file_of_the_folder(folder)
+    removed = []
+    with monkeypatch.context() as patched:
+        patched.setattr(log_files.kept_files, "remove_file",
+                        lambda path, name: removed.append(name))
+        refused = [name for name in names if log_files.delete(name) is False]
+
+    assert refused == names and removed == []
+    assert all(path.is_file() for path in outside)
+    assert (folder / "cyber-controller-2.log").is_dir()
+
+
+def test_the_system_is_not_asked_about_a_name_that_is_no_file_of_the_log(folder, monkeypatch):
+    def asked(path, *_more):
+        pytest.fail(f"the system was asked about {path!r}")
+
+    names = [name for name in _names_that_are_no_file_of_the_folder(folder)
+             if name != "cyber-controller-2.log"]
+    for question in ("isfile", "islink", "exists", "lexists"):
+        monkeypatch.setattr(log_files.os.path, question, asked)
+    monkeypatch.setattr(log_files.os, "remove", asked)
+
+    assert [log_files.delete(name) for name in names] == [False] * len(names)
+
+
+def test_a_link_is_not_deleted(folder, monkeypatch):
+    at(folder / "cyber-controller-1.log", 100)
+    real = os.path.islink
+    monkeypatch.setattr(log_files.os.path, "islink",
+                        lambda path: path.endswith("-1.log") or real(path))
+
+    assert log_files.delete("cyber-controller-1.log") is False
+    assert (folder / "cyber-controller-1.log").is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="this system deletes a file that is open")
+def test_a_file_another_program_holds_is_not_deleted_and_the_system_s_words_say_why(folder):
+    path = at(folder / "cyber-controller-1.log", 100)
+
+    with open(path, "rb"), pytest.raises(log_files.kept_files.NotDeleted) as refused:
+        log_files.delete("cyber-controller-1.log")
+
+    assert str(refused.value) == (
+        "cyber-controller-1.log is in use, so it was not deleted. It can be deleted when that "
+        f"is done. The system said: {IN_USE}.")
+    assert path.is_file() and log_files.delete("cyber-controller-1.log") is True

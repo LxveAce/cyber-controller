@@ -17,6 +17,8 @@ import stat
 from pathlib import Path
 from typing import List, Optional
 
+from src.core import kept_files
+
 #: How large a file of the log grows before it is set aside.
 FILE_BYTES = 1024 * 1024
 #: How many files of the log are kept, the one being written among them.
@@ -166,3 +168,22 @@ def known() -> List[dict]:
                 "name": name, "size": there.st_size, "written": int(there.st_mtime),
                 "current": current and name == NAME}))
     return [row for _, _, row in sorted(found, key=lambda each: each[:2], reverse=True)]
+
+
+def delete(name: str) -> bool:
+    """Remove the file of the log called *name* from the app's log folder. False when the folder
+    has no such file.
+
+    A name is that of a file of the log and nothing else, and the system is asked nothing about
+    any other: no folder or drive is in it, no colon, and no name a device has. A link is no
+    file of the log. Raises ``NotDeleted`` for the file the app writes to now, and with the
+    system's words when the system does not let the file go."""
+    if not _is_of(name, NAME):
+        return False
+    path = os.path.join(folder(), name)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return False
+    if name == NAME and _writes_here(writing()):
+        raise kept_files.NotDeleted(
+            f"{name} is the file the app is writing now, so it is not deleted.")
+    return kept_files.remove_file(path, name)
