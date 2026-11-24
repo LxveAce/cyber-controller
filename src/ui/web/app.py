@@ -1076,8 +1076,9 @@ def create_app(
         never cached. Reads the journal only -- never starting, flushing, closing, clearing, or
         exporting it, and never turning a row into a Target/action. Query: ``?cursor=<opaque>``
         and ``?limit=<1..256>``; a duplicate or unknown query param is a 400 before any journal
-        access. Outcomes map to 200 (rows / disabled), 400 (bad cursor or limit), 410 (expired run
-        or evicted position), 503 (unavailable/unsupported-persistent/start-failed/missing)."""
+        access. Outcomes map to 200 (rows / disabled), 400 (bad cursor or limit), 410 (a cursor
+        of an earlier run: the app started again or the history was cleared since), 503
+        (unavailable/unsupported-persistent/start-failed/missing)."""
         from src.ui.web import ble_history_runtime as hist
 
         def _resp(body, status):

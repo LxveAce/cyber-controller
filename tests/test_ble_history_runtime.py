@@ -210,6 +210,38 @@ def test_a_cursor_of_a_history_cleared_before_its_position_is_checked_is_expired
     assert "rows" not in res.body
 
 
+def _clear_after_the_rows_are_read(rt):
+    """Make the history clear itself inside read_page, just after the journal gave the rows."""
+    journal = rt._journal
+
+    def read_then_clear(*args, **how):
+        del journal.read
+        page = journal.read(*args, **how)
+        rt.clear()
+        return page
+
+    journal.read = read_then_clear
+
+
+@pytest.mark.parametrize("from_the_start", [True, False])
+def test_rows_answered_across_a_clear_carry_a_cursor_of_their_run(from_the_start):
+    rt = _ready(5)
+    old_run = rt._run_id
+    cursor = None if from_the_start else rt.read_page(limit="2").body["cursor"]
+    _clear_after_the_rows_are_read(rt)
+
+    answer = rt.read_page(cursor=cursor, limit="2")
+
+    assert answer.outcome == hr.OUTCOME_OK and rt._run_id != old_run
+    assert {row["run_id"] for row in answer.body["rows"]} == {old_run}
+    assert answer.body["cursor"].split(":")[1] == old_run
+    _submit(rt, 5)
+    after = rt.read_page(cursor=answer.body["cursor"])
+    assert after.outcome == hr.OUTCOME_EXPIRED and after.body["reason"] == "cursor_expired"
+    assert "rows" not in after.body
+    assert _seqs(rt.read_page()) == [1, 2, 3, 4, 5]
+
+
 @pytest.fixture(scope="module")
 def full_runtime():
     """A started memory adapter that holds as many rows as its limit allows. Shared read-only by

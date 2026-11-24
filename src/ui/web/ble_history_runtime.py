@@ -214,9 +214,10 @@ class BleHistoryRuntime:
                 OUTCOME_UNAVAILABLE,
                 {"status": self._status_metadata(), "reason": "page_budget_too_small"})
 
-        # A response cursor advances ONLY through rows actually returned -- never a sampled total.
+        # A response cursor advances ONLY through rows actually returned -- never a sampled total --
+        # and names the run they came from, which a clear since the read has ended.
         if page.rows:
-            resume = f"0:{self._run_id}:{page.rows[-1]['seq']}:0"
+            resume = f"0:{page.rows[-1]['run_id']}:{page.rows[-1]['seq']}:0"
         elif cursor is not None:
             resume = cursor   # empty page: retain the validated input cursor
         else:
