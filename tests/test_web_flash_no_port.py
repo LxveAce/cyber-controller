@@ -16,7 +16,7 @@ import pytest
 pytest.importorskip("flask")
 
 from src.core import flash_backends, flash_engine
-from src.core.flash_engine import FlashEngine, FlashOutcome
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests import test_web_flash_list_api as list_api
 from tests.test_web_flash_list_api import (  # noqa: F401 - the module's own fixtures
     PORT,
@@ -323,6 +323,18 @@ def test_a_uf2_copy_while_another_runs_is_refused_in_the_words_of_the_copy(rig):
     assert (answer.status_code, answer.get_json()) == (409, {
         "error": "Another copy to a UF2 drive is running. Wait for it to end and flash again."})
     assert (rig.records.made, rig.dispatched, rig.events) == ([], [], [])
+
+
+def test_health_lists_a_flash_with_no_port_among_the_busy_ports_while_it_runs(rig):
+    health = []
+    rig.engine._backends["dfu"] = lambda port, profile, progress: health.append(
+        rig.client.get("/api/health").get_json()) or FlashOutcome(True)
+
+    FlashEngine.flash_outcome(rig.engine, "", FirmwareProfile(backend="dfu", core_id="fw"))
+
+    assert [(seen["busy_ports"], seen["flash_status"]) for seen in health] == [
+        (["dfu (no port)"], "flashing")]
+    assert rig.client.get("/api/health").get_json()["busy_ports"] == []
 
 
 def test_a_flash_through_another_tool_runs_while_one_with_no_port_runs(rig, offered):
