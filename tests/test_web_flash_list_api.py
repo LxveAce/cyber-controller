@@ -390,6 +390,37 @@ def test_a_name_that_is_no_profile_is_unknown_before_a_port(rig):
     assert rig.nothing_left()
 
 
+@MACHINES
+def test_the_route_goes_past_the_row_exactly_where_the_list_says_it_can_be_flashed(monkeypatch,
+                                                                                  tools):
+    from src.ui.web import app as webapp
+
+    # One request a shipped profile, more than the limit on requests lets through in its window.
+    monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: True)
+    made = _Rig(monkeypatch, tools)
+    try:
+        listed = made.client.get("/api/firmware-list").get_json()["rows"]
+        answers = {row["name"]: _post(made, port=PORT, profile_id=row["name"]) for row in listed}
+    finally:
+        made.close()
+
+    assert sorted(answers) == _shipped_names()
+    can = [row["name"] for row in listed if not row["reason"]]
+    for row in listed:
+        answer = answers[row["name"]]
+        if row["reason"]:
+            assert answer.status_code == 409, row["name"]
+            assert answer.get_json() == {"error": row["reason"], "why": row["why"],
+                                         "key": row["key"]}
+        else:
+            assert answer.status_code == 200, (row["name"], answer.get_json())
+            assert answer.get_json()["status"] == "flashing"
+    assert [made_["profile"] for _action, made_ in made.records.made] == can
+    assert len(made.engine.flashed) == len(made.dispatched) == len(can)
+    assert made.devices.closed == made.engine.asked == [PORT] * len(can)
+    assert len(can) == (26 if tools is _no_tools else 31)
+
+
 def _offered_on_the_older_page(page):
     choice = page.split('id="profile-select"', 1)[1].split("</select>", 1)[0]
     return [html.unescape(name) for name in re.findall(r'<option value="([^"]+)">', choice)]
