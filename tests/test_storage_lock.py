@@ -3,6 +3,8 @@ the isolated test home keeps the real app and other runs out of contention.
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import subprocess
 import sys
@@ -43,6 +45,38 @@ def _in_thread(body):
 def _try_without_waiting():
     with storage_fence(wait=False):
         return "held"
+
+
+@functools.cache
+def _kernel():
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    return kernel
+
+
+@contextlib.contextmanager
+def _a_second_handle_to_the_lock():
+    """Keep a separate mutex handle open. Windows deletes the mutex with its last handle, even if
+    a thread still owns it. That would hide a leaked or abandoned lock.
+    """
+    if os.name != "nt":
+        yield None
+        return
+    kernel = _kernel()
+    handle = kernel.CreateMutexW(None, False, owner._mutex_name(owner._current_user_sid()))
+    assert handle
+    try:
+        yield handle
+    finally:
+        kernel.CloseHandle(handle)
 
 
 #: How often a test asks again for a lock whose last holder has ended. The system does not say
@@ -183,21 +217,8 @@ def test_a_wait_for_the_lock_ends_as_busy(monkeypatch):
 @pytest.mark.skipif(os.name != "nt", reason="an abandoned mutex is a Windows state")
 def test_a_lock_whose_holder_died_is_taken(caplog):
     """Windows grants ownership of an abandoned mutex. The next operation must proceed."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel.CreateMutexW.restype = wintypes.HANDLE
-    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-
-    # This handle keeps the mutex in existence after the thread that owns it has ended.
-    keep = kernel.CreateMutexW(None, False, owner._mutex_name(owner._current_user_sid()))
-    assert keep
-    try:
+    kernel = _kernel()
+    with _a_second_handle_to_the_lock() as keep:
         took = []
         dying = threading.Thread(target=lambda: took.append(kernel.WaitForSingleObject(keep, 0)))
         dying.start()
@@ -209,8 +230,6 @@ def test_a_lock_whose_holder_died_is_taken(caplog):
         assert "previous holder ended without releasing it" in caplog.text, (
             "the lock was given, but not as the lock of a holder that ended")
         assert _in_thread(_try_without_waiting) == "held", "and it is released as usual afterwards"
-    finally:
-        kernel.CloseHandle(keep)
 
 
 _HOLDER = """
@@ -245,13 +264,18 @@ def test_a_second_process_holding_the_lock_makes_this_one_busy():
     _taken_once_the_holder_has_gone()
 
 
-def test_the_lock_of_a_process_that_was_killed_is_taken():
+def test_the_lock_of_a_process_that_was_killed_is_taken(caplog):
     """A process can crash while it holds the storage lock."""
     child = _holder_process()
-    child.kill()
-    child.wait(10)
-    child.stdout.close()
-    child.stdin.close()
-    with storage_fence():
-        require_storage_owner()
+    with _a_second_handle_to_the_lock():
+        child.kill()
+        child.wait(10)
+        child.stdout.close()
+        child.stdin.close()
+        with caplog.at_level("WARNING", logger=owner.log.name):
+            with storage_fence():
+                require_storage_owner()
+        if os.name == "nt":
+            assert "previous holder ended without releasing it" in caplog.text, (
+                "the lock was given, but not as the lock of a holder that ended")
     assert _in_thread(_try_without_waiting) == "held"
