@@ -13,6 +13,7 @@ build it has none. Every route asks for it when it is called and says so when th
 """
 from __future__ import annotations
 
+import logging
 import threading
 from collections import Counter
 from collections.abc import Iterator
@@ -33,6 +34,8 @@ from src.core.broadcast import (
 )
 from src.core.device_manager import Origin
 
+log = logging.getLogger(__name__)
+
 MAX_PORTS = 64
 INTENTS = {verb.value: verb for verb in BROADCAST_ACTIONS}
 
@@ -44,6 +47,8 @@ CHANGED = ("What would be sent changed since you looked: a board came or went, o
 NONE_READY = "No connected board can do this. Nothing was sent."
 ASK = "This intent transmits. Confirm authorized use to send it."
 ALREADY_STOPPING = "STOP ALL is already being sent to {port}."
+NOT_SEEN = ("The app failed while sending this intent. It cannot tell which commands reached "
+            "{port}.")
 
 
 def ports_wrong(ports: Any, known_port: Callable[[str], bool], *, once: bool = True) -> str:
@@ -98,9 +103,18 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
 def _dispatched(engine: Any, plan: BroadcastPlan,
                 boards: list[ConcreteCommand]) -> list[BroadcastResult]:
     """Each board of *plan* as *engine* sent it, in the plan's order. Only *boards* are handed
-    to it: any other board of the plan is said to be stopped by another request already."""
-    results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
-                               origin=Origin.PERSON) if boards else [])
+    to it: any other board of the plan is said to be stopped by another request already. When
+    the engine fails, some boards may have been written to already, so every board it was
+    handed is not known."""
+    try:
+        results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
+                                   origin=Origin.PERSON) if boards else [])
+    except Exception as failure:  # noqa: BLE001 - every board written to gives an account
+        log.warning("intent %s failed in the app (%s), boards not known: %d",
+                    plan.action.verb.value, type(failure).__name__, len(boards))
+        results = [BroadcastResult(board.port, board.firmware, board.command, "unknown",
+                                   NOT_SEEN.format(port=board.port), 0, len(board.lines))
+                   for board in boards]
     sent = dict(zip((board.port for board in boards), results))
     return [sent.get(board.port) or BroadcastResult(
                 board.port, board.firmware, board.command, "already_stopping",
