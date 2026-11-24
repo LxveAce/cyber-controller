@@ -12,7 +12,8 @@ import serial
 from src.core import safety
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastVerb
-from src.core.device_manager import CTRL_C, as_shown
+from src.core.deadman_auth import GateWatch
+from src.core.device_manager import CTRL_C, GATE_SETTLE_SECONDS, as_shown
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -22,8 +23,9 @@ from src.core.serial_handler import (
 from src.models.action import ActionCategory, TargetAction
 from src.protocols import get_protocol_module
 from tests.ports import AUTOMATIC, PERSON
+from tests.support.sim_gate import Gate
 from tests.test_ctrl_c_press import managed, real_connection
-from tests.test_target_action_run import Bench, echoed  # noqa: F401
+from tests.test_target_action_run import Bench, Board, echoed  # noqa: F401
 from tests.test_web_command_records import intent_record, told
 from tests.test_web_target_actions import (  # noqa: F401
     _creds,
@@ -150,6 +152,96 @@ def test_a_write_that_fails_with_the_error_of_a_bad_line_is_still_not_known(benc
     assert held(bench.dm, "COM3", "stopscan") == ("unknown", 0, (
         "The app cannot tell whether command 1 of 1 reached COM3: the port could not take it. "
         "Nothing after it was sent."))
+
+
+# -- a board the app has not identified is given time to answer --------------------------------
+
+class SilentGate(Board):
+    """A board at its Dead Man's Switch gate whose prompt went by before the port opened. It
+    takes a press the way it takes a line, as bytes typed at it. What it prints in answer is
+    read when the app next waits for the board (``paced``), and not before: no clock runs."""
+
+    def __init__(self, port: str, gate: Gate) -> None:
+        super().__init__(port)
+        self.gate = gate
+        gate.power_on(0.0)
+        self.unread: list[str] = []
+
+    def _put(self, written: str | bytes) -> None:
+        super()._put(written)
+        typed = written if isinstance(written, bytes) else (written + self.line_ending).encode()
+        self.unread += [printed.line for printed in self.gate.write(typed, 0.0)]
+
+    def answer(self) -> None:
+        unread, self.unread = self.unread, []
+        for line in unread:
+            self.prints(line)
+
+
+@pytest.fixture
+def paced(monkeypatch) -> list[float]:
+    """How long each wait for a gate to show asked for. A wait lets every ``SilentGate`` print
+    its answer, and no time passes."""
+    asked: list[float] = []
+    gates: list[SilentGate] = []
+    real = SilentGate.__init__
+
+    def kept(gate, *args) -> None:
+        real(gate, *args)
+        gates.append(gate)
+
+    def wait_for_prompt(watch, timeout: float) -> bool:
+        asked.append(timeout)
+        for gate in gates:
+            gate.answer()
+        return watch.gated
+
+    monkeypatch.setattr(SilentGate, "__init__", kept)
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", wait_for_prompt)
+    return asked
+
+
+def test_a_press_after_a_line_waits_for_a_silent_gate_and_is_refused_once_it_answered(
+        bench, paced):
+    board = bench.plug(board=SilentGate("COM3", Gate("hunter2", attempts_before=3)), known=False)
+
+    outcome = held(bench.dm, "COM3", "stopscan", PRESSES)
+
+    assert outcome == ("partly", 1, (
+        "1 of 2 commands went to COM3. The next was not sent: COM3 is waiting at its Dead Man's "
+        "Switch prompt. Unlock the board first. The rest were not sent."))
+    assert paced == [GATE_SETTLE_SECONDS]
+    assert board.wire == ["stopscan"]
+    assert (board.gate.attempts_spent, board.gate.erased) == (1, False)
+
+
+def test_a_line_after_a_press_waits_as_after_a_line(bench, paced):
+    board = bench.plug(known=False)
+
+    assert held(bench.dm, "COM3", PRESSES, "stopscan") == ("sent", 2, "")
+    assert paced == [GATE_SETTLE_SECONDS]
+    assert board.wire == [b"\x03\x03\x03", "stopscan"]
+
+
+def test_a_persons_press_alone_goes_to_a_board_not_identified_as_their_line_does(bench, paced):
+    board = bench.plug(known=False)
+
+    assert held(bench.dm, "COM3", "stopscan") == ("sent", 1, "")
+    assert held(bench.dm, "COM3", PRESSES) == ("sent", 1, "")
+    assert board.wire == ["stopscan", b"\x03\x03\x03"]
+    assert paced == []
+
+
+def test_nothing_is_written_after_a_press_that_is_refused(bench):
+    board = bench.plug()
+    replacement = bench.swap_after_first_line(board)
+
+    outcome = held(bench.dm, "COM3", "stopscan", PRESSES, "stopscan")
+
+    assert outcome == ("partly", 1, (
+        "1 of 3 commands went to COM3. The next was not sent: COM3 is not the connection this "
+        "was started on. The rest were not sent."))
+    assert (board.wire, replacement.wire) == (["stopscan"], [])
 
 
 # -- what a failed press is read as ------------------------------------------------------------
