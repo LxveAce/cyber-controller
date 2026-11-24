@@ -2066,13 +2066,13 @@ class FlashEngine:
                 "supports 'rayhunter'. Add a dispatch branch before flashing another ADB device."))
         if not adb_backend.find_adb():
             return self._refused(progress, _no_tool(flash_backends.BACKENDS["adb"].tool))
+        # Nothing stops the installer once it has the device: its words could not say what a
+        # cut install left.
         if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
             return cancelled
         try:
-            # full_install(on_line, serial=None auto-picks) returns an esptool-style rc. A cancel
-            # does not end its installer: its words could not say what a cut install left.
-            with tool_process.for_work(None):
-                rc = adb_backend.full_install(on_line)
+            # full_install(on_line, serial=None auto-picks) returns an esptool-style rc.
+            rc = adb_backend.full_install(on_line)
             return rc == 0
         except Exception as exc:
             on_line(f"[adb] install failed: {exc}")
