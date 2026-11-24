@@ -21,6 +21,7 @@ import json
 import ipaddress
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -527,17 +528,39 @@ def _find_installer_binary(extract_dir: str) -> Optional[str]:
     return None
 
 
+#: A SHA-256 digest as the first word of a ``.sha256`` file gives it, in small letters.
+_DIGEST = re.compile("[0-9a-f]{64}")
+
+
 def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]:
     """The SHA-256 the release's archive *name* has to have: the one in the release's
     ``<name>.sha256`` file where it has one, else the owner's pin in CC_RAYHUNTER_SHA256 where it
-    is set, else None. Raises where the release's file cannot be read or holds no digest."""
+    is set, else None.
+
+    A ``.sha256`` file the release lists decides, also over a pin: where it has no address,
+    cannot be fetched, is not text or does not begin with 64 hex digits, this raises ValueError
+    with the words that say so."""
     sidecar = next((a for a in assets if a.get("name") == name + ".sha256"), None)
-    if sidecar:
-        return _http_get(sidecar["browser_download_url"]).decode("utf-8").split()[0].lower()
-    pinned = os.environ.get("CC_RAYHUNTER_SHA256", "").strip().lower()
-    if pinned:
-        on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
-    return pinned or None
+    if not sidecar:
+        pinned = os.environ.get("CC_RAYHUNTER_SHA256", "").strip().lower()
+        if pinned:
+            on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
+        return pinned or None
+    file = f"the release's {name}.sha256"
+    url = sidecar.get("browser_download_url")
+    if not url:
+        raise ValueError(f"{file} has no address")
+    try:
+        body = _http_get(url)
+    except Exception as exc:
+        raise ValueError(f"{file} could not be fetched: {exc}") from exc
+    try:
+        words = body.decode("utf-8").split()
+    except UnicodeDecodeError:
+        raise ValueError(f"{file} is not text") from None
+    if not words or not _DIGEST.fullmatch(words[0].lower()):
+        raise ValueError(f"{file} holds no SHA-256 digest")
+    return words[0].lower()
 
 
 def _unverified(exc: Exception, on_line: Line) -> int:
@@ -598,7 +621,7 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
     zip_name = _safe_filename(pick["name"])
     try:
         expected_hash = _checksum_for(assets, zip_name, on_line)
-    except Exception as e:
+    except ValueError as e:
         return _unverified(e, on_line)
     if expected_hash is None:
         on_line(f"[error] The release has no .sha256 file for {zip_name} and no "
@@ -1101,13 +1124,13 @@ def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
         raise RuntimeError("no rayhunter installer for this OS/arch in release " + str(tag))
     name = asset["name"]
     on_line("[rayhunter] " + str(tag) + ": " + name)
-    zip_path = _download_to(
-        _require_allowed_url(asset["browser_download_url"]), cache_dir(), name, on_line)
     want = _checksum_for(assets, name, on_line)
     if want is None:
         raise RuntimeError(
             "rayhunter release has no .sha256 sidecar and no CC_RAYHUNTER_SHA256 pin set — refusing to "
             "extract an unverified installer")
+    zip_path = _download_to(
+        _require_allowed_url(asset["browser_download_url"]), cache_dir(), name, on_line)
     got = _sha256_file(zip_path)
     if got != want:
         raise RuntimeError("rayhunter SHA-256 mismatch (got " + got[:12] + ", expected " + want[:12] + ")")
