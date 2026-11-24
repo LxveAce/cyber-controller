@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import email.message
+import errno
 import hashlib
 import io
 import json
@@ -28,7 +29,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, flash_core, flash_engine, releases
+from src.core import downloads, flash_core, flash_engine, kept_files, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes
 from tests.github_stand_in import Answer, asset, serve
@@ -394,6 +395,64 @@ def test_a_download_that_fails_in_another_way_takes_no_kept_copy(monkeypatch):
     assert outcome.message == (f"Nothing was written. {RNODE_ZIP} could not be downloaded: "
                                "a broken answer")
     assert esptool.handed == []
+
+
+def raises(failure):
+    def stand_in(*_args, **_kwargs):
+        raise failure
+    return stand_in
+
+
+def a_fault_of_this_computer(monkeypatch, fault: str) -> str:
+    """Make this computer's own disk fail as *fault* says, in the download step of a flash that
+    GitHub answers. Gives what the system says of it."""
+    if fault == "the archive is gone":
+        failure = FileNotFoundError(errno.ENOENT, "No such file or directory")
+        monkeypatch.setattr(zipfile, "ZipFile", raises(failure))
+    elif fault == "another program holds the archive":
+        failure = PermissionError(errno.EACCES, "The process cannot access the file because it "
+                                  "is being used by another process", None, kept_files.IN_USE)
+        monkeypatch.setattr(zipfile, "ZipFile", raises(failure))
+    elif fault == "the kept archive cannot be opened":
+        failure = PermissionError(errno.EACCES, "Permission denied")
+        monkeypatch.setattr(flash_core, "_sha256_file", raises(failure))
+    else:
+        failure = OSError(errno.EIO, "Input/output error")
+        monkeypatch.setattr(zipfile.ZipFile, "open", raises(failure))
+    return failure.strerror
+
+
+@pytest.mark.parametrize("fault, release", [
+    ("the archive is gone", "1.87"), ("another program holds the archive", "1.87"),
+    ("the kept archive cannot be opened", "1.86"), ("the archive cannot be unpacked", "1.87")])
+def test_a_fault_of_this_computers_own_disk_takes_no_kept_copy(monkeypatch, fault, release):
+    """GitHub answered, so it can be asked: what failed is this computer's disk, and the copy
+    kept of an earlier release is not written in place of the build asked for."""
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    serve(monkeypatch, rnode_release(release))
+    esptool = Esptool(monkeypatch)
+    system_said = a_fault_of_this_computer(monkeypatch, fault)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.not_asked, outcome.message) == (
+        False, False, "", f"Nothing was written. {RNODE_ZIP} kept on this computer could not be "
+                          f"read. The system said: {system_said}.")
+    assert esptool.handed == [] and not any("[kept]" in line for line in said)
+
+
+def test_an_archive_that_is_no_archive_takes_no_kept_copy(monkeypatch):
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    serve(monkeypatch, rnode_release("1.87"))
+    esptool = Esptool(monkeypatch)
+    monkeypatch.setattr(zipfile, "ZipFile", raises(zipfile.BadZipFile("File is not a zip file")))
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.not_asked, outcome.message) == (
+        False, False, "", f"Nothing was written. {RNODE_ZIP} could not be downloaded: File is "
+                          "not a zip file")
+    assert esptool.handed == [] and not any("[kept]" in line for line in said)
 
 
 def test_an_optional_part_whose_kept_copy_changed_writes_nothing(monkeypatch):

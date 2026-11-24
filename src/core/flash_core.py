@@ -1052,6 +1052,18 @@ def _handed(path: str) -> str:
             downloads.not_copied(os.path.basename(path), exc.strerror)) from exc
 
 
+@contextmanager
+def _on_this_computer(name: str):
+    """While this lasts, a fault of this computer's own disk is refused with the system's reason
+    (``downloads.not_read``), for the file the person knows as *name*. What only reads files
+    that are here is wrapped in it, never a request: a fault of the disk is no network that did
+    not answer, and a flash writes no kept copy in place of the build for it."""
+    try:
+        yield
+    except OSError as exc:
+        raise downloads.Refused(downloads.not_read(name, exc.strerror or str(exc))) from exc
+
+
 def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
     """Whether the file at *dest* is the download of *url* that is asked for now, with what is
     *said* of it, so that it is used again and not fetched.
@@ -1083,7 +1095,9 @@ def _the_kept(dest: str, url: str, said: downloads.Said, name: str, taken: list,
             or not downloads.kept_for(record, url, said)):
         raise downloads.NotKept(name)
     path = _handed(dest)
-    if _sha256_file(path) != record.sha256:
+    with _on_this_computer(name):
+        changed = _sha256_file(path) != record.sha256
+    if changed:
         raise downloads.NotKept(name, changed=True)
     taken.append(record)
     on_line(f"[kept] {downloads.shown(name)}: the copy kept on this computer")
@@ -1094,9 +1108,11 @@ def _have(url: str, dest: str, most: int, on_line: Line) -> None:
     """Have the download of *url* at *dest*: the kept one where it is still that, and else
     fetched now, with *most* bytes at most. The caller holds the lock of *dest*."""
     name, said = downloads.shown(os.path.basename(dest)), downloads.said_at(url)
-    if _is_still(dest, url, said):
-        on_line(f"[cache] reusing {name} ({os.path.getsize(dest)} bytes)")
-    else:
+    with _on_this_computer(name):
+        still = _is_still(dest, url, said)
+        if still:
+            on_line(f"[cache] reusing {name} ({os.path.getsize(dest)} bytes)")
+    if not still:
         on_line(f"[download] {name}")
         kept = downloads.keep(lambda: _open(url), dest, url, said, most, on_line)
         on_line(f"[download] {kept.size} bytes -> {name}")
@@ -1206,10 +1222,13 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
         of_member = of_the_build._replace(archive=archive.sha256 if archive else "",
                                           chip=of_build.chip, label=of_build.label)
         out_name = downloads.shown(os.path.basename(out_path))
-        if _is_still(out_path, url, of_member):
-            on_line(f"[cache] reusing {out_name} ({os.path.getsize(out_path)} bytes)")
-        else:
-            with zipfile.ZipFile(zip_path) as z:
+        with _on_this_computer(out_name):
+            still = _is_still(out_path, url, of_member)
+            if still:
+                on_line(f"[cache] reusing {out_name} ({os.path.getsize(out_path)} bytes)")
+        if not still:
+            # The archive is here: what fails from now on is this computer's disk.
+            with _on_this_computer(downloads.shown(safe_zip)), zipfile.ZipFile(zip_path) as z:
                 target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
                 if target is None:
                     raise NotInTheArchive(
