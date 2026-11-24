@@ -399,17 +399,19 @@ def _end_of_log_file() -> _Log:
     return _Log("End of the log file", said, kept[-LOG_RECORDS:])
 
 
-#: The start of a path in Windows' own space of devices: ``\\.\``, or ``\\?\`` with no drive
-#: after it.
-_DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]")
+#: The start of a path in Windows' own spaces of devices: ``\\.\``, ``\\?\`` with no drive
+#: after it, and the NT name space ``\??\``.
+_DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]|[\\/]\?\?[\\/]")
 
 
 def _by_name(path: str) -> str | None:
-    """Why a log file at *path* is not read by its name alone, or None. A name Windows takes for
-    a device and a path in its space of devices are not read, and nothing is asked of the system
-    for them: on Windows, to ask is to open the device, a serial port among them."""
-    if kept_files.is_device_name(os.path.basename(path)) or _DEVICE_SPACE.match(path):
-        return "The log file is not a plain file, so it was not read."
+    """Why a log file at *path* is not read by its name alone, or None. A name Windows can take
+    for a device, also before a colon as in ``COM3:``, and a path in its spaces of devices are
+    not read on any system, and nothing is asked of the system for them: on Windows, to ask is
+    to open the device, a serial port among them."""
+    if (kept_files.is_device_name(os.path.basename(path).split(":", 1)[0])
+            or _DEVICE_SPACE.match(path)):
+        return "The log file has a name that Windows can take for a device, so it was not read."
     return None
 
 

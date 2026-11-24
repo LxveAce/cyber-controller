@@ -407,25 +407,40 @@ def of_the_log_file(monkeypatch, path, known=HOST) -> str:
     return text
 
 
-@pytest.mark.parametrize("name", ["COM3", "com3.log", "NUL", "nul.txt", "CONOUT$", "LPT1",
-                                  "COM¹", "AUX .log"])
+DEVICE = ("## End of the log file\nThe log file has a name that Windows can take for a device, so "
+          "it was not read.\n")
+
+
+@pytest.mark.parametrize("name", ["COM3", "com3.log", "NUL", "nul.txt", "CONOUT$", "CONIN$",
+                                  "LPT1", "COM¹", "COM0", "AUX .log", "COM3.", "COM3 ", "COM3:",
+                                  "NUL:stream", "com3.txt:x", "aux:"])
 def test_a_name_windows_takes_for_a_device_is_not_read_and_nothing_is_asked_of_it(
         tmp_path, monkeypatch, name):
+    # On Linux and macOS, and on Windows 11 with an ending, such a name can be a plain file. The
+    # report does not ask, and says only what it knows: what Windows can take the name for.
     path = os.path.join(str(tmp_path), name)
     asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
     text = of_the_log_file(monkeypatch, path)
-    assert text.endswith(NOT_PLAIN)
+    assert text.endswith(DEVICE)
     assert asked == [] and str(tmp_path) not in text
+
+
+@pytest.mark.parametrize("name", ["cc.log:hidden", "com3x.log", "nul-and-void.log"])
+def test_a_name_that_is_no_device_s_is_asked_of_the_system(tmp_path, monkeypatch, name):
+    path = os.path.join(str(tmp_path), name)
+    asked = asked_of(monkeypatch, path, stat.S_IFDIR | 0o755)
+    assert of_the_log_file(monkeypatch, path).endswith(NOT_PLAIN) and asked == [path]
 
 
 @pytest.mark.parametrize("path", ["\\\\.\\COM3", "//./COM3", "\\\\.\\pipe\\cc-log",
                                   "\\\\?\\GLOBALROOT\\Device\\Serial0", "\\\\?\\COM3",
-                                  "\\\\?\\UNC\\server\\share\\cc.log"])
+                                  "\\\\?\\UNC\\server\\share\\cc.log", "\\??\\COM3",
+                                  "\\??\\GLOBALROOT\\Device\\Serial0", "/??/C:/logs/cc.log"])
 def test_a_path_in_windows_space_of_devices_is_not_read_and_nothing_is_asked_of_it(
         monkeypatch, path):
     asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
     text = of_the_log_file(monkeypatch, path)
-    assert text.endswith(NOT_PLAIN)
+    assert text.endswith(DEVICE)
     assert asked == [] and "pipe" not in text and "Serial0" not in text
 
 
@@ -436,13 +451,15 @@ def test_a_device_named_alone_is_noted_in_windows_space_of_devices_and_not_read(
     asked = asked_of(monkeypatch, noted, AssertionError("the system was asked"))
     monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
-    assert text.endswith(NOT_PLAIN) and asked == [] and not handler.held
+    assert text.endswith(DEVICE) and asked == [] and not handler.held
 
 
-def test_a_drive_s_path_written_in_windows_space_of_devices_is_read(tmp_path, monkeypatch):
+@pytest.mark.parametrize("drive", [str.upper, str.lower])
+def test_a_drive_s_path_written_in_windows_space_of_devices_is_read(tmp_path, monkeypatch, drive):
     path = tmp_path / "cc.log"
     write(path, [record(1, message="found")])
-    noted = "\\\\?\\" + str(path) if os.name == "nt" else str(path)
+    written = drive(str(path)[0]) + str(path)[1:]
+    noted = "\\\\?\\" + written if os.name == "nt" else str(path)
     monkeypatch.setattr(diagnostics, "_LOG_FILE", (noted, logging.Handler()))
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert log_section(text) == record(1, message="found") + "\n"
