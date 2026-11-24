@@ -156,7 +156,10 @@ def test_a_removal_takes_only_the_report_of_that_id():
 
     answer = rig.client.delete("/api/ble-observations/1", headers=TOKEN)
 
+    again = rig.client.delete("/api/ble-observations/1", headers=TOKEN)
+
     assert (answer.status_code, answer.get_json()) == (200, {"removed": "1"})
+    assert again.status_code == 404
     assert _ids(rig) == [report for report in before if report != "1"]
     assert {"10", "11", "12"} <= set(_ids(rig))
 

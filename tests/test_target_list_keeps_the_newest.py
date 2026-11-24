@@ -95,6 +95,7 @@ def test_a_ble_target_seen_again_at_the_limit_takes_its_new_report_and_moves_to_
     held = pool.get(_ble(0).key)
     assert (held.rssi, held.device_source) == (-40, "COM2")
     assert _keys(pool) == [_ble(2).key, _ble(0).key, _ble(LIMIT).key]
+    assert pool.state()["dropped"] == 1
 
 
 def test_a_held_target_is_updated_at_the_limit_and_nothing_goes(full):
