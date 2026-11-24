@@ -301,6 +301,28 @@ def test_clear_gives_the_count_it_removed_and_empties_the_count_dropped():
     assert store.clear(PORT) == 0
 
 
+def test_a_delete_is_not_counted_among_the_messages_that_went():
+    store = a_store(limit=3)
+    made = [store.heard(an_event(packet_id=n)) for n in (1, 2, 3, 4)]
+    assert store.delete(PORT, made[1]["id"]) and store.delete(PORT, made[2]["id"])
+    assert store.messages(PORT)["dropped"] == 1
+    store.heard(an_event(packet_id=5))
+    seen = store.messages(PORT)
+    assert ([m["packet_id"] for m in seen["messages"]], seen["dropped"]) == ([4, 5], 1)
+
+
+def test_after_a_clear_the_count_of_what_went_starts_again_from_0():
+    store = a_store(limit=1)
+    for n in (1, 2, 3):
+        store.heard(an_event(packet_id=n))
+    assert store.messages(PORT)["dropped"] == 2
+    store.clear(PORT)
+    assert store.messages(PORT)["dropped"] == 0
+    store.heard(an_event(packet_id=4))
+    store.heard(an_event(packet_id=5))
+    assert store.messages(PORT)["dropped"] == 1
+
+
 def test_a_packet_that_was_deleted_is_kept_again_when_it_comes_again():
     store = a_store()
     store.delete(PORT, store.heard(an_event())["id"])
