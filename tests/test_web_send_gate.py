@@ -356,8 +356,7 @@ def test_a_web_send_resets_the_scan_state_the_hub_keeps(rig):
     conn = rig.open()
     rig.start()
     parser = start_scanall(hub.ingestor.parser_for("COM7"))
-    for line in ("ESSID: HomeNet", "BSSID: aa:bb:cc:11:22:33", "RSSI: -50"):
-        conn.emit(line)
+    conn.emit("-50 Ch: 6 aa:bb:cc:11:22:33 ESSID: HomeNet 31 04")
     assert parser._ap_indices == {"aa:bb:cc:11:22:33": 0}
 
     assert rig.post("/api/command", {"port": "COM7", "command": "clearlist -a"}).status_code == 200

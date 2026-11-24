@@ -71,7 +71,7 @@ def test_legacy_single_line_ap_still_parses():
     ev = p.parse_line("AP: HomeNet BSSID: de:ad:be:ef:00:11 Ch: 11 RSSI: -60")
     assert ev is not None and ev.event_type == "ap_found"
     assert ev.data["bssid"] == "de:ad:be:ef:00:11"
-    assert ev.data["index"] == 0
+    assert "index" not in ev.data, "no Marauder prints this form, so it takes no number"
 
 
 def test_normal_ble_line_still_parses():

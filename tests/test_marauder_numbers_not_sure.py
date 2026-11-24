@@ -311,3 +311,37 @@ def test_the_reason_stays_until_the_next_scanall_start():
     parse(parser, ["#scanall", "Scanning for APs and Stations. Stop with stopscan"])
 
     assert parser.numbers_not_sure() == ""
+
+
+# ── forms no Marauder prints ──────────────────────────────────────────
+# No line of v1.12.3, v1.15.1, v1.20.0 or v1.21.0 prints them. A network from them can be shown
+# and acted on by its address, never by a number.
+
+def test_the_single_line_form_gives_a_network_with_no_number():
+    parser = scanning()
+
+    event = parser.parse_line("AP:x BSSID:02:00:00:00:00:01 Ch:1 RSSI:1")
+
+    assert event.event_type == "ap_found"
+    assert event.data == {"ssid": "x", "bssid": "02:00:00:00:00:01", "channel": 1, "rssi": 1}
+    assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"
+
+
+def test_the_single_line_form_gives_no_number_for_an_address_that_has_one():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+
+    event = parser.parse_line(f"SSID: Home BSSID: {A} Ch: 6 RSSI: -50")
+
+    assert event.event_type == "ap_found" and "index" not in event.data
+
+
+def test_the_multi_line_form_gives_a_network_with_no_number():
+    parser = scanning()
+
+    events = parse(parser, ["ESSID: x", "BSSID: 02:00:00:00:00:01", "Ch: 6", "RSSI: -50"])
+
+    assert events[-1].event_type == "ap_found"
+    assert events[-1].data == {"ssid": "x", "bssid": "02:00:00:00:00:01", "rssi": -50,
+                               "channel": 6}
+    assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"

@@ -26,11 +26,12 @@ _RE_AP = re.compile(
     r"RSSI:\s*(-?\d+)"
 )
 
-# v1.12.3 prints each scanned AP across SEPARATE lines, e.g.
+# An AP across SEPARATE lines, e.g.
 #     ESSID: MyNet
 #     BSSID: aa:bb:cc:dd:ee:ff
 #      RSSI: -52
-# (some outputs add a 'Ch:' line). These anchored, single-field patterns feed the
+# Marauder prints this shape only as its answer to `info -a <n>` (WiFiScan.cpp:4882-4885 at
+# v1.20.0), never for a scan. These anchored, single-field patterns feed the
 # stateful accumulator in parse_line(). They are anchored so the live-scan one-liner
 # ' Ch: 6  RSSI: -50  ESSID: MyNet' (which has NO BSSID) does NOT match any of them.
 _RE_AP_ESSID = re.compile(r"^E?SSID:\s*(.*)$")
@@ -251,11 +252,11 @@ class MarauderProtocol(BaseProtocol):
         self._ap_index += 1
         return idx
 
-    def _ap_event(self, raw: str, bssid: str, ssid: str, *, listed: bool = True,
+    @staticmethod
+    def _ap_event(raw: str, bssid: str, ssid: str, index: int | None = None,
                   **fields: Any) -> ParsedEvent:
         """An access point sighting, with its number only when that is known."""
         data: dict[str, Any] = {"ssid": ssid, "bssid": bssid, **fields}
-        index = self._assign_index(bssid, listed=listed, name=ssid)
         if index is not None:
             data["index"] = index
         return ParsedEvent(event_type="ap_found", data=data, raw=raw)
@@ -517,8 +518,10 @@ class MarauderProtocol(BaseProtocol):
                 # given so far are still the board's own: it printed this row after theirs.
                 self._numbering = False
                 self._doubt = "row_without_bytes"
-            return self._ap_event(line, bssid, str(row["ssid"]), listed=bool(row["kept"]),
-                                  rssi=row["rssi"], channel=row["channel"])
+            ssid = str(row["ssid"])
+            index = self._assign_index(bssid, listed=bool(row["kept"]), name=ssid)
+            return self._ap_event(line, bssid, ssid, index, rssi=row["rssi"],
+                                  channel=row["channel"])
         if _RE_LABEL_ROW.match(line):
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
         return None
@@ -586,6 +589,8 @@ class MarauderProtocol(BaseProtocol):
             if event is not None:
                 return event
 
+        # The two forms below are printed by no Marauder of v1.12.3, v1.15.1, v1.20.0 or v1.21.0
+        # as a scan: only a name from the air can make them there. So they give no number.
         # AP discovered — legacy single-line form (kept for back-compat / other tools).
         # Explicit BLE envelopes are already handled above. Preserve the existing client exclusion;
         # BLE-shaped text occurring inside an AP's own name must not suppress that AP.
@@ -594,7 +599,7 @@ class MarauderProtocol(BaseProtocol):
             return self._ap_event(line, m.group(2), m.group(1).strip(),
                                   channel=int(m.group(3)), rssi=int(m.group(4)))
 
-        # AP discovered — multi-line form (the v1.12.3 default). Accumulate
+        # AP discovered — multi-line form. Accumulate
         # ESSID -> BSSID -> RSSI (+ optional Ch) into one record, emitting
         # ap_found only when BSSID + RSSI have both been seen for this ESSID.
         m = _RE_AP_ESSID.match(line)

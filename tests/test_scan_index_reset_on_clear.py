@@ -43,7 +43,8 @@ class _FakeConn:
 
 
 def _ap(essid, bssid):
-    return (f"ESSID: {essid}", f"BSSID: {bssid}", "RSSI: -50")
+    """A scanall row of a network the board listed (WiFiScan.cpp:7580-7678 at v1.20.0)."""
+    return (f"-50 Ch: 6 {bssid} ESSID: {essid} 31 04",)
 
 
 def _hub_with_marauder(_monkeypatch, port="COM_X"):

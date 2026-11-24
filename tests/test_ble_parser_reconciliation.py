@@ -104,13 +104,13 @@ def test_real_probe_publishes_detection_and_reconciles_parser(wired, monkeypatch
 def test_same_protocol_notifications_preserve_parser_ordinals_and_history(wired):
     dm, hub, conn, _ = wired
     parser = start_scanall(hub.ingestor.parser_for(conn.port))
-    conn.feed("AP: First BSSID: 02:00:00:00:00:01 Ch: 1 RSSI: -60")
+    conn.feed("-60 Ch: 1 02:00:00:00:00:01 ESSID: First 31 04")
     conn.feed("-60 Device: Watch")
     prior = hub.ingestor.ble_observations()[0]
     dm.set_firmware(conn.port, "MARAUDER", forced=True)
     dm.set_detected_chip(conn.port, "esp32")
     assert hub.ingestor.parser_for(conn.port) is parser
-    conn.feed("AP: Second BSSID: 02:00:00:00:00:02 Ch: 1 RSSI: -61")
+    conn.feed("-61 Ch: 1 02:00:00:00:00:02 ESSID: Second 31 04")
     assert hub.pool.all()[-1].extra["index"] == 1
     conn.feed("-61 Device: Watch")
     later = hub.ingestor.ble_observations()[-1]

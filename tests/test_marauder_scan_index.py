@@ -7,17 +7,11 @@ from __future__ import annotations
 from src.protocols.marauder import MarauderProtocol
 from tests.marauder_lines import scanning, start_scanall
 
-# Multi-line scanall form (v1.12.3): ESSID -> BSSID -> RSSI per AP.
+# scanall rows as v1.20.0 prints them: the two bytes at the end say the board listed the network.
 SCAN_DUMP = [
-    "ESSID: NetA",
-    "BSSID: aa:bb:cc:dd:ee:01",
-    "RSSI: -40",
-    "ESSID: NetB",
-    "BSSID: aa:bb:cc:dd:ee:02",
-    "RSSI: -55",
-    "ESSID: NetC",
-    "BSSID: aa:bb:cc:dd:ee:03",
-    "RSSI: -60",
+    "-40 Ch: 1 aa:bb:cc:dd:ee:01 ESSID: NetA 31 04",
+    "-55 Ch: 6 aa:bb:cc:dd:ee:02 ESSID: NetB 31 04",
+    "-60 Ch: 11 aa:bb:cc:dd:ee:03 ESSID: NetC 31 04",
 ]
 
 
@@ -36,19 +30,18 @@ def test_ap_found_carries_running_index():
     assert [e.data["ssid"] for e in aps] == ["NetA", "NetB", "NetC"]
 
 
-def test_reseen_bssid_keeps_its_index():
+def test_a_station_of_a_listed_network_carries_its_index():
     p = scanning()
     _ap_events(p, SCAN_DUMP)  # 0,1,2
-    # NetB re-observed in a later scan pass keeps index 1 (stable list position), doesn't get a new ordinal.
-    again = _ap_events(p, ["ESSID: NetB", "BSSID: aa:bb:cc:dd:ee:02", "RSSI: -50"])
-    assert len(again) == 1 and again[0].data["index"] == 1
+    station = p.parse_line("4: ap: aa:bb:cc:dd:ee:02 -> sta: 02:00:00:cc:dd:01")
+    assert station.event_type == "client_found" and station.data["index"] == 1
 
 
 def test_reset_scan_index_restarts_from_zero():
     p = scanning()
     _ap_events(p, SCAN_DUMP)
     p.reset_scan_index()
-    fresh = ["ESSID: FreshNet", "BSSID: aa:bb:cc:dd:ee:09", "RSSI: -33"]
+    fresh = ["-33 Ch: 3 aa:bb:cc:dd:ee:09 ESSID: FreshNet 31 04"]
     # The list was cleared. Nothing is numbered until the board is seen to start it again.
     assert "index" not in _ap_events(p, fresh)[0].data
     aps = _ap_events(start_scanall(p), fresh)
@@ -60,8 +53,10 @@ def test_no_number_without_a_start():
     assert len(aps) == 3 and all("index" not in e.data for e in aps)
 
 
-def test_single_line_form_also_indexes():
+def test_single_line_form_gives_no_index():
+    # No Marauder prints it, so only a name from the air can.
     p = scanning()
     e0 = p.parse_line("SSID: One BSSID: aa:bb:cc:dd:ee:aa Ch: 1 RSSI: -30")
     e1 = p.parse_line("SSID: Two BSSID: aa:bb:cc:dd:ee:bb Ch: 6 RSSI: -44")
-    assert e0.data["index"] == 0 and e1.data["index"] == 1
+    assert e0.event_type == e1.event_type == "ap_found"
+    assert "index" not in e0.data and "index" not in e1.data

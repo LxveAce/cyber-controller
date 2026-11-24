@@ -161,8 +161,7 @@ def test_any_sender_resets_the_scan_state_the_hub_keeps(open_port):
     parser = hub.ingestor.parser_for(conn.port)
     assert isinstance(parser, MarauderProtocol)
     start_scanall(parser)
-    for line in ("ESSID: HomeNet", "BSSID: aa:bb:cc:11:22:33", "RSSI: -50"):
-        conn.emit(line)
+    conn.emit("-50 Ch: 6 aa:bb:cc:11:22:33 ESSID: HomeNet 31 04")
     assert parser._ap_indices == {"aa:bb:cc:11:22:33": 0}
 
     manager.send_text(conn.port, "clearlist -a", origin=PERSON)

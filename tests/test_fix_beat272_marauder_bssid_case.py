@@ -31,7 +31,7 @@ from tests.marauder_lines import scanning
 def test_client_resolves_ap_index_across_bssid_case():
     """A client line whose AP MAC differs only in case from the scanned AP resolves its index."""
     p = scanning()
-    ap = p.parse_line("SSID: MyNet BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -50")
+    ap = p.parse_line("-50 Ch: 6 AA:BB:CC:DD:EE:FF ESSID: MyNet 31 04")
     assert ap is not None and ap.event_type == "ap_found"
     assert ap.data["index"] == 0
     ev = p.parse_line("Client: 11:22:33:44:55:66 AP: aa:bb:cc:dd:ee:ff")
@@ -40,22 +40,21 @@ def test_client_resolves_ap_index_across_bssid_case():
 
 
 def test_same_ap_deduped_across_case_paths():
-    """The SAME AP re-seen through a second parse path in the other case must keep its index."""
+    """The SAME AP printed again in the other case is the same network, not a second number."""
     p = scanning()
-    first = p.parse_line("SSID: MyNet BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -50")
+    first = p.parse_line("-50 Ch: 6 AA:BB:CC:DD:EE:FF ESSID: MyNet 31 04")
     assert first is not None and first.data["index"] == 0
-    # Re-observe the same AP via the multi-line accumulator with a lowercase BSSID.
-    p.parse_line("ESSID: MyNet")
-    p.parse_line("BSSID: aa:bb:cc:dd:ee:ff")
-    done = p.parse_line("RSSI: -52")
-    assert done is not None and done.event_type == "ap_found"
-    assert done.data["index"] == 0, "a re-seen AP must keep its index regardless of BSSID case"
+    # The board prints a network once a list, so a second row means the list is not what was
+    # counted: every number goes.
+    again = p.parse_line("-52 Ch: 6 aa:bb:cc:dd:ee:ff ESSID: MyNet 31 04")
+    assert again is not None and again.event_type == "ap_list_restarted"
+    assert again.data == {"cause": "not_sure", "why": "listed_twice"}
 
 
 def test_client_same_case_still_resolves():
     """Guard: a client line whose AP MAC matches the scanned case still resolves (unchanged)."""
     p = scanning()
-    p.parse_line("SSID: MyNet BSSID: aa:bb:cc:dd:ee:ff Ch: 6 RSSI: -50")
+    p.parse_line("-50 Ch: 6 aa:bb:cc:dd:ee:ff ESSID: MyNet 31 04")
     ev = p.parse_line("Client: 11:22:33:44:55:66 AP: aa:bb:cc:dd:ee:ff")
     assert ev is not None and ev.data.get("index") == 0
 

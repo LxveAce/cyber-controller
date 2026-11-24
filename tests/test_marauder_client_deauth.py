@@ -27,7 +27,7 @@ def _resolve(port: str, target):
 def test_client_deauth_offered_after_ap_seen():
     proto = start_scanall(get_protocol("marauder"))
     # AP first (gets scan index 0), then a client on that AP.
-    proto.parse_line("AP: HomeNet BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -40")
+    proto.parse_line("-40 Ch: 6 aa:bb:cc:dd:ee:ff ESSID: HomeNet 31 04")
     ev = proto.parse_line("Client: 11:22:33:44:55:66 AP: AA:BB:CC:DD:EE:FF")
     t = TargetIngestor._event_to_target(ev, "COM3")
     assert t.extra.get("index") == 0  # routed to the AP's scan ordinal

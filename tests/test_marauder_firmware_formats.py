@@ -361,7 +361,9 @@ def test_the_older_forms_are_still_read():
     bare = parser.parse_line("-70 Ch: 1 11:22:33:44:55:66")
 
     assert labelled.event_type == "ap_found" and labelled.data["ssid"] == "One"
-    assert client.event_type == "client_found" and client.data["index"] == labelled.data["index"]
+    # No Marauder prints these forms for a scan, so they give no number.
+    assert "index" not in labelled.data and "index" not in several.data
+    assert client.event_type == "client_found" and "index" not in client.data
     assert several.event_type == "ap_found" and several.data["ssid"] == "Two"
     assert bare.event_type == "ap_found" and bare.data["ssid"] == ""
 
