@@ -65,13 +65,21 @@ def test_every_profile_is_listed_once_in_exactly_one_group(profiles):
     assert sorted(names) == sorted(profiles)
 
 
-def test_the_page_is_handed_the_rows_of_the_core_as_data():
-    listing = rows(_no_tools)
-    page = _flash_rows(_no_tools)
+@pytest.mark.parametrize("tools", [_no_tools, _all_tools])
+def test_the_page_is_handed_the_rows_of_the_core_as_data(tools):
+    listing = rows(tools)
+    page = _flash_rows(tools)
 
     assert page["flashable"] == [row.as_dict() for row in _flashable(listing)]
     assert page["unavailable"] == [row.as_dict() for row in _unavailable(listing)]
     assert page["cats"] == categories(listing)
+
+
+def test_the_page_is_handed_only_the_groups_its_rows_are_in(tmp_path, monkeypatch):
+    (tmp_path / "a.json").write_text('{"id": "a", "name": "Meshtastic"}', encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+
+    assert _flash_rows(_no_tools)["cats"] == ["Mesh / LoRa"]
 
 
 def test_the_page_asks_the_tool_check_of_the_core_when_it_is_not_handed_one(monkeypatch):

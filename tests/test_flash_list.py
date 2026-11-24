@@ -64,9 +64,11 @@ def test_a_profile_file_that_cannot_be_read_is_listed_under_its_file_name(tmp_pa
     (tmp_path / "broken.json").write_text("{ not json", encoding="utf-8")
     (tmp_path / "fine.json").write_text(json.dumps({"id": "fine", "name": "A Fine One"}),
                                         encoding="utf-8")
+    (tmp_path / "unnamed.json").write_text(json.dumps({"id": "u", "name": ""}), encoding="utf-8")
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
 
-    assert profiles() == {"broken": tmp_path / "broken.json", "A Fine One": tmp_path / "fine.json"}
+    assert profiles() == {"broken": tmp_path / "broken.json", "A Fine One": tmp_path / "fine.json",
+                          "unnamed": tmp_path / "unnamed.json"}
 
 
 def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order():
@@ -91,6 +93,44 @@ def test_each_category_is_found_by_the_words_of_the_name():
     assert category("Meshtastic") == "Mesh / LoRa"
     assert category("Custom / local `.bin`") == "Other"
     assert category("PWNAGOTCHI") == "Pwnagotchi"
+    assert category("Mayhem") == "Sub-GHz / RF & SDR"
+    # A name with the words of two groups goes to the first.
+    assert category("Marauder Wardriver") == "Wi-Fi / BLE multitools"
+
+
+GROUPS = {
+    "Wi-Fi / BLE multitools": {"bruce", "esp_at", "marauder", "esp32_div", "ghost_esp",
+                               "halehound", "m5stick_nemo", "poseidon", "trex"},
+    "Wardriving": {"esp32_wardriver"},
+    "Mesh / LoRa": {"mclite", "meshcore", "meshtastic", "rnode", "rnode_nrf"},
+    "Sub-GHz / RF & SDR": {"catsniffer", "bit_pirate", "nautilus", "mayhem", "sniffle",
+                           "zstack_coordinator"},
+    "Detectors & counter-surveillance": {"airtag_scanner", "cyt_ng", "ble_collector", "flock_you",
+                                         "nrf802154_sniffer", "oui_spy", "rayhunter", "sky_spy",
+                                         "whad_butterfly", "drone_mesh_mapper"},
+    "Pwnagotchi": {"m5gotchi", "minigotchi", "pwnagotchi"},
+    "Flipper Zero": {"flipper_momentum", "flipper_roguemaster", "flipper_unleashed"},
+    "Launchers & OS": {"kali-arm", "lxveos", "m5launcher", "raspyjack"},
+    "Offensive / lab-only": {"bluejammer_bw16", "bluejammer_esp32", "bluestress", "rtl8720",
+                             "esp32_wifi_pentest", "esp8266_deauther", "hydra32", "porkchop",
+                             "nrf_bluenullifier2", "wifi_duck"},
+    "Other": {"custom"},
+}
+
+
+def test_each_shipped_firmware_is_in_its_group():
+    found = {}
+    for row in rows(_no_tools):
+        found.setdefault(row.cat, set()).add(row.id)
+
+    assert found == GROUPS
+
+
+def test_the_groups_of_a_list_in_any_order_come_in_the_order_a_page_shows_them():
+    by_id = _by_id(rows(_no_tools))
+
+    assert categories([by_id["custom"], by_id["meshtastic"], by_id["marauder"]]) == [
+        "Wi-Fi / BLE multitools", "Mesh / LoRa", "Other"]
 
 
 def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found():
@@ -147,7 +187,7 @@ def test_a_row_cannot_be_changed():
 
 def _odd(tmp_path, monkeypatch):
     (tmp_path / "odd.json").write_text(json.dumps(
-        {"name": "Odd", "backend": " Teleport ", "boards": ["no", {"name": "B"}]}),
+        {"name": "Odd", "backend": " Teleport ", "boards": ["no", {"name": "B"}, {"chip": "c"}]}),
         encoding="utf-8")
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
     (row,) = rows()
@@ -159,7 +199,7 @@ def test_a_profile_with_a_backend_the_app_has_no_record_of_is_listed_by_that_nam
     row = _odd(tmp_path, monkeypatch)
 
     assert (row.id, row.backend, row.label, row.tool) == ("odd", "teleport", "teleport", "teleport")
-    assert row.reason and row.boards == ({"name": "B", "chip": ""},)
+    assert row.reason and row.boards == ({"name": "B", "chip": ""}, {"name": "", "chip": "c"})
 
 
 # -- the kind of a reason, and where the file comes from ---------------------------------------
@@ -279,6 +319,19 @@ def test_a_firmware_with_no_image_says_so_before_its_backend(pid):
 
         assert (row.why, row.reason, row.key, row.file) == ("no image", NO_IMAGE, "", "none")
         assert row.backend == "sd"
+
+
+def test_an_id_is_known_whatever_its_case_and_its_dash(tmp_path, monkeypatch):
+    built = _built(tmp_path, monkeypatch, **{"Kali-ARM": {"backend": "sd"},
+                                             "RASPYJACK": {"backend": "sd"}})
+
+    assert (built["Kali-ARM"].why, built["RASPYJACK"].why) == ("no image", "no image")
+
+
+def test_an_sd_image_backend_is_said_as_an_sd_card(tmp_path, monkeypatch):
+    row = _built(tmp_path, monkeypatch, fw={"backend": "sd-image"})["fw"]
+
+    assert (row.why, row.reason) == ("sd card", flash_badges.SD_CARD)
 
 
 def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
@@ -475,6 +528,16 @@ def test_a_program_is_looked_for_by_the_name_asked_first_and_then_by_the_records
     assert flash_backends.program("cc2538_bsl") == "/bin/cc2538-bsl.py"
     assert flash_backends.program("dfu") is None
     assert flash_backends.program("esptool") is None
+    assert "" not in asked, "no empty name is looked up"
+
+
+def test_a_backend_with_a_tool_and_no_way_to_look_for_it_has_no_tool(monkeypatch):
+    """A record that names a tool and no program the app could look it up by is not taken to
+    have its tool: a backend added so is not offered with its tool unknown."""
+    _tools(monkeypatch, there=True)
+    monkeypatch.setitem(BACKENDS, "teleport", flash_backends.Backend("Teleport", "a teleporter"))
+
+    assert flash_badges.tool_installed("teleport") is False
 
 
 def test_the_tool_check_starts_nothing_and_opens_no_socket(monkeypatch):
