@@ -311,7 +311,8 @@ def test_a_section_cut_to_the_limit_says_so_before_what_was_under_info(tmp_path)
     assert made.size <= 512 * 1024
 
 
-def test_the_end_of_the_file_and_its_sentences_go_through_the_one_pass_with_the_note(tmp_path):
+def test_the_end_of_the_file_goes_through_the_one_pass_with_the_note_and_its_sentence_stands(
+        tmp_path):
     # COM7 comes first in the file and COM3 first in the note: one table of ports gives COM3 the
     # first mark wherever it is.
     path = tmp_path / "cc.log"
@@ -326,14 +327,14 @@ def test_the_end_of_the_file_and_its_sentences_go_through_the_one_pass_with_the_
 
     assert "## What happened\nIt broke on <port-1>.\n" in made.text
     assert log_section(made.text).splitlines() == [
-        "Left out: 1 line <network-name> INFO.",
+        "Left out: 1 line below INFO.",
         record(2, message="opened <port-2>, then <port-1>"),
         record(3, message="joined with password=<secret>"),
         record(4, message="<user> saved ~\\x.bin")]
-    assert made.removed == {"secret": 1, "user": 1, "network-name": 1, "home": 1, "port": 3}
+    assert made.removed == {"secret": 1, "user": 1, "home": 1, "port": 3}
     assert made.text.splitlines()[3] == (
-        "Taken out before you saw it: 1 secret, 1 user name, 1 network name, "
-        "1 path in your home folder, 3 port names.")
+        "Taken out before you saw it: 1 secret, 1 user name, 1 path in your home folder, "
+        "3 port names.")
     assert "\x1b" not in made.text
 
 

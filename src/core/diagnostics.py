@@ -2,7 +2,8 @@
 
 A ring keeps the newest log records of this run. ``build_report`` makes a report once, from a
 person's note, the facts a caller hands in and this run's log or the end of the log file, with
-everything taken through ``src.core.redaction``: what a person reads is the text that is saved.
+all it was handed taken through ``src.core.redaction`` and its own words as written: what a
+person reads is the text that is saved.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import sys
 import urllib.parse
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from src.core import redaction
@@ -174,21 +175,25 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now, not_listed)
 
 
-def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
+def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.Known,
            now: datetime | None, not_listed: tuple[str, ...]) -> Report:
     """``build_report`` with the facts in *fact_lines*, and a note of any length: one longer
     than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
     unlisted = [f"The app could not list all of its {KIND_WORDS[kind][1]}, so some may not have "
                 "been looked for." for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
-    top = ["## What happened", note if note.strip() else "(no description given)",
-           "", "## This computer and this app", *fact_lines]
+    handed = _Pass(known)
+    top = ["## What happened", _note(note, handed), "", "## This computer and this app",
+           *(own + (handed(given) if given else "") for own, given in fact_lines)]
+    # What was not looked for is of *known* alone.
+    not_looked_for = redaction.redact("", known).not_looked_for
     log = _LOGS[logs]()
     records = log.records if log else []
     sizes: list[int] = []
     cut = 0
     while True:
-        text, redacted = _written(made_at, top, log, cut, known, unlisted)
+        on = handed.going_on()
+        text = _written(made_at, top, log, cut, on, not_looked_for, unlisted)
         data = _utf8(text)
         over = len(data) - REPORT_MOST
         if over <= 0 or cut == len(records):
@@ -196,7 +201,41 @@ def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
         sizes = sizes or [len(_utf8(_redacted(record, known).text)) + 1 for record in records]
         cut += _oldest_to_cut(sizes[cut:], over)
     return Report(data.decode("utf-8"), hashlib.sha256(data).hexdigest(), len(data),
-                  redacted.removed, redacted.not_looked_for, logs, made_at)
+                  on.removed, not_looked_for, logs, made_at)
+
+
+@dataclass
+class _Pass:
+    """The redactor's pass over what a report was handed, one part at a time: the note, the
+    facts not of the report's own and the log's records. The report's own words stand as
+    written: a known name that is one of them would tell the reader the name by its mark. A
+    port keeps the number it was given where it was first seen, and ``removed`` counts every
+    part."""
+
+    known: redaction.Known
+    ports: tuple[str, ...] = ()
+    removed: dict[str, int] = field(default_factory=dict)
+
+    def __call__(self, text: str) -> str:
+        done = _redacted(text, self.known, self.ports)
+        self.ports = done.ports
+        for kind, count in done.removed.items():
+            self.removed[kind] = self.removed.get(kind, 0) + count
+        return done.text
+
+    def going_on(self) -> _Pass:
+        """A pass that goes on from where this one is, which stays as it is."""
+        return replace(self, removed=dict(self.removed))
+
+
+def _note(note: str, handed: _Pass) -> str:
+    """*note* as the redactor leaves it, or the report's words for none. A note longer than
+    ``NOTE_MOST`` characters is cut once the redactor has read it whole, so that it keeps no
+    half of a value."""
+    if not note.strip():
+        return "(no description given)"
+    text = handed(note)
+    return text[:NOTE_MOST] if len(note) > NOTE_MOST else text
 
 
 def _utf8(text: str) -> bytes:
@@ -205,44 +244,40 @@ def _utf8(text: str) -> bytes:
     return text.encode("utf-8", "replace")
 
 
-def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
-             known: redaction.Known, unlisted: list[str]) -> tuple[str, redaction.Redacted]:
-    """The text of a report whose log has lost its *cut* oldest records, and what the redactor
-    took out of it. *unlisted* says in the head what the caller could not list."""
+def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, handed: _Pass,
+             not_looked_for: dict[str, int], unlisted: list[str]) -> str:
+    """The text of a report whose log has lost its *cut* oldest records, which go through
+    *handed* after the note and the facts of *top*. *unlisted* says in the head what the caller
+    could not list."""
     body = list(top)
     if log:
         cut_said = [] if not cut else [
             f"The oldest {'record was' if cut == 1 else f'{cut} records were'} left out to keep "
             f"the report under {REPORT_MOST // 1024} KiB."]
-        body += ["", f"## {log.heading}", *cut_said, *log.said,
-                 *(log.records[cut:] if log.records or log.said else ["Nothing was logged."])]
-    redacted = _redacted("\n".join(body), known)
-    text = redacted.text
-    if len(top[1]) > NOTE_MOST:
-        # Cut once the redactor has read it whole, a note keeps no half of a value. Read alone,
-        # it comes out as it does under its heading at the start of the whole.
-        at = len(top[0]) + 1
-        end = at + len(_redacted(top[1], known).text)
-        text = text[:min(end, at + NOTE_MOST)] + text[end:]
+        body += ["", f"## {log.heading}", *cut_said, *log.said]
+        if kept := log.records[cut:]:
+            body.append(handed("\n".join(kept)))
+        elif not (log.records or log.said):
+            body.append("Nothing was logged.")
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "
             "it.",
-            f"Taken out before you saw it: {_counted(redacted.removed)}." if redacted.removed
+            f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing private that the app knows of was found."]
-    if redacted.not_looked_for:
+    if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret) or past "
-                    f"the first {redaction.MOST_VALUES:,} values: "
-                    f"{_counted(redacted.not_looked_for)}.")
+                    f"the first {redaction.MOST_VALUES:,} values: {_counted(not_looked_for)}.")
     head += unlisted
     head.append("The app cannot take out a name or a secret it was never told, written in a form "
                 "it does not know. Read the report before you send it.")
-    return "\n".join([*head, "", text, ""]), redacted
+    return "\n".join([*head, "", *body, ""])
 
 
-def _redacted(text: str, known: redaction.Known) -> redaction.Redacted:
+def _redacted(text: str, known: redaction.Known,
+              ports: tuple[str, ...] = ()) -> redaction.Redacted:
     # A colour code can stand between a name and what reads it, as in "\x1b[33mCOM9".
-    return redaction.redact(_TERMINAL_COLOUR.sub("", text), known)
+    return redaction.redact(_TERMINAL_COLOUR.sub("", text), known, ports=ports)
 
 
 def _oldest_to_cut(sizes: list[int], over: int) -> int:
@@ -263,15 +298,24 @@ def _counted(counts: dict[str, int]) -> str:
                      for kind in sorted(counts, key=order.index))
 
 
-def _fact_lines(facts: dict, allow: tuple[str, ...]) -> list[str]:
+#: A line of a report's facts: the report's own words, written as they are, then the words it
+#: was handed, which go through the redactor.
+_FactLine = tuple[str, str]
+
+
+def _fact_lines(facts: dict, allow: tuple[str, ...]) -> list[_FactLine]:
     """The facts on *allow* one a line, the report's own beneath the caller's, and the names of
-    the others in one line with no value."""
+    the others in one line with no value. A fact of ``REPORT_FACTS`` is the report's own words,
+    its name and its value; any other was handed in."""
     own = {"app": "Cyber Controller", "version": __version__, "platform": platform.platform(),
            "python": platform.python_version(), "frozen": bool(getattr(sys, "frozen", False))}
     preview = build_preview({**own, **facts}, allow=allow)
-    lines = [f"{name}: {_render_scalar(value)}" for name, value in preview["included"].items()]
+    lines: list[_FactLine] = []
+    for name, value in preview["included"].items():
+        line = f"{name}: {_render_scalar(value)}"
+        lines.append((line, "") if name in REPORT_FACTS else ("", line))
     if preview["omitted"]:
-        lines.append("Not included: " + ", ".join(preview["omitted"]))
+        lines.append(("Not included: ", ", ".join(preview["omitted"])))
     return lines
 
 
@@ -371,8 +415,8 @@ def collect_report(user_note: str = "", *, include_logs: bool = True,
     kept = dict(given[:_EXTRA_MOST])
     fact_lines = _fact_lines(kept, REPORT_FACTS + tuple(kept))
     if more := len(given) - len(kept):
-        fact_lines.append(f"Left out: {more} more {'fact' if more == 1 else 'facts'}, past the "
-                          f"first {_EXTRA_MOST}.")
+        fact_lines.append((f"Left out: {more} more {'fact' if more == 1 else 'facts'}, past the "
+                           f"first {_EXTRA_MOST}.", ""))
     return _built(user_note, fact_lines, "this_run" if include_logs else "none",
                   redaction.Known.here(), None, ()).text
 

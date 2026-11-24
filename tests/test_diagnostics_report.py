@@ -155,9 +155,14 @@ def test_with_no_fact_left_out_no_line_names_any(ring):
     assert "Not included" not in report(facts={"ui": "web"}).text
 
 
-def test_the_facts_are_taken_through_the_redactor(ring):
-    lines = facts_of(report(facts={"ports": "COM3, /dev/ttyUSB0", "ui": "robin"}).text)
-    assert "ports: <port-1>, <port-2>" in lines and "ui: <user>" in lines
+def test_a_fact_of_the_report_stands_as_written_and_any_other_goes_through_the_redactor(
+        ring, here):
+    lines = facts_of(report(facts={"ui": "web"},
+                            known=dataclasses.replace(HOST, network_names=("web",))).text)
+    assert "ui: web" in lines
+    lines = facts_of(diagnostics.collect_report(
+        "x", extra={"port_in_use": "COM3, /dev/ttyUSB0", "who": "robin"}))
+    assert "port_in_use: <port-1>, <port-2>" in lines and "who: <user>" in lines
 
 
 def test_the_log_of_this_run_is_the_newest_three_hundred_records_of_the_ring(ring):
@@ -189,12 +194,57 @@ def test_no_log_asked_for_gives_no_log_section(ring):
 def test_a_port_is_the_same_mark_in_every_section(ring):
     said(ring, "opened /dev/cu.usbserial-A50285BI at 115200")
     said(ring, "opened COM7 at 115200")
-    text = report("It stopped on /dev/cu.usbserial-A50285BI, then COM7.",
-                  facts={"ports": "COM7"}).text
+    text = report("It stopped on /dev/cu.usbserial-A50285BI, then COM7.").text
     assert "It stopped on <port-1>, then <port-2>." in text
-    assert "ports: <port-2>" in text
     assert "opened <port-1> at 115200" in text and "opened <port-2> at 115200" in text
     assert "A50285BI" not in text
+
+
+@pytest.mark.parametrize("name", ["happened", "computer", "oldest", "below", "logged", "python"])
+def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_own_words(
+        ring, monkeypatch, tmp_path, name):
+    known = dataclasses.replace(HOST, network_names=(name,))
+    path = tmp_path / "cc.log"
+    path.write_text("2026-11-23 10:00:00,000  DEBUG     cc  probing\n"
+                    f"2026-11-23 10:00:01,000  INFO      cc  joined {name} on COM3\n", "utf-8")
+    diagnostics.note_log_file(path, logging.Handler())
+
+    made = build_report(f"It broke on COM3 near {name}.", facts={"ui": "web"}, logs="log_file",
+                        known=known, now=NOW)
+
+    assert made.text.split("\n\n", 1)[1] == "\n".join([
+        "## What happened",
+        "It broke on <port-1> near <network-name>.",
+        "",
+        "## This computer and this app",
+        "app: Cyber Controller",
+        "frozen: false",
+        f"platform: {diagnostics.platform.platform()}",
+        f"python: {diagnostics.platform.python_version()}",
+        "ui: web",
+        f"version: {diagnostics.__version__}",
+        "",
+        "## End of the log file",
+        "Left out: 1 line below INFO.",
+        "2026-11-23 10:00:01,000  INFO      cc  joined <network-name> on <port-1>",
+        ""])
+    assert made.removed == {"network-name": 2, "port": 2}
+    assert made.text.splitlines()[3] == (
+        "Taken out before you saw it: 2 network names, 2 port names.")
+
+    for number in range(3):
+        said(ring, f"record {number} of {name}")
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", 1024)
+    cut = report("x" * 1500, known=known)
+    assert cut.text.endswith("## Log of this run\nThe oldest 3 records were left out to keep the "
+                             "report under 1 KiB.\n")
+    assert "<network-name>" not in cut.text and "Nothing private" in cut.text
+    ring.clear()
+    assert report("", known=known).text.endswith(
+        "## What happened\n(no description given)\n\n## This computer and this app\n"
+        f"app: Cyber Controller\nfrozen: false\nplatform: {diagnostics.platform.platform()}\n"
+        f"python: {diagnostics.platform.python_version()}\nversion: {diagnostics.__version__}\n"
+        "\n## Log of this run\nNothing was logged.\n")
 
 
 def test_colour_codes_are_taken_out_before_anything_else(ring):
@@ -381,15 +431,6 @@ def test_a_limit_the_head_alone_is_over_ends_in_one_pass_more_with_every_record_
     assert passes == [0, 3]
     assert made.text.endswith(
         "## Log of this run\nThe oldest 3 records were left out to keep the report under 1 KiB.\n")
-
-
-def test_the_sentence_that_says_a_cut_goes_through_the_redactor(ring, monkeypatch):
-    for number in range(3):
-        said(ring, f"record {number}")
-    monkeypatch.setattr(diagnostics, "REPORT_MOST", 1024)
-    made = report("x" * 1500, known=Known(network_names=("oldest",)))
-    assert made.text.endswith("## Log of this run\nThe <network-name> 3 records were left out to "
-                              "keep the report under 1 KiB.\n")
 
 
 def test_a_cut_measures_each_record_in_bytes_as_written_and_goes_on_from_the_last_cut(
