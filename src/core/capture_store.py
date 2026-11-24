@@ -16,6 +16,7 @@ what it cannot save is said: :meth:`CaptureStore.state` gives both.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -91,6 +92,11 @@ class CaptureStore:
     def get(self, key: str) -> CaptureRecord | None:
         with self._lock:
             return self._captures.get(key)
+
+    def rows_held_apart(self) -> list:
+        """A copy of every saved row the list keeps and does not list: those it cannot read."""
+        with self._lock:
+            return copy.deepcopy(self._unread)
 
     def state(self) -> dict:
         """What the list is: the captures it keeps and its limit, the new captures it did not
