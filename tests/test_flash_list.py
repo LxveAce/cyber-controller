@@ -517,3 +517,15 @@ def test_the_list_is_the_one_answer_to_whether_a_firmware_can_be_flashed():
             if gone.search(line)]
 
     assert left == []
+
+
+# -- RayHunter's own words ---------------------------------------------------------------------
+
+def test_rayhunter_says_it_installs_over_the_network_with_its_own_installer():
+    profile = json.loads((PROFILES_DIR / "rayhunter.json").read_text(encoding="utf-8"))
+
+    assert "over the network, with the project's own installer" in profile["description"]
+    assert "ADB" not in profile["description"]
+    assert "ADB push" not in profile["note"] and "platform-tools" not in profile["note"]
+    assert profile["backend"] == "adb"
+    assert BACKENDS["adb"].tool == "Android platform-tools (adb)"
