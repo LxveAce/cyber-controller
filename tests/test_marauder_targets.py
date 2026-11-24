@@ -83,7 +83,8 @@ def test_the_boards_of_the_profile_have_upstreams_chips():
 
 def test_the_list_of_builds_offers_the_build_for_the_esp32_c6(builds, monkeypatch):
     """The profile needs an ESP32-C6 board to include the M5 Nano C6 in the list."""
-    listed, problem = FlashEngine().builds_of(FirmwareProfile.from_file(PROFILE))
+    found = FlashEngine().builds_of(FirmwareProfile.from_file(PROFILE))
+    listed, problem = found.builds, found.problem
 
     assert problem == ""
     assert "esp32_marauder_v1_20_0_20261028_m5nanoc6.bin" in {build["name"] for build in listed}
