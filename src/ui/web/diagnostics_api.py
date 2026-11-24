@@ -23,7 +23,7 @@ from pathlib import Path
 from time import monotonic, time
 from typing import NamedTuple
 
-from flask import Response, jsonify
+from flask import Response, jsonify, request
 
 from src.core import diagnostics, redaction
 from src.ui.web.gate_api import asked_here, refusals, sent
@@ -223,8 +223,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if report is None:
             return jsonify({"error": "gone",
                             "message": "This report is no longer kept. Make it again."}), 404
-        # Nothing of the report goes into the activity log, nor anything of what it took out.
-        audit("diagnostics_given", size=report.size, sha256=report.sha256)
+        # Nothing of the report goes into the activity log, nor anything of what it took out. A
+        # request for the headers alone is given no bytes.
+        if request.method == "GET":
+            audit("diagnostics_given", size=report.size, sha256=report.sha256)
         name = f"cc-diagnostics-{report.made_at:%Y%m%d-%H%M%S}Z.txt"
         return Response(report.text.encode("utf-8"), content_type="text/plain; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"',

@@ -740,6 +740,20 @@ def test_a_download_is_written_in_the_activity_log_with_its_size_and_hash(rig, r
                                                    "sha256": got["sha256"]})]
 
 
+def test_a_request_for_the_headers_of_a_download_writes_nothing_in_the_activity_log(rig, ring):
+    records = Records()
+    made = rig(audit=records)
+    got = made.make(note="a note of the test").get_json()
+
+    answer = made.client.head(f"/api/diagnostics/{got['id']}")
+
+    assert (answer.status_code, answer.get_data()) == (200, b"")
+    assert answer.headers["X-Content-SHA256"] == got["sha256"]
+    assert records.made == []
+    given(made, got["id"])
+    assert [action for action, _details in records.made] == ["diagnostics_given"]
+
+
 def test_a_report_that_is_gone_or_refused_writes_nothing_in_the_activity_log(rig, ring):
     records = Records()
     made = rig(audit=records)
