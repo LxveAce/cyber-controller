@@ -209,7 +209,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # A line whose write the app cannot be sure of may be on the board, so it is recorded,
         # apart from the lines that went.
         if reached(run):
-            audit_command("target_action", as_one(run.lines[:run.written]),
+            audit_command("target_action", run.lines[:run.written],
                           user=session.get("user"), port=port, target=target.key,
                           name=run.name, offensive=transmits(run, firmware_of(port)),
                           written=run.written, of=len(run.lines), **not_known(run))
