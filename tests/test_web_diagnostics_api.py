@@ -382,6 +382,56 @@ def test_a_board_s_serial_number_and_its_tags_are_taken_out_of_a_note_and_a_reco
     assert head_of(text)[3] == "Taken out before you saw it: 4 device names or serial numbers."
 
 
+def no_network(*_args, **_kwargs):
+    raise AssertionError("the network was asked")
+
+
+@pytest.mark.parametrize("url, handed", [
+    ("http://192.168.1.40:8080/stream/a7f3k9-token", ["/stream/a7f3k9-token"]),
+    (" https://ruview.local:8443/?token=a7f3k9 ", ["/?token=a7f3k9"]),
+    ("http://192.168.1.40:8080?key=a7f3k9", ["?key=a7f3k9"]),
+    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"]),
+    ("http://viewer:a7f3k9@192.168.1.40:8080", []),
+    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"]),
+])
+def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
+        rig, monkeypatch, url, handed):
+    monkeypatch.setattr("socket.getaddrinfo", no_network)
+    made = rig()
+    made.settings["ruview"]["url"] = url
+    _facts, known, not_listed = made.gather()
+    assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
+    assert not_listed == ()
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8080", "http://192.168.1.40:8080/",
+                                 "https://ruview.local", "", None, 8080])
+def test_a_plain_ruview_address_is_not_handed_over(rig, monkeypatch, url):
+    monkeypatch.setattr("socket.getaddrinfo", no_network)
+    made = rig()
+    made.settings["ruview"]["url"] = url
+    _facts, known, not_listed = made.gather()
+    assert (known.secrets, not_listed) == (("test-pass-123",), ())
+
+
+def test_a_ruview_address_that_cannot_be_read_goes_whole(rig):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://[fd00::40:8080/a7f3k9"
+    _facts, known, _not_listed = made.gather()
+    assert "http://[fd00::40:8080/a7f3k9" in known.secrets
+
+
+def test_a_token_in_a_ruview_address_is_taken_out_of_a_note_and_a_record(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://192.168.1.40:8080/live/a7f3k9q2"
+    logged(ring, "asked /live/a7f3k9q2 and got nothing")
+
+    got = made.make(note="it is at http://192.168.1.40:8080/live/a7f3k9q2").get_json()
+
+    assert "a7f3k9q2" not in got["text"] and "192.168.1.40" not in got["text"]
+    assert got["removed"] == {"secret": 2}
+
+
 def environment_names_the_app_reads():
     read = re.compile(r"""(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Z0-9_]+)["']""")
     source = Path(__file__).resolve().parents[1] / "src"

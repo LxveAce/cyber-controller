@@ -22,6 +22,7 @@ from dataclasses import fields
 from pathlib import Path
 from time import monotonic, time
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 from flask import Response, jsonify, request
 
@@ -114,6 +115,25 @@ def _secrets_of(settings: Mapping) -> list[str]:
     return found
 
 
+def _address_secrets(settings: Mapping) -> list[str]:
+    """The RuView address of *settings* and what follows its port, when the address holds more
+    than a host and a port: a path, a query, a fragment or a user can carry a token. A plain
+    address is not handed over, as the rule for addresses takes out its number. An address
+    that cannot be read goes whole. Nothing is asked of the network."""
+    section = settings.get("ruview")
+    url = section.get("url") if isinstance(section, Mapping) else None
+    if not isinstance(url, str):
+        return []
+    text = url.strip()
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return [text]
+    if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
+        return []
+    return [text, text.partition("//" + parts.netloc)[2] if parts.netloc else ""]
+
+
 def _secrets_of_rows(rows: Iterable) -> list[str]:
     """The text of each field of ``CAPTURE_SECRETS`` in *rows*, saved rows of the capture store
     as they were read: a row that is no object, and a field that is no text, give nothing."""
@@ -148,7 +168,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     recovered with each capture's PMKID and hash line, the same of the saved rows the store
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
     user, a web password the app made, every field of the settings whose name says it holds a
-    secret, and the secrets of the environment. A value is handed over without the spaces
+    secret, a RuView address that holds more than a host and a port, and the secrets of the
+    environment. A value is handed over without the spaces
     around it, and only when it is long enough for the redactor to look for. The web user is
     handed over only when the person named one, and a device's name only when it is a name.
 
@@ -166,7 +187,11 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     found = listed(devices, "device-name", "port")
     captured = listed(captures, "network-name", "secret") or []
     seen = [*(listed(targets, "network-name") or ()), *captured]
-    tokens = (*(listed(lambda: _secrets_of(_saved(settings_file)), "secret") or ()),
+    def of_the_settings() -> list[str]:
+        settings = _saved(settings_file)
+        return [*_secrets_of(settings), *_address_secrets(settings)]
+
+    tokens = (*(listed(of_the_settings, "secret") or ()),
               *(getattr(one, name) for one in captured for name in CAPTURE_SECRETS),
               *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ()),
               credentials.generated_password or "",
