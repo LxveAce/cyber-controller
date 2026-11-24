@@ -575,6 +575,12 @@ def create_app(
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
 
+    # The arm gate of a board whose firmware gates its attacks.
+    from src.ui.web import arm_api
+    arm_api.register(
+        app, dm=device_manager, requires_auth=requires_auth,
+        known_port=lambda port: _known_port(port))
+
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
