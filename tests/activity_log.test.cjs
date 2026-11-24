@@ -552,3 +552,19 @@ test('an intent says when a password was left out of its record', () => {
   assert.equal(says('broadcast_intent', { ...one, command: 'scanall', status: 'sent', secret_removed: 'yes' }),
     'Sent the intent Join to COM7: scanall.');
 });
+
+test('a step of the arm gate says what was asked of which board, and when the board did not answer', () => {
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: true }), 'Asked COM7 for an arm code.');
+  assert.equal(says('arm_step', { ...at, step: 'confirm', answered: true }), 'Sent an arm code to COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'status', answered: true }), 'Asked COM7 whether it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: false }),
+    'Asked COM7 for an arm code. The board did not answer about its arm state.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: false }),
+    'Sent disarm to COM7. The board did not answer about its arm state.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: 'no' }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { step: 'status' }), 'Asked a board whether it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'reboot' }), 'Sent a step of the arm gate to COM7.');
+  assert.equal(says('arm_step', {}), 'Sent a step of the arm gate to a board.');
+});

@@ -216,6 +216,12 @@
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
+    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
+      d.step === "confirm" ? "Sent an arm code to " + board + "." :
+      d.step === "status" ? "Asked " + board + " whether it is armed." :
+      d.step === "disarm" ? (d.answered === false ? "Sent disarm to " : "Disarmed ") + board + "." :
+      "Sent a step of the arm gate to " + board + ".") +
+      (d.answered === false ? " The board did not answer about its arm state." : ""))(said(d.port) || "a board"),
   };
 
   function sent(d, how) {

@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from typing import Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 
 from src.core import arm_gate
 from src.core.device_manager import Origin, PortGated, SendRefused
@@ -52,12 +52,13 @@ def answered_within(said: Callable[[], bool], seconds: float) -> bool:
 
 
 def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
-             limited: Callable[[], bool], known_port: Callable[[str], bool],
-             busy: Callable[[str], bool], gated: Callable[[str], tuple[int, dict]]) -> None:
-    """Add the routes to *app*. Everything they need of the app is handed in. *dm* is the device
-    manager. *limited* says whether a request is over the limit that typed commands share,
-    *known_port* whether the app knows a port, and *busy* whether a flash holds one. *gated*
-    answers for a board at its Dead Man's Switch prompt, as every web send does."""
+             audit: Callable[..., None], limited: Callable[[], bool],
+             known_port: Callable[[str], bool], busy: Callable[[str], bool],
+             gated: Callable[[str], tuple[int, dict]]) -> None:
+    """*dm* is the device manager. *audit* records a step sent, never its code. *limited* says
+    whether a request is over the limit that typed commands share, *known_port* whether the
+    app knows a port, and *busy* whether a flash holds one. *gated* answers for a board at
+    its Dead Man's Switch prompt, as every web send does."""
     disarming: set[str] = set()
     disarming_lock = threading.Lock()
 
@@ -132,6 +133,7 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                           type(failure).__name__)
                 return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
             answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
+        audit("arm_step", user=session.get("user"), port=port, step=step, answered=answered)
         answer = {"status": "sent", "step": step, "answered": answered,
                   "arm": arm_gate.view(device, time.monotonic())}
         if not answered:
