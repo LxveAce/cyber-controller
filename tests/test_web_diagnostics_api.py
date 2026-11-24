@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import logging
 import re
 from pathlib import Path
@@ -53,11 +54,13 @@ def this_computer(monkeypatch):
 
 
 @pytest.fixture
-def settings(monkeypatch):
-    """The settings the app reads, with no WiGLE token until a test gives one."""
-    held = app_settings._defaults_copy()
-    monkeypatch.setattr(app_settings, "load_settings", lambda: held)
-    return held
+def settings(monkeypatch, tmp_path_factory):
+    """The settings the app reads, with no token until a test gives one. They are written to
+    the settings file of the test's own before each report is made, as bytes when a test gives
+    bytes."""
+    monkeypatch.setattr(app_settings, "SETTINGS_PATH",
+                        tmp_path_factory.mktemp("settings") / "settings.json")
+    return app_settings._defaults_copy()
 
 
 class Rig:
@@ -79,7 +82,14 @@ class Rig:
             sess["csrf"] = "tok"
             sess["user"] = "operator-of-the-test"
 
+    def save(self):
+        if self.settings is not None:
+            app_settings.SETTINGS_PATH.write_bytes(
+                self.settings if isinstance(self.settings, bytes)
+                else json.dumps(self.settings).encode("utf-8"))
+
     def make(self, headers=TOKEN, environ_base=None, **asked):
+        self.save()
         return self.client.post("/api/diagnostics", json=asked, headers=headers,
                                 environ_base=environ_base or {})
 
@@ -109,7 +119,11 @@ def rig(settings, monkeypatch):
 
     def make(**how):
         made = Rig(settings, **how)
-        made.gather = handed["gather"]
+
+        def gather():
+            made.save()
+            return handed["gather"]()
+        made.gather = gather
         return made
     return make
 
@@ -559,13 +573,16 @@ def head_of(text):
     ((TargetPool, "all"), ["network names"]),
     ((CaptureStore, "all"), ["secrets", "network names"]),
     ((DeviceManager, "list_devices"), ["device names", "port names"]),
-    ((app_settings, "load_settings"), ["secrets"]),
+    (None, ["secrets"]),
 ])
 def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_looked_for(
         rig, ring, monkeypatch, source, kinds):
     monkeypatch.setenv("GH_TOKEN", GH)
-    monkeypatch.setattr(*source, broken)
+    if source:
+        monkeypatch.setattr(*source, broken)
     made = rig()
+    if not source:
+        made.settings = b"{not the settings"
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
 
@@ -586,15 +603,30 @@ def test_a_device_manager_that_raises_leaves_its_facts_out(rig, monkeypatch):
     assert not_listed == ("device-name", "port")
 
 
-def test_settings_that_raise_still_leave_the_tokens_of_the_environment(rig, monkeypatch):
+@pytest.mark.parametrize("held", [
+    b'{"uploads": {"wigle_token": "wigle-token-of-the-test"',
+    b'\xff{"uploads": {"wigle_token": "wigle-token-of-the-test"}}',
+    b'["uploads", "wigle-token-of-the-test"]',
+    b'"wigle-token-of-the-test"',
+])
+def test_settings_that_cannot_be_read_are_said_and_leave_the_secrets_of_the_environment(
+        rig, monkeypatch, held):
     monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
     made = rig()
     made.creds.generated_password = "made-password-of-the-test"
-    monkeypatch.setattr(app_settings, "load_settings", broken)
+    made.settings = held
     _facts, known, not_listed = made.gather()
     assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test",
                                             "test-pass-123"])
     assert not_listed == ("secret",)
+
+
+def test_no_settings_file_is_settings_with_no_secret(rig):
+    made = rig()
+    made.settings = None
+    assert not app_settings.SETTINGS_PATH.exists()
+    _facts, known, not_listed = made.gather()
+    assert (known.secrets, not_listed) == (("test-pass-123",), ())
 
 
 def test_a_source_that_answers_is_not_said_to_have_failed(rig, ring):

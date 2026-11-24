@@ -11,6 +11,7 @@ never logged, never written, never put in an answer and never kept once the repo
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -18,6 +19,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
+from pathlib import Path
 from time import monotonic
 from typing import NamedTuple
 
@@ -85,6 +87,19 @@ class Gathered(NamedTuple):
     not_listed: tuple[str, ...]
 
 
+def _saved(path: Path) -> dict:
+    """What the settings file at *path* holds: nothing when there is none. A file that cannot
+    be read, or holds no object, raises. ``load_settings`` takes the defaults in its place, and
+    the secrets it holds are then not known."""
+    try:
+        saved = json.loads(path.read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(saved, dict):
+        raise ValueError("the settings file holds no object")
+    return saved
+
+
 def _secrets_of(settings: Mapping) -> list[str]:
     """The text of every field of *settings*, at any depth, whose name says it holds a secret."""
     found = []
@@ -110,7 +125,7 @@ def _named(device) -> bool:
 
 
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
-             devices: Callable[[], Iterable], credentials, settings: Callable[[], Mapping],
+             devices: Callable[[], Iterable], credentials, settings_file: Path,
              environ: Mapping[str, str], ui: str) -> Gathered:
     """The facts a report writes of the app, and what the app knows is private: the names of
     the networks in the target pool and the capture store, the keys the capture store
@@ -134,7 +149,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     found = listed(devices, "device-name", "port")
     captured = listed(captures, "network-name", "secret") or []
     seen = [*(listed(targets, "network-name") or ()), *captured]
-    tokens = (*(listed(lambda: _secrets_of(settings()), "secret") or ()),
+    tokens = (*(listed(lambda: _secrets_of(_saved(settings_file)), "secret") or ()),
               *(key for one in captured for key in (one.password, one.password_hex)),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
