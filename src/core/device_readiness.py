@@ -283,8 +283,8 @@ def explain_readiness(facts: DeviceStatusFacts) -> ReadinessReport:
             missing=(f"the '{dependency}' host tool (CC does not bundle it)",),
             unknown=("what this device can do once the required tool is available",),
             inspect_next=(
-                f"The Flash tab badges which external tool a device needs ('{dependency}' here); "
-                "CC bundles none of them.",
+                "The firmware list says which tool each firmware needs and whether it was found "
+                f"('{dependency}' here). CC does not bundle it.",
                 "Installing host tooling is an owner decision made outside CC.",
             ),
         )
