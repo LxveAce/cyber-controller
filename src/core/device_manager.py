@@ -396,6 +396,14 @@ class DeviceManager:
                 port, existing_baud, requested_baud,
             )
 
+    @staticmethod
+    def _holds_dtr(dev: Device) -> bool:
+        """Whether *dev*'s port is held with DTR high: a Flipper, known by its firmware or, before
+        it has answered anything, by its USB identity. Its command line listens only then."""
+        from src.protocols import holds_dtr_for
+
+        return holds_dtr_for(dev.firmware) or dev.board_type is BoardType.FLIPPER_ZERO
+
     def open_connection(self, port: str, baud: int = 115200, owner: str | None = None) -> SerialConnection:
         """Open (or return the existing) SerialConnection for *port*.
 
@@ -441,6 +449,7 @@ class DeviceManager:
                 if stale is not None:
                     self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
+                dtr = self._holds_dtr(self._devices[port])
 
             # Build + connect OUTSIDE the state lock (connect() can block / join a thread, and fires a
             # state callback that itself takes self._lock — holding it here would deadlock). The build
@@ -457,7 +466,7 @@ class DeviceManager:
                 terminator = line_ending_for(fw) if fw else "\n"
             except Exception:
                 terminator = "\n"
-            conn = SerialConnection(port, baud=baud, line_ending=terminator)
+            conn = SerialConnection(port, baud=baud, line_ending=terminator, dtr=dtr)
             # Listening before the port opens, so the very first line can be the gate prompt.
             # A reply can arrive on the thread that is writing, so the lock is re-entrant.
             wire_lock = threading.RLock()

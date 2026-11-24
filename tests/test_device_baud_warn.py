@@ -11,7 +11,7 @@ import logging
 
 
 class _FakeConn:
-    def __init__(self, port, baud=115200, line_ending="\n"):
+    def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
         self.port = port
         self.baud = baud
         self._open = False

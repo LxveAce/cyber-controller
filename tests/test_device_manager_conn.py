@@ -8,7 +8,7 @@ import pytest
 
 
 class _FakeConn:
-    def __init__(self, port, baud=115200, line_ending="\n"):
+    def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
         self.port = port
         self.line_ending = line_ending
         self._open = False
@@ -76,7 +76,7 @@ def test_concurrent_open_same_port_builds_one_connection(monkeypatch):
     gate = threading.Event()
 
     class _SlowConn(_FakeConn):
-        def __init__(self, port, baud=115200, line_ending="\n"):
+        def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
             super().__init__(port, baud, line_ending)
             built.append(self)
 
@@ -154,7 +154,7 @@ def test_error_state_reflects_in_device_connected(monkeypatch):
     from src.models.device import Device
 
     class _StatefulFake:
-        def __init__(self, port, baud=115200, line_ending="\n"):
+        def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
             self.port = port
             self.line_ending = line_ending
             self._state = ConnectionState.DISCONNECTED

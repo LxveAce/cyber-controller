@@ -137,7 +137,7 @@ class Rig:
     def open(self, port="COM7", firmware="marauder", reply=()):
         self._monkeypatch.setattr(
             dm_module, "SerialConnection",
-            lambda port_, baud=115200, line_ending="\n": FakeSerial(port_, line_ending, reply))
+            lambda port_, baud=115200, line_ending="\n", dtr=False: FakeSerial(port_, line_ending, reply))
         self.dm.add_device(Device(port=port, firmware=firmware))
         conn = self.dm.open_connection(port, owner="web")
         self.conns[port] = conn
@@ -379,7 +379,7 @@ def test_connect_to_a_gated_board_writes_nothing_and_reports_the_prompt(rig, mon
     built = []
 
     class PromptingSerial(FakeSerial):
-        def __init__(self, port, baud=115200, line_ending="\n"):
+        def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
             super().__init__(port, line_ending)
             built.append(self)
 
@@ -406,7 +406,7 @@ def _plug(rig, monkeypatch, reply=()):
     """A board that is plugged in and not yet connected. Returns the connections it gets."""
     built: list[FakeSerial] = []
 
-    def build(port, baud=115200, line_ending="\n"):
+    def build(port, baud=115200, line_ending="\n", dtr=False):
         built.append(FakeSerial(port, line_ending, reply))
         return built[-1]
 
@@ -531,7 +531,7 @@ def test_connect_with_identify_on_still_writes_nothing_to_a_board_at_its_prompt(
     built = []
 
     class PromptingSerial(FakeSerial):
-        def __init__(self, port, baud=115200, line_ending="\n"):
+        def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
             super().__init__(port, line_ending, MARAUDER_REPLY)
             built.append(self)
 
