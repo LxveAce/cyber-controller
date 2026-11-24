@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -142,6 +143,13 @@ _RE_TRK_MAC = re.compile(r"^MAC:\s*([\da-fA-F:]{17})", re.IGNORECASE)
 _RE_TRK_NAME = re.compile(r"^Name:\s*([^,\n]*)", re.IGNORECASE)
 _RE_TRK_RSSI = re.compile(r"^RSSI:\s*(-?\d+)\s*dBm", re.IGNORECASE)
 
+# The prompt is `ghost> ` or the name a person set and `> `, the name in colour codes unless colour
+# is off (cmd_shell.c:150-160); the console echoes a typed command behind it on the same line
+# (serial_manager.c:937-992), and what the board prints after a command starts behind it too.
+_RE_COLOUR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_RE_PROMPT = re.compile(r"\S{1,32}> (.*)")
+_NOTES_KEPT = 8   # commands the app wrote whose echo has not been read yet
+
 # AP positions kept for station lookups. A long scan near rotating BSSIDs must not grow it forever.
 _MAX_AP_POSITIONS = 2048
 
@@ -162,11 +170,38 @@ class GhostESPProtocol(BaseProtocol):
         self._ap_positions: dict[str, int] = {}
         # The record the board has begun to print, taken only line by whole line in its order.
         self._record: _Record | None = None
+        # Commands the app is writing or wrote, until their echo is read. The sender's thread adds
+        # to the list and the reader's thread takes from it.
+        self._notes: list[str] = []
+        self._notes_lock = threading.Lock()
         # In-progress BLE tracker-scan records (blescan -f / aerialscan). Flipper Zero prints a 4-line
         # record, AirTag a 3-line one; both close on the "RSSI: N dBm" line -> a ble_found. See _RE_FLIPPER_*
         # / _RE_AIRTAG_* / _RE_TRK_* below.
         self._flipper_record: dict | None = None
         self._airtag_record: dict | None = None
+
+    def note_command(self, command: str) -> None:
+        """The app is about to write *command*. Its echo is then told from the board's answer.
+        This is called before the write: the echo can be read before the write returns."""
+        words = " ".join(command.split())
+        with self._notes_lock:
+            self._notes = (self._notes + [words])[-_NOTES_KEPT:]
+
+    def forget_command(self, command: str) -> None:
+        """Take back the newest note of *command*: it was not written after all."""
+        words = " ".join(command.split())
+        with self._notes_lock:
+            if words in self._notes:
+                del self._notes[len(self._notes) - 1 - self._notes[::-1].index(words)]
+
+    def _echoed(self, command: str) -> bool:
+        """True, and the note taken, when *command* is one the app wrote and has not seen echoed."""
+        words = " ".join(command.split())
+        with self._notes_lock:
+            if words in self._notes:
+                self._notes.remove(words)
+                return True
+        return False
 
     def reset_scan_index(self) -> None:
         """Reset the AP scan ordinals — call when the device's AP list is cleared
@@ -239,6 +274,13 @@ class GhostESPProtocol(BaseProtocol):
         line = line.strip()
         if not line:
             return None
+        prompted = _RE_PROMPT.fullmatch(_RE_COLOUR.sub("", line))
+        if prompted:
+            rest = prompted.group(1).strip()
+            if self._echoed(rest):
+                self._record = None
+                return ParsedEvent(event_type="command_echo", data={"command": rest}, raw=line)
+            line = rest
         if self._record is not None and self._take(line):
             return self._give(line)
 
