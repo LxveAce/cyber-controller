@@ -4,6 +4,8 @@ records each byte from SerialConnection without opening hardware.
 """
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from src.core.device_manager import (
@@ -14,6 +16,7 @@ from src.core.device_manager import (
     SendRefused,
     presses_in,
 )
+from src.core.drivers import driver_for
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
 from tests.ports import AUTOMATIC, PERSON, identified
@@ -150,6 +153,15 @@ def with_its_link_down(bench):
     return PERSON, None, [board]
 
 
+def a_board_running(firmware):
+    def plug(bench):
+        return PERSON, None, [bench.plug(firmware=firmware)]
+    return plug
+
+
+NO_TEXT_CHANNEL = "The device on COM3 has no text command channel."
+
+
 #: Each state a line is refused in, the refusal and its words.
 REFUSED = {
     "at its gate": (at_its_gate, PortGated,
@@ -164,6 +176,8 @@ REFUSED = {
                               "Nothing was sent."),
     "closed": (closed, SendRefused, "No active connection on COM3"),
     "with its link down": (with_its_link_down, SendRefused, "No active connection on COM3"),
+    "a stream device": (a_board_running("meshtastic"), SendRefused, NO_TEXT_CHANNEL),
+    "a control-map device": (a_board_running("bluejammer"), SendRefused, NO_TEXT_CHANNEL),
 }
 
 
@@ -208,3 +222,28 @@ def test_a_press_tells_no_listener_of_a_command(bench):
     bench.dm.send_interrupt(board.port, 2, origin=PERSON)
 
     assert (heard, board.wire) == ([], [b"\x03\x03"])
+
+
+class FutureDevice:
+    """A device of a driver kind the app has no driver for."""
+
+    driver_type = "future-binary"
+    firmware = "future-radio"
+
+
+@pytest.mark.parametrize("dev", [Device(port="C", firmware="meshtastic"),
+                                 Device(port="C", firmware="bluejammer"), FutureDevice()],
+                         ids=["stream", "control-map", "unsupported"])
+def test_a_driver_with_no_text_channel_presses_nothing_and_logs_as_for_a_line(dev, caplog):
+    board = Board("C")
+    driver = driver_for(dev)
+
+    with caplog.at_level(logging.WARNING, logger="src.core.drivers"):
+        line = driver.deliver_text(board, dev, "stop")
+        said_for_a_line = [record.getMessage() for record in caplog.records]
+        caplog.clear()
+        press = driver.deliver_interrupt(board, dev, 3)
+
+    assert (line, press) == (False, False)
+    assert [record.getMessage() for record in caplog.records] == said_for_a_line
+    assert len(said_for_a_line) == 1 and board.wire == []

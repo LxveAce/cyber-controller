@@ -27,6 +27,12 @@ class Driver(ABC):
         """
         ...
 
+    def deliver_interrupt(self, conn, dev, presses: int) -> bool:
+        """Press Ctrl+C *presses* times on the node on *conn*. Returns True if the presses were
+        written. A key goes where a line goes, so a driver with no text command channel refuses it
+        as it refuses a line, logs the same and returns False."""
+        return self.deliver_text(conn, dev, "\x03" * presses)
+
 
 class TextCliDriver(Driver):
     """Default line-based ASCII shell."""
