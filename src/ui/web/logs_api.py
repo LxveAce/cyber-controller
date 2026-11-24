@@ -3,6 +3,9 @@
 Any signed-in session lists them. One is deleted by its name with the request token, never the
 file the app writes to now. When every file is full, nothing more is written to a file until
 one is deleted, and the list says so. No answer names a path.
+
+The app's own folder is listed. When the app was started with a log file of another name or
+place, the list says that the log is written elsewhere, and does not name where.
 """
 from __future__ import annotations
 
@@ -19,7 +22,8 @@ def _picture() -> dict:
                          else (log_files.FILES, log_files.FILE_BYTES))
     full = handler is not None and handler.full
     picture = {"files": log_files.known(), "limit_bytes": files * file_bytes, "full": full,
-               "not_written": handler.not_written if handler is not None else 0}
+               "not_written": handler.not_written if handler is not None else 0,
+               "elsewhere": handler is not None and not log_files.writes_here(handler)}
     if full:
         picture["message"] = log_files.full_words(files, file_bytes)
     return picture

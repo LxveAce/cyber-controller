@@ -334,3 +334,22 @@ def test_a_start_that_finds_every_log_file_full_says_so_once_and_writes_nothing_
     assert "a line after the start" in err
     assert (tmp_path / "cc.log").read_bytes() == b"y" * 100
     assert handler.not_written == 1
+
+
+def test_a_log_file_named_elsewhere_keeps_every_file_there(root_logger, tmp_path, monkeypatch):
+    from src.core import log_files
+
+    monkeypatch.setattr(log_files, "FILE_BYTES", 120)
+    monkeypatch.setattr(log_files, "FILES", 3)
+    (tmp_path / "chosen.txt.1").write_text("an earlier version's\n", encoding="utf-8")
+    root_logger.setLevel(logging.INFO)
+
+    handler = app._setup_logging("INFO", str(tmp_path / "chosen.txt"))
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    for n in range(8):
+        logging.getLogger(LINE).warning("line %d %s", n, "x" * 40)
+
+    assert sorted(os.listdir(tmp_path)) == ["chosen-1.txt", "chosen.txt", "chosen.txt.1"]
+    assert (tmp_path / "chosen.txt.1").read_text("utf-8") == "an earlier version's\n"
+    assert _log_text(handler).splitlines()[-1] == log_files.full_words(3, 120)
+    assert handler.full and handler.not_written == 4

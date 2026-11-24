@@ -147,7 +147,7 @@ def test_the_files_are_listed_with_the_limit_and_no_path(folder, writing, rig):
             {"name": NAME, "size": 1, "written": 3000, "current": True},
             {"name": "cyber-controller-1.log", "size": os.path.getsize(
                 folder / "cyber-controller-1.log"), "written": 1000, "current": False}],
-        "limit_bytes": 400, "full": False, "not_written": 0}
+        "limit_bytes": 400, "full": False, "not_written": 0, "elsewhere": False}
     no_path_in(answer)
 
 
@@ -163,7 +163,42 @@ def test_the_app_s_own_limit_is_given_while_it_writes_to_no_file(folder, rig):
     answer = rig().logs().get_json()
 
     assert answer == {"files": [], "limit_bytes": 32 * 1024 * 1024, "full": False,
-                      "not_written": 0}
+                      "not_written": 0, "elsewhere": False}
+
+
+# -- a file the person named -----------------------------------------------------------------------
+
+def test_a_log_written_elsewhere_lists_only_the_app_s_folder_and_names_no_other_place(
+        folder, writing, rig, tmp_path):
+    other = tmp_path / "chosen-place"
+    other.mkdir()
+    fill(writing(other / "chosen-name.log"), 9)
+    at(folder / NAME, 3000)
+
+    answer = rig().logs()
+
+    assert answer.get_json() == {
+        "files": [{"name": NAME, "size": 1, "written": 3000, "current": False}],
+        "limit_bytes": 400, "full": True, "not_written": 3, "message": FULL, "elsewhere": True}
+    assert "chosen" not in answer.get_data(as_text=True)
+    assert sorted(os.listdir(other)) == ["chosen-name-1.log", "chosen-name.log"]
+
+
+def test_while_the_log_is_written_elsewhere_the_app_s_own_file_can_be_deleted(folder, writing,
+                                                                             rig, tmp_path):
+    writing(tmp_path / "chosen-name.log")
+    at(folder / NAME, 3000)
+
+    answer = rig().delete(NAME)
+
+    assert answer.status_code == 200 and answer.get_json()["files"] == []
+    assert (tmp_path / "chosen-name.log").is_file()
+
+
+def test_another_file_in_the_app_s_folder_is_elsewhere_too(folder, writing, rig):
+    writing(folder / "chosen-name.log")
+
+    assert rig().logs().get_json()["elsewhere"] is True
 
 
 def test_nothing_is_listed_or_deleted_without_a_sign_in(folder, rig):
