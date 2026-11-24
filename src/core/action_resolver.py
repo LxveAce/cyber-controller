@@ -11,7 +11,14 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
 from src.core.command_secrets import lines_without_secrets
-from src.core.device_manager import Origin, PortRunning, SendRefused, as_shown, presses_in
+from src.core.device_manager import (
+    MOST_PRESSES,
+    Origin,
+    PortRunning,
+    SendRefused,
+    as_shown,
+    presses_in,
+)
 from src.core.diagnostics import first_word
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
@@ -243,14 +250,33 @@ def _not_written(failure: Exception) -> bool:
     return receipt is not None and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
 
 
+def _never_sent(port: str, line: str) -> str:
+    """Why *line* of a run is never written to *port*, in a refusal's words, or ``""``: more
+    presses than one write carries, or a line of text that holds a control character. A line
+    end at its end is the serial layer's to take, as for any line."""
+    presses = presses_in(line)
+    if presses > MOST_PRESSES:
+        return (f"{port} is not sent {presses} presses of Ctrl+C in one write. One write carries "
+                f"1 to {MOST_PRESSES}. Nothing was sent.")
+    if not presses and _CTRL_RE.search(line.rstrip("\r\n")):
+        return f"{port} is not sent a command that holds a control character. Nothing was sent."
+    return ""
+
+
 def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
                  lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool]:
     """Write *lines* to *port* in order, bound to *binding*, until one is not written. A line
     made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
     line is sent as a line. Gives how many were written, the words of what stopped the rest,
-    and whether the line it stopped at may have reached the board all the same."""
+    and whether the line it stopped at may have reached the board all the same.
+
+    A line the app never writes (:func:`_never_sent`) is refused before it is handed to the
+    manager, so the run knows that nothing of it was written. An error of the write itself
+    says nothing of that, whatever its type."""
     written = 0
     for line in lines:
+        if refusal := _never_sent(port, line):
+            return written, refusal, False
         try:
             if written:
                 dm.wait_for_answer(binding)

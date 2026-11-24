@@ -96,8 +96,59 @@ def test_a_line_that_is_not_one_to_three_presses_alone_writes_nothing(line):
 
     outcome, written, _words = held(dm, conn.port, line)
 
-    assert (written, conn._serial.written) == (0, [])
-    assert outcome != "sent"
+    assert (outcome, written, conn._serial.written) == ("refused", 0, [])
+
+
+# -- a line the app never writes ---------------------------------------------------------------
+
+def test_a_line_of_more_presses_than_one_write_carries_is_refused_and_ends_the_run(bench):
+    board = bench.plug()
+
+    outcome = held(bench.dm, "COM3", "stopscan", CTRL_C * 4, "stopscan")
+
+    assert outcome == ("partly", 1, (
+        "1 of 3 commands went to COM3. The next was not sent: COM3 is not sent 4 presses of "
+        "Ctrl+C in one write. One write carries 1 to 3. The rest were not sent."))
+    assert board.wire == ["stopscan"]
+
+
+def test_a_line_with_a_control_character_in_it_is_refused_and_nothing_goes(bench):
+    board = bench.plug()
+
+    outcome = held(bench.dm, "COM3", "stop" + CTRL_C + "scan", "stopscan")
+
+    assert outcome == ("refused", 0, (
+        "COM3 is not sent a command that holds a control character. Nothing was sent."))
+    assert board.wire == []
+
+
+def test_a_line_the_app_never_writes_is_not_handed_to_the_manager(bench, monkeypatch):
+    bench.plug()
+    asked = []
+    for name in ("send_text", "send_interrupt"):
+        monkeypatch.setattr(bench.dm, name, lambda *args, **kwargs: asked.append(args))
+
+    for line in ("stop" + CTRL_C + "scan", CTRL_C * 4):
+        assert held(bench.dm, "COM3", line)[0] == "refused"
+
+    assert asked == []
+
+
+def test_a_line_end_at_the_end_of_a_line_is_still_the_serial_layer_s_to_take():
+    conn = real_connection()
+    dm = managed(conn, "marauder")
+
+    assert held(dm, conn.port, "stopscan\r\n") == ("sent", 1, "")
+    assert conn._serial.written == [b"stopscan\n"]
+
+
+def test_a_write_that_fails_with_the_error_of_a_bad_line_is_still_not_known(bench):
+    board = bench.plug()
+    board.fails(1, ValueError("the port could not take it"))
+
+    assert held(bench.dm, "COM3", "stopscan") == ("unknown", 0, (
+        "The app cannot tell whether command 1 of 1 reached COM3: the port could not take it. "
+        "Nothing after it was sent."))
 
 
 # -- what a failed press is read as ------------------------------------------------------------
