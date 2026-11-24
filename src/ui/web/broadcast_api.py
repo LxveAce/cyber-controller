@@ -32,6 +32,7 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
+from src.core.command_secrets import without_secrets
 from src.core.device_manager import Origin
 
 log = logging.getLogger(__name__)
@@ -102,6 +103,21 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
     if len(lines) == len(board.lines):
         return bool(board.danger)
     return any(safety.command_danger(line, board.firmware) for line in lines)
+
+
+def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
+    """What the record of *board* holds of its lines: those the app saw go as its command and,
+    when the app cannot tell, the rest apart as not known. A password is left out of each line,
+    and the record says so."""
+    seen = [without_secrets(line) for line in board.lines[:result.written]]
+    held = {"command": " ; ".join(line for line, _removed in seen)}
+    if result.status == "unknown":
+        unseen = [without_secrets(line) for line in board.lines[result.written:]]
+        held["not_known"] = " ; ".join(line for line, _removed in unseen)
+        seen += unseen
+    if any(removed for _line, removed in seen):
+        held["secret_removed"] = True
+    return held
 
 
 def _dispatched(engine: Any, plan: BroadcastPlan,
@@ -225,13 +241,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         written_to = [(board, result) for board, result in zip(plan.concrete, results)
                       if reached(board, result)]
         for board, result in written_to:
-            # The lines the app saw go, and apart from them those it cannot tell about.
-            unseen = ({"not_known": " ; ".join(board.lines[result.written:])}
-                      if result.status == "unknown" else {})
-            audit_command("broadcast_intent", " ; ".join(board.lines[:result.written]),
+            audit_command("broadcast_intent", **recorded(board, result),
                           user=session.get("user"), port=board.port,
                           verb=plan.action.verb.value, label=plan.action.label,
                           offensive=transmits(board, result), status=result.status,
-                          written=result.written, of=result.of, boards=len(written_to),
-                          **unseen)
+                          written=result.written, of=result.of, boards=len(written_to))
         return jsonify(_sent(plan, results))

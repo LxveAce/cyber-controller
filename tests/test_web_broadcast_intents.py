@@ -32,6 +32,7 @@ from tests.test_web_target_actions import (  # noqa: F401
     _creds,
     clock,
     fail_after_first_line,
+    fail_every_line,
     safety_settings,
     swap_after_first_line,
 )
@@ -1172,6 +1173,42 @@ def test_a_board_whose_write_was_not_seen_to_end_is_recorded_as_not_known(ws, mo
         "command": "", "not_known": "scanall", "user": "admin", "port": "COM7",
         "verb": "find_aps", "label": "Find APs", "offensive": False, "status": "unknown",
         "written": 0, "of": 1, "boards": 1}]
+
+
+@pytest.mark.parametrize("fail, command, not_known", [
+    (None, "channel -s 6 ; join -a 3 -p [removed]", None),
+    (fail_every_line, "", "channel -s 6 ; join -a 3 -p [removed]"),
+    (fail_after_first_line, "channel -s 6", "join -a 3 -p [removed]"),
+], ids=["every line went", "at the first line", "at the second line"])
+def test_a_password_in_an_intent_s_lines_is_left_out_of_the_record(
+        ws, monkeypatch, fail, command, not_known):
+    # No intent sends a password today. One that does is recorded without it, also when it is
+    # not the first line.
+    monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.FIND_APS,
+                        (("channel -s 6",), "join -a 3 -p hunter2"))
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    if fail:
+        fail(conn, OSError("The port went away"))
+
+    answer = send(ws, "find_aps", signature=signature, confirm=True)
+
+    assert answer.status_code == 200
+    [record] = records(ws)
+    assert (record["command"], record.get("not_known"), record["secret_removed"]) == (
+        command, not_known, True)
+    assert "hunter2" not in str(ws.audit.records)
+
+
+def test_a_record_with_no_password_says_none_was_left_out(ws):
+    ws.board()
+    ws.start()
+
+    send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    [record] = records(ws)
+    assert "secret_removed" not in record
 
 
 def test_lines_that_may_have_gone_are_judged_as_if_they_did(ws, monkeypatch):
