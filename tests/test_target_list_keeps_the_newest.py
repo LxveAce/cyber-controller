@@ -3,6 +3,7 @@ seen longest ago goes. Otherwise only a person removes a target: one by its key,
 from __future__ import annotations
 
 import ast
+import itertools
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,8 @@ def test_the_state_says_what_the_list_is(small):
     pool = TargetPool(EventBus())
     pool.add(_ap(1))
 
-    assert pool.state() == {"count": 1, "limit": LIMIT, "dropped": 0, "full": False}
+    assert pool.state() == {"count": 1, "limit": LIMIT, "dropped": 0, "full": False,
+                            "removed_since_cleared": False}
 
 
 def test_the_state_of_a_full_list_counts_every_target_that_went(full):
@@ -147,20 +149,23 @@ def test_the_state_of_a_full_list_counts_every_target_that_went(full):
     pool.add(_ap(LIMIT))
     pool.add(_ap(2, rssi=-20))
 
-    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True}
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+                            "removed_since_cleared": False}
 
 
 def test_a_full_list_is_full_before_anything_went(full):
     pool, _ = full
 
-    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True,
+                            "removed_since_cleared": False}
 
 
 def test_the_list_one_short_of_its_limit_is_not_full(full):
     pool, _ = full
     pool.remove(_ap(1).key)
 
-    assert pool.state() == {"count": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False}
+    assert pool.state() == {"count": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False,
+                            "removed_since_cleared": True}
 
 
 FULL = ("The target list is full: it holds the 5,000 targets seen most recently, and those seen "
@@ -173,10 +178,68 @@ WENT = ("Since the list was last cleared, 1,234 targets seen longer ago went fro
 
 def test_the_words_of_a_full_list():
     assert cross_comm.TARGETS_FULL.format(5000) == FULL
-    went = {"count": 5000, "limit": 5000, "dropped": 1234, "full": True}
+    went = {"count": 5000, "limit": 5000, "dropped": 1234, "full": True,
+            "removed_since_cleared": False}
     assert cross_comm.targets_went(went) == DROPPED
     assert cross_comm.targets_went({**went, "count": 4999, "full": False}) == WENT
+    assert cross_comm.targets_went({**went, "removed_since_cleared": True}) == WENT
     assert cross_comm.targets_went({**went, "dropped": 0}) is None
+    assert cross_comm.targets_went(
+        {**went, "dropped": 0, "removed_since_cleared": True}) is None
+
+
+def test_the_words_of_a_full_list_of_one():
+    went = {"count": 1, "limit": 1, "dropped": 1, "full": True, "removed_since_cleared": False}
+
+    assert cross_comm.targets_went(went) == (
+        "The list holds the 1 target seen most recently. 1 seen longer ago has gone from the list "
+        "since it was last cleared.")
+
+
+#: What can happen to the list: a new target, a person's remove of the one seen most recently,
+#: of the one seen longest ago or of one between, and a clear.
+STEPS = ("add", "newest", "oldest", "middle", "clear")
+
+
+def said_truly(said: str | None, kept: list, seen: list, went: int, noun: str) -> bool:
+    """Whether *said* is true of a list of LIMIT that holds *kept*, after *seen* came into it
+    since it was last cleared and *went* of them went because it was full. Only a list that
+    holds the LIMIT newest of what came may say so."""
+    if not went:
+        return said is None
+    newest = (f"The list holds the {LIMIT} {noun}s seen most recently. {went} seen longer ago "
+              f"{'has' if went == 1 else 'have'} gone from the list since it was last cleared.")
+    counted = (f"Since the list was last cleared, {went} {noun}{'' if went == 1 else 's'} seen "
+               "longer ago went from it while it was full.")
+    return said == counted or (said == newest and kept == seen[-LIMIT:])
+
+
+def test_what_the_list_says_is_true_in_every_order_of_adds_removes_and_clears(small):
+    pool, orders = TargetPool(EventBus()), 0
+    for length in range(1, 7):
+        for steps in itertools.product(STEPS, repeat=length):
+            pool.clear()
+            kept, seen, went = [], [], 0
+            for step in steps:
+                if step == "add":
+                    key = _ap(len(seen)).key
+                    if len(kept) == LIMIT:
+                        kept.pop(0)
+                        went += 1
+                    pool.add(_ap(len(seen)))
+                    kept.append(key)
+                    seen.append(key)
+                elif step == "clear":
+                    pool.clear()
+                    kept, seen, went = [], [], 0
+                elif kept:
+                    at = {"newest": -1, "oldest": 0, "middle": len(kept) // 2}[step]
+                    assert pool.remove(kept.pop(at)) is not None
+            state = pool.state()
+            assert _keys(pool) == kept and state["dropped"] == went, steps
+            assert said_truly(cross_comm.targets_went(state), kept, seen, went, "target"), steps
+            orders += 1
+    assert orders == sum(len(STEPS) ** length for length in range(1, 7))
 
 
 def _said(caplog) -> list[str]:
@@ -211,7 +274,8 @@ def test_a_clear_empties_the_list(full):
 
     assert pool.clear() == LIMIT
 
-    assert pool.state() == {"count": 0, "limit": LIMIT, "dropped": 0, "full": False}
+    assert pool.state() == {"count": 0, "limit": LIMIT, "dropped": 0, "full": False,
+                            "removed_since_cleared": False}
     assert heard.of("target.cleared") == [{"count": LIMIT}]
 
 
@@ -244,7 +308,8 @@ def test_a_target_a_person_removed_is_not_counted_as_gone(full):
     pool.remove(_ap(0).key)
     pool.add(_ap(LIMIT))
 
-    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True,
+                            "removed_since_cleared": True}
 
 
 SOURCE = Path(cross_comm.__file__).resolve().parents[1]

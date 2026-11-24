@@ -78,15 +78,16 @@ TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most re
 
 def targets_went(state: dict[str, Any]) -> str | None:
     """What a person is told of the targets that went because the list was full, true of *state*
-    as :meth:`TargetPool.state` gives it, or None while none went. Only a full list holds the
-    targets seen most recently: after a person removed some, it says how many went."""
-    dropped = state["dropped"]
+    as :meth:`TargetPool.state` gives it, or None while none went. Only a full list that no
+    person took a target from since it was last cleared holds the targets seen most recently:
+    any other says how many went."""
+    dropped, limit = state["dropped"], state["limit"]
     if not dropped:
         return None
-    if state["full"]:
-        return (f"The list holds the {state['limit']:,} targets seen most recently. {dropped:,} "
-                f"seen longer ago {'has' if dropped == 1 else 'have'} gone from the list since it "
-                "was last cleared.")
+    if state["full"] and not state["removed_since_cleared"]:
+        return (f"The list holds the {limit:,} target{'' if limit == 1 else 's'} seen most "
+                f"recently. {dropped:,} seen longer ago {'has' if dropped == 1 else 'have'} gone "
+                "from the list since it was last cleared.")
     return (f"Since the list was last cleared, {dropped:,} target{'' if dropped == 1 else 's'} "
             "seen longer ago went from it while it was full.")
 
@@ -110,6 +111,7 @@ class TargetPool:
         self._lock = threading.Lock()
         self.bus = bus or EventBus()
         self._dropped = 0  # targets that went because the list was full
+        self._removed = False  # whether a person removed one since the list was last cleared
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -132,12 +134,12 @@ class TargetPool:
             return self._targets.get(normalize_target_key(key))
 
     def state(self) -> dict[str, Any]:
-        """How many targets the list holds, its limit, how many went because it was full, and
-        whether it is full."""
+        """How many targets the list holds, its limit, how many went because it was full,
+        whether it is full, and whether a person removed one since it was last cleared."""
         with self._lock:
-            count, dropped = len(self._targets), self._dropped
+            count, dropped, removed = len(self._targets), self._dropped, self._removed
         return {"count": count, "limit": _MAX_TARGETS, "dropped": dropped,
-                "full": count >= _MAX_TARGETS}
+                "full": count >= _MAX_TARGETS, "removed_since_cleared": removed}
 
     # ── Mutation ─────────────────────────────────────────────────────
 
@@ -211,16 +213,20 @@ class TargetPool:
     def remove(self, key: str) -> Target | None:
         with self._lock:
             t = self._targets.pop(normalize_target_key(key), None)
+            if t is not None:
+                self._removed = True
         if t:
             self.bus.publish("target.removed", t.to_dict())
         return t
 
     def clear(self) -> int:
-        """Remove all targets and the count of those that went, return the count removed."""
+        """Remove all targets, the count of those that went and the mark of a person's remove,
+        return the count removed."""
         with self._lock:
             n = len(self._targets)
             self._targets.clear()
             self._dropped = 0
+            self._removed = False
         self.bus.publish("target.cleared", {"count": n})
         return n
 

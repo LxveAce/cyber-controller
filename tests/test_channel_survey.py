@@ -114,7 +114,8 @@ def test_api_channels_counts_new_aps_while_the_list_is_full_of_ble_targets(monke
 
     assert data["total_aps"] == 3 and data["per_channel"] == {"1": 3}
     assert data["recommend_24"] == 6
-    assert pool.state() == {"count": 5, "limit": 5, "dropped": 3, "full": True}
+    assert pool.state() == {"count": 5, "limit": 5, "dropped": 3, "full": True,
+                            "removed_since_cleared": False}
 
 
 def test_targets_page_renders_vendor_column_and_channel_panel():

@@ -40,14 +40,15 @@ BLE_REPORTS_KEPT = 200
 def reports_went(state: dict) -> str | None:
     """What a person is told of the BLE reports that went because the list was full, true of
     *state* as :meth:`TargetIngestor.ble_observations_state` gives it, or None while none went.
-    Only a full list shows the newest: after a person removed some, it says how many went."""
-    dropped = state["dropped"]
+    Only a full list that no person took a report from since it was last cleared shows the
+    newest: any other says how many went."""
+    dropped, limit = state["dropped"], state["limit"]
     if not dropped:
         return None
-    if state["full"]:
-        return (f"The list shows the {state['limit']:,} newest scan reports. {dropped:,} "
-                f"{'older one has' if dropped == 1 else 'older ones have'} gone from the list "
-                "since it was last cleared.")
+    if state["full"] and not state["removed_since_cleared"]:
+        return (f"The list shows the {limit:,} newest scan report{'' if limit == 1 else 's'}. "
+                f"{dropped:,} {'older one has' if dropped == 1 else 'older ones have'} gone from "
+                "the list since it was last cleared.")
     return (f"Since the list was last cleared, {dropped:,} older scan "
             f"report{'' if dropped == 1 else 's'} went from it while it was full.")
 
@@ -99,6 +100,7 @@ class TargetIngestor:
         self._ble_lock = threading.Lock()
         self._ble_reports: deque[dict] = deque(maxlen=BLE_REPORTS_KEPT)
         self._ble_dropped = 0
+        self._ble_removed = False  # whether a person removed one since the list was last cleared
         self._ble_sessions: dict[str, tuple[int, int, Any]] = {}
         self._ble_epoch = 0
         self._ble_sequence = 0
@@ -296,11 +298,14 @@ class TargetIngestor:
     def ble_observations_state(self) -> dict:
         """The BLE reports the list keeps, as ``ble_observations`` gives them, with how many it
         keeps, its limit, how many older reports went for newer ones since it was last cleared,
-        and whether it is full, all read at one moment."""
+        whether it is full, and whether a person removed one since then, all read at one
+        moment."""
         with self._ble_lock:
-            rows, dropped = [dict(row) for row in self._ble_reports], self._ble_dropped
+            rows = [dict(row) for row in self._ble_reports]
+            dropped, removed = self._ble_dropped, self._ble_removed
         return {"observations": rows, "kept": len(rows), "limit": BLE_REPORTS_KEPT,
-                "dropped": dropped, "full": len(rows) >= BLE_REPORTS_KEPT}
+                "dropped": dropped, "full": len(rows) >= BLE_REPORTS_KEPT,
+                "removed_since_cleared": removed}
 
     def remove_ble_observation(self, observation_id: str) -> bool:
         """Remove the BLE report with *observation_id* from the list, for a person who asked.
@@ -309,16 +314,18 @@ class TargetIngestor:
             for at, row in enumerate(self._ble_reports):
                 if row["observation_id"] == observation_id:
                     del self._ble_reports[at]
+                    self._ble_removed = True
                     return True
         return False
 
     def clear_ble_observations(self) -> int:
-        """Empty the BLE report list and its count of reports that went, for a person who asked.
-        Gives the number of reports removed."""
+        """Empty the BLE report list, its count of reports that went and the mark of a person's
+        remove, for a person who asked. Gives the number of reports removed."""
         with self._ble_lock:
             removed = len(self._ble_reports)
             self._ble_reports.clear()
             self._ble_dropped = 0
+            self._ble_removed = False
         return removed
 
     def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> dict | None:

@@ -75,7 +75,8 @@ def test_the_reports_say_their_list_has_room():
     body = rig.client.get("/api/ble-observations").get_json()
 
     assert [row["label"] for row in body.pop("observations")] == ["Label 0", "Label 1"]
-    assert body == {"available": True, "kept": 2, "limit": 200, "dropped": 0, "full": False}
+    assert body == {"available": True, "kept": 2, "limit": 200, "dropped": 0, "full": False,
+                    "removed_since_cleared": False}
 
 
 def test_a_full_list_of_reports_gives_no_words_until_one_went(small):
@@ -85,7 +86,8 @@ def test_a_full_list_of_reports_gives_no_words_until_one_went(small):
     body = rig.client.get("/api/ble-observations").get_json()
 
     assert len(body.pop("observations")) == LIMIT
-    assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+    assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True,
+                    "removed_since_cleared": False}
 
 
 def test_the_reports_say_in_words_how_many_went(small):
@@ -96,6 +98,7 @@ def test_the_reports_say_in_words_how_many_went(small):
 
     assert [row["label"] for row in body.pop("observations")] == ["Label 2", "Label 3", "Label 4"]
     assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+                    "removed_since_cleared": False,
                     "message": f"The list shows the {LIMIT} newest scan reports. 2 older ones "
                                "have gone from the list since it was last cleared."}
 
@@ -128,6 +131,7 @@ def test_after_a_remove_the_reports_say_how_many_went_while_the_list_was_full(sm
 
     assert _state(rig) == {
         "available": True, "kept": LIMIT - 1, "limit": LIMIT, "dropped": 2, "full": False,
+        "removed_since_cleared": True,
         "message": "Since the list was last cleared, 2 older scan reports went from it while it "
                    "was full."}
 
@@ -138,19 +142,24 @@ def test_after_a_remove_the_reports_say_one_went_when_one_went(small):
 
     assert _state(rig) == {
         "available": True, "kept": LIMIT - 2, "limit": LIMIT, "dropped": 1, "full": False,
+        "removed_since_cleared": True,
         "message": "Since the list was last cleared, 1 older scan report went from it while it "
                    "was full."}
 
 
-def test_a_list_of_reports_full_again_after_a_remove_says_what_it_shows(small):
+@pytest.mark.parametrize("which", [0, LIMIT // 2, -1], ids=["oldest", "middle", "newest"])
+def test_a_list_of_reports_full_again_after_a_remove_says_only_how_many_went(small, which):
     rig = Rig()
-    _went_then_removed(rig, went=2, removed=1)
+    rig.feed(LIMIT + 1)
+    removed = _ids(rig)[which]
+    assert rig.client.delete(f"/api/ble-observations/{removed}", headers=TOKEN).status_code == 200
     rig.feed(1, start=50)
 
     assert _state(rig) == {
-        "available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
-        "message": f"The list shows the {LIMIT} newest scan reports. 2 older ones have gone from "
-                   "the list since it was last cleared."}
+        "available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 1, "full": True,
+        "removed_since_cleared": True,
+        "message": "Since the list was last cleared, 1 older scan report went from it while it "
+                   "was full."}
 
 
 @pytest.mark.parametrize("removed", [0, 1])
@@ -162,7 +171,7 @@ def test_after_a_clear_the_reports_have_no_words(small, removed):
     rig.feed(1, start=50)
 
     assert _state(rig) == {"available": True, "kept": 1, "limit": LIMIT, "dropped": 0,
-                           "full": False}
+                           "full": False, "removed_since_cleared": False}
 
 
 class LandsBetween:
@@ -259,7 +268,7 @@ def test_the_list_of_reports_is_cleared_and_recorded(small):
     assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": LIMIT})
     body = rig.client.get("/api/ble-observations").get_json()
     assert body == {"available": True, "observations": [], "kept": 0, "limit": LIMIT,
-                    "dropped": 0, "full": False}
+                    "dropped": 0, "full": False, "removed_since_cleared": False}
     assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": LIMIT})]
 
 
