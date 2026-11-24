@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +34,7 @@ from src.models.target import Target, TargetType
 from src.ui.web import diagnostics_api
 from src.ui.web.app import create_app
 from tests.held_clock import HeldClock
+from tests.test_report_log_file import KeptWriter, Opened, free_to_another_thread
 
 #: This computer, as the test has it.
 HERE = redaction.Known(user_names=("robin",), computer_names=("deskbox",),
@@ -965,3 +967,79 @@ def test_a_source_whose_error_names_what_it_holds_is_not_logged(rig, ring, monke
     answer = rig().make(note="it broke")
     assert answer.status_code == 200
     assert "HomeNet" not in caplog.text
+
+
+# -- a report made while the app logs ------------------------------------------------------------
+
+def test_a_report_made_while_a_line_fills_the_apps_log_file_is_whole_and_the_line_is_kept(
+        rig, ring, tmp_path, monkeypatch):
+    # The app's own file handler sets a full file aside inside emit. The report reads the end
+    # of the file while it holds that handler, so a line logged meanwhile is handed over to the
+    # handler once the read has ended. Nothing here waits by the clock.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    path = logs / "cc.log"
+    reading = threading.Event()
+    handler = KeptWriter(path, reading)
+    logger = logging.getLogger("cc.test.report.route")
+    logger.addHandler(handler)
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    # About 128 bytes a line, so four to a file: the first eight fill two files, and the current
+    # one has no room for the ninth.
+    lines = [f"line {number:03d} " + "x" * 60 for number in range(9)]
+    for line in lines[:8]:
+        logger.info(line)
+    before = {file.name: file.read_bytes() for file in logs.iterdir()}
+    made = rig()
+    handler.asked.clear()
+    diagnostics.note_log_file(path, handler)
+
+    held = []
+    meanwhile = threading.Thread(target=logger.info, args=(lines[8],))
+
+    class Read(Opened):
+        """The file as the report reads it: while it is read, another thread logs the line that
+        fills it, and the read goes on once that line has asked to be written."""
+
+        def __enter__(self):
+            reading.set()
+            return self
+
+        def __exit__(self, *exc) -> None:
+            self.file.close()
+            reading.clear()
+
+        def read(self, size=-1):
+            held.append(not free_to_another_thread(handler))
+            meanwhile.start()
+            handler.asked.wait()
+            return self.file.read(size)
+
+    monkeypatch.setattr(diagnostics, "open", Read, raising=False)
+    try:
+        answer = made.make(logs="log_file")
+        meanwhile.join()
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+        logger.setLevel(logging.NOTSET)
+        handler.close()
+
+    assert answer.status_code == 200
+    report = answer.get_json()
+    data = report["text"].encode("utf-8")
+    assert (report["sha256"], report["size"]) == (hashlib.sha256(data).hexdigest(), len(data))
+    # The file the app logs to held the last four lines when the report read it.
+    section = report["text"].split("## End of the log file\n", 1)[1]
+    assert [row.rsplit("  ", 1)[-1] for row in section.splitlines()] == lines[4:8]
+    assert given(made, report["id"]).get_data() == data
+    assert held == [True]
+    assert handler.during_the_read == [False] * 9
+    after = {file.name: file.read_bytes() for file in logs.iterdir()}
+    assert sorted(after) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert after["cc-1.log"] == before["cc-1.log"] and after["cc-2.log"] == before["cc.log"]
+    newest = after["cc.log"].decode("utf-8").splitlines()
+    assert len(newest) == 1 and newest[0].endswith(lines[8])
+    assert (handler.not_written, handler.full) == (0, False)
+    assert free_to_another_thread(handler)
