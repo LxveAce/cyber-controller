@@ -1,6 +1,9 @@
 """scripts/smoke_window.py against a stand-in that opens a real window on the smoke's own
 desktop: it passes an app whose window opens and whose workspace signs in, fails each app that
-falls short, for the right reason, and says so when the computer itself cannot show the window."""
+falls short, for the right reason, and says so when the computer itself cannot show the window.
+
+The check is handed its clock and its start. The clock stands still while the stand-in starts, so
+no case rests on how fast this computer is, and a wait that runs out is steps of the clock."""
 from __future__ import annotations
 
 import importlib.util
@@ -9,6 +12,7 @@ import logging
 import re
 import secrets
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +24,8 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows desktop
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = [sys.executable, str(ROOT / "tests" / "smoke_fake_window.py")]
+#: How long a test waits for the stand-in to do its part before it calls that a hang.
+HANG = 300.0
 
 
 def _load():
@@ -41,13 +47,74 @@ def a_mutex_of_its_own(monkeypatch):
     return name
 
 
-def run(monkeypatch, wrong="", **options):
-    monkeypatch.setenv("SMOKE_FAKE", wrong)
-    return smoke_window.smoke(FAKE, **options)
+class Handed:
+    """The clock and the start the check is handed.
+
+    The clock stands still until the stand-in says it has done what its case is, or has ended.
+    After that each of the check's naps is a step of the clock. A stand-in that ends once its
+    window was seen is let go when the check has looked at the windows, and the check's next nap
+    lasts until it has ended. Every process started is kept, so that the test ends it."""
+
+    def __init__(self, start) -> None:
+        self._start = start
+        self.now = 0.0
+        self.processes: list = []
+
+    def start(self, command, env, cwd, *, visible=False):
+        process = self._start(command, env, cwd, visible=visible)
+        self.processes.append(process)
+        self.home = Path(cwd)
+        looked = process.windows
+
+        def windows():
+            seen = looked()
+            if self._ready() == "ends":
+                (self.home / "go").touch()
+            return seen
+        process.windows = windows
+        return process
+
+    def _ready(self) -> str:
+        ready = self.home / "ready"
+        return ready.read_text(encoding="utf-8") if ready.exists() else ""
+
+    def _until(self, done, what: str) -> None:
+        deadline = time.monotonic() + HANG
+        while not done():
+            assert time.monotonic() < deadline, f"the stand-in did not {what} in {HANG:g} s"
+            self.processes[-1].wait(0.05)
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        process = self.processes[-1]
+        self._until(lambda: self._ready() or process.poll() is not None, "do what its case is")
+        if (self.home / "go").exists():
+            self._until(lambda: process.poll() is not None, "end once it was let go")
+        self.now += seconds
 
 
-def test_a_window_that_opens_and_signs_in_passes(monkeypatch):
-    report = run(monkeypatch)
+@pytest.fixture
+def handed(monkeypatch):
+    hand = Handed(smoke_window.smoke_web.start)
+    monkeypatch.setattr(smoke_window.smoke_web, "start", hand.start)
+    monkeypatch.setattr(smoke_window, "time", hand)
+    yield hand
+    for process in hand.processes:
+        process.close()
+
+
+@pytest.fixture
+def run(monkeypatch, handed):
+    def running(wrong="", **options):
+        monkeypatch.setenv("SMOKE_FAKE", wrong)
+        return smoke_window.smoke(FAKE, **options)
+    return running
+
+
+def test_a_window_that_opens_and_signs_in_passes(run):
+    report = run()
 
     assert report["ok"] is True and report["problems"] == [] and report["cannot_tell"] is None
     assert [window["title"] for window in report["windows"]] == ["Cyber Controller"]
@@ -59,12 +126,12 @@ def after_the_time(line: str) -> str:
     return line.partition("  ")[2]
 
 
-def test_the_stand_in_writes_the_sign_in_line_as_the_app_writes_it(monkeypatch):
+def test_the_stand_in_writes_the_sign_in_line_as_the_app_writes_it(run):
     app_line = LogLineFormatter(entry._LOG_FORMAT).format(logging.makeLogRecord({
         "name": "src.ui.web.app", "levelno": logging.INFO, "levelname": "INFO",
         "msg": "WebSocket client authenticated %s", "args": ("here",)}))
 
-    report = run(monkeypatch)
+    report = run()
 
     signed_in = [line for line in report["log_tail"] if smoke_window.SIGNED_IN in line]
     assert [after_the_time(line) for line in signed_in] == [after_the_time(app_line)]
@@ -72,36 +139,42 @@ def test_the_stand_in_writes_the_sign_in_line_as_the_app_writes_it(monkeypatch):
     assert not [line for line in report["log_tail"] if "werkzeug" in line]
 
 
-def test_the_chooser_passes_when_its_dialog_shows(monkeypatch):
-    report = run(monkeypatch, chooser=True)
+def test_the_chooser_passes_when_its_dialog_shows(run):
+    report = run(chooser=True)
 
     assert report["ok"] is True and report["window"] == "chooser"
     assert [window["title"] for window in report["windows"]] == [
         "Cyber Controller — Select Interface"]
 
 
+SIGNED_OUT = "the window opened and the workspace in it did not sign in"
+WINDOW_CLOSED = SIGNED_OUT + " before the app ended with exit code 0"
+
+
 @pytest.mark.parametrize("wrong, chooser, said", [
-    ("nowindow", False, "no window opened within 2 seconds"),
-    ("nowindow", True, "no window opened within 2 seconds"),
-    ("nosignin", False, "the window opened and the workspace in it did not sign in"),
+    ("nowindow", False, "no window opened within 60 seconds"),
+    ("nowindow", True, "no window opened within 60 seconds"),
+    # The window opened, nothing signed in, and the app ended: the check says what it saw while
+    # the app ran.
+    ("nosignin", False, WINDOW_CLOSED),
     # Werkzeug's line for the page's script, as the app wrote it once, is no sign of a page
-    # whose script ran.
-    ("werkzeug", False, "the window opened and the workspace in it did not sign in"),
+    # whose script ran. This app keeps its window open until the wait runs out.
+    ("werkzeug", False, SIGNED_OUT + " within 60 seconds"),
     ("dies", False, "the app ended with exit code 3 and no window had opened"),
     ("error", False, "the app's log has 1 error(s)"),
     # The chooser's dialog is not the window, and the window is not the chooser.
-    ("othertitle", False, "no window opened within 2 seconds"),
-    ("othertitle", True, "no window opened within 2 seconds"),
+    ("othertitle", False, "the app ended with exit code 0 and no window had opened"),
+    ("othertitle", True, "the app ended with exit code 0 and no window had opened"),
 ])
-def test_an_app_that_falls_short_fails_for_that_reason(monkeypatch, wrong, chooser, said):
-    report = run(monkeypatch, wrong, chooser=chooser, wait=2.0)
+def test_an_app_that_falls_short_fails_for_that_reason(run, wrong, chooser, said):
+    report = run(wrong, chooser=chooser)
 
     assert report["ok"] is False and report["cannot_tell"] is None
-    assert any(said in problem for problem in report["problems"]), report["problems"]
+    assert said in report["problems"], report["problems"]
 
 
-def test_a_computer_without_webview2_cannot_tell_and_does_not_fail_the_build(monkeypatch, capsys):
-    report = run(monkeypatch, "nowebview2")
+def test_a_computer_without_webview2_cannot_tell_and_does_not_fail_the_build(run, capsys):
+    report = run("nowebview2")
 
     assert report["ok"] is False and report["problems"] == []
     assert report["cannot_tell"] == "this computer has no WebView2 runtime"
@@ -131,8 +204,9 @@ def test_nothing_is_started_while_a_cyber_controller_is_running(monkeypatch, a_m
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
     held = kernel32.CreateMutexW(None, False, a_mutex_of_its_own)
+    monkeypatch.setenv("SMOKE_FAKE", "dies")
     try:
-        report = run(monkeypatch, "dies")
+        report = smoke_window.smoke(FAKE)
     finally:
         kernel32.CloseHandle(held)
 

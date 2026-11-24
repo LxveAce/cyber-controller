@@ -83,11 +83,13 @@ def smoke(command: list[str], *, chooser: bool = False, wait: float = 60.0,
             return report
         started = time.monotonic()
         try:
-            opened = False
+            opened = seen = False
             while time.monotonic() - started < wait and process.poll() is None and not opened:
                 time.sleep(0.25)
-                opened = bool(_showing(process, chooser)) and (
-                    chooser or SIGNED_IN in _log(log_file))
+                showing = bool(_showing(process, chooser))
+                # An app that ends takes its window with it, so what was seen while it ran counts.
+                seen = seen or showing
+                opened = showing and (chooser or SIGNED_IN in _log(log_file))
             report["seconds"] = round(time.monotonic() - started, 1)
             report["windows"] = process.windows()
             ended = process.poll()
@@ -95,14 +97,16 @@ def smoke(command: list[str], *, chooser: bool = False, wait: float = 60.0,
             if not opened:
                 if NO_WEBVIEW2 in text:
                     report["cannot_tell"] = "this computer has no WebView2 runtime"
+                elif seen:
+                    report["problems"].append(
+                        "the window opened and the workspace in it did not sign in "
+                        + (f"within {wait:g} seconds" if ended is None
+                           else f"before the app ended with exit code {ended}"))
                 elif ended is not None:
                     report["problems"].append(f"the app ended with exit code {ended} and no "
                                               "window had opened")
-                elif not _showing(process, chooser):
-                    report["problems"].append(f"no window opened within {wait:g} seconds")
                 else:
-                    report["problems"].append("the window opened and the workspace in it did "
-                                              f"not sign in within {wait:g} seconds")
+                    report["problems"].append(f"no window opened within {wait:g} seconds")
         finally:
             report["exit_code"] = process.stop()
             process.close()
