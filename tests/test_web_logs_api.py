@@ -385,6 +385,16 @@ def test_a_name_that_is_not_a_plain_file_of_the_folder_is_404_and_removes_nothin
         path.unlink()
 
 
+def test_a_name_with_more_digits_than_a_file_s_number_can_have_is_404(folder, rig):
+    name = "cyber-controller-" + "9" * 5000 + ".log"
+    one = rig()
+
+    answer = one.delete(name)
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": f"There is no log file called {name}."}
+
+
 def test_only_a_delete_removes_a_file(folder, rig):
     at(folder / "cyber-controller-1.log", 100)
     one = rig()

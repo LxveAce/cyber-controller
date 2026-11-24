@@ -303,6 +303,19 @@ def test_the_system_is_not_asked_about_a_name_that_is_no_file_of_the_log(folder,
     assert [log_files.delete(name) for name in names] == [False] * len(names)
 
 
+def test_a_name_longer_than_a_file_s_name_can_be_is_no_file_of_the_log(folder, monkeypatch):
+    asked = []
+    monkeypatch.setattr(log_files.os.path, "isfile", lambda path: asked.append(path) or False)
+    longest = "cyber-controller-" + "9" * (255 - len("cyber-controller-.log")) + ".log"
+
+    assert len(longest) == 255
+    assert log_files.delete(longest) is False and len(asked) == 1
+    for longer in ("cyber-controller-9" + longest[17:], longest + ".1",
+                   "cyber-controller-" + "9" * 5000 + ".log"):
+        assert log_files.delete(longer) is False
+    assert len(asked) == 1
+
+
 def test_a_link_is_not_deleted(folder, monkeypatch):
     at(folder / "cyber-controller-1.log", 100)
     real = os.path.islink
