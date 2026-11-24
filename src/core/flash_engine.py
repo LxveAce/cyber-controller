@@ -1077,6 +1077,9 @@ class FlashEngine:
         self._busy_ports: dict[str, _Work] = {}
         #: The work each thread does, and what a thread hands on to the work it is about to do.
         self._here = threading.local()
+        #: Set once the app closes (``cancel_all``): work that comes in is then asked to stop as
+        #: it comes in, until a window that is opened after lets work in again.
+        self._closing = False
         self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
                                            "bool | FlashOutcome"]] = {
             "esptool": self._flash_esptool,
@@ -1149,6 +1152,8 @@ class FlashEngine:
             if holder is not None:
                 raise _PortBusy(_not_gone(port) if holder.over else "")
             self._busy_ports[port] = work
+            if self._closing:
+                work.stop.set()
         before = getattr(self._here, "work", None)
         self._here.work = work
         try:
@@ -1187,11 +1192,19 @@ class FlashEngine:
 
     def cancel_all(self) -> None:
         """Ask all work to stop that does not write: a reading, a backup, and work whose tool
-        does not have the board yet. A write goes on."""
+        does not have the board yet. A write goes on. Closing asks it, and work that comes in
+        after, by a request that was let in before, is asked to stop as it comes in."""
         with self._lock:
+            self._closing = True
             for work in self._busy_ports.values():
                 if not work.writing:
                     work.stop.set()
+
+    def let_work_in(self) -> None:
+        """Let work run again that comes in after ``cancel_all``: a window is opened on this
+        engine after another one closed, as when the first could not show the workspace."""
+        with self._lock:
+            self._closing = False
 
     def _writing(self, stoppable: bool = True) -> bool:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
