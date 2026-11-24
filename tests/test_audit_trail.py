@@ -1184,7 +1184,7 @@ def test_a_clear_the_system_stops_says_in_the_log_how_many_records_went(
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_a_clear_the_system_stops_at_the_first_file_says_that_no_record_went(path, monkeypatch):
+def test_a_clear_the_system_stops_at_the_first_file_removes_no_record(path, monkeypatch):
     trail, _given = full(path)
     there = [entry.entry_hash for entry in trail.entries]
     held_by_another_program(monkeypatch, "audit-trail.2.jsonl")
@@ -1195,3 +1195,24 @@ def test_a_clear_the_system_stops_at_the_first_file_says_that_no_record_went(pat
     assert [entry.entry_hash for entry in trail.entries] == there
     assert trail.not_written()["records"] == 1, "the log is still full: its record is counted"
     assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_blank_line_of_a_file_a_clear_removed_is_not_counted_as_a_record(path, monkeypatch):
+    trail, _given = full(path)
+    oldest = path.parent / "audit-trail.2.jsonl"
+    went = lines_of(oldest)
+    oldest.write_bytes(oldest.read_bytes().replace(b"\n", b"\n\n", 1))
+    held_by_another_program(monkeypatch, "audit-trail.1.jsonl")
+
+    with pytest.raises(PermissionError):
+        trail.clear()
+
+    assert trail.entries[-1].details == {"records_removed": went}
+
+
+def test_a_blank_line_is_not_counted_among_the_records_a_clear_removed(path):
+    trail, _given = full(path)
+    there = trail.length
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\n\n", 1))
+
+    assert trail.clear() == there
