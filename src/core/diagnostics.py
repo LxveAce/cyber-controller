@@ -166,6 +166,8 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     redactor finds taken out. It writes no file and sends nothing. A note longer than
     ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``, and a *logs* that is
     not ``this_run``, ``log_file`` or ``none`` with ``ValueError("logs")``."""
+    if len(note) > NOTE_MOST:
+        raise ValueError("too_long")
     if logs not in _LOGS:
         raise ValueError("logs")
     return _built(note, facts, REPORT_FACTS, logs, known, now)
@@ -173,9 +175,8 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
 
 def _built(note: str, facts: dict, allow: tuple[str, ...], logs: str, known: redaction.Known,
            now: datetime | None) -> Report:
-    """``build_report`` with the facts on *allow* written with their values."""
-    if len(note) > NOTE_MOST:
-        raise ValueError("too_long")
+    """``build_report`` with the facts on *allow* written with their values, and a note of any
+    length: one longer than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
     top = ["## What happened", note if note.strip() else "(no description given)",
            "", "## This computer and this app", *_fact_lines(facts, allow)]
@@ -208,6 +209,13 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
         body += ["", f"## {log.heading}", *cut_said, *log.said,
                  *(log.records[cut:] if log.records or log.said else ["Nothing was logged."])]
     redacted = _redacted("\n".join(body), known)
+    text = redacted.text
+    if len(top[1]) > NOTE_MOST:
+        # Cut once the redactor has read it whole, a note keeps no half of a value. Read alone,
+        # it comes out as it does under its heading at the start of the whole.
+        at = len(top[0]) + 1
+        end = at + len(_redacted(top[1], known).text)
+        text = text[:min(end, at + NOTE_MOST)] + text[end:]
     head = ["Cyber Controller diagnostics report",
             f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
             "The app has not sent this report anywhere. It leaves this computer only if you send "
@@ -220,7 +228,7 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
                     f"{_counted(redacted.not_looked_for)}.")
     head.append("The app cannot take out a name or a secret it was never told, written in a form "
                 "it does not know. Read the report before you send it.")
-    return "\n".join([*head, "", redacted.text, ""]), redacted
+    return "\n".join([*head, "", text, ""]), redacted
 
 
 def _redacted(text: str, known: redaction.Known) -> redaction.Redacted:
@@ -342,10 +350,11 @@ _LOGS: dict[str, Callable[[], _Log | None]] = {
 def collect_report(user_note: str = "", *, include_logs: bool = True,
                    extra: dict | None = None) -> str:
     """The text of a report of this run, for the Qt dialog until it is deleted. The facts of
-    *extra* are written with their values, as the dialog wrote them before, and a note is cut to
-    ``NOTE_MOST`` characters, since the dialog has no way to say it is too long."""
+    *extra* are written with their values, as the dialog wrote them before, and a note as the
+    redactor leaves it is cut to ``NOTE_MOST`` characters, since the dialog has no way to say it
+    is too long."""
     extra = extra or {}
-    return _built(user_note[:NOTE_MOST], extra, REPORT_FACTS + tuple(extra),
+    return _built(user_note, extra, REPORT_FACTS + tuple(extra),
                   "this_run" if include_logs else "none", redaction.Known.here(), None).text
 
 

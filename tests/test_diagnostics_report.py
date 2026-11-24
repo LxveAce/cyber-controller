@@ -426,6 +426,27 @@ def test_collect_report_cuts_a_long_note_where_a_report_would_refuse_it(ring, he
     assert "\n" + "x" * 4000 + "\n" in text and "QZQ" not in text
 
 
+def test_collect_report_cuts_a_long_note_after_the_redactor_and_not_before(ring, here):
+    # The whole note goes through the one pass: COM3, in the part that is cut, keeps the first
+    # mark, and the head counts it.
+    said(ring, "opened COM7")
+    text = diagnostics.collect_report("x" * 3990 + " robin@example.com on COM3 and more")
+    assert "## What happened\n" + "x" * 3990 + " <email> o\n\n## This computer" in text
+    assert "@exa" not in text and "robin" not in text
+    assert text.endswith(" INFO cc.test: opened <port-2>\n")
+    assert text.splitlines()[3] == (
+        "Taken out before you saw it: 1 email address, 2 port names.")
+
+
+def test_collect_report_keeps_a_long_note_whole_that_the_redactor_makes_short(ring, here):
+    text = diagnostics.collect_report("password=" + "y" * 5000, include_logs=False)
+    assert text.endswith("## What happened\npassword=<secret>\n\n## This computer and this app\n"
+                         f"app: Cyber Controller\nfrozen: false\nplatform: "
+                         f"{diagnostics.platform.platform()}\npython: "
+                         f"{diagnostics.platform.python_version()}\nversion: "
+                         f"{diagnostics.__version__}\n")
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)
