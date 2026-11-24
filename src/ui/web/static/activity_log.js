@@ -216,12 +216,16 @@
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
-    arm_step: d => (board => (d.step === "request" ? "Asked " + board + " for an arm code." :
+    arm_step: d => (board => d.step === "disarm" && d.said === "safe" ? "Disarmed " + board + "." :
+      (d.step === "request" ? "Asked " + board + " for an arm code." :
       d.step === "confirm" ? "Sent an arm code to " + board + "." :
       d.step === "status" ? "Asked " + board + " whether it is armed." :
-      d.step === "disarm" ? (d.answered === false ? "Sent disarm to " : "Disarmed ") + board + "." :
+      d.step === "disarm" ? "Sent disarm to " + board + "." :
       "Sent a step of the arm gate to " + board + ".") +
-      (d.answered === false ? " The board did not answer about its arm state." : ""))(said(d.port) || "a board"),
+      (said(d.said) ? " The board then said " + (d.said === "safe" ? "it is not armed" :
+        d.said === "pending" ? "it is waiting for its arm code" : d.said === "armed" ? "it is armed" :
+        d.said === "tx_disabled" ? "it cannot transmit attacks" : "a state the app does not know") + "." :
+      d.answered === false ? " The board did not answer about its arm state." : ""))(said(d.port) || "a board"),
   };
 
   function sent(d, how) {
