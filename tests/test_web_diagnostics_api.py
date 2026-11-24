@@ -616,6 +616,30 @@ def test_a_report_out_of_time_leaves_room_for_four_new_ones(rig, ring, clock):
     assert [given(made, report_id).status_code for report_id in ids] == [200] * 4
 
 
+def test_a_report_s_id_is_made_of_sixteen_random_bytes_and_of_nothing_of_the_report(
+        rig, ring, monkeypatch):
+    made = rig()
+    got = [made.make(note="it broke", logs="none").get_json() for _ in range(2)]
+    ids = [one["id"] for one in got]
+    hashes = {hashlib.new(name, one["text"].encode("utf-8")).hexdigest()
+              for name in ("sha256", "sha1", "md5") for one in got} | {one["sha256"] for one in got}
+    assert ids[0] != ids[1]
+    assert [report_id for report_id in ids if any(report_id in done for done in hashes)] == []
+
+    class Random:
+        def __init__(self):
+            self.asked = []
+
+        def token_hex(self, size):
+            self.asked.append(size)
+            return f"{len(self.asked) * 7919:032x}"
+
+    random = Random()
+    monkeypatch.setattr(diagnostics_api, "secrets", random)
+    assert made.make(note="it broke").get_json()["id"] == f"{7919:032x}"
+    assert random.asked == [16]
+
+
 def test_a_new_start_of_the_app_holds_no_report_of_the_last(rig, ring):
     report_id = rig().make(note="it broke").get_json()["id"]
     assert given(again := rig(), report_id).status_code == 404
