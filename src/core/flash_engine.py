@@ -113,6 +113,11 @@ class FlashOutcome:
 
 
 STOPPED_SILENT = "silent"
+STOPPED_CANCELLED = "cancelled"
+#: What ``FlashEngine.cancel`` answers: the work was asked to stop; no work that the cancel
+#: names holds the port; the work writes, and the cancel did not say that a stop in the middle
+#: of the write is meant.
+ASKED, NOT_RUNNING, NOT_MEANT = "asked", "not running", "confirm"
 
 
 class BuildList(NamedTuple):
@@ -229,6 +234,11 @@ _WRITE_BEGUN = ("The write had begun, so the board may not start until it is fla
                 "and it can be flashed again.")
 #: Once the chip has the command, it erases to the end whatever becomes of esptool.
 _ERASE_BEGUN = "The erase was already with the board, so it may run to its end."
+
+
+def _cancelled(doing: str) -> str:
+    """The words for work that was cancelled before it changed anything on the board."""
+    return f"Cancelled. {_NOT_DONE[doing]}"
 
 
 def _cut_short(said, doing: str) -> "tuple[str, bool] | None":
@@ -1004,7 +1014,7 @@ class FlashEngine:
         # Two tools writing on the same UART can brick the board. Lock here so the UI and API
         # share the exclusion while other ports remain available.
         self._busy_ports: dict[str, _Work] = {}
-        #: What a thread hands on to the work it is about to do.
+        #: The work each thread does, and what a thread hands on to the work it is about to do.
         self._here = threading.local()
         self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
                                            "bool | FlashOutcome"]] = {
@@ -1059,12 +1069,76 @@ class FlashEngine:
             if port in self._busy_ports:
                 raise _PortBusy(port)
             self._busy_ports[port] = work
+        before = getattr(self._here, "work", None)
+        self._here.work = work
         try:
             with tool_process.for_work(work.stop):
                 yield
         finally:
+            self._here.work = before
             with self._lock:
                 del self._busy_ports[port]
+
+    def cancel(self, port: str, work_id: str = "", *, meant: bool = False) -> str:
+        """Ask the work on *port* to stop, and say what came of it: ``ASKED``; ``NOT_RUNNING``
+        when no work holds the port, or the work that holds it is not *work_id*; ``NOT_MEANT``
+        for work that writes, unless *meant* says that a stop in the middle of the write is
+        meant. With no *work_id* the work is named by its port alone.
+
+        Work that was asked to stop starts no tool and no step, and the tool it runs is ended
+        with everything it started. A write cut in its middle can leave a board that does not
+        start until it is flashed again. The work ends with its own last word: this answer is
+        no proof that it has stopped."""
+        with self._lock:
+            work = self._busy_ports.get(port)
+            if work is None or (work_id and work_id != work.id):
+                return NOT_RUNNING
+            if work.writing and not meant:
+                return NOT_MEANT
+            work.stop.set()
+        log.info("the %s on %s was asked to stop", work.kind, port)
+        return ASKED
+
+    def cancel_all(self) -> None:
+        """Ask all work to stop that does not write: a reading, a backup, and work whose tool
+        does not have the board yet. A write goes on."""
+        with self._lock:
+            for work in self._busy_ports.values():
+                if not work.writing:
+                    work.stop.set()
+
+    def _writing(self) -> bool:
+        """Mark the work of this thread as writing, just before a tool gets the board, in one
+        step with a look at whether it was asked to stop. So a cancel finds the work writing, or
+        stops it before the tool is started, and never both. False when it was asked to stop.
+
+        Work that holds no port has no mark, and nothing can ask it to stop."""
+        work = getattr(self._here, "work", None)
+        if work is None:
+            return True
+        with self._lock:
+            if work.stop.is_set():
+                return False
+            work.writing = True
+            return True
+
+    @classmethod
+    def _cancelled_here(cls, progress: ProgressCallback | None,
+                        chip: str = "") -> FlashOutcome | None:
+        """The end of a flash whose work was asked to stop, looked at before a step that starts
+        no tool: the release, a download. Nothing was written. None when the flash goes on."""
+        if not tool_process.stop_asked():
+            return None
+        return cls._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
+
+    def _cancelled_at_the_write(self, progress: ProgressCallback | None,
+                                chip: str = "") -> FlashOutcome | None:
+        """Mark the work of this thread as writing (``_writing``), just before a tool gets the
+        board. Or, for work that was asked to stop, the end of the flash: nothing was written,
+        and no tool is started. None when the flash goes on."""
+        if self._writing():
+            return None
+        return self._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
 
     def flash(
         self,
@@ -1221,6 +1295,8 @@ class FlashEngine:
         options = self._write_options(profile, on_line)
 
         firmware = profile.name or core_id
+        if cancelled := self._cancelled_here(progress, chip):
+            return cancelled
         try:
             on_line(f"[release] fetching latest {core_id} release...")
             # When GitHub is unavailable, use the last release response and write only a cached
@@ -1252,6 +1328,8 @@ class FlashEngine:
             return self._refused(progress, _no_build_for(chip), chip=chip)
 
         cache = flash_core.cache_dir()
+        if cancelled := self._cancelled_here(progress, chip):
+            return cancelled
         name = variant["name"]
         # The record beside the download names the firmware, its release and the build.
         build = {**variant, "firmware": core_id, "release": tag}
@@ -1366,6 +1444,8 @@ class FlashEngine:
                     progress(0, "Flash failed")
                 return unwritten
         else:
+            if cancelled := self._cancelled_here(progress, chip):
+                return cancelled
             try:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
                 # is a real failure to obtain the bootloader/partitions/boot_app0 a multi-file profile
@@ -1543,7 +1623,8 @@ class FlashEngine:
         A 16 MB build can write and verify on a 4 MB board yet fail to boot.
         What an image asks is in
         ``flash_core.MergedImage``: its partition table always, and its bootloader's header where
-        esptool does not set that to the board's size in the write.
+        esptool does not set that to the board's size in the write. The work is marked as
+        writing just before *run* is made, and work that was asked to stop is not.
 
         *flash_mb* is the size the board gave when its chip was read. With it the image is held
         against the board before anything is written. Without it the size is the one esptool
@@ -1583,6 +1664,8 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
+        if cancelled := self._cancelled_at_the_write(progress, chip):
+            return cancelled
         rc = run(capture)
         if rc == tool_process.NOT_STARTED:
             return self._refused(progress, _not_started("esptool"), chip=chip)
@@ -1716,6 +1799,8 @@ class FlashEngine:
             if core_id == "custom":
                 return self._refused(progress, NO_RELEASE)
             core = flash_core.get_profile(core_id)
+            if cancelled := self._cancelled_here(progress):
+                return cancelled
             try:
                 on_line(f"[release] fetching latest {core_id} release...")
                 tag, assets = core.latest_release()
@@ -1728,6 +1813,8 @@ class FlashEngine:
                 return build
             name = os.path.basename(build.get("zip_member") or build["name"])
             of_its_release = {**build, "firmware": core_id, "release": tag}
+            if cancelled := self._cancelled_here(progress):
+                return cancelled
             try:
                 with flash_core.copies_into(scratch):
                     path = flash_core.download_variant_image(of_its_release,
@@ -1851,6 +1938,8 @@ class FlashEngine:
             return self._refused(progress, _no_firmware_in(ready.name, exc))
         qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
         on_line(f"[qflipper] using {ready.tool}")
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
@@ -1881,6 +1970,8 @@ class FlashEngine:
         if dfu_id:
             argv += ["-d", dfu_id]
         argv += ["-D", ready.path, "-R"]
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
@@ -1914,6 +2005,8 @@ class FlashEngine:
         if trigger == "sonoff-usb":
             argv.append("--bootloader-sonoff-usb")
         argv += ["-ewv", ready.path]
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
@@ -1937,6 +2030,8 @@ class FlashEngine:
         if isinstance(ready, FlashOutcome):
             return ready
         argv = [ready.tool, "-R", "-w", ready.path]
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, ready.tool, progress)
 
@@ -1976,7 +2071,8 @@ class FlashEngine:
         if ready.kind == firmware_file.INTEL_HEX:
             pkg_path = self._nrf_dfu_pkg_from_hex(tool, pkg_path, gen_cfg, scratch, on_line)
             if not pkg_path:
-                return self._refused(progress, _no_package_made_of(ready.name))
+                return self._cancelled_here(progress) or self._refused(
+                    progress, _no_package_made_of(ready.name))
         baud = profile.raw.get("nrf_dfu_baud", 115200)
         if "adafruit" in os.path.basename(tool).lower():
             argv = [tool, "dfu", "serial", "-pkg", pkg_path, "-p", port, "-b", str(baud)]
@@ -1986,6 +2082,8 @@ class FlashEngine:
         else:
             # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
             argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         rc = flash_core._run_stream(argv, on_line)
         return self._tool_ended(rc, tool, progress)
 
@@ -2055,6 +2153,8 @@ class FlashEngine:
             return self._refused(progress, _more_than_one_uf2_board(boards))
         drive = boards[0]
         on_line(f"[uf2] found UF2 bootloader volume: {drive}")
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         try:
             # Copy only the bytes. The board can restart on the last block and unmount before a
             # timestamp update.
@@ -2132,6 +2232,8 @@ class FlashEngine:
             # Each profile has its own pinned bundle even when the backend is shared.
             core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "rtl8720"
             core = flash_core.get_profile(core_id)
+            if cancelled := self._cancelled_here(progress):
+                return cancelled
             try:
                 on_line(f"[rtl8720] resolving {core_id} AmebaD bundle...")
                 _tag, assets = core.latest_release()
@@ -2142,6 +2244,8 @@ class FlashEngine:
             kept_in = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
             os.makedirs(kept_in, exist_ok=True)
             for a in assets:
+                if cancelled := self._cancelled_here(progress):
+                    return cancelled
                 try:
                     # This flash's own copy of each file, in its folder, is what is checked, and
                     # the tool is handed that folder.
@@ -2161,6 +2265,8 @@ class FlashEngine:
                         return self._refused(progress, _not_the_pinned_file(a["name"]))
             bundle_dir = scratch
 
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).
             rc = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line)
@@ -2453,6 +2559,8 @@ class FlashEngine:
             regions.line(line)
             on_line(line)
 
+        if not self._writing():
+            return refused(_cancelled("restore"), chip=board.chip, stopped=STOPPED_CANCELLED)
         code = flash_core._run_stream(flash_core.esptool_argv(
             "--chip", board.chip, "--port", port, "--baud", str(baud),
             "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", path), capture)
@@ -2507,6 +2615,11 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
+        if not self._writing():
+            message = _cancelled("erase")
+            if progress:
+                progress(0, message)
+            return EraseOutcome(False, message=message, chip=chip, stopped=STOPPED_CANCELLED)
         code = flash_core.erase(port, chip, capture)
         if code == tool_process.NOT_STARTED:
             message = _not_started("esptool", "erase")
