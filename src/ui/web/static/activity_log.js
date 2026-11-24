@@ -223,6 +223,9 @@
       (count(d.records) === null ? "" : ", with " + many(d.records, "record")) + ".",
     wordlist_delete: d => "Deleted the wordlist" + named(d.name) + ".",
     log_file_delete: d => "Deleted the log file" + named(d.name) + ".",
+    log_cleared_in_part: d => "The log was cleared only in part: " +
+      (count(d.records_removed) === null ? "records" : many(d.records_removed, "record")) +
+      " went before the system kept a file.",
   };
 
   function sent(d, how) {

@@ -755,23 +755,33 @@ class AuditTrail:
         Raises:
             NotCleared: the count could not be let go, so nothing was removed.
             OSError: the system did not let a file of the log go, and the clear stopped there.
+                A record says how many records the files removed before it held, and the
+                chain checks from the file that was kept.
         """
         with self._lock:
             if self._persist_path is None:
                 gone = len(self._memory)
                 self._memory.clear()
             else:
-                with self._locked():
-                    gone = sum(1 for _ in self._lines())
-                    try:
-                        self._drop_count()
-                    except OSError as held:
-                        raise NotCleared(held.strerror) from held
-                    for path in self.files():
-                        if path != self._persist_path:
-                            path.unlink(missing_ok=True)
-                    _atomic_write_bytes(self._persist_path, b"")
-                    self._harden_perms(self._persist_path)
+                gone = 0
+                try:
+                    with self._locked():
+                        try:
+                            self._drop_count()
+                        except OSError as held:
+                            raise NotCleared(held.strerror) from held
+                        for path in self.files():
+                            with open(path, "rb") as fh:
+                                lines = sum(1 for line in fh if line.strip())
+                            if path == self._persist_path:
+                                _atomic_write_bytes(path, b"")
+                                self._harden_perms(path)
+                            else:
+                                path.unlink(missing_ok=True)
+                            gone += lines
+                except OSError:
+                    self.record("log_cleared_in_part", {"records_removed": gone})
+                    raise
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)
