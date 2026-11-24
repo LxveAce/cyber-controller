@@ -29,7 +29,7 @@ AP_BSSID = "B4:BF:E9:11:19:AD"
 
 
 def board(text: str) -> list[str]:
-    """The lines the serial reader makes of what the board printed: cut at every run of line ends."""
+    """What the serial reader makes of the board's output: cut at every run of line ends."""
     return [line for line in re.split(r"[\r\n]+", text) if line]
 
 

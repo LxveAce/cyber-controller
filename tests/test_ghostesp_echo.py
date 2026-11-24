@@ -23,7 +23,7 @@ AP = "aa:bb:cc:dd:ee:ff"
 
 
 def board(text: str) -> list[str]:
-    """The lines the serial reader makes of what the board printed: cut at every run of line ends."""
+    """What the serial reader makes of the board's output: cut at every run of line ends."""
     return [line for line in re.split(r"[\r\n]+", text) if line]
 
 

@@ -6,9 +6,9 @@ GhostESP v2.2.2 prints a handshake with one call (main/core/callbacks.c:1371-137
 
 with the access point in small hex letters (callbacks.c:1360-1361) and each message named M1 to M4,
 or M? (callbacks.c:1335-1336). While `listenprobes` runs it prints every probe request as
-`Probe Req: <src> -> <dst> for <ssid>` with the name as it came over the air (callbacks.c:4247-4292),
-so a phone nearby chooses the end of such a line. A handshake is taken only from the three lines
-whole, in that order, and given on the last.
+`Probe Req: <src> -> <dst> for <ssid>` with the name as it came over the air
+(callbacks.c:4247-4292), so a phone nearby chooses the end of such a line. A handshake is taken
+only from the three lines whole, in that order, and given on the last.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ _TRIPLE = f"Handshake found!\nAP={AP}\nPair=M1/M2\n"
 
 
 def board(text: str) -> list[str]:
-    """The lines the serial reader makes of what the board printed: cut at every run of line ends."""
+    """What the serial reader makes of the board's output: cut at every run of line ends."""
     return [line for line in re.split(r"[\r\n]+", text) if line]
 
 

@@ -101,9 +101,10 @@ _AP_FIELDS = (
     _Field(re.compile(r"Vendor: (.+)"), "vendor", needed=False),
 )
 
-# A handshake is one call (v2.2.2 callbacks.c:1371-1372): "Handshake found!\nAP=<mac>\nPair=<Mx>/<My>"
-# with the mac in small letters and each message M1 to M4 or M?. Probe requests print the name a
-# phone sent at the end of a line (callbacks.c:4268), so nothing but the three whole lines counts.
+# A handshake is one call (v2.2.2 callbacks.c:1371-1372):
+# "Handshake found!\nAP=<mac>\nPair=<Mx>/<My>" with the mac in small letters and each message
+# M1 to M4 or M?. Probe requests print the name a phone sent at the end of a line
+# (callbacks.c:4268), so nothing but the three whole lines counts.
 _HANDSHAKE_START = "Handshake found!"
 _HANDSHAKE_FIELDS = (
     _Field(re.compile(rf"AP=({_MAC})"), "ap_mac"),

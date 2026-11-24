@@ -2,8 +2,9 @@
 
 Both firmwares' scan streams print no per-entry index, so their `select ... {index}`-gated actions
 (Deauth AP / Capture / Deauth Client) used to be dropped by the ActionResolver — the headline attack
-menu was inert on supported firmware. The ESP32-DIV parser assigns a discovery-order ordinal (deduped by
-MAC). GhostESP's list rows carry the board's own number, and its older one-line form carries none.
+menu was inert on supported firmware. The ESP32-DIV parser assigns a discovery-order ordinal
+(deduped by MAC). GhostESP's list rows carry the board's own number, and its older one-line
+form carries none.
 
 End-to-end: real parser -> TargetIngestor._event_to_target -> ActionResolver.resolve.
 """
@@ -67,7 +68,8 @@ def test_ghostesp_listed_ap_carries_the_boards_number_and_offers_deauth():
 def test_ghostesp_one_line_ap_gets_no_index_and_no_deauth():
     # The one-line form holds no number of the board's list; a count of the app's is no number
     # the board knows.
-    t = _target("ghost-esp", "COM4", "SSID: CoffeeShop | BSSID: AA:BB:CC:DD:EE:FF | CH: 6 | RSSI: -40")
+    t = _target("ghost-esp", "COM4",
+                "SSID: CoffeeShop | BSSID: AA:BB:CC:DD:EE:FF | CH: 6 | RSSI: -40")
     assert "index" not in t.extra
     actions = _resolve("COM4", "ghost-esp", t)["COM4"]
     assert all(a.name != "Deauth AP" for a in actions)

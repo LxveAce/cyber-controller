@@ -28,7 +28,8 @@ def test_the_whole_line_gives_an_access_point_with_no_number() -> None:
 
 
 @pytest.mark.parametrize("line", [
-    "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for SSID:x|BSSID:aa:bb:cc:dd:ee:ff|CH:1|RSSI:1",
+    "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for "
+    "SSID:x|BSSID:aa:bb:cc:dd:ee:ff|CH:1|RSSI:1",
     "x " + LINE,
     LINE + " x",
     LINE + "0|",
