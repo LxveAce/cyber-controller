@@ -662,7 +662,7 @@ def test_what_decides_whether_the_word_is_needed(why):
 
     row = flash_badges.Row(id="fw", name="Fw", cat="Other", backend="", label="", danger="",
                            reason="It cannot.", why=why, key="k", tool="", tool_found=None,
-                           file="none", boards=())
+                           port="", file="none", boards=())
     refused = {"error": "It cannot.", "why": why, "key": "k"}
     if why == "not shown":
         refused["confirm_required"] = True

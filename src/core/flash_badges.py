@@ -212,6 +212,9 @@ class Row:
     #: here and the flash is set to fetch it first (qFlipper with ``CC_QFLIPPER_AUTOFETCH``, on
     #: Windows).
     tool_found: bool | str | None
+    #: What its flash does with a serial port (``flash_backends.Backend.port``): "handed",
+    #: "freed" or "none". Empty where the file cannot be read.
+    port: str
     #: Where its file comes from: "release", "pinned", "yours" or "none".
     file: str
     #: Each board of the profile, as ``{"name", "chip"}``.
@@ -249,7 +252,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
     if profile is None:
         return Row(id=path.stem, name=name, cat=_category(name), backend="", label="", danger="",
                    reason=UNREADABLE, why="unreadable", key="", tool="", tool_found=None,
-                   file="none", boards=())
+                   port="", file="none", boards=())
     backend = str(profile.get("backend") or "esptool").strip().lower()
     # A name the app has no record of is its own label, with no tool the app could name.
     record = BACKENDS.get(backend) or Backend(backend)
@@ -267,6 +270,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
         key=key,
         tool=record.tool,
         tool_found=found,
+        port=record.port,
         file="none" if why in _NO_FILE else _FILE_OF.get(str(profile.get("resolver")), "none"),
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),

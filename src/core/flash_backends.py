@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
+from typing import Literal
 
 from src.core import firmware_file
 
@@ -28,15 +29,20 @@ class Backend:
     #: Whether the workspace offers it. A backend that no board has shown working is not
     #: offered, so that opening one after a bench session is this one value.
     offered: bool = False
+    #: What a flash does with the serial port it is named: "handed" to the tool; "freed", not
+    #: handed, but the app lets go of its own connection on it first; "none", where the tool
+    #: finds its board itself or nothing is started, so a port is not needed and left alone.
+    port: Literal["handed", "freed", "none"] = "handed"
 
 
-_SD = Backend("SD card image")
+_SD = Backend("SD card image", port="none")
 
 BACKENDS: dict[str, Backend] = {
     "esptool": Backend("esptool bundled", offered=True),
     "qflipper": Backend("qFlipper", "the qFlipper app",
-                        takes=frozenset({firmware_file.FLIPPER_PACKAGE}), offered=True),
-    "adb": Backend("adb", "Android platform-tools (adb)"),
+                        takes=frozenset({firmware_file.FLIPPER_PACKAGE}), offered=True,
+                        port="freed"),
+    "adb": Backend("adb", "Android platform-tools (adb)", port="none"),
     "sd": _SD,
     "sd-image": _SD,
     "rtl8720": Backend("Realtek ImageTool", "the Realtek AmebaD ImageTool", offered=True),
@@ -44,9 +50,10 @@ BACKENDS: dict[str, Backend] = {
                           frozenset({firmware_file.INTEL_HEX})),
     # A raw binary has no mark of its own, so a file that is known for anything is refused.
     "hackrf_spiflash": Backend("hackrf_spiflash", "the hackrf tools", ("hackrf_spiflash",),
-                               frozenset({firmware_file.UNKNOWN})),
-    "dfu": Backend("dfu-util", "dfu-util", ("dfu-util",), frozenset({firmware_file.DFUSE})),
-    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2})),
+                               frozenset({firmware_file.UNKNOWN}), port="none"),
+    "dfu": Backend("dfu-util", "dfu-util", ("dfu-util",), frozenset({firmware_file.DFUSE}),
+                   port="none"),
+    "uf2": Backend("A UF2 bootloader", takes=frozenset({firmware_file.UF2}), port="none"),
     "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
                        frozenset({firmware_file.NRF_DFU_PACKAGE})),
 }

@@ -124,7 +124,8 @@ def test_a_profile_file_that_cannot_be_read_is_one_row_that_says_so(tmp_path, mo
     for stem in CANNOT_BE_READ:
         assert by_name[stem] == Row(
             id=stem, name=stem, cat="Other", backend="", label="", danger="", reason=UNREADABLE,
-            why="unreadable", key="", tool="", tool_found=None, file="none", boards=()), stem
+            why="unreadable", key="", tool="", tool_found=None, port="", file="none",
+            boards=()), stem
 
 
 def test_a_profile_file_that_cannot_be_read_is_grouped_by_the_name_it_is_listed_under(
@@ -225,6 +226,7 @@ def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found():
     for row in with_none.values():
         assert row.tool == BACKENDS[row.backend].tool
         assert row.label == BACKENDS[row.backend].label
+        assert row.port == BACKENDS[row.backend].port
 
 
 @pytest.mark.parametrize("there, gone", [("rtl8720", "flipper_momentum"),
@@ -265,7 +267,7 @@ def test_a_row_as_data_has_every_field_a_route_sends():
     data = row.as_dict()
 
     assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "why",
-                          "key", "tool", "tool_found", "file", "boards"]
+                          "key", "tool", "tool_found", "port", "file", "boards"]
     assert data["id"] == "marauder" and data["tool_found"] is None
     assert json.loads(json.dumps(data))["boards"][0] == {"name": row.boards[0]["name"],
                                                          "chip": row.boards[0]["chip"]}
