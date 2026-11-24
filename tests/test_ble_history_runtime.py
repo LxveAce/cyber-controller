@@ -39,8 +39,7 @@ def _submit(rt, n):
 
 
 def _submit_many(sink, n):
-    """Submit *n* valid addressed facts, varying the MAC across two octets so counts past 255 stay
-    well-formed. Used to flood past the memory retention cap so the oldest positions are evicted."""
+    """Vary two MAC octets so addresses stay valid beyond 255 rows."""
     for i in range(n):
         mac = f"aa:bb:cc:dd:{(i >> 8) & 0xff:02x}:{i & 0xff:02x}"
         fact = project_addressed(
