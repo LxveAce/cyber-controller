@@ -1380,6 +1380,24 @@ def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room
     assert trail.verify_integrity() == (True, -1)
 
 
+def test_a_log_that_a_refused_move_left_full_says_it_is_full_and_not_that_a_file_is_held(
+        path, monkeypatch):
+    trail = AuditTrail(path, max_bytes=2000, kept_files=3)
+    for number in range(20):
+        trail.record("flash", {"n": number})
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, "audit-trail.1.jsonl")
+        for number in range(40):
+            if not written_or_counted(trail, "flash", {"held": number})[0]:
+                break
+        # The file before the held one was moved, and took the last place.
+        assert (trail.held, path.with_name("audit-trail.3.jsonl").exists()) == (True, True)
+
+        assert written_or_counted(trail, "flash", {"held": "after"}) == (False, True)
+        assert (trail.full, trail.held) == (True, False)
+        assert trail.verify_integrity() == (True, -1)
+
+
 def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeypatch, caplog):
     trail = small(path)
     trail.record("app_start")

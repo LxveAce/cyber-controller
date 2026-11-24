@@ -847,3 +847,19 @@ def test_a_crack_that_recovers_a_key_shown_beside_the_capture_shows_each_key_onc
         assert shown.state()["other_key_rows"] == 1
     assert again.get(key).to_dict() == store.get(key).to_dict(), "a row was merged at the start"
     assert again.get(key).times_seen == first["times_seen"]
+
+
+def test_keys_that_are_bytes_and_differ_only_in_their_bytes_are_each_kept_over_a_crack(
+        tmp_path):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="", password_hex="00ff").to_dict()
+    path.write_text(json.dumps([first, {**first, "password_hex": "0102"}]), encoding="utf-8")
+    store = CaptureStore(persist_path=str(path))
+    key = _capture(1).key
+
+    store.mark_cracked(key, "", password_hex="0a0b")
+
+    for shown in (store, CaptureStore(persist_path=str(path))):
+        assert (shown.get(key).password, shown.get(key).password_hex) == ("", "0a0b")
+        assert [(other["password"], other["password_hex"]) for other in shown.other_keys(key)
+                ] == [("", "0102"), ("", "00ff")]
