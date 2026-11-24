@@ -89,7 +89,8 @@ def case(title: str, wrong: str, home: Path, workspace: bool) -> None:
     if wrong != "nowindow":
         show_window(title)
     if wrong == "error":
-        logging.getLogger("src.core.something").error("a thing went wrong")
+        for number in range(1, 22):
+            logging.getLogger("src.core.something").error("a thing went wrong, %d", number)
     if wrong == "werkzeug":
         logging.getLogger("werkzeug").info(
             '127.0.0.1 - - [12/Nov/2026 12:00:00] "GET /static/reform.js HTTP/1.1" 200 -')
