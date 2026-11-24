@@ -1663,10 +1663,9 @@ def create_app(
         from src.core import crack_pipeline
         out = []
         for c in capture_store.all():
-            # "crackable from here" = a retrieved local .pcap OR an inline PMKID line; a capture still on
-            # a device's SD (path we can't read) can't be run yet, and the UI shouldn't pretend otherwise.
-            crackable = bool((c.pcap_path and os.path.isfile(c.pcap_path))
-                             or crack_pipeline.hashline_from_capture(c))
+            # Only inline data is usable here. Looking up a board-supplied path can
+            # authenticate this computer to a host the board chose.
+            crackable = bool(crack_pipeline.hashline_from_capture(c))
             out.append({
                 "key": c.key,
                 "ssid": c.ssid or "",
