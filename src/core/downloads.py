@@ -205,6 +205,13 @@ def not_copied(name: str, reason: str) -> str:
             f"{reason}.")
 
 
+def not_read(name: str, reason: str) -> str:
+    """The words for a file kept on this computer that its disk does not give: one that is gone,
+    that another program holds, or that cannot be opened or unpacked."""
+    return (f"Nothing was written. {name} kept on this computer could not be read. The system "
+            f"said: {reason}.")
+
+
 def folder() -> str:
     """The folder downloads are kept in: ``downloads`` in the app's own folder. It is made on
     first use, for the person's account only."""
