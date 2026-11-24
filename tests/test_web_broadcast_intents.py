@@ -1079,7 +1079,8 @@ def test_a_safe_intent_is_recorded_for_every_board_as_not_offensive(ws):
     assert send(ws, "find_aps", signature=shown(ws, "find_aps")).status_code == 200
 
     assert [(record["port"], record["command"], record["offensive"], record["boards"])
-            for record in records(ws)] == [("COM7", "scanall", False, 2), ("COM8", "scanap", False, 2)]
+            for record in records(ws)] == [
+        ("COM7", "scanall", False, 2), ("COM8", "scanap", False, 2)]
 
 
 def test_an_intent_that_wrote_nothing_is_not_recorded(ws):
@@ -1124,6 +1125,7 @@ def test_a_board_written_to_is_recorded_after_a_board_that_was_cut_off(ws):
     answer = send(ws, "deauth_all", signature=signature, confirm=True)
 
     assert [result["status"] for result in answer.get_json()["results"]] == ["failed", "sent"]
+    assert com8.wire == ["select -a all\n", "attack -t deauth\n"]
     assert [(record["port"], record["command"], record["status"]) for record in records(ws)] == [
         ("COM7", "select -a all", "failed"), ("COM8", "select -a all ; attack -t deauth", "sent")]
 
