@@ -14,8 +14,9 @@ from src.protocols.lxveos import LxveOSProtocol
 
 @pytest.fixture
 def still(monkeypatch):
-    """The clock the board's parser reads, handed in: it does not move."""
+    """Freeze the parser clock and skip the quiet interval."""
     monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
 
 # Captured LxveOS 0.1.0-m0 output from bare_esp32_headless.
 _STATUS = (
