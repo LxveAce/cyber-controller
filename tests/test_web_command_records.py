@@ -55,7 +55,7 @@ ENDINGS = [("every line went", 3), ("cut off after 1", 1), ("cut off after 2", 2
 @pytest.mark.parametrize("ending, went", ENDINGS, ids=[ending for ending, _went in ENDINGS])
 @pytest.mark.parametrize("at", [1, 2, 3], ids=["in line 1", "in line 2", "in line 3"])
 def test_no_password_of_any_line_of_a_target_action_is_in_its_record(
-        ws, monkeypatch, at, ending, went):
+        ws, monkeypatch, at, ending, went):  # noqa: F811
     sent, kept = three_lines(monkeypatch, at)
     conn = ws.board()
     ws.start()
@@ -79,7 +79,7 @@ def test_no_password_of_any_line_of_a_target_action_is_in_its_record(
 
 
 def test_a_password_in_the_first_line_is_cut_where_it_starts_to_the_end_of_its_line(
-        ws, monkeypatch):
+        ws, monkeypatch):  # noqa: F811
     # Passwords can contain spaces. Redaction stops at the line break so the next command
     # survives.
     with_table(monkeypatch, TargetAction("Join", "channel -s 6", "Join this network",
@@ -98,7 +98,7 @@ def test_a_password_in_the_first_line_is_cut_where_it_starts_to_the_end_of_its_l
     assert "hunter" not in str(ws.audit.records) and "two" not in str(ws.audit.records)
 
 
-def test_a_command_of_one_line_with_no_password_is_recorded_as_before(ws):
+def test_a_command_of_one_line_with_no_password_is_recorded_as_before(ws):  # noqa: F811
     ws.board()
     ws.start()
 
@@ -109,7 +109,8 @@ def test_a_command_of_one_line_with_no_password_is_recorded_as_before(ws):
         ("ip", "127.0.0.1"), ("command", "led -p rainbow"), ("user", "admin"), ("port", "COM7")]
 
 
-def test_a_target_action_of_one_line_with_no_password_is_recorded_as_before(ws, monkeypatch):
+def test_a_target_action_of_one_line_with_no_password_is_recorded_as_before(
+        ws, monkeypatch):  # noqa: F811
     with_table(monkeypatch, TargetAction("Mark", "select -a {index}", "Mark this network",
                                          ActionCategory.UTILITY))
     ws.board()
@@ -130,7 +131,7 @@ def test_a_target_action_of_one_line_with_no_password_is_recorded_as_before(ws, 
     (2, "select -a 3", JOINED), (1, JOINED, "select -a 3")],
     ids=["in the line not known", "in a line that went"])
 def test_a_line_the_app_is_not_sure_of_is_cleaned_as_the_lines_that_went(
-        ws, monkeypatch, at, command, not_known):
+        ws, monkeypatch, at, command, not_known):  # noqa: F811
     sent, _kept = three_lines(monkeypatch, at)
     conn = ws.board()
     ws.start()
@@ -148,7 +149,7 @@ def test_a_line_the_app_is_not_sure_of_is_cleaned_as_the_lines_that_went(
         ("not_known", not_known), ("secret_removed", True)]
 
 
-def test_an_intent_s_record_with_no_password_is_as_before(ws):
+def test_an_intent_s_record_with_no_password_is_as_before(ws):  # noqa: F811
     conn = ws.board()
     ws.start()
     [signature] = [intent["signature"] for intent in ws.client.get("/api/broadcast/intents")
