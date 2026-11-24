@@ -55,6 +55,10 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - STOP ALL pressed again while an earlier one is still being sent to a board sends that board nothing more and says "STOP ALL is already being sent to COM7." Every other board of the request is sent it as before.
 - An intent that fails in the app part way says for each board that the app cannot tell which commands reached it, and records each one. It used to end in an error with no words and no record.
 - The activity log says an intent went to "one of several boards" only when it went to more than one, and says "Tried to send" when the app did not see the write end.
+- An LxveOS board's arm gate in the workspace, through `/api/arm`: ask the board for a code, send the number you typed, ask its state, disarm it, and read what it last said of its gate in words. The app never fills in the code and keeps it in no answer, record or log. Disarm is never refused by the limit on requests, and a disarm pressed again while one is on its way sends nothing more and says so. A board that does not answer is said not to have, with what to do when it is locked.
+- Each arm step sent to a board is in the activity log, with the port, the step and whether the board answered, never the code.
+- `/api/safety-state` names each connected board that says it is armed or waits for its code, in `armed_boards`, and each attack the app saw start on a board and not stop, in `still_running`. Either makes it say ARMED. A disarm does not end such an attack.
+- Confirming an attack to an LxveOS board that is not armed says what the board last said of its gate and that it refuses attacks until it is armed. The attack is still sent once it is confirmed: the board is the gate.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -248,6 +252,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - ESP32 Marauder: Deauth Client is now Deauth Client's AP, and says that it disconnects every client of the client's access point. Marauder deauths by access point, not by client.
 - Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
 - LxveOS: `evilportal stop` and `badble stop` are sent without a confirmation. Each was read as the attack it stops, and a person was asked to confirm a stop as if it were one.
+- LxveOS: a code reads as lapsed 30 seconds after it was asked for, and ARMED as old 2 minutes after the board was armed or last sent an attack, though the board keeps saying pending and armed until a command finds them over. Asking the board its state used to keep a dead code waiting and an idle board ARMED for good.
 
 ## [2.0.1] — 2026-09-04
 
