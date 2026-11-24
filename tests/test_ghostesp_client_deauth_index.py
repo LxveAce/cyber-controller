@@ -81,7 +81,6 @@ def test_single_line_scan_results_give_the_position_too():
 def test_clearing_the_access_point_list_forgets_the_positions():
     proto = GhostESPProtocol()
     _parse(proto, _ap(3))
-    proto.flush()
     proto.reset_scan_index()
     client = _parse(proto, _station(0))[-1]
     assert "index" not in client.data
