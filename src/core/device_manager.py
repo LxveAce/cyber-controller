@@ -486,7 +486,7 @@ class DeviceManager:
             conn.connect()
 
             to_close: SerialConnection | None = None
-            removed = False
+            removed = moved = False
             with self._lock:
                 dev = self._devices.get(port)
                 if dev is None:
@@ -500,10 +500,14 @@ class DeviceManager:
                     dev.connected = True
                     if owner:
                         self._conn_owners.setdefault(port, set()).add(owner)
+                    # A firmware set while the port opened found no connection to move.
+                    moved = (dev.firmware or "") != fw
             if to_close is not None:
                 to_close.disconnect()  # outside the lock (disconnect joins the reader thread)
             if removed:
                 raise KeyError(f"Device on port {port} was removed during connect")
+            if moved:
+                self._follow(port)
             # Notify the hub once per new connection, outside the state lock.
             self._fire_conn_opened(port, conn)
             return conn
