@@ -518,8 +518,8 @@ def test_a_report_is_saved_only_at_this_computer(rig, ring, environ_base, header
 # -- how long a report is held ------------------------------------------------------------------
 
 class Clock:
-    def __init__(self):
-        self.now = 1000.0
+    def __init__(self, now):
+        self.now = now
 
     def __call__(self):
         return self.now
@@ -527,9 +527,52 @@ class Clock:
 
 @pytest.fixture
 def clock(monkeypatch):
-    held = Clock()
+    """The clock that counts only while the computer is awake. ``clock.wall`` is the clock of
+    the wall, which goes on while the computer sleeps. Each stays where it is until the test
+    moves it."""
+    held, wall = Clock(1000.0), Clock(1_800_000_000.0)
     monkeypatch.setattr(diagnostics_api, "monotonic", held)
+    monkeypatch.setattr(diagnostics_api, "time", wall)
+    held.wall = wall
     return held
+
+
+def test_a_report_out_of_time_is_gone_from_memory_when_another_is_made(clock):
+    held = diagnostics_api._Held()
+    report = diagnostics.build_report("it broke", facts={}, logs="none", known=HERE)
+    first = held.put(report)
+    clock.now += 30 * 60 + 1
+    second = held.put(report)
+    assert list(held._reports) == [second] and first != second
+
+
+def test_every_report_out_of_time_is_gone_at_once(rig, ring, clock):
+    made = rig()
+    first = made.make(note="first").get_json()["id"]
+    second = made.make(note="second").get_json()["id"]
+    clock.now += 30 * 60 + 1
+    assert given(made, second).get_json()["error"] == "gone"
+    assert given(made, first).get_json()["error"] == "gone"
+
+
+def test_a_report_is_held_for_thirty_minutes_by_the_wall_while_the_computer_slept(
+        rig, ring, clock):
+    made = rig()
+    report_id = made.make(note="it broke").get_json()["id"]
+    clock.wall.now += 30 * 60
+    assert given(made, report_id).status_code == 200
+    clock.wall.now += 3 * 60 * 60
+    assert given(made, report_id).get_json()["error"] == "gone"
+    clock.wall.now -= 3 * 60 * 60
+    assert given(made, report_id).get_json()["error"] == "gone"
+
+
+def test_a_wall_clock_set_back_does_not_keep_a_report(rig, ring, clock):
+    made = rig()
+    report_id = made.make(note="it broke").get_json()["id"]
+    clock.wall.now -= 2 * 60 * 60
+    clock.now += 30 * 60 + 1
+    assert given(made, report_id).get_json()["error"] == "gone"
 
 
 def test_the_newest_four_reports_are_held_and_a_fifth_drops_the_oldest(rig, ring, clock):
