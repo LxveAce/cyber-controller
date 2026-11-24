@@ -351,7 +351,7 @@ def test_every_row_says_the_kind_of_its_reason_in_one_word():
     ("nrf802154_sniffer", "not published"), ("bluestress", "not published"),
     ("flock_you", "source only"), ("cyt_ng", "source only"),
     ("pwnagotchi", "sd card"), ("rayhunter", "own flow"),
-    ("sniffle", "not shown"), ("mayhem", "not shown"), ("rnode_nrf", "not shown"),
+    ("sniffle", "no tool"), ("mayhem", "no tool"), ("rnode_nrf", "no tool"),
     ("custom", "your file"), ("esp_at", "your file"),
     ("flipper_momentum", "no tool"), ("rtl8720", "no tool"),
 ])
@@ -373,7 +373,10 @@ def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool():
     with_none, with_all = _by_id(rows(_no_tools)), _by_id(rows(_all_tools))
 
     for pid, row in with_none.items():
-        expected = "" if row.why == "no tool" else row.why
+        expected = row.why
+        if row.why == "no tool":
+            # Its tool found, a backend no board has shown still says so.
+            expected = "" if BACKENDS[row.backend].offered else "not shown"
         assert with_all[pid].why == expected, pid
 
 
@@ -467,8 +470,9 @@ def test_an_sd_image_backend_is_said_as_an_sd_card(tmp_path, monkeypatch):
 
 def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
     """A profile that fails several checks says the first: no file, no image, source only, a
-    backend the app does not know, a backend that is not offered, a file of one's own, a missing
-    tool."""
+    backend the app does not know, an SD card or RayHunter's own flow, a file of one's own, a
+    missing tool, and last a backend no board has shown, the one reason the request's word
+    passes."""
     not_fixed = {"resolver": "github_release",
                  "resolver_params": {"api_url": "https://api.github.com/repos/<o>/r"}}
     source_only = {"resolver": "github_release",
@@ -482,7 +486,12 @@ def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
                    b={**source_only, "resolver": "local", "backend": "qflipper"},
                    c={"resolver": "local", "backend": "qflipper"},
                    d={"resolver": "github_release", "resolver_params": {"api_url": LATEST},
-                      "backend": "qflipper"})
+                      "backend": "qflipper"},
+                   g={"resolver": "local", "backend": "cc2538_bsl"},
+                   h={"resolver": "github_release", "resolver_params": {"api_url": LATEST},
+                      "backend": "cc2538_bsl"},
+                   i={"resolver": "github_release", "resolver_params": {"api_url": LATEST},
+                      "backend": "uf2"})
     no_tool = _by_id(rows(_no_tools))
 
     assert built["raspyjack"].why == "not published"
@@ -493,6 +502,9 @@ def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
     assert built["b"].why == "source only"
     assert (built["c"].why, no_tool["c"].why) == ("your file", "your file")
     assert (built["d"].why, no_tool["d"].why) == ("", "no tool")
+    assert (built["g"].why, no_tool["g"].why) == ("your file", "your file")
+    assert (built["h"].why, no_tool["h"].why) == ("not shown", "no tool")
+    assert (built["i"].why, no_tool["i"].why) == ("not shown", "not shown")
 
 
 # -- the words ---------------------------------------------------------------------------------
@@ -502,16 +514,26 @@ def _not_shown(tool):
             "not offer it. The app can get its file and the command ready.")
 
 
-@pytest.mark.parametrize("pid, tool", [
+NOT_SHOWN_TOOLS = pytest.mark.parametrize("pid, tool", [
     ("sniffle", "cc2538-bsl"), ("zstack_coordinator", "cc2538-bsl"),
     ("catsniffer", "cc2538-bsl"), ("mayhem", "the hackrf tools"),
     ("whad_butterfly", "adafruit-nrfutil"), ("rnode_nrf", "adafruit-nrfutil"),
 ])
-def test_a_firmware_whose_tool_no_board_has_shown_says_so_with_its_tool(pid, tool):
-    for tools in (_no_tools, _all_tools):
-        row = _by_id(rows(tools))[pid]
 
-        assert (row.why, row.reason, row.tool) == ("not shown", _not_shown(tool), tool)
+
+@NOT_SHOWN_TOOLS
+def test_a_firmware_whose_tool_no_board_has_shown_says_so_with_its_tool(pid, tool):
+    row = _by_id(rows(_all_tools))[pid]
+
+    assert (row.why, row.reason, row.tool) == ("not shown", _not_shown(tool), tool)
+
+
+@NOT_SHOWN_TOOLS
+def test_a_firmware_no_board_has_shown_says_first_that_its_tool_is_not_here(pid, tool):
+    row = _by_id(rows(_no_tools))[pid]
+
+    assert (row.why, row.tool, row.tool_found) == ("no tool", tool, False)
+    assert row.reason == f"Needs {tool}, which was not found on this computer."
 
 
 def test_a_backend_with_no_tool_of_its_own_is_said_as_what_it_does(tmp_path, monkeypatch):

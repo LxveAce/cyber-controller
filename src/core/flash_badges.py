@@ -130,13 +130,16 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
         return "source only", reason, ""
     if backend not in BACKENDS:
         return "unknown tool", UNKNOWN_TOOL, ""
-    if not record.offered:
-        why, reason = _NOT_IN_WORKSPACE.get(backend, ("not shown", _not_shown(record)))
+    if backend in _NOT_IN_WORKSPACE:
+        why, reason = _NOT_IN_WORKSPACE[backend]
         return why, reason, ""
     if profile.get("resolver") == "local":
         return "your file", YOUR_FILE, ""
     if found is False:
         return "no tool", _not_found(backend, record), ""
+    # Last, because the request's word passes this reason and no other.
+    if not record.offered:
+        return "not shown", _not_shown(record), ""
     return "", "", ""
 
 

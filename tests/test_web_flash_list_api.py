@@ -314,10 +314,14 @@ def _one_of_each_why(tools):
     return chosen
 
 
+def _only_tools_no_board_has_shown(backend):
+    return backend in ("cc2538_bsl", "hackrf_spiflash", "nrf_dfu")
+
+
 def test_a_row_of_each_kind_of_reason_is_refused_with_the_words_of_the_list(monkeypatch):
-    made = _Rig(monkeypatch, _no_tools)
+    made = _Rig(monkeypatch, _only_tools_no_board_has_shown)
     try:
-        chosen = _one_of_each_why(_no_tools)
+        chosen = _one_of_each_why(_only_tools_no_board_has_shown)
         assert set(chosen) == {"not published", "source only", "no image", "sd card", "own flow",
                                "not shown", "your file", "no tool"}
         for row in chosen.values():
@@ -408,7 +412,7 @@ def test_another_spelling_of_a_refused_firmware_is_no_profile(monkeypatch, unlim
     made = _Rig(monkeypatch, tools)
     try:
         chosen = _one_of_each_why(tools)
-        assert len(chosen) == (8 if tools is _no_tools else 7)
+        assert len(chosen) == 7
         for row in chosen.values():
             for how, spelled in _other_spellings(row).items():
                 assert spelled not in flash_badges.profiles(), (row.name, how)
@@ -493,12 +497,11 @@ def unlimited(monkeypatch):
     monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: True)
 
 
-@MACHINES
-def test_a_firmware_no_board_has_shown_is_refused_without_the_word(monkeypatch, unlimited, tools):
-    made = _Rig(monkeypatch, tools)
+def test_a_firmware_no_board_has_shown_is_refused_without_the_word(monkeypatch, unlimited):
+    made = _Rig(monkeypatch, _all_tools)
     try:
-        assert {row.name for row in _not_shown(tools)} == NOT_SHOWN
-        for row in _not_shown(tools):
+        assert {row.name for row in _not_shown()} == NOT_SHOWN
+        for row in _not_shown():
             answer = _post(made, port=PORT, profile_id=row.name)
 
             assert answer.status_code == 409, row.name
@@ -510,12 +513,10 @@ def test_a_firmware_no_board_has_shown_is_refused_without_the_word(monkeypatch, 
         made.close()
 
 
-@MACHINES
-def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypatch, unlimited,
-                                                                       tools):
-    made = _Rig(monkeypatch, tools)
+def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypatch, unlimited):
+    made = _Rig(monkeypatch, _all_tools)
     try:
-        names = [row.name for row in _not_shown(tools)]
+        names = [row.name for row in _not_shown()]
         answers = [_post(made, port=PORT, profile_id=name, unproven=True) for name in names]
     finally:
         made.close()
@@ -534,6 +535,32 @@ def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypat
     assert sorted(payload["profile"] for payload in done) == sorted(names)
     assert all(payload["success"] is True and payload["message"] == "Flash complete"
                for payload in done)
+
+
+TOOL_OF = {"CatSniffer V3 (multiprotocol sniffer)": "cc2538-bsl",
+           "Sniffle — BLE 4.x/5.x Sniffer (NCC Group)": "cc2538-bsl",
+           "Z-Stack 3.x Coordinator (CC2652/CC1352)": "cc2538-bsl",
+           PORTAPACK: "the hackrf tools",
+           "RNode Firmware (nRF52)": "adafruit-nrfutil", "WHAD ButteRFly": "adafruit-nrfutil"}
+
+
+@pytest.mark.parametrize("word", [{}, {"unproven": True}], ids=["without the word", "with it"])
+def test_a_firmware_no_board_has_shown_whose_tool_is_not_here_is_refused(monkeypatch, unlimited,
+                                                                         word):
+    made = _Rig(monkeypatch, _no_tools)
+    try:
+        answers = {name: _post(made, port=PORT, profile_id=name, **word) for name in TOOL_OF}
+    finally:
+        made.close()
+
+    assert set(TOOL_OF) == NOT_SHOWN
+    for name, answer in answers.items():
+        assert answer.status_code == 409, (name, answer.get_json())
+        assert answer.get_json() == {
+            "error": f"Needs {TOOL_OF[name]}, which was not found on this computer.",
+            "why": "no tool", "key": ""}
+    assert made.nothing_left()
+    assert made.events == []
 
 
 def test_a_firmware_no_board_has_shown_is_flashed_with_its_mode_and_build(rig):
