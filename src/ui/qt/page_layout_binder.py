@@ -18,7 +18,7 @@ class PageLayoutBinder:
         if bus is not None:
             for t in ("target.added", "target.updated", "target.removed", "target.cleared"):
                 bus.subscribe(t, self._on_target_event)
-            for t in ("capture.added", "capture.removed", "capture.cleared", "capture.cracked"):
+            for t in ("capture.added", "capture.removed", "capture.cracked"):
                 bus.subscribe(t, self._on_capture_event)
         # Publish the initial posture and subsequent changes for display only. Sending still
         # requires classification and any applicable arm checks.

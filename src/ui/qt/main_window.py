@@ -400,7 +400,7 @@ class CyberControllerWindow(QMainWindow):
         # Target and capture counts arrive on the bus. The sidebar refresh supplies the device
         # count.
         for _evt in ("target.added", "target.updated", "target.removed", "target.cleared",
-                     "capture.added", "capture.removed", "capture.cleared", "capture.cracked"):
+                     "capture.added", "capture.removed", "capture.cracked"):
             self._bus.subscribe(_evt, self._refresh_home_summary)
         self._refresh_home_summary()
 
