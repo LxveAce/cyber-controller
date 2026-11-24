@@ -127,6 +127,16 @@ def test_a_profile_file_that_cannot_be_read_is_one_row_that_says_so(tmp_path, mo
             why="unreadable", key="", tool="", tool_found=None, file="none", boards=()), stem
 
 
+def test_a_profile_file_that_cannot_be_read_is_grouped_by_the_name_it_is_listed_under(
+        tmp_path, monkeypatch):
+    (tmp_path / "meshtastic.json").write_text("{ not json", encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+
+    (row,) = rows(_all_tools)
+
+    assert (row.name, row.cat, row.why) == ("meshtastic", "Mesh / LoRa", "unreadable")
+
+
 def test_the_list_is_made_of_the_profiles_it_is_handed(tmp_path, monkeypatch):
     for stem, name in (("a", "Meshtastic"), ("b", "ESP32 Marauder")):
         (tmp_path / f"{stem}.json").write_text(json.dumps({"id": stem, "name": name}),
@@ -663,7 +673,13 @@ def test_a_profile_that_names_its_own_program_is_looked_for_as_its_flash_looks(
     the names of the record. The list looks the same way for that profile, and asks the check of
     the backend once for the profiles that name none."""
     found = {"my-nrfutil": "/opt/my-nrfutil"}
-    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: found.get(name))
+
+    def which(name, *_args, **_kwargs):
+        if not isinstance(name, str):
+            raise TypeError("as shutil.which, a name that is no text is refused")
+        return found.get(name)
+
+    monkeypatch.setattr(shutil, "which", which)
     monkeypatch.setitem(BACKENDS, "nrf_dfu",
                         dataclasses.replace(BACKENDS["nrf_dfu"], offered=True))
     github = {"resolver": "github_release", "resolver_params": {"api_url": LATEST}}
