@@ -380,6 +380,19 @@ def test_an_ipv4_address_at_the_end_of_what_is_no_ipv6_address_goes_alone(text, 
     check(text, Known(), out, {"address": 1})
 
 
+@pytest.mark.parametrize("around", AROUND)
+@pytest.mark.parametrize("address", ["::ffff:127.0.0.1", "::FFFF:0.0.0.0",
+                                     "0:0:0:0:0:ffff:127.0.0.1", "::ffff:127.0.0.1%eth0"])
+def test_an_address_that_carries_a_loopback_or_unspecified_ipv4_address_stays(address, around):
+    check(around.format(address), Known(), around.format(address), {})
+
+
+@pytest.mark.parametrize("address", ["::ffff:192.0.2.1", "::127.0.0.1", "::10.0.0.1",
+                                     "2001:db8::127.0.0.1", "64:ff9b::0.0.0.0"])
+def test_every_other_address_with_an_ipv4_tail_goes(address):
+    check(f"from {address} at 14:05:09", Known(), "from <address> at 14:05:09", {"address": 1})
+
+
 def test_a_crack_key_handed_in_as_a_secret_is_one_mark():
     check("KEY RECOVERED for HomeNet: hunter2", Known(secrets=("hunter2",)),
           "KEY RECOVERED for HomeNet: <secret>", {"secret": 1})
