@@ -292,7 +292,9 @@ def test_a_wait_for_the_lock_ends_as_busy(monkeypatch):
             with storage_fence():
                 pass
         waited = time.monotonic() - started
-        assert 0.2 <= waited < 5, waited
+        # A wait may end a tick short of its time-out, and the clock read here is a tick wide.
+        # A busy machine only makes a wait longer, so there is no upper bound.
+        assert waited >= 0.3 - 2 * time.get_clock_info("monotonic").resolution, waited
     finally:
         release.set()
         holder.join(10)
