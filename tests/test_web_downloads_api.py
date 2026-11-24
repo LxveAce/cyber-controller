@@ -337,6 +337,14 @@ def test_a_name_in_other_letters_is_held_as_the_file_it_names_on_windows(monkeyp
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reads a name in any case")
+def test_a_download_named_in_other_letters_takes_the_hold_of_the_same_file_on_windows():
+    """Two releases can name one file in other letters, and a flash holds the file by the name
+    its download gives it."""
+    with flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin")):
+        assert flash_core._path_lock(os.path.join(downloads.folder(), "FW.BIN")).locked()
+
+
 def a_volume_that_ignores_case(monkeypatch) -> None:
     """A volume that opens a file by its name in other letters, on a system whose own rule for
     names does not say so: macOS on its own volume, Linux on exFAT. The system's rule is stood
