@@ -89,6 +89,7 @@ class Rig:
                                    lifecycle=self.scope, clock=clock)
         self.app.config["cc_hub"] = self.hub
         self.events = []
+        self.sio = sio
         sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
         self.client = self.app.test_client()
         with self.client.session_transaction() as session:
@@ -570,6 +571,32 @@ def test_a_send_that_makes_room_says_which_message_went_before_it_goes_out(rig):
     assert mesh_events(rig) == [
         ("mesh_message_dropped", {"port": PORT, "id": oldest["id"], "dropped": 1}),
         ("mesh_message", {"port": PORT, "message": sent})]
+
+
+def test_a_page_that_cannot_be_told_of_a_message_that_went_changes_no_answer_and_no_event(rig):
+    conn = rig.ready()
+    rig.store.limit = 1
+    rig.store.heard(an_event(port=PORT, packet_id=1))
+
+    def emit(name, payload=None, **_how):
+        if name == "mesh_message_dropped":
+            raise RuntimeError("the socket is gone")
+        rig.events.append((name, payload))
+
+    rig.sio.emit = emit
+    response = rig.send(text="it went")
+    assert response.status_code == 200
+    r = response.get_json()
+    assert (r["state"], r["words"]) == ("sent", SENT)
+    assert went_out(rig)["text"] == "it went"
+    assert rig.store.messages(PORT)["messages"] == [r["message"]]
+    assert rig.records.made == [("mesh_message_sent", {
+        "user": "admin", "port": PORT, "channel": 0, "direct": False, "state": "sent"})]
+    conn.feed(a_text("came in", packet_id=9))
+    (arrived,) = rig.store.messages(PORT)["messages"]
+    assert arrived["text"] == "came in"
+    assert mesh_events(rig) == [("mesh_message", {"port": PORT, "message": r["message"]}),
+                                ("mesh_message", {"port": PORT, "message": arrived})]
 
 
 def test_a_message_that_went_out_goes_out_as_an_event_and_a_refused_one_does_not(rig):

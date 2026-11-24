@@ -1,11 +1,13 @@
 """Messages of a Meshtastic node: those that came in and those the person sent.
 
-Kept in memory, per port, for as long as the app runs. Nothing is written to disk, to the
-activity log or to the server's log, and no log line or exception carries a message's text.
+Kept in memory, per port, for as long as the app runs. Nothing is written to disk or to the
+activity log. The server's log hears only of a listener that failed, by its port and the kind of
+its failure, and no log line or exception carries a message's text.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -16,6 +18,7 @@ from src.core.device_manager import Origin, PortGated, SendRefused
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
+log = logging.getLogger(__name__)
 
 @dataclass
 class _Port:
@@ -31,7 +34,7 @@ class MeshMessages:
     Anybody on the mesh can send, so a list at its limit keeps what is new and lets its oldest
     record go, by the order the records were kept, and counts what went. :attr:`on_dropped` is
     told of each record that went, with its port, its id and the count of the port, after the
-    list has let go of its lock."""
+    list has let go of its lock. A listener that fails changes nothing of what was kept."""
 
     def __init__(self, limit: int = 1000, clock: Callable[[], float] = time.time) -> None:
         self.limit = limit
@@ -109,7 +112,12 @@ class MeshMessages:
             held.records.append(record)
             dropped = held.dropped
         if gone is not None:
-            self.on_dropped(record["port"], gone["id"], dropped)
+            try:
+                self.on_dropped(record["port"], gone["id"], dropped)
+            except Exception as failure:
+                # A send was written before it was kept: an error now would invite a second send.
+                log.warning("Telling of a message that went from the list of %s failed (%s)",
+                            record["port"], type(failure).__name__)
         return dict(record)
 
 

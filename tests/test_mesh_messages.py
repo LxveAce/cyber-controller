@@ -300,6 +300,24 @@ def test_a_store_that_nobody_listens_to_lets_messages_go_all_the_same():
     assert store.messages(PORT)["dropped"] == 1
 
 
+def a_listener_that_fails(*_told):
+    raise RuntimeError("the page went away")
+
+
+def test_a_listener_that_fails_changes_nothing_of_what_was_kept_and_logs_no_text(caplog):
+    caplog.set_level("DEBUG")
+    store = a_store(limit=1)
+    store.on_dropped = a_listener_that_fails
+    store.heard(an_event(packet_id=1, text="a private sentence"))
+    kept = store.heard(an_event(packet_id=2, text="a private sentence"))
+    assert kept is not None and kept["text"] == "a private sentence"
+    seen = store.messages(PORT)
+    assert (seen["messages"], seen["dropped"]) == ([kept], 1)
+    assert [r.getMessage() for r in caplog.records] == [
+        f"Telling of a message that went from the list of {PORT} failed (RuntimeError)"]
+    assert "a private sentence" not in caplog.text and "went away" not in caplog.text
+
+
 def test_a_message_that_is_there_is_deleted_and_the_others_stay():
     store = a_store()
     first, second, third = (store.heard(an_event(packet_id=n)) for n in (1, 2, 3))
@@ -542,6 +560,18 @@ def test_at_the_limit_a_send_goes_out_is_kept_and_the_oldest_goes():
     seen = rig.store.messages(PORT)
     assert seen["messages"] == [*first[1:], {k: v for k, v in done.items() if k != "words"}]
     assert (seen["kept"], seen["dropped"]) == (3, 1)
+
+
+def test_a_send_at_the_limit_whose_listener_fails_is_answered_as_sent_and_kept():
+    rig = a_rig(limit=1)
+    rig.store.heard(an_event())
+    rig.store.on_dropped = a_listener_that_fails
+    done = rig.send("it went")
+    assert (done["state"], done["words"]) == (
+        "sent", "Sent to the node. The mesh does not confirm delivery.")
+    assert what_went_out(rig)["data"][2] == (mp.WT_LEN, b"it went")
+    assert rig.store.messages(PORT)["messages"] == [
+        {k: v for k, v in done.items() if k != "words"}]
 
 
 def a_full_rig(**kw) -> Rig:
