@@ -297,9 +297,51 @@ def _alone(name: str) -> str:
             + (r"(?!\w)" if _word(name, len(name) - 1) else ""))
 
 
-#: A private key block to its END line, or, cut off, to the end of the text.
-_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-                          r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|.*)", re.DOTALL)
+#: The BEGIN line of a private key, to the end of its line. An armored key's ends in ``BLOCK``.
+_KEY_BEGIN = re.compile(r"(?P<head>-----BEGIN [A-Z ]*PRIVATE KEY(?P<armored> BLOCK)?-----)"
+                        r"[^\r\n]*")
+_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+#: The lines of a key, each with the line end before it: CRLF, CR or LF (RFC 7468, section 3).
+#: A header is ``Name: value`` and goes on over the lines after it that start with a blank (RFC
+#: 1421, section 4.6). A line of data holds only base64's letters, with blanks at its ends.
+_EOL = r"(?:\r\n|\r|\n)"
+_KEY_HEADER = re.compile(rf"{_EOL}(?P<name>[A-Za-z][A-Za-z0-9-]*):[^\r\n]*")
+_KEY_FOLDED = re.compile(rf"{_EOL}[ \t]+\S[^\r\n]*")
+_KEY_BLANK = re.compile(rf"{_EOL}[ \t]*(?![^\r\n])")
+_KEY_DATA = re.compile(rf"{_EOL}[ \t]*[A-Za-z0-9+/=]+[ \t]*(?![^\r\n])")
+
+
+def _private_keys(text: str) -> Iterator[Found]:
+    """Each private key: to its END line, or, where none follows, to where its lines end. The
+    END line is looked for again only once the keys have passed the one found, so a text of many
+    keys is read once."""
+    end = _KEY_END.search(text)
+    at = 0
+    while begin := _KEY_BEGIN.search(text, at):
+        if end and end.start() < begin.end("head"):
+            end = _KEY_END.search(text, begin.end("head"))
+        at = end.end() if end else _cut_off(text, begin)
+        yield begin.start(), at, "<private-key>", "private-key"
+
+
+def _cut_off(text: str, begin: re.Match[str]) -> int:
+    """Where a private key with no END line ends: after its BEGIN line, the headers of an armored
+    or an encrypted key (whose first is ``Proc-Type``, RFC 1421 4.6.1.1), the blank lines before
+    its data (RFC 4880 6.2, RFC 7468 3) and every line of its data. A line that holds anything
+    else, or a blank line after the data, is not the key's."""
+    at = begin.end()
+    header = _KEY_HEADER.match(text, at)
+    if header and (begin["armored"] or header["name"] == "Proc-Type"):
+        while line := _KEY_HEADER.match(text, at) or _KEY_FOLDED.match(text, at):
+            at = line.end()
+    data = at
+    while blank := _KEY_BLANK.match(text, data):
+        data = blank.end()
+    if not _KEY_DATA.match(text, data):
+        return at
+    while line := _KEY_DATA.match(text, data):
+        data = line.end()
+    return data
 _GITHUB_TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")
 _AUTHORIZATION = re.compile(r"(?<![\w-])(?:Basic|Bearer)[ \t]+[A-Za-z0-9._~+/=-]+",
                             re.IGNORECASE)
@@ -314,7 +356,7 @@ _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\
 _HASH_LINE = re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")
 
 _BEFORE_NAMES: tuple[Rule, ...] = (
-    _marking("private-key", _PRIVATE_KEY),
+    _private_keys,
     _marking("github-token", _GITHUB_TOKEN),
     _marking("secret", _AUTHORIZATION),
     _marking("secret", _URL_USER),
