@@ -1014,8 +1014,7 @@ class DeviceManager:
             selection = (dev.firmware, dev.firmware_forced)
             token = object()
             self._probe_tokens[port] = token
-            ask_flipper = (wire is not None and wire.conn is conn and not dev.firmware
-                           and dev.board_type is BoardType.FLIPPER_ZERO)
+            ask_flipper = not dev.firmware and dev.board_type is BoardType.FLIPPER_ZERO
         from src.core.handshake import NOT_WRITTEN, probe_device
         from src.protocols import line_ending_for
         from src.protocols.flipper import is_cli_welcome
