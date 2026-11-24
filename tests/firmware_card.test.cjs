@@ -49,7 +49,7 @@ const NO_ANSWER = { port: 'COM9', percent: 0, done: true, success: false, wrote:
   message: 'Nothing was written. The board did not answer, so its chip is not known. Hold BOOT '
     + 'while you press Flash, and check the cable and the port.' };
 
-function page() {
+function page(answer = {}) {
   const byId = {};
   for (const id of ['fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
     byId[id] = new El();
@@ -60,7 +60,7 @@ function page() {
   const other = new El({ dataset: { profile: 'Bruce' } });
   const button = new El({ dataset: { profile: 'Marauder' } });
   const orphan = new El({ dataset: { profile: 'No Picker' } });
-  const gets = [], posts = [], notes = [], handlers = {};
+  const gets = [], posts = [], notes = [], timers = [], handlers = {};
   const context = vm.createContext({
     Array, String, Promise, encodeURIComponent,
     document: {
@@ -72,18 +72,18 @@ function page() {
     },
     window: { confirm: () => true },
     getJSON: url => { gets.push(url); return Promise.resolve({ variants: EVERY_BUILD }); },
-    postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve({}); },
+    postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve(answer); },
     appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
     socket: { on: (name, handler) => { handlers[name] = handler; } },
     notifyDesktop: (title, body) => notes.push([title, body]),
     replacePickerRows: () => {}, devicePickerRow: () => '',
-    setTimeout: () => 1, clearTimeout: () => {},
+    setTimeout: fn => timers.push(fn), clearTimeout: () => {},
   });
   vm.runInContext(source.slice(start, end), context);
   context.initFirmware();
   byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'COM9' } }) } });
-  return { context, byId, picker, other, button, orphan, gets, posts, notes,
+  return { context, byId, picker, other, button, orphan, gets, posts, notes, timers,
     log: () => byId['fw-log'].children.map(line => [line.className, line.textContent]),
     status: () => [byId['fw-status'].textContent, byId['fw-status'].style.color],
     says: message => handlers.flash_progress({ port: 'COM9', percent: 0, message }),
@@ -352,6 +352,29 @@ test('a flash with no port does not end the flash this card follows on its port'
   p.ends(COMPLETE);
   assert.deepEqual(p.status(), ['✔ Flashed and verified', 'var(--green)']);
   assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
+});
+
+// The card follows a flash by the port it sent, not by the id the route answers with. So a
+// flash with no port, which sends its events under the name it is held under, is not heard by
+// the card that started it, and 12 seconds on the card tells the person to hold BOOT. That is why
+// no tool that takes no port is offered (tests/test_flash_backends.py). When the card follows
+// a flash by its id, this test and that one change together.
+test('a card that started a flash with no port hears none of it and then tells the person to hold BOOT', async () => {
+  const p = page({ status: 'flashing', port: '', profile: 'Meshtastic', flash: '5ca1ab1e' });
+  p.button.fire('click');
+  await settle();
+  assert.deepEqual(plain(p.posts),
+    [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder', variant: '' } }]);
+  assert.equal(p.timers.length, 1, 'the card waits for the first word of its flash');
+
+  for (const event of WITH_NO_PORT) p.ends(event);
+  p.timers[0]();
+
+  assert.deepEqual(p.status(), ['No response yet — the board may not be in download mode.', 'var(--red)']);
+  assert.deepEqual(p.log().at(-1),
+    ['er', 'no progress from the flasher yet — hold BOOT and try again, or reconnect the cable.']);
+  assert.equal(p.log().some(line => line[1].includes('Copied to')), false);
+  assert.deepEqual(p.notes, []);
 });
 
 // -- the page ---------------------------------------------------------------------------------
