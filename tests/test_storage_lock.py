@@ -62,6 +62,10 @@ def _kernel():
     kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.GetProcessHandleCount.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetProcessHandleCount.restype = wintypes.BOOL
     return kernel
 
 
@@ -139,6 +143,42 @@ def test_a_refusal_that_is_not_busy_ends_the_asking_at_the_first_ask():
         _taken_once_the_holder_has_gone(unavailable, 0)
     assert not isinstance(raised.value, StorageBusy)
     assert len(asked) == 1
+
+
+def _handles_open():
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = _kernel()
+    count = wintypes.DWORD()
+    assert kernel.GetProcessHandleCount(kernel.GetCurrentProcess(), ctypes.byref(count))
+    return count.value
+
+
+def _fifty_asks_from_another_thread():
+    """How many of fifty asks without waiting were refused as busy."""
+    def ask_fifty_times():
+        refused = 0
+        for _ in range(50):
+            try:
+                _try_without_waiting()
+            except StorageBusy:
+                refused += 1
+        return refused
+    return _in_thread(ask_fifty_times)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a count of handles is a Windows measure")
+def test_asking_again_and_again_leaves_no_handle_open():
+    def one_round():
+        with storage_fence():
+            refused = _fifty_asks_from_another_thread()
+        return refused, 50 - _fifty_asks_from_another_thread()
+
+    one_round()
+    before = _handles_open()
+    assert one_round() == (50, 50), "fifty asks were refused and fifty were granted"
+    assert _handles_open() <= before, "every ask must close the handle it opened"
 
 
 def test_the_lock_is_free_again_after_the_body():
