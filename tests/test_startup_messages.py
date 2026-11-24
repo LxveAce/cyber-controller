@@ -27,7 +27,7 @@ def startup(monkeypatch):
 
     def bootstrap():
         events.append("bootstrap")
-        return (manager, *([None] * 7))
+        return (manager, *([None] * 6))
 
     log_file = SimpleNamespace(baseFilename=LOG, close=lambda: None)
     monkeypatch.setattr(app, "_setup_logging", lambda *a: log_file)

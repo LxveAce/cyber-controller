@@ -73,12 +73,13 @@ def test_list_variants_multichip_unions_all_board_chips(monkeypatch):
 
         def variants_for_chip(self, assets, chip):
             return {
-                "esp32": [{"name": "img_esp32"}],
-                "esp32s3": [{"name": "img_s3"}],
+                "esp32": [{"name": "img_esp32", "url": "u1"}],
+                "esp32s3": [{"name": "img_s3", "url": "u2"}],
             }.get(chip, [])
 
     monkeypatch.setattr(flash_engine.flash_core, "get_profile", lambda cid: FakeCore())
     prof = types.SimpleNamespace(
+        name="Marauder",
         core_id="marauder",  # any id present in flash_core.PROFILES
         chip="auto",
         boards=[{"chip": "esp32"}, {"chip": "esp32s3"}],

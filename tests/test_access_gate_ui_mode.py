@@ -139,7 +139,7 @@ def test_desktop_launch_receives_the_bootstrap_audit_trail(monkeypatch):
             pass
 
     services = (DeviceManagerStub(), object(), object(), object(),
-                object(), object(), object(), audit)
+                object(), object(), audit)
     received = {}
 
     def launch(*args, **kwargs):

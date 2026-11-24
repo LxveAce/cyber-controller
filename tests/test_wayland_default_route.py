@@ -168,7 +168,7 @@ def start(monkeypatch, *, platform, frozen, env, chooser=None, guard_imports=Tru
     monkeypatch.setattr(entry, "_acquire_instance_lock", lambda: True)
     monkeypatch.setattr(access_gate, "enforce", lambda ui: events.append(("gate", ui)) or True)
     monkeypatch.setattr(entry, "_bootstrap", lambda: events.append("bootstrap") or (
-        SimpleNamespace(shutdown=lambda: events.append("shutdown")), *([None] * 7)))
+        SimpleNamespace(shutdown=lambda: events.append("shutdown")), *([None] * 6)))
     monkeypatch.setitem(entry._LAUNCHERS, "web", lambda *a, **kw: events.append("web") or 0)
     monkeypatch.setitem(entry._LAUNCHERS, "desktop",
                         lambda *a, **kw: events.append("desktop") or 0)
