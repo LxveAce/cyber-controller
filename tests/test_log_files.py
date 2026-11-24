@@ -40,9 +40,9 @@ def made():
 
 @pytest.fixture
 def handler_in(made):
-    def make(folder, **how):
-        handler = log_files.KeptLogHandler(str(folder / "cc.log"), how.pop("file_bytes", LIMIT),
-                                           encoding="utf-8", **how)
+    def make(folder, file_bytes=LIMIT, files=10):
+        handler = log_files.KeptLogHandler(str(folder / "cc.log"), file_bytes, files,
+                                           encoding="utf-8")
         made.append(handler)
         return handler
     return make
@@ -112,6 +112,77 @@ def test_a_line_longer_than_a_file_is_written_whole_in_a_file_of_its_own(folder,
 
     assert lines_of(folder / "cc-1.log") == [line(1)]
     assert lines_of(folder / "cc.log") == ["y" * 300]
+
+
+# -- the limit -------------------------------------------------------------------------------------
+
+FULL = ("The log file is full: 3 files of 200 bytes are kept. Nothing more is written to a file "
+        "until one is deleted.")
+
+
+def test_the_app_keeps_32_files_of_one_mebibyte_and_says_so_when_they_are_full():
+    assert (log_files.FILES, log_files.FILE_BYTES) == (32, 1024 * 1024)
+    assert log_files.full_words(log_files.FILES, log_files.FILE_BYTES) == (
+        "The log file is full: 32 files of 1 MiB are kept. Nothing more is written to a file "
+        "until one is deleted.")
+
+
+def test_a_size_that_is_not_whole_mebibytes_is_said_in_bytes():
+    assert "4 files of 2 MiB are kept" in log_files.full_words(4, 2 * 1024 * 1024)
+    assert "4 files of 1048577 bytes are kept" in log_files.full_words(4, 1024 * 1024 + 1)
+
+
+def test_when_every_file_is_full_one_last_line_is_written_and_nothing_more(folder, handler_in):
+    handler = handler_in(folder, files=3)
+    write(handler, 1, 9)
+    assert not handler.full and handler.not_written == 0
+
+    write(handler, 10, 14)
+
+    assert names(folder) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert lines_of(folder / "cc-1.log") == [line(1), line(2), line(3)]
+    assert lines_of(folder / "cc-2.log") == [line(4), line(5), line(6)]
+    assert lines_of(folder / "cc.log") == [line(7), line(8), line(9), FULL]
+    assert handler.full and handler.not_written == 5
+
+
+def test_after_the_last_line_a_short_line_that_would_fit_is_not_written_either(folder, handler_in):
+    handler = handler_in(folder, file_bytes=400, files=1)
+    write(handler, 1, 1)
+    handler.handle(record("y" * 380))
+    write(handler, 2, 2)
+
+    assert lines_of(folder / "cc.log") == [line(1), FULL.replace("3 files of 200 bytes",
+                                                                 "1 files of 400 bytes")]
+    assert handler.not_written == 2
+
+
+def test_the_last_line_goes_through_the_file_s_own_formatter(folder, handler_in):
+    handler = handler_in(folder, files=2)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    write(handler, 1, 7)
+
+    assert lines_of(folder / "cc.log")[-1] == "WARNING src.core.log_files: " + FULL.replace(
+        "3 files", "2 files")
+
+
+def test_a_full_log_still_reaches_the_other_handlers(folder, handler_in):
+    handler = handler_in(folder, files=1)
+    seen = []
+    other = logging.Handler()
+    other.emit = lambda rec: seen.append(rec.getMessage())
+    logger = logging.getLogger("tests.log-files.full")
+    logger.propagate, logger.level = False, logging.INFO
+    logger.addHandler(handler)
+    logger.addHandler(other)
+    try:
+        for n in range(1, 6):
+            logger.info(line(n))
+    finally:
+        logger.handlers.clear()
+
+    assert seen == [line(n) for n in range(1, 6)]
+    assert handler.not_written == 2
 
 
 # -- a handler never raises into a caller of logging -----------------------------------------------

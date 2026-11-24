@@ -139,12 +139,12 @@ def test_default_log_file_is_under_the_user_data_directory():
     assert app._default_log_file() == expected
 
 
-def test_file_handler_rotates_at_one_mebibyte_with_three_backups(root_logger, tmp_path):
-    import logging.handlers
+def test_the_file_handler_keeps_32_files_of_one_mebibyte(root_logger, tmp_path):
+    from src.core import log_files
 
     handler = app._setup_logging("INFO", str(tmp_path / "logs" / "cc.log"))
-    assert isinstance(handler, logging.handlers.RotatingFileHandler)
-    assert handler.maxBytes == 1024 * 1024 and handler.backupCount == 3
+    assert isinstance(handler, log_files.KeptLogHandler)
+    assert (handler.file_bytes, handler.files) == (1024 * 1024, 32)
     assert handler in root_logger.handlers
 
 

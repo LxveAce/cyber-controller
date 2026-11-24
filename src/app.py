@@ -13,7 +13,6 @@ import argparse
 import atexit
 import contextlib
 import logging
-import logging.handlers
 import multiprocessing
 import os
 import signal
@@ -23,6 +22,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+from src.core import log_files
 from src.core.diagnostics import LogLineFormatter, install_ring_handler
 from src.core.display import can_show_windows, has_display
 
@@ -35,8 +35,6 @@ _UI_LEGACY = {"qt": "desktop", "qtweb": "desktop", "webview": "desktop", "gui": 
               "tk": "web", "tui": "web"}
 _LOG_FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 _LOG_DATE = "%H:%M:%S"
-_LOG_FILE_BYTES = 1024 * 1024
-_LOG_FILE_BACKUPS = 3
 
 
 # ── CLI ──────────────────────────────────────────────────────────────
@@ -204,9 +202,8 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
         try:
             path = Path(log_file)
             path.parent.mkdir(parents=True, exist_ok=True)
-            fh = logging.handlers.RotatingFileHandler(
-                str(path), maxBytes=_LOG_FILE_BYTES, backupCount=_LOG_FILE_BACKUPS,
-                encoding="utf-8")
+            fh = log_files.KeptLogHandler(str(path), log_files.FILE_BYTES, log_files.FILES,
+                                          encoding="utf-8")
         except (OSError, ValueError) as exc:
             log.warning("log file %s could not be opened (%s); logging to the console only",
                         log_file, exc)

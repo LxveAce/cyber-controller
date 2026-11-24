@@ -2,14 +2,30 @@
 
 The log is written to one file. When that file is full it is set aside under its name with a
 number after it, one more than the highest there, and a new file is begun. No other file is
-renamed and none is removed.
+renamed and none is removed. When there are as many files as are kept, the last of them takes
+one line that says so, and nothing more is written to a file until a person deletes one. The
+other handlers of the log, the console and the ring of recent lines, go on.
 """
 from __future__ import annotations
 
 import logging
 import os
 import re
-from typing import Optional
+from typing import List, Optional
+
+#: How large a file of the log grows before it is set aside.
+FILE_BYTES = 1024 * 1024
+#: How many files of the log are kept, the one being written among them.
+FILES = 32
+
+_MIB = 1024 * 1024
+
+
+def full_words(files: int, file_bytes: int) -> str:
+    """What the log says when *files* files of *file_bytes* each are full."""
+    size = f"{file_bytes // _MIB} MiB" if file_bytes % _MIB == 0 else f"{file_bytes} bytes"
+    return (f"The log file is full: {files} files of {size} are kept. Nothing more is written "
+            "to a file until one is deleted.")
 
 
 def _number(name: str, base: str) -> Optional[int]:
@@ -19,32 +35,69 @@ def _number(name: str, base: str) -> Optional[int]:
     return int(found.group(1)) if found else None
 
 
+def _is_of(name: str, base: str) -> bool:
+    """True for the name of a file of the log written to *base*."""
+    return name == base or _number(name, base) is not None
+
+
 class KeptLogHandler(logging.FileHandler):
     """Write the log to *filename*. A file that would pass *file_bytes* with the next line is
-    set aside, and a new one is begun. A file that holds nothing yet takes any line."""
+    set aside, and a new one is begun, while fewer than *files* files are there. A file that
+    holds nothing yet takes any line.
 
-    def __init__(self, filename: str, file_bytes: int, encoding: Optional[str] = None):
+    ``full`` is True while no file takes a line, and ``not_written`` counts the lines that were
+    not written then."""
+
+    def __init__(self, filename: str, file_bytes: int, files: int,
+                 encoding: Optional[str] = None):
         super().__init__(filename, mode="a", encoding=encoding)
-        self.file_bytes = file_bytes
+        self.file_bytes, self.files = file_bytes, files
+        self.full = False
+        self.not_written = 0
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             text = self.format(record) + self.terminator
             if self.stream is None:
                 self.stream = self._open()
-            size = self.stream.tell()
-            if size and size + len(text) > self.file_bytes:
-                self._set_aside()
-            self.stream.write(text)
-            self.flush()
+            if not self._room_for(text):
+                if not self.full:
+                    self.full = True
+                    self._put(self._said(full_words(self.files, self.file_bytes)))
+                self.not_written += 1
+                return
+            self._put(text)
         except Exception:
             self.handleError(record)
 
-    def _set_aside(self) -> None:
+    def _said(self, words: str) -> str:
+        return self.format(logging.LogRecord(__name__, logging.WARNING, __file__, 0, words,
+                                             None, None)) + self.terminator
+
+    def _put(self, text: str) -> None:
+        self.stream.write(text)
+        self.flush()
+
+    def _room_for(self, text: str) -> bool:
+        """Whether *text* is written, after the full file was set aside when it has to be."""
+        size = self.stream.tell()
+        if not self.full and (not size or size + len(text) <= self.file_bytes):
+            return True
+        names = self._names()
+        if len(names) >= self.files:
+            return False
+        self._set_aside(names)
+        return True
+
+    def _names(self) -> List[str]:
+        folder, base = os.path.split(self.baseFilename)
+        return [name for name in os.listdir(folder) if _is_of(name, base)]
+
+    def _set_aside(self, names: List[str]) -> None:
         folder, base = os.path.split(self.baseFilename)
         stem, ending = os.path.splitext(base)
-        highest = max((n for n in (_number(name, base) for name in os.listdir(folder))
-                       if n is not None), default=0)
+        highest = max((n for n in (_number(name, base) for name in names) if n is not None),
+                      default=0)
         self.stream.close()
         self.stream = None
         try:
