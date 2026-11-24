@@ -103,11 +103,11 @@ class Arming(Workspace):
         self.app.config["cc_hub"] = self.hub
         return client
 
-    def lxveos(self, port="COM7", silent=False, firmware="lxveos"):
+    def lxveos(self, port="COM7", silent=False, firmware="lxveos", identify=True):
         self.dm.add_device(Device(port=port, firmware=firmware))
-        return self.connect(port, silent)
+        return self.connect(port, silent, identify)
 
-    def connect(self, port="COM7", silent=False):
+    def connect(self, port="COM7", silent=False, identify=True):
         """Reconnecting a board preserves its gate state."""
         before = self.stand_ins.get(port)
 
@@ -117,7 +117,8 @@ class Arming(Workspace):
             return conn
         self._monkeypatch.setattr(dm_module, "SerialConnection", made)
         conn = self.stand_ins[port] = self.dm.open_connection(port, owner="web")
-        identified(self.dm, port)
+        if identify:
+            identified(self.dm, port)
         return conn
 
 
@@ -462,6 +463,18 @@ def test_a_board_whose_firmware_the_app_does_not_know_is_told_so(ws, waits, name
         "error": "The app does not know this board's firmware, so it does not know whether it "
                  "has an arm gate. Nothing was sent. You can type disarm in its terminal."})
     assert board.wire == []
+
+
+def test_each_step_goes_to_a_board_the_app_has_not_identified_as_the_person_s_own_act(ws, waits):
+    # The device manager lets an automatic send reach only a board identified on its connection.
+    board = ws.lxveos(identify=False)
+    ws.start()
+
+    answers = [step(ws, "disarm"), step(ws, "status"), step(ws, "request"),
+               step(ws, "confirm", code=CODE)]
+
+    assert [answer.status_code for answer in answers] == [200, 200, 200, 200]
+    assert board.wire == ["disarm\n", "arm status\n", "arm\n", f"arm {CODE}\n"]
 
 
 def test_a_board_at_its_dead_man_s_switch_prompt_is_sent_nothing(ws, waits):
