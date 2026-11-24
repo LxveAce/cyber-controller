@@ -591,6 +591,8 @@ class DeviceManager:
                     d = self._devices.get(_port)
                     if d is not None and self._connections.get(_port) is _conn:
                         d.connected = _conn.is_connected
+                        if not d.connected:
+                            d.connection_ended()
 
             conn.on_state_change(_reconcile)
             conn.connect()
@@ -645,7 +647,7 @@ class DeviceManager:
             conn.disconnect()
         if dev:
             dev.connected = False
-            dev.seen_running = ()
+            dev.connection_ended()
 
     def get_connection(self, port: str) -> SerialConnection | None:
         """Return the active SerialConnection for *port*, if any."""
@@ -694,6 +696,8 @@ class DeviceManager:
                 if d is device and self._connections.get(_port) is _conn:
                     self._probe_tokens.pop(_port, None)
                     d.connected = bool(getattr(_conn, "is_connected", False))
+                    if not d.connected:
+                        d.connection_ended()
 
         on_state = getattr(conn, "on_state_change", None)
         if callable(on_state):

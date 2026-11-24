@@ -90,11 +90,11 @@ class Device:
     #: the build can transmit attacks at all). Refreshed per poll.
     telemetry: dict = field(default_factory=dict)
     #: Offensive-TX arm state a firmware reports over serial (an ``arm_state`` event from LxveOS
-    #: ``arm``/``disarm``): "" (unknown / never reported), "safe", "pending", "armed", or
+    #: ``arm``/``disarm``): "" (not said in this connection), "safe", "pending", "armed", or
     #: "tx_disabled" (offensive TX compiled out). Drives the device tab's ARM/SAFE lamp. Display-only.
     arm_state: str = ""
     #: Monotonic time the board last said its arm state, a change or the same word again. None
-    #: until it says it in this run of the app. Never written out, so a state read before a restart
+    #: until it says it in this connection. Never written out, so a state read before a restart
     #: cannot pass for fresh: the board drops PENDING and ARMED on its own without a word.
     arm_state_at: float | None = None
     #: How many times the board said its arm state in this run of the app. Two words said within
@@ -103,7 +103,7 @@ class Device:
     #: Monotonic time the present arm state began, as far as the app saw: the board said another
     #: state than before, or asked for a new code. The same word said again does not move it,
     #: since the board says pending and armed again until a command finds them over. None until
-    #: a change is seen in this run of the app. Not written out.
+    #: a change is seen in this connection. Not written out.
     arm_state_since: float | None = None
     #: Monotonic time the app last sent the board an attack that found it armed within its 2
     #: minutes, which start again with it. Not written out.
@@ -111,10 +111,16 @@ class Device:
     #: Seconds the board gave for typing its code, with the arm line that said the state (None when
     #: that line gave none). Not written out, as arm_state_at.
     arm_window_s: int | None = None
-    #: Attacks the board was seen to start and not seen to stop (an ``attack_seen`` event of LxveOS:
-    #: its evil portal, karma access point, BLE keyboard), in the order seen. A disarm does not end
-    #: them. Forgotten when the connection ends, since a stop is not seen then. Not written out.
+    #: Attacks the board was seen to start in this connection and not seen to stop (an
+    #: ``attack_seen`` event of LxveOS: its evil portal, karma access point, BLE keyboard), in the
+    #: order seen. A disarm does not end them. Not written out.
     seen_running: tuple[str, ...] = ()
+    #: Whether the board's last word on its gate was armed when a connection to it ended. A
+    #: connection in which it said nothing leaves it as it was. Not written out.
+    armed_when_ended: bool = False
+    #: Attacks seen running when a connection ended, which no line has said stopped since: the
+    #: app sees no stop while it is not connected. Not written out.
+    running_when_ended: tuple[str, ...] = ()
     #: The most recent detector/watchlist alert this device reported (a parsed ``alert`` event's data:
     #: kind + its fields) and a session counter. A LxveOS detector firing (deauth attack, evil twin,
     #: tracker, watchlist hit, ...) would otherwise scroll past in the terminal; these let the device tab
@@ -200,6 +206,19 @@ class Device:
             return False
         self.arm_state = state
         return True
+
+    def connection_ended(self) -> None:
+        """A connection to the board ended, closed or lost. What the board said of its gate
+        held for that connection, so it goes with its times. Whether its last word was armed,
+        and what it was seen to start, are kept: the app sees no change while it is away."""
+        if self.arm_state:
+            self.armed_when_ended = self.arm_state == "armed"
+        self.running_when_ended += tuple(
+            name for name in self.seen_running if name not in self.running_when_ended)
+        self.seen_running = ()
+        self.arm_state = ""
+        self.arm_state_at = self.arm_state_since = self.attack_sent_at = None
+        self.arm_window_s = None
 
     def apply_attack_seen(self, data: dict) -> None:
         """Absorb a parsed ``attack_seen`` event: an attack the board started, or those it ended."""

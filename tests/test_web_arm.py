@@ -15,6 +15,7 @@ pytest.importorskip("flask")
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.safety import lab_only_warning_text
+from src.core.serial_handler import ConnectionState
 from src.models.device import Device
 from src.ui.web import arm_api
 from tests.ports import identified
@@ -43,6 +44,23 @@ class LxveOS(FakeSerial):
         super().__init__(port, line_ending)
         self.state = "safe"
         self.silent = silent
+        self.watchers: list = []
+
+    def on_state_change(self, cb):
+        self.watchers.append(cb)
+
+    def _now(self, state):
+        for cb in list(self.watchers):
+            cb(state)
+
+    def disconnect(self):
+        super().disconnect()
+        self._now(ConnectionState.DISCONNECTED)
+
+    def lose(self):
+        """The link drops on its own: a cable pulled, or a board whose USB goes with a reset."""
+        self.is_connected = False
+        self._now(ConnectionState.ERROR)
 
     def answer(self, text):
         words = text.split()
@@ -82,6 +100,7 @@ class Arming(Workspace):
     def __init__(self, monkeypatch, apps):
         super().__init__(monkeypatch, apps)
         self.hub = CrossCommHub(self.dm, self.bus, self.pool, busy=self.engine.is_port_busy)
+        self.stand_ins: dict = {}
 
     def start(self, **kwargs):
         client = super().start(hub=False, **kwargs)
@@ -90,12 +109,20 @@ class Arming(Workspace):
 
     def lxveos(self, port="COM7", silent=False, firmware="lxveos"):
         """An LxveOS board on *port*, connected and identified. Gives its stand-in."""
-        self._monkeypatch.setattr(
-            dm_module, "SerialConnection",
-            lambda port_, baud=115200, line_ending="\n", dtr=False:
-            LxveOS(port_, line_ending, silent))
         self.dm.add_device(Device(port=port, firmware=firmware))
-        conn = self.dm.open_connection(port, owner="web")
+        return self.connect(port, silent)
+
+    def connect(self, port="COM7", silent=False):
+        """Open a connection to the board on *port*, and identify it. A board connected before
+        keeps its gate as it was. Gives the stand-in of this connection."""
+        before = self.stand_ins.get(port)
+
+        def made(port_, baud=115200, line_ending="\n", dtr=False):
+            conn = LxveOS(port_, line_ending, silent)
+            conn.state = before.state if before is not None else conn.state
+            return conn
+        self._monkeypatch.setattr(dm_module, "SerialConnection", made)
+        conn = self.stand_ins[port] = self.dm.open_connection(port, owner="web")
         identified(self.dm, port)
         return conn
 
@@ -177,6 +204,56 @@ def test_the_arm_state_is_given_only_to_a_session_that_signed_in(ws):
         sess.clear()
 
     assert arm_state(ws).status_code == 401
+
+
+# -- a word holds for the connection it was said in --------------------------------------------
+
+UNKNOWN_WORDS = "The board has not said whether it is armed. Ask it."
+
+
+def closed(ws, port="COM7"):
+    ws.dm.close_connection(port, owner="web")
+
+
+def lost(ws, port="COM7"):
+    ws.stand_ins[port].lose()
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_what_a_board_said_before_its_connection_ended_is_not_read_after_it(ws, waits, end):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal MyNet",
+                                    "confirm": True}).status_code == 200
+    end(ws)
+
+    away = arm_state(ws).get_json()
+    ws.connect()
+    back = arm_state(ws).get_json()
+
+    for view in (away, back):
+        assert (view["state"], view["age_s"], view["since_s"]) == ("", None, None)
+        assert view["words"] == UNKNOWN_WORDS
+    assert attack(ws).get_json()["arm_state"] == ""
+    dev = ws.dm.get_device("COM7")
+    assert (dev.attack_sent_at, dev.arm_window_s) == (None, None)
+    assert ws.stand_ins["COM7"].state == "armed", "the board itself was never disarmed"
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_a_board_connected_again_is_read_by_what_it_says_then(ws, waits, end):
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+    end(ws)
+    ws.connect()
+
+    view = step(ws, "status").get_json()["arm"]
+
+    assert (view["state"], view["words"].split(".")[0]) == ("safe", "SAFE")
+    assert view["since_s"] is not None
 
 
 # -- a step of the gate ------------------------------------------------------------------------

@@ -115,17 +115,101 @@ def test_close_without_owner_force_closes(monkeypatch):
     assert not c.is_connected and dm.get_device("COM7").connected is False
 
 
-def test_an_attack_seen_running_is_forgotten_when_the_connection_ends(monkeypatch):
-    # The app cannot see a stop it was not connected for.
+def test_an_attack_seen_running_is_kept_apart_when_the_connection_ends(monkeypatch):
+    # The app cannot see a stop it was not connected for, so it keeps what it saw start.
     dm = _dm(monkeypatch)
     dm.open_connection("COM7", owner="devices_tab")
     dm.open_connection("COM7", owner="pterm")
     dev = dm.get_device("COM7")
     dev.apply_attack_seen({"started": "the evil portal"})
     dm.close_connection("COM7", owner="pterm")
-    assert dev.seen_running == ("the evil portal",)
+    assert (dev.seen_running, dev.running_when_ended) == (("the evil portal",), ())
     dm.close_connection("COM7", owner="devices_tab")
-    assert dev.seen_running == ()
+    assert (dev.seen_running, dev.running_when_ended) == ((), ("the evil portal",))
+
+
+def _lose(conn):
+    """The link drops on its own: the connection says so, and is not closed by anyone."""
+    conn._open = False
+    conn._fire()
+
+
+def _closed(dm, conn):
+    dm.close_connection("COM7", owner="devices_tab")
+
+
+def _lost(dm, conn):
+    _lose(conn)
+
+
+@pytest.mark.parametrize("end", [_closed, _lost])
+def test_what_a_board_said_of_its_gate_holds_for_that_connection_only(monkeypatch, end):
+    dm = _dm(monkeypatch)
+    conn = dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "pending", "window": 45})
+    dev.apply_arm_state({"state": "armed"})
+    dev.attack_sent_at = dev.arm_state_since
+    said = dev.arm_said
+
+    end(dm, conn)
+
+    assert (dev.arm_state, dev.arm_state_at, dev.arm_state_since, dev.attack_sent_at,
+            dev.arm_window_s) == ("", None, None, None, None)
+    assert dev.armed_when_ended is True
+    assert dev.arm_said == said, "a step waiting for an answer must not take the end for one"
+
+
+@pytest.mark.parametrize("end", [_closed, _lost])
+def test_attacks_seen_running_are_kept_apart_when_the_link_ends(monkeypatch, end):
+    dm = _dm(monkeypatch)
+    conn = dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_attack_seen({"started": "the BLE keyboard"})
+    dev.apply_attack_seen({"started": "the evil portal"})
+
+    end(dm, conn)
+
+    assert (dev.seen_running, dev.running_when_ended) == (
+        (), ("the BLE keyboard", "the evil portal"))
+
+
+def test_a_board_whose_last_word_was_not_armed_did_not_end_armed(monkeypatch):
+    dm = _dm(monkeypatch)
+    dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "armed"})
+    dev.apply_arm_state({"state": "safe"})
+    dm.close_connection("COM7", owner="devices_tab")
+    assert dev.armed_when_ended is False
+
+
+def test_ended_armed_holds_through_a_connection_in_which_the_board_said_nothing(monkeypatch):
+    dm = _dm(monkeypatch)
+    dev = dm.get_device("COM7")
+    dm.open_connection("COM7", owner="devices_tab")
+    dev.apply_arm_state({"state": "armed"})
+    dm.close_connection("COM7", owner="devices_tab")
+    dm.open_connection("COM7", owner="devices_tab")
+    dev.apply_attack_seen({"started": "the evil portal"})
+    dm.close_connection("COM7", owner="devices_tab")
+    assert dev.armed_when_ended is True
+    assert dev.running_when_ended == ("the evil portal",)
+
+    dm.open_connection("COM7", owner="devices_tab")
+    dev.apply_arm_state({"state": "safe"})
+    dm.close_connection("COM7", owner="devices_tab")
+    assert dev.armed_when_ended is False
+
+
+def test_one_owner_letting_go_ends_no_connection(monkeypatch):
+    dm = _dm(monkeypatch)
+    dm.open_connection("COM7", owner="devices_tab")
+    dm.open_connection("COM7", owner="pterm")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "armed"})
+    dm.close_connection("COM7", owner="pterm")
+    assert (dev.arm_state, dev.armed_when_ended) == ("armed", False)
 
 
 def test_open_connection_hotplug_during_connect_raises_and_cleans_up(monkeypatch):
