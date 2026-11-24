@@ -871,6 +871,43 @@ def test_a_password_in_a_target_action_is_left_out_of_its_record(ws, monkeypatch
     assert "hunter2" not in str(ws.audit.records)
 
 
+def test_an_attack_whose_words_read_safe_is_recorded_as_transmitting_once_it_all_went(
+        ws, monkeypatch):
+    # An attack is lab-only whatever its words, and it is judged as the attack it is once its
+    # last line went.
+    with_table(monkeypatch, TargetAction("Mark", "select -a {index}", "Mark this network",
+                                         ActionCategory.ATTACK))
+    ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
+                                             "action": "Mark", "lines": ["select -a 3"],
+                                             "confirm": True})
+
+    assert answer.status_code == 200
+    [record] = records(ws)
+    assert (record["command"], record["offensive"]) == ("select -a 3", True)
+
+
+def test_a_run_cut_off_transmits_if_one_line_that_reached_the_board_does_on_its_firmware(
+        ws, monkeypatch):
+    # Marauder's own list of commands calls randapmac lab-only. Its words alone do not say so.
+    with_table(monkeypatch, TargetAction("Hide and go", "attack -t deauth", "Deauth as another",
+                                         ActionCategory.ATTACK,
+                                         pre_commands=["select -a {index}", "randapmac"]))
+    conn = ws.board()
+    ws.start()
+    fail_after_first_line(conn, OSError("The port went away"))
+
+    ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7", "action": "Hide and go",
+                                    "lines": ["select -a 3", "randapmac", "attack -t deauth"],
+                                    "confirm": True})
+
+    [record] = records(ws)
+    assert (record["command"], record["not_known"]) == ("select -a 3", "randapmac")
+    assert record["offensive"] is True
+
+
 def fail_every_line(conn, failure):
     """The port fails the write of every line with *failure*."""
     def write(_text):
