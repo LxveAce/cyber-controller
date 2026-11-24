@@ -759,6 +759,23 @@ def _sd_line_progress_adapters(
     return on_line, on_progress
 
 
+@dataclass
+class _Work:
+    """The work that holds a port, and what a cancel needs to know of it."""
+
+    #: What it is: "flash", "board", "backup", "restore", "erase" or "flash-file", or for the
+    #: Qt tab's own work "detect" or "sd-image".
+    kind: str
+    #: The id its route gave it, or "" for work that was given none.
+    id: str
+    #: When it began, as ``time.time()`` gives it.
+    since: float
+    #: A tool has the board to write to it or to erase it, or is about to have it.
+    writing: bool = False
+    #: Set once the work is asked to stop. The runner of its tools looks at it.
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
 class FlashEngine:
     """Route each flash to its profile's backend."""
 
@@ -768,7 +785,9 @@ class FlashEngine:
         self._current_thread: threading.Thread | None = None
         # Two tools writing on the same UART can brick the board. Lock here so the UI and API
         # share the exclusion while other ports remain available.
-        self._busy_ports: set[str] = set()
+        self._busy_ports: dict[str, _Work] = {}
+        #: What a thread hands on to the work it is about to do.
+        self._here = threading.local()
         self._backends: dict[str, Callable[[str, "FirmwareProfile", ProgressCallback | None],
                                            "bool | FlashOutcome"]] = {
             "esptool": self._flash_esptool,
@@ -807,21 +826,26 @@ class FlashEngine:
             return sorted(self._busy_ports)
 
     @contextmanager
-    def _port_guard(self, port: str):
+    def _port_guard(self, port: str, kind: str = "", work_id: str = ""):
         """Reserve *port* for a single serial operation. Raises :class:`_PortBusy` if it's already in use.
-        A falsy port (SD/UF2/DFU paths, blank) is not reserved — only real serial ports need the guard."""
+        A falsy port (SD/UF2/DFU paths, blank) is not reserved — only real serial ports need the guard.
+
+        The port is held for work of *kind*, which its route calls *work_id*. That work is this
+        thread's, and the tools the thread runs are run for it, while the port is held."""
         if not port:
             yield
             return
+        work = _Work(kind, work_id, time.time())
         with self._lock:
             if port in self._busy_ports:
                 raise _PortBusy(port)
-            self._busy_ports.add(port)
+            self._busy_ports[port] = work
         try:
-            yield
+            with tool_process.for_work(work.stop):
+                yield
         finally:
             with self._lock:
-                self._busy_ports.discard(port)
+                del self._busy_ports[port]
 
     def flash(
         self,
@@ -846,20 +870,22 @@ class FlashEngine:
         port: str,
         profile: FirmwareProfile,
         progress_callback: ProgressCallback | None = None,
+        *,
+        work_id: str = "",
     ) -> FlashOutcome:
-        """Flash firmware to *port* using *profile*, and say what it came to.
-
-        ``flash`` answers yes or no. This gives the rest: why a flash was refused before anything
-        was written, the builds to choose from when one has to be named, the chip that was found,
-        and whether esptool verified what it wrote.
+        """Report the refusal reason, any builds to choose from, the detected chip and
+        whether esptool verified its writes. *work_id* comes from the route. ``flash``
+        returns only the success flag for synchronous calls.
         """
+        # _do_flash keeps the shape its stand-ins have, so the id goes to it on the thread.
+        self._here.work_id = work_id
         return _as_outcome(self._do_flash(port, profile, progress_callback))
 
     def _do_flash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
     ) -> FlashOutcome:
         try:
-            with self._port_guard(port):
+            with self._port_guard(port, "flash", vars(self._here).pop("work_id", "")):
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
@@ -1948,7 +1974,7 @@ class FlashEngine:
         on_line, on_progress = _sd_line_progress_adapters(progress_callback)
         try:
             # Reserve the card across the write. Jobs on different cards can still run together.
-            with self._port_guard(device):
+            with self._port_guard(device, "sd-image"):
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
@@ -1973,7 +1999,7 @@ class FlashEngine:
         runs on one port can brick the board. Raise :class:`_PortBusy` on contention.
         """
         from src.core.cyd_detect import detect_cyd as _detect_cyd
-        with self._port_guard(port):
+        with self._port_guard(port, "detect"):
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
@@ -1990,14 +2016,15 @@ class FlashEngine:
             return result
 
     def _on_the_port(self, port: str, progress: ProgressCallback | None, status: FlashStatus,
-                     work, busy, failed):
+                     work, busy, failed, *, kind: str, work_id: str):
         """Do *work* with *port* held for it, and keep the engine's state.
 
         *busy* is the answer when the port is taken by other work: that work goes on, and this
-        did not start. *failed* makes the answer when *work* raised, from what it raised.
+        did not start. *failed* makes the answer when *work* raised, from what it raised. The
+        port is held for work of *kind*, which its route calls *work_id*.
         """
         try:
-            with self._port_guard(port):
+            with self._port_guard(port, kind, work_id):
                 with self._lock:
                     self._status = status
                 try:
@@ -2015,13 +2042,13 @@ class FlashEngine:
                 progress(0, busy.message)
             return busy
 
-    def board(self, port: str,
-              progress_callback: ProgressCallback | None = None) -> "flash_core.Board | None":
+    def board(self, port: str, progress_callback: ProgressCallback | None = None, *,
+              work_id: str = "") -> "flash_core.Board | None":
         """Ask the board on *port* what it is: its chip and the size of its flash, or why it
         could not be read. Nothing is written. The port is held while it is asked, as for any
         other work on it. None when the port is busy with other work."""
         try:
-            with self._port_guard(port):
+            with self._port_guard(port, "board", work_id):
                 return flash_core.read_board(port, _percent_adapter(progress_callback))
         except _PortBusy:
             if progress_callback:
@@ -2029,7 +2056,7 @@ class FlashEngine:
             return None
 
     def backup_outcome(self, port: str, progress_callback: ProgressCallback | None = None, *,
-                       label: str = "", baud: int = 921600) -> BackupOutcome:
+                       label: str = "", baud: int = 921600, work_id: str = "") -> BackupOutcome:
         """Read the whole flash of the board on *port* into the store of backups, and say what
         it came to.
 
@@ -2045,7 +2072,8 @@ class FlashEngine:
             lambda: self._backup_into_the_store(port, progress_callback, label, baud),
             BackupOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. No backup was made.")),
-            lambda why: BackupOutcome(False, message=f"Backup failed. {why}"))
+            lambda why: BackupOutcome(False, message=f"Backup failed. {why}"),
+            kind="backup", work_id=work_id)
 
     def _backup_into_the_store(self, port: str, progress: ProgressCallback | None,
                                label: str, baud: int) -> BackupOutcome:
@@ -2114,7 +2142,7 @@ class FlashEngine:
 
     def restore_outcome(self, port: str, name: str,
                         progress_callback: ProgressCallback | None = None, *,
-                        baud: int = 921600) -> RestoreOutcome:
+                        baud: int = 921600, work_id: str = "") -> RestoreOutcome:
         """Write the backup called *name* back to the board on *port*, and say what it came to.
 
         Nothing is written when the store has no such backup, when the file no longer matches
@@ -2129,7 +2157,8 @@ class FlashEngine:
             lambda: self._restore_from_the_store(port, name, progress_callback, baud),
             RestoreOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
-            lambda why: RestoreOutcome(False, wrote=None, message=f"Restore failed. {why}"))
+            lambda why: RestoreOutcome(False, wrote=None, message=f"Restore failed. {why}"),
+            kind="restore", work_id=work_id)
 
     def _restore_from_the_store(self, port: str, name: str, progress: ProgressCallback | None,
                                 baud: int) -> RestoreOutcome:
@@ -2193,7 +2222,7 @@ class FlashEngine:
         return RestoreOutcome(True, wrote=True, verified=regions.verified, chip=board.chip)
 
     def erase_outcome(self, port: str, progress_callback: ProgressCallback | None = None, *,
-                      chip: str = "auto") -> EraseOutcome:
+                      chip: str = "auto", work_id: str = "") -> EraseOutcome:
         """Erase the whole flash of the board on *port*, and say what it came to.
 
         With no chip given the board is read first, and a board that cannot be read is not
@@ -2205,7 +2234,8 @@ class FlashEngine:
             lambda: self._erase_the_board(port, progress_callback, chip),
             EraseOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase — erase aborted.")),
-            lambda why: EraseOutcome(False, started=None, message=f"Erase failed. {why}"))
+            lambda why: EraseOutcome(False, started=None, message=f"Erase failed. {why}"),
+            kind="erase", work_id=work_id)
 
     def _erase_the_board(self, port: str, progress: ProgressCallback | None,
                          chip: str) -> EraseOutcome:
@@ -2244,7 +2274,7 @@ class FlashEngine:
 
     def flash_file_outcome(self, port: str, name: str,
                            progress_callback: ProgressCallback | None = None, *,
-                           baud: int = 921600, place=None) -> FlashOutcome:
+                           baud: int = 921600, place=None, work_id: str = "") -> FlashOutcome:
         """Write the firmware file kept as *name* to the board on *port*, and say what it came
         to.
 
@@ -2290,7 +2320,8 @@ class FlashEngine:
             port, progress_callback, FlashStatus.FLASHING, work,
             FlashOutcome(False, wrote=False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
-            lambda why: FlashOutcome(False, wrote=None, message=f"Flash failed. {why}"))
+            lambda why: FlashOutcome(False, wrote=None, message=f"Flash failed. {why}"),
+            kind="flash-file", work_id=work_id)
 
     def _flash_a_file(self, port: str, name: str, scratch: str,
                       progress: ProgressCallback | None, baud: int, place) -> FlashOutcome:
@@ -2447,7 +2478,7 @@ class FlashEngine:
         See :mod:`src.core.backup` for listings, sidecars and restore.
         """
         try:
-            with self._port_guard(port):
+            with self._port_guard(port, "backup"):
                 with self._lock:
                     self._status = FlashStatus.BACKING_UP
                 on_line = _percent_adapter(progress_callback)
