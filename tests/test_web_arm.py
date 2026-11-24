@@ -581,6 +581,77 @@ def test_a_disarm_already_on_its_way_has_no_record_of_its_own(ws, monkeypatch):
     assert [(r["port"], r["step"]) for r in arm_records(ws)] == [("COM7", "disarm")]
 
 
+# -- the lamp's truth --------------------------------------------------------------------------
+
+def safety(ws):
+    answer = ws.client.get("/api/safety-state")
+    assert answer.status_code == 200
+    return answer.get_json()
+
+
+def test_a_board_that_says_it_is_armed_arms_the_lamp_and_is_named(ws, waits):
+    ws.lxveos()
+    ws.lxveos("COM8")
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    step(ws, "status", port="COM8")
+
+    state = safety(ws)
+
+    assert state["armed"] is True and state["armed_rules"] == []
+    [board] = state["armed_boards"]
+    assert (board["port"], board["state"]) == ("COM7", "armed")
+    assert set(board) == {"port", "state", "age_s"}
+    assert 0 <= board["age_s"] < 60
+
+
+def test_a_board_waiting_for_its_code_is_named_and_does_not_arm_the_lamp(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    state = safety(ws)
+
+    assert state["armed"] is False
+    assert [(b["port"], b["state"]) for b in state["armed_boards"]] == [("COM7", "pending")]
+
+
+def test_a_board_disarmed_again_leaves_the_lamp(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    step(ws, "disarm")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["armed_boards"]) == (False, [])
+
+
+@pytest.mark.parametrize("said", ["safe", "tx_disabled", "?"])
+def test_a_board_that_says_anything_but_armed_or_pending_is_not_named(ws, said):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(f"arm state: {said}")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["armed_boards"]) == (False, [])
+
+
+def test_a_board_whose_connection_ended_is_not_named(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    ws.dm.close_connection("COM7", owner="web")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["armed_boards"]) == (False, [])
+
+
 # -- the limit on requests ---------------------------------------------------------------------
 
 LIMIT, WINDOW = 60, 10.0

@@ -621,7 +621,9 @@ def create_app(
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
 
-    # The arm gate of a board whose firmware gates its attacks.
+    # The arm gate of a board whose firmware gates its attacks. The lamp and the consent of a
+    # send read it too.
+    from src.core import arm_gate
     from src.ui.web import arm_api
     arm_api.register(
         app, dm=device_manager, requires_auth=requires_auth, requires_csrf=requires_csrf,
@@ -3097,12 +3099,20 @@ def create_app(
     @requires_auth
     def api_safety_state():
         """What the SAFE lamp and the unlock panel show. ``armed`` is true while an enabled rule
-        can send a dangerous command on its own. ``gates`` lists the boards waiting at a Dead Man's
-        Switch prompt, with what each printed."""
+        can send a dangerous command on its own, or a connected board says it is armed.
+        ``armed_boards`` lists the connected boards that say they are armed or wait for their arm
+        code. ``gates`` lists the boards waiting at a Dead Man's Switch prompt, with what each
+        printed."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
-        return jsonify({"armed": bool(armed_rules), "armed_rules": armed_rules, "gates": gates})
+        now = time.monotonic()
+        said = [(d.port, arm_gate.view(d, now)) for d in device_manager.list_connected()]
+        armed_boards = [{"port": port, "state": view["state"], "age_s": view["age_s"]}
+                        for port, view in said if view["state"] in ("armed", "pending")]
+        armed = bool(armed_rules) or any(b["state"] == "armed" for b in armed_boards)
+        return jsonify({"armed": armed, "armed_rules": armed_rules, "gates": gates,
+                        "armed_boards": armed_boards})
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
