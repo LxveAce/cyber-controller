@@ -77,7 +77,7 @@ _KNOWN = ("safe", "pending", "armed", "tx_disabled")
 
 #: The events of a board's line that can move what the lamp says, and the topic of the bus on
 #: which the hub says that a board said one, with its port.
-SAID_EVENTS = frozenset({"arm_state", "attack_seen", "board_started", "device_info"})
+SAID_EVENTS = frozenset({"arm_state", "attack_seen", "device_info"})
 SAID = "device.gate_said"
 
 
