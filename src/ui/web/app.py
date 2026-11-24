@@ -2486,15 +2486,8 @@ def create_app(
                     "message": (outcome.message or "Flash complete") if outcome.ok else failure,
                     "done": True,
                     "success": outcome.ok,
-                    # For the card's last line: whether anything was written, whether esptool
-                    # verified it, the chip that was found, and the builds for that chip when
-                    # one of them has to be chosen first. And why the board could not be
-                    # read, when that is what ended the flash: "no answer", "no port",
-                    # "no tool", "unknown chip" or "not read". The mode a firmware of
-                    # parts was flashed or refused in, and the other mode where that one
-                    # gets past the refusal. The release that was written, when the copy
-                    # was kept where it is a kept copy, why GitHub was not asked and until
-                    # when it takes no more requests.
+                    # Keep write and verification results separate. A failed verification
+                    # doesn't mean the board is unchanged.
                     "wrote": outcome.wrote,
                     "verified": outcome.verified,
                     "chip": outcome.chip,
