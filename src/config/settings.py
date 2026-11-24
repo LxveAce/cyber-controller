@@ -230,6 +230,12 @@ def problem() -> str | None:
             "and the defaults are in use.")
 
 
+def last_change_written() -> bool:
+    """Whether the last change of the settings was written to the settings file, and does not
+    only hold until the app closes."""
+    return SETTINGS_PATH not in _NOT_TO_WRITE
+
+
 def save_settings(settings: dict[str, Any]) -> None:
     """Merge settings over DEFAULTS and write complete JSON with mode 0600. Create the
     directory if needed. Serialize writers in this process and replace the file

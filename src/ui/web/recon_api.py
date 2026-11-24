@@ -426,8 +426,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         patch_settings({"recon": {"nmap_path": path}})
         record("recon_nmap_path", path=where(PurePath(path), Known.here()))
         answer = service.engines(path)
-        if problem := app_settings.problem():
-            answer["problem"] = problem
+        if not app_settings.last_change_written():
+            answer["problem"] = app_settings.problem()
         return jsonify(answer)
 
     @app.route("/api/recon/profiles")
