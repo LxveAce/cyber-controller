@@ -15,7 +15,7 @@ activity log. A cancel is for a port that is busy, and is held to the rest. A re
 erase destroy what is on the board. They ask for the word that this is meant, as Recon's scans
 do, and go through when the request carries it. So does a flash of a file at a place the
 request names, which writes the file there and not where its kind would put it. So does a
-cancel of a write in its middle.
+cancel of a write in its middle, also of a person who has turned the warnings off.
 
 A flash at a place is taken only at this computer. A firmware of the app's list and a backup
 of the board's own chip are all a signed-in device on the network could put on a board. With
@@ -68,6 +68,10 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
         return port, None
 
+    def word_asked(what: str, message: str):
+        """The answer that asks for the word that something destructive is meant."""
+        return jsonify({"error": "confirm_required", "what": what, "message": message}), 409
+
     def not_meant(data: dict, what: str, message: str):
         """The answer to a request that destroys something and does not say that it is meant, or
         None when it may go on. A person who has turned the warnings off is not asked."""
@@ -75,7 +79,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return None
         if not safety.confirmation_required(safety.LAB_ONLY, load_settings()):
             return None
-        return jsonify({"error": "confirm_required", "what": what, "message": message}), 409
+        return word_asked(what, message)
 
     def baud() -> int:
         saved = load_settings().get("flash", {}).get("flash_baud")
@@ -261,7 +265,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def api_cancel():
         """Ask the work on a port to stop: the work the request names, a flash by its
         ``flash``, or with no name whatever runs on the port. A write is stopped in its middle
-        only when the request says that is meant, as an erase is asked. Work that nothing the
+        only when the request itself says that is meant, whatever the warnings: that setting is
+        for the page, which then sends the word without asking the person. Work that nothing the
         app has can stop is answered so, and goes on. The answer says that the work was asked,
         and is no proof that it stopped: its last event says how it ended."""
         if limited():
@@ -271,15 +276,14 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if wrong:
             return wrong
         work = str(data.get("work", ""))
-        wrong = not_meant(data, "cancel", (
-            f"This stops a write on {port} in its middle. The board may not start until it is "
-            "flashed again."))
-        answer = engine.cancel(port, work, meant=wrong is None)
+        answer = engine.cancel(port, work, meant=data.get(CONFIRM) is True)
         if answer == flash_engine.CANNOT_STOP:
             return jsonify({"error": "cannot_stop", "message": (
                 f"The app cannot stop this work on {port}. It goes on to its end.")}), 409
         if answer == flash_engine.NOT_MEANT:
-            return wrong
+            return word_asked("cancel", (
+                f"This stops a write on {port} in its middle. The board may not start until it "
+                "is flashed again."))
         if answer == flash_engine.NOT_RUNNING:
             return jsonify({"error": "not_running",
                             "message": f"Nothing that can be cancelled is running on {port}."}), 409
