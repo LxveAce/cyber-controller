@@ -166,7 +166,8 @@ def test_a_flash_on_a_port_that_is_held_is_refused_as_before():
 
 def test_a_meshtastic_build_for_a_uf2_board_is_held_under_the_uf2_copy():
     raw = {"resolver_params": {"chip_uf2_boards": {"boards_by_chip": {"nrf52840": ["rak4631"]}}}}
-    inside = Inside(then=("uf2",))
+    # The second is a Meshtastic build too: its profile names esptool, its chip the UF2 copy.
+    inside = Inside(then=("esptool", "", raw, "nrf52840"))
 
     assert inside.flash("esptool", raw=raw, chip="nrf52840").ok
     assert inside.ran == [("uf2", "", ["uf2 (no port)"])]

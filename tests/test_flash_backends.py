@@ -83,6 +83,7 @@ def _shipped(stem: str) -> dict:
     ("rak4631", ("uf2", "nrf52840")), ("meshtastic-rak4631-2.5.0", ("uf2", "nrf52840")),
     ("nrf52840", ("uf2", "nrf52840")), ("pico2w", ("uf2", "rp2350")),
     ("RAK4631", ("uf2", "nrf52840")), (" Meshtastic-Pico-2.5.0 ", ("uf2", "rp2040")),
+    (" rak4631 ", ("uf2", "nrf52840")), (" RP2040 ", ("uf2", "rp2040")),
     ("RP2040", ("uf2", "rp2040")),
     ("tbeam", ("esptool", "")), ("", ("esptool", "")), ("rak", ("esptool", "")),
     ("meshtastic-tbeam-2.5.0", ("esptool", "")), ("esp32s3", ("esptool", "")),
@@ -126,9 +127,10 @@ def _uf2_boards(boards_by_chip) -> dict:
 
 @pytest.mark.parametrize("raw", [
     {"resolver_params": ["chip_uf2_boards"]}, {"resolver_params": {"chip_uf2_boards": []}},
+    {"resolver_params": {"chip_uf2_boards": ["boards_by_chip"]}},
     _uf2_boards(["rak4631"]), _uf2_boards({"nrf52840": ["", 7, None]})],
-    ids=["no object of parameters", "no object of uf2 boards", "no object of chips",
-         "no board names"])
+    ids=["no object of parameters", "no uf2 boards", "a list of uf2 boards",
+         "no object of chips", "no board names"])
 def test_uf2_boards_the_profile_does_not_give_as_names_send_no_build_to_the_uf2_copy(raw):
     assert flash_backends.backend_of(raw, "meshtastic-rak4631-2.5.0") == ("esptool", "")
 

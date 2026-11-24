@@ -91,12 +91,14 @@ def test_a_meshtastic_uf2_build_with_the_word_is_flashed_with_the_chip_of_its_bo
 
 
 @pytest.mark.parametrize("build, chip", [("meshtastic-pico-2.5.0", "rp2040"),
-                                         ("PICO2W", "rp2350"), ("rp2350", "rp2350")])
+                                         ("PICO2W", "rp2350"), ("rp2350", "rp2350"),
+                                         (" meshtastic-rak4631-2.5.0 ", "nrf52840")])
 def test_each_family_of_uf2_boards_is_flashed_with_its_own_chip(rig, build, chip):
     assert _post(rig, port=PORT, profile_id=MESHTASTIC, variant=build,
                  unproven=True).status_code == 200
     rig.close()
 
+    # The build goes on as it was named, without the blanks around it.
     assert [seen[2:] for seen in rig.engine.profiles] == [(chip, build.strip())]
 
 
