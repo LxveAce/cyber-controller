@@ -76,6 +76,17 @@ def test_dispatch_unconfirmed_dangerous_sends_nothing(bench):
     assert board.wire == []
 
 
+@pytest.mark.parametrize("said", ["false", "no", 1])
+def test_only_a_literal_true_confirms_a_dangerous_broadcast(bench, said):
+    board = bench.plug("COM1", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    res = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=said, origin=PERSON)
+
+    assert [(r.status, r.detail) for r in res] == [("needs-confirm", "lab-only")]
+    assert board.wire == []
+
+
 def test_dispatch_sends_pre_then_command_in_order(bench):
     board = bench.plug("COM1", "marauder")
     eng = BroadcastEngine(bench.dm, _Bus())

@@ -347,8 +347,9 @@ class BroadcastEngine:
     # ── dispatch (true simultaneous fan-out) ─────────────────────────
     def dispatch(self, plan: BroadcastPlan, confirmed: bool = False, *,
                  origin: Origin) -> list[BroadcastResult]:
-        """Send a pre-approved plan. If the plan is dangerous and not confirmed, sends nothing
-        and returns a single needs-confirmation sentinel (the UI owns the dialog).
+        """Send a pre-approved plan. If the plan is dangerous and not *confirmed* by a literal
+        ``True``, sends nothing and returns a single needs-confirmation sentinel (the UI owns the
+        dialog).
 
         *origin* says who decided to broadcast. Each board's lines go on a thread of their own,
         on the connection the board was planned on, holding its port, and paced on a board the
@@ -360,7 +361,7 @@ class BroadcastEngine:
         that run started and no line of the run comes after it, and says that it did not go if
         the port stays held. The results are in the order of the plan."""
         from src.core.action_resolver import send_held
-        if plan.worst_danger and not confirmed:
+        if plan.worst_danger and confirmed is not True:
             return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
         stop = plan.action.verb is BroadcastVerb.STOP_ALL
         wait = WAIT_SECONDS if stop else 0.0
