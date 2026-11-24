@@ -12,7 +12,9 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.node_link import NodeLink
 from src.core.sensing_model import SensingModel
+from src.models.device import Device
 from src.protocols.base import ParsedEvent
 from src.ui.web.app import create_app
 
@@ -69,12 +71,26 @@ def test_sensing_endpoint_never_leaks_a_target_shape():
 
 
 # ── the hub observer: a sensing_verdict parsed event folds into hub.sensing, nothing else does ──
+class _Gateway:
+    port = "COM5"
+    is_connected = True
+
+    def on_line(self, callback):
+        pass
+
+    def remove_line_callback(self, callback):
+        pass
+
+
 def test_hub_folds_sensing_verdict_into_the_model():
+    # Fed through a NodeLink: a reading is taken only from a node's sealed line, not a plain port.
     hub = CrossCommHub(DeviceManager(), EventBus(), TargetPool())
+    link = NodeLink(_Gateway(), bytes(32), 1)
+    hub.dm.attach_connection(Device(port=link.port, firmware="node"), link)
     assert hub.sensing.count == 0
     ev = ParsedEvent("sensing_verdict",
                      {"presence": True, "motion": 0.3, "confidence": 0.7, "node_id": "n1"}, "raw")
-    hub._on_parsed_event(ev, "COM9")
+    hub._on_parsed_event(ev, link.port)
     assert hub.sensing.count == 1
     assert hub.sensing.get("n1").presence is True
 

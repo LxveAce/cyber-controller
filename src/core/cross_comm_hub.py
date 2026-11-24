@@ -29,6 +29,7 @@ from src.core.capture_store import CaptureStore
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
 from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
+from src.core.node_link import NodeLink
 from src.core.sensing_model import SensingModel
 from src.core.target_ingest import TargetIngestor
 
@@ -60,8 +61,11 @@ class CrossCommHub:
         *,
         defer: bool = False,
         busy: Callable[[str], bool] | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.dm = device_manager
+        # When a presence reading that was not taken was said, in seconds of the app's wall clock.
+        self._clock = clock
         # Whether a flash holds a port, for the broadcast to leave that board out.
         self._busy = busy
         self.bus = bus or EventBus()
@@ -201,10 +205,21 @@ class CrossCommHub:
     def _on_parsed_event(self, ev, port: str) -> None:
         """Fold a CSI ``sensing_verdict`` into the sensing model (RX-only), and say on the bus
         when a board spoke of its arm gate or of what it runs. Fires on the serial reader thread
-        for every parsed event; a cheap event-type gate keeps other firmware clear."""
+        for every parsed event; a cheap event-type gate keeps other firmware clear.
+
+        A verdict is taken only from a NodeLink: it hands a line on only once the node's frame
+        unseals, and the node prints nothing it heard from the air. A plain port may carry a
+        board that prints names, and a name can hold a verdict line, so its reading is kept as
+        not taken and the log says so once for the port."""
         etype = getattr(ev, "event_type", "")
         if etype == "sensing_verdict":
-            self.sensing.observe(getattr(ev, "data", None), time.monotonic())
+            if isinstance(self.dm.get_connection(port), NodeLink):
+                self.sensing.observe(getattr(ev, "data", None), time.monotonic())
+            else:
+                words = (f"A presence reading came from {port}, which is not a sealed node link, "
+                         "so the app does not take it.")
+                if self.sensing.not_taken_from(port, self._clock(), words):
+                    log.warning(words)
         elif etype in arm_gate.SAID_EVENTS:
             self.bus.publish(arm_gate.SAID, {"port": port})
 

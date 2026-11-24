@@ -13,6 +13,8 @@ Wi-Fi CSI — the honesty tiers live in :data:`src.core.sensing.SENSING_TIERS`.
 """
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from src.core.sensing import PROVEN
@@ -20,6 +22,7 @@ from src.core.sensing import PROVEN
 _MAX_NODES = 256          # stalest node is evicted when a new one arrives at the cap
 _DEFAULT_TTL = 15.0       # seconds since last_seen after which a node's reading is considered stale
 _MOTION_HISTORY = 64      # bounded per-node motion ring for a future trend sparkline
+_NOT_TAKEN_KEPT = 16      # ports whose reading was not taken; the one heard from longest ago goes
 
 
 @dataclass
@@ -60,6 +63,10 @@ class SensingModel:
     def __init__(self, max_nodes: int = _MAX_NODES) -> None:
         self._nodes: dict[str, NodeSensing] = {}
         self._max_nodes = max(1, int(max_nodes))
+        # Per port, the newest reading that was not taken: (said_at, words), oldest first.
+        self._not_taken: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._not_taken_dropped = 0
+        self._not_taken_lock = threading.Lock()
 
     def __len__(self) -> int:
         return len(self._nodes)
@@ -96,6 +103,27 @@ class SensingModel:
         n.last_seen = now
         n.verdicts += 1
         return n
+
+    def not_taken_from(self, port: str, said_at: float, words: str) -> bool:
+        """Keep that a reading from *port* was not taken, when and why. Each port holds its
+        newest. Ports come from whatever is plugged in, so the list keeps the newest and counts
+        the ones that went. Returns whether *port* was not listed before."""
+        with self._not_taken_lock:
+            new = port not in self._not_taken
+            self._not_taken[port] = (said_at, words)
+            self._not_taken.move_to_end(port)
+            if len(self._not_taken) > _NOT_TAKEN_KEPT:
+                self._not_taken.popitem(last=False)
+                self._not_taken_dropped += 1
+            return new
+
+    def not_taken(self) -> "tuple[list[dict], int]":
+        """The readings not taken, newest first, as ``{port, said_at, words}``, and how many
+        older ones went from the list."""
+        with self._not_taken_lock:
+            listed = [{"port": port, "said_at": said_at, "words": words}
+                      for port, (said_at, words) in reversed(self._not_taken.items())]
+            return listed, self._not_taken_dropped
 
     def _evict_stalest(self) -> None:
         """Drop the least-recently-seen node — bounds memory across many transient nodes."""
