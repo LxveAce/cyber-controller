@@ -221,7 +221,8 @@ def test_page_shows_each_reason_and_danger_label(page):
     page_rows = _rows(page)
     for entry in _unavailable(listing):
         assert any(webapp_escape(entry.reason) in row for row in page_rows), entry
-    labelled = [row for row in page_rows if ">illegal-tx</span>" in row or ">lab-only</span>" in row]
+    labelled = [row for row in page_rows
+                if ">illegal-tx</span>" in row or ">lab-only</span>" in row]
     assert len(labelled) == len([row for row in listing if row.danger]) >= 6
 
 

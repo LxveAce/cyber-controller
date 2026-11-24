@@ -184,7 +184,9 @@ def test_every_row_says_the_kind_of_its_reason_in_one_word():
 
 
 @pytest.mark.parametrize("pid, why", [
-    ("marauder", ""), ("ble_collector", ""), ("poseidon", ""),
+    ("marauder", ""), ("ble_collector", ""), ("rnode", ""),
+    # Their projects publish source first, and their notes confirm a shipped binary.
+    ("poseidon", ""), ("m5gotchi", ""), ("porkchop", ""),
     ("nrf802154_sniffer", "not published"), ("bluestress", "not published"),
     ("flock_you", "source only"), ("cyt_ng", "source only"),
     ("pwnagotchi", "sd card"), ("rayhunter", "own flow"),
@@ -487,3 +489,31 @@ def test_the_tool_check_starts_nothing_and_opens_no_socket(monkeypatch):
     for name in (*BACKENDS, "teleport"):
         assert flash_badges.tool_installed(name) in (True, False)
     assert all(row.tool_found in (True, False, None) for row in rows())
+
+
+# -- one answer to "can this be flashed" -------------------------------------------------------
+
+def test_a_profile_that_cannot_tell_which_file_says_so_before_its_backend(tmp_path, monkeypatch):
+    chip_map = {"resolver": "github_release",
+                "resolver_params": {"api_url": LATEST, "chip_map": {"cc2652p1": "fw.hex"}}}
+    built = _built(tmp_path, monkeypatch, a={**chip_map, "backend": "esptool"},
+                   b={**chip_map, "backend": "cc2538_bsl"})
+
+    assert (built["a"].why, built["b"].why) == ("no file", "no file")
+
+
+def test_the_list_is_the_one_answer_to_whether_a_firmware_can_be_flashed():
+    """The badges by board, with their emoji and their empty list of pairs shown on a board,
+    were read by nothing, and gave a second answer."""
+    import re
+
+    src = PROFILES_DIR.parents[1]
+    gone = re.compile(r"\b(Badge|BadgeResult|BADGE_EMOJI|HIL_PROVEN|badge_for|build_board_index|"
+                      r"STAGED_UNPUBLISHED|BACKEND_TOOL|WORKSPACE_BACKENDS|"
+                      r"workspace_flash_reason)\b")
+    left = [f"{path.relative_to(src)}:{number}"
+            for path in sorted(src.rglob("*.py"))
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if gone.search(line)]
+
+    assert left == []
