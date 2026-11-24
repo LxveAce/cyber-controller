@@ -128,3 +128,42 @@ class _Board:
         for line in lines:
             for cb in list(self._cbs):
                 cb(line)
+
+
+# The prompt is the start of the next line
+
+def test_the_line_after_the_prompt_is_told_from_one_without_it():
+    first, version, second = _parse(["COMMAND: info", "Bruce v1.17", "# COMMAND: help"])
+    assert "after_prompt" not in first.data
+    assert "after_prompt" not in version.data
+    assert second.data["after_prompt"] is True
+
+
+def test_the_prompt_is_taken_off_before_any_rule_is_tried():
+    event = BruceProtocol().parse_line("# Bruce v1.17")
+    assert event.event_type == "info"
+    assert event.data == {"message": "Bruce v1.17", "after_prompt": True}
+
+
+def test_a_result_behind_the_prompt_says_so():
+    event = BruceProtocol().parse_line("# [CLI] Result: TRUE")
+    assert event.data == {"success": True, "result": "TRUE", "after_prompt": True}
+
+
+def test_the_prompt_alone_is_the_prompt():
+    for line in ("#", "# ", "#\r\n"):
+        event = BruceProtocol().parse_line(line)
+        assert (event.event_type, event.data) == ("status", {"prompt": True})
+
+
+def test_a_hash_that_is_not_followed_by_a_space_is_not_a_prompt():
+    for line in ("#COMMAND: help", "#Bruce v1.17", "## COMMAND: help"):
+        event = BruceProtocol().parse_line(line)
+        assert event.event_type == "info"
+        assert event.data == {"message": line}
+
+
+def test_only_one_prompt_is_taken_off():
+    event = BruceProtocol().parse_line("# # COMMAND: help")
+    assert event.event_type == "info"
+    assert event.data == {"message": "# COMMAND: help", "after_prompt": True}
