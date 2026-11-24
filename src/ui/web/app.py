@@ -107,6 +107,17 @@ _MAX_COMMAND_LEN = 256
 _MAX_LABEL_LEN = 64
 
 
+def _named_port(value: object) -> str:
+    """The requested port, stripped, or "" for a missing or invalid name. Require one printable
+    line within the label limit. Controls such as tabs or line breaks could inject text into the
+    flash log every page sees.
+    """
+    if not isinstance(value, str):
+        return ""
+    name = value.strip()
+    return name if len(name) <= _MAX_LABEL_LEN and name.isprintable() else ""
+
+
 def _load_profiles() -> dict[str, Path]:
     """Firmware profile names and paths, as the firmware list has them."""
     return flash_badges.profiles()
@@ -2261,8 +2272,7 @@ def create_app(
         # belong to another board in use.
         left_alone = ""
         if row.port == "none":
-            named = data.get("port")
-            left_alone, port = (named.strip() if isinstance(named, str) else ""), ""
+            left_alone, port = _named_port(data.get("port")), ""
         elif not port:
             return jsonify({"error": "port is required"}), 400
         elif not _known_port(port):
