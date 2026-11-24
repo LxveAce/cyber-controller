@@ -110,34 +110,43 @@ def test_two_left_running_are_both_said_in_the_order_seen():
                        Asked("evilportal stop"), Asked("disarm"), DISARMED)
     assert dev.seen_running == ("the BLE keyboard", "the evil portal")
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
-    assert v["words"] == (SAFE + " The app saw the BLE keyboard and the evil portal start and has "
-                          "not seen them stop.")
+    assert v["state"] == "safe"
+    assert v["seen_running"] == ["the BLE keyboard", "the evil portal"]
+    assert v["words"] == arm_gate.AIRBORNE.format("COM23", "the evil portal")
     dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"), KEYBOARD_STOPPED)
     assert dev.seen_running == ("the evil portal",)
 
 
 def test_three_are_listed_with_and_before_the_last():
-    dev = Device(port="COM23", firmware="lxveos", arm_state="armed", arm_state_at=100.0,
-                 seen_running=("the BLE keyboard", "the karma access point", "the evil portal"))
-    assert arm_gate.view(dev, now=101.0)["words"].endswith(
-        " The app saw the BLE keyboard, the karma access point and the evil portal start and "
-        "has not seen them stop.")
+    dev = Device(port="COM23", firmware="lxveos",
+                 running_when_ended=("the BLE keyboard", "the karma access point",
+                                     "the evil portal"))
+    assert ("was running the BLE keyboard, the karma access point and the evil portal when"
+            in arm_gate.not_known(dev)["words"])
 
 
 def test_a_board_that_has_not_said_its_state_gets_only_the_unknown_words():
-    dev = _board_after(PORTAL_UP.format("Free_WiFi"))
-    assert dev.arm_state == "" and dev.seen_running == ("the evil portal",)
+    dev = _board_after(KEYBOARD_UP)
+    assert dev.arm_state == "" and dev.seen_running == ("the BLE keyboard",)
     v = arm_gate.view(dev, now=1.0)
     assert v["words"] == "The board has not said whether it is armed. Ask it."
-    assert v["seen_running"] == ["the evil portal"]
+    assert v["seen_running"] == ["the BLE keyboard"]
 
 
 def test_every_other_state_says_what_is_left_running():
     for state in ("safe", "pending", "armed", "tx_disabled", "?"):
         dev = Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=100.0,
-                     seen_running=("the evil portal",))
+                     seen_running=("the BLE keyboard",))
         assert arm_gate.view(dev, now=101.0)["words"].endswith(
-            " The app saw the evil portal start and has not seen it stop."), state
+            " The app saw the BLE keyboard start and has not seen it stop."), state
+
+
+def test_a_board_seen_running_the_portal_gets_the_words_of_why_its_word_is_not_taken():
+    for state in ("", "safe", "armed"):
+        dev = Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=100.0,
+                     connected=True, seen_running=("the evil portal", "the karma access point"))
+        assert arm_gate.view(dev, now=101.0)["words"] == arm_gate.AIRBORNE.format(
+            "COM23", "the evil portal and the karma access point"), state
 
 
 def test_what_was_seen_running_is_not_written_out():

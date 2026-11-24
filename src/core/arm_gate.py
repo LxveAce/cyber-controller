@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from src.core import safety
 from src.models.device import Device
 from src.protocols import get_protocol
+from src.protocols.lxveos import PRINTS_FROM_AIR
 
 STEPS = ("request", "confirm", "status", "disarm")
 
@@ -66,6 +67,12 @@ ENDED_RUNNING = ("{} was running {} when its connection ended, and the app did n
                  "It may still be sending. {}")
 STOP_AWAY = "Stop {} at the board, or connect it again."
 STOP_HERE = "Stop {} from its terminal."
+# Why the app does not take a board's word that would make it less careful (Device.not_taken).
+AIRBORNE = ("{} is running something that prints what other devices send ({}). A name sent by a "
+            "device nearby can look like the board's own line, so the app does not take its word "
+            "about its arm gate until that has stopped. Stop it, then ask again.")
+WAS_PRINTING = ("{} was printing when it was asked, so the app does not take that answer. Ask "
+                "again when it is quiet.")
 _KNOWN = ("safe", "pending", "armed", "tx_disabled")
 
 #: The events of a board's line that can move what the lamp says, and the topic of the bus on
@@ -91,6 +98,8 @@ def gate_holds(command: str) -> bool:
 def before_attack(device: Device, command: str, now: float) -> str:
     """What the consent of *command* to *device* adds, by what the board said of its gate in
     this connection, as of *now*: nothing for a board armed within its 2 minutes."""
+    if _not_taken(device) is not None:
+        return DOES_NOT_KNOW
     state = device.arm_state
     if state == "tx_disabled":
         return TX_DISABLED
@@ -149,10 +158,14 @@ def view(device: Device, now: float) -> dict:
     since = _age(device.arm_state_since, now)
     tx = device.telemetry.get("tx")
     running = device.seen_running
-    words = _words(device.arm_state, since, _age(_armed_from(device), now),
-                   device.arm_window_s or CONFIRM_WINDOW_S)
-    if running and device.arm_state:
-        words += " " + SEEN_RUNNING.format(_names(running), _it(running))
+    doubted = _not_taken(device)
+    if doubted is not None:
+        words = doubted["words"]
+    else:
+        words = _words(device.arm_state, since, _age(_armed_from(device), now),
+                       device.arm_window_s or CONFIRM_WINDOW_S)
+        if running and device.arm_state:
+            words += " " + SEEN_RUNNING.format(_names(running), _it(running))
     return {
         "supports_arm": supports_arm(device.firmware),
         "state": device.arm_state,
@@ -172,11 +185,27 @@ def _it(running: tuple[str, ...]) -> str:
     return "it" if len(running) == 1 else "them"
 
 
+def _not_taken(device: Device) -> dict | None:
+    """The ``not_taken`` entry of :func:`not_known` for *device*, or None: it is seen to run
+    something that prints what other devices send, or its last answer came while it was
+    printing. The app does not take a word of its that would make it less careful then."""
+    port = device.port
+    airborne = [name for name in device.seen_running if name in PRINTS_FROM_AIR]
+    if airborne:
+        return {"port": port, "why": "not_taken", "what": airborne,
+                "words": AIRBORNE.format(port, _names(tuple(airborne)))}
+    if device.not_taken == "printing":
+        return {"port": port, "why": "not_taken", "words": WAS_PRINTING.format(port)}
+    return None
+
+
 def not_known(device: Device) -> dict | None:
     """Why the app cannot be sure whether *device* is armed or sending, or None when it can.
     ``why`` is ``ended_running`` (its connection ended while the app saw an attack run, and no
-    line said it stopped), ``ended_armed`` (its connection ended while it said armed) or
-    ``not_said`` (connected, and it has not said in this connection a state the app knows)."""
+    line said it stopped), ``ended_armed`` (its connection ended while it said armed),
+    ``not_taken`` (connected, and the app does not take its word now, see :func:`_not_taken`)
+    or ``not_said`` (connected, and it has not said in this connection a state the app
+    knows)."""
     port, running = device.port, device.running_when_ended
     if running:
         advice = (STOP_HERE if device.connected else STOP_AWAY).format(_it(running))
@@ -186,6 +215,9 @@ def not_known(device: Device) -> dict | None:
         if device.armed_when_ended:
             return {"port": port, "why": "ended_armed", "words": ENDED_ARMED.format(port)}
         return None
+    doubted = _not_taken(device)
+    if doubted is not None:
+        return doubted
     if supports_arm(device.firmware) and device.arm_state not in _KNOWN:
         said = SAID_UNKNOWN if device.arm_state else NOT_SAID_YET
         return {"port": port, "why": "not_said", "words": said.format(port)}

@@ -1554,7 +1554,6 @@ def test_an_answer_that_came_while_the_board_was_printing_is_not_taken(ws, waits
     assert "words" not in body
     assert (arm_records(ws)[-1]["answered"], arm_records(ws)[-1]["said"]) == (True, None)
     assert [(b["port"], b["state"]) for b in safety(ws)["armed_boards"]] == [("COM7", "armed")]
-    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
 
 
 def test_the_same_answer_asked_again_on_a_quiet_line_is_taken(ws, waits, quiet):
@@ -1728,6 +1727,112 @@ def test_the_ble_keyboard_running_does_not_hold_an_answer(ws, waits):
     step(ws, "disarm")
 
     assert arm_state(ws).get_json()["state"] == "safe"
+
+
+# -- what the app does not take is said not known, and why -------------------------------------
+
+AIRBORNE = ("COM7 is running something that prints what other devices send (the evil portal). "
+            "A name sent by a device nearby can look like the board's own line, so the app does "
+            "not take its word about its arm gate until that has stopped. Stop it, then ask again.")
+WAS_PRINTING = ("COM7 was printing when it was asked, so the app does not take that answer. Ask "
+                "again when it is quiet.")
+
+
+def test_a_board_running_its_portal_is_not_known_and_says_why(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+
+    lamp = safety(ws)
+
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", AIRBORNE,
+                                           what=["the evil portal"])]
+    view = arm_state(ws).get_json()
+    assert (view["state"], view["words"]) == ("armed", AIRBORNE)
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
+
+
+def test_a_board_running_the_portal_under_a_heard_name_is_named_so(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+    board.emit('karma AP up as "HomeNet" — captive login at http://192.168.4.1/ (armed)')
+
+    [entry] = safety(ws)["not_known"]
+
+    assert (entry["why"], entry["what"]) == ("not_taken", ["the karma access point"])
+    assert "(the karma access point)" in entry["words"]
+
+
+def test_a_board_whose_answer_came_while_it_was_printing_is_not_known_and_says_why(ws, waits,
+                                                                                  quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+
+    body = step(ws, "disarm").get_json()
+
+    assert body["arm"]["words"] == WAS_PRINTING
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", WAS_PRINTING)]
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
+
+
+def test_an_answer_taken_after_one_that_was_not_takes_the_reason_away(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+    step(ws, "disarm")
+    quietly(ws)
+
+    step(ws, "status")
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["not_known"]) == (False, True, [])
+    assert arm_state(ws).get_json()["words"].startswith("SAFE. ")
+
+
+@pytest.mark.parametrize("end", [closed, lost])
+def test_the_reason_goes_with_its_connection(ws, waits, quiet, end):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+    step(ws, "disarm")
+
+    end(ws)
+
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["ended_armed"]
+
+
+def test_a_portal_seen_to_stop_takes_its_reason_away(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+    board.emit(PORTAL_UP)
+    assert [entry["why"] for entry in safety(ws)["not_known"]] == ["not_taken"]
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+
+    assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
+
+
+def test_an_answer_not_taken_tells_the_page(ws, told, waits, quiet):
+    board = ws.lxveos()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+    told.clear()
+
+    step(ws, "disarm")
+
+    assert told == ["safety_changed"]
 
 
 # -- each way the app loses sight of a board ---------------------------------------------------

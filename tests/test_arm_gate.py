@@ -460,5 +460,5 @@ def test_the_lamp_names_each_board_by_what_the_app_knows_of_it():
     assert lamp["armed_boards"] == [{"port": "COM1", "state": "armed", "age_s": 1.0},
                                     {"port": "COM2", "state": "pending", "age_s": 1.0}]
     assert lamp["still_running"] == [{"port": "COM3", "what": ["the evil portal"]}]
-    assert [(e["port"], e["why"]) for e in lamp["not_known"]] == [("COM4", "not_said"),
-                                                                 ("COM6", "ended_armed")]
+    assert [(e["port"], e["why"]) for e in lamp["not_known"]] == [
+        ("COM3", "not_taken"), ("COM4", "not_said"), ("COM6", "ended_armed")]
