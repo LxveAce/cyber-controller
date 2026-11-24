@@ -1301,6 +1301,23 @@ def test_a_pmkid_line_is_one_mark_also_with_a_network_name_in_it():
           "[PMKID] <hash-line>", {"hash-line": 1})
 
 
+def test_a_hash_line_is_one_mark_also_with_a_network_name_in_it():
+    check(f"{HASH_LINE} from HomeNet", Known(network_names=("HomeNet",)), "<hash-line>",
+          {"hash-line": 1})
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"-----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBgkq\n\tZmFrZQ==\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Made Up 1.0\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nKey-Info: DES-ECB,9FD3,\n"
+     f"  B70665BB\n{PROSE}", f"<private-key>\n{PROSE}"),
+])
+def test_a_cut_off_private_key_takes_data_with_blanks_before_it_and_no_prose(text, out):
+    check(text, Known(), out, {"private-key": 1})
+
+
 @pytest.mark.parametrize("text", ["pmkid start", "pmkid stop", "Capture PMKID hashes",
                                   "pmkid=", "pmkid:  \nnext", "[PMKID]", "xpmkid=1",
                                   "PMKID capture started", "WPA*03*not a hash line"])
