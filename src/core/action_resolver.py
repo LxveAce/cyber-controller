@@ -208,6 +208,12 @@ def action_danger(lines: tuple[str, ...], category: ActionCategory, firmware: st
     return safety.worst_of(floor, *(safety.command_danger(line, firmware) for line in lines))
 
 
+def as_one(lines: Sequence[str]) -> str:
+    """The lines of an action as one command, the way a person is asked about them: a line of
+    presses is shown as the key (``device_manager.as_shown``)."""
+    return " ; ".join(map(as_shown, lines))
+
+
 def _echo_routed(device_port: str, cmd: str) -> None:
     """Echo routed writes in the persistent terminal via ``activity_log``. A missing GUI
     or PyQt must never affect a send, including in headless runs and tests.
@@ -419,7 +425,7 @@ def run_target_action(
         return not_run("busy", f"{port} is busy with a flash. Nothing was sent.")
     if safety.confirmation_required(offered.danger, settings) and confirmed is not True:
         return not_run("needs_confirm", safety.lab_only_warning_text(
-            " ; ".join(offered.lines), offered.danger))
+            as_one(offered.lines), offered.danger))
     binding = dm.bind(port)
     if binding is None:
         return not_run("refused", f"{port} has no live connection. Nothing was sent.")
