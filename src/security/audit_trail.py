@@ -718,12 +718,13 @@ class AuditTrail:
                 expected_prev = entry.entry_hash
             return True, -1
 
-    def delete_oldest(self, name: str, first: str | None) -> int:
+    def delete_oldest(self, name: str, first: str | None) -> dict[str, int]:
         """Delete the older file called *name* whose first record has the hash *first*, and give
-        the number of records it held. *first* is None for a file with no record that can be
-        read. Only the oldest is deleted, so that the chain of the files that are left still
-        checks from their first record on. A record that names it is written afterwards, and
-        may set the next file aside under the same name: *first* is what tells the two apart.
+        what it held as the record of the delete says it: ``records``, and for a file with no
+        record that can be read 0 of them and its ``lines``. *first* is None for such a file.
+        Only the oldest is deleted, so that the chain of the files that are left still checks
+        from their first record on. A record that names it is written afterwards, and may set
+        the next file aside under the same name: *first* is what tells the two apart.
 
         Raises:
             NoSuchFile: no file of the log has that name.
@@ -746,11 +747,12 @@ class AuditTrail:
                 with open(files[0], "rb") as fh:
                     seen = _first_record(fh)
                     fh.seek(0)
-                    held = sum(1 for line in fh if line.strip())
+                    lines = sum(1 for line in fh if line.strip())
                 if (None if seen is None else seen.entry_hash) != first:
                     raise NoLongerTheOldest(name)
                 files[0].unlink()
-            self.record("activity_log_file_deleted", {"name": name, "records": held})
+            held = {"records": lines} if seen is not None else {"records": 0, "lines": lines}
+            self.record("activity_log_file_deleted", {"name": name, **held})
             return held
 
     def clear(self) -> int:
