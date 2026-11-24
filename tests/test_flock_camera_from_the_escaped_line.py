@@ -71,3 +71,70 @@ def test_a_detection_is_one_camera_and_its_human_line_is_shown():
     for line in (human, json_line):
         board.feed(line)
     assert [(t.target_type.value, t.mac) for t in hub.pool.all()] == [("alpr", MAC)]
+
+
+NO_MAC = "A Flock-You line named no MAC address, so the app does not list it as a camera."
+# 30 bytes, within the 32 a network's name holds, and it holds "flock", so it is printed.
+FORGED_NAME = 'flock\n{"mac_address":"flock"}\n'
+
+
+def test_a_name_with_line_ends_writes_no_camera():
+    assert len(FORGED_NAME.encode()) == 30
+    *human, json_line = _as_the_reader_cuts(_ssid_hit(FORGED_NAME))
+    proto = FlockYouProtocol()
+
+    assert human[1] == '{"mac_address":"flock"}'
+    events = [proto.parse_line(line) for line in human]
+    assert [ev and ev.event_type for ev in events] == ["info", "info", None]
+    assert events[1].data["message"] == NO_MAC
+
+    found = proto.parse_line(json_line)
+    assert (found.event_type, found.data["mac"], found.data["ssid"]) == (
+        "alpr_found", MAC, FORGED_NAME)
+
+
+def test_a_name_with_line_ends_puts_one_camera_in_the_pool_under_its_mac():
+    hub = CrossCommHub(DeviceManager())
+    board = Board()
+    hub.ingestor.attach(board, FlockYouProtocol())
+    for line in _as_the_reader_cuts(_ssid_hit(FORGED_NAME)):
+        board.feed(line)
+    assert [t.mac for t in hub.pool.all()] == [MAC]
+
+
+def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
+    proto = FlockYouProtocol()
+    for line in ('{"mac_address":"flock"}', '{"mac_address":"a"}',
+                 '{"mac_address":"AA:BB:CC:11:22"}', '{"mac_address":"AA-BB-CC-11-22-33"}',
+                 '{"event":"detection","mac_address":"AA:BB:CC:11:22:33:44"}',
+                 '{"event":"detection","mac":"AA:BB:CC:11:22:3G"}',
+                 '{"event":"detection","bssid":" AA:BB:CC:11:22:33"}',
+                 '{"event":"detection","mac_address":"AA:BB:CC:11:22:33\\n"}',
+                 '{"event":"detection","mac_address":{"x":1}}',
+                 '{"event":"detection","rssi":-61}'):
+        ev = proto.parse_line(line)
+        assert (ev.event_type, ev.data, ev.raw) == ("info", {"message": NO_MAC}, line), line
+
+
+def test_a_mac_is_kept_as_the_firmware_printed_it():
+    proto = FlockYouProtocol()
+    for field in ("mac_address", "mac", "bssid"):
+        for mac in ("aa:bb:cc:11:22:33", "AA:BB:CC:11:22:33"):
+            ev = proto.parse_line(f'{{"event":"detection","{field}":"{mac}"}}')
+            assert (ev.event_type, ev.data["mac"]) == ("alpr_found", mac)
+
+
+def test_a_device_name_of_control_bytes_stays_in_its_field():
+    name = "".join(chr(1 + n % 31) for n in range(32))
+    printed = (
+        f'[flockyou] DETECT-BLE method=ble_mfg mac={MAC} name="{name}" rssi=-70 count=1\n'
+        '{"event":"detection","detection_method":"ble_mfg","detection_tier":2,'
+        f'"protocol":"ble","mac_address":"{MAC}","oui":"{MAC[:8]}",'
+        f'"device_name":"{_json_escape(name)}","rssi":-70,"channel":255,"frequency":0,'
+        '"ssid":""}\n')
+    proto = FlockYouProtocol()
+
+    events = [proto.parse_line(line) for line in _as_the_reader_cuts(printed)]
+    found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
+
+    assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(MAC, name)]

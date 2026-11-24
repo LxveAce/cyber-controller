@@ -39,6 +39,9 @@ import re
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
+# A MAC as the firmware's macToStr() prints it: six pairs of hex digits, with colons.
+_RE_MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
+_NO_MAC = "A Flock-You line named no MAC address, so the app does not list it as a camera."
 # Any other "[flockyou] ..." line (the human DETECT- lines, heartbeat, boot, status) -> info.
 _RE_STATUS = re.compile(r"\[flockyou\]\s*(.*)", re.IGNORECASE)
 
@@ -110,11 +113,12 @@ class FlockYouProtocol(BaseProtocol):
         # Only treat it as a detection if it looks like one; other JSON stays out of the pool.
         if str(obj.get("event", "")).lower() not in ("detection", "") and "mac_address" not in obj:
             return None
-        # Only a STRING identifier is a real MAC. A drifted line with a nested/typed mac_address
-        # (e.g. {"mac_address": {...}}) must degrade to "" so ingest drops it — not manufacture a
-        # phantom target keyed on str(dict).
-        mac_raw = obj.get("mac_address") or obj.get("mac") or obj.get("bssid") or ""
-        mac = mac_raw.strip() if isinstance(mac_raw, str) else ""
+        # The firmware always prints a MAC. Anything else in its place is not the firmware's
+        # detection: a name of 32 bytes at most can write a short JSON line in the human line,
+        # but not one with a MAC in it.
+        mac = obj.get("mac_address") or obj.get("mac") or obj.get("bssid")
+        if not (isinstance(mac, str) and _RE_MAC.fullmatch(mac)):
+            return ParsedEvent(event_type="info", data={"message": _NO_MAC}, raw=line)
         data = {
             "mac": mac,
             "ssid": str(obj.get("ssid") or obj.get("device_name") or ""),
