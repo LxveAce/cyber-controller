@@ -436,6 +436,10 @@ def test_collect_report_is_the_text_of_a_report_with_its_extra_written(ring, her
     assert "\n## Log of this run\n" in text and text.endswith(" INFO cc.test: opened <port-1>\n")
 
 
+def test_collect_report_says_of_nothing_that_it_could_not_be_listed(ring, here):
+    assert "could not list" not in diagnostics.collect_report("it broke")
+
+
 def test_collect_report_without_logs_has_no_log_section(ring, here):
     said(ring, "opened COM3")
     assert "## Log" not in diagnostics.collect_report("it broke", include_logs=False)

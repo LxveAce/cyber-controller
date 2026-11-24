@@ -141,11 +141,20 @@ def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
     made = rig()
     made.settings["uploads"]["wigle_token"] = "   "
     monkeypatch.setenv("GH_TOKEN", "")
+    monkeypatch.setenv("GITHUB_TOKEN", " \t ")
 
     facts, known, _not_listed = made.gather()
 
     assert known.secrets == ()
     assert facts == {"ui": "web", "devices": 0, "connected": 0, "ports": 0}
+
+
+def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, ring):
+    made = rig()
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
+    note = "robin on deskbox, C:\\Users\\robin\\cc.log, HomeNet"
+    text = made.make(note=note, logs="none").get_json()["text"]
+    assert "\n<user> on <computer>, ~\\cc.log, <network-name>\n" in text
 
 
 def test_the_app_window_is_named_as_the_desktop(rig):
@@ -171,14 +180,14 @@ def test_a_report_is_answered_whole_with_what_it_is_and_where_a_person_may_send_
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
     logged(ring, "Marauder of Robin answered on COM7")
 
-    answer = made.make(note="it broke on COM7")
+    answer = made.make(note="it broke on COM7, é")
 
     assert answer.status_code == 200
     got = answer.get_json()
     assert sorted(got) == sorted(["id", "text", "sha256", "size", "made_at", "logs", "removed",
                                   "send_to", "message"])
     text = got["text"]
-    assert "## What happened\nit broke on <port-1>\n" in text
+    assert "## What happened\nit broke on <port-1>, é\n" in text
     assert "<device-name> answered on <port-1>" in text
     assert "COM7" not in text and "Marauder of Robin" not in text
     assert got["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
