@@ -642,6 +642,30 @@ def test_stop_all_goes_to_a_board_again_once_the_last_one_ended_even_if_it_faile
     assert conn.wire == ["stopscan\n"]
 
 
+class Interrupted(BaseException):
+    """What ends a request without being an error of the app, such as a stop of the process."""
+
+
+def test_stop_all_goes_to_a_board_again_after_a_run_that_was_interrupted(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    dispatch, calls = ws.hub.broadcast.dispatch, []
+
+    def interrupted_once(plan, confirmed=False, *, origin):
+        calls.append(plan)
+        if len(calls) == 1:
+            raise Interrupted()
+        return dispatch(plan, confirmed, origin=origin)
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch", interrupted_once)
+
+    with pytest.raises(Interrupted):
+        send(ws, "stop_all")
+    answer = send(ws, "stop_all")
+
+    assert (answer.status_code, answer.get_json()["sent"]) == (200, 1)
+    assert conn.wire == ["stopscan\n"]
+
+
 def test_stop_all_to_a_board_another_action_holds_is_said_not_to_have_gone(ws, monkeypatch):
     conn = ws.board()
     ws.start()
@@ -668,6 +692,20 @@ def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):
     com8.emit(PROMPT_LINE)
 
     answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert (answer.status_code, answer.get_json()) == (
+        409, {"error": GATED, "gated": True, "ports": ["COM8"]})
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_a_board_that_came_to_its_prompt_since_the_list_is_named_for_its_prompt(ws):
+    # The plan changed too, but unlocking the board is what lets the intent go.
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    com8.emit(PROMPT_LINE)
+
+    answer = send(ws, "find_aps", signature=signature)
 
     assert (answer.status_code, answer.get_json()) == (
         409, {"error": GATED, "gated": True, "ports": ["COM8"]})
@@ -1011,6 +1049,18 @@ def test_stop_all_goes_past_the_limit_on_requests_and_another_intent_does_not(ws
     assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
     assert stop.status_code == 200
     assert conn.wire == [*sent, "stopscan\n"]
+
+
+@pytest.mark.parametrize("verb", ["STOP_ALL", "Stop_All", ["stop_all"]])
+def test_only_stop_all_by_its_own_name_goes_past_the_limit(ws, clock, verb):  # noqa: F811
+    ws.board()
+    ws.start()
+    for _ in range(LIMIT):
+        assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+
+    answer = send(ws, verb)
+
+    assert (answer.status_code, answer.get_json()) == (429, {"error": "rate limited"})
 
 
 def test_an_intent_draws_on_the_same_limit_as_a_typed_command(ws, clock):  # noqa: F811
