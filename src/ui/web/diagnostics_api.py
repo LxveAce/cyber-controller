@@ -16,7 +16,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 from typing import NamedTuple
 
 from flask import Response, jsonify
@@ -41,20 +41,21 @@ _SECRET_NAME = re.compile("token|pass|key|secret", re.IGNORECASE)
 
 
 class _Held:
-    """The reports made lately, in memory only, the oldest first: no more than ``HELD``, and
-    none given that is older than ``HELD_FOR``. A report is held so that it can be saved after
-    it was read."""
+    """Keep up to HELD reports in memory, oldest first, so the user can save the preview. Expire
+    entries older than HELD_FOR on creation or lookup.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._reports: OrderedDict[str, tuple[float, diagnostics.Report]] = OrderedDict()
+        self._reports: OrderedDict[str, tuple[float, float, diagnostics.Report]] = OrderedDict()
 
     def put(self, report: diagnostics.Report) -> str:
         """Hold *report* and give its id: random, and never the hash, which the activity log
         keeps."""
         report_id = secrets.token_hex(16)
         with self._lock:
-            self._reports[report_id] = (monotonic(), report)
+            self._drop_old()
+            self._reports[report_id] = (monotonic(), time(), report)
             while len(self._reports) > HELD:
                 self._reports.popitem(last=False)
         return report_id
@@ -63,12 +64,15 @@ class _Held:
         with self._lock:
             self._drop_old()
             held = self._reports.get(report_id)
-        return held[1] if held else None
+        return held[2] if held else None
 
     def _drop_old(self) -> None:
-        now = monotonic()
-        while self._reports and now - next(iter(self._reports.values()))[0] > HELD_FOR:
-            self._reports.popitem(last=False)
+        """Drop each report that is too old by either clock: the monotonic one stops while the
+        computer sleeps, and the wall's can be set back."""
+        awake, wall = monotonic(), time()
+        for report_id, (made_awake, made_wall, _report) in list(self._reports.items()):
+            if awake - made_awake > HELD_FOR or wall - made_wall > HELD_FOR:
+                del self._reports[report_id]
 
 
 class Gathered(NamedTuple):
