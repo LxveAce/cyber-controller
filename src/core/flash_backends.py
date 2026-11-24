@@ -4,6 +4,7 @@ handlers.
 """
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 
 from src.core import firmware_file
@@ -46,3 +47,12 @@ BACKENDS: dict[str, Backend] = {
     "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
                        frozenset({firmware_file.NRF_DFU_PACKAGE})),
 }
+
+
+def program(backend: str, first: str = "") -> str | None:
+    """The path of the program *backend* is started by, or None where none is on the PATH. It
+    is looked up by *first*, when given, and then by the names of the backend's record. It looks
+    at the PATH only and starts nothing."""
+    programs = BACKENDS[backend].programs
+    return next((found for name in ((first, *programs) if first else programs)
+                 if (found := shutil.which(name))), None)
