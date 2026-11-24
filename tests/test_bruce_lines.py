@@ -242,3 +242,55 @@ def test_a_network_named_after_bruce_does_not_make_a_board_a_bruce_board():
 def test_what_bruce_answers_to_help_still_makes_a_board_a_bruce_board():
     assert detect_firmware(["Bruce v1.17", "", "These shell commands are defined internally."]) \
         == "bruce"
+
+
+# What the prompt takes off, and what the notes hold
+
+def test_the_prompt_takes_off_its_own_two_bytes_and_no_more():
+    event = BruceProtocol().parse_line("#   COMMAND: help")
+    assert event.event_type == "info"
+    assert event.data == {"message": "  COMMAND: help", "after_prompt": True}
+    assert not BruceProtocol().identify("#  Bruce v1.17")
+
+
+def test_the_event_keeps_the_line_as_the_board_printed_it():
+    parser = BruceProtocol()
+    for line in ("# COMMAND: help", "# [CLI] Result: TRUE", "# Bruce v1.17",
+                 "COMMAND: help", "[CLI] Result: FALSE", "Bruce v1.17"):
+        assert parser.parse_line(line).raw == line
+
+
+def test_a_note_is_taken_without_the_line_end_it_was_written_with():
+    parser = BruceProtocol()
+    parser.note_command("  help \r\n")
+    assert parser.parse_line("# COMMAND: help").data["noted"] is True
+
+
+def test_a_note_of_nothing_is_not_kept():
+    parser = BruceProtocol()
+    parser.note_command("help")
+    for _ in range(10):
+        parser.note_command("  \n")
+    assert parser.parse_line("# COMMAND: help").data["noted"] is True
+
+
+def test_the_eight_newest_notes_are_kept():
+    parser = BruceProtocol()
+    for number in range(9):
+        parser.note_command(f"gpio read {number}")
+    assert "noted" not in parser.parse_line("COMMAND: gpio read 0").data
+    for number in range(1, 9):
+        assert parser.parse_line(f"COMMAND: gpio read {number}").data["noted"] is True
+
+
+def test_a_result_line_has_the_spaces_the_firmware_prints_and_no_others():
+    for line in ("[CLI]  Result: TRUE", "[CLI] Result:  TRUE", "[CLI] Result:TRUE",
+                 "[CLI]Result: TRUE"):
+        assert BruceProtocol().parse_line(line).event_type == "info", line
+        assert not BruceProtocol().identify(line), line
+
+
+def test_a_line_is_stripped_before_it_is_asked_whether_it_is_bruce():
+    parser = BruceProtocol()
+    for line in ("[CLI] Result: TRUE\r\n", "  Bruce v1.17", "# [CLI] Result: FALSE\n"):
+        assert parser.identify(line), line

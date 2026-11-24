@@ -54,7 +54,7 @@ def _without_prompt(line: str) -> tuple[str, bool]:
     """The line with the prompt taken off its front, and whether it had one. The board prints
     "# " with no line end, so the next line it prints begins with it."""
     if line.startswith("# "):
-        return line[2:].lstrip(), True
+        return line[2:], True
     return line, False
 
 
@@ -85,16 +85,11 @@ class BruceProtocol(BaseProtocol):
                 self._noted = (self._noted + [command])[-_NOTES_KEPT:]
 
     def forget_command(self, command: str) -> None:
-        """Take back the newest note of *command*: it was not written after all."""
-        command = command.strip()
-        with self._noted_lock:
-            for at in range(len(self._noted) - 1, -1, -1):
-                if self._noted[at] == command:
-                    del self._noted[at]
-                    return
+        """Take back a note of *command*: it was not written after all."""
+        self._take(command.strip())
 
-    def _was_noted(self, command: str) -> bool:
-        """Whether the host wrote *command*. The oldest note of it is used up."""
+    def _take(self, command: str) -> bool:
+        """Use up a note of *command*, and say whether there was one."""
         with self._noted_lock:
             if command in self._noted:
                 self._noted.remove(command)
@@ -123,9 +118,9 @@ class BruceProtocol(BaseProtocol):
         # Command echo: "COMMAND: <x>".
         m = _RE_COMMAND.match(body)
         if m:
-            command = m.group(1).strip()
+            command = m.group(1)
             data = {"command": command}
-            if self._was_noted(command):
+            if self._take(command):
                 data["noted"] = True
             return ParsedEvent(event_type="command", data=data, raw=raw)
 
