@@ -135,7 +135,7 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             except PortGated:
                 status, said = gated(port)
                 return jsonify(said), status
-            except (SendRefused, ValueError) as refusal:
+            except SendRefused as refusal:
                 return jsonify({"error": str(refusal)}), 400
             except Exception as failure:  # noqa: BLE001 - the line may be on the wire
                 # Log only the exception type so the code stays out of the log.

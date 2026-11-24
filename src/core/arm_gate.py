@@ -1,8 +1,9 @@
 """The arm gate of a firmware that must be armed before it attacks (LxveOS).
 
-Two things, both pure. The text of each step of the gate, with the code a person typed checked
-before it can be sent. And what the board last said of its gate: the state, how old that word is,
-and what it means for a person, in words.
+The text of each step of the gate, with the code a person typed checked before it can be sent.
+What the board last said of its gate: the state, how old that word is, and what it means for a
+person, in words. Both are pure. And the time of an attack the app sent to an armed board, kept
+on the device.
 
 The board is the gate. It drops a code after 30 seconds and disarms itself after 2 minutes with
 no attack, and says nothing either time: it goes on saying pending and armed until a command finds
@@ -82,7 +83,8 @@ def _armed_from(device: Device) -> float | None:
     """When the board's 2 minutes without an attack last began: when it was armed, or the last
     attack the app sent it since. None when the app did not see it armed."""
     since, attack = device.arm_state_since, device.attack_sent_at
-    return since if since is None or attack is None else max(since, attack)
+    # An attack is kept only once the app saw the board armed, so then since is a time too.
+    return since if attack is None else max(since, attack)
 
 
 def note_sent(device: Device, command: str, now: float) -> None:
