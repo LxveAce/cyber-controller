@@ -45,6 +45,8 @@ HELD, HELD_FOR = 4, 30 * 60
 ENV_SECRETS = ("GITHUB_TOKEN", "GH_TOKEN", "CC_WEB_PASS")
 #: A field of the settings whose name says this holds a secret.
 _SECRET_NAME = re.compile("token|pass|key|secret", re.IGNORECASE)
+#: The fields of a capture that hold the key a crack found, or what a crack starts from.
+CAPTURE_SECRETS = ("password", "password_hex", "pmkid", "hc22000_line")
 
 
 class _Held:
@@ -112,6 +114,13 @@ def _secrets_of(settings: Mapping) -> list[str]:
     return found
 
 
+def _secrets_of_rows(rows: Iterable) -> list[str]:
+    """The text of each field of ``CAPTURE_SECRETS`` in *rows*, saved rows of the capture store
+    as they were read: a row that is no object, and a field that is no text, give nothing."""
+    return [row[name] for row in rows if isinstance(row, Mapping) for name in CAPTURE_SECRETS
+            if isinstance(row.get(name), str)]
+
+
 def _looked_for(values: Iterable[str], least: int) -> tuple[str, ...]:
     """*values* without the spaces around them, each long enough for the redactor to look for:
     a shorter one would take out every word it is part of, and an empty one is no value."""
@@ -132,15 +141,16 @@ def _names_of(device) -> list[str]:
 
 
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
-             devices: Callable[[], Iterable], credentials, settings_file: Path,
-             environ: Mapping[str, str], ui: str) -> Gathered:
+             held_apart: Callable[[], Iterable], devices: Callable[[], Iterable], credentials,
+             settings_file: Path, environ: Mapping[str, str], ui: str) -> Gathered:
     """The facts a report writes of the app, and what the app knows is private: the names of
     the networks in the target pool and the capture store, the keys the capture store
-    recovered, the devices' names, serial numbers, tags and ports, the web user, a web password
-    the app made, every field of the settings whose name says it holds a secret, and the
-    secrets of the environment. A value is handed over without the spaces around it, and only when it is long
-    enough for the redactor to look for. The web user is handed over only when the person named
-    one, and a device's name only when it is a name.
+    recovered with each capture's PMKID and hash line, the same of the saved rows the store
+    holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
+    user, a web password the app made, every field of the settings whose name says it holds a
+    secret, and the secrets of the environment. A value is handed over without the spaces
+    around it, and only when it is long enough for the redactor to look for. The web user is
+    handed over only when the person named one, and a device's name only when it is a name.
 
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
@@ -157,7 +167,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     captured = listed(captures, "network-name", "secret") or []
     seen = [*(listed(targets, "network-name") or ()), *captured]
     tokens = (*(listed(lambda: _secrets_of(_saved(settings_file)), "secret") or ()),
-              *(key for one in captured for key in (one.password, one.password_hex)),
+              *(getattr(one, name) for one in captured for name in CAPTURE_SECRETS),
+              *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ()),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
     # The name the app uses when none was set names nobody.

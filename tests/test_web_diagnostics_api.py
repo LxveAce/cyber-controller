@@ -181,12 +181,12 @@ def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
 SECRET_WORDS = ("token", "password", "pass", "key", "secret")
 #: Each field of a capture's record, and whether it holds a secret. A field added later fails
 #: the test of the record until it is put in one of the two.
-CAPTURE_SECRETS = {"password", "password_hex"}
+CAPTURE_SECRETS = {"password", "password_hex", "pmkid", "hc22000_line"}
 CAPTURE_NOT_SECRETS = {
     "bssid", "capture_type", "ssid", "channel", "sta_mac", "key_version", "rssi", "gps_lat",
-    "gps_lon", "device_source", "firmware", "captured_at", "last_seen", "times_seen", "pmkid",
-    "hc22000_line", "pcap_path", "hc22000_path", "hashes_extracted", "crack_status",
-    "cracked_ssid", "crack_detail", "wordlist", "raw"}
+    "gps_lon", "device_source", "firmware", "captured_at", "last_seen", "times_seen",
+    "pcap_path", "hc22000_path", "hashes_extracted", "crack_status", "cracked_ssid",
+    "crack_detail", "wordlist", "raw"}
 #: The names of the environment that say they hold a secret and do not: the path of a file.
 ENV_NOT_SECRETS = {"CC_WEB_KEY"}
 
@@ -235,6 +235,72 @@ def test_every_field_of_a_capture_is_known_for_whether_it_holds_a_secret(rig):
     _facts, known, _not_listed = made.gather()
     assert sorted(f"{name}-of-the-test" for name in CAPTURE_SECRETS) == sorted(
         secret for secret in known.secrets if secret.endswith("-of-the-test"))
+
+
+PMKID = "4d4fe6dc1cbd7b5b4f2cd0a3c8b3c1a2"
+HASH_LINE = ("WPA*02*9a3c2f0e5d1b4a7c8e6f2d1c0b9a8f7e*aabbccddee03*112233445566*436166655769666"
+             "9*5f0c8d2e*0103007502010a*02")
+
+
+def test_a_capture_s_pmkid_and_hash_line_are_taken_out_of_a_note_and_a_record(rig, ring):
+    made = rig()
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", capture_type="pmkid",
+                                    pmkid=f" {PMKID} ", hc22000_line=HASH_LINE))
+    logged(ring, f"pmkid {PMKID} and line {HASH_LINE}")
+
+    got = made.make(note=f"the capture gave {PMKID}, then {HASH_LINE}").get_json()
+
+    assert PMKID not in got["text"] and "9a3c2f0e" not in got["text"]
+    assert got["removed"] == {"secret": 4}
+
+
+def saved_rows(tmp_path, rows):
+    """A capture store that read *rows* from its file."""
+    path = tmp_path / "captures.json"
+    path.write_text(json.dumps(rows), "utf-8")
+    return CaptureStore(persist_path=str(path))
+
+
+#: A saved row of each kind the store holds apart, with all a crack needs as text: one that
+#: cannot be read, one whose count is no number, one that holds a second recovered key.
+HELD_APART = [
+    {"bssid": 7, "ssid": "CafeWifi", "password": "key-of-a-row-not-read",
+     "password_hex": "6b65792d6865782d6f662d612d726f77", "pmkid": "pmkid-of-a-row-not-read",
+     "hc22000_line": "line-of-a-row-not-read"},
+    {"bssid": "aa:bb:cc:dd:ee:04", "times_seen": "3", "password": "key-of-a-row-counted-in-words",
+     "pmkid": "pmkid-of-a-row-counted-in-words"},
+    {"bssid": "aa:bb:cc:dd:ee:05", "crack_status": "cracked",
+     "password": "a-second-key-of-one-capture", "hc22000_line": "line-of-a-second-key"},
+]
+
+
+def test_what_a_saved_row_the_capture_store_cannot_read_holds_is_handed_over(rig, tmp_path):
+    store = saved_rows(tmp_path, [
+        HELD_APART[0], {"bssid": "aa:bb:cc:dd:ee:06", "captured_at": 7, "password": 12345678,
+                        "pmkid": None, "hc22000_line": ["not", "text"]},
+        "a-row-that-is-text", 42, None])
+    assert (store.count, store.state()["unread"]) == (0, 5)
+    _facts, known, not_listed = rig(capture_store=store).gather()
+    assert sorted(known.secrets) == [
+        "6b65792d6865782d6f662d612d726f77", "key-of-a-row-not-read", "line-of-a-row-not-read",
+        "pmkid-of-a-row-not-read", "test-pass-123"]
+    assert not_listed == ()
+    given_out = store.rows_held_apart()
+    given_out[0]["password"] = "changed"
+    assert store.rows_held_apart()[0]["password"] == "key-of-a-row-not-read"
+
+
+def test_the_key_pmkid_and_line_of_each_kind_of_row_held_apart_leave_a_note(settings, ring):
+    gathered = diagnostics_api.gathered(
+        targets=list, captures=list, held_apart=lambda: HELD_APART, devices=list,
+        credentials=SimpleNamespace(username="", source="env", generated_password=None),
+        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+    held = [value for row in HELD_APART for name, value in row.items()
+            if name in CAPTURE_SECRETS]
+    made = diagnostics.build_report(" ".join(held), facts=gathered.facts, logs="none",
+                                    known=gathered.known)
+    assert [value for value in held if value in made.text] == []
+    assert made.removed == {"secret": len(held)}
 
 
 #: Each field of a device that a report is handed, and each it is not, with why. A field added
@@ -426,7 +492,7 @@ def test_the_ports_are_counted_once_each_however_many_devices_name_them(settings
     on_one_port = [Device(port="COM7", name="Board one", connected=True),
                    Device(port="COM7", name="Board two")]
     facts, _known, _not_listed = diagnostics_api.gathered(
-        targets=list, captures=list, devices=lambda: on_one_port,
+        targets=list, captures=list, held_apart=list, devices=lambda: on_one_port,
         credentials=SimpleNamespace(username="", source="env", generated_password=None),
         settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
     assert facts == {"ui": "web", "devices": 2, "connected": 1, "ports": 1}
@@ -820,6 +886,7 @@ def head_of(text):
 @pytest.mark.parametrize("source, kinds", [
     ((TargetPool, "all"), ["network names"]),
     ((CaptureStore, "all"), ["secrets", "network names"]),
+    ((CaptureStore, "rows_held_apart"), ["secrets"]),
     ((DeviceManager, "list_devices"), ["device names or serial numbers", "port names"]),
     (None, ["secrets"]),
 ])

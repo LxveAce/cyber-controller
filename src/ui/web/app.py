@@ -602,6 +602,7 @@ def create_app(
         gather=functools.partial(
             diagnostics_api.gathered, targets=target_pool.all,
             captures=capture_store.all if capture_store is not None else list,
+            held_apart=capture_store.rows_held_apart if capture_store is not None else list,
             devices=device_manager.list_devices, credentials=creds,
             settings_file=app_settings.SETTINGS_PATH, environ=os.environ,
             ui="desktop" if desktop_token is not None else "web"))
