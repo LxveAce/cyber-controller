@@ -333,6 +333,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Meshtastic node on the preset LONG_FAST, or with no region chosen, has its preset and region in the mesh status. A node does not send a setting that is at its default, and the app read such a one as not reported. A node that runs modem settings of its own has no preset named, and `radio.custom` says so.
 - A message that a connected Meshtastic node hands in is kept by the app. The app decoded it and then dropped it, so a message sent to your node while it was on the app was lost to the app.
 - A signal that is not a number, hops past 255 or a name of more than 256 characters, sent by another node on the mesh, no longer breaks the list of nodes or the list of messages. Each is none in the answer, as the status already had it, and the answers stay readable as JSON.
+- A password in the second or a later line of a target action is left out of the activity log, as one in a single command was. It stayed in the record. Lines recorded before this are still in the log until it is cleared.
 
 ## [2.0.1] — 2026-09-04
 
