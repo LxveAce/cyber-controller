@@ -21,8 +21,9 @@ _MARKER = ".taken"
 #: How old a marker is before it is taken for one that a program which ended left behind.
 _MARKER_KEPT_SECONDS = 24 * 3600
 #: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
-#: cannot access the file because it is being used by another process".
-_IN_USE = 32
+#: cannot access the file because it is being used by another process". To put a file in the
+#: place of such a one gives another code, the one of a file that may not be written.
+IN_USE = 32
 
 
 #: The folders this run of the app has kept to the person's account already.
@@ -59,7 +60,7 @@ def remove_file(path: str, name: str) -> bool:
         return False
     except OSError as refused:
         why = (f"{name} is in use, so it was not deleted. It can be deleted when that is done."
-               if getattr(refused, "winerror", None) == _IN_USE else
+               if getattr(refused, "winerror", None) == IN_USE else
                f"{name} was not deleted.")
         raise NotDeleted(f"{why} The system said: {refused.strerror}.") from None
     return True
