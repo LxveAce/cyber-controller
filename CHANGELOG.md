@@ -241,6 +241,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - WHAD ButteRFly's one build, the Nordic dongle's package, is no longer flashed where no build is named. The profile also names the Makerdiary MDK dongle, an nRF52840 that takes another file with another tool. The flash now says "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle (PCA10059). Name it to flash it." and offers that build.
 - Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
 - A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
+- One damaged firmware file no longer stops the firmware card. A file that is not valid JSON made the whole card fail to draw, so nothing could be flashed from it. Its row now says "The app's own file for this firmware cannot be read, so it cannot be flashed.", and every other firmware can still be flashed.
 
 ## [2.0.1] — 2026-09-04
 
