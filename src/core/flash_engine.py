@@ -1705,6 +1705,24 @@ class FlashEngine:
             progress(100 if code == 0 else 0, "Flash complete" if code == 0 else "Flash failed")
         return FlashOutcome(code == 0, wrote=True)
 
+    def _tool_writes(self, program: str, argv: list, on_line: Callable[[str], None],
+                     progress: ProgressCallback | None) -> FlashOutcome:
+        """Mark the work as writing (``_cancelled_at_the_write``), run the tool *program* by
+        *argv* on the board, and end the flash by what came of it (``_tool_ended``). A tool that
+        a cancel kept from starting wrote nothing: the runner says so in the run's one line."""
+        if cancelled := self._cancelled_at_the_write(progress):
+            return cancelled
+        said: list[str] = []
+
+        def capture(line: str) -> None:
+            said.append(line)
+            on_line(line)
+
+        code = flash_core._run_stream(argv, capture)
+        if flash_core.cancelled(said) and not flash_core.ended_said(said):
+            return self._refused(progress, _cancelled("flash"), stopped=STOPPED_CANCELLED)
+        return self._tool_ended(code, program, progress)
+
     def _build_for_board(self, core, assets, chip, requested, on_line, progress):
         """The build to write to a board with *chip*, or the refusal that says why none is.
 
@@ -2110,10 +2128,8 @@ class FlashEngine:
             return self._refused(progress, _no_firmware_in(ready.name, exc))
         qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
         on_line(f"[qflipper] using {ready.tool}")
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
-        rc = flash_core._run_stream(qflipper_tool.build_firmware_argv(ready.tool, dfu), on_line)
-        return self._tool_ended(rc, ready.tool, progress)
+        return self._tool_writes(ready.tool, qflipper_tool.build_firmware_argv(ready.tool, dfu),
+                                 on_line, progress)
 
     # ── dfu-util (RP2040/Pi Pico in DFU + generic USB-DFU) ───────────
 
@@ -2144,10 +2160,7 @@ class FlashEngine:
         if dfu_id:
             argv += ["-d", dfu_id]
         argv += ["-D", ready.path, "-R"]
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
-        rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, ready.tool, progress)
+        return self._tool_writes(ready.tool, argv, on_line, progress)
 
     @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_cc2538_bsl(
@@ -2180,10 +2193,7 @@ class FlashEngine:
         if trigger == "sonoff-usb":
             argv.append("--bootloader-sonoff-usb")
         argv += ["-ewv", ready.path]
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
-        rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, ready.tool, progress)
+        return self._tool_writes(ready.tool, argv, on_line, progress)
 
     @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_hackrf_spiflash(
@@ -2206,10 +2216,7 @@ class FlashEngine:
         if isinstance(ready, FlashOutcome):
             return ready
         argv = [ready.tool, "-R", "-w", ready.path]
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
-        rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, ready.tool, progress)
+        return self._tool_writes(ready.tool, argv, on_line, progress)
 
     @_in_a_folder_of_its_own(_AN_NRF_PACKAGE)
     def _flash_nrf_dfu(
@@ -2264,10 +2271,7 @@ class FlashEngine:
         else:
             # legacy Nordic nrfutil 6.x uses the "usb-serial" subcommand shape.
             argv = [tool, "dfu", "usb-serial", "-pkg", pkg_path, "-p", port]
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
-        rc = flash_core._run_stream(argv, on_line)
-        return self._tool_ended(rc, tool, progress)
+        return self._tool_writes(tool, argv, on_line, progress)
 
     def _nrf_dfu_pkg_from_hex(
         self, tool: str, hex_path: str, cfg: dict, out_dir: str, on_line: Callable[[str], None]

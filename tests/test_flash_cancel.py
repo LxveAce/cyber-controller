@@ -651,6 +651,40 @@ def test_a_tool_that_is_not_esptool_is_not_started_once_its_flash_is_cancelled(
     assert handed == []
 
 
+@pytest.mark.parametrize("backend", sorted(set(OTHERS) - {"uf2"}))
+def test_a_tool_that_a_cancel_kept_from_starting_wrote_nothing(monkeypatch, tmp_path, backend):
+    """A cancel meant for a write that came just after the work was marked as writing kept
+    the runner from starting the tool. The flash was said to have been cancelled while the
+    tool was writing, and what the tool wrote not to be known."""
+    engine = FlashEngine()
+    name, make = OTHERS[backend]
+    make(tmp_path / name)
+    mark, started = engine._writing, []
+
+    def marked_then_cancelled(stoppable=True):
+        marked = mark(stoppable)
+        assert engine.cancel(PORT, WORK, meant=True) == "asked"
+        return marked
+
+    def popen(*args, **options):
+        started.append(args)
+        raise OSError("no tool is started here")
+
+    monkeypatch.setattr(engine, "_writing", marked_then_cancelled)
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    monkeypatch.setattr(flash_engine.qflipper_tool, "find_qflipper", lambda: SimpleNamespace(
+        cli="C:/tools/qFlipper-cli.exe", gui=None))
+    monkeypatch.setattr(tool_process.subprocess, "Popen", popen)
+    said = []
+
+    outcome = engine.flash_outcome(
+        PORT, FirmwareProfile(backend=backend, local_path=str(tmp_path / name)),
+        lambda percent, message: said.append(message), work_id=WORK)
+
+    assert outcome == FlashOutcome(False, message=CANCELLED, wrote=False, stopped="cancelled")
+    assert said[-1] == CANCELLED and started == []
+
+
 def test_a_realtek_flash_is_not_started_once_it_is_cancelled(monkeypatch, tmp_path):
     from src.core.backends import rtl8720_backend
 
