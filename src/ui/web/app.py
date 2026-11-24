@@ -2418,11 +2418,11 @@ def create_app(
         _saved_flash_baud = app_settings.load_settings().get("flash", {}).get("flash_baud")
         if _saved_flash_baud:
             profile.baud = int(_saved_flash_baud)
-        # Reject fast if the port is already mid flash/backup/erase — a second esptool on the same UART
-        # can brick the board. (The engine's per-port guard is the hard backstop against the TOCTOU
-        # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
-        if port and flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with another operation"}), 409
+        # Two writers on one UART can brick the board. Refuse busy ports here and let
+        # the engine guard against races after this check. Portless jobs lock by tool.
+        if flash_engine.is_port_busy(port or flash_backends.held_as(row.backend)):
+            return jsonify({"error": f"Port {port} is busy with another operation" if port
+                            else flash_backends.another_flash(row.backend)}), 409
         # A row with a reason can only reach this point with explicit consent.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
                **({"mode": mode} if mode else {}),
