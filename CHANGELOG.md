@@ -230,6 +230,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A downloaded build whose own header names another chip than the board's is refused before esptool starts, in words that name both chips. A whole image for another chip used to be written.
 - ESP32 Marauder: the builds for the POOM, the Seeed XIAO ESP32-C5 and the Waveshare ESP32-C5-Touch-LCD-3.5 are offered for an ESP32-C5, and no longer for a classic ESP32. They and the build for the M5Stack Core2 for AWS have labels. "Marauder v8" is an ESP32-C5 in the list of boards.
 - The BFFB guide, the README and the hardware matrix no longer say that Marauder is flashed in full to an ESP32-C5, or that its download is checked by SHA-256.
+- What a diagnostics report will take out (`src/core/redaction.py`) takes out an IPv6 address that ends in an IPv4 address whole, as in `2001:db8::192.0.2.1`, also with a zone or a port after it. Before, the IPv6 part stayed. An address with a port written straight after it, as in `2001:db8:1:2:3:4:5:6:443`, gives up the address and keeps `:443`, where all of it stayed. `::ffff:127.0.0.1` stays, as `127.0.0.1` does. Nothing in the app makes a report with it yet.
 
 ## [2.0.1] — 2026-09-04
 
