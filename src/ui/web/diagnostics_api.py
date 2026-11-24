@@ -7,6 +7,7 @@ write or return them. Discard them as soon as the report is ready.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 from collections import OrderedDict
@@ -32,6 +33,8 @@ REFUSED = {
 }
 #: Keep the newest reports for at most HELD_FOR seconds.
 HELD, HELD_FOR = 4, 30 * 60
+ENV_SECRETS = ("GITHUB_TOKEN", "GH_TOKEN", "CC_WEB_PASS")
+_SECRET_NAME = re.compile("token|pass|key|secret", re.IGNORECASE)
 
 
 class _Held:
@@ -74,13 +77,26 @@ class Gathered(NamedTuple):
     not_listed: tuple[str, ...]
 
 
+def _secrets_of(settings: Mapping) -> list[str]:
+    """The text of every field of *settings*, at any depth, whose name says it holds a secret."""
+    found = []
+    for name, value in settings.items():
+        if isinstance(value, Mapping):
+            found += _secrets_of(value)
+        elif isinstance(value, str) and _SECRET_NAME.search(name):
+            found.append(value)
+    return found
+
+
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
-             devices: Callable[[], Iterable], credentials, settings: Callable[[], dict],
+             devices: Callable[[], Iterable], credentials, settings: Callable[[], Mapping],
              environ: Mapping[str, str], ui: str) -> Gathered:
     """The facts a report writes of the app, and what the app knows is private: the names of
-    the networks in the target pool and the capture store, the devices' names and ports, the
-    web user, a web password the app made, and the tokens of the settings and the environment.
-    A secret that is empty or not set is not handed over.
+    the networks in the target pool and the capture store, the keys the capture store
+    recovered, the devices' names and ports, the web user, a web password the app made, every
+    field of the settings whose name says it holds a secret, and the secrets of the
+    environment. A secret is handed over without the spaces around it, and one that is empty
+    or not set is not handed over.
 
     Trim text but pass even short nonempty values so the redactor counts them. Count non-text
     values, URL parts matched only in the full address and each value that didn't fit in
@@ -97,13 +113,14 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
             return None
 
     found = listed(devices, "device-name", "port")
-    seen = [*(listed(targets, "network-name") or ()), *(listed(captures, "network-name") or ())]
-    token = listed(lambda: [str(settings().get("uploads", {}).get("wigle_token", "")).strip()],
-                   "secret") or []
-    tokens = (*token, credentials.generated_password or "", environ.get("GITHUB_TOKEN", ""),
-              environ.get("GH_TOKEN", ""))
+    captured = listed(captures, "network-name", "secret") or []
+    seen = [*(listed(targets, "network-name") or ()), *captured]
+    tokens = (*(listed(lambda: _secrets_of(settings()), "secret") or ()),
+              *(key for one in captured for key in (one.password, one.password_hex)),
+              credentials.generated_password or "",
+              *(environ.get(name, "") for name in ENV_SECRETS))
     known = redaction.Known(
-        secrets=tuple(secret for secret in tokens if secret.strip()),
+        secrets=tuple(secret.strip() for secret in tokens if secret.strip()),
         network_names=tuple(one.ssid for one in seen),
         device_names=tuple(device.name for device in found or ()),
         user_names=(credentials.username,),
