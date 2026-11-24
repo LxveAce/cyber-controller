@@ -149,6 +149,10 @@ class FlipperPort(Recorder):
         self.cli = False
         self.starting = False
         self.typed = ""
+        # Set once its answer to a word has been read off the port, and so reached every
+        # listener of the connection.
+        self.answered = threading.Event()
+        self._said = False
 
     def line_set(self, line: str, value: bool) -> None:
         if line == "dtr" and value != self.cli:
@@ -165,9 +169,31 @@ class FlipperPort(Recorder):
                 typed, self.typed = self.typed, ""
                 said = HELP if typed == "help" else self.sentence.format(typed)
                 self.print("\r\n" + said + PROMPT)
+                self._said = self._said or typed != "help"
             elif " " <= char < "\x7f":
                 self.typed += char
                 self.print(char)
+
+    def read(self, size: int) -> bytes:
+        if self._said and not self._out:
+            self.answered.set()
+        return super().read(size)
+
+
+def no_waiting_past(monkeypatch, answered: threading.Event) -> None:
+    """Hand the probe its pauses. Once the answer reached every listener, the probe may pause
+    once more, for a look it began before; a second pause means it did not take the answer,
+    and fails at once instead of waiting out its time."""
+    sleep, probing = handshake.time.sleep, threading.current_thread()
+    after = []
+
+    def pause(seconds):
+        if threading.current_thread() is probing and answered.is_set():
+            after.append(seconds)
+            assert len(after) < 2, "the probe waited on after its answer came"
+        return sleep(seconds)
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
 
 
 class SilentPort(Recorder):
@@ -349,6 +375,8 @@ class Noting(Board):
 def plug(monkeypatch, port: Recorder, firmware: str = "",
          board_type: BoardType = BoardType.FLIPPER_ZERO, word: str = WORD):
     monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    if isinstance(port, FlipperPort):
+        no_waiting_past(monkeypatch, port.answered)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: word)
     dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
     conn = dm.open_connection("COM7")
@@ -499,10 +527,19 @@ class Opened:
         self.kinds = list(kinds)
         self.boards: list[Board] = []
         self.built_with: list[bool] = []
+        self.answered = threading.Event()
 
     def __call__(self, port, baud=115200, line_ending="\n", dtr=False):
         said = [FROM_1_3.format(WORD)] if self.kinds.pop(0) == "flipper" else []
-        board = Board(port, baud, line_ending, answers={WORD: said})
+        answered = self.answered
+
+        class Answering(Board):
+            def write(self, text):
+                super().write(text)
+                if self.answers.get(text):
+                    answered.set()
+
+        board = Answering(port, baud, line_ending, answers={WORD: said})
         board.dtr = dtr
         self.boards.append(board)
         self.built_with.append(dtr)
@@ -520,6 +557,7 @@ def opened_twice(monkeypatch, opened: Opened, forced: bool = False):
     """A Flipper identified by the word on one connection, whose link is then lost, and the port
     opened again. Returns the manager."""
     monkeypatch.setattr(dm_module, "SerialConnection", opened)
+    no_waiting_past(monkeypatch, opened.answered)
     dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
     dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
     dm.open_connection("COM7")
