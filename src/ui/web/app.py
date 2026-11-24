@@ -29,7 +29,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -589,7 +589,7 @@ def create_app(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
         requires_csrf=requires_csrf, body=lambda: _json_body(), audit_command=_audit_command,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
-        known_port=lambda port: _known_port(port),
+        known_ports=lambda ports: _known_ports(ports),
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
@@ -701,18 +701,19 @@ def create_app(
         return worker
 
     def _known_port(port: str) -> bool:
-        """True if *port* is a registered device port OR a live, currently-present serial port.
+        return port in _known_ports([port])
 
-        The Flash page dropdown is built from a LIVE ``scan_ports()`` enumeration, but a device that was
-        already plugged in when the server started is NEVER hot-plug-registered (HotPlugMonitor seeds it
-        into its ``_known_ports`` set without ``add_device``-ing it), so the registry alone would reject
-        the very port the user just selected — /api/flash would 400 every visible port. We therefore
-        also accept any port present in a fresh scan (the same source the page renders from). This still
-        rejects a port that does not physically exist, so it is not an accept-all gate.
+    def _known_ports(ports: Collection[str]) -> set[str]:
+        """Accept registered ports and those present in a fresh scan, rejecting names in neither.
+        Scan once and only for unregistered names. Flash lists live ports, but HotPlugMonitor
+        seeds _known_ports without registering devices already plugged in at startup. The
+        registry alone would reject those choices.
         """
-        if any(d.port == port for d in device_manager.list_devices()):
-            return True
-        return any(d.port == port for d in device_manager.scan_ports())
+        named = set(ports)
+        known = named & {d.port for d in device_manager.list_devices()}
+        if known == named:
+            return known
+        return known | (named & {d.port for d in device_manager.scan_ports()})
 
     def _devices_for_display() -> list:
         """Include live ports so devices plugged in at startup have a Connect action even though
