@@ -1116,12 +1116,7 @@ class FlashEngine:
     def _do_flash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
     ) -> FlashOutcome:
-        backend = (profile.backend or "esptool").lower()
-        # A profile can carry a UF2 sub-family (e.g. Meshtastic's nRF52840/RP2040/RP2350
-        # boards flash by drag-drop, while the profile's default backend is esptool for
-        # the ESP32 family). If the SELECTED chip is in that sub-family, route to
-        # the uf2 backend so we never try to esptool-write a .uf2.
-        backend = self._uf2_family_backend(profile) or backend
+        backend = self._backend_for(profile)
         try:
             # A flash with no port is held under its tool, which finds its board itself.
             with self._port_guard(port or flash_backends.held_as(backend)):
@@ -1156,6 +1151,14 @@ class FlashEngine:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")
             return FlashOutcome(False, wrote=False, busy=True)
+
+    @classmethod
+    def _backend_for(cls, profile: FirmwareProfile) -> str:
+        """The backend a flash of *profile* goes to. A profile can carry a UF2 sub-family (e.g.
+        Meshtastic's nRF52840/RP2040/RP2350 boards flash by drag-drop, while the profile's
+        default backend is esptool for the ESP32 family). If the SELECTED chip is in that
+        sub-family, it goes to the uf2 backend so we never try to esptool-write a .uf2."""
+        return cls._uf2_family_backend(profile) or (profile.backend or "esptool").lower()
 
     @staticmethod
     def _uf2_family_backend(profile: FirmwareProfile) -> str | None:
@@ -1804,8 +1807,9 @@ class FlashEngine:
         The problem is empty when the release was read. An empty list with no problem is a
         firmware that has no builds to choose from. Where GitHub cannot be asked, the list it
         gave last is given, and the problem says so. Each build says under ``kept`` the
-        release of the copy of it kept on this computer, by its record and with no hash. Never
-        raises.
+        release of the copy of it kept on this computer that a flash would write where GitHub
+        cannot be asked, by its record and with no hash, and "" where a flash writes none.
+        Never raises.
         """
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if core_id == "custom":
@@ -1843,9 +1847,12 @@ class FlashEngine:
                         out.append(v)
             except Exception as exc:  # noqa: BLE001
                 log.debug("list_variants(%s,%s) failed: %s", core_id, c, exc)
+        # Only esptool's path writes a kept copy where GitHub cannot be asked, so a build that a
+        # flash takes to another tool has none, whatever is kept of it.
         kept = flash_core.downloads.kept()
-        out = [{**build, "kept": _kept_release(kept, {**build, "firmware": core_id})}
-               for build in out]
+        out = [{**build, "kept": _kept_release(kept, {**build, "firmware": core_id})
+                if self._backend_for(replace(profile, chip=build.get("chip") or "")) == "esptool"
+                else ""} for build in out]
         given, not_asked = asked.answer, asked.not_asked
         if not_asked is None:
             return BuildList(out, asked="" if given is None else releases.iso(given.given))

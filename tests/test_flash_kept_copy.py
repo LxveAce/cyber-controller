@@ -24,6 +24,7 @@ import tempfile
 import types
 import urllib.error
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import conftest
@@ -971,6 +972,78 @@ def test_a_copy_kept_of_another_firmware_is_not_the_builds(monkeypatch):
         meta.write_text(meta.read_text().replace("firmware=rnode", "firmware=rnode_nrf"))
 
     assert a_picker().builds[0]["kept"] == ""
+
+
+MAYHEM_ZIP = "FIRMWARE_mayhem_v2.4.0.zip"
+#: Mayhem's one archive holds a build for each HackRF board, and a flash is handed the member
+#: of the board it names.
+MAYHEM_MEMBERS = {"hackrf": "firmware/firmware_hackrf.bin",
+                  "portarf": "firmware/firmware_portarf.bin",
+                  "hpro": "firmware/firmware_hpro.bin"}
+
+
+def mayhem_release() -> dict:
+    body = archive(**{member: b"\x5a" * 1024 for member in MAYHEM_MEMBERS.values()})
+    listed = {"tag_name": "v2.4.0", "assets": [asset(
+        MAYHEM_ZIP, body, repo="portapack-mayhem/mayhem-firmware", tag="v2.4.0")]}
+    address = ("https://github.com/portapack-mayhem/mayhem-firmware/releases/download/v2.4.0/"
+               + MAYHEM_ZIP)
+    return {MAYHEM_API: json.dumps(listed).encode(), address: body}
+
+
+def test_a_build_whose_flash_takes_no_kept_copy_is_not_said_to_be_kept(monkeypatch):
+    """Only esptool's path writes a kept copy where GitHub cannot be asked. A build that goes
+    to another tool needs GitHub at the time of its flash, whatever is kept of it."""
+    github = serve(monkeypatch, mayhem_release())
+    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/" + program)
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 0)
+    mayhem = FirmwareProfile(name="Mayhem", core_id="mayhem", backend="hackrf_spiflash",
+                             chip="lpc43xx", variant="hackrf")
+    outcome = FlashEngine().flash_outcome(PORT, mayhem)
+    assert outcome.ok and sorted(name for name, _record in downloads.kept()) == [
+        MAYHEM_ZIP, "FIRMWARE_mayhem_v2.4.0_firmware_hackrf.bin"]
+
+    assert [(build["name"], build["kept"]) for build in FlashEngine().builds_of(mayhem).builds] \
+        == [(f"FIRMWARE_mayhem_v2.4.0-{word}", "") for word in MAYHEM_MEMBERS]
+
+    github.files[MAYHEM_API] = OFFLINE
+    outcome = FlashEngine().flash_outcome(PORT, mayhem)
+    assert (outcome.ok, outcome.wrote) == (False, False), "a flash takes no kept copy of it"
+
+
+MESHTASTIC_API = "https://api.github.com/repos/meshtastic/firmware/releases/latest"
+
+
+def meshtastic_release() -> dict:
+    files, assets = {}, []
+    for chip, member in (("esp32s3", "firmware-heltec-v3-2.6.0.factory.bin"),
+                         ("nrf52840", "firmware-rak4631-2.6.0.uf2")):
+        name = f"firmware-{chip}-2.6.0.zip"
+        body = archive(**{member: b"\x5a" * 1024})
+        assets.append(asset(name, body, repo="meshtastic/firmware", tag="v2.6.0"))
+        files[f"https://github.com/meshtastic/firmware/releases/download/v2.6.0/{name}"] = body
+    return {MESHTASTIC_API: json.dumps({"tag_name": "v2.6.0", "assets": assets}).encode(),
+            **files}
+
+
+@pytest.mark.parametrize("chip, board, kept", [("esp32s3", "heltec-v3", "v2.6.0"),
+                                               ("nrf52840", "rak4631", "")],
+                         ids=["esptool writes it", "copied as a UF2"])
+def test_a_build_is_said_to_be_kept_by_the_tool_its_own_chip_goes_to(monkeypatch, chip, board,
+                                                                     kept):
+    serve(monkeypatch, meshtastic_release())
+    meshtastic = replace(FlashEngine().load_profile(
+        Path(flash_engine.__file__).parents[1] / "config" / "profiles" / "meshtastic.json"),
+        chip=chip)
+    core = flash_core.get_profile("meshtastic")
+    tag, assets = core.latest_release()
+    (build,) = [found for found in core.variants_for_chip(assets, chip) if board in found["name"]]
+    flash_core.download_variant_image({**build, "firmware": "meshtastic", "release": tag},
+                                      flash_core.cache_dir(), lambda line: None)
+
+    listed = FlashEngine().builds_of(meshtastic).builds
+
+    assert [found["kept"] for found in listed if found["name"] == build["name"]] == [kept]
 
 
 @pytest.mark.parametrize("failure, why", [(OFFLINE, "no network"), (refusal(404), "no release"),
