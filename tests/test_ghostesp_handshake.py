@@ -1,68 +1,102 @@
-"""GhostESP handshake capture — `Handshake found!` → `handshake_captured` (Marauder parity).
+"""GhostESP's handshake is the board's three whole lines in a row.
 
-On a successful EAPOL capture GhostESP's `main/core/callbacks.c` prints a three-line record:
+GhostESP v2.2.2 prints a handshake with one call (main/core/callbacks.c:1371-1372):
 
-    Handshake found!
-    AP=<bssid>
-    Pair=<pairwise>/<group>
+    glog("Handshake found!\\nAP=%s\\nPair=%s/%s\\n", ap, msg_name(ap_msg), msg_name(sta_msg))
 
-The parser previously had no handler, so all three lines fell through to the generic `info` event —
-the crackable-material capture never reached the shared CaptureStore. Adds the `handshake_captured`
-parity Marauder already emits (grounded in the firmware's own callbacks.c glog + webui/parsers.js
-`handshake(text)` patterns: /Handshake found/i + /AP=([0-9A-Fa-f:]{17})/i + /Pair=(\\S+)/i).
+with the access point in small hex letters (callbacks.c:1360-1361) and each message named M1 to M4,
+or M? (callbacks.c:1335-1336). While `listenprobes` runs it prints every probe request as
+`Probe Req: <src> -> <dst> for <ssid>` with the name as it came over the air (callbacks.c:4247-4292),
+so a phone nearby chooses the end of such a line. A handshake is taken only from the three lines
+whole, in that order, and given on the last.
 """
 
 from __future__ import annotations
 
+import re
+
+import pytest
+
 from src.core.target_ingest import TargetIngestor
 from src.protocols.ghost_esp import GhostESPProtocol
 
-_HANDSHAKE = "Handshake found!\nAP=B4:BF:E9:11:19:AD\nPair=CCMP/CCMP\n"
+AP = "b4:bf:e9:11:19:ad"
+_TRIPLE = f"Handshake found!\nAP={AP}\nPair=M1/M2\n"
 
 
-def _parse_all(text: str):
+def board(text: str) -> list[str]:
+    """The lines the serial reader makes of what the board printed: cut at every run of line ends."""
+    return [line for line in re.split(r"[\r\n]+", text) if line]
+
+
+def events(lines, proto=None):
+    proto = proto or GhostESPProtocol()
+    return [ev for line in lines if (ev := proto.parse_line(line)) is not None]
+
+
+def handshakes(lines):
+    return [ev for ev in events(lines) if ev.event_type == "handshake_captured"]
+
+
+def test_the_board_triple_gives_one_handshake_on_its_pair_line() -> None:
     proto = GhostESPProtocol()
-    return [ev for line in text.splitlines() if (ev := proto.parse_line(line.strip())) is not None]
-
-
-def test_handshake_emits_one_event_on_the_ap_line() -> None:
-    proto = GhostESPProtocol()
-    assert proto.parse_line("Handshake found!") is None          # trigger — nothing yet
-    ev = proto.parse_line("AP=B4:BF:E9:11:19:AD")                 # AP line — emits
+    first, second, third = board(_TRIPLE)
+    assert proto.parse_line(first) is None
+    assert proto.parse_line(second) is None
+    ev = proto.parse_line(third)
     assert ev is not None and ev.event_type == "handshake_captured"
-    assert ev.data["bssid"] == "B4:BF:E9:11:19:AD"
-    assert ev.data["ap_mac"] == "B4:BF:E9:11:19:AD"
-    assert proto.parse_line("Pair=CCMP/CCMP") is None             # trailing Pair line — swallowed
+    assert ev.data == {"ap_mac": AP, "bssid": AP, "pair": "M1/M2"}
 
 
-def test_handshake_does_not_leak_bogus_info_events() -> None:
-    # All three lines must collapse to exactly ONE handshake_captured — no `info` pollution.
-    events = _parse_all(_HANDSHAKE)
-    assert [e.event_type for e in events] == ["handshake_captured"]
+def test_two_probe_requests_record_no_handshake() -> None:
+    lines = board("Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for Handshake found\n"
+                  "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for AP=aa:bb:cc:dd:ee:ff\n")
+    assert handshakes(lines) == []
 
 
-def test_stray_ap_line_without_trigger_is_not_a_handshake() -> None:
-    # "AP=..." on its own (no preceding "Handshake found!") must NOT fabricate a handshake.
-    proto = GhostESPProtocol()
-    ev = proto.parse_line("AP=B4:BF:E9:11:19:AD")
-    assert ev is not None and ev.event_type != "handshake_captured"
+def test_the_triple_inside_probe_names_records_no_handshake() -> None:
+    lines = board("Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for Handshake found!\n"
+                  "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for AP=aa:bb:cc:dd:ee:ff\n"
+                  "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for Pair=M1/M2\n")
+    assert handshakes(lines) == []
 
 
-def test_handshake_abandons_cleanly_on_an_unexpected_line() -> None:
-    # A trigger not followed by an AP line must not wedge the stage machine — a later capture works.
-    proto = GhostESPProtocol()
-    proto.parse_line("Handshake found!")
-    proto.parse_line("...capture aborted...")                     # unexpected — abandon the stage
-    proto.parse_line("Handshake found!")
-    ev = proto.parse_line("AP=00:11:22:33:44:55")
-    assert ev is not None and ev.event_type == "handshake_captured"
-    assert ev.data["bssid"] == "00:11:22:33:44:55"
+@pytest.mark.parametrize("gap", [1, 2])
+def test_a_line_between_the_three_ends_the_record(gap: int) -> None:
+    lines = board(_TRIPLE)
+    lines.insert(gap, "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for x")
+    assert handshakes(lines) == []
 
 
-def test_handshake_resolves_end_to_end_to_an_eapol_capture_record() -> None:
-    # real parser -> TargetIngestor._event_to_capture: a handshake becomes an EAPOL CaptureRecord.
-    ev = next(e for e in _parse_all(_HANDSHAKE) if e.event_type == "handshake_captured")
+@pytest.mark.parametrize("ap_line", [f"AP={AP} x", f"AP= {AP}", f"AP={AP}:00", "AP=b4:bf:e9:11:19"])
+def test_an_access_point_line_that_is_more_or_less_than_the_board_prints_is_not_taken(
+        ap_line: str) -> None:
+    assert handshakes(["Handshake found!", ap_line, "Pair=M1/M2"]) == []
+
+
+@pytest.mark.parametrize("pair_line", ["Pair=M1/M2 x", "Pair=M1", "Pair=M1/M2/M3", "Pair= M1/M2"])
+def test_a_pair_line_that_is_more_or_less_than_the_board_prints_is_not_taken(
+        pair_line: str) -> None:
+    assert handshakes(["Handshake found!", f"AP={AP}", pair_line]) == []
+
+
+def test_a_message_the_board_could_not_name_is_still_a_pair() -> None:
+    [ev] = handshakes(board(f"Handshake found!\nAP={AP}\nPair=M?/M2\n"))
+    assert ev.data["pair"] == "M?/M2"
+
+
+def test_an_access_point_line_without_the_first_line_is_no_handshake() -> None:
+    assert handshakes([f"AP={AP}", "Pair=M1/M2"]) == []
+
+
+def test_a_broken_record_does_not_hold_back_the_next_one() -> None:
+    lines = ["Handshake found!", "Unknown command", *board(_TRIPLE)]
+    assert [ev.data["bssid"] for ev in handshakes(lines)] == [AP]
+
+
+def test_the_handshake_becomes_an_eapol_capture_of_its_access_point() -> None:
+    [ev] = handshakes(board(_TRIPLE))
     rec = TargetIngestor(pool=None)._event_to_capture(ev, "COM4")
     assert rec is not None
-    assert rec.bssid == "B4:BF:E9:11:19:AD"
+    assert rec.bssid == AP
     assert rec.capture_type == "eapol"
