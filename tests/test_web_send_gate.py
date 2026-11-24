@@ -140,7 +140,8 @@ class Rig:
     def open(self, port="COM7", firmware="marauder", reply=()):
         self._monkeypatch.setattr(
             dm_module, "SerialConnection",
-            lambda port_, baud=115200, line_ending="\n", dtr=False: FakeSerial(port_, line_ending, reply))
+            lambda port_, baud=115200, line_ending="\n", dtr=False:
+            FakeSerial(port_, line_ending, reply))
         self.dm.add_device(Device(port=port, firmware=firmware))
         conn = self.dm.open_connection(port, owner="web")
         self.conns[port] = conn
