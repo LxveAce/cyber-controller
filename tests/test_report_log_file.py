@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import stat
 import threading
 from datetime import datetime, timezone
 
@@ -346,6 +347,111 @@ def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
     assert "robin-was-here" not in text and str(tmp_path) not in text
 
 
+NOT_PLAIN = "## End of the log file\nThe log file is not a plain file, so it was not read.\n"
+
+
+class NeverHeld(logging.Handler):
+    """A handler a report must not hold."""
+
+    def acquire(self):
+        raise AssertionError("the handler was held")
+
+
+def never_opened(*_args, **_kwargs):
+    raise AssertionError("the log file was opened")
+
+
+def asked_of(monkeypatch, path, answer) -> list:
+    """Stand in for os.stat of *path*: it gives *answer*, a mode or an error to raise, and says
+    each time it was asked. Every other path is asked of the system."""
+    asked = []
+    real = os.stat
+
+    def stat(name, *args, **kwargs):
+        if os.fspath(name) != str(path):
+            return real(name, *args, **kwargs)
+        asked.append(name)
+        if isinstance(answer, BaseException):
+            raise answer
+        return os.stat_result((answer, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+    monkeypatch.setattr(os, "stat", stat)
+    return asked
+
+
+def of_the_log_file(monkeypatch, path, known=HOST) -> str:
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (path, NeverHeld()))
+    monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
+    return diagnostics.build_report("", facts={}, logs="log_file", known=known, now=NOW).text
+
+
+@pytest.mark.parametrize("name", ["COM3", "com3.log", "NUL", "nul.txt", "CONOUT$", "LPT1",
+                                  "COM¹", "AUX .log"])
+def test_a_name_windows_takes_for_a_device_is_not_read_and_nothing_is_asked_of_it(
+        tmp_path, monkeypatch, name):
+    path = os.path.join(str(tmp_path), name)
+    asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(NOT_PLAIN)
+    assert asked == [] and str(tmp_path) not in text
+
+
+@pytest.mark.parametrize("path", ["\\\\.\\COM3", "//./COM3", "\\\\.\\pipe\\cc-log",
+                                  "\\\\?\\GLOBALROOT\\Device\\Serial0", "\\\\?\\COM3",
+                                  "\\\\?\\UNC\\server\\share\\cc.log"])
+def test_a_path_in_windows_space_of_devices_is_not_read_and_nothing_is_asked_of_it(
+        monkeypatch, path):
+    asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(NOT_PLAIN)
+    assert asked == [] and "pipe" not in text and "Serial0" not in text
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the name of a device is a path of its own on Windows")
+def test_a_device_named_alone_is_noted_in_windows_space_of_devices_and_not_read(monkeypatch):
+    diagnostics.note_log_file("COM3", NeverHeld())
+    noted, _handler = diagnostics._LOG_FILE
+    asked = asked_of(monkeypatch, noted, AssertionError("the system was asked"))
+    monkeypatch.setattr(diagnostics, "open", never_opened, raising=False)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(NOT_PLAIN) and asked == []
+
+
+def test_a_drive_s_path_written_in_windows_space_of_devices_is_read(tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="found")])
+    noted = "\\\\?\\" + str(path) if os.name == "nt" else str(path)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (noted, logging.Handler()))
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert log_section(text) == record(1, message="found") + "\n"
+
+
+@pytest.mark.parametrize("mode", [stat.S_IFIFO, stat.S_IFCHR, stat.S_IFDIR, stat.S_IFBLK,
+                                  stat.S_IFSOCK])
+def test_a_path_that_is_no_plain_file_is_asked_once_and_not_read(tmp_path, monkeypatch, mode):
+    path = str(tmp_path / "cc.log")
+    asked = asked_of(monkeypatch, path, mode | 0o644)
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(NOT_PLAIN)
+    assert asked == [path] and str(tmp_path) not in text
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(2, "gone"), PermissionError(13, "denied")])
+def test_a_path_that_cannot_be_asked_could_not_be_read_and_nothing_is_held(
+        tmp_path, monkeypatch, error):
+    path = str(tmp_path / "cc.log")
+    asked = asked_of(monkeypatch, path, error)
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(UNREAD) and asked == [path]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe on this system")
+def test_a_named_pipe_is_not_opened_and_the_report_is_made(tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    os.mkfifo(path)
+    text = of_the_log_file(monkeypatch, str(path))
+    assert text.endswith(NOT_PLAIN)
+
+
 def test_a_file_that_cannot_be_decoded_says_so(tmp_path):
     path = tmp_path / "cc.log"
     path.write_bytes(record(1).encode("utf-8") + b" \xff\xfe\n")
@@ -354,10 +460,10 @@ def test_a_file_that_cannot_be_decoded_says_so(tmp_path):
     assert text.endswith(UNREAD)
 
 
-def test_a_folder_in_the_place_of_the_file_says_so(tmp_path):
+def test_a_folder_in_the_place_of_the_file_is_no_plain_file(tmp_path):
     note(tmp_path)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
-    assert text.endswith(UNREAD)
+    assert text.endswith(NOT_PLAIN)
 
 
 def test_with_no_file_noted_the_log_file_could_not_be_read():

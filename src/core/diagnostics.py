@@ -13,6 +13,7 @@ import logging
 import os
 import platform
 import re
+import stat
 import sys
 import urllib.parse
 from collections import deque
@@ -20,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
-from src.core import redaction
+from src.core import kept_files, redaction
 from src.core.report_preview import MAX_ALLOW, _render_scalar, build_preview
 from src.version import __version__
 
@@ -357,6 +358,14 @@ def _end_of_log_file() -> _Log:
     if _LOG_FILE is None:
         return unread
     path, handler = _LOG_FILE
+    try:
+        plain = _plain_file(path)
+    except OSError:
+        return unread
+    if not plain:
+        # A pipe or a terminal would hold the read, and with it every thread that logs.
+        return _Log("End of the log file",
+                    ("The log file is not a plain file, so it was not read.",), [])
     # Held, the handler writes nothing and cannot roll the file over while it is open here: on
     # Windows that rollover would fail and lose the record and a backup with it.
     handler.acquire()
@@ -377,6 +386,20 @@ def _end_of_log_file() -> _Log:
     word = "line" if left_out == 1 else "lines"
     said = (f"Left out: {left_out} {word} below INFO.",) if left_out else ()
     return _Log("End of the log file", said, kept[-LOG_RECORDS:])
+
+
+#: The start of a path in Windows' own space of devices: ``\\.\``, or ``\\?\`` with no drive
+#: after it.
+_DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]")
+
+
+def _plain_file(path: str) -> bool:
+    """Whether *path* is a plain file. A name Windows takes for a device and a path in its space
+    of devices are none, and nothing is asked of the system for them: on Windows, to ask is to
+    open the device, a serial port among them. A path that cannot be asked raises OSError."""
+    if kept_files.is_device_name(os.path.basename(path)) or _DEVICE_SPACE.match(path):
+        return False
+    return stat.S_ISREG(os.stat(path).st_mode)
 
 
 def _whole_lines_at_the_end(path: str) -> list[str]:
