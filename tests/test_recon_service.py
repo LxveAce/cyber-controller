@@ -1055,3 +1055,11 @@ def test_closing_says_so_for_each_scan_that_could_not_be_saved(
     assert sorted(record.getMessage() for record in caplog.records) == sorted(
         f"scan {scan_id}: the result could not be saved when the app closed"
         for scan_id in (first, second))
+
+
+@pytest.mark.parametrize("name", ["..", "a" * 300, "20260101-000000-ABCD", "", None, 7])
+def test_a_name_that_is_no_scan_id_is_no_scan_whatever_is_on_disk(tmp_path, engine, name):
+    service = make(tmp_path, engine)
+    (tmp_path / "scan.json").write_text("{}", encoding="utf-8")
+
+    assert service.exists(name) is False
