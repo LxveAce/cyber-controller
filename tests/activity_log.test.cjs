@@ -559,5 +559,7 @@ test('an intent says what went to each board, how far a board that was cut off g
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', status: 'sent', written: 2, of: 1 }),
     where + ': scanall.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: 0 }), where + ': scanall.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: '1', of: 2 }), where + ': scanall.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: 1, of: '2' }), where + ': scanall.');
   assert.equal(says('broadcast_intent', {}), 'Sent the intent, as one of several boards.');
 });

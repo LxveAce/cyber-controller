@@ -18,6 +18,7 @@ from src.core import device_manager as dm_module
 from src.core.broadcast import BROADCAST_ACTIONS, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.deadman_auth import GateWatch
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import MacroRecorder
@@ -173,6 +174,8 @@ def test_ports_names_the_boards_an_intent_is_shown_for(ws):
     assert listed["subghz_scan"]["ready"] == 1
     both = intents(ws, ports="COM7,COM8")
     assert both["find_aps"]["signature"] == intents(ws)["find_aps"]["signature"]
+    spaced = intents(ws, ports=" COM7 , COM8 ")
+    assert spaced["find_aps"]["signature"] == both["find_aps"]["signature"]
 
 
 @pytest.mark.parametrize("ports, said", [
@@ -271,7 +274,8 @@ def test_an_intent_that_transmits_goes_once_it_is_confirmed(ws, word):
     answer = send(ws, "deauth_all", signature=shown(ws, "deauth_all"), **{word: True})
 
     assert answer.status_code == 200
-    assert answer.get_json()["results"][0]["status"] == "sent"
+    [result] = answer.get_json()["results"]
+    assert (result["status"], result["lines"]) == ("sent", ["select -a all", "attack -t deauth"])
     assert (marauder.wire, flipper.wire) == (DEAUTH_WIRE, [])
 
 
@@ -398,6 +402,34 @@ def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):
     assert (answer.status_code, answer.get_json()) == (
         409, {"error": GATED, "gated": True, "ports": ["COM8"]})
     assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_every_board_at_its_prompt_is_named(ws):
+    com7, com8, com9 = ws.board("COM7"), ws.board("COM8"), ws.board("COM9")
+    ws.start()
+    com7.emit(PROMPT_LINE)
+    com9.emit(PROMPT_LINE)
+
+    answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "COM7, COM9 is waiting at its Dead Man's Switch prompt. Nothing was sent to "
+                 "any board. Unlock it or leave it out.",
+        "gated": True, "ports": ["COM7", "COM9"]})
+    assert (com7.wire, com8.wire, com9.wire) == ([], [], [])
+
+
+def test_a_person_s_intent_goes_to_a_board_the_app_has_not_identified(ws, monkeypatch):
+    # The app writes on its own only to a board it identified. An intent is the person's.
+    # Such a board is given time to answer each line, and this one answers at once.
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", lambda watch, timeout: False)
+    conn = ws.open()
+    ws.start()
+
+    answer = send(ws, "deauth_all", signature=shown(ws, "deauth_all"), confirm=True)
+
+    assert answer.get_json()["sent"] == 1
+    assert conn.wire == DEAUTH_WIRE
 
 
 def test_stop_all_leaves_a_board_at_its_prompt_out_and_stops_the_others(ws):
@@ -722,7 +754,9 @@ def test_a_board_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
 
     answer = send(ws, "deauth_all", signature=signature, confirm=True)
 
-    [result] = answer.get_json()["results"]
+    body = answer.get_json()
+    assert (body["sent"], body["failed"], body["unknown"]) == (0, 1, 0)
+    [result] = body["results"]
     assert (result["status"], result["written"], result["of"]) == ("failed", 1, 2)
     assert conn.wire == ["select -a all\n"]
     [record] = records(ws)
@@ -732,19 +766,51 @@ def test_a_board_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
     assert "not_known" not in record
 
 
-def test_a_line_that_went_is_judged_by_the_board_s_own_firmware(ws, monkeypatch):
+def swap_after(ws, conn, count):
+    """Once *count* lines were written to *conn*, the board on its port is unplugged and another
+    one connected in its place."""
+    original, seen = conn.write, []
+
+    def write(text):
+        original(text)
+        seen.append(text)
+        if len(seen) == count:
+            conn.write = original
+            ws.dm.close_connection(conn.port)
+            ws.dm.open_connection(conn.port, owner="web")
+    conn.write = write
+
+
+def test_lines_that_went_transmit_when_one_of_them_does_on_the_board_s_own_firmware(
+        ws, monkeypatch):
     # Marauder's own list of commands calls randapmac lab-only. Its words alone do not say so.
     monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.DEAUTH_ALL,
-                        (("randapmac",), "attack -t deauth"))
+                        (("select -a all", "randapmac"), "attack -t deauth"))
     conn = ws.board()
     ws.start()
     signature = shown(ws, "deauth_all")
-    swap_after_first_line(ws, conn)
+    swap_after(ws, conn, 2)
 
     send(ws, "deauth_all", signature=signature, confirm=True)
 
+    assert conn.wire == ["select -a all\n", "randapmac\n"]
     [record] = records(ws)
-    assert (record["command"], record["offensive"]) == ("randapmac", True)
+    assert (record["command"], record["written"]) == ("select -a all ; randapmac", 2)
+    assert record["offensive"] is True
+
+
+def test_an_attack_whose_lines_read_safe_is_recorded_as_transmitting_once_it_all_went(
+        ws, monkeypatch):
+    # Deauth All is lab-only whatever its lines say.
+    monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.DEAUTH_ALL,
+                        ((), "stopscan"))
+    ws.board()
+    ws.start()
+
+    send(ws, "deauth_all", signature=shown(ws, "deauth_all"), confirm=True)
+
+    [record] = records(ws)
+    assert (record["command"], record["status"], record["offensive"]) == ("stopscan", "sent", True)
 
 
 def test_a_board_whose_write_was_not_seen_to_end_is_recorded_as_not_known(ws, monkeypatch):
