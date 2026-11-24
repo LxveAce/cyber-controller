@@ -565,10 +565,19 @@ def test_text_that_cannot_be_sent_is_refused_in_words_and_no_exception_carries_i
     rig = a_rig()
     with pytest.raises(MessageRefused) as caught:
         rig.send(text)
-    assert str(caught.value) == (
-        "That text holds a character that cannot be sent. Nothing was sent.")
+    try:
+        raise LookupError("what else the thread was handling")
+    except LookupError:
+        with pytest.raises(MessageRefused) as amid_another:
+            rig.send(text)
+    for refusal in (caught.value, amid_another.value):
+        assert str(refusal) == "That text holds a character that cannot be sent. Nothing was sent."
+        chain = [refusal]
+        while (link := chain[-1].__cause__ or chain[-1].__context__) is not None:
+            chain.append(link)
+        for exception in chain:
+            assert not any(isinstance(arg, str) and text in arg for arg in exception.args)
     assert rig.dm.writes == [] and rig.store.messages(PORT)["kept"] == 0
-    assert caught.value.__cause__ is None and caught.value.__context__ is None
 
 
 @pytest.mark.parametrize("channel", [2, 5, 8])
