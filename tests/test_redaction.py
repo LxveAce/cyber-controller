@@ -371,6 +371,12 @@ def test_an_ipv6_address_with_an_ipv4_tail_goes_whole(address, around):
     check(around.format(address), Known(), around.format("<address>"), {"address": 1})
 
 
+@pytest.mark.parametrize("address", ["2001:db8::192.168.001.023", "::ffff:010.000.002.001",
+                                     "2001:0db8:0:0:0:0:192.0.002.1%eth0"])
+def test_an_ipv4_tail_with_leading_zeros_goes_with_its_address(address):
+    check(f"via {address} at 14:05:09", Known(), "via <address> at 14:05:09", {"address": 1})
+
+
 @pytest.mark.parametrize("text, out", [
     ("1:2:3:4:5:6:7:192.0.2.1", "1:2:3:4:5:6:7:<address>"),
     ("at 14:05:192.0.2.1 up", "at 14:05:<address> up"),
