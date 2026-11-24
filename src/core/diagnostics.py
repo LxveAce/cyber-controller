@@ -161,23 +161,26 @@ class Report:
 
 
 def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
-                 now: datetime | None = None) -> Report:
+                 now: datetime | None = None, not_listed: tuple[str, ...] = ()) -> Report:
     """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
     redactor finds taken out. It writes no file and sends nothing. A note longer than
     ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``, and a *logs* that is
-    not ``this_run``, ``log_file`` or ``none`` with ``ValueError("logs")``."""
+    not ``this_run``, ``log_file`` or ``none`` with ``ValueError("logs")``. *not_listed* names
+    the kinds of ``KIND_WORDS`` the caller could not list, and the head says so of each."""
     if len(note) > NOTE_MOST:
         raise ValueError("too_long")
     if logs not in _LOGS:
         raise ValueError("logs")
-    return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now)
+    return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now, not_listed)
 
 
 def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
-           now: datetime | None) -> Report:
+           now: datetime | None, not_listed: tuple[str, ...]) -> Report:
     """``build_report`` with the facts in *fact_lines*, and a note of any length: one longer
     than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
+    unlisted = [f"The app could not list its {KIND_WORDS[kind][1]}, so they were not looked for."
+                for kind in sorted(set(not_listed), key=list(KIND_WORDS).index)]
     top = ["## What happened", note if note.strip() else "(no description given)",
            "", "## This computer and this app", *fact_lines]
     log = _LOGS[logs]()
@@ -185,7 +188,7 @@ def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
     sizes: list[int] = []
     cut = 0
     while True:
-        text, redacted = _written(made_at, top, log, cut, known)
+        text, redacted = _written(made_at, top, log, cut, known, unlisted)
         data = text.encode("utf-8")
         over = len(data) - REPORT_MOST
         if over <= 0 or cut == len(records):
@@ -198,9 +201,9 @@ def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
 
 
 def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
-             known: redaction.Known) -> tuple[str, redaction.Redacted]:
+             known: redaction.Known, unlisted: list[str]) -> tuple[str, redaction.Redacted]:
     """The text of a report whose log has lost its *cut* oldest records, and what the redactor
-    took out of it."""
+    took out of it. *unlisted* says in the head what the caller could not list."""
     body = list(top)
     if log:
         cut_said = [] if not cut else [
@@ -226,6 +229,7 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,
         head.append("Not looked for, as shorter than three letters (four for a secret) or past "
                     f"the first {redaction.MOST_VALUES:,} values: "
                     f"{_counted(redacted.not_looked_for)}.")
+    head += unlisted
     head.append("The app cannot take out a name or a secret it was never told, written in a form "
                 "it does not know. Read the report before you send it.")
     return "\n".join([*head, "", text, ""]), redacted
@@ -365,7 +369,7 @@ def collect_report(user_note: str = "", *, include_logs: bool = True,
         fact_lines.append(f"Left out: {more} more {'fact' if more == 1 else 'facts'}, past the "
                           f"first {_EXTRA_MOST}.")
     return _built(user_note, fact_lines, "this_run" if include_logs else "none",
-                  redaction.Known.here(), None).text
+                  redaction.Known.here(), None, ()).text
 
 
 def github_issue_url(title: str, body: str, *, max_body: int = 6000) -> str:

@@ -123,8 +123,9 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", GH)
     made.creds.generated_password = "made-password-of-the-test"
 
-    facts, known = made.gather()
+    facts, known, not_listed = made.gather()
 
+    assert not_listed == ()
     assert sorted(known.secrets) == sorted([WIGLE, GITHUB, GH, "made-password-of-the-test"])
     assert sorted(known.network_names) == ["CafeWifi", "Earbuds", "HomeNet"]
     assert sorted(known.device_names) == ["Marauder of Robin", "Spare board"]
@@ -139,21 +140,21 @@ def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
     made.settings["uploads"]["wigle_token"] = "   "
     monkeypatch.setenv("GH_TOKEN", "")
 
-    facts, known = made.gather()
+    facts, known, _not_listed = made.gather()
 
     assert known.secrets == ()
     assert facts == {"ui": "web", "devices": 0, "connected": 0, "ports": 0}
 
 
 def test_the_app_window_is_named_as_the_desktop(rig):
-    facts, _known = rig(desktop_token="one-time-token-of-the-test").gather()
+    facts, _known, _not_listed = rig(desktop_token="one-time-token-of-the-test").gather()
     assert facts["ui"] == "desktop"
 
 
 def test_without_a_capture_store_the_app_hands_the_names_it_has(rig, settings):
     made = rig(capture_store=None)
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
-    _facts, known = made.gather()
+    _facts, known, _not_listed = made.gather()
     assert known.network_names == ("HomeNet",)
 
 
@@ -385,3 +386,63 @@ def test_a_new_start_of_the_app_holds_no_report_of_the_last(rig, ring):
     report_id = rig().make(note="it broke").get_json()["id"]
     assert given(again := rig(), report_id).status_code == 404
     assert again.make(note="it broke").get_json()["id"] != report_id
+
+
+# -- a source that does not answer --------------------------------------------------------------
+
+def broken(*_args, **_kwargs):
+    raise RuntimeError("HomeNet could not be read")
+
+
+def could_not_list(*kinds):
+    return [f"The app could not list its {kind}, so they were not looked for." for kind in kinds]
+
+
+def head_of(text):
+    return text.split("\n\n", 1)[0].splitlines()
+
+
+@pytest.mark.parametrize("source, kinds", [
+    ((TargetPool, "all"), ["network names"]),
+    ((CaptureStore, "all"), ["network names"]),
+    ((DeviceManager, "list_devices"), ["device names", "port names"]),
+    ((app_settings, "load_settings"), ["secrets"]),
+])
+def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_looked_for(
+        rig, ring, monkeypatch, source, kinds):
+    monkeypatch.setenv("GH_TOKEN", GH)
+    monkeypatch.setattr(*source, broken)
+    made = rig()
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
+    made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
+
+    answer = made.make(note=f"HomeNet, Marauder of Robin on COM7, {GH}", logs="none")
+
+    assert answer.status_code == 200
+    head = head_of(answer.get_json()["text"])
+    assert head[-1 - len(kinds):-1] == could_not_list(*kinds)
+    assert len([line for line in head if line.startswith("The app could not list")]) == len(kinds)
+    assert GH not in answer.get_json()["text"]
+
+
+def test_a_device_manager_that_raises_leaves_its_facts_out(rig, monkeypatch):
+    monkeypatch.setattr(DeviceManager, "list_devices", broken)
+    facts, known, not_listed = rig().gather()
+    assert facts == {"ui": "web"}
+    assert (known.device_names, known.ports) == ((), ())
+    assert not_listed == ("device-name", "port")
+
+
+def test_settings_that_raise_still_leave_the_tokens_of_the_environment(rig, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
+    made = rig()
+    made.creds.generated_password = "made-password-of-the-test"
+    monkeypatch.setattr(app_settings, "load_settings", broken)
+    _facts, known, not_listed = made.gather()
+    assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test"])
+    assert not_listed == ("secret",)
+
+
+def test_a_source_that_answers_is_not_said_to_have_failed(rig, ring):
+    text = rig().make(note="it broke", logs="none").get_json()["text"]
+    assert not [line for line in head_of(text) if "could not list" in line]

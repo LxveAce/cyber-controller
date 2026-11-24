@@ -17,6 +17,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
 from time import monotonic
+from typing import NamedTuple
 
 from flask import Response, jsonify
 
@@ -69,27 +70,51 @@ class _Held:
             self._reports.popitem(last=False)
 
 
+class Gathered(NamedTuple):
+    """What the app hands a report: the facts it writes, the values it takes out, and the kinds
+    of ``diagnostics.KIND_WORDS`` the app could not list."""
+
+    facts: dict
+    known: redaction.Known
+    not_listed: tuple[str, ...]
+
+
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
              devices: Callable[[], Iterable], credentials, settings: Callable[[], dict],
-             environ: Mapping[str, str], ui: str) -> tuple[dict, redaction.Known]:
+             environ: Mapping[str, str], ui: str) -> Gathered:
     """The facts a report writes of the app, and what the app knows is private: the names of
     the networks in the target pool and the capture store, the devices' names and ports, the
     web user, a web password the app made, and the tokens of the settings and the environment.
-    A secret that is empty or not set is not handed over."""
-    listed = list(devices())
-    token = str(settings().get("uploads", {}).get("wigle_token", "")).strip()
-    tokens = (token, credentials.generated_password or "", environ.get("GITHUB_TOKEN", ""),
+    A secret that is empty or not set is not handed over.
+
+    A source that raises gives nothing, and the kinds it would have given are named in
+    ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
+    not_listed: list[str] = []
+
+    def listed(read: Callable[[], Iterable], *kinds: str) -> list | None:
+        try:
+            return list(read())
+        except Exception:  # noqa: BLE001 - the report is made without what a source holds
+            not_listed.extend(kinds)
+            return None
+
+    found = listed(devices, "device-name", "port")
+    seen = [*(listed(targets, "network-name") or ()), *(listed(captures, "network-name") or ())]
+    token = listed(lambda: [str(settings().get("uploads", {}).get("wigle_token", "")).strip()],
+                   "secret") or []
+    tokens = (*token, credentials.generated_password or "", environ.get("GITHUB_TOKEN", ""),
               environ.get("GH_TOKEN", ""))
     known = redaction.Known(
         secrets=tuple(secret for secret in tokens if secret.strip()),
-        network_names=tuple(seen.ssid for seen in (*targets(), *captures()) if seen.ssid),
-        device_names=tuple(device.name for device in listed if device.name),
+        network_names=tuple(one.ssid for one in seen if one.ssid),
+        device_names=tuple(device.name for device in found or () if device.name),
         user_names=(credentials.username,),
-        ports=tuple(device.port for device in listed))
-    facts = {"ui": ui, "devices": len(listed),
-             "connected": sum(1 for device in listed if device.connected),
-             "ports": len({device.port for device in listed})}
-    return facts, known
+        ports=tuple(device.port for device in found or ()))
+    facts: dict = {"ui": ui}
+    if found is not None:
+        facts.update(devices=len(found), connected=sum(1 for device in found if device.connected),
+                     ports=len({device.port for device in found}))
+    return Gathered(facts, known, tuple(not_listed))
 
 
 def _with_this_computer(known: redaction.Known) -> redaction.Known:
@@ -100,7 +125,7 @@ def _with_this_computer(known: redaction.Known) -> redaction.Known:
 
 def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
              limited: Callable[[], bool], local_only: bool, behind_proxy: bool,
-             gather: Callable[[], tuple[dict, redaction.Known]]) -> None:
+             gather: Callable[[], Gathered]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in.
     ``gate_api.asked_here`` says what the two flags mean."""
     held = _Held()
@@ -115,11 +140,11 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = sent("note", "logs")
-        facts, known = gather()
+        facts, known, not_listed = gather()
         try:
             report = diagnostics.build_report(
                 data.get("note") or "", facts=facts, logs=data.get("logs", "this_run"),
-                known=_with_this_computer(known))
+                known=_with_this_computer(known), not_listed=not_listed)
         except ValueError as refused:
             error, message = REFUSED[refused.args[0]]
             return jsonify({"error": error, "message": message}), 400

@@ -223,6 +223,21 @@ def test_the_head_says_how_many_values_were_not_looked_for(ring):
     ]
 
 
+def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_its_words(ring):
+    known = Known(secrets=("abc",))
+    made = build_report("it broke", facts={}, logs="none", known=known, now=NOW,
+                        not_listed=("port", "network-name", "port", "secret"))
+    assert made.text.splitlines()[3:9] == [
+        "Nothing private that the app knows of was found.",
+        "Not looked for, as shorter than three letters (four for a secret) or past the first "
+        "5,000 values: 1 secret.",
+        "The app could not list its secrets, so they were not looked for.",
+        "The app could not list its network names, so they were not looked for.",
+        "The app could not list its port names, so they were not looked for.",
+        CANNOT,
+    ]
+
+
 EACH_KIND = "\n".join([
     "password=hunter2",
     "-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----",
