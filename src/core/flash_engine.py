@@ -127,8 +127,8 @@ STOPPED_SILENT = "silent"
 STOPPED_CANCELLED = "cancelled"
 #: What ``FlashEngine.cancel`` answers: the work was asked to stop; no work that the cancel
 #: names holds the port; the work writes, and the cancel did not say that a stop in the middle
-#: of the write is meant.
-ASKED, NOT_RUNNING, NOT_MEANT = "asked", "not running", "confirm"
+#: of the write is meant; nothing the app has can stop the work.
+ASKED, NOT_RUNNING, NOT_MEANT, CANNOT_STOP = "asked", "not running", "confirm", "cannot stop"
 
 
 class BuildList(NamedTuple):
@@ -1083,6 +1083,9 @@ class _Work:
     since: float
     #: A tool has the board to write to it or to erase it, or is about to have it.
     writing: bool = False
+    #: Something the app can stop has the board, or none has it yet. The Realtek tool, the
+    #: Rayhunter install and a copy to a UF2 drive are not on the runner.
+    can_stop: bool = True
     #: Set once the work is asked to stop. The runner of its tools looks at it.
     stop: threading.Event = field(default_factory=threading.Event)
     #: The trees of its tools that the app ended and did not see gone (``tool_process``).
@@ -1200,9 +1203,10 @@ class FlashEngine:
 
     def cancel(self, port: str, work_id: str = "", *, meant: bool = False) -> str:
         """Ask the work on *port* to stop, and say what came of it: ``ASKED``; ``NOT_RUNNING``
-        when no work runs on the port, or the work that runs on it is not *work_id*; ``NOT_MEANT``
-        for work that writes, unless *meant* says that a stop in the middle of the write is
-        meant. With no *work_id* the work is named by its port alone.
+        when no work runs on the port, or the work that runs on it is not *work_id*;
+        ``CANNOT_STOP`` for work whose tool nothing the app has can stop, which goes on to its
+        end; ``NOT_MEANT`` for work that writes, unless *meant* says that a stop in the middle of
+        the write is meant. With no *work_id* the work is named by its port alone.
 
         Work that was asked to stop starts no tool and no step, and the tool it runs is ended
         with everything it started. A write cut in its middle can leave a board that does not
@@ -1212,6 +1216,8 @@ class FlashEngine:
             work = self._holder(port)
             if work is None or work.over or (work_id and work_id != work.id):
                 return NOT_RUNNING
+            if not work.can_stop:
+                return CANNOT_STOP
             if work.writing and not meant:
                 return NOT_MEANT
             work.stop.set()
@@ -1226,10 +1232,12 @@ class FlashEngine:
                 if not work.writing:
                     work.stop.set()
 
-    def _writing(self) -> bool:
+    def _writing(self, stoppable: bool = True) -> bool:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
         step with a look at whether it was asked to stop. So a cancel finds the work writing, or
         stops it before the tool is started, and never both. False when it was asked to stop.
+        A tool that is not *stoppable* is not on the runner, and nothing the app has can stop
+        it once it has the board.
 
         Work that holds no port has no mark, and nothing can ask it to stop."""
         work = getattr(self._here, "work", None)
@@ -1238,7 +1246,7 @@ class FlashEngine:
         with self._lock:
             if work.stop.is_set():
                 return False
-            work.writing = True
+            work.writing, work.can_stop = True, stoppable
             return True
 
     @classmethod
@@ -1250,12 +1258,12 @@ class FlashEngine:
             return None
         return cls._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
 
-    def _cancelled_at_the_write(self, progress: ProgressCallback | None,
-                                chip: str = "") -> FlashOutcome | None:
+    def _cancelled_at_the_write(self, progress: ProgressCallback | None, chip: str = "", *,
+                                stoppable: bool = True) -> FlashOutcome | None:
         """Mark the work of this thread as writing (``_writing``), just before a tool gets the
         board. Or, for work that was asked to stop, the end of the flash: nothing was written,
         and no tool is started. None when the flash goes on."""
-        if self._writing():
+        if self._writing(stoppable):
             return None
         return self._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
 
@@ -2332,7 +2340,7 @@ class FlashEngine:
             return self._refused(progress, _more_than_one_uf2_board(boards))
         drive = boards[0]
         on_line(f"[uf2] found UF2 bootloader volume: {drive}")
-        if cancelled := self._cancelled_at_the_write(progress):
+        if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
             return cancelled
         try:
             # The bytes alone: a board restarts as the last block lands, and takes the drive
@@ -2458,7 +2466,7 @@ class FlashEngine:
                         return self._refused(progress, _not_the_pinned_file(a["name"]))
             bundle_dir = scratch
 
-        if cancelled := self._cancelled_at_the_write(progress):
+        if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
             return cancelled
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).

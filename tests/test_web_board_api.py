@@ -987,6 +987,23 @@ def test_a_person_who_turned_the_warnings_off_is_not_asked_before_a_write_is_sto
     assert answer.status_code == 200
 
 
+@pytest.mark.parametrize("confirm", [False, True], ids=["without the word", "with the word"])
+def test_work_that_cannot_be_stopped_is_answered_so(rig, confirm):
+    """The route said that the work was asked to stop, or that the cancel stops a write in its
+    middle, for work that nothing the app has can stop."""
+    r = rig()
+
+    with r.engine._port_guard(PORT, "flash", HELD):
+        assert r.engine._writing(stoppable=False)
+        answer = r.post("/api/cancel", port=PORT, work=HELD, confirm=confirm)
+        asked = r.engine._busy_ports[PORT].stop.is_set()
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "cannot_stop",
+        "message": f"The app cannot stop this work on {PORT}. It goes on to its end."})
+    assert not asked and r.records.made == []
+
+
 def test_a_cancel_is_held_to_what_the_board_routes_are_held_to_but_a_busy_port(rig):
     r, stranger = rig(), Rig(Engine(), signed_in=False)
     try:

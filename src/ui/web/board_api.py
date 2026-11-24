@@ -261,8 +261,9 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def api_cancel():
         """Ask the work on a port to stop: the work the request names, a flash by its
         ``flash``, or with no name whatever runs on the port. A write is stopped in its middle
-        only when the request says that is meant, as an erase is asked. The answer says that
-        the work was asked, and is no proof that it stopped: its last event says how it ended."""
+        only when the request says that is meant, as an erase is asked. Work that nothing the
+        app has can stop is answered so, and goes on. The answer says that the work was asked,
+        and is no proof that it stopped: its last event says how it ended."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -274,6 +275,9 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             f"This stops a write on {port} in its middle. The board may not start until it is "
             "flashed again."))
         answer = engine.cancel(port, work, meant=wrong is None)
+        if answer == flash_engine.CANNOT_STOP:
+            return jsonify({"error": "cannot_stop", "message": (
+                f"The app cannot stop this work on {port}. It goes on to its end.")}), 409
         if answer == flash_engine.NOT_MEANT:
             return wrong
         if answer == flash_engine.NOT_RUNNING:

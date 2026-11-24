@@ -1154,3 +1154,56 @@ def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tm
 
     assert outcome == record
     assert said[-1] == (record.message or "Flash failed")
+
+
+def a_uf2_drive(monkeypatch, tmp_path, during):
+    """A UF2 flash to a drive of the test, whose copy calls *during* first."""
+    (tmp_path / "fw.uf2").write_bytes(uf2_file())
+    drive = tmp_path / "a drive"
+    drive.mkdir()
+    (drive / "INFO_UF2.TXT").write_text("Model: a board of the test\n", encoding="utf-8")
+    copy = shutil.copyfile
+
+    def copied(source, target):
+        during()
+        return copy(source, target)
+
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", copied)
+    return FirmwareProfile(backend="uf2", local_path=str(tmp_path / "fw.uf2"),
+                           raw={"uf2_target": str(drive)})
+
+
+def a_realtek_flash(monkeypatch, tmp_path, during):
+    from src.core.backends import rtl8720_backend
+
+    def flashed(*_args, **_how):
+        during()
+        return 0
+
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", lambda: "C:/tools/amebad_image_tool.exe")
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd", flashed)
+    return FirmwareProfile(backend="rtl8720", local_path=str(tmp_path))
+
+
+#: The work that is not on the runner, and that nothing the app has can stop, by what it is.
+CANNOT_BE_STOPPED = {"a copy to a UF2 drive": a_uf2_drive, "the Realtek tool": a_realtek_flash}
+
+
+@pytest.mark.parametrize("work", sorted(CANNOT_BE_STOPPED))
+def test_work_that_cannot_be_stopped_says_so_and_goes_on_to_its_end(monkeypatch, tmp_path, work):
+    """A cancel of such work answered that a stop was asked, or with the word that it stops a
+    write in its middle, and nothing stopped it."""
+    engine = FlashEngine()
+    seen = []
+
+    def during():
+        seen.extend([engine.cancel(PORT), engine.cancel(PORT, meant=True)])
+        engine.cancel_all()
+        seen.append(tool_process.stop_asked() or engine._busy_ports[PORT].stop.is_set())
+
+    profile = CANNOT_BE_STOPPED[work](monkeypatch, tmp_path, during)
+
+    outcome = engine.flash_outcome(PORT, profile, work_id=WORK)
+
+    assert seen == ["cannot stop", "cannot stop", False]
+    assert outcome.ok and outcome.stopped == ""
