@@ -105,7 +105,8 @@ def test_missing_dependency():
 
 
 def test_missing_dependency_points_at_the_firmware_list():
-    r = dr.explain_readiness(facts(status="connected", missing_dependency="dfu-util", health="alive"))
+    r = dr.explain_readiness(facts(status="connected", missing_dependency="dfu-util",
+                                   health="alive"))
     ok(not any("badge" in s.lower() for s in r.inspect_next), "no badges are left to point at")
     eq(r.inspect_next[0],
        "The firmware list says which tool each firmware needs and whether it was found "
