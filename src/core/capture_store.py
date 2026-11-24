@@ -58,8 +58,9 @@ def _usable(row) -> CaptureRecord | None:
         rec.to_dict()
     except (TypeError, ValueError, AttributeError):
         return None
-    # A count that is no whole number fails here and not in the merge of every later report
-    # of its network.
+    # Accept integral values such as 3.0. A fractional count would break later merges.
+    if type(rec.times_seen) is float and rec.times_seen.is_integer():
+        rec.times_seen = int(rec.times_seen)
     if type(rec.times_seen) is not int or rec.times_seen < 0:
         return None
     return rec
