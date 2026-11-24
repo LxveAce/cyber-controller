@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
@@ -102,13 +104,36 @@ _RE_STA_AP_SSID = re.compile(r"Associated\s*AP:\s*([^,\n]*)", re.IGNORECASE)
 _RE_STA_AP_BSSID = re.compile(r"AP\s*BSSID:\s*([\da-fA-F:]{17})", re.IGNORECASE)
 _RE_STA_AP_VENDOR = re.compile(r"AP\s*Vendor:\s*([^,\n]*)", re.IGNORECASE)
 
-# Handshake capture — GhostESP's `main/core/callbacks.c` prints a three-line record on a successful
-# EAPOL capture: GhostESP prints "Handshake found!\nAP=<bssid>\nPair=<pairwise>/<group>", matched by
-# the firmware's own webui parser (/Handshake found/i + /AP=([0-9A-Fa-f:]{17})/i + /Pair=(\S+)/i).
-# Without a handler all three lines became bogus `info`. Emit handshake_captured (Marauder parity).
-_RE_HS_TRIGGER = re.compile(r"Handshake\s+found", re.IGNORECASE)
-_RE_HS_AP = re.compile(r"AP=\s*([\da-fA-F:]{17})", re.IGNORECASE)
-_RE_HS_PAIR = re.compile(r"Pair=\s*(\S+)", re.IGNORECASE)
+_MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
+
+
+@dataclass(frozen=True)
+class _Field:
+    """One whole line of a record the board prints over several lines, and the key its value
+    is kept under. The fields of a record come in the board's order; one that is not needed
+    may be left out."""
+    line: re.Pattern
+    key: str
+    read: Callable[[str], object] = str
+    needed: bool = True
+
+
+@dataclass
+class _Record:
+    """A record the board has begun to print: what it gives, what it holds, the fields to come."""
+    event_type: str
+    data: dict
+    fields: tuple[_Field, ...]
+
+
+# A handshake is one call (v2.2.2 callbacks.c:1371-1372): "Handshake found!\nAP=<mac>\nPair=<Mx>/<My>"
+# with the mac in small letters and each message M1 to M4 or M?. Probe requests print the name a
+# phone sent at the end of a line (callbacks.c:4268), so nothing but the three whole lines counts.
+_HANDSHAKE_START = "Handshake found!"
+_HANDSHAKE_FIELDS = (
+    _Field(re.compile(rf"AP=({_MAC})"), "ap_mac"),
+    _Field(re.compile(r"Pair=([^\s/]+/[^\s/]+)"), "pair"),
+)
 
 # BLE tracker scans — Flipper Zero (`blescan -f`, flipper_scan.c) + Apple AirTag (`aerialscan`,
 # airtag_scan.c). Both stream a short multi-line record closing on the "RSSI: N dBm" line;
@@ -152,10 +177,8 @@ class GhostESPProtocol(BaseProtocol):
         # In-progress multi-line STATION record (scansta/list -s streams each client across five
         # lines); filled across calls, emitted on the closing "AP Vendor" line. See _RE_STA_* below.
         self._sta_record: dict | None = None
-        # Handshake-capture stage machine (None -> "ap" -> "pair"). GhostESP prints the capture as three
-        # lines ("Handshake found!" / "AP=<bssid>" / "Pair=<x>/<y>"); we emit on the AP line and swallow
-        # the Pair line. See _RE_HS_* below.
-        self._handshake_stage: str | None = None
+        # The record the board has begun to print, taken only line by whole line in its order.
+        self._record: _Record | None = None
         # In-progress BLE tracker-scan records (blescan -f / aerialscan). Flipper Zero prints a 4-line
         # record, AirTag a 3-line one; both close on the "RSSI: N dBm" line -> a ble_found. See _RE_FLIPPER_*
         # / _RE_AIRTAG_* / _RE_TRK_* below.
@@ -255,10 +278,38 @@ class GhostESPProtocol(BaseProtocol):
 
     # ── Parsing ──────────────────────────────────────────────────────
 
+    def _take(self, line: str) -> bool:
+        """Take *line* into the open record when it is the record's next field. Any other line
+        ends the record, and what the record held is not given."""
+        record = self._record
+        for at, field in enumerate(record.fields):
+            match = field.line.fullmatch(line)
+            if match:
+                record.data[field.key] = field.read(match.group(1))
+                record.fields = record.fields[at + 1:]
+                return True
+            if field.needed:
+                break
+        self._record = None
+        return False
+
+    def _give(self, line: str) -> ParsedEvent | None:
+        """The open record's event, once no needed field is still to come."""
+        record = self._record
+        if any(field.needed for field in record.fields):
+            return None
+        if not record.fields:
+            self._record = None
+        data = dict(record.data)
+        data["bssid"] = data["ap_mac"]
+        return ParsedEvent(event_type=record.event_type, data=data, raw=line)
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         line = line.strip()
         if not line:
             return None
+        if self._record is not None and self._take(line):
+            return self._give(line)
 
         # AP found
         m = _RE_AP.search(line)
@@ -338,25 +389,9 @@ class GhostESPProtocol(BaseProtocol):
                     rec["index"] = ap_position
                 return ParsedEvent(event_type="client_found", data=rec, raw=line)
 
-        # Handshake captured (WPA/EAPOL) — three-line record; emit on the AP line, swallow the Pair line
-        # so none of the three fall through to a bogus `info`. (See _RE_HS_* / callbacks.c above.)
-        if _RE_HS_TRIGGER.search(line):
-            self._handshake_stage = "ap"
+        if line == _HANDSHAKE_START:
+            self._record = _Record("handshake_captured", {}, _HANDSHAKE_FIELDS)
             return None
-        if self._handshake_stage == "ap":
-            m = _RE_HS_AP.search(line)
-            if m:
-                self._handshake_stage = "pair"
-                return ParsedEvent(
-                    event_type="handshake_captured",
-                    data={"ap_mac": m.group(1), "bssid": m.group(1)},
-                    raw=line,
-                )
-            self._handshake_stage = None  # unexpected line after the trigger — abandon, handle normally
-        elif self._handshake_stage == "pair":
-            self._handshake_stage = None
-            if _RE_HS_PAIR.search(line):
-                return None  # swallow the Pair line that follows the emitted handshake
 
         # BLE tracker scans (Flipper / AirTag) — multi-line records closing on "RSSI: N dBm"; both emit
         # ble_found with a `kind` discriminator. Start lines are distinct ("[n] .. Flipper Found" /
