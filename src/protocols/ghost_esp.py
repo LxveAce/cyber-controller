@@ -183,11 +183,12 @@ class GhostESPProtocol(BaseProtocol):
             self._notes = (self._notes + [words])[-_NOTES_KEPT:]
 
     def forget_command(self, command: str) -> None:
-        """Take back the newest note of *command*: it was not written after all."""
+        """Take back a note of *command*: it was not written after all. Its echo may have been
+        read already, which took the note."""
         words = " ".join(command.split())
         with self._notes_lock:
             if words in self._notes:
-                del self._notes[len(self._notes) - 1 - self._notes[::-1].index(words)]
+                self._notes.remove(words)
 
     def _echoed(self, command: str) -> bool:
         """True, and the note taken, when *command* is one the app wrote and has not seen echoed."""
@@ -238,8 +239,6 @@ class GhostESPProtocol(BaseProtocol):
         record = self._record
         if any(field.needed for field in record.fields):
             return None
-        if not record.fields:
-            self._record = None
         data = dict(record.data)
         if record.event_type == "ap_found":
             self._note_ap_position(data["bssid"], data["index"])
