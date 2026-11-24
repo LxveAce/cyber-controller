@@ -151,10 +151,22 @@ _MISSING_TOOL: dict[str, str] = {
     "rtl8720": "Needs the Realtek AmebaD ImageTool, which was not found on this computer.",
 }
 
-_NOT_IN_WORKSPACE: dict[str, str] = {
-    "sd": "Writing SD card images is not available in the workspace yet.",
-    "adb": "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard.",
+SD_CARD = "Writing SD card images is not available in the workspace yet."
+OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
+
+#: The backends that are not offered and have words of their own: the kind of reason, and the words.
+_NOT_IN_WORKSPACE: dict[str, tuple[str, str]] = {
+    "sd": ("sd card", SD_CARD),
+    "sd-image": ("sd card", SD_CARD),
+    "adb": ("own flow", OWN_FLOW),
 }
+
+#: What a row's file comes from, by the profile's resolver. Any other resolver finds none.
+_FILE_OF: dict[str, str] = {"github_release": "release", "pinned_release": "pinned",
+                            "local": "yours"}
+
+#: The kinds of reason under which there is no file to flash, whatever the resolver.
+_NO_FILE: frozenset[str] = frozenset({"no file", "not published", "source only", "no image"})
 
 
 def tool_installed(backend: str) -> bool:
@@ -180,25 +192,39 @@ def workspace_flash_reason(profile: dict[str, Any], installed: Callable[[str], b
     backend's external tool is present (:func:`tool_installed` for the real machine). A profile
     that can find no file of its release says so first, whatever flashes it.
     """
+    backend = _effective_backend(profile, None)
+    return _why_not(profile, backend, _record(backend), installed)[1]
+
+
+def _record(backend: str) -> Backend:
+    """The record of *backend*. A name the app has none for is its own label and tool."""
+    return BACKENDS.get(backend) or Backend(backend, backend)
+
+
+def _why_not(profile: dict[str, Any], backend: str, record: Backend,
+             installed: Callable[[str], bool]) -> tuple[str, str, str]:
+    """Why the workspace cannot flash *profile* here: the kind of reason, as one of the words a
+    row's ``why`` takes, the reason in plain words, and the key of the profile it is about where
+    the profile can find no file. Three empty texts when it can be flashed."""
     no_file = profile_loader.why_no_file(profile)
     if no_file:
-        return no_file.reason
-    backend = _effective_backend(profile, None)
-    if backend not in WORKSPACE_BACKENDS:
-        if backend in _NOT_IN_WORKSPACE:
-            return _NOT_IN_WORKSPACE[backend]
-        method = BACKEND_TOOL.get(backend, f"the {backend} method")
-        return f"Flashing with {method} is not available in the workspace yet."
+        why = "not published" if no_file.reason == profile_loader.NOT_FIXED else "no file"
+        return why, no_file.reason, no_file.key
+    if not record.offered:
+        why, reason = _NOT_IN_WORKSPACE.get(backend, (
+            "not shown", f"Flashing with {record.tool or f'the {backend} method'} is not "
+                         "available in the workspace yet."))
+        return why, reason, ""
     pid = str(profile.get("id") or "").replace("-", "_").lower()
     reason = _source_only_reason(pid, profile)
     if reason is not None:
-        return reason
+        return ("no image" if pid in NO_FLASHABLE_IMAGE else "source only"), reason, ""
     if profile.get("resolver") == "local":
-        return ("Needs a firmware file from this computer. "
-                "The workspace cannot take a local file yet.")
+        return "your file", ("Needs a firmware file from this computer. "
+                             "The workspace cannot take a local file yet."), ""
     if backend in _MISSING_TOOL and not installed(backend):
-        return _MISSING_TOOL[backend]
-    return ""
+        return "no tool", _MISSING_TOOL[backend], ""
+    return "", "", ""
 
 
 # Groups of the list, in the order a page shows them. A profile goes to the first group whose
@@ -242,10 +268,17 @@ class Row:
     danger: str
     #: Why the workspace cannot flash it on this computer. Empty when it can.
     reason: str
+    #: The kind of that reason: "no file", "not published", "source only", "no image",
+    #: "sd card", "own flow", "not shown", "your file" or "no tool". Empty when it can be flashed.
+    why: str
+    #: Where the profile is wrong, as ``resolver_params.api_url``, when it can find no file.
+    key: str
     #: The tool a person installs for its backend, in words. Empty where none is needed.
     tool: str
     #: Whether that tool was found. None where no tool is needed.
     tool_found: bool | None
+    #: Where its file comes from: "release", "pinned", "yours" or "none".
+    file: str
     #: Each board of the profile, as ``{"name", "chip"}``.
     boards: tuple[dict[str, str], ...]
 
@@ -270,8 +303,9 @@ def profiles() -> dict[str, Path]:
 
 def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
     profile = profile_loader.load_rich(path)
-    backend = str(profile.get("backend") or "esptool").strip().lower()
-    record = BACKENDS.get(backend) or Backend(backend, backend)
+    backend = _effective_backend(profile, None)
+    record = _record(backend)
+    why, reason, key = _why_not(profile, backend, record, installed)
     return Row(
         id=str(profile.get("id") or path.stem),
         name=name,
@@ -279,9 +313,12 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
         backend=backend,
         label=record.label,
         danger=str(profile.get("danger") or ""),
-        reason=workspace_flash_reason(profile, installed),
+        reason=reason,
+        why=why,
+        key=key,
         tool=record.tool,
         tool_found=installed(backend) if record.tool else None,
+        file="none" if why in _NO_FILE else _FILE_OF.get(str(profile.get("resolver")), "none"),
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
     )

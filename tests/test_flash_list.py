@@ -10,7 +10,7 @@ import json
 import pytest
 from conftest import PROFILES_DIR
 
-from src.core import flash_badges
+from src.core import flash_badges, profile_loader
 from src.core.flash_backends import BACKENDS
 from src.core.flash_badges import Row, categories, profiles, rows
 
@@ -129,8 +129,8 @@ def test_a_row_as_data_has_every_field_a_route_sends():
     row = _by_id(rows(_no_tools))["marauder"]
     data = row.as_dict()
 
-    assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "tool",
-                          "tool_found", "boards"]
+    assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "why",
+                          "key", "tool", "tool_found", "file", "boards"]
     assert data["id"] == "marauder" and data["tool_found"] is None
     assert json.loads(json.dumps(data))["boards"][0] == {"name": row.boards[0]["name"],
                                                          "chip": row.boards[0]["chip"]}
@@ -159,3 +159,106 @@ def test_a_profile_with_a_backend_the_app_has_no_record_of_is_listed_by_that_nam
 
     assert (row.id, row.backend, row.label, row.tool) == ("odd", "teleport", "teleport", "teleport")
     assert row.reason and row.boards == ({"name": "B", "chip": ""},)
+
+
+# -- the kind of a reason, and where the file comes from ---------------------------------------
+
+WHY = ("", "no file", "not published", "source only", "no image", "sd card", "own flow",
+       "not shown", "your file", "no tool")
+
+
+def _built(tmp_path, monkeypatch, **profiles_by_id):
+    for pid, profile in profiles_by_id.items():
+        (tmp_path / f"{pid}.json").write_text(json.dumps({"id": pid, "name": pid, **profile}),
+                                              encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    return _by_id(rows(_all_tools))
+
+
+def test_every_row_says_the_kind_of_its_reason_in_one_word():
+    for tools in (_no_tools, _all_tools):
+        for row in rows(tools):
+            assert row.why in WHY, row
+            assert bool(row.why) == bool(row.reason), row
+
+
+@pytest.mark.parametrize("pid, why", [
+    ("marauder", ""), ("ble_collector", ""), ("poseidon", ""),
+    ("nrf802154_sniffer", "not published"), ("bluestress", "not published"),
+    ("flock_you", "source only"), ("cyt_ng", "source only"),
+    ("pwnagotchi", "sd card"), ("rayhunter", "own flow"),
+    ("sniffle", "not shown"), ("mayhem", "not shown"), ("rnode_nrf", "not shown"),
+    ("custom", "your file"), ("esp_at", "your file"),
+    ("flipper_momentum", "no tool"), ("rtl8720", "no tool"),
+])
+def test_the_kind_of_reason_of_a_shipped_profile_with_no_tool(pid, why):
+    assert _by_id(rows(_no_tools))[pid].why == why
+
+
+def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool():
+    with_none, with_all = _by_id(rows(_no_tools)), _by_id(rows(_all_tools))
+
+    for pid, row in with_none.items():
+        expected = "" if row.why == "no tool" else row.why
+        assert with_all[pid].why == expected, pid
+
+
+def test_the_nrf_sniffer_gives_the_key_of_the_profile_that_is_not_fixed():
+    row = _by_id(rows(_no_tools))["nrf802154_sniffer"]
+    profile = json.loads((PROFILES_DIR / "nrf802154_sniffer.json").read_text(encoding="utf-8"))
+
+    assert (row.why, row.key) == ("not published", profile_loader.why_no_file(profile).key)
+    assert row.key.startswith("resolver_params.")
+
+
+GITHUB = {"resolver": "github_release"}
+LATEST = "https://api.github.com/repos/o/r/releases/latest"
+
+
+@pytest.mark.parametrize("profile, why, key", [
+    ({**GITHUB, "resolver_params": {"api_url": LATEST, "asset_match": "fw.bin"}},
+     "no file", "resolver_params.asset_match"),
+    ({**GITHUB, "resolver_params": "all of them"}, "no file", "resolver_params"),
+    ({**GITHUB, "resolver_params": {"api_url": LATEST, "chip_map": {"x": "y"}}},
+     "no file", "resolver_params.chip_map"),
+    ({**GITHUB, "resolver_params": {"api_url": "https://api.github.com/repos/<owner>/r"}},
+     "not published", "resolver_params.api_url"),
+    ({"resolver": "pinned_release", "resolver_params": {
+        "url_sources": {"a": "https://example.org/fw.bin"},
+        "assets": [{"source": "a", "sha256": "<pinned-sha>"}]}},
+     "not published", "resolver_params.assets[0].sha256"),
+])
+def test_a_profile_that_finds_no_file_gives_the_key_the_check_gives(
+        tmp_path, monkeypatch, profile, why, key):
+    row = _built(tmp_path, monkeypatch, fw=profile)["fw"]
+    no_file = profile_loader.why_no_file(json.loads((tmp_path / "fw.json").read_text()))
+
+    assert (row.why, row.key, row.reason) == (why, key, no_file.reason)
+    assert no_file.key == key
+    assert row.file == "none"
+
+
+def test_only_a_profile_that_finds_no_file_has_a_key():
+    for row in rows(_no_tools):
+        assert bool(row.key) == (row.why in ("no file", "not published")), row
+
+
+@pytest.mark.parametrize("pid, file", [
+    ("marauder", "release"), ("sniffle", "release"), ("flipper_momentum", "release"),
+    ("ble_collector", "pinned"), ("rtl8720", "pinned"),
+    ("custom", "yours"), ("esp_at", "yours"),
+    ("nrf802154_sniffer", "none"), ("bluestress", "none"), ("flock_you", "none"),
+    ("pwnagotchi", "none"), ("rayhunter", "none"), ("kali_arm", "none"),
+])
+def test_a_row_says_where_its_file_comes_from(pid, file):
+    by_id = {row.id.replace("-", "_"): row for row in rows(_no_tools)}
+
+    assert by_id[pid].file == file
+
+
+def test_a_resolver_the_app_does_not_know_finds_no_file(tmp_path, monkeypatch):
+    built = _built(tmp_path, monkeypatch, a={"resolver": ["github_release"]},
+                   b={"resolver": "carrier_pigeon"})
+
+    assert (built["a"].file, built["b"].file) == ("none", "none")
+    assert (built["a"].why, built["b"].why) == ("", "")
