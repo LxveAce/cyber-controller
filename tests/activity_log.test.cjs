@@ -590,3 +590,10 @@ test('an intent says when a password was left out of its record', () => {
   assert.equal(says('broadcast_intent', { ...one, command: 'scanall', status: 'sent', secret_removed: 'yes' }),
     'Sent the intent Join to COM7: scanall.');
 });
+
+test('a diagnostics report that was downloaded has its words, with its size and nothing of it', () => {
+  assert.equal(says('diagnostics_given', { size: 2048, sha256: 'ab'.repeat(32) }),
+    'A diagnostics report was downloaded (2 KB).');
+  assert.equal(says('diagnostics_given', { size: 1 }), 'A diagnostics report was downloaded (1 byte).');
+  assert.equal(says('diagnostics_given', {}), 'A diagnostics report was downloaded.');
+});

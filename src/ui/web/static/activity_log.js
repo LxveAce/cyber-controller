@@ -237,6 +237,7 @@
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
           " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
+    diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
   };
 
   function sent(d, how) {
