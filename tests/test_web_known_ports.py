@@ -78,6 +78,40 @@ def test_the_first_port_known_neither_way_is_named(ws, monkeypatch):  # noqa: F8
     assert len(listed) == 1
 
 
+def test_a_typed_command_for_ports_not_registered_lists_the_system_s_ports_once(
+        ws, monkeypatch):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    listed = system_ports(ws, monkeypatch, *PRESENT)
+
+    answer = ws.post("/api/broadcast", {"command": "scanall", "ports": PRESENT})
+
+    assert answer.status_code == 200
+    assert answer.get_json()["results"] == [
+        {"port": port, "error": "no active connection"} for port in PRESENT]
+    assert len(listed) == 1
+    assert conn.wire == []
+
+
+def test_a_typed_command_answers_for_each_port_named_in_its_order(ws, monkeypatch):  # noqa: F811
+    seven, eight = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    listed = system_ports(ws, monkeypatch, "COM5")
+
+    answer = ws.post("/api/broadcast", {
+        "command": "scanall", "ports": ["COM99", "COM8", "COM5", "COM7", "COM98", "COM8"]})
+
+    assert answer.get_json()["results"] == [
+        {"port": "COM99", "error": "unknown/unregistered port"},
+        {"port": "COM8", "status": "sent"},
+        {"port": "COM5", "error": "no active connection"},
+        {"port": "COM7", "status": "sent"},
+        {"port": "COM98", "error": "unknown/unregistered port"},
+        {"port": "COM8", "status": "sent"}]
+    assert len(listed) == 1
+    assert (seven.wire, eight.wire) == (["scanall\n"], ["scanall\n"] * 2)
+
+
 def test_a_port_known_either_way_is_known_to_a_route_that_takes_one(ws, monkeypatch):  # noqa: F811
     ws.board()
     ws.start()
