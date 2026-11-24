@@ -235,7 +235,8 @@
         named(d.not_known, ": ") + "." :
         named(d.command, ": ") + "." +
         (count(d.written) !== null && count(d.of) !== null && d.written < d.of ?
-          " Only " + d.written + " of " + d.of + " commands were sent." : "")),
+          " Only " + d.written + " of " + d.of + " commands were sent." : "")) +
+      (d.secret_removed === true ? " A password was left out of this record." : ""),
   };
 
   function sent(d, how) {

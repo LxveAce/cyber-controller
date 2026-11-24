@@ -577,3 +577,16 @@ test('an intent that went to one board does not say that others were sent it', (
       'Sent the intent Find APs to COM7: scanall.');
   }
 });
+
+test('an intent says when a password was left out of its record', () => {
+  const one = { port: 'COM7', verb: 'find_aps', label: 'Join', boards: 1 };
+  assert.equal(says('broadcast_intent', { ...one, command: 'join -a 3 -p [removed]', status: 'sent',
+    secret_removed: true }), 'Sent the intent Join to COM7: join -a 3 -p [removed]. A password was left out of ' +
+    'this record.');
+  assert.equal(says('broadcast_intent', { ...one, command: '', not_known: 'join -a 3 -p [removed]',
+    status: 'unknown', secret_removed: true }),
+    'Tried to send the intent Join to COM7. The app did not see the write end and cannot tell whether it ' +
+    'reached the board: join -a 3 -p [removed]. A password was left out of this record.');
+  assert.equal(says('broadcast_intent', { ...one, command: 'scanall', status: 'sent', secret_removed: 'yes' }),
+    'Sent the intent Join to COM7: scanall.');
+});
