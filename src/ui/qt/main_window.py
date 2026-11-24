@@ -1,4 +1,4 @@
-"""PyQt5 main window — tabbed interface for Cyber Controller."""
+"""Tabbed PyQt5 window for Cyber Controller."""
 
 from __future__ import annotations
 
@@ -40,7 +40,6 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import DeadManAuth
 from src.core.device_manager import DeviceManager
-from src.core.firmware_vault import FirmwareVault, configured_vault_dir
 from src.core.flash_engine import FlashEngine
 from src.core.health_monitor import HealthMonitor
 from src.core.macro_recorder import MacroRecorder
@@ -79,10 +78,8 @@ _KEEPALIVE_WORKERS: set = set()
 
 
 class _UpdateCheckWorker(QThread):
-    """Run the in-app update check off the UI thread and emit the result object.
-
-    Never blocks or slows launch — it hits the network on its own thread with a hard timeout, and any
-    failure is folded into an OFFLINE result so the check can never crash the app.
+    """Check for updates off the GUI thread with a network timeout. Report any failure
+    as OFFLINE so launch can continue.
     """
 
     done = pyqtSignal(object)  # updater.CheckResult
@@ -102,10 +99,9 @@ class _UpdateCheckWorker(QThread):
 
 
 class _PortScanWorker(QThread):
-    """Enumerate serial ports off the GUI thread. serial.tools.list_ports.comports() does blocking
-    SetupAPI/registry I/O that can take seconds on a machine with many virtual/Bluetooth COM ports, so
-    running it in the Scan-Ports / F5 slot froze the event loop. Any failure yields an empty list so the
-    scan can never crash the app."""
+    """Enumerate ports in a worker because SetupAPI and registry queries can block F5
+    for seconds with many virtual or Bluetooth ports. Return an empty list on failure.
+    """
 
     done = pyqtSignal(object)  # list[Device]
 
@@ -145,7 +141,6 @@ class _SelfUpdateWorker(QThread):
 
 
 class CyberControllerWindow(QMainWindow):
-    """Main application window with tabbed interface."""
 
     # Signal emitted when a device is selected in the sidebar
     device_selected = pyqtSignal(str)  # port string
@@ -156,7 +151,6 @@ class CyberControllerWindow(QMainWindow):
         flash_engine: FlashEngine,
         event_bus: EventBus,
         target_pool: TargetPool,
-        firmware_vault: FirmwareVault | None = None,
         health_monitor: HealthMonitor | None = None,
         macro_recorder: MacroRecorder | None = None,
     ) -> None:
@@ -167,7 +161,6 @@ class CyberControllerWindow(QMainWindow):
         self._fe = flash_engine
         self._bus = event_bus
         self._pool = target_pool
-        self._vault = firmware_vault or FirmwareVault(configured_vault_dir())
         self._health = health_monitor or HealthMonitor()
         self._macro = macro_recorder or MacroRecorder()
         # The tabs share the hub's router and ingestor. Supplying a capture directory enables
@@ -197,7 +190,7 @@ class CyberControllerWindow(QMainWindow):
             _ag = _screen.availableGeometry()
             self.setMinimumSize(*adaptive_minimum_size(_ag.width(), _ag.height()))
             self.resize(*adaptive_launch_size(_ag.width(), _ag.height()))
-        else:  # no screen (offscreen/headless) — keep the desktop defaults
+        else:
             self.setMinimumSize(900, 600)
             self.resize(1280, 800)
         self.setWindowIcon(create_cc_icon())
@@ -249,11 +242,9 @@ class CyberControllerWindow(QMainWindow):
             splitter.widget(1).setVisible(profile.terminal_docked)
 
     def _build_shortcuts(self) -> None:
-        # Reform: the QMainWindow menu bar was REMOVED to match the mockup's clean top bar. Nothing
-        # is lost: the menu's actions fold into the command palette (Ctrl+Shift+P; see
-        # _wire_command_palette), and every shortcut it carried is re-anchored to the WINDOW below,
-        # so it still fires app-wide without a menu.
-        self.menuBar().hide()   # no visible menu bar (explicit; nothing populates it now)
+        # The command palette exposes menu actions. Bind shortcuts to the window so they still
+        # work without a menu bar.
+        self.menuBar().hide()
 
         # Shortcut-carrying actions added to the window (no menu) so their accelerators still fire.
         act_quit = QAction("Quit", self)
@@ -428,18 +419,11 @@ class CyberControllerWindow(QMainWindow):
         except Exception:  # noqa: BLE001 — restoring pop-outs must never block startup
             log.exception("Failed to restore detached tabs")
 
-    # ── Tabs ─────────────────────────────────────────────────────────
-
     def _build_tabs(self) -> None:
-        # Spade v2 verb IA (P2.5). Every leaf tab below is created ONCE, then re-parented into one of the
-        # 5 verb surfaces (RIG · HUNT · OPERATE · CRACK · MAP) built at the end of this method + mounted
-        # FROM src/core/nav_model.visible_nav() — the "missing consumer" the design's #1 move needed. So
-        # every self._<tab> reference + the palette + tests keep working; only which verb QTabWidget each
-        # leaf sits in changed from the old noun grouping. safety.py is untouched by any of this.
+        # Create each tab once. The palette and signal handlers keep references when the
+        # navigation groups take ownership.
 
-        # RIG leaves — Firmware (the FlashTab: ESP32/Flipper/RTL firmware + vault) + Software OS (bootable
-        # PC/USB images: Kali/Tails/Arch).
-        self._flash_tab = FlashTab(self._dm, self._fe, self._vault)
+        self._flash_tab = FlashTab(self._dm, self._fe)
         self._software_tab = SoftwareTab()
 
         self._device_tab = DeviceTab(self._dm, self._pool, self._ingestor, recorder=self._macro)
@@ -458,12 +442,12 @@ class CyberControllerWindow(QMainWindow):
             device_manager=self._dm,
             action_resolver=self._action_resolver,
         )
-        self._wardrive_tab = WardriveTab(device_manager=self._dm)  # GPS-tagged Wi-Fi capture -> WiGLE CSV (lawful, owner-authorized); routes through the DM so it can't double-open a board
+        # Authorized surveys share the device manager so a board cannot be opened twice.
+        self._wardrive_tab = WardriveTab(device_manager=self._dm)
         from src.ui.qt.broadcast_tab import BroadcastBar
         self._broadcast_bar = BroadcastBar(self._broadcast, self._dm, self._bus)
         from src.ui.qt.wardrive_multi_tab import WardriveMultiTab
-        self._wardrive_multi_tab = WardriveMultiTab(device_manager=self._dm)  # F1: concurrent multi-board capture
-        # FL F5: the located-ALPR-camera street map (a real tab with wake/sleep hooks, not the old Tools window).
+        self._wardrive_multi_tab = WardriveMultiTab(device_manager=self._dm)
         self._flock_heatmap = FlockHeatmapTab()
         # The capture table uses the shared log. Every offline run still requires consent.
         from src.ui.qt.crack_lab_tab import CrackLabTab
@@ -607,7 +591,7 @@ class CyberControllerWindow(QMainWindow):
                 explicit = str(cfg.get("mode")).lower()
         except Exception:  # noqa: BLE001
             explicit = None
-        avail_h = 1000  # assume roomy if we can't read the screen (keeps the old Pro default off-screen)
+        avail_h = 1000  # Use the desktop default when no screen is available.
         try:
             scr = QApplication.primaryScreen()
             if scr is not None:
@@ -617,8 +601,7 @@ class CyberControllerWindow(QMainWindow):
         return recommended_ui_mode(avail_h, explicit)
 
     def _on_shell_nav(self, key: str) -> None:
-        """App-shell sidebar nav: select the top-level surface for this destination in the tabs
-        (dual with the tab-bar this slice). Unknown/hidden surface -> no-op, never crashes."""
+        """Select the sidebar destination's tab. Ignore unknown or hidden destinations."""
         surface = self._shell_surfaces.get(key)
         if surface is not None and self._tabs.indexOf(surface) >= 0:
             self._tabs.setCurrentWidget(surface)
@@ -628,9 +611,10 @@ class CyberControllerWindow(QMainWindow):
         self._palette.open_palette_with(text)
 
     def _refresh_home_summary(self, *_args) -> None:
-        """Push live hub counts into the Operate Home landing summary (slice E). Mirrors the
-        binder's grounded reads (pool / captures / dm), so the metric strip shows the same truth.
-        Wired to target/capture bus events + the device refresh; a no-op before OperateHome up."""
+        """Update Home counts from the same pool, capture store and device manager as
+        the binder. Target and capture events and device refreshes trigger updates. Do
+        nothing before Home exists.
+        """
         home = getattr(self, "_operate_home", None)
         if home is None or not hasattr(home, "set_summary"):
             return
@@ -668,11 +652,10 @@ class CyberControllerWindow(QMainWindow):
         return ports[0] if ports else ""
 
     def _refresh_home_actions(self) -> None:
-        """Keep Home's Zone B strip live on the same cadence as the summary. Refresh tile readiness
-        every call (cheap, no teardown); REBUILD the strip only when the primary operate
-        (port, firmware) changes — connect / disconnect / firmware-change — so a steady-state poll
-        never tears down an open OpPanel. The rebuild also primes the active
-        device. The key is stored BEFORE the rebuild, so priming is re-entrant-safe."""
+        """Refresh readiness on every summary poll. Rebuild only when (port, firmware)
+        changes to avoid closing an open OpPanel. Save the key first because selecting
+        the active device during rebuild can reenter this method.
+        """
         home = getattr(self, "_operate_home", None)
         console = getattr(self, "_operate_console", None)
         if home is None or console is None or not hasattr(home, "set_actions"):
@@ -689,9 +672,10 @@ class CyberControllerWindow(QMainWindow):
         home.refresh_readiness()
 
     def _rebuild_home_actions(self, port: str, fw: str) -> None:
-        """(Re)build Home's one-tap strip for *fw* on *port*. Prime the console's active device so
-        run_curated/ready_for act on THIS port even if the Control sub-view was never opened; then
-        derive the curated verbs + STOP mode, and hand them to the strip. Guarded send untouched."""
+        """Set the console's active port before building Home actions and STOP mode.
+        run_curated and ready_for need the correct port even when Control has never
+        opened.
+        """
         home, console = self._operate_home, self._operate_console
         wiring = (console.run_curated, console._send, console.ready_for, console.safe_state)
         if not port or not fw:
@@ -740,8 +724,7 @@ class CyberControllerWindow(QMainWindow):
             self._sync_shell_crumb_leaf()
 
     def _sync_shell_crumb_leaf(self, *_args) -> None:
-        """Set the top-bar breadcrumb leaf to the active surface's current sub-tab (e.g.
-        DEVICE ▸ Dashboard), so the crumb mirrors the mockup. A plain surface (no sub-tabs) clears it."""
+        """Use the active subtab as the breadcrumb leaf. Clear it for tabs without subviews."""
         shell = getattr(self, "_app_shell", None)
         if shell is None or not hasattr(shell, "set_breadcrumb_leaf"):
             return
@@ -752,20 +735,19 @@ class CyberControllerWindow(QMainWindow):
         shell.set_breadcrumb_leaf(leaf)
 
     def _show_subtab(self, surface, widget) -> None:
-        """Focus a sub-view inside a grouped surface: select the surface at top level, then the sub-tab.
-        Used for by-widget navigation into a verb surface's sub-views (P2.5 verb IA)."""
+        """Select the containing tab before focusing a nested view by widget."""
         if self._tabs.indexOf(surface) >= 0:
             self._tabs.setCurrentWidget(surface)
         surface.setCurrentWidget(widget)
 
     def dispatch_intent(self, intent) -> bool:
-        """Route a :class:`src.core.flow_intent.FlowIntent` — the P3 cross-surface hand-off dispatcher.
-        Resolves the destination from ``_flow_targets`` (unknown / loadout-hidden -> log + no-op, never
-        crashes), navigates there via ``_show_subtab``, then hands ``object_ref`` to the destination's
-        ``action`` receive method. Any device send a receive method makes still routes through the
-        EXISTING guarded path — this dispatcher never introduces a send and never arms. Returns True iff
-        the intent was routed. Substrate only: the per-surface EMITTERS (later P3 slices) build + pass
-        the intents; this method already backs the Crack Lab + Operate-console targets."""
+        """Resolve a FlowIntent in _flow_targets. Log and ignore unknown or hidden
+        destinations. Otherwise open the subtab and pass object_ref to the requested
+        action. Return True only for routed intents.
+
+        Any device send a receive method makes still routes through the EXISTING guarded
+        path — this dispatcher never introduces a send and never arms.
+        """
         key = (getattr(intent, "surface_key", None), getattr(intent, "sub_view", None))
         tgt = self._flow_targets.get(key)
         if tgt is None:
@@ -785,10 +767,10 @@ class CyberControllerWindow(QMainWindow):
         return True
 
     def _on_crack_capture_requested(self, bssid: str) -> None:
-        """P3 flow B: the Wi-Fi analyzer asks to send an AP's handshake to Crack Lab. Resolve the
-        CaptureRecord for this BSSID from the store + hand it off via a FlowIntent - LOAD-only
-        (load_capture never starts a crack; the per-run consent gate stays the single arming point)
-        and this never touches the guarded send path."""
+        """Pass the stored capture for the selected BSSID to Crack Lab via FlowIntent.
+        LOAD-only (load_capture never starts a crack; the per-run consent gate stays the
+        single arming point) and this never touches the guarded send path.
+        """
         from src.core.flow_intent import FlowIntent
         store = getattr(self._hub, "captures", None)
         if store is None or not bssid:
@@ -811,9 +793,9 @@ class CyberControllerWindow(QMainWindow):
         self.dispatch_intent(FlowIntent("crack", "load_capture", rec, sub_view="crack_lab"))
 
     def _ssid_for_bssid(self, bssid: str) -> str:
-        """Best-effort SSID for a BSSID from the Wi-Fi analyzer's model (fully guarded — returns '' if
-        the analyzer/model/AP is absent). Broadens the capture match past a strict BSSID so a
-        network-wide handshake still resolves from a sibling AP row (P3 flow B silent-no-op fix)."""
+        """Look up the SSID so a network-wide capture can match a sibling AP's BSSID.
+        Return '' if the analyzer, model or AP is missing.
+        """
         b = (bssid or "").strip().lower()
         model = getattr(getattr(self, "_wifi_analyzer", None), "model", None)
         if model is None or not b:
@@ -828,10 +810,10 @@ class CyberControllerWindow(QMainWindow):
         return ""
 
     def _on_operate_device_requested(self, target) -> None:
-        """P3 flow C (target->OPERATE): the Targets/HUNT list opens the OPERATE console with this
-        target's discovering device pre-selected. Hands off via a FlowIntent to select_device -
-        NAVIGATION-only: it just drives the picker combo; the two-factor arm gate stays the single
-        arming point, so this can never one-tap a send."""
+        """Use select_device to preselect the device that discovered the target.
+        NAVIGATION-only: it just drives the picker combo; the two-factor arm gate stays
+        the single arming point, so this can never one-tap a send.
+        """
         from src.core.flow_intent import FlowIntent
         port = getattr(target, "device_source", "") or ""
         if not port:
@@ -839,10 +821,10 @@ class CyberControllerWindow(QMainWindow):
         self.dispatch_intent(FlowIntent("operate", "select_device", port, sub_view="control"))
 
     def _on_view_wardrive_on_map(self, csv_path: str) -> bool:
-        """P3 flow D (wardrive->MAP): a finished wardrive's "View on map" opens its CSV on the MAP
-        as a Wi-Fi AP layer. Routes FlowIntent("map","load_wardrive_csv", path, sub_view="flock") ->
-        FlockHeatmapTab.load_wardrive_csv (returns 0 on a bad file, so it never crashes).
-        Awareness-only: the map plots located APs; nothing is armed or sent."""
+        """Open a finished wardrive's CSV as a Wi-Fi layer through
+        FlockHeatmapTab.load_wardrive_csv. A bad file returns 0. Awareness-only: the map
+        plots located APs; nothing is armed or sent.
+        """
         from src.core.flow_intent import FlowIntent
         if not csv_path:
             return False
@@ -850,8 +832,9 @@ class CyberControllerWindow(QMainWindow):
         return self.dispatch_intent(intent)
 
     def _on_home_navigate(self, key: str) -> None:
-        """An Operate-Home 'external' tile asks to open its real surface — route there, not a placeholder.
-        Post-P2.5: Crack Lab is under CRACK; the Wi-Fi/BLE analyzers under HUNT; Settings is the pinned tab."""
+        """Route Home tiles to Crack Lab under Crack, Wi-Fi and BLE under Hunt, or the
+        pinned Settings tab.
+        """
         if key == "tools":
             self._show_subtab(self._crack_surface, self._crack_lab_tab)
         elif key == "wifi" and getattr(self, "_wifi_analyzer", None) is not None:
@@ -862,25 +845,24 @@ class CyberControllerWindow(QMainWindow):
             self._tabs.setCurrentWidget(self._settings_tab)
 
     def _tab_registry(self) -> "list[tuple[str, object]]":
-        """Canonical (label, widget) top-level surfaces in nav_model order — the source of truth for the
-        loadout show/hide + the app-shell sidebar. Verb IA (P2.5): RIG · HUNT · OPERATE · CRACK · MAP +
-        the pinned Settings. Labels MUST match src/config/loadout.TAB_ORDER (apply_loadout maps by label);
-        the keys the shell derives (label.lower().replace(' ','-')) match the nav_model keys."""
+        """Return (label, widget) pairs in nav_model order for the sidebar and loadout.
+        Labels must match TAB_ORDER for apply_loadout. Lowercase labels with spaces
+        replaced by hyphens must match nav_model keys.
+        """
         import src.core.nav_model as _nav
         reg: "list[tuple[str, object]]" = []
         for _node in _nav.visible_nav(self._nav_capabilities()):
             _vsurface = self._verb_surfaces.get(_node.key)
             if _vsurface is not None:
                 reg.append((_node.label, _vsurface))
-        reg.append(("Terminal", self._term_frame))   # reform P3: pinned terminal hub, above Settings
+        reg.append(("Terminal", self._term_frame))
         reg.append((_nav.settings_node().label, self._settings_tab))
         return reg
 
     def _nav_capabilities(self) -> "set[str]":
-        """Capabilities a real provider backs — gates the capability-keyed nav nodes (nav_model.visible_nav).
-        Today only 'sense' (counter-surveillance) is gated and no provider exists yet (node firmware, P4), so
-        this is empty and Sense stays ABSENT from the rail rather than shipped as an inert tab. When a real
-        sense provider lands, add 'sense' here and the reserved surface appears with zero rail rework."""
+        """Return capabilities with a provider for nav_model.visible_nav. Keep Sense off
+        the rail while no provider backs it.
+        """
         return set()
 
     def _load_loadout(self) -> dict:
@@ -1209,13 +1191,11 @@ class CyberControllerWindow(QMainWindow):
             self._pterm_device_list.addItem(item)
 
     def _pterm_on_select_all(self, state: int) -> None:
-        """Toggle all device checkboxes on/off."""
         check = Qt.Checked if state == Qt.Checked else Qt.Unchecked
         for i in range(self._pterm_device_list.count()):
             self._pterm_device_list.item(i).setCheckState(check)
 
     def _pterm_checked_ports(self) -> list[str]:
-        """Return a list of ports that are currently checked in the device list."""
         ports = []
         for i in range(self._pterm_device_list.count()):
             item = self._pterm_device_list.item(i)
@@ -1244,14 +1224,10 @@ class CyberControllerWindow(QMainWindow):
     def _resolve_pterm_connect_ports(
         checked: "list[str]", listed: "list[str]"
     ) -> "tuple[list[str], str | None]":
-        """Ports a persistent-terminal (bottom-left) Connect click should open.
-
-        Ticked devices win. If NONE are ticked, fall back to the sole listed device so the button
-        works without a manual pre-tick — the owner-reported "bottom-left Connect still doesn't
-        work" was exactly this: Connect no-opped on an empty check-selection (v1.7.1 fixed the
-        *Devices-tab* buttons, not these). Disconnect already fell back to "all connected"; Connect
-        did not. With zero or several listed devices, connect nothing and return a message
-        (auto-connecting ALL on an empty selection opens ports the user didn't intend)."""
+        """Connect checked ports. With no checkmarks, open the sole listed device. For
+        zero or multiple devices return no ports and a message so the app never opens
+        unintended ports.
+        """
         if checked:
             return checked, None
         if len(listed) == 1:
@@ -1264,23 +1240,17 @@ class CyberControllerWindow(QMainWindow):
     def _resolve_pterm_send_targets(
         checked: "list[str]", connected: "list[str]"
     ) -> "list[str]":
-        """Ports a persistent-terminal Send should write to.
-
-        Ticked-AND-connected ports win. If NONE are ticked, fall back to ALL connected ports — the
-        SAME empty-selection fallback Connect/Disconnect already have. Without this, the owner's
-        single-device flow broke: Connect (via :meth:`_resolve_pterm_connect_ports`) opens the sole
-        board without ticking its checkbox, so Send saw an empty check-selection and refused every
-        command with "check and connect first" even though the board was connected and streaming RX.
-        Returns [] only when nothing is connected, or when the ticked ports are all disconnected — a
-        genuine "connect first" case that still deserves the error."""
+        """Use connected ports among the checked devices. With no checkmarks use all
+        connected ports because Connect can open a sole device without checking it.
+        Return [] when none are connected or all checked ports are disconnected.
+        """
         connected_set = set(connected)
         if checked:
             return [p for p in checked if p in connected_set]
         return list(connected)
 
     def _pterm_on_connect(self) -> None:
-        """Connect the persistent terminal to the checked ports (or the sole listed device when
-        nothing is ticked — see :meth:`_resolve_pterm_connect_ports`)."""
+        """Connect checked ports or the sole listed device if none are checked."""
         listed = [
             self._pterm_device_list.item(i).data(Qt.UserRole)
             for i in range(self._pterm_device_list.count())
@@ -1335,9 +1305,9 @@ class CyberControllerWindow(QMainWindow):
         self._refresh_sidebar_devices()
 
     def _pterm_on_disconnect(self) -> None:
-        """Disconnect the persistent terminal from the checked ports (or all connected when nothing
-        is ticked). Always gives feedback: with nothing connected the loop runs zero times, so we
-        print an explicit no-op line instead of silence — the "Disconnect does nothing" half."""
+        """Disconnect checked ports, or all connected ports if none are checked. Report
+        when there is nothing to disconnect because the loop prints no feedback then.
+        """
         ports = self._pterm_checked_ports()
         if not ports:
             # If nothing checked, disconnect all
@@ -1539,7 +1509,6 @@ class CyberControllerWindow(QMainWindow):
 
     @pyqtSlot(str, str)
     def _pterm_on_line(self, port: str, line: str) -> None:
-        """Handle a serial line from a device in the persistent terminal."""
         conn = self._pterm_conns.get(port)
         if conn:
             # The Devices tab owns unlocks on shared connections. Both callbacks receive the
@@ -1646,7 +1615,7 @@ class CyberControllerWindow(QMainWindow):
         return None
 
     def _dms_auth_result(self, success: bool, message: str) -> None:
-        """Handle DMS auth result — show in persistent terminal with coloring."""
+        """Show the colored DMS result in the persistent terminal."""
         # `message` is the raw device line (deadman_auth passes line.strip()); escape it so a rogue board
         # can't inject markup into the auth-status banner it triggers.
         safe = html.escape(message)
@@ -1733,9 +1702,9 @@ class CyberControllerWindow(QMainWindow):
             self.device_selected.emit(port)
 
     def _focus_device_in_devices_tab(self, port: str) -> None:
-        """Sync a sidebar device selection to the Devices tab: select the matching device there (so the
-        tab's active device — Send / Connect / terminal — follows the sidebar) and focus that tab. This
-        is the subscriber for the device_selected signal; without it the sidebar selection drove nothing."""
+        """Follow the sidebar's device_selected signal by focusing the matching Devices
+        row. This keeps Send, Connect and the terminal on the selected port.
+        """
         tab = getattr(self, "_device_tab", None)
         if tab is None or not port:
             return
@@ -1743,13 +1712,12 @@ class CyberControllerWindow(QMainWindow):
             self._show_subtab(self._rig_surface, self._device_dashboard)
 
     def _on_sidebar_scan(self) -> None:
-        """Scan ports off the GUI thread, then register + refresh the sidebar when it reports back.
-
-        comports() does blocking SetupAPI/registry I/O (seconds on a machine with many virtual COM ports);
-        running it inline froze the event loop on every F5 / Scan-Ports press. The worker keeps the UI live
-        and add_device()/refresh run back on the GUI thread via the queued ``done`` signal."""
+        """Run comports() off the GUI thread because SetupAPI and registry queries can
+        block for seconds. The queued done signal returns registration and sidebar
+        refresh to the GUI thread.
+        """
         if self._scan_worker is not None and self._scan_worker.isRunning():
-            return  # a scan is already in flight — don't orphan its QThread
+            return  # Keep the running QThread alive.
         self._scan_btn.setEnabled(False)
         self._scan_worker = _PortScanWorker(self._dm)
         self._scan_worker.done.connect(self._on_ports_scanned)
@@ -1800,11 +1768,9 @@ class CyberControllerWindow(QMainWindow):
         )
 
     def toast(self, message: str, level: str = "info", timeout: int = 4000) -> None:
-        """Show a transient status notice in the shell's toast slot (the single status surface).
-
-        The one entry point tabs use for fleeting "action ran / failed" messages — routes to
-        ``PageLayout.toast`` so nothing has to reach for a second bottom status bar. A no-op if the
-        shell isn't built (e.g. a tab hosted standalone in a test), matching the old graceful-degrade."""
+        """Show transient action results through PageLayout.toast. Do nothing if the
+        shell is absent, as in standalone tab tests.
+        """
         shell = getattr(self, "_app_shell", None)
         if shell is not None:
             shell.toast(message, level=level, timeout=timeout)
@@ -1857,16 +1823,11 @@ class CyberControllerWindow(QMainWindow):
         self._palette.add_command("Decrease Font Size", lambda: self._change_font_size(-1))
 
     def _on_command_palette(self) -> None:
-        """Open the command palette dialog."""
         self._palette.open_palette()
 
     def _on_clear_terminal(self) -> None:
-        """Clear the terminal output the user is actually looking at.
-
-        This used to clear ONLY the Devices sub-tab's terminal, so the palette's "Clear Terminal"
-        appeared to do nothing whenever the always-visible bottom panel (_pterm_output) was on screen —
-        which is most of the time. Clear both; they mirror each other, so clearing one alone would also
-        leave them out of sync.
+        """Clear both the Devices and persistent terminals so their mirrored output
+        stays in sync regardless of which one is visible.
         """
         pterm = getattr(self, "_pterm_output", None)
         if pterm is not None:
@@ -1932,9 +1893,7 @@ class CyberControllerWindow(QMainWindow):
         BugReportDialog(self, extra=extra).exec_()
 
     def _on_howto(self) -> None:
-        """Open the in-app How-To guide (renders docs/HOWTO.md) in a dialog. Lives under Help rather than a
-        top-level tab so the strip stays at the 6 working surfaces (Flash/Connect/Operate/Survey/Analyze/
-        Settings) + Help — the same "help content in a dialog" pattern as _on_user_guide."""
+        """Open docs/HOWTO.md from Help in a dialog so the guide needs no top-level tab."""
         from src.ui.qt.howto_tab import HowToTab
         dlg = QDialog(self)
         dlg.setWindowTitle("Cyber Controller — How-To")
@@ -1964,7 +1923,7 @@ class CyberControllerWindow(QMainWindow):
         try:
             view.setMarkdown(md)          # Qt 5.14+ renders the headings/lists
         except (AttributeError, TypeError):
-            view.setPlainText(md)         # older Qt — still fully readable as text
+            view.setPlainText(md)
         layout.addWidget(view, 1)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(dlg.accept)
@@ -2274,11 +2233,9 @@ class CyberControllerWindow(QMainWindow):
         webbrowser.open(_GITHUB_URL)
 
     def check_for_updates(self, force: bool = False) -> None:
-        """Kick a NON-BLOCKING update check on a background thread.
-
-        ``force=True`` is a manual "Check for Updates" — it bypasses ``updates.enabled`` and the
-        suppression flags so it always reports. The automatic (force=False) check is skipped when the
-        feature is disabled, but is NEVER gated by suppression (only the resulting prompt is).
+        """Check in the background. A manual check (force=True) bypasses updates.enabled
+        and prompt suppression and always reports. Disabling updates skips automatic
+        checks. Suppression hides only their prompts.
         """
         from src.config.settings import load_settings
         from src.core import updater
@@ -2395,9 +2352,10 @@ class CyberControllerWindow(QMainWindow):
         worker.start()
 
     def _finish_self_update(self, staged: str) -> None:
-        """Swap the verified binary in and restart. On Windows this spawns a detached helper that waits
-        for THIS process to exit, then replaces the (now-unlocked) exe and relaunches it — so we must
-        exit promptly and unconditionally. On Unix apply() re-execs and never returns."""
+        """On Windows exit promptly and unconditionally. The detached helper must wait
+        for this process to release the executable before replacing it and restarting.
+        On Unix apply() re-execs and never returns.
+        """
         from src.core import self_update
         try:
             self_update.apply(self_update.current_exe(), staged, self_update.platform_key())
@@ -2411,10 +2369,7 @@ class CyberControllerWindow(QMainWindow):
         os._exit(0)
 
     def _on_flock_heatmap(self) -> None:
-        """Focus the Flock Map tab (FL F5) — located ALPR-camera detections from a scan's GeoJSON.
-
-        The map used to open as a standalone Tools window; since the verb-IA rewire it's a sub-view of MAP,
-        so this menu / palette action just navigates to it."""
+        """Focus the Flock heatmap under Map from the menu or command palette."""
         self._show_subtab(self._map_surface, self._flock_heatmap)
 
     def _on_suicide_setup(self) -> None:
@@ -2442,19 +2397,20 @@ class CyberControllerWindow(QMainWindow):
         SuicideSetupDialog(self).exec_()
 
     def _send_to_port(self, port: str, command: str) -> None:
-        """Write a routed command to a connected device. Thin delegate to the cross-comm spine — the logic
-        lives once on the hub (src/core/cross_comm_hub.py); kept here for the callers that pass this bound
-        method as a send callback (e.g. the Graph view)."""
+        """Delegate to the hub so views such as Graph can pass this bound method as a
+        send callback without duplicating routing.
+        """
         self._hub.send_to_port(port, command)
 
     def shutdown(self) -> None:
-        """Stop the timers, join every in-flight background QThread, and stop the health-monitor
-        thread — the worker-teardown half of closeEvent, exposed idempotently (no UI-state
-        persistence) so a built-but-never-closed window is REAPABLE. conftest.reap_qt_workers()
-        calls it after every test, so a window's child QThreads (e.g. FlashTab's construction-time
-        _VariantLoader) and its HealthMonitor thread can't accumulate across tests and later crash
-        a teardown processEvents() on a dangling cross-thread queued signal (the intermittent
-        SIGSEGV). closeEvent calls this first, then persists UI state + releases connections."""
+        """Stop timers and the health monitor and join background QThreads. Safe to
+        repeat without saving UI state. closeEvent calls this before saving state and
+        releasing connections.
+
+        conftest.reap_qt_workers() also calls it for windows that never close. Otherwise
+        workers such as FlashTab's variant loader can outlive a test and crash
+        processEvents() with a queued cross-thread signal.
+        """
         self._timer.stop()
         self._sidebar_timer.stop()
         # Destroying a running QThread aborts the process. Queued signals can also reach deleted
@@ -2485,7 +2441,7 @@ class CyberControllerWindow(QMainWindow):
                 continue
             try:
                 if w.isRunning() and not w.wait(wait_ms) and w.isRunning():
-                    _KEEPALIVE_WORKERS.add(w)  # still blocked (black-hole net) — don't let GC destroy it
+                    _KEEPALIVE_WORKERS.add(w)  # Keep blocked workers alive.
             except RuntimeError:  # C++ side already gone
                 pass
         # Stop the HealthMonitor poll thread (a daemon threading.Thread). A built-but-never-closed
@@ -2532,7 +2488,6 @@ def launch_qt(
     flash_engine: FlashEngine,
     event_bus: EventBus,
     target_pool: TargetPool,
-    firmware_vault: FirmwareVault | None = None,
     health_monitor: HealthMonitor | None = None,
     macro_recorder: MacroRecorder | None = None,
 ) -> int:
@@ -2568,7 +2523,7 @@ def launch_qt(
             box.exec_()
             if box.clickedButton() is not keep:
                 bk = install.backup_config_dir()
-                install.record_version()  # the now-fresh dir belongs to this version
+                install.record_version()
                 QMessageBox.information(
                     None, "Fresh start",
                     f"Previous configuration backed up to:\n{bk}\n\nStarting fresh with defaults.",
@@ -2594,7 +2549,7 @@ def launch_qt(
     _t0 = _time.monotonic()
     win = CyberControllerWindow(
         device_manager, flash_engine, event_bus, target_pool,
-        firmware_vault, health_monitor, macro_recorder,
+        health_monitor, macro_recorder,
     )
     splash.set_status("Starting dashboard…")
 
