@@ -1090,10 +1090,12 @@ PROSE = "the flash ended at 12:00:01\nwrote 4 regions"
     (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n\nZmFrZQ\n{PROSE}",
      f"<private-key>\n\nZmFrZQ\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY-----\n\n{PROSE}", f"<private-key>\n\n{PROSE}"),
-    (f"-----BEGIN PRIVATE KEY-----\nVersion: 2.0\n{PROSE}", f"<private-key>\nVersion: 2.0\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\nVersion: 2.0\n{PROSE}",
+     f"<private-key>\nVersion: 2.0\n{PROSE}"),
     (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n{KEY_LINES}\nboard: ready",
      "<private-key>\nboard: ready"),
-    (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQ AAAA\n{PROSE}", f"<private-key>\nMIIEvQ AAAA\n{PROSE}"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQ AAAA\n{PROSE}",
+     f"<private-key>\nMIIEvQ AAAA\n{PROSE}"),
 ])
 def test_a_private_key_with_no_end_line_ends_where_its_lines_end(text, out):
     check(text, Known(), out, {"private-key": 1})

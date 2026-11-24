@@ -9,8 +9,17 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_diagnostics_report import report, ring, said  # noqa: F401
+from src.core import diagnostics
+from tests.test_diagnostics_report import report, said
 from tests.test_redaction import _here, _short_names
+
+
+@pytest.fixture
+def ring(monkeypatch):
+    handler = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", handler)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", None)
+    return handler
 
 #: A text a report is given, what of it must not be in the report, what of it must stay, and the
 #: kind it is counted under.
