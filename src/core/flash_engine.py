@@ -1646,8 +1646,7 @@ class FlashEngine:
             if not tool:
                 return self._refused(progress, _no_qflipper_cli(found.gui))
         elif record.tool:
-            names = (first, *record.programs) if first else record.programs
-            tool = next((found for program in names if (found := shutil.which(program))), None)
+            tool = flash_backends.program(backend, first)
         if record.tool and not tool:
             return self._refused(progress, _no_tool(record.tool))
 

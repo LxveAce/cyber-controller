@@ -6,11 +6,12 @@ not depend on the machine that runs the tests.
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 from conftest import PROFILES_DIR
 
-from src.core import flash_badges, profile_loader
+from src.core import flash_backends, flash_badges, profile_loader
 from src.core.flash_backends import BACKENDS
 from src.core.flash_badges import Row, categories, profiles, rows
 
@@ -396,3 +397,93 @@ def test_every_reason_is_a_plain_sentence_with_no_long_dash(monkeypatch):
                 assert "_" not in row.reason, row
                 # Only the SD card images wait for work that is planned.
                 assert row.reason.endswith("yet.") == (row.why == "sd card"), row
+
+
+# -- a tool is looked for the same way everywhere ----------------------------------------------
+
+#: The backends whose tool the app brings or does not need.
+NEED_NOTHING = {"esptool", "uf2", "sd", "sd-image"}
+
+
+def _tools(monkeypatch, there):
+    """Every tool on this computer, or none, as the four ways the app looks for them see it."""
+    from src.core import qflipper_tool
+    from src.core.backends import adb_backend, rtl8720_backend
+
+    found = {name: f"/bin/{name}" for record in BACKENDS.values() for name in record.programs}
+    asked = []
+
+    def which(name, *_args, **_kwargs):
+        asked.append(name)
+        return found.get(name) if there else None
+
+    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda directory=None: (
+        qflipper_tool.QFlipperTools("/bin/qFlipper-cli" if there else None, None, "")))
+    monkeypatch.setattr(rtl8720_backend, "ambd_tool_available", lambda explicit=None: there)
+    monkeypatch.setattr(adb_backend, "find_adb", lambda: "/bin/adb" if there else None)
+    return asked
+
+
+def test_every_backend_says_whether_its_tool_is_here(monkeypatch):
+    _tools(monkeypatch, there=False)
+    without = {name: flash_badges.tool_installed(name) for name in BACKENDS}
+    _tools(monkeypatch, there=True)
+    with_all = {name: flash_badges.tool_installed(name) for name in BACKENDS}
+
+    assert without == {name: name in NEED_NOTHING for name in BACKENDS}
+    assert with_all == {name: True for name in BACKENDS}
+
+
+def test_each_backend_is_looked_for_in_its_own_way(monkeypatch):
+    from src.core import qflipper_tool
+    from src.core.backends import adb_backend, rtl8720_backend
+
+    _tools(monkeypatch, there=True)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda directory=None: (
+        qflipper_tool.QFlipperTools(None, "/bin/qFlipper", "")))
+    monkeypatch.setattr(rtl8720_backend, "ambd_tool_available", lambda explicit=None: False)
+    monkeypatch.setattr(adb_backend, "find_adb", lambda: None)
+
+    assert {name: flash_badges.tool_installed(name) for name in ("qflipper", "rtl8720", "adb")} \
+        == {"qflipper": False, "rtl8720": False, "adb": False}
+    assert flash_badges.tool_installed("cc2538_bsl") is True
+
+
+def test_a_backend_the_app_does_not_know_has_no_tool(tmp_path, monkeypatch):
+    asked = _tools(monkeypatch, there=True)
+
+    assert flash_badges.tool_installed("teleport") is False
+    assert flash_badges.tool_installed("") is False
+    assert asked == []
+    assert _odd(tmp_path, monkeypatch).tool_found is False
+
+
+def test_a_program_is_looked_for_by_the_name_asked_first_and_then_by_the_records(monkeypatch):
+    found = {"nrfutil": "/bin/nrfutil", "cc2538-bsl.py": "/bin/cc2538-bsl.py",
+             "mine": "/opt/mine"}
+    asked = []
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: asked.append(name) or
+                        found.get(name))
+
+    assert flash_backends.program("nrf_dfu", first="mine") == "/opt/mine"
+    assert flash_backends.program("nrf_dfu", first="gone") == "/bin/nrfutil"
+    assert asked == ["mine", "gone", "adafruit-nrfutil", "nrfutil"]
+    assert flash_backends.program("nrf_dfu") == "/bin/nrfutil"
+    assert flash_backends.program("cc2538_bsl") == "/bin/cc2538-bsl.py"
+    assert flash_backends.program("dfu") is None
+    assert flash_backends.program("esptool") is None
+
+
+def test_the_tool_check_starts_nothing_and_opens_no_socket(monkeypatch):
+    import socket
+    import subprocess
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the tool check must not start a process or open a socket")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    for name in (*BACKENDS, "teleport"):
+        assert flash_badges.tool_installed(name) in (True, False)
+    assert all(row.tool_found in (True, False, None) for row in rows())

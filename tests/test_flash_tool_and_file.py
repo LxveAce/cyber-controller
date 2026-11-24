@@ -1754,3 +1754,34 @@ def test_a_profile_whose_builds_would_be_no_boards_reaches_no_tool(rig, monkeypa
     assert outcome == refused(WHICH_FILE) and heard[-1] == (0, WHICH_FILE)
     assert rig.release.asked == 0 and rig.nothing_happened()
     assert (0, f"[nrf_dfu] {key}: {CANNOT_TELL}") in heard
+
+
+# -- the list and the flash look for a tool the same way -------------------------------------------
+
+def test_the_flash_looks_for_its_program_where_the_list_does(rig, monkeypatch):
+    from src.core import flash_backends
+
+    asked = []
+    monkeypatch.setattr(flash_backends, "program",
+                        lambda backend, first="": asked.append((backend, first)) or "/x/tool")
+    rig.build("pkg.zip", nrf_package(rig.tmp / "made.zip").read_bytes())
+
+    rig.flash("nrf_dfu", raw={"nrf_dfu_tool": "nrfutil"})
+
+    assert asked == [("nrf_dfu", "nrfutil")]
+    assert rig.started[0][0] == "/x/tool"
+
+
+def test_the_list_and_the_flash_find_the_same_nrfutil(rig):
+    from src.core import flash_backends, flash_badges
+
+    rig.programs["nrfutil"] = "/usr/bin/nrfutil"
+    rig.build("pkg.zip", nrf_package(rig.tmp / "made.zip").read_bytes())
+    profile = FirmwareProfile(backend="nrf_dfu", core_id="fw", chip="rp2040",
+                              raw={"nrf_dfu_tool": "nrfutil"})
+
+    ready = FlashEngine()._tool_and_file("nrf_dfu", profile, None, lambda line: None,
+                                         first="nrfutil")
+
+    assert ready.tool == flash_backends.program("nrf_dfu", "nrfutil") == "/usr/bin/nrfutil"
+    assert flash_badges.tool_installed("nrf_dfu") is True

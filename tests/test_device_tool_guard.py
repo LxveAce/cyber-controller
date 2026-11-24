@@ -518,7 +518,7 @@ def _names_from_elsewhere() -> dict:
         "src/core/crack_pipeline.py": crackers,
         "src/core/tool_installer.py": crackers,
         "src/core/tool_runner.py": set(tool_runner.KNOWN_TOOLS),
-        "src/core/flash_engine.py": asked_by_a_profile | of_a_backend,
+        "src/core/flash_backends.py": asked_by_a_profile | of_a_backend,
     }
 
 

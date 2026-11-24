@@ -30,7 +30,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core import profile_loader, qflipper_tool
+from src.core import flash_backends, profile_loader, qflipper_tool
+from src.core.backends import adb_backend, rtl8720_backend
 from src.core.flash_backends import BACKENDS, Backend
 from src.core.flash_engine import FirmwareProfile
 from src.core.resources import resource_path
@@ -172,19 +173,23 @@ _NO_FILE: frozenset[str] = frozenset({"no file", "not published", "source only",
 
 
 def tool_installed(backend: str) -> bool:
-    """Whether the external tool a workspace backend needs is on this machine.
+    """Whether the tool *backend* needs is on this computer, as the flash looks for it. Yes for a
+    backend that needs none, and no for a name the app has no record of.
 
     Looks at files and PATH only. It runs on every page render, so it must never start a process.
     """
+    record = BACKENDS.get(backend)
+    if record is None:
+        return False
+    if record.programs:
+        return flash_backends.program(backend) is not None
     if backend == "qflipper":
-        from src.core import qflipper_tool
-
         return qflipper_tool.find_qflipper().cli is not None
     if backend == "rtl8720":
-        from src.core.backends import rtl8720_backend
-
         return rtl8720_backend.ambd_tool_available()
-    return True
+    if backend == "adb":
+        return adb_backend.find_adb() is not None
+    return not record.tool
 
 
 def workspace_flash_reason(profile: dict[str, Any], installed: Callable[[str], bool]) -> str:
