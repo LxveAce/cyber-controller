@@ -1,7 +1,8 @@
 """The routes for a diagnostics report, and what the app hands them to take out of one.
 
 ``POST /api/diagnostics`` makes a report and answers its whole text, so that a person reads all
-of it before anything is saved. Nothing is written to a file and nothing is sent anywhere.
+of it before anything is saved. ``GET /api/diagnostics/<id>`` gives the same bytes as a file to
+save. Nothing is written to a file and nothing is sent anywhere.
 
 A report can leave the computer, and these routes are its door. They answer only at this
 computer, to a signed-in session, and making a report needs the request token. The values
@@ -14,7 +15,7 @@ import secrets
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
 
-from flask import jsonify
+from flask import Response, jsonify
 
 from src.core import diagnostics, redaction
 from src.ui.web.gate_api import asked_here, refusals, sent
@@ -93,3 +94,19 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                         "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
                         "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
                         "message": MESSAGE})
+
+    @app.route("/api/diagnostics/<report_id>")
+    @requires_auth
+    @refusals
+    def diagnostics_give(report_id: str):
+        """The bytes of a report that was made, as a file to save: the text that was answered,
+        not made again."""
+        asked_here(local_only, behind_proxy, "A diagnostics report is made")
+        report = kept.get(report_id)
+        if report is None:
+            return jsonify({"error": "gone",
+                            "message": "This report is no longer kept. Make it again."}), 404
+        name = f"cc-diagnostics-{report.made_at:%Y%m%d-%H%M%S}Z.txt"
+        return Response(report.text.encode("utf-8"), content_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                 "X-Content-SHA256": report.sha256})

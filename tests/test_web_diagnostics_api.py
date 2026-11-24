@@ -253,3 +253,71 @@ def test_making_reports_is_held_to_the_limit_on_requests(rig, ring):
     made = rig()
     answers = [made.make(logs="none").status_code for _ in range(61)]
     assert answers == [200] * 60 + [429]
+
+
+# -- saving a report ----------------------------------------------------------------------------
+
+def given(made, report_id, environ_base=None, client=None, **how):
+    return (client or made.client).get(f"/api/diagnostics/{report_id}",
+                                       environ_base=environ_base or {}, **how)
+
+
+def test_the_download_is_the_text_that_was_answered_byte_for_byte(rig, ring):
+    made = rig()
+    logged(ring, "Grüße from the board")
+    got = made.make(note="it broke").get_json()
+
+    answer = given(made, got["id"])
+
+    assert answer.status_code == 200
+    assert answer.get_data() == got["text"].encode("utf-8")
+    assert hashlib.sha256(answer.get_data()).hexdigest() == got["sha256"]
+    assert answer.headers["X-Content-SHA256"] == got["sha256"]
+    assert answer.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert answer.headers["Cache-Control"] == "no-store"
+    stamp = got["made_at"].replace("-", "").replace(":", "").replace("T", "-")
+    assert answer.headers["Content-Disposition"] == (
+        f'attachment; filename="cc-diagnostics-{stamp}.txt"')
+    assert re.fullmatch(r"cc-diagnostics-\d{8}-\d{6}Z\.txt", f"cc-diagnostics-{stamp}.txt")
+
+
+def test_a_record_logged_after_the_report_was_made_is_not_in_the_download(rig, ring):
+    made = rig()
+    logged(ring, "a record before the report")
+    got = made.make(note="it broke").get_json()
+    logged(ring, "a record after the report")
+
+    data = given(made, got["id"]).get_data(as_text=True)
+
+    assert "a record before the report" in data
+    assert "a record after the report" not in data
+    assert data == got["text"]
+
+
+def test_a_report_that_is_not_held_is_gone_with_words(rig, ring):
+    made = rig()
+    made.make(note="it broke")
+    answer = given(made, "0" * 32)
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "gone",
+                                 "message": "This report is no longer kept. Make it again."}
+
+
+def test_saving_a_report_needs_a_session(rig, ring):
+    made = rig()
+    got = made.make(note="it broke").get_json()
+    answer = given(made, got["id"], client=made.app.test_client())
+    assert answer.status_code == 401
+    assert got["text"] not in answer.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("environ_base, headers", [
+    (ELSEWHERE, {}),
+    (None, {"X-Forwarded-For": "192.168.1.51"}),
+])
+def test_a_report_is_saved_only_at_this_computer(rig, ring, environ_base, headers):
+    made = rig()
+    got = made.make(note="it broke").get_json()
+    answer = given(made, got["id"], environ_base=environ_base, headers=headers)
+    assert answer.status_code == 403
+    assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
