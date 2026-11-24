@@ -460,6 +460,20 @@ def test_a_run_made_only_of_pairs_is_left_to_the_rule_for_a_mac(text, out):
 
 
 @pytest.mark.parametrize("text, out", [
+    ("host 10.0.0.1:8080 up", "host <address>:8080 up"),
+    ("[10.0.0.1]:53 and 10.0.0.1/24", "[<address>]:53 and <address>/24"),
+    ("ip:10.0.0.1, ip=10.0.0.2.", "ip:<address>, ip=<address>."),
+    ("12345:10.0.0.1 and a1.2.3.4", "12345:<address> and a<address>"),
+    ("10.0.0.1:8080:443", "<address>:8080:443"),
+    ("10.0.0.1-10.0.0.9", "<address>-<address>"),
+    ("127.0.0.1:8080, 127.000.000.001, 0.0.0.0:80, 999.1.1.1:80 and 1.2.3.4.5:6",
+     "127.0.0.1:8080, 127.000.000.001, 0.0.0.0:80, 999.1.1.1:80 and 1.2.3.4.5:6"),
+])
+def test_an_ipv4_address_that_stands_alone_is_found_as_before(text, out):
+    check(text, Known(), out, {"address": out.count("<address>")} if "<" in out else {})
+
+
+@pytest.mark.parametrize("text, out", [
     ("seen 2001:aa:bb:cc:dd:ee:ff:01:02 x", "seen <address> x"),
     ("abc:0a:1b:2c:3d:4e:5f:6a:7b", "<address>"),
     ("from 2001:db8:aa:bb:cc:dd:ee:ff:443 now", "from <address> now"),
