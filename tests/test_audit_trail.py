@@ -1148,3 +1148,50 @@ def test_none_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(path)
     assert {file.name: file.read_bytes() for file in trail.files()} == before
     assert "activity_log_file_deleted" not in actions(trail)
     assert trail.verify_integrity() == (True, -1)
+
+
+# -- a clear that stops part way ------------------------------------------------------------------
+
+def the_current_file_is_not_emptied(monkeypatch):
+    """The system will not let the file the log writes now be replaced by an empty one."""
+    def refused(path, data):
+        raise PermissionError(13, "The file is open in another program", str(path))
+
+    monkeypatch.setattr(audit_trail, "_atomic_write_bytes", refused)
+
+
+@pytest.mark.parametrize("stopped_at, went_with", [
+    ("audit-trail.1.jsonl", ["audit-trail.2.jsonl"]),
+    ("audit-trail.jsonl", ["audit-trail.2.jsonl", "audit-trail.1.jsonl"]),
+], ids=["at an older file", "at the current file"])
+def test_a_clear_the_system_stops_says_in_the_log_how_many_records_went(
+        path, monkeypatch, stopped_at, went_with):
+    trail, _given = full(path)
+    went = sum(lines_of(path.parent / name) for name in went_with)
+    left = [entry.entry_hash for entry in trail.entries][went:]
+    if stopped_at == "audit-trail.jsonl":
+        the_current_file_is_not_emptied(monkeypatch)
+    else:
+        held_by_another_program(monkeypatch, stopped_at)
+
+    with pytest.raises(PermissionError):
+        trail.clear()
+
+    last = trail.entries[-1]
+    assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": went})
+    assert [entry.entry_hash for entry in trail.entries][:len(left)] == left
+    assert audit_trail.CLEARED not in actions(trail)
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_clear_the_system_stops_at_the_first_file_says_that_no_record_went(path, monkeypatch):
+    trail, _given = full(path)
+    there = [entry.entry_hash for entry in trail.entries]
+    held_by_another_program(monkeypatch, "audit-trail.2.jsonl")
+
+    with pytest.raises(PermissionError):
+        trail.clear()
+
+    assert [entry.entry_hash for entry in trail.entries] == there
+    assert trail.not_written()["records"] == 1, "the log is still full: its record is counted"
+    assert trail.verify_integrity() == (True, -1)

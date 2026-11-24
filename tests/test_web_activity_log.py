@@ -958,3 +958,29 @@ def test_null_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(home,
     assert {file.name: file.read_bytes() for file in full.trail.files()} == before
     assert "activity_log_file_deleted" not in full.actions()
     assert full.trail.verify_integrity() == (True, -1)
+
+
+# -- a clear that stops part way ----------------------------------------------------------------
+
+def test_a_clear_the_system_stops_at_an_older_file_says_in_the_log_how_many_records_went(
+        home, full, monkeypatch):
+    went = sum(1 for line in (home.root / "audit-trail.2.jsonl").read_bytes().split(b"\n")
+               if line.strip())
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == "audit-trail.1.jsonl":
+            raise PermissionError(13, "The file is open in another program", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held)
+
+    answer = full.clear()
+
+    assert answer.status_code == 500 and answer.get_json() == {
+        "error": "cleared_in_part",
+        "message": "The activity log was cleared only in part. The system said: The file is open "
+                   "in another program. Some of its records may be gone."}
+    last = full.trail.entries[-1]
+    assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": went})
+    assert full.trail.verify_integrity() == (True, -1)

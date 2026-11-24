@@ -602,3 +602,12 @@ test('a diagnostics report that was downloaded has its words, with its size and 
   assert.equal(says('diagnostics_given', { size: 1 }), 'A diagnostics report was downloaded (1 byte).');
   assert.equal(says('diagnostics_given', {}), 'A diagnostics report was downloaded.');
 });
+
+test('a clear that the system stopped part way says how many records went', () => {
+  assert.equal(says('log_cleared_in_part', { records_removed: 12 }),
+    'The log was cleared only in part: 12 records went before the system kept a file.');
+  assert.equal(says('log_cleared_in_part', { records_removed: 1 }),
+    'The log was cleared only in part: 1 record went before the system kept a file.');
+  assert.equal(says('log_cleared_in_part', { records_removed: 'many' }),
+    'The log was cleared only in part: records went before the system kept a file.');
+});
