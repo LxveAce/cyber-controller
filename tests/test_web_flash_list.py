@@ -182,18 +182,44 @@ def test_rows_are_grouped_by_category_and_categories_cover_both_groups():
 
 # -- the rendered page ────────────────────────────────────────────────
 
-@pytest.fixture
-def page(monkeypatch, tmp_path):
+def _signed_in(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(flash_badges, "tool_installed", lambda backend: backend == "esptool")
     app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
-    return client.get("/reform").get_data(as_text=True)
+    return client
+
+
+@pytest.fixture
+def page(monkeypatch, tmp_path):
+    monkeypatch.setattr(flash_badges, "tool_installed", lambda backend: backend == "esptool")
+    return _signed_in(monkeypatch, tmp_path).get("/reform").get_data(as_text=True)
+
+
+def _flash_buttons(page):
+    return re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)">', page)
+
+
+def test_a_profile_file_that_cannot_be_read_leaves_the_page_and_every_other_row(
+        monkeypatch, tmp_path):
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "broken.json").write_text("{ not json", encoding="utf-8")
+    (folder / "fine.json").write_text('{"id": "fine", "name": "ESP32 Marauder"}',
+                                      encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", folder)
+
+    answer = _signed_in(monkeypatch, tmp_path).get("/reform")
+
+    assert answer.status_code == 200
+    page = answer.get_data(as_text=True)
+    assert _flash_buttons(page) == ["ESP32 Marauder"]
+    assert webapp_escape(flash_badges.UNREADABLE) in page
+    assert 'data-name="broken"' in page
 
 
 def _rows(page):

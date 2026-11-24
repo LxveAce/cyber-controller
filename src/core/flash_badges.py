@@ -40,6 +40,7 @@ NO_IMAGE = ("The app has no single image of this firmware to write, so there is 
 SD_CARD = "Writing SD card images is not available in the workspace yet."
 OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 SOURCE_ONLY = "The project publishes source code only, so there is no firmware file to flash."
+UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
 
 #: The backends that are not offered and have words of their own: the kind of reason, and the words.
 _NOT_IN_WORKSPACE: dict[str, tuple[str, str]] = {
@@ -163,8 +164,9 @@ class Row:
     danger: str
     #: Why the workspace cannot flash it on this computer. Empty when it can.
     reason: str
-    #: The kind of that reason: "no file", "not published", "source only", "no image",
-    #: "sd card", "own flow", "not shown", "your file" or "no tool". Empty when it can be flashed.
+    #: The kind of that reason: "unreadable", "no file", "not published", "source only",
+    #: "no image", "sd card", "own flow", "not shown", "your file" or "no tool". Empty when it
+    #: can be flashed.
     why: str
     #: Where the profile is wrong, as ``resolver_params.api_url``, when it can find no file.
     key: str
@@ -181,6 +183,17 @@ class Row:
         return asdict(self)
 
 
+def _read(path: Path) -> dict[str, Any] | None:
+    """The profile in *path* as the flash reads it, or None where the flash cannot read it or it
+    names no firmware."""
+    try:
+        profile = FirmwareProfile.from_file(path).raw
+    except Exception:  # noqa: BLE001 - a file of any shape is one that cannot be read
+        return None
+    name = profile.get("name")
+    return profile if isinstance(name, str) and name.strip() else None
+
+
 def profiles() -> dict[str, Path]:
     """Every firmware profile of the app, from the name a person sees to its file.
 
@@ -188,16 +201,17 @@ def profiles() -> dict[str, Path]:
     """
     found: dict[str, Path] = {}
     for path in sorted(PROFILES_DIR.glob("*.json")):
-        try:
-            name = FirmwareProfile.from_file(path).name or path.stem
-        except Exception:  # noqa: BLE001 - a broken file is still listed
-            name = path.stem
-        found[name] = path
+        profile = _read(path)
+        found[profile["name"] if profile else path.stem] = path
     return found
 
 
 def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
-    profile = profile_loader.load_rich(path)
+    profile = _read(path)
+    if profile is None:
+        return Row(id=path.stem, name=name, cat=_category(name), backend="", label="", danger="",
+                   reason=UNREADABLE, why="unreadable", key="", tool="", tool_found=None,
+                   file="none", boards=())
     backend = str(profile.get("backend") or "esptool").strip().lower()
     # A name the app has no record of is its own label and tool, and is not offered.
     record = BACKENDS.get(backend) or Backend(backend, backend)

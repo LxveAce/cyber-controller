@@ -71,6 +71,43 @@ def test_a_profile_file_that_cannot_be_read_is_listed_under_its_file_name(tmp_pa
                           "unnamed": tmp_path / "unnamed.json"}
 
 
+UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
+
+#: Files the flash cannot read, or that name no firmware, by the name of each file.
+CANNOT_BE_READ = {
+    "broken": "{ not json",
+    "listed": "[1, 2]",
+    "nameless": json.dumps({"id": "n", "backend": "esptool"}),
+    "blank": json.dumps({"id": "b", "name": " "}),
+    "numbered": json.dumps({"id": "7", "name": 7}),
+    # Valid JSON that the flash itself cannot read: its baud is no number, a board is no object.
+    "slow": json.dumps({"id": "s", "name": "A Slow One", "flash_baud": "fast"}),
+    "boarded": json.dumps({"id": "x", "name": "Boards", "boards": ["no", {"name": "B"}]}),
+}
+
+
+def test_a_profile_file_that_cannot_be_read_is_one_row_that_says_so(tmp_path, monkeypatch):
+    alone, mixed = tmp_path / "alone", tmp_path / "mixed"
+    for folder in (alone, mixed):
+        folder.mkdir()
+        (folder / "fine.json").write_text(json.dumps({"id": "fine", "name": "ESP32 Marauder"}),
+                                          encoding="utf-8")
+    for stem, text in CANNOT_BE_READ.items():
+        (mixed / f"{stem}.json").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", alone)
+    (fine,) = rows(_all_tools)
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", mixed)
+
+    assert set(profiles()) == {*CANNOT_BE_READ, "ESP32 Marauder"}
+    by_name = {row.name: row for row in rows(_all_tools)}
+
+    assert by_name["ESP32 Marauder"] == fine and fine.why == ""
+    for stem in CANNOT_BE_READ:
+        assert by_name[stem] == Row(
+            id=stem, name=stem, cat="Other", backend="", label="", danger="", reason=UNREADABLE,
+            why="unreadable", key="", tool="", tool_found=None, file="none", boards=()), stem
+
+
 def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order():
     listing = rows(_no_tools)
     cats = categories(listing)
@@ -187,7 +224,7 @@ def test_a_row_cannot_be_changed():
 
 def _odd(tmp_path, monkeypatch):
     (tmp_path / "odd.json").write_text(json.dumps(
-        {"name": "Odd", "backend": " Teleport ", "boards": ["no", {"name": "B"}, {"chip": "c"}]}),
+        {"name": "Odd", "backend": " Teleport ", "boards": [{"name": "B"}, {"chip": "c"}]}),
         encoding="utf-8")
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
     (row,) = rows()
@@ -204,8 +241,8 @@ def test_a_profile_with_a_backend_the_app_has_no_record_of_is_listed_by_that_nam
 
 # -- the kind of a reason, and where the file comes from ---------------------------------------
 
-WHY = ("", "no file", "not published", "source only", "no image", "sd card", "own flow",
-       "not shown", "your file", "no tool")
+WHY = ("", "unreadable", "no file", "not published", "source only", "no image", "sd card",
+       "own flow", "not shown", "your file", "no tool")
 
 
 def _built(tmp_path, monkeypatch, **profiles_by_id):
