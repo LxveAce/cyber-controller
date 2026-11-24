@@ -119,36 +119,15 @@ def _load_profiles() -> dict[str, Path]:
     return flash_badges.profiles()
 
 
-def _flash_rows(profiles: dict[str, Path], installed=None) -> dict[str, list]:
-    """The firmware list for the workspace: what this build can flash here, and what it cannot.
-
-    Returns ``flashable`` and ``unavailable`` rows, each sorted by category then name, and ``cats``,
-    the categories either group uses, in display order. A row is ``{name, cat, backend, label,
-    danger, reason}``. ``reason`` is empty for a flashable row and says why for an unavailable one.
-    Which group a profile lands in is decided by ``flash_badges.workspace_flash_reason`` alone.
-    *installed* states which external tools are present. It defaults to the real machine.
-    """
-    from src.core import profile_loader
-
-    installed = installed or flash_badges.tool_installed
-    order = list(flash_badges.CATEGORIES)
-    rows = []
-    for name, path in profiles.items():
-        profile = profile_loader.load_rich(path)
-        backend = str(profile.get("backend") or "esptool").lower()
-        rows.append({
-            "name": name,
-            "cat": flash_badges._category(name),
-            "backend": backend,
-            "label": flash_badges.WORKSPACE_BACKENDS.get(backend, ""),
-            "danger": str(profile.get("danger") or ""),
-            "reason": flash_badges.workspace_flash_reason(profile, installed),
-        })
-    rows.sort(key=lambda r: (order.index(r["cat"]), r["name"].lower()))
+def _flash_rows(installed=None) -> dict[str, list]:
+    """The firmware list of the core (``flash_badges.rows``), in the shape the workspace page
+    reads: ``flashable`` and ``unavailable``, each row ``Row.as_dict()`` in the list's order, and
+    ``cats``, the groups either uses. *installed* is handed on to the list."""
+    listing = flash_badges.rows(installed)
     return {
-        "flashable": [r for r in rows if not r["reason"]],
-        "unavailable": [r for r in rows if r["reason"]],
-        "cats": [c for c in order if any(r["cat"] == c for r in rows)],
+        "flashable": [row.as_dict() for row in listing if not row.reason],
+        "unavailable": [row.as_dict() for row in listing if row.reason],
+        "cats": flash_badges.categories(listing),
     }
 
 
@@ -957,7 +936,7 @@ def create_app(
             targets=[t.to_dict() for t in target_pool.all()],
             target_count=target_pool.count,
             sys=_gauge_ctx(),
-            flash=_flash_rows(profiles),
+            flash=_flash_rows(),
             simple_depth=stored["interface"]["mode"] == "simple",
             first_run_due=safety.needs_first_run_disclaimer(stored),
             first_run_text=safety.legal_disclaimer_text(),

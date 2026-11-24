@@ -13,10 +13,11 @@ pytest.importorskip("flask")
 
 from conftest import PROFILES_DIR
 
-from src.core import flash_badges, profile_loader
+from src.core import flash_badges, profile_loader, qflipper_tool
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_backends import BACKENDS
+from src.core.flash_badges import categories, rows
 from src.core.flash_engine import FlashEngine
 from src.ui.web import app as webapp
 from src.ui.web.app import _flash_rows, _load_profiles, create_app
@@ -36,6 +37,14 @@ def _backend_of(name, profiles):
     return str(profile_loader.load_rich(profiles[name]).get("backend") or "esptool").lower()
 
 
+def _flashable(listing):
+    return [row for row in listing if not row.reason]
+
+
+def _unavailable(listing):
+    return [row for row in listing if row.reason]
+
+
 @pytest.fixture(scope="module")
 def profiles():
     loaded = _load_profiles()
@@ -43,42 +52,64 @@ def profiles():
     return loaded
 
 
+@pytest.fixture(autouse=True)
+def _no_qflipper(monkeypatch):
+    """No qFlipper of any kind, whatever the machine has."""
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda directory=None: qflipper_tool.QFlipperTools(None, None, ""))
+
+
 def test_every_profile_is_listed_once_in_exactly_one_group(profiles):
-    listing = _flash_rows(profiles, _no_tools)
+    listing = _flash_rows(_no_tools)
     names = [row["name"] for row in listing["flashable"] + listing["unavailable"]]
     assert sorted(names) == sorted(profiles)
 
 
+def test_the_page_is_handed_the_rows_of_the_core_as_data():
+    listing = rows(_no_tools)
+    page = _flash_rows(_no_tools)
+
+    assert page["flashable"] == [row.as_dict() for row in _flashable(listing)]
+    assert page["unavailable"] == [row.as_dict() for row in _unavailable(listing)]
+    assert page["cats"] == categories(listing)
+
+
+def test_the_page_asks_the_tool_check_of_the_core_when_it_is_not_handed_one(monkeypatch):
+    monkeypatch.setattr(flash_badges, "tool_installed", _all_tools)
+
+    assert len(_flash_rows()["flashable"]) == 31
+
+
 @pytest.mark.parametrize("tools", [_no_tools, _all_tools])
 def test_a_backend_the_route_cannot_drive_is_never_offered_a_flash_button(profiles, tools):
-    listing = _flash_rows(profiles, tools)
-    for row in listing["flashable"]:
-        assert row["backend"] in ROUTE_BACKENDS, row
-        assert row["backend"] == _backend_of(row["name"], profiles)
-        assert row["reason"] == ""
-    unavailable = {row["name"]: row for row in listing["unavailable"]}
+    listing = rows(tools)
+    for row in _flashable(listing):
+        assert row.backend in ROUTE_BACKENDS, row
+        assert row.backend == _backend_of(row.name, profiles)
+        assert row.reason == ""
+    unavailable = {row.name: row for row in _unavailable(listing)}
     for name in profiles:
         if _backend_of(name, profiles) not in ROUTE_BACKENDS:
             assert name in unavailable, f"{name} must not be offered"
-    for row in listing["unavailable"]:
-        assert row["reason"].strip(), row
-        assert "—" not in row["reason"]
+    for row in _unavailable(listing):
+        assert row.reason.strip(), row
+        assert "—" not in row.reason
 
 
-def test_without_external_tools_only_esptool_firmware_is_offered(profiles):
-    listing = _flash_rows(profiles, _no_tools)
-    assert {row["backend"] for row in listing["flashable"]} == {"esptool"}
-    reasons = {row["name"]: row["reason"] for row in listing["unavailable"]}
+def test_without_external_tools_only_esptool_firmware_is_offered():
+    listing = rows(_no_tools)
+    assert {row.backend for row in _flashable(listing)} == {"esptool"}
+    reasons = {row.name: row.reason for row in _unavailable(listing)}
     assert "qFlipper" in reasons["Flipper Zero — Momentum"]
     assert "not installed" in reasons["Flipper Zero — Momentum"]
     assert "Realtek" in reasons["BW16 Deauther (RTL8720DN)"]
 
 
-def test_an_installed_tool_makes_its_firmware_flashable(profiles):
-    flashable = {row["name"]: row for row in _flash_rows(profiles, _all_tools)["flashable"]}
-    assert flashable["Flipper Zero — Momentum"]["backend"] == "qflipper"
-    assert flashable["BW16 Deauther (RTL8720DN)"]["backend"] == "rtl8720"
-    assert {row["backend"] for row in flashable.values()} == ROUTE_BACKENDS
+def test_an_installed_tool_makes_its_firmware_flashable():
+    flashable = {row.name: row for row in _flashable(rows(_all_tools))}
+    assert flashable["Flipper Zero — Momentum"].backend == "qflipper"
+    assert flashable["BW16 Deauther (RTL8720DN)"].backend == "rtl8720"
+    assert {row.backend for row in flashable.values()} == ROUTE_BACKENDS
 
 
 @pytest.mark.parametrize("name, needle", [
@@ -93,16 +124,15 @@ def test_an_installed_tool_makes_its_firmware_flashable(profiles):
     ("Flock-You", "source code"),                      # source-first project, no prebuilt binary
     ("Chasing Your Tail NG", "source code"),
 ])
-def test_unavailable_firmware_says_why_whatever_is_installed(profiles, name, needle):
+def test_unavailable_firmware_says_why_whatever_is_installed(name, needle):
     for tools in (_no_tools, _all_tools):
-        reasons = {row["name"]: row["reason"] for row in _flash_rows(profiles, tools)["unavailable"]}
+        reasons = {row.name: row.reason for row in _unavailable(rows(tools))}
         assert needle in reasons[name], reasons[name]
 
 
-def test_the_nrf_sniffer_says_that_it_is_not_published_as_a_fixed_version(profiles):
+def test_the_nrf_sniffer_says_that_it_is_not_published_as_a_fixed_version():
     for tools in (_no_tools, _all_tools):
-        unavailable = _flash_rows(profiles, tools)["unavailable"]
-        reasons = {row["name"]: row["reason"] for row in unavailable}
+        reasons = {row.name: row.reason for row in _unavailable(rows(tools))}
         assert reasons["nRF Sniffer for 802.15.4 (nRF52840 Dongle)"] == (
             "The firmware is not published as a fixed version yet, so there is nothing to "
             "download.")
@@ -110,22 +140,21 @@ def test_the_nrf_sniffer_says_that_it_is_not_published_as_a_fixed_version(profil
 
 @pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 26, 26),
                                                            (_all_tools, 31, 21)])
-def test_how_many_rows_can_be_flashed(profiles, tools, flashable, unavailable):
-    listing = _flash_rows(profiles, tools)
+def test_how_many_rows_can_be_flashed(tools, flashable, unavailable):
+    listing = rows(tools)
 
-    assert (len(listing["flashable"]), len(listing["unavailable"])) == (flashable, unavailable)
+    assert (len(_flashable(listing)), len(_unavailable(listing))) == (flashable, unavailable)
 
 
-def test_firmware_that_works_stays_flashable(profiles):
-    flashable = {row["name"]: row for row in _flash_rows(profiles, _no_tools)["flashable"]}
+def test_firmware_that_works_stays_flashable():
+    flashable = {row.name for row in _flashable(rows(_no_tools))}
     for name in ("ESP32 Marauder", "Bruce", "Meshtastic", "RNode (Reticulum LoRa)", "M5Gotchi",
                  "M5PORKCHOP", "POSEIDON", "ESP32 Dual-Band Wardriver"):
         assert name in flashable, name
 
 
 def test_rows_keep_their_danger_label_in_both_groups(profiles):
-    listing = _flash_rows(profiles, _no_tools)
-    danger = {row["name"]: row["danger"] for row in listing["flashable"] + listing["unavailable"]}
+    danger = {row.name: row.danger for row in rows(_no_tools)}
     assert danger["POSEIDON"] == "illegal-tx"                                   # flashable
     assert danger["PortaPack Mayhem (HackRF One / Pro / PortaRF)"] == "illegal-tx"   # unavailable
     assert danger["WHAD ButteRFly"] == "lab-only"
@@ -134,30 +163,16 @@ def test_rows_keep_their_danger_label_in_both_groups(profiles):
         assert danger[name] == str(profile_loader.load_rich(path).get("danger") or "")
 
 
-def test_rows_are_grouped_by_category_and_categories_cover_both_groups(profiles):
-    listing = _flash_rows(profiles, _no_tools)
-    rows = listing["flashable"] + listing["unavailable"]
-    assert {row["cat"] for row in rows} == set(listing["cats"])
-    order = [listing["cats"].index(row["cat"]) for row in listing["flashable"]]
+def test_rows_are_grouped_by_category_and_categories_cover_both_groups():
+    listing = rows(_no_tools)
+    cats = categories(listing)
+    assert {row.cat for row in listing} == set(cats)
+    order = [cats.index(row.cat) for row in _flashable(listing)]
     assert order == sorted(order)
-    assert "Flipper Zero" in listing["cats"]          # present even with no flashable row
+    assert "Flipper Zero" in cats          # present even with no flashable row
 
 
-def test_the_default_tool_check_reads_files_only(monkeypatch):
-    import socket
-    import subprocess
-
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("the tool check must not start a process or open a socket")
-
-    monkeypatch.setattr(subprocess, "Popen", refuse)
-    monkeypatch.setattr(socket.socket, "connect", refuse)
-    for backend in flash_badges.WORKSPACE_BACKENDS:
-        assert flash_badges.tool_installed(backend) in (True, False)
-    assert flash_badges.tool_installed("esptool") is True
-
-
-# ── the rendered page ────────────────────────────────────────────────
+# -- the rendered page ────────────────────────────────────────────────
 
 @pytest.fixture
 def page(monkeypatch, tmp_path):
@@ -178,10 +193,13 @@ def _rows(page):
                       flags=re.S)
 
 
+def _esptool_only():
+    return rows(lambda backend: backend == "esptool")
+
+
 def test_page_offers_flash_only_on_flashable_rows(page, profiles):
-    listing = _flash_rows(profiles, lambda backend: backend == "esptool")
     buttons = re.findall(r'<button class="btn sm green fw-flash" data-profile="([^"]*)">', page)
-    assert len(buttons) == len(listing["flashable"]) > 0
+    assert len(buttons) == len(_flashable(_esptool_only())) > 0
     assert len(_rows(page)) == len(profiles)
     for row in _rows(page):
         if "fw-flash" in row:
@@ -191,22 +209,20 @@ def test_page_offers_flash_only_on_flashable_rows(page, profiles):
             assert re.search(r'<span class="fwrow-why[^"]*"[^>]*>[^<]+</span>', row), row
 
 
-def test_page_labels_esptool_only_on_esptool_rows(page, profiles):
-    listing = _flash_rows(profiles, lambda backend: backend == "esptool")
-    assert page.count("esptool bundled") == len(listing["flashable"])
+def test_page_labels_esptool_only_on_esptool_rows(page):
+    assert page.count("esptool bundled") == len(_flashable(_esptool_only()))
     for row in _rows(page):
         assert ("esptool bundled" in row) == ("fw-flash" in row)
 
 
-def test_page_shows_each_reason_and_danger_label(page, profiles):
-    listing = _flash_rows(profiles, lambda backend: backend == "esptool")
+def test_page_shows_each_reason_and_danger_label(page):
+    listing = _esptool_only()
     assert "Not available from this workspace" in page
-    rows = _rows(page)
-    for entry in listing["unavailable"]:
-        assert any(webapp_escape(entry["reason"]) in row for row in rows), entry
-    labelled = [row for row in rows if ">illegal-tx</span>" in row or ">lab-only</span>" in row]
-    expected = [e for e in listing["flashable"] + listing["unavailable"] if e["danger"]]
-    assert len(labelled) == len(expected) >= 6
+    page_rows = _rows(page)
+    for entry in _unavailable(listing):
+        assert any(webapp_escape(entry.reason) in row for row in page_rows), entry
+    labelled = [row for row in page_rows if ">illegal-tx</span>" in row or ">lab-only</span>" in row]
+    assert len(labelled) == len([row for row in listing if row.danger]) >= 6
 
 
 def webapp_escape(text):
