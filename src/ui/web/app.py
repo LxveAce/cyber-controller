@@ -2381,11 +2381,12 @@ def create_app(
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
         # What the list does not offer is refused in the list's own words, so the page and a
         # script read the same reason, and before any port: it can never be flashed on one. A
-        # profile whose file left the folder after the app started has no row, and loading it
-        # below says so.
+        # firmware no board has shown yet goes on with the request's word. A profile whose file
+        # left the folder after the app started has no row, and loading it below says so.
         row = next((row for row in flash_badges.rows() if row.name == profile_name), None)
-        if row is not None and row.reason:
-            return jsonify({"error": row.reason, "why": row.why, "key": row.key}), 409
+        refused = flash_list_api.refusal(row, data.get("unproven")) if row is not None else None
+        if refused:
+            return jsonify(refused), 409
         if not port:
             return jsonify({"error": "port is required"}), 400
         if not _known_port(port):
@@ -2414,8 +2415,10 @@ def create_app(
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
         if flash_engine.is_port_busy(port):
             return jsonify({"error": f"Port {port} is busy with another operation"}), 409
+        # A row with a reason can only reach this point with explicit consent.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
-               **({"mode": mode} if mode else {}))
+               **({"mode": mode} if mode else {}),
+               **({"unproven": True} if row is not None and row.reason else {}))
 
         # Release the monitor before esptool opens the port. Windows holds an exclusive
         # handle. On POSIX the monitor could consume replies and corrupt the flash.
