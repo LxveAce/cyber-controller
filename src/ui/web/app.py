@@ -1790,7 +1790,7 @@ def create_app(
                 "password": c.password if c.crack_status == "cracked" else "",
                 # A recovered key that is not text: its bytes in hex, and "password" is empty.
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
-                # Other recovered keys of its network that saved rows hold beside it.
+                # Other recovered keys kept beside it, each with the network name of its row.
                 "other_keys": capture_store.other_keys(c.key),
                 "crackable": crackable,
             })
@@ -1811,13 +1811,14 @@ def create_app(
             removed = capture_store.take(key) if capture_store is not None else None
         if removed is None:
             return jsonify({"error": f"There is no capture {key}."}), 404
-        _taken, other_rows = removed
+        _taken, other_rows, networks = removed
         capture_store.save()
         # A delete that was not saved is back when the app starts again: the answer says so.
         state = capture_store.state()
         _audit("capture_delete", user=session.get("user"), key=key, other_key_rows=other_rows,
-               saved=state["saved"])
-        return jsonify({"deleted": key, "other_key_rows": other_rows, "saved": state["saved"],
+               other_key_networks=networks, saved=state["saved"])
+        return jsonify({"deleted": key, "other_key_rows": other_rows,
+                        "other_key_networks": networks, "saved": state["saved"],
                         "problem": state["problem"]})
 
     @app.route("/api/captures/export")

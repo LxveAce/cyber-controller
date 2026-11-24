@@ -124,9 +124,10 @@ class CaptureStore:
 
     def other_keys(self, key: str) -> list[dict]:
         """The recovered keys of the saved rows of *key* that hold another one than its
-        capture, each as its row has it."""
+        capture, each as its row has it with the network name of its row: one access point can
+        carry several networks."""
         with self._lock:
-            return [{"password": row.get("password", ""),
+            return [{"ssid": row.get("ssid", ""), "password": row.get("password", ""),
                      "password_hex": row.get("password_hex", "")}
                     for row in self._other_keys.get(key, [])]
 
@@ -213,18 +214,23 @@ class CaptureStore:
         self.save()
         return True
 
-    def take(self, key: str) -> tuple[CaptureRecord, int] | None:
+    def take(self, key: str) -> tuple[CaptureRecord, int, list] | None:
         """Take one capture out of the list with the saved rows of its other recovered keys,
-        and give it and how many such rows went, or None for a key the list does not hold. The
-        list in memory changes and nothing is written: :meth:`save` writes it, so a caller that
-        holds a lock of its own for the removal saves after it lets go."""
+        and give it, how many such rows went and the network names they were of, each once, or
+        None for a key the list does not hold. The list in memory changes and nothing is
+        written: :meth:`save` writes it, so a caller that holds a lock of its own for the
+        removal saves after it lets go."""
         with self._lock:
             rec = self._captures.pop(key, None)
             if rec is None:
                 return None
-            other_rows = len(self._other_keys.pop(key, []))
+            rows = self._other_keys.pop(key, [])
+        networks: list = []
+        for row in rows:
+            if row.get("ssid", "") not in networks:
+                networks.append(row.get("ssid", ""))
         self.bus.publish("capture.removed", rec.to_dict())
-        return rec, other_rows
+        return rec, len(rows), networks
 
     def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
                      password_hex: str = "") -> bool:

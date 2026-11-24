@@ -685,7 +685,7 @@ def test_two_rows_of_one_key_with_two_recovered_keys_keep_both_keys(tmp_path, se
 
     assert store.get(_capture(1).key).password == "made-up-one"
     assert store.other_keys(_capture(1).key) == [
-        {"password": other["password"], "password_hex": other["password_hex"]}]
+        {"ssid": "", "password": other["password"], "password_hex": other["password_hex"]}]
     assert store.other_keys(_capture(2).key) == []
     assert (store.state()["other_key_rows"], store.state()["unread"]) == (1, 0)
     written = json.loads(path.read_text("utf-8"))
@@ -723,12 +723,12 @@ def test_a_capture_taken_out_takes_the_rows_of_its_other_keys_and_leaves_what_ca
     assert (store.state()["other_key_rows"], store.state()["unread"]) == (2, 1)
     assert len(store.other_keys(_capture(1).key)) == 2
 
-    taken, other_rows = store.take(_capture(1).key)
+    taken, other_rows, networks = store.take(_capture(1).key)
     store.save()
 
-    assert (taken.password, other_rows) == ("made-up-one", 2)
+    assert (taken.password, other_rows, networks) == ("made-up-one", 2, [""])
     assert (store.other_keys(_capture(1).key), store.state()["other_key_rows"]) == ([], 0)
-    assert store.take(_capture(2).key)[1] == 0 and store.take(_capture(2).key) is None
+    assert store.take(_capture(2).key)[1:] == (0, []) and store.take(_capture(2).key) is None
     store.save()
     again = CaptureStore(persist_path=str(path))
     assert (again.count, again.state()["other_key_rows"], again.state()["unread"]) == (0, 0, 1)
@@ -795,8 +795,10 @@ def test_two_rows_of_one_key_with_one_recovered_key_are_one_capture(tmp_path):
 # -- a key that a new crack replaces ---------------------------------------------------------------
 
 @pytest.mark.parametrize("first, kept", [
-    ({"password": "made-up-one"}, {"password": "made-up-one", "password_hex": ""}),
-    ({"password": "", "password_hex": "00ff"}, {"password": "", "password_hex": "00ff"}),
+    ({"password": "made-up-one"}, {"ssid": "LabNet", "password": "made-up-one",
+                                   "password_hex": ""}),
+    ({"password": "", "password_hex": "00ff"}, {"ssid": "LabNet", "password": "",
+                                                "password_hex": "00ff"}),
 ], ids=["a key that is text", "a key that is bytes"])
 def test_a_key_a_new_crack_replaces_is_kept_beside_it_until_the_capture_is_deleted(
         tmp_path, caplog, first, kept):
@@ -819,7 +821,7 @@ def test_a_key_a_new_crack_replaces_is_kept_beside_it_until_the_capture_is_delet
         assert shown.state()["other_key_rows"] == 1
     assert again.get(key).to_dict() == store.get(key).to_dict()
 
-    assert again.take(key)[1] == 1
+    assert again.take(key)[1:] == (1, ["LabNet"])
     again.save()
 
     assert [c.key for c in CaptureStore(persist_path=str(path)).all()] == [_capture(2).key]
@@ -840,7 +842,8 @@ def test_a_crack_that_recovers_a_key_shown_beside_the_capture_shows_each_key_onc
 
     for shown in (store, again):
         assert shown.get(key).password == "made-up-two"
-        assert shown.other_keys(key) == [{"password": "made-up-one", "password_hex": ""}]
+        assert shown.other_keys(key) == [{"ssid": "", "password": "made-up-one",
+                                          "password_hex": ""}]
         assert shown.state()["other_key_rows"] == 1
     assert again.get(key).to_dict() == store.get(key).to_dict(), "a row was merged at the start"
     assert again.get(key).times_seen == first["times_seen"]
