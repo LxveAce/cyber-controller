@@ -33,7 +33,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -646,7 +646,7 @@ def create_app(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
         requires_csrf=requires_csrf, body=lambda: _json_body(), audit_command=_audit_command,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
-        known_port=lambda port: _known_port(port),
+        known_ports=lambda ports: _known_ports(ports),
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
@@ -760,7 +760,11 @@ def create_app(
         return worker
 
     def _known_port(port: str) -> bool:
-        """True if *port* is a registered device port OR a live, currently-present serial port.
+        return port in _known_ports([port])
+
+    def _known_ports(ports: Collection[str]) -> set[str]:
+        """The names of *ports* that are a registered device port OR a live, currently-present
+        serial port. The system's ports are listed once, and only when a name is not registered.
 
         The Flash page dropdown is built from a LIVE ``scan_ports()`` enumeration, but a device that was
         already plugged in when the server started is NEVER hot-plug-registered (HotPlugMonitor seeds it
@@ -769,9 +773,11 @@ def create_app(
         also accept any port present in a fresh scan (the same source the page renders from). This still
         rejects a port that does not physically exist, so it is not an accept-all gate.
         """
-        if any(d.port == port for d in device_manager.list_devices()):
-            return True
-        return any(d.port == port for d in device_manager.scan_ports())
+        named = set(ports)
+        known = named & {d.port for d in device_manager.list_devices()}
+        if known == named:
+            return known
+        return known | (named & {d.port for d in device_manager.scan_ports()})
 
     def _devices_for_display() -> list:
         """Registered devices, merged with any live-scanned port not yet in the registry.

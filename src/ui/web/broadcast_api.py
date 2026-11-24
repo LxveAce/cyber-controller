@@ -55,9 +55,10 @@ NOT_SEEN = ("The app failed while sending this intent. It cannot tell which comm
             "{port}.")
 
 
-def ports_wrong(ports: Any, known_port: Callable[[str], bool], *, once: bool = True) -> str:
+def ports_wrong(ports: Any, known_ports: Callable[[list[str]], set[str]], *,
+                once: bool = True) -> str:
     """What is wrong with *ports* as the boards an intent is for, or ``""``. A name given twice
-    is wrong when *once*, and is otherwise taken once. Each name is asked about once."""
+    is wrong when *once*, and is otherwise taken once. The names are asked about together."""
     if not isinstance(ports, list) or not ports or not all(
             isinstance(port, str) and port for port in ports):
         return "ports must be a list of port names"
@@ -66,13 +67,15 @@ def ports_wrong(ports: Any, known_port: Callable[[str], bool], *, once: bool = T
     twice = next((port for port, times in Counter(ports).items() if times > 1), None)
     if once and twice is not None:
         return f"ports names {twice} more than once"
-    unknown = next((port for port in dict.fromkeys(ports) if not known_port(port)), None)
+    names = list(dict.fromkeys(ports))
+    known = known_ports(names)
+    unknown = next((port for port in names if port not in known), None)
     if unknown is not None:
         return f"ports names a port the app does not know: {unknown}"
     return ""
 
 
-def send_wrong(data: dict, known_port: Callable[[str], bool]) -> str:
+def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
     """What is wrong with the fields of a request to send an intent, or ``""``. Every intent
     but STOP ALL is sent only with the signature of the plan the person was shown. STOP ALL is
     not refused for a board it names twice."""
@@ -81,7 +84,7 @@ def send_wrong(data: dict, known_port: Callable[[str], bool]) -> str:
         return VERB
     stop = INTENTS[verb] is BroadcastVerb.STOP_ALL
     if "ports" in data:
-        wrong = ports_wrong(data["ports"], known_port, once=not stop)
+        wrong = ports_wrong(data["ports"], known_ports, once=not stop)
         if wrong:
             return wrong
     if not stop and not isinstance(data.get("signature"), str):
@@ -159,14 +162,14 @@ def _intent(plan: BroadcastPlan) -> dict:
 
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              body: Callable[[], dict], audit_command: Callable[..., None],
-             limited: Callable[[], bool], known_port: Callable[[str], bool],
+             limited: Callable[[], bool], known_ports: Callable[[list[str]], set[str]],
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
     device layer, or ``None``. *audit_command* records what went to a board, without a password
     in it. *limited* says whether a request is over the limit that typed commands share, and
-    *known_port* whether the app knows a port. *confirmed* reads the consent of a request and
-    *confirm_body* says what is asked, as every web send does."""
+    *known_ports* which of the ports named the app knows. *confirmed* reads the consent of a
+    request and *confirm_body* says what is asked, as every web send does."""
     #: The ports a STOP ALL is being sent to now, by any request.
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
@@ -190,7 +193,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         named = request.args.get("ports")
         ports = None if named is None else [port.strip() for port in named.split(",")]
         if ports is not None:
-            wrong = ports_wrong(ports, known_port)
+            wrong = ports_wrong(ports, known_ports)
             if wrong:
                 return jsonify({"error": wrong}), 400
         found = hub()
@@ -207,7 +210,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
         if not stop and limited():
             return jsonify({"error": "rate limited"}), 429
-        wrong = send_wrong(data, known_port)
+        wrong = send_wrong(data, known_ports)
         if wrong:
             return jsonify({"error": wrong}), 400
         found = hub()
