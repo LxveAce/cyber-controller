@@ -8,6 +8,7 @@ decides for itself when it runs; the list never says more than the engine can do
 from __future__ import annotations
 
 import functools
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -59,6 +60,9 @@ _FILE_OF: dict[str, str] = {"github_release": "release", "pinned_release": "pinn
 #: The flash looks for that program before the names of the backend's record.
 _PROGRAM_OF_PROFILE: dict[str, str] = {"nrf_dfu": "nrf_dfu_tool"}
 
+#: A row's ``tool_found`` where its tool is not here and its flash fetches the tool first.
+FETCH = "fetch"
+
 #: The kinds of reason under which there is no file to flash, whatever the resolver.
 _NO_FILE: frozenset[str] = frozenset({"no file", "not published", "source only", "no image"})
 
@@ -91,18 +95,25 @@ def _source_only_reason(pid: str, profile: dict[str, Any]) -> str | None:
     return None
 
 
-def _tool_found(profile: dict[str, Any], backend: str, installed: Callable[[str], bool]) -> bool:
+def _tool_found(profile: dict[str, Any], backend: str,
+                installed: Callable[[str], bool]) -> bool | str:
     """Whether the tool of *profile* is on this computer, looked for as its flash looks for it:
-    by the program the profile names first, where its backend takes one, else by *installed*."""
+    by the program the profile names first, where its backend takes one, else by *installed*.
+    :data:`FETCH` where qFlipper is not here and the flash is set to fetch it first."""
     key = _PROGRAM_OF_PROFILE.get(backend)
     first = profile.get(key) if key else None
     if isinstance(first, str) and first:
         return flash_backends.program(backend, first) is not None
-    return installed(backend)
+    found = installed(backend)
+    # The setting as the flash reads it (FlashEngine._tool_and_file).
+    if not found and backend == "qflipper" and os.environ.get(
+            "CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes"):
+        return FETCH
+    return found
 
 
 def _why_not(profile: dict[str, Any], backend: str, record: Backend,
-             found: bool | None) -> tuple[str, str, str]:
+             found: bool | str | None) -> tuple[str, str, str]:
     """Why the workspace cannot flash *profile* here: the kind of reason, as one of the words a
     row's ``why`` takes, the reason in plain words, and the key of the profile it is about where
     the profile can find no file. Three empty texts when it can be flashed. *found* says whether
@@ -192,8 +203,9 @@ class Row:
     #: The tool a person installs for its backend, in words. Empty where none is needed, and
     #: where the app does not know the backend.
     tool: str
-    #: Whether that tool was found. None where the row names no tool.
-    tool_found: bool | None
+    #: Whether that tool was found. None where the row names no tool, and "fetch" where it is not
+    #: here and the flash is set to fetch it first (qFlipper with ``CC_QFLIPPER_AUTOFETCH``).
+    tool_found: bool | str | None
     #: Where its file comes from: "release", "pinned", "yours" or "none".
     file: str
     #: Each board of the profile, as ``{"name", "chip"}``.

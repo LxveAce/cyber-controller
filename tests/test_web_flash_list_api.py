@@ -228,6 +228,32 @@ def test_the_list_asks_the_tools_of_this_machine(monkeypatch):
     assert found["rtl8720"] is True and found["qflipper"] is False
 
 
+@pytest.mark.parametrize("allowed", ["1", ""], ids=["set to fetch qFlipper", "not set to"])
+def test_a_flipper_firmware_flashes_where_the_app_is_set_to_fetch_qflipper(monkeypatch, allowed):
+    from src.ui.web import app as webapp
+
+    monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: True)
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
+    made = _Rig(monkeypatch, _no_tools)
+    try:
+        listed = made.client.get("/api/firmware-list").get_json()["rows"]
+        flippers = [row for row in listed if row["backend"] == "qflipper"]
+        answers = [_post(made, port=PORT, profile_id=row["name"]) for row in flippers]
+    finally:
+        made.close()
+
+    assert len(flippers) == 3
+    if allowed:
+        assert all((row["reason"], row["why"], row["tool_found"]) == ("", "", "fetch")
+                   for row in flippers)
+        assert [answer.status_code for answer in answers] == [200] * 3
+        assert sorted(made.engine.flashed) == sorted((PORT, row["name"]) for row in flippers)
+    else:
+        assert all((row["why"], row["tool_found"]) == ("no tool", False) for row in flippers)
+        assert [answer.get_json()["why"] for answer in answers] == ["no tool"] * 3
+        assert made.nothing_left()
+
+
 def test_reading_the_list_starts_nothing_and_records_nothing(rig, monkeypatch):
     def refuse(*_args, **_kwargs):
         raise AssertionError("reading the list must not start a process or open a socket")

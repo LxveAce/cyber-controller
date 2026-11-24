@@ -1887,3 +1887,35 @@ def test_the_list_and_the_flash_find_the_same_nrfutil(rig, tmp_path, monkeypatch
     (row,) = flash_badges.rows()
     assert (row.tool, row.tool_found) == ("adafruit-nrfutil", True)
     assert flash_badges.tool_installed("nrf_dfu") is False
+
+
+@pytest.mark.parametrize("allowed", ["1", "true", "yes", "TRUE", "Yes", "", "0", "no", "false",
+                                     "2"])
+@pytest.mark.parametrize("cli", [None, "/opt/cli"], ids=["no qFlipper-cli", "qFlipper-cli"])
+def test_the_list_and_the_flash_agree_about_qflipper_and_its_fetch(rig, tmp_path, monkeypatch,
+                                                                   allowed, cli):
+    """A Flipper firmware the flash would fetch qFlipper for and write is one the list offers,
+    and the list says the tool will be fetched; where the flash would refuse, the list does."""
+    import json
+
+    from src.core import flash_badges
+
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
+    fetched = []
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper",
+                        lambda on_line=None, **_o: fetched.append(True) or "/q/cli")
+    if cli:
+        rig.programs["qFlipper-cli"] = cli
+    rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
+
+    outcome = rig.flash("qflipper", chip="stm32wb55")
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "fw.json").write_text(json.dumps(
+        {"id": "fw", "name": "Flipper Zero — Fw", "backend": "qflipper"}), encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", folder)
+    (row,) = flash_badges.rows()
+    assert outcome.ok is (row.reason == "") and outcome.ok is (row.why == "")
+    assert row.tool_found == (True if cli else "fetch" if fetched else False)
+    assert bool(fetched) is (not cli and allowed.lower() in ("1", "true", "yes"))
