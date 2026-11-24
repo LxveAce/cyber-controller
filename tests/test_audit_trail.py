@@ -3,6 +3,7 @@ are counted, and a clear that leaves its own record."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import stat
 import subprocess
@@ -14,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from src.security import audit_trail
-from src.security.audit_trail import AuditTrail
+from src.security.audit_trail import AuditTrail, Refusal
 from src.security.file_lock import advisory_lock
 
 REPO = Path(__file__).resolve().parents[1]
@@ -440,14 +441,16 @@ def test_a_file_that_goes_while_the_files_are_described_is_left_out(path, monkey
                          ids=["empty", "not JSON", "not an object", "a count that is text",
                               "nothing counted", "a time that is no text", "no last time",
                               "a count that is yes"])
-def test_a_count_that_cannot_be_read_is_started_again(path, kept, caplog):
+def test_a_count_that_cannot_be_read_is_not_known_and_is_not_started_again(path, kept, caplog):
     trail, _given = full(path)
     path.with_name("audit-trail.jsonl.unwritten").write_bytes(kept)
 
-    assert trail.not_written() is None and "could not be read" in caplog.text
-    entry = trail.record("flash")
+    assert trail.not_written() == audit_trail.UNKNOWN and "could not be read" in caplog.text
+    trail.record("flash")
 
-    assert trail.not_written() == {"records": 1, "from": entry.timestamp, "to": entry.timestamp}
+    assert trail.not_written() == audit_trail.UNKNOWN
+    assert json.loads(path.with_name("audit-trail.jsonl.unwritten").read_bytes()) == {
+        "records": None, "from": None, "to": None}
 
 
 def test_two_processes_that_write_to_a_full_log_count_all_they_did_not_write(path, tmp_path):
@@ -636,20 +639,23 @@ def test_a_count_file_that_holds_no_count_and_is_held_stops_no_record(path, monk
     held_by_another_program(monkeypatch, "audit-trail.jsonl.unwritten")
 
     trail.record("flash")
+    trail.record("flash")
 
-    assert actions(trail) == ["app_start", "flash"]
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash", "flash"]
     assert caplog.text.count("Failed to append") == 0 and trail.not_written() is None
 
 
-def test_a_count_that_cannot_be_read_goes_once_there_is_room(path):
+def test_a_count_that_cannot_be_read_goes_once_a_record_says_it_is_not_known(path):
     trail = small(path)
     trail.record("app_start")
     path.with_name("audit-trail.jsonl.unwritten").write_bytes(b"not json")
 
     trail.record("flash")
 
-    assert actions(trail) == ["app_start", "flash"]
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"]
+    assert trail.entries[1].details == {"records": None, "from": None, "to": None}
     assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+    assert trail.verify_integrity() == (True, -1)
 
 
 def lines_of(file) -> int:
@@ -1112,19 +1118,30 @@ def test_clearing_a_full_log_removes_its_count_too(path):
     assert trail.verify_integrity() == (True, -1)
 
 
+def a_hold(file) -> OSError:
+    """What the system gives when another program holds *file*: on Windows its number of a
+    sharing violation, elsewhere EBUSY."""
+    if sys.platform == "win32":
+        return OSError(errno.EACCES, "The file is open in another program", str(file), 32)
+    return OSError(errno.EBUSY, "The file is open in another program", str(file))
+
+
 def held_by_another_program(monkeypatch, name):
     """The system will not let the file called *name* go, nor be moved or replaced, as Windows
-    does while another program has it open."""
+    does while another program has it open: a move away from it and its removal are refused
+    as held, a move onto it as "Access is denied"."""
     real, real_replace = Path.unlink, audit_trail.os.replace
 
     def unlink(self, missing_ok=False):
         if self.name == name:
-            raise PermissionError(13, "The file is open in another program", str(self))
+            raise a_hold(self)
         return real(self, missing_ok=missing_ok)
 
     def replace(source, target):
-        if name in (Path(source).name, Path(target).name):
-            raise PermissionError(13, "The file is open in another program", str(source))
+        if Path(source).name == name:
+            raise a_hold(source)
+        if Path(target).name == name:
+            raise OSError(errno.EACCES, "Access is denied", str(target), 5)
         return real_replace(source, target)
 
     monkeypatch.setattr(Path, "unlink", unlink)
@@ -1343,6 +1360,9 @@ def test_a_blank_line_is_not_counted_among_the_records_a_clear_removed(path):
 
 # -- a file of the log that another program holds -------------------------------------------------
 
+HELD = Refusal(True, "The file is open in another program")
+
+
 def written_or_counted(trail, action, details) -> tuple[bool, bool]:
     """Record, and say whether the record was written and whether it was counted."""
     before = (trail.not_written() or {"records": 0})["records"]
@@ -1365,7 +1385,7 @@ def test_no_record_goes_uncounted_after_a_clear_stopped_at_a_held_file(path, mon
 
         for number in range(3):
             assert written_or_counted(trail, "flash", {"after": number}) == (False, True)
-            assert trail.full or trail.held, "a record went and nothing says the log stopped"
+            assert trail.full or trail.refusal == HELD, "a record went and nothing says the log stopped"
         assert [entry.entry_hash for entry in trail.entries] == stopped
         assert trail.verify_integrity() == (True, -1)
         counted = trail.not_written()
@@ -1376,7 +1396,7 @@ def test_no_record_goes_uncounted_after_a_clear_stopped_at_a_held_file(path, mon
 
     assert [entry.details for entry in trail.entries if entry.action == audit_trail.UNWRITTEN
             ] == [counted]
-    assert actions(trail)[-1] == "app_start" and trail.held is False
+    assert actions(trail)[-1] == "app_start" and trail.refusal is None
     assert trail.not_written() is None
     assert caplog.text.count("Failed to append") == 0
     assert trail.verify_integrity() == (True, -1)
@@ -1395,7 +1415,7 @@ def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room
         seen = []
         for number in range(40):
             seen.append(written_or_counted(trail, "flash", {"held": number}))
-            assert seen[-1][0] or trail.held, number
+            assert seen[-1][0] or trail.refusal == HELD, number
             assert not trail.full, number
         assert trail.verify_integrity() == (True, -1)
 
@@ -1406,7 +1426,7 @@ def test_no_record_goes_uncounted_while_a_held_file_cannot_be_moved_to_make_room
 
     assert [entry.details["records"] for entry in trail.entries
             if entry.action == audit_trail.UNWRITTEN] == [went]
-    assert actions(trail)[-1] == "app_start" and trail.held is False
+    assert actions(trail)[-1] == "app_start" and trail.refusal is None
     assert caplog.text.count("Failed to append") == 0
     assert trail.verify_integrity() == (True, -1)
 
@@ -1433,7 +1453,7 @@ def test_a_move_refused_to_make_room_leaves_every_file_where_it_stood(path, monk
         for number in range(3):
             assert written_or_counted(trail, "flash", {"held": number}) == (False, True)
             assert {file.name: file.read_bytes() for file in trail.files()} == kept
-            assert (trail.full, trail.held) == (False, True)
+            assert (trail.full, trail.refusal) == (False, HELD)
 
         # A delete of the oldest file while the hold lasts pulls no file into the last place.
         if held != "audit-trail.2.jsonl":
@@ -1442,7 +1462,7 @@ def test_a_move_refused_to_make_room_leaves_every_file_where_it_stood(path, monk
             assert {file.name: file.read_bytes() for file in trail.files()} == kept
             assert written_or_counted(trail, "flash", {"held": "after"}) == (False, True)
             assert {file.name: file.read_bytes() for file in trail.files()} == kept
-            assert (trail.full, trail.held) == (False, True)
+            assert (trail.full, trail.refusal) == (False, HELD)
         assert trail.verify_integrity() == (True, -1)
 
     trail.record("app_start")
@@ -1479,7 +1499,9 @@ def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeyp
     with monkeypatch.context() as holding:
         held_by_another_program(holding, "audit-trail.jsonl")
         assert written_or_counted(trail, "flash", {"n": 1}) == (False, True)
-        assert trail.held is True
+        # Mending replaces the file: a move onto a held file is "Access is denied", as
+        # onto a file that cannot be written.
+        assert trail.refusal == Refusal(False, "Access is denied")
 
     trail.record("flash", {"n": 2})
 
@@ -1509,13 +1531,13 @@ def test_a_record_whose_append_the_system_refuses_is_counted(path, monkeypatch, 
         refused_to_open(refusing, "audit-trail.jsonl")
         for number in range(2):
             assert written_or_counted(trail, "flash", {"n": number}) == (False, True)
-            assert trail.held is True
+            assert trail.refusal == Refusal(False, "Permission denied")
     assert trail.not_written()["records"] == 2 and trail.count_not_on_disk() is None
 
     trail.record("app_start")
 
     assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "app_start"]
-    assert trail.held is False and trail.not_written() is None
+    assert trail.refusal is None and trail.not_written() is None
     assert caplog.text.count("Failed to append") == 0
     assert trail.verify_integrity() == (True, -1)
 
@@ -1550,5 +1572,64 @@ def test_a_record_the_system_took_and_did_not_put_on_the_disk_is_written_and_not
     monkeypatch.setattr(audit_trail.os, "fsync", unsure)
 
     assert written_or_counted(trail, "flash", {}) == (True, False)
-    assert trail.held is False and trail.not_written() is None
+    assert trail.refusal is None and trail.not_written() is None
     assert "did not say that it is on the disk: Input/output error" in caplog.text
+
+
+# -- what is said of a refusal ----------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows's own numbers of an error")
+@pytest.mark.parametrize("number, held", [(32, True), (33, True), (5, False), (112, False),
+                                          (None, False)],
+                         ids=["a sharing violation", "a lock violation", "access denied",
+                              "a full disk", "no number of Windows's"])
+def test_on_windows_only_a_sharing_or_a_lock_violation_is_said_to_be_held(number, held):
+    refused = (OSError(errno.EACCES, "said", "f") if number is None
+               else OSError(errno.EACCES, "said", "f", number))
+
+    assert audit_trail._a_hold(refused) is held
+
+
+def test_elsewhere_only_a_busy_file_is_said_to_be_held(monkeypatch):
+    monkeypatch.setattr(audit_trail.sys, "platform", "linux")
+
+    assert audit_trail._a_hold(OSError(errno.EBUSY, "Device or resource busy")) is True
+    assert audit_trail._a_hold(OSError(errno.EACCES, "Permission denied")) is False
+
+
+def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+        path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    with path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+
+    def full_disk(where, data):
+        raise OSError(errno.ENOSPC, "There is not enough space on the disk", str(where))
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail, "_atomic_write_bytes", full_disk)
+        assert written_or_counted(trail, "flash", {}) == (False, True)
+        assert trail.refusal == Refusal(False, "There is not enough space on the disk")
+
+    trail.record("app_start")
+
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "app_start"]
+    assert trail.refusal is None and trail.verify_integrity() == (True, -1)
+
+
+def test_a_count_that_cannot_be_read_while_a_file_is_held_is_not_started_again(
+        path, monkeypatch):
+    trail = at_its_size_with_two_older_files(path)
+    path.with_name("audit-trail.jsonl.unwritten").write_bytes(b"{bad")
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, "audit-trail.1.jsonl")
+        for number in range(2):
+            trail.record("flash", {"held": number})
+            assert trail.not_written() == audit_trail.UNKNOWN and trail.refusal == HELD
+
+    trail.record("app_start")
+
+    assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
+    assert trail.entries[-2].details == {"records": None, "from": None, "to": None}
+    assert trail.not_written() is None and trail.verify_integrity() == (True, -1)

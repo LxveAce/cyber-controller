@@ -3,9 +3,11 @@ computer after the gate was asked again, and not filled by whoever has no sessio
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import re
+import sys
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
@@ -1024,22 +1026,34 @@ def test_a_clear_stopped_part_way_whose_record_is_refused_too_says_the_log_does_
     assert full.trail.verify_integrity() == (True, -1)
 
 
-def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, monkeypatch):
+def a_hold(file) -> OSError:
+    """What the system gives when another program holds *file*: on Windows its number of a
+    sharing violation, elsewhere EBUSY."""
+    if sys.platform == "win32":
+        return OSError(errno.EACCES, "The file is open in another program", str(file), 32)
+    return OSError(errno.EBUSY, "The file is open in another program", str(file))
+
+
+def holding_the_first_older_file(holding):
     real_unlink, real_replace = Path.unlink, audit_trail.os.replace
 
     def held(self, missing_ok=False):
         if self.name == "audit-trail.1.jsonl":
-            raise PermissionError(13, "The file is open in another program", str(self))
+            raise a_hold(self)
         return real_unlink(self, missing_ok=missing_ok)
 
     def not_moved(source, target):
-        if "audit-trail.1.jsonl" in (Path(source).name, Path(target).name):
-            raise PermissionError(13, "The file is open in another program", str(source))
+        if Path(source).name == "audit-trail.1.jsonl":
+            raise a_hold(source)
         return real_replace(source, target)
 
+    holding.setattr(Path, "unlink", held)
+    holding.setattr(audit_trail.os, "replace", not_moved)
+
+
+def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, monkeypatch):
     with monkeypatch.context() as holding:
-        holding.setattr(Path, "unlink", held)
-        holding.setattr(audit_trail.os, "replace", not_moved)
+        holding_the_first_older_file(holding)
         assert full.clear().status_code == 500
         said = []
         for number in range(2):
@@ -1050,16 +1064,17 @@ def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, m
         count = home.root / "audit-trail.jsonl.unwritten"
         kept = count.read_bytes()
         count.write_bytes(b"not json")
-        assert full.log()["message"] == activity_api.NOT_RECORDING
+        assert full.log()["message"] == (activity_api.HELD + " An unknown number of records "
+                                         "were not written.")
         count.write_bytes(kept)
 
     assert said == [
-        (1, "The activity log is not recording. A file of the log is held by another program, "
-            "so no room can be made. Closing that program lets the log record again. 1 record "
-            "was not written."),
-        (2, "The activity log is not recording. A file of the log is held by another program, "
-            "so no room can be made. Closing that program lets the log record again. 2 records "
-            "were not written.")]
+        (1, "The activity log could not write its last record: a file of the log was held by "
+            "another program. Closing that program lets the log record again. 1 record was not "
+            "written."),
+        (2, "The activity log could not write its last record: a file of the log was held by "
+            "another program. Closing that program lets the log record again. 2 records were "
+            "not written.")]
     assert full.trail.verify_integrity() == (True, -1)
 
     full.trail.record("app_start")
@@ -1071,13 +1086,27 @@ def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, m
     assert full.trail.verify_integrity() == (True, -1)
 
 
-def test_the_page_is_told_when_the_system_refuses_the_append_of_a_record(rig, monkeypatch):
+def test_a_hold_is_said_of_the_last_record_and_not_as_so_now(home, full, monkeypatch):
+    with monkeypatch.context() as holding:
+        holding_the_first_older_file(holding)
+        assert full.clear().status_code == 500
+        full.trail.record("flash")
+
+    # The other program let go: nothing knows that until a record is tried.
+    shown = full.log()
+
+    assert shown["message"] == activity_api.HELD + " 1 record was not written."
+    assert "is not recording" not in shown["message"]
+
+
+def test_the_page_is_told_what_the_system_said_when_it_refused_the_append_of_a_record(
+        rig, monkeypatch):
     rig.trail.record("app_start")
     real = audit_trail.os.open
 
     def refused(file, flags, mode=0o777):
         if Path(file).name.startswith("audit-trail.jsonl"):
-            raise PermissionError(13, "Permission denied", str(file))
+            raise PermissionError(errno.EACCES, "Permission denied", str(file))
         return real(file, flags, mode)
 
     with monkeypatch.context() as refusing:
@@ -1086,5 +1115,29 @@ def test_the_page_is_told_when_the_system_refuses_the_append_of_a_record(rig, mo
         shown = rig.log()
 
     assert shown["not_written"]["records"] == 1 and shown["full"] is False
-    assert shown["message"] == (activity_api.NOT_ON_DISK.format("Permission denied") + " "
-                                + activity_api.NOT_RECORDING + " 1 record was not written.")
+    assert shown["message"] == (
+        "The activity log cannot keep its count of unwritten records on disk. The system said: "
+        "Permission denied. The activity log could not write its last record: a file of the log "
+        "could not be written. The system said: Permission denied. 1 record was not written.")
+
+
+def test_a_torn_line_a_full_disk_keeps_from_being_mended_is_not_said_to_be_held(
+        rig, monkeypatch):
+    rig.trail.record("app_start")
+    with rig.trail.path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+    real = audit_trail._atomic_write_bytes
+
+    def full_disk(where, data):
+        if where == rig.trail.path:
+            raise OSError(errno.ENOSPC, "There is not enough space on the disk", str(where))
+        return real(where, data)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail, "_atomic_write_bytes", full_disk)
+        rig.trail.record("flash")
+        shown = rig.log()
+
+    assert shown["message"] == activity_api.REFUSED.format(
+        "There is not enough space on the disk") + " 1 record was not written."
+    assert "held" not in shown["message"]

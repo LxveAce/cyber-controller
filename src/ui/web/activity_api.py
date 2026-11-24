@@ -30,19 +30,29 @@ FULL = ("The activity log is full. Nothing more is written to it until its oldes
 #: What the card is told while the count of what a full log did not write is kept in memory.
 NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on disk. The system "
                "said: {}.")
-#: What the card is told while a file of the log that another program holds leaves no room.
-NOT_RECORDING = ("The activity log is not recording. A file of the log is held by another "
-                 "program, so no room can be made. Closing that program lets the log record "
-                 "again.")
+#: What the card is told when the last record was not written because another program held a
+#: file of the log.
+HELD = ("The activity log could not write its last record: a file of the log was held by "
+        "another program. Closing that program lets the log record again.")
+#: What the card is told when the system refused the last record for another reason.
+REFUSED = ("The activity log could not write its last record: a file of the log could not be "
+           "written. The system said: {}.")
 
 
-def _not_recording(counted: audit_trail.NotWritten | None) -> str:
-    """The words for a log that a held file stops, with how many records were not written."""
+def _last_refused(refusal: audit_trail.Refusal | None,
+                  counted: audit_trail.NotWritten | None) -> list[str]:
+    """The words for a last record the system refused, with how many records were not
+    written: none when it refused none."""
+    if refusal is None:
+        return []
+    said = HELD if refusal.held else REFUSED.format(refusal.said)
     if counted is None:
-        return NOT_RECORDING
+        return [said]
+    if counted["records"] is None:
+        return [said + " An unknown number of records were not written."]
     if counted["records"] == 1:
-        return NOT_RECORDING + " 1 record was not written."
-    return NOT_RECORDING + f" {counted['records']} records were not written."
+        return [said + " 1 record was not written."]
+    return [said + f" {counted['records']} records were not written."]
 
 
 def where(path: PurePath | None, known: Known) -> str | None:
@@ -80,7 +90,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return {"kept": False}
         full, why = trail.full, trail.count_not_on_disk()
         said = ([FULL] if full else []) + ([NOT_ON_DISK.format(why)] if why is not None else [])
-        said += [_not_recording(trail.not_written())] if trail.held else []
+        said += _last_refused(trail.refusal, trail.not_written())
         known = Known.here()
         return {
             "files": trail.described_files(),
