@@ -40,7 +40,7 @@ from src.core.node_crypto import (
     max_plaintext,
     unseal,
 )
-from src.core.serial_handler import ConnectionState
+from src.core.serial_handler import ConnectionState, nothing_written
 
 log = logging.getLogger(__name__)
 
@@ -262,10 +262,10 @@ class NodeLink:
     def _send_sealed(self, payload: bytes) -> None:
         if len(payload) > self._max_pt:
             # The link cannot fragment a command. Refuse it rather than truncate it.
-            raise ValueError(
+            raise nothing_written(ValueError(
                 f"payload {len(payload)}B exceeds the node MTU budget ({self._max_pt}B); "
                 f"fragmentation is not implemented yet"
-            )
+            ), len(payload))
         with self._io_lock:
             frame = self._sealer.seal(payload)
             line = base64.b64encode(frame).decode("ascii")  # control-char-free -> passes the gateway guard
