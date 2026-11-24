@@ -9,9 +9,10 @@ import types
 import pytest
 
 from src.core import action_resolver, broadcast, safety
+from src.core.action_resolver import ActionResolver, execute_action
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated
+from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated, SendRefused
 from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
 from tests.support.sim_gate import PROMPT, Gate
@@ -515,6 +516,21 @@ def test_a_raw_command_is_sent_only_on_the_connection_it_was_planned_on(bench):
     assert replacement.wire == [] and board.wire == []
 
 
+def test_a_raw_command_planned_with_no_live_connection_fails_and_gets_nothing(bench):
+    board = bench.plug("COM1", "marauder")
+    bench.dm.close_connection("COM1")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan_raw("COM1", "scanall", pre_commands=("stopscan",))
+    # The board comes back before the send: it is still not what the command was planned on.
+    bench.plug("COM1", "marauder", board=board)
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.status, r.detail, r.written, r.of) for r in results] == [
+        ("failed", "no live connection", 0, 2)]
+    assert board.wire == []
+
+
 def test_a_gate_that_shows_after_the_plan_stops_that_board_in_its_words(bench):
     boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
     eng = BroadcastEngine(bench.dm, _Bus())
@@ -648,21 +664,71 @@ def joined_to_the_end(monkeypatch) -> None:
     monkeypatch.setattr(threading, "Thread", ToTheEnd)
 
 
+class Released(threading.Condition):
+    """The manager's word that a run let go of a port. It notes how long each run that found
+    its port held asked to wait for it, says when one waits, counts the times it is told, and
+    lets nobody wait without end."""
+
+    def __init__(self, lock) -> None:
+        super().__init__(lock)
+        self.asked: list = []
+        self.waiting = threading.Event()
+        self.told = 0
+
+    def wait(self, timeout=None):
+        self.asked.append(timeout)
+        if timeout is None:
+            raise AssertionError("a run waited for a held port without end")
+        self.waiting.set()
+        return super().wait(timeout)
+
+    def notify_all(self) -> None:
+        self.told += 1
+        super().notify_all()
+
+
+@pytest.fixture
+def released(bench) -> Released:
+    bench.dm._released = watched = Released(bench.dm._lock)
+    return watched
+
+
+def test_no_run_but_stop_all_waits_for_a_port_another_run_holds(bench, released):
+    board = bench.plug("COM3", "marauder")
+    target = bench.found()
+    deauth = next(action for action in ActionResolver(bench.dm).resolve(target)["COM3"]
+                  if action.name == "Deauth AP")
+    eng = BroadcastEngine(bench.dm, _Bus())
+    tried: list = []
+
+    def others_while_held(_port: str, command: str) -> None:
+        if command == "select -a all" and not tried:
+            tried.append(bench.run(target=target).outcome)
+            try:
+                execute_action(deauth, "COM3", bench.dm, origin=PERSON)
+            except SendRefused as refusal:
+                tried.append(str(refusal))
+            tried.append([(r.status, r.detail) for r in eng.dispatch(
+                eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)])
+
+    bench.dm.on_command_sent(others_while_held)
+
+    eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+
+    assert tried == ["busy", "COM3 is running another action. Nothing was sent.",
+                     [("skipped", "running another action")]]
+    # Each was refused at once, without a wait for the port.
+    assert released.asked == [0.0, 0.0, 0.0]
+    # The run told whoever might wait that it let go, once.
+    assert released.told == 1
+    assert board.wire == ["select -a all", "attack -t deauth"]
+
+
 def test_stop_all_waits_for_a_port_another_run_holds_and_goes_after_its_last_line(
-        bench, monkeypatch):
+        bench, monkeypatch, released):
     board = bench.plug("COM1", "marauder")
     # The limit is handed in, and it is never reached here: the stop waits for the run.
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 3600.0)
-    settled = threading.Event()
-
-    class Watched(threading.Condition):
-        """The manager's word that a run let go of a port. It says when someone waits for it."""
-
-        def wait(self, timeout=None):
-            settled.set()
-            return super().wait(timeout)
-
-    bench.dm._released = Watched(bench.dm._lock)
     eng = BroadcastEngine(bench.dm, _Bus())
     stops: list = []
 
@@ -670,14 +736,14 @@ def test_stop_all_waits_for_a_port_another_run_holds_and_goes_after_its_last_lin
         try:
             stops.append(eng.dispatch(eng.plan(BroadcastVerb.STOP_ALL), origin=PERSON))
         finally:
-            settled.set()
+            released.waiting.set()
 
     stopping = threading.Thread(target=stop_all)
 
     def stop_pressed_after_the_select() -> None:
         # The run goes on once the stop waits for the port, or has given its account.
         stopping.start()
-        settled.wait()
+        released.waiting.wait()
 
     board.on_write = stop_pressed_after_the_select
 
