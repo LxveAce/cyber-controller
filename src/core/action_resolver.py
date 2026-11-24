@@ -450,7 +450,7 @@ def run_target_action(
             "target_mac": target.mac,
             "target_ssid": target.ssid,
             "status": "partial" if outcome == "partly" else outcome,
-            "detail": " ; ".join(lines_without_secrets(offered.lines[:written])[0]),
+            "detail": as_one(lines_without_secrets(offered.lines[:written])[0]),
             "chain_events": list(offered.chain_events),
             "source": "target",
         })

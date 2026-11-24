@@ -311,7 +311,7 @@ def test_a_press_whose_write_fails_is_read_as_a_line_that_fails(bench, case):
 
 # -- what a record and an event of the run hold ------------------------------------------------
 
-def test_a_target_action_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
+def test_a_target_action_of_presses_is_recorded_as_it_is_sent_and_told_by_the_key_s_name(
         ws, monkeypatch):  # noqa: F811
     with_table(monkeypatch, TargetAction("Stop", PRESSES, "Stop what runs",
                                          ActionCategory.UTILITY, pre_commands=["stopscan"]))
@@ -328,7 +328,28 @@ def test_a_target_action_of_presses_is_recorded_and_told_with_the_key_as_it_is_s
     [record] = records(ws)
     [executed] = [payload for topic, payload in heard if topic == "action.executed"]
     assert (record["command"], "secret_removed" in record) == (f"stopscan ; {PRESSES}", False)
-    assert executed["detail"] == f"stopscan ; {PRESSES}"
+    assert executed["detail"] == "stopscan ; Ctrl+C Ctrl+C Ctrl+C"
+
+
+@pytest.mark.parametrize("last, outcome, detail", [
+    (None, "sent", "stopscan ; Ctrl+C Ctrl+C Ctrl+C ; stopscan"),
+    (not_written, "partly", "stopscan ; Ctrl+C Ctrl+C Ctrl+C"),
+    (flush_failed, "unknown", "stopscan ; Ctrl+C Ctrl+C Ctrl+C")],
+    ids=["every line went", "the last was not written", "the last may have gone"])
+def test_the_event_of_a_run_names_each_press_it_sent_as_the_key(bench, monkeypatch, last,
+                                                                outcome, detail):
+    bench.with_table(monkeypatch, TargetAction(
+        "Stop", "stopscan", "Stop what runs", ActionCategory.UTILITY,
+        pre_commands=["stopscan", PRESSES]))
+    board = bench.plug()
+    if last:
+        board.fails(3, last())
+    executed = bench.told("action.executed")
+
+    run = bench.run("Stop", ("stopscan", PRESSES, "stopscan"))
+
+    assert run.outcome == outcome
+    assert [event["detail"] for event in executed] == [detail]
 
 
 def test_an_intent_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
