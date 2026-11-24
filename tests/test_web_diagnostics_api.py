@@ -434,10 +434,11 @@ def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
-    _facts, known, not_listed, _passed_over = made.gather()
+    _facts, known, not_listed, passed_over = made.gather()
     assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
     assert known.computer_names == (*host, "deskbox")
-    assert not_listed == ()
+    # A user, a password or a query the address does not have is nothing passed over.
+    assert (not_listed, passed_over) == ((), ())
 
 
 @pytest.mark.parametrize("url, host", [
@@ -542,9 +543,12 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
     made.settings["uploads"]["wigle_token"] = WIGLE
     monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
     made.creds.generated_password = "made-password-of-the-test"
-    # Four secrets of the person's, the web user's name, and this computer's user and name.
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
+    made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
+    # Four secrets of the person's, the web user's name, this computer's user and name, and a
+    # network and a device: the redactor reads every secret before any name.
     own = [WIGLE, GITHUB, "made-password-of-the-test", "test-pass-123", "operator-of-the-test",
-           "robin", "deskbox"]
+           "robin", "deskbox", "HomeNet", "Marauder of Robin"]
     past = capture_store.MOST - (redaction.MOST_VALUES - len(own))
     assert past > 0
     newest, oldest = f"{capture_store.MOST - 1:08x}" * 4, f"{0:08x}" * 4
@@ -556,6 +560,19 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
     assert newest not in text and oldest in text
     assert ("Not looked for, as shorter than three letters (four for a secret), not text, or past "
             f"the first {redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
+
+
+def test_with_more_names_than_the_redactor_looks_for_no_value_of_a_capture_is_handed_over(
+        settings):
+    names = [SimpleNamespace(ssid=f"network-{number:05d}")
+             for number in range(redaction.MOST_VALUES + 1)]
+    captured = [CaptureRecord(bssid=mac_of(number), pmkid=f"{number:08x}" * 4)
+                for number in range(5)]
+    _facts, known, _not_listed, passed_over = diagnostics_api.gathered(
+        targets=lambda: names, captures=lambda: captured, held_apart=list, devices=list,
+        credentials=SimpleNamespace(username="", source="env", generated_password=None),
+        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+    assert (known.secrets, passed_over) == ((), ("secret",) * 5)
 
 
 def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):

@@ -468,7 +468,8 @@ def test_a_log_file_on_another_computer_is_not_read_and_nothing_is_asked_of_the_
     assert asked == [] and "server" not in text and "192.168" not in text
 
 
-@pytest.mark.skipif(os.name == "nt", reason="on Windows two slashes and a host are another computer")
+@pytest.mark.skipif(os.name == "nt",
+                    reason="on Windows two slashes and a host are another computer")
 def test_on_linux_and_macos_a_path_that_begins_with_two_slashes_is_asked_of_the_system(
         monkeypatch):
     path = "//server/share/cc.log"
