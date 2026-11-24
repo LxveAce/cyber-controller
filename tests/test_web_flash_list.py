@@ -88,7 +88,7 @@ def test_an_installed_tool_makes_its_firmware_flashable(profiles):
     ("CatSniffer V3 (multiprotocol sniffer)", "cc2538-bsl"),
     ("RNode Firmware (nRF52)", "nrfutil"),
     ("PortaPack Mayhem (HackRF One / Pro / PortaRF)", "hackrf"),
-    ("Custom / local .bin", "file"),                   # nothing in the workspace supplies a local file
+    ("Custom / local .bin", "file of your own"),       # flashed as a file of one's own
     ("ESP-AT (Espressif)", "file"),
     ("Flock-You", "source code"),                      # source-first project, no prebuilt binary
     ("Chasing Your Tail NG", "source code"),

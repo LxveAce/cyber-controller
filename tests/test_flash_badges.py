@@ -196,7 +196,8 @@ def test_a_profile_that_can_look_for_its_file_is_said_no_more_of_than_before():
                                    "chip_map": {"strategy": "fixed", "chip": "cc2652p1"}}}
 
     assert workspace_flash_reason(profile, lambda _backend: True) == (
-        "Flashing with cc2538-bsl is not available in the workspace yet.")
+        "No board has shown this firmware flashed with cc2538-bsl yet, so the workspace does not "
+        "offer it. The app can get its file and the command ready.")
 
 
 def test_every_reason_is_a_plain_sentence():
