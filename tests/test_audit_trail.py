@@ -1146,6 +1146,21 @@ def test_an_oldest_file_with_no_record_is_deleted_when_none_was_seen_and_the_res
     assert trail.verify_integrity() == (True, -1)
 
 
+def test_none_for_an_oldest_file_whose_first_line_is_damaged_and_holds_records_deletes_nothing(
+        path):
+    trail, _given = full(path)
+    oldest = path.parent / "audit-trail.2.jsonl"
+    oldest.write_bytes(b"{damaged\n" + oldest.read_bytes())
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    assert trail.described_files()[0]["first"] is not None
+
+    with pytest.raises(audit_trail.NoLongerTheOldest):
+        trail.delete_oldest("audit-trail.2.jsonl", None)
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+    assert "activity_log_file_deleted" not in actions(trail)
+
+
 def test_none_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(path):
     trail, _given = full(path)
     before = {file.name: file.read_bytes() for file in trail.files()}

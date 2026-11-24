@@ -1104,3 +1104,21 @@ def test_a_kept_scan_whose_folder_is_gone_is_listed_among_the_others_newest_firs
 
     assert [scan.id for scan in service.list()] == [newer.id, older.id]
     assert [scan.id for scan, _seen in service.kept()[0]] == [newer.id, older.id]
+
+
+def test_a_kept_scan_whose_folder_is_still_there_is_listed_once(tmp_path, engine, waits):
+    service = a_service_whose_scans_end_at_once(tmp_path, engine)
+    older = service.import_xml(ONE_HOST_XML, "older.xml")
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, 1000))
+    engine.hosts = [host("10.0.0.5", 22)]
+    kept = start_builtin(service).id
+    writes.refuse = ()
+    assert (service.store.root / kept).is_dir()
+    assert kept in [scan.id for scan in service.store.list()]
+
+    found, unreadable = service.kept()
+
+    assert [scan.id for scan in service.list()] == [kept, older.id]
+    assert [scan.id for scan, _seen in found] == [kept, older.id] and unreadable == []
+    assert [len(scan.hosts) for scan, _seen in found if scan.id == kept] == [1]
