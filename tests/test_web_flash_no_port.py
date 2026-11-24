@@ -275,6 +275,40 @@ def test_a_flash_through_another_tool_runs_while_one_with_no_port_runs(rig, offe
     assert [seen[:2] for seen in rig.engine.profiles] == [(PORT, "Bruce"), ("", MESHTASTIC)]
 
 
+@pytest.mark.parametrize("backend", sorted(flash_backends.BACKENDS))
+def test_every_tool_offered_one_day_is_handed_the_port_or_leaves_it_alone_by_its_record(
+        monkeypatch, tmp_path, backend):
+    from src.core import flash_badges
+
+    monkeypatch.setitem(flash_backends.BACKENDS, backend, dataclasses.replace(
+        flash_backends.BACKENDS[backend], offered=True))
+    # The day a tool is offered, the list no longer refuses it in words of its own.
+    monkeypatch.delitem(flash_badges._NOT_IN_WORKSPACE, backend, raising=False)
+    (tmp_path / "fw.json").write_text(
+        f'{{"id": "fw", "name": "A Firmware", "backend": "{backend}"}}', encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    monkeypatch.setattr(list_api, "_Engine", _Seen)
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        answer = _post(made, port=PORT, profile_id="A Firmware")
+    finally:
+        made.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    takes_none = flash_backends.BACKENDS[backend].port == "none"
+    on = "" if takes_none else PORT
+    assert answer.get_json()["port"] == on
+    assert [seen[0] for seen in made.engine.profiles] == [on]
+    assert made.records.made == [("flash", {"user": "admin", "port": on,
+                                            "profile": "A Firmware"})]
+    assert made.devices.closed == ([] if takes_none else [PORT])
+    assert made.engine.asked == [flash_backends.held_as(backend) if takes_none else PORT]
+    assert made.devices.scans == 0
+    label = flash_backends.BACKENDS[backend].label
+    said = [event["message"] for event in _progress(made)]
+    assert (said[0] == f"{label} finds the board itself, so {PORT} is left alone.") is takes_none
+
+
 def test_a_port_that_is_busy_is_refused_in_its_own_words_as_before(rig):
     with rig.engine._port_guard(PORT):
         answer = _post(rig, port=PORT, profile_id="Bruce")
