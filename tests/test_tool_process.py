@@ -49,11 +49,42 @@ def starts_a_child(then: str = "", *, holding_the_output: bool = False) -> list:
                 "print('started', os.getpid(), child.pid, flush=True)\n" + then)
 
 
+#: How long a process the app ended may take to be gone before it is taken to have stayed. A
+#: guard against a hang, not a measure: no assertion reads whether it passed.
+HANG = 120
+
+
 def running(pid: int) -> bool:
     try:
         return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return False
+
+
+def still_running(pids) -> list:
+    """Whether each process of *pids* still runs, once the system's own wait on it returned.
+    The system ends a process a moment after the app asked it to, so a look at once can find
+    one that is on its way out."""
+    pids = list(pids)
+    for pid in pids:
+        try:
+            psutil.Process(pid).wait(HANG)
+        except (psutil.NoSuchProcess, psutil.TimeoutExpired):
+            pass
+    return [running(pid) for pid in pids]
+
+
+def left_running(mark: str) -> list:
+    """The processes this test started whose command has *mark* in it, that still run once the
+    system's own wait on each returned."""
+    found = []
+    for process in psutil.Process().children(recursive=True):
+        try:
+            if mark in " ".join(process.cmdline()):
+                found.append(process)
+        except psutil.Error:
+            pass
+    return [process for process, runs in zip(found, still_running(p.pid for p in found)) if runs]
 
 
 def started(lines) -> list:
@@ -153,7 +184,7 @@ def test_a_tool_and_its_child_are_ended_when_what_reads_the_tool_fails(bounded):
     code = bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS), on_line))
 
     assert code == -1 and bounded.lines[-1] == "[error] the page went away"
-    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def test_a_tool_and_its_child_are_ended_on_an_interrupt(bounded):
@@ -166,7 +197,7 @@ def test_a_tool_and_its_child_are_ended_on_an_interrupt(bounded):
     with pytest.raises(KeyboardInterrupt):
         bounded(lambda: flash_core._run_stream(starts_a_child(SLEEPS), on_line))
 
-    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def test_a_child_that_holds_the_output_open_does_not_hold_the_run(bounded):
@@ -178,7 +209,7 @@ def test_a_child_that_holds_the_output_open_does_not_hold_the_run(bounded):
 
     assert code == 0 and bounded.lines[-1] == "[exit 0]"
     tool_pid, child = started(bounded.lines)
-    assert not running(child), "what the tool left holding its output is ended"
+    assert still_running([child]) == [False], "what the tool left holding its output is ended"
 
 
 def test_what_a_tool_left_holding_its_output_is_said_when_it_was_not_seen_to_end(
@@ -277,8 +308,7 @@ def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(boun
 
     assert code is tool_process.NOT_STARTED
     assert bounded.lines[1].startswith("[error] [WinError 8] ")
-    assert not [process for process in psutil.Process().children(recursive=True)
-                if held in " ".join(process.cmdline())], "it is not left running"
+    assert left_running(held) == [], "it is not left running"
 
 
 def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_raised_on(
@@ -295,9 +325,7 @@ def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_rai
         with pytest.raises(KeyboardInterrupt):
             bounded(lambda: flash_core._run_stream(tool(f"# {held}\n" + SLEEPS),
                                                    bounded.lines.append))
-        left = [process for process in psutil.Process().children(recursive=True)
-                if held in " ".join(process.cmdline())]
-        assert left == [], "it is not left running"
+        assert left_running(held) == [], "it is not left running"
     finally:
         for process in psutil.Process().children(recursive=True):
             if held in " ".join(process.cmdline()):
@@ -408,7 +436,7 @@ def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded
     assert code is tool_process.SILENT and code == -1
     assert bounded.lines[-1] == (
         f"[ended] {PYTHON} printed nothing for 10 minutes, so the app ended it.")
-    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def passed_on(monkeypatch, *reads):
@@ -583,7 +611,7 @@ def test_a_tool_and_its_child_are_ended_at_the_next_look_once_the_work_is_cancel
 
     assert code is tool_process.CANCELLED and code == -2
     assert bounded.lines[-1] == f"[ended] The work was cancelled, so the app ended {PYTHON}."
-    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def test_a_tool_that_prints_without_a_pause_is_ended_too(bounded):
@@ -600,7 +628,7 @@ def test_a_tool_that_prints_without_a_pause_is_ended_too(bounded):
                                                                  on_line)))
 
     assert code is tool_process.CANCELLED
-    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+    assert still_running(started(bounded.lines)) == [False, False]
 
 
 def test_a_run_for_work_that_was_cancelled_before_it_starts_starts_no_tool(bounded, monkeypatch):
