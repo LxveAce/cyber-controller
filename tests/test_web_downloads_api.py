@@ -12,6 +12,8 @@ import errno
 import io
 import os
 import shutil
+import threading
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -134,6 +136,8 @@ def test_a_kept_download_is_deleted_with_its_record_and_in_the_log():
     assert answer.status_code == 200 and answer.get_json() == {"deleted": "fw.bin"}
     assert in_the_store() == ["other.bin", "other.bin.meta"]
     assert rig.records.made[-1] == ("kept_download_delete", {"user": None, "name": "fw.bin"})
+    assert not flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin")).locked(), (
+        "the delete let go of the hold, so that a flash can fetch the file again")
 
 
 @pytest.mark.parametrize("name", ["gone.bin", "fw.bin.meta", "no-record.bin",
@@ -222,6 +226,10 @@ def test_a_name_the_system_reads_otherwise_deletes_nothing(name):
     assert downloads.folder() not in answer.get_data(as_text=True)
     assert in_the_store() == ["fw.bin", "fw.bin.meta"]
     assert rig.records.made == []
+    held = os.path.normcase(os.path.join(downloads.folder(), urllib.parse.unquote(name)))
+    assert held not in flash_core._cache_path_locks, (
+        "no hold is made for a name that is no kept download: a caller would make one for "
+        "every name it sends")
 
 
 def test_a_download_that_is_gone_when_it_is_deleted_is_no_kept_download(monkeypatch):
@@ -252,12 +260,18 @@ def address_of(name: str) -> str:
 
 def a_delete_while_it_is_used(rig, name: str, line: str):
     """A hook for a download's lines that asks for *name* to be deleted when the line that
-    begins with *line* is said: then the download holds the file. Gives what was answered."""
+    begins with *line* is said: then the download holds the file. The delete is asked on a
+    thread of its own, as a page asks it, and it must not wait for the download. Gives what was
+    answered."""
     answers = []
 
     def on_line(said: str):
         if said.startswith(line):
-            answers.append(rig.client.delete(f"{KEPT}/{name}", headers=TOKEN))
+            asking = threading.Thread(target=lambda: answers.append(
+                rig.client.delete(f"{KEPT}/{name}", headers=TOKEN)))
+            asking.start()
+            asking.join(60)
+            assert not asking.is_alive(), "the delete waited for the flash to be done"
     return on_line, answers
 
 

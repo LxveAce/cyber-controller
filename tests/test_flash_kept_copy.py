@@ -444,6 +444,17 @@ def raises(failure):
     return stand_in
 
 
+def fails_for(name: str, failure):
+    """``_sha256_file``, which fails as *failure* for the file called *name* alone."""
+    real = flash_core._sha256_file
+
+    def sha256_file(path):
+        if os.path.basename(path) == name:
+            raise failure
+        return real(path)
+    return sha256_file
+
+
 def a_fault_of_this_computer(monkeypatch, fault: str) -> str:
     """Make this computer's own disk fail as *fault* says, in the download step of a flash that
     GitHub answers. Gives what the system says of it."""
@@ -457,16 +468,23 @@ def a_fault_of_this_computer(monkeypatch, fault: str) -> str:
     elif fault == "the kept archive cannot be opened":
         failure = PermissionError(errno.EACCES, "Permission denied")
         monkeypatch.setattr(flash_core, "_sha256_file", raises(failure))
+    elif fault == "the kept member cannot be opened":
+        failure = PermissionError(errno.EACCES, "Permission denied")
+        monkeypatch.setattr(flash_core, "_sha256_file", fails_for(RNODE_APP, failure))
     else:
         failure = OSError(errno.EIO, "Input/output error")
         monkeypatch.setattr(zipfile.ZipFile, "open", raises(failure))
     return failure.strerror
 
 
-@pytest.mark.parametrize("fault, release", [
-    ("the archive is gone", "1.87"), ("another program holds the archive", "1.87"),
-    ("the kept archive cannot be opened", "1.86"), ("the archive cannot be unpacked", "1.87")])
-def test_a_fault_of_this_computers_own_disk_takes_no_kept_copy(monkeypatch, fault, release):
+@pytest.mark.parametrize("fault, release, name", [
+    ("the archive is gone", "1.87", RNODE_ZIP),
+    ("another program holds the archive", "1.87", RNODE_ZIP),
+    ("the kept archive cannot be opened", "1.86", RNODE_ZIP),
+    ("the kept member cannot be opened", "1.86", RNODE_APP),
+    ("the archive cannot be unpacked", "1.87", RNODE_ZIP)])
+def test_a_fault_of_this_computers_own_disk_takes_no_kept_copy(monkeypatch, fault, release,
+                                                               name):
     """GitHub answered, so it can be asked: what failed is this computer's disk, and the copy
     kept of an earlier release is not written in place of the build asked for."""
     rnode_was_flashed_once(monkeypatch, "1.86")
@@ -477,9 +495,24 @@ def test_a_fault_of_this_computers_own_disk_takes_no_kept_copy(monkeypatch, faul
     outcome, said = flash_rnode(monkeypatch)
 
     assert (outcome.ok, outcome.wrote, outcome.not_asked, outcome.message) == (
-        False, False, "", f"Nothing was written. {RNODE_ZIP} kept on this computer could not be "
+        False, False, "", f"Nothing was written. {name} kept on this computer could not be "
                           f"read. The system said: {system_said}.")
     assert esptool.handed == [] and not any("[kept]" in line for line in said)
+
+
+def test_a_kept_copy_this_computer_cannot_read_writes_nothing(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+    monkeypatch.setattr(flash_core, "_sha256_file", fails_for(
+        RNODE_APP, PermissionError(errno.EACCES, "Permission denied")))
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, False, (
+        "Nothing was written. rnode_firmware_t3s3.bin kept on this computer could not be read. "
+        "The system said: Permission denied."))
+    assert esptool.handed == []
 
 
 def test_an_archive_that_is_no_archive_takes_no_kept_copy(monkeypatch):

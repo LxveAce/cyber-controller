@@ -86,3 +86,20 @@ def test_list_variants_multichip_unions_all_board_chips(monkeypatch):
     )
     listed = {(v["name"], v["kept"]) for v in fe.list_variants(prof)}
     assert listed == {("img_esp32", ""), ("img_s3", "")}, "a build with no address is listed too"
+
+
+def test_a_build_whose_name_no_file_is_kept_under_is_listed_with_no_kept_copy(monkeypatch):
+    class FakeCore:
+        def latest_release(self):
+            return ("v1", ["assets"])
+
+        def variants_for_chip(self, assets, chip):
+            return [{"name": "../img.bin", "url": "u1"}, {"name": "C:img.bin", "url": "u2"}]
+
+    monkeypatch.setattr(flash_engine.flash_core, "get_profile", lambda cid: FakeCore())
+    prof = types.SimpleNamespace(name="Marauder", core_id="marauder", chip="esp32", boards=[])
+
+    listed = flash_engine.FlashEngine().builds_of(prof)
+
+    assert [(v["name"], v["kept"]) for v in listed.builds] == [("../img.bin", ""),
+                                                                ("C:img.bin", "")]
