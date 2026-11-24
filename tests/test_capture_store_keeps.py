@@ -733,6 +733,31 @@ def test_a_capture_taken_out_takes_the_rows_of_its_other_keys_and_leaves_what_ca
     assert json.loads(path.read_text("utf-8")) == [later]
 
 
+def test_a_row_held_apart_is_written_back_as_it_was_once_over_saves_and_starts(tmp_path):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    # Rows of other shapes: fields in another order, some missing, some this version does not
+    # know, a count that is yes or no, which compares equal to 1.
+    second = {"password": "made-up-two", "crack_status": "cracked", "bssid": first["bssid"],
+              "capture_type": "pmkid", "times_seen": 2}
+    unknown = {"a_field_of_a_later_version": {"nested": [1, 2.0]}, **_capture(2).to_dict()}
+    yes = {**_capture(3).to_dict(), "times_seen": True}
+    path.write_text(json.dumps([first, unknown, second, yes]), encoding="utf-8")
+
+    CaptureStore(persist_path=str(path)).add(_capture(4))
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(5))
+
+    text = path.read_text("utf-8")
+    for row in (second, unknown, yes):
+        as_saved = "\n".join("  " + line for line in json.dumps(row, indent=2).split("\n"))
+        assert text.count(as_saved) == 1, row
+    assert len(json.loads(text)) == 6
+    assert (store.state()["other_key_rows"], store.state()["unread"]) == (1, 2)
+    assert [c.key for c in store.all()] == [_capture(n).key for n in (1, 4, 5)]
+    assert store.get(_capture(1).key).to_dict() == first
+
+
 def test_the_rows_held_apart_are_read_and_not_changed_by_their_reader(tmp_path):
     path = tmp_path / "captures.json"
     first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
