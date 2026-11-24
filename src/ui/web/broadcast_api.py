@@ -49,14 +49,18 @@ ASK = "This intent transmits. Confirm authorized use to send it."
 ALREADY_STOPPING = "STOP ALL is already being sent to {port}."
 
 
-def ports_wrong(ports: Any, known_port: Callable[[str], bool]) -> str:
-    """What is wrong with *ports* as the boards an intent is for, or ``""``."""
+def ports_wrong(ports: Any, known_port: Callable[[str], bool], *, once: bool = True) -> str:
+    """What is wrong with *ports* as the boards an intent is for, or ``""``. A name given twice
+    is wrong when *once*, and is otherwise taken once. Each name is asked about once."""
     if not isinstance(ports, list) or not ports or not all(
             isinstance(port, str) and port for port in ports):
         return "ports must be a list of port names"
     if len(ports) > MAX_PORTS:
         return f"ports names more than {MAX_PORTS} boards"
-    unknown = next((port for port in ports if not known_port(port)), None)
+    twice = next((port for port, times in Counter(ports).items() if times > 1), None)
+    if once and twice is not None:
+        return f"ports names {twice} more than once"
+    unknown = next((port for port in dict.fromkeys(ports) if not known_port(port)), None)
     if unknown is not None:
         return f"ports names a port the app does not know: {unknown}"
     return ""
@@ -64,15 +68,17 @@ def ports_wrong(ports: Any, known_port: Callable[[str], bool]) -> str:
 
 def send_wrong(data: dict, known_port: Callable[[str], bool]) -> str:
     """What is wrong with the fields of a request to send an intent, or ``""``. Every intent
-    but STOP ALL is sent only with the signature of the plan the person was shown."""
+    but STOP ALL is sent only with the signature of the plan the person was shown. STOP ALL is
+    not refused for a board it names twice."""
     verb = data.get("verb")
     if not isinstance(verb, str) or verb not in INTENTS:
         return VERB
+    stop = INTENTS[verb] is BroadcastVerb.STOP_ALL
     if "ports" in data:
-        wrong = ports_wrong(data["ports"], known_port)
+        wrong = ports_wrong(data["ports"], known_port, once=not stop)
         if wrong:
             return wrong
-    if INTENTS[verb] is not BroadcastVerb.STOP_ALL and not isinstance(data.get("signature"), str):
+    if not stop and not isinstance(data.get("signature"), str):
         return SIGNATURE
     return ""
 

@@ -178,14 +178,28 @@ def test_ports_names_the_boards_an_intent_is_shown_for(ws):
     assert spaced["find_aps"]["signature"] == both["find_aps"]["signature"]
 
 
+def registered(ws, count):
+    """COM7 and as many more ports as make *count*, each of a board the app knows and that is
+    not connected. Gives their names."""
+    ports = ["COM7", *(f"COM{100 + n}" for n in range(count - 1))]
+    for port in ports[1:]:
+        ws.dm.add_device(Device(port=port, firmware="marauder"))
+    return ports
+
+
 @pytest.mark.parametrize("ports, said", [
     ("COM7,COM99", "ports names a port the app does not know: COM99"),
     ("", "ports must be a list of port names"),
     ("COM7,,COM8", "ports must be a list of port names"),
-    (",".join(["COM7"] * 65), "ports names more than 64 boards"),
-], ids=["an unknown port", "nothing", "an empty name", "one too many"])
+    ("COM7,COM8,COM7", "ports names COM7 more than once"),
+    (" COM8,COM8 ", "ports names COM8 more than once"),
+    (65, "ports names more than 64 boards"),
+], ids=["an unknown port", "nothing", "an empty name", "a name twice", "a name twice in spaces",
+        "one too many"])
 def test_a_list_for_ports_the_app_cannot_take_is_refused(ws, ports, said):
     marauder_and_flipper(ws)
+    if ports == 65:
+        ports = ",".join(registered(ws, 65))
 
     answer = ws.client.get("/api/broadcast/intents", query_string={"ports": ports})
 
@@ -195,7 +209,29 @@ def test_a_list_for_ports_the_app_cannot_take_is_refused(ws, ports, said):
 def test_ports_up_to_the_most_taken_are_shown(ws):
     marauder_and_flipper(ws)
 
-    assert intents(ws, ports=",".join(["COM7"] * 64))["find_aps"]["ready"] == 1
+    assert intents(ws, ports=",".join(registered(ws, 64)))["find_aps"]["ready"] == 1
+
+
+def system_ports(ws, monkeypatch, *ports):
+    """The system lists *ports* as present, and none of them is a board the app registered.
+    Gives the list of the times the system's ports were listed."""
+    listed = []
+
+    def scan():
+        listed.append(ports)
+        return [Device(port=port) for port in ports]
+    monkeypatch.setattr(ws.dm, "scan_ports", scan)
+    return listed
+
+
+def test_a_name_in_the_list_of_intents_is_asked_about_once(ws, monkeypatch):
+    marauder_and_flipper(ws)
+    listed = system_ports(ws, monkeypatch, "COM5")
+
+    answer = ws.client.get("/api/broadcast/intents", query_string={"ports": "COM5,COM5"})
+
+    assert answer.status_code == 400
+    assert listed == []
 
 
 def test_the_intents_are_given_only_to_a_session_that_signed_in(ws):
@@ -768,12 +804,17 @@ SIGNATURE = "signature is required: the one the list of intents gave"
      "ports names a port the app does not know: COM99"),
     ({"verb": "find_aps", "signature": "x", "ports": ["COM7"] * 65},
      "ports names more than 64 boards"),
+    ({"verb": "find_aps", "signature": "x", "ports": ["COM7", "COM7"]},
+     "ports names COM7 more than once"),
+    ({"verb": "stop_all", "ports": ["COM7"] * 65}, "ports names more than 64 boards"),
+    ({"verb": "stop_all", "ports": ["COM7", 7]}, PORTS),
     ({"verb": "find_aps"}, SIGNATURE),
     ({"verb": "find_aps", "signature": 7}, SIGNATURE),
 ], ids=["an unknown verb", "a raw command", "a verb with no button", "no verb", "a list for a verb",
         "text for ports", "null for ports", "no ports", "a number among the ports",
-        "an empty port name", "an unknown port", "one port too many", "no signature",
-        "a number for a signature"])
+        "an empty port name", "an unknown port", "one port too many", "a name twice",
+        "one port too many for STOP ALL", "a number among the ports of STOP ALL",
+        "no signature", "a number for a signature"])
 def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, fields, said):
     conn = ws.board()
     ws.start()
@@ -787,12 +828,40 @@ def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, fields, said):
 def test_ports_up_to_the_most_taken_are_sent_to(ws):
     conn = ws.board()
     ws.start()
-    ports = ["COM7"] * 64
+    ports = registered(ws, 64)
 
-    answer = send(ws, "find_aps", ports=ports, signature=shown(ws, "find_aps", ports="COM7"))
+    answer = send(ws, "find_aps", ports=ports,
+                  signature=shown(ws, "find_aps", ports=",".join(ports)))
 
     assert answer.status_code == 200
     assert conn.wire == ["scanall\n"]
+
+
+def test_an_intent_naming_a_port_twice_asks_the_system_for_its_ports_not_at_all(
+        ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    listed = system_ports(ws, monkeypatch, "COM5")
+
+    answer = send(ws, "find_aps", ports=["COM5", "COM5"], signature="x")
+
+    assert answer.status_code == 400
+    assert (listed, conn.wire) == ([], [])
+
+
+def test_stop_all_naming_a_board_twice_stops_it_once(ws, monkeypatch):
+    # A stop is never refused for how it names a board, and each name is asked about once.
+    conn = ws.board()
+    ws.start()
+    listed = system_ports(ws, monkeypatch, "COM5")
+
+    answer = send(ws, "stop_all", ports=["COM7", "COM5", "COM7", "COM5"])
+
+    assert answer.status_code == 200
+    assert [(result["port"], result["status"]) for result in answer.get_json()["results"]] == [
+        ("COM7", "sent")]
+    assert conn.wire == ["stopscan\n"]
+    assert len(listed) == 1
 
 
 def test_an_intent_needs_the_page_s_token(ws):
