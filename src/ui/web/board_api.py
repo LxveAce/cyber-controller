@@ -5,14 +5,16 @@ take time and go the way a flash goes: the request is answered at once with an i
 runs on a thread of its own, and every event it sends carries the port and that id, so that a
 page can tell whose they are. The last event carries the engine's record. Every piece of work
 that was started ends with one, also work that found its port taken by other work, which says
-``busy``.
+``busy``, and work that was cancelled, which says ``stopped``. ``POST /api/cancel`` asks the
+work on a port to stop.
 
 Each route is held to what ``/api/flash`` is held to: a signed-in session, the request token,
 the limit on requests, a port the app knows, a port that is not busy, and a line in the
-activity log. A restore and an erase destroy what is on the board. They ask for the word that
-this is meant, as Recon's scans do, and go through when the request carries it. So does a
-flash of a file at a place the request names, which writes the file there and not where its
-kind would put it.
+activity log. A cancel is for a port that is busy, and is held to the rest. A restore and an
+erase destroy what is on the board. They ask for the word that this is meant, as Recon's scans
+do, and go through when the request carries it. So does a flash of a file at a place the
+request names, which writes the file there and not where its kind would put it. So does a
+cancel of a write in its middle.
 
 A flash at a place is taken only at this computer. A firmware of the app's list and a backup
 of the board's own chip are all a signed-in device on the network could put on a board. With
@@ -42,16 +44,22 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
              local_only: bool, behind_proxy: bool) -> None:
     """See gate_api.asked_here for local_only and behind_proxy."""
 
-    def port_asked(data: dict):
+    def port_named(data: dict):
         """The port a request names, or the answer that says what is wrong with it."""
         port = str(data.get("port", ""))
         if not port:
             return None, (jsonify({"error": "port is required"}), 400)
         if not known_port(port):
             return None, (jsonify({"error": f"Unknown/unregistered port: {port}"}), 400)
-        if engine.is_port_busy(port):
-            return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
         return port, None
+
+    def port_asked(data: dict):
+        """The port a request names for work, or the answer that says what is wrong with it:
+        also that it is busy with other work."""
+        port, wrong = port_named(data)
+        if not wrong and engine.is_port_busy(port):
+            return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
+        return port, wrong
 
     def not_meant(data: dict, what: str, message: str):
         """The answer to a request that destroys something and does not say that it is meant, or
@@ -66,23 +74,24 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         saved = load_settings().get("flash", {}).get("flash_baud")
         return int(saved) if saved else 921600
 
-    def started(event: str, port: str, label: str, work: Callable[[Callable], Any],
+    def started(event: str, port: str, label: str, work: Callable[[Callable, str], Any],
                 final: Callable[[Any], dict]):
-        """Start *work* on a thread of its own and answer the request. *work* is handed the
-        callback for its progress and gives the engine's record, of which *final* makes the
-        fields of the last event."""
+        """Run *work* on a separate thread and reply immediately. It receives a progress callback
+        and work id. *final* turns the engine record it returns into the last event's fields.
+        """
         which = {"port": port, "work": secrets.token_hex(4)}
 
         def progress(percent: int, message: str) -> None:
             emit(event, {**which, "percent": percent, "message": message})
 
         def run() -> None:
-            outcome = work(progress)
+            outcome = work(progress, which["work"])
             # A busy port still needs a final event. Include the work ID so the page
             # doesn't mark the job that owns the port as finished.
             emit(event, {**which, "percent": 100 if outcome.ok else 0, "message": outcome.message,
                          "done": True, "success": outcome.ok, "busy": outcome.busy,
-                         "not_read": outcome.not_read, "chip": outcome.chip, **final(outcome)})
+                         "not_read": outcome.not_read, "chip": outcome.chip,
+                         "stopped": outcome.stopped, **final(outcome)})
 
         # A connection the app holds on the port would keep esptool from opening it.
         release_port(port)
@@ -126,7 +135,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         speed = baud()
         return started(
             "backup_progress", port, "backup",
-            lambda progress: engine.backup_outcome(port, progress, label=label, baud=speed),
+            lambda progress, work: engine.backup_outcome(port, progress, label=label, baud=speed,
+                                                         work_id=work),
             lambda outcome: {"name": outcome.name, "size": outcome.size, "sha256": outcome.sha256,
                              "size_detected": outcome.size_detected})
 
@@ -172,7 +182,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         speed = baud()
         return started(
             "restore_progress", port, "restore",
-            lambda progress: engine.restore_outcome(port, name, progress, baud=speed),
+            lambda progress, work: engine.restore_outcome(port, name, progress, baud=speed,
+                                                          work_id=work),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     @app.route("/api/erase", methods=["POST"])
@@ -193,7 +204,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         audit("erase", user=session.get("user"), port=port)
         return started(
             "erase_progress", port, "erase",
-            lambda progress: engine.erase_outcome(port, progress),
+            lambda progress, work: engine.erase_outcome(port, progress, work_id=work),
             lambda outcome: {"started": outcome.started})
 
     @app.route("/api/flash-file", methods=["POST"])
@@ -229,5 +240,33 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         speed = baud()
         return started(
             "flash_file_progress", port, "flash-file",
-            lambda progress: engine.flash_file_outcome(port, name, progress, baud=speed, place=at),
+            lambda progress, work: engine.flash_file_outcome(port, name, progress, baud=speed,
+                                                             place=at, work_id=work),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
+
+    @app.route("/api/cancel", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_cancel():
+        """Ask the work on a port to stop: the work the request names, a flash by its
+        ``flash``, or with no name whatever runs on the port. A write is stopped in its middle
+        only when the request says that is meant, as an erase is asked. The answer says that
+        the work was asked, and is no proof that it stopped: its last event says how it ended."""
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        port, wrong = port_named(data)
+        if wrong:
+            return wrong
+        work = str(data.get("work", ""))
+        wrong = not_meant(data, "cancel", (
+            f"This stops a write on {port} in its middle. The board may not start until it is "
+            "flashed again."))
+        answer = engine.cancel(port, work, meant=wrong is None)
+        if answer == flash_engine.NOT_MEANT:
+            return wrong
+        if answer == flash_engine.NOT_RUNNING:
+            return jsonify({"error": "not_running",
+                            "message": f"Nothing that can be cancelled is running on {port}."}), 409
+        audit("work_cancel", user=session.get("user"), port=port, work=work)
+        return jsonify({"cancel_requested": True, "port": port, "work": work})
