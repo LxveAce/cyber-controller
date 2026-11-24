@@ -27,6 +27,7 @@ from src.core.flash_engine import (
     FirmwareProfile,
     FlashEngine,
     FlashOutcome,
+    FlashStatus,
     RestoreOutcome,
 )
 from tests.esp_image_vectors import esp_image_bytes
@@ -324,6 +325,81 @@ def test_a_write_goes_on_when_its_cancel_does_not_say_it_is_meant(monkeypatch, w
 
     assert esptool.answers == ["confirm"]
     assert outcome.ok and outcome.stopped == ""
+
+
+def test_an_erase_cancelled_before_it_began_says_so_as_it_ends(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, AS_IT_ENDS))
+
+    esptool.engine.erase_outcome(PORT, esptool.progress)
+
+    assert esptool.said[-1] == (0, "Cancelled. Nothing was erased.")
+
+
+def test_a_backup_cancelled_as_its_board_was_read_starts_no_read(monkeypatch):
+    """A read is no write, so nothing is marked before it: the runner starts no tool for work
+    that was asked to stop, and says so. esptool was not ended, so no reset is asked for."""
+    esptool = Esptool(monkeypatch, (READ, AS_IT_ENDS))
+
+    outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
+
+    assert outcome == BackupOutcome(False, message="Cancelled. No backup was made.",
+                                    chip="esp32", stopped="cancelled")
+    assert len(esptool.ran) == 1 and esptool.said[-1] == (0, outcome.message)
+
+
+def test_work_inside_other_work_leaves_the_engine_the_other_work_after_it():
+    engine = FlashEngine()
+
+    with engine._port_guard("COM9", "restore", WORK):
+        with engine._port_guard("COM3", "board"):
+            pass
+        assert engine._writing() is True
+        assert engine._busy_ports["COM9"].writing is True
+
+
+def test_the_qt_tabs_own_work_holds_its_port_with_its_kind(monkeypatch, tmp_path):
+    from src.core.backends import sd_backend
+
+    engine, kinds = FlashEngine(), []
+
+    def kind_of(port):
+        kinds.append(engine._busy_ports[port].kind)
+
+    def read_board(port, on_line):
+        kind_of(port)
+        return flash_core.Board(None, None, flash_core.NO_ANSWER)
+
+    monkeypatch.setattr(flash_core, "read_board", read_board)
+    monkeypatch.setattr("src.core.cyd_detect.detect_cyd", lambda port, **how: kind_of(port))
+    monkeypatch.setattr(sd_backend, "flash_sd", lambda profile_id, asset, device, *rest, **how: (
+        kind_of(device), 0)[1])
+
+    engine.backup(PORT, tmp_path / "the backup.bin")
+    engine.detect_cyd(PORT)
+    engine.flash_sd_image("pwnagotchi", {}, "E:", confirmed=True)
+
+    assert kinds == ["backup", "detect", "sd-image"]
+
+
+def test_a_package_that_a_cancel_kept_from_being_made_is_said_cancelled(monkeypatch, tmp_path):
+    """nrfutil makes a package of an Intel HEX file before it writes. A cancel that cut that
+    step was said to be a package nrfutil could not make."""
+    engine = FlashEngine()
+    (tmp_path / "fw.hex").write_bytes(INTEL_HEX)
+
+    def run_stream(argv, on_line):
+        assert "generate" in argv or "genpkg" in argv, "nrfutil was handed the board"
+        assert engine.cancel(PORT, WORK) == "asked"
+        return tool_process.ended_cancelled(on_line, "nrfutil")
+
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+    profile = FirmwareProfile(backend="nrf_dfu", local_path=str(tmp_path / "fw.hex"),
+                              raw={"nrf_dfu_pkg_generate": {"hw_version": 52}})
+
+    outcome = engine.flash_outcome(PORT, profile, work_id=WORK)
+
+    assert (outcome.message, outcome.wrote, outcome.stopped) == (CANCELLED, False, "cancelled")
 
 
 class Core:
@@ -703,6 +779,7 @@ def test_a_plain_backup_told_its_chip_reads_nothing_once_its_size_was_cut(monkey
                                  chip="esp32")
 
     assert made is False and esptool.said[-1] == (0, said)
+    assert esptool.engine.status == FlashStatus.ERROR
     assert len(esptool.ran) == 1, "the flash was read"
     assert not [message for _percent, message in esptool.said if "4 MB" in message]
 

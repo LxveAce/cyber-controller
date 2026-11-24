@@ -16,6 +16,7 @@ import threading
 import time
 import types
 
+import psutil
 import pytest
 import werkzeug.serving
 
@@ -450,23 +451,31 @@ def test_close_cancels_a_tool_install(desktop, monkeypatch, tmp_path):
 HANG = 120
 
 
-def every_tool_hangs(monkeypatch):
+@pytest.fixture
+def tools_that_hang(monkeypatch):
     """Every tool the engine starts is a plain Python that says it is connecting and then
     sleeps far longer than a test may take, run by the real runner. Gives the event that is
-    set once a tool has said so."""
-    connecting, run = threading.Event(), flash_core._run_stream
-    hangs = "print('Connecting...', flush=True); import time; time.sleep(600)"
+    set once a tool has said so. Each such tool is ended when the test is over, before the
+    app is closed, so that a test that failed does not hold the close for the tool."""
+    connecting, run, started = threading.Event(), flash_core._run_stream, []
+    hangs = "import os, time; print('Connecting...', os.getpid(), flush=True); time.sleep(600)"
 
     def run_stream(argv, on_line):
         def heard(line):
             on_line(line)
-            if line == "Connecting...":
+            if line.startswith("Connecting... "):
+                started.append(int(line.split()[-1]))
                 connecting.set()
 
         return run([sys.executable, "-c", hangs], heard)
 
     monkeypatch.setattr(flash_core, "_run_stream", run_stream)
-    return connecting
+    yield connecting
+    for pid in started:
+        try:
+            psutil.Process(pid).kill()
+        except psutil.NoSuchProcess:
+            pass
 
 
 def noted(monkeypatch, engine, name):
@@ -486,16 +495,25 @@ def an_esp32_with_4_mb(monkeypatch):
                         lambda port, on_line: flash_core.Board("esp32", 4))
 
 
-def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monkeypatch):
+def begin_closing(monkeypatch, live):
+    """Begin to close the app, and say whether it asked the work on the boards to stop. The
+    stops are sent before the call returns."""
+    asked = noted(monkeypatch, live.engine, "cancel_all")
+    live.app.extensions["cc_begin_close"]()
+    return bool(asked)
+
+
+def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monkeypatch,
+                                                                   tools_that_hang):
     """Closing waited for a reading of a board until its tool ended, by itself or never."""
-    connecting = every_tool_hangs(monkeypatch)
     live = desktop()
     answers = []
     request = threading.Thread(daemon=True, target=lambda: answers.append(
         live.post("/api/board", {"port": PORT})))
     request.start()
-    assert connecting.wait(HANG)
+    assert tools_that_hang.wait(HANG)
 
+    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
     closing = Closing(live.server)
 
     request.join(HANG)
@@ -504,16 +522,16 @@ def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monk
     assert answers[0].get_json()["message"].startswith("Cancelled. The board was not read.")
 
 
-def test_close_ends_a_backup_instead_of_waiting_for_it(desktop, monkeypatch):
+def test_close_ends_a_backup_instead_of_waiting_for_it(desktop, monkeypatch, tools_that_hang):
     """A backup of 16 MB at a low speed runs for more than 20 minutes, and closing waited for
     it up to 15 minutes, then stopped with an error."""
     an_esp32_with_4_mb(monkeypatch)
-    connecting = every_tool_hangs(monkeypatch)
     live = desktop()
     gave = noted(monkeypatch, live.engine, "backup_outcome")
     assert live.post("/api/backup", {"port": PORT}).status_code == 200
-    assert connecting.wait(HANG)
+    assert tools_that_hang.wait(HANG)
 
+    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
     closing = Closing(live.server)
 
     assert closing.finished_within(HANG) and closing.error is None
@@ -522,8 +540,7 @@ def test_close_ends_a_backup_instead_of_waiting_for_it(desktop, monkeypatch):
         "again."))
 
 
-def test_close_ends_a_flash_that_has_not_begun_to_write(desktop, monkeypatch):
-    connecting = every_tool_hangs(monkeypatch)
+def test_close_ends_a_flash_that_has_not_begun_to_write(desktop, monkeypatch, tools_that_hang):
     # A file the firmware list reads: the flash route refuses a profile it cannot read.
     readable = webapp.flash_badges.PROFILES_DIR / "marauder.json"
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"marauder": readable})
@@ -532,8 +549,9 @@ def test_close_ends_a_flash_that_has_not_begun_to_write(desktop, monkeypatch):
         core_id="marauder"))
     gave = noted(monkeypatch, live.engine, "flash_outcome")
     assert live.post("/api/flash", {"port": PORT, "profile_id": "marauder"}).status_code == 200
-    assert connecting.wait(HANG)
+    assert tools_that_hang.wait(HANG)
 
+    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
     closing = Closing(live.server)
 
     assert closing.finished_within(HANG) and closing.error is None
@@ -553,16 +571,13 @@ def test_close_waits_for_an_erase_that_has_begun(desktop, monkeypatch):
 
     monkeypatch.setattr(flash_core, "erase", erase)
     live = desktop()
-    told = threading.Event()
-    cancel_all = live.engine.cancel_all
-    monkeypatch.setattr(live.engine, "cancel_all", lambda: (cancel_all(), told.set()))
     gave = noted(monkeypatch, live.engine, "erase_outcome")
     assert live.post("/api/erase", {"port": PORT, "confirm": True}).status_code == 200
     assert erasing.wait(HANG)
 
-    closing = Closing(live.server)
     try:
-        assert told.wait(HANG), "close did not ask the work on the boards to stop"
+        assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
+        closing = Closing(live.server)
         assert not closing.finished_within(0), "close did not wait for the erase"
     finally:
         release.set()

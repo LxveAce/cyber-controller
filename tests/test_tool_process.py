@@ -621,6 +621,42 @@ def test_a_run_for_work_that_was_cancelled_before_it_starts_starts_no_tool(bound
         f"[cancelled] The work was cancelled, so the app did not start {PYTHON}."]
 
 
+def test_a_tool_that_ended_by_itself_is_not_taken_for_one_the_app_ended(monkeypatch):
+    """Work can be asked to stop after its tool has ended and before its last lines are read.
+    The app ended no tool then, and the lines are read to their end."""
+    stop, reads = threading.Event(), [b"done\n", b""]
+    stop.set()
+    monkeypatch.setattr(tool_process, "time", Clock())
+    monkeypatch.setattr(tool_process, "_bytes_from", lambda output: reads.pop(0))
+    ended = SimpleNamespace(output=None, process=SimpleNamespace(poll=lambda: 0))
+    lines: list = []
+
+    with tool_process.for_work(stop):
+        cut = tool_process._pass_on(ended, lines.append, tool_process.TOOL_SILENCE)
+
+    assert (lines, cut) == (["done"], None)
+
+
+def test_a_cancelled_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_maybe(
+        bounded, monkeypatch):
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0.2)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    stop = threading.Event()
+
+    def on_line(line: str) -> None:
+        bounded.lines.append(line)
+        if line.startswith("started "):
+            stop.set()
+
+    code = bounded(for_work(stop, lambda: flash_core._run_stream(starts_a_child(SLEEPS),
+                                                                 on_line)))
+
+    assert code is tool_process.CANCELLED
+    assert bounded.lines[-1] == (
+        f"[ended] The work was cancelled, so the app ended {PYTHON}. The app could not see the "
+        "tool end, and it may still hold the port.")
+
+
 def test_a_run_for_work_that_is_not_cancelled_ends_as_before(bounded):
     code = bounded(for_work(threading.Event(), lambda: flash_core._run_stream(
         tool("print('done')"), bounded.lines.append)))
