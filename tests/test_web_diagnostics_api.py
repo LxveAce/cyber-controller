@@ -7,6 +7,7 @@ No board, no port, no network.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import logging
 import re
@@ -129,7 +130,8 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     facts, known, not_listed = made.gather()
 
     assert not_listed == ()
-    assert sorted(known.secrets) == sorted([WIGLE, GITHUB, GH, "made-password-of-the-test"])
+    assert sorted(known.secrets) == sorted([WIGLE, GITHUB, GH, "made-password-of-the-test",
+                                            "test-pass-123"])
     assert sorted(known.network_names) == ["CafeWifi", "Earbuds", "HomeNet"]
     assert sorted(known.device_names) == ["Marauder of Robin", "Old board", "Spare board"]
     assert known.user_names == ("operator-of-the-test",)
@@ -143,11 +145,107 @@ def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
     made.settings["uploads"]["wigle_token"] = "   "
     monkeypatch.setenv("GH_TOKEN", "")
     monkeypatch.setenv("GITHUB_TOKEN", " \t ")
+    monkeypatch.setenv("CC_WEB_PASS", "  ")
 
     facts, known, _not_listed = made.gather()
 
     assert known.secrets == ()
     assert facts == {"ui": "web", "devices": 0, "connected": 0, "ports": 0}
+
+
+#: Words in the name of a field of the settings or of the environment that holds a secret.
+SECRET_WORDS = ("token", "password", "pass", "key", "secret")
+#: Each field of a capture's record, and whether it holds a secret. A field added later fails
+#: the test of the record until it is put in one of the two.
+CAPTURE_SECRETS = {"password", "password_hex"}
+CAPTURE_NOT_SECRETS = {
+    "bssid", "capture_type", "ssid", "channel", "sta_mac", "key_version", "rssi", "gps_lat",
+    "gps_lon", "device_source", "firmware", "captured_at", "last_seen", "times_seen", "pmkid",
+    "hc22000_line", "pcap_path", "hc22000_path", "hashes_extracted", "crack_status",
+    "crack_detail", "wordlist", "raw"}
+#: The names of the environment that say they hold a secret and do not: the path of a file.
+ENV_NOT_SECRETS = {"CC_WEB_KEY"}
+
+
+def says_secret(name):
+    return any(word in name.lower() for word in SECRET_WORDS)
+
+
+def secret_fields(section, at=()):
+    """Where each field of *section* whose name says it holds a secret is, at any depth."""
+    for name, value in section.items():
+        if isinstance(value, dict):
+            yield from secret_fields(value, (*at, name))
+        elif says_secret(name):
+            yield (*at, name)
+
+
+def test_every_field_of_the_settings_that_holds_a_secret_is_handed_over(rig):
+    made = rig()
+    made.settings["mesh"] = {"api_key": "", "channel": "LongFast"}
+    places = list(secret_fields(made.settings))
+    for *section, name in places:
+        held = made.settings
+        for part in section:
+            held = held[part]
+        held[name] = f"  {'-'.join((*section, name))}-of-the-test  "
+
+    _facts, known, _not_listed = made.gather()
+
+    assert {("uploads", "wigle_token"), ("uploads", "wdgwars_token"), ("ruview", "token"),
+            ("mesh", "api_key")} <= set(places)
+    missed = [place for place in places if f"{'-'.join(place)}-of-the-test" not in known.secrets]
+    assert missed == []
+    assert "LongFast" not in known.secrets
+
+
+def test_every_field_of_a_capture_is_known_for_whether_it_holds_a_secret(rig):
+    assert {field.name for field in dataclasses.fields(CaptureRecord)} == (
+        CAPTURE_SECRETS | CAPTURE_NOT_SECRETS)
+    made = rig()
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi",
+                                    crack_status="cracked",
+                                    **{name: f"{name}-of-the-test" for name in CAPTURE_SECRETS}))
+    _facts, known, _not_listed = made.gather()
+    assert sorted(f"{name}-of-the-test" for name in CAPTURE_SECRETS) == sorted(
+        secret for secret in known.secrets if secret.endswith("-of-the-test"))
+
+
+def environment_names_the_app_reads():
+    read = re.compile(r"""(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Z0-9_]+)["']""")
+    source = Path(__file__).resolve().parents[1] / "src"
+    return {name for path in source.rglob("*.py")
+            for name in read.findall(path.read_text("utf-8"))}
+
+
+def test_every_secret_of_the_environment_the_app_reads_is_handed_over_without_its_spaces(
+        rig, monkeypatch):
+    named = {name for name in environment_names_the_app_reads() if says_secret(name)}
+    assert named - ENV_NOT_SECRETS == set(diagnostics_api.ENV_SECRETS)
+    for name in diagnostics_api.ENV_SECRETS:
+        monkeypatch.setenv(name, f" {name.lower()}-of-the-test \t")
+    _facts, known, _not_listed = rig().gather()
+    assert sorted(known.secrets) == sorted(
+        f"{name.lower()}-of-the-test" for name in diagnostics_api.ENV_SECRETS)
+
+
+def test_a_secret_the_app_holds_is_taken_out_of_a_report(rig, ring, monkeypatch):
+    made = rig()
+    made.settings["uploads"]["wdgwars_token"] = "0f" * 32
+    made.settings["ruview"]["token"] = "ruview-token-of-the-test"
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi",
+                                    crack_status="cracked", password="hunter2-of-the-test"))
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:04", capture_type="pmkid",
+                                    crack_status="cracked", password_hex="68696464656e2d6b6579"))
+    monkeypatch.setenv("GITHUB_TOKEN", f" {GITHUB} ")
+    held = ["0f" * 32, "ruview-token-of-the-test", "hunter2-of-the-test",
+            "68696464656e2d6b6579", "test-pass-123", GITHUB]
+    logged(ring, f"a record that holds {held[0]} and {held[1]}")
+
+    got = made.make(note=" ".join(held[2:])).get_json()
+
+    assert [secret for secret in held if secret in got["text"]] == []
+    assert got["removed"]["secret"] == len(held)
 
 
 def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, ring):
@@ -416,7 +514,7 @@ def head_of(text):
 
 @pytest.mark.parametrize("source, kinds", [
     ((TargetPool, "all"), ["network names"]),
-    ((CaptureStore, "all"), ["network names"]),
+    ((CaptureStore, "all"), ["secrets", "network names"]),
     ((DeviceManager, "list_devices"), ["device names", "port names"]),
     ((app_settings, "load_settings"), ["secrets"]),
 ])
@@ -451,7 +549,8 @@ def test_settings_that_raise_still_leave_the_tokens_of_the_environment(rig, monk
     made.creds.generated_password = "made-password-of-the-test"
     monkeypatch.setattr(app_settings, "load_settings", broken)
     _facts, known, not_listed = made.gather()
-    assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test"])
+    assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test",
+                                            "test-pass-123"])
     assert not_listed == ("secret",)
 
 
@@ -531,12 +630,17 @@ def test_nothing_the_app_hands_over_is_in_a_log_line_or_an_answer(rig, ring, mon
     monkeypatch.setenv("GH_TOKEN", GH)
     made = rig()
     made.settings["uploads"]["wigle_token"] = WIGLE
+    made.settings["uploads"]["wdgwars_token"] = "0f" * 32
+    made.settings["ruview"]["token"] = "ruview-token-of-the-test"
     made.creds.generated_password = "made-password-of-the-test"
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
-    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi"))
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi",
+                                    crack_status="cracked", password="hunter2-of-the-test",
+                                    password_hex="68696464656e2d6b6579"))
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin", connected=True))
-    handed = [WIGLE, GITHUB, GH, "made-password-of-the-test", "HomeNet", "CafeWifi",
-              "Marauder of Robin", "COM7"]
+    handed = [WIGLE, GITHUB, GH, "made-password-of-the-test", "0f" * 32,
+              "ruview-token-of-the-test", "hunter2-of-the-test", "68696464656e2d6b6579",
+              "test-pass-123", "HomeNet", "CafeWifi", "Marauder of Robin", "COM7"]
     everything = " ".join(handed)
     logged(ring, f"a record that holds {everything}")
     caplog.clear()
