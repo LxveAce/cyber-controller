@@ -118,19 +118,19 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     @requires_auth
     @requires_csrf
     def api_broadcast_intent():
-        if limited():
-            return jsonify({"error": "rate limited"}), 429
         data = body()
+        # STOP ALL must remain available even when the rate limit is exhausted.
+        stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
+        if not stop and limited():
+            return jsonify({"error": "rate limited"}), 429
         wrong = send_wrong(data, known_port)
         if wrong:
             return jsonify({"error": wrong}), 400
         found = hub()
         if found is None:
             return jsonify({"error": NO_HUB}), 503
-        verb = INTENTS[data["verb"]]
-        stop = verb is BroadcastVerb.STOP_ALL
         # Rebuild the plan for this request. It binds each send to a specific connection.
-        plan = found.broadcast.plan(verb, data.get("ports"))
+        plan = found.broadcast.plan(INTENTS[data["verb"]], data.get("ports"))
         gated = [port for port, _firmware, why in plan.skipped if why == AT_GATE]
         if gated and not stop:
             return jsonify({
