@@ -56,8 +56,11 @@ class BruceProtocol(BaseProtocol):
         if not line:
             return None
 
+        # The board prints its prompt with no line end, so the next line it prints begins with it.
+        body = line[2:].lstrip() if line.startswith("# ") else line
+
         # Command echo: "COMMAND: <x>".
-        m = _RE_COMMAND.match(line)
+        m = _RE_COMMAND.match(body)
         if m:
             return ParsedEvent(
                 event_type="command",
@@ -66,7 +69,7 @@ class BruceProtocol(BaseProtocol):
             )
 
         # Pass/fail result line: "[CLI] Result: TRUE" / "[CLI] Result: FALSE".
-        m = _RE_CLI_RESULT.search(line)
+        m = _RE_CLI_RESULT.search(body)
         if m:
             result = m.group(1).upper()
             return ParsedEvent(
