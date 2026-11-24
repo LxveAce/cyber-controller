@@ -119,18 +119,18 @@ _V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{0,40}"
        r"(?:(?<=:)(?P<tail>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}))?(?:%[\w.-]+)?"
        r"(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
+#: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
+_LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
 
 
 def _addresses(text: str) -> Iterator[Found]:
-    """Each address that is not loopback or unspecified. An IPv4 address is read with any
-    leading zeros dropped, and an IPv6 address without one colon after it, as in
+    """Each address that is not loopback or unspecified. An address is read with any leading
+    zeros of its parts dropped, and an IPv6 address without one colon after it, as in
     ``2001:db8::7: timed out``. Where an IPv6 address that ends in an IPv4 address is no
     address, the IPv4 address is read alone."""
     for found in _ADDRESS.finditer(text):
-        written, end = found.group(), found.end()
-        if found["v4"]:
-            written = ".".join(str(int(part)) for part in written.split("."))
-        elif written.endswith(":") and not written.endswith("::"):
+        written, end = _LEADING_ZEROS.sub("", found.group()), found.end()
+        if written.endswith(":") and not written.endswith("::"):
             written, end = written[:-1], end - 1
         try:
             address = ipaddress.ip_address(written)
