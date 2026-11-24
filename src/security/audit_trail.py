@@ -417,8 +417,10 @@ class AuditTrail:
         """Whether the log takes another record. At the limit the file becomes ``.1`` and the
         older ones move up, and the new file's first record continues the chain. When the
         oldest place is taken nothing is moved: the log is full. When the system will not let a
-        file be moved, because another program holds it, there is no room either, and
-        :attr:`held` says so. A trail in memory is full at ``_MEMORY_ENTRIES``."""
+        file be moved, because another program holds it, or the new file's first record cannot
+        be written, what was moved is moved back, so that every file stands where it stood:
+        there is no room, and :attr:`held` says so. A trail in memory is full at
+        ``_MEMORY_ENTRIES``."""
         self._held = False
         if self.full:
             return False
@@ -426,16 +428,20 @@ class AuditTrail:
         if path is None or not path.exists() or path.stat().st_size < self._max_bytes:
             return True
         last = self._head_hash()
+        moves = [(self._older(number), self._older(number + 1))
+                 for number in range(self._kept_files - 1, 0, -1) if self._older(number).exists()]
+        moved = []
         try:
-            for number in range(self._kept_files - 1, 0, -1):
-                if self._older(number).exists():
-                    os.replace(self._older(number), self._older(number + 1))
-            os.replace(path, self._older(1))
+            for source, target in [*moves, (path, self._older(1))]:
+                os.replace(source, target)
+                moved.append((source, target))
+            self._write(path, AuditEntry(self._now(), CONTINUED,
+                                         {"file_before": self._older(1).name}, last))
         except OSError:
+            for source, target in reversed(moved):
+                os.replace(target, source)
             self._held = True
             return False
-        self._write(path, AuditEntry(self._now(), CONTINUED, {"file_before": self._older(1).name},
-                                     last))
         return True
 
     @property
