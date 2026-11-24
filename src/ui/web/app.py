@@ -48,7 +48,7 @@ from flask import (
 from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
-from src.core import flash_badges, host_shell, node_provision
+from src.core import flash_backends, flash_badges, host_shell, node_provision
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -2381,11 +2381,11 @@ def create_app(
         profile_path = profiles.get(profile_name)
         if not profile_path:
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
-        # What the list does not offer is refused in the list's own words, so the page and a
-        # script read the same reason, and before any port: it can never be flashed on one. A
-        # firmware no board has shown yet goes on with the request's word. Only this firmware's
-        # row is made, so another profile's file never stands in the way.
-        (row,) = flash_badges.rows(paths={profile_name: profile_path})
+        # Use the list's refusal reason before touching a port. Check only this build so
+        # an unrelated profile can't block it. The build determines the backend, including
+        # UF2 for some Meshtastic boards. Unproven firmware needs explicit consent.
+        requested_variant = str(data.get("variant", "")).strip()
+        (row,) = flash_badges.rows(paths={profile_name: profile_path}, build=requested_variant)
         refused = flash_list_api.refusal(row, data.get("unproven"))
         if refused:
             return jsonify(refused), 409
@@ -2398,13 +2398,14 @@ def create_app(
             profile = flash_engine.load_profile(profile_path)
         except Exception as exc:  # noqa: BLE001 — a malformed profile must surface as a clean 400, not an opaque 500
             return jsonify({"error": f"Invalid firmware profile ({profile_path.name}): {exc}"}), 400
-        # The build the caller chose, by name. The engine holds it against the builds for the chip
-        # the board says it is, and refuses one that is not among them. With none chosen the engine
-        # takes the only build for that chip, and where there are several it ends the flash and
-        # sends them back in the final event, for the card to offer.
-        requested_variant = str(data.get("variant", "")).strip()
+        # The engine checks the build against the detected chip. Without a selection
+        # it uses a sole match or returns the choices. A UF2 build supplies the chip
+        # that selects the copy backend.
         if requested_variant:
             profile.variant = requested_variant
+            _backend, uf2_chip = flash_backends.backend_of(profile.raw, requested_variant)
+            if uf2_chip:
+                profile.chip = uf2_chip
         if mode:
             profile.flash_mode = mode
         # Each request has its own profile. The saved baud sets the default for this
