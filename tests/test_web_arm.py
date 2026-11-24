@@ -553,6 +553,7 @@ def test_a_refusal_of_the_device_layer_is_said_in_its_words(ws, waits, monkeypat
     assert (answer.status_code, answer.get_json()) == (
         400, {"error": "The device on COM7 has no text command channel."})
     assert board.wire == []
+    assert arm_records(ws) == []
 
 
 def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
@@ -574,6 +575,25 @@ def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
     assert board.wire[-1] == f"arm {CODE}\n"
     assert CODE not in caplog.text
     assert "COM7" in caplog.text and "OSError" in caplog.text
+    assert [record["step"] for record in arm_records(ws)] == ["request"], (
+        "a line that may be on the wire with no answer is no record of a step")
+
+
+def test_a_disarm_the_board_did_not_answer_leaves_it_armed_everywhere(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.silent = True
+
+    body = step(ws, "disarm").get_json()
+
+    assert (body["status"], body["answered"], body["arm"]["state"]) == ("sent", False, "armed")
+    lamp = safety(ws)
+    assert lamp["armed"] is True
+    assert [(b["port"], b["state"]) for b in lamp["armed_boards"]] == [("COM7", "armed")]
+    assert (arm_records(ws)[-1]["answered"], arm_records(ws)[-1]["said"]) == (False, None)
+    assert board.wire[-1] == "disarm\n"
 
 
 def test_a_board_that_does_not_answer_is_said_not_to_have(ws, waits):
@@ -757,14 +777,15 @@ def test_a_disarm_already_on_its_way_has_no_record_of_its_own(ws, monkeypatch):
     first = threading.Thread(target=lambda: page(ws).post(
         "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
     first.start()
-    holding.wait()
 
     try:
+        handed(holding, "the first disarm never reached its wait")
         assert step(ws, "disarm").get_json() == ALREADY
     finally:
         go.set()
-        first.join()
+        first.join(HAND_OVER_S)
 
+    assert not first.is_alive(), "the first disarm never ended"
     assert [(r["port"], r["step"]) for r in arm_records(ws)] == [("COM7", "disarm")]
 
 
@@ -1546,6 +1567,15 @@ def page(ws):
     return client
 
 
+#: How long a hand-over between threads may take before its test fails in words. No test passes
+#: by it: it bounds only a hand-over that never comes, so that the run fails and goes on.
+HAND_OVER_S = 60.0
+
+
+def handed(event, what):
+    assert event.wait(HAND_OVER_S), what
+
+
 def first_wait_holds(monkeypatch):
     """The first wait for the board's answer, made on a thread other than the test's own,
     holds until the test lets it go. Every other one asks once. Gives the event set when the
@@ -1556,7 +1586,7 @@ def first_wait_holds(monkeypatch):
         waits.append(seconds)
         if len(waits) == 1 and threading.current_thread() is not threading.main_thread():
             holding.set()
-            go.wait()
+            handed(go, "the test never let the first wait go")
         return said()
     monkeypatch.setattr(arm_api, "answered_within", held)
     return holding, go
@@ -1574,20 +1604,25 @@ def test_disarm_pressed_three_times_at_once_reaches_the_board_once(ws, monkeypat
 
     def press():
         client = page(ws)
-        together.wait()
-        answers.append(client.post("/api/arm", json={"port": "COM7", "step": "disarm"},
-                                   headers=HDR))
-        answered.release()
+        together.wait(HAND_OVER_S)
+        try:
+            answers.append(client.post("/api/arm", json={"port": "COM7", "step": "disarm"},
+                                       headers=HDR))
+        finally:
+            answered.release()
     threads = [threading.Thread(target=press) for _ in range(3)]
     for thread in threads:
         thread.start()
-    # The first disarm waits for the board's answer. The other two answer while it does.
-    answered.acquire()
-    answered.acquire()
-    go.set()
-    for thread in threads:
-        thread.join()
+    try:
+        # The first disarm waits for the board's answer. The other two answer while it does.
+        assert answered.acquire(timeout=HAND_OVER_S), "no disarm was answered at once"
+        assert answered.acquire(timeout=HAND_OVER_S), "a second disarm was not answered at once"
+    finally:
+        go.set()
+        for thread in threads:
+            thread.join(HAND_OVER_S)
 
+    assert not any(thread.is_alive() for thread in threads), "a disarm never ended"
     assert [answer.status_code for answer in answers] == [200, 200, 200]
     bodies = [answer.get_json() for answer in answers]
     assert bodies[:2] == [ALREADY, ALREADY]
@@ -1602,16 +1637,57 @@ def test_a_third_disarm_while_the_first_is_on_its_way_is_answered_the_same(ws, m
     first = threading.Thread(target=lambda: page(ws).post(
         "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
     first.start()
-    holding.wait()
 
     try:
+        handed(holding, "the first disarm never reached its wait")
         second, third = step(ws, "disarm").get_json(), step(ws, "disarm").get_json()
     finally:
         go.set()
-        first.join()
+        first.join(HAND_OVER_S)
 
+    assert not first.is_alive(), "the first disarm never ended"
     assert (second, third) == (ALREADY, ALREADY)
     assert board.wire == ["disarm\n"]
+
+
+@pytest.mark.parametrize("name, fields, line", [
+    ("status", {}, "arm status"), ("request", {}, "arm"), ("confirm", {"code": CODE}, "arm 4242")])
+def test_a_disarm_pressed_while_another_step_waits_goes_at_once(ws, monkeypatch, name, fields,
+                                                               line):
+    board = ws.lxveos()
+    ws.start()
+    holding, go = first_wait_holds(monkeypatch)
+    answers: list = []
+    first = threading.Thread(target=lambda: answers.append(page(ws).post(
+        "/api/arm", json={"port": "COM7", "step": name, **fields}, headers=HDR)))
+    first.start()
+
+    try:
+        handed(holding, f"the {name} never reached its wait")
+        disarm = step(ws, "disarm").get_json()
+        wire = list(board.wire)
+    finally:
+        go.set()
+        first.join(HAND_OVER_S)
+
+    assert not first.is_alive(), f"the {name} never ended"
+    assert disarm["status"] == "sent"
+    assert wire == [line + "\n", "disarm\n"], "the disarm reached the board while the other waited"
+    assert answers[0].get_json()["status"] == "sent"
+
+
+def test_a_disarm_whose_wait_failed_lets_its_port_go(ws, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+
+    def broken(said, seconds):
+        raise RuntimeError("the wait failed")
+    monkeypatch.setattr(arm_api, "answered_within", broken)
+    assert step(ws, "disarm").status_code == 500
+    monkeypatch.setattr(arm_api, "answered_within", lambda said, seconds: said())
+
+    assert step(ws, "disarm").get_json()["status"] == "sent"
+    assert board.wire == ["disarm\n", "disarm\n"]
 
 
 def test_a_disarm_goes_again_once_the_last_one_was_answered(ws, waits):
@@ -1646,15 +1722,16 @@ def test_another_step_and_another_board_go_while_a_disarm_is_on_its_way(ws, monk
     first = threading.Thread(target=lambda: answers.append(
         page(ws).post("/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR)))
     first.start()
-    holding.wait()
 
     try:
+        handed(holding, "the first disarm never reached its wait")
         status = step(ws, "status")
         other = step(ws, "disarm", port="COM8")
     finally:
         go.set()
-        first.join()
+        first.join(HAND_OVER_S)
 
+    assert not first.is_alive(), "the first disarm never ended"
     assert status.get_json()["status"] == "sent"
     assert other.get_json()["status"] == "sent"
     assert answers[0].get_json()["status"] == "sent"
@@ -1685,6 +1762,20 @@ def test_the_wait_ends_as_soon_as_the_board_answered(monkeypatch):
 
     assert arm_api.answered_within(lambda: next(said), 1.5) is True
     assert ticks.pauses == [0.05, 0.05]
+
+
+def test_the_wait_pauses_between_two_looks(monkeypatch):
+    ticks = Clock()
+    monkeypatch.setattr(arm_api, "time", ticks)
+    looked_at: list = []
+
+    def said():
+        assert ticks.now not in looked_at, "the wait looked twice without a pause"
+        looked_at.append(ticks.now)
+        return False
+
+    assert arm_api.answered_within(said, 1.5) is False
+    assert len(looked_at) == len(ticks.pauses) + 1 and set(ticks.pauses) == {0.05}
 
 
 def test_an_answer_there_before_the_wait_needs_no_pause(monkeypatch):
