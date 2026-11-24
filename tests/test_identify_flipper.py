@@ -23,7 +23,7 @@ import pytest
 
 from src.core import device_manager as dm_module
 from src.core import handshake, serial_handler
-from src.core.device_manager import DeviceManager, Origin, SendRefused
+from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.handshake import probe_device
 from src.models.device import BoardType, Device, Protocol
 from src.protocols import flipper
@@ -191,8 +191,10 @@ class Printing(Recorder):
 # visitor typed, each as it came. The app cuts the board's output at every line end, so a name
 # can be a whole line of its own, and it can hold any text inside a line.
 FROM_THE_AIR = {
-    "the prompt's marker inside a scan's row":
+    "the prompt's marker at the end of a scan's row":
         "RSSI: -40 Ch: 6 BSSID: 11:22:33:44:55:66 ESSID: >: \r\n",
+    "the prompt's marker inside a scan's row":
+        "RSSI: -40 Ch: 6 ESSID: >: x BSSID: 11:22:33:44:55:66\r\n",
     "the welcome as a whole line between two line ends": "\r\n" + WELCOME + "\r\n",
     "the welcome with a line before it": "u: x\n" + WELCOME + "\n",
     "the welcome in colour with lines before it": "-62 AP\r\nu: x\r\n" + WHITE + WELCOME + "\r\n",
@@ -439,6 +441,53 @@ def test_what_a_board_prints_from_the_air_does_not_make_a_flippers_port_a_flippe
     assert dm.get_device("COM7").firmware == ""
     assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
     assert port.dtr is False and port.rts is False
+
+
+@pytest.mark.parametrize("board_type", [BoardType.ESP32, BoardType.UNKNOWN],
+                         ids=["ESP32", "unknown"])
+@pytest.mark.parametrize("text", FROM_THE_AIR.values(), ids=FROM_THE_AIR.keys())
+def test_what_a_board_prints_from_the_air_names_no_flipper_on_another_port(
+        monkeypatch, unplug, text, board_type):
+    port = Printing(text)
+    dm, _conn = plug(monkeypatch, port, board_type=board_type)
+    unplug(dm)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
+
+    assert result.firmware != "flipper" and dm.get_device("COM7").firmware != "flipper"
+    assert ("dtr", True) not in port.events
+    assert port.dtr is False and port.rts is False
+
+
+@pytest.mark.parametrize("board_type", [BoardType.FLIPPER_ZERO, BoardType.UNKNOWN],
+                         ids=["a Flipper's identity", "another"])
+def test_a_board_a_person_marked_a_flipper_is_asked_the_word(monkeypatch, unplug, board_type):
+    port = FlipperPort()
+    dm, _conn = plug(monkeypatch, port, board_type=board_type)
+    unplug(dm)
+    dm.set_firmware("COM7", "flipper", forced=True)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+
+    assert result.identified and dm.port_state("COM7") is PortState.IDENTIFIED
+    assert port.events[:2] == [("dtr", True), ("write", WORD.encode() + b"\r")]
+    assert port.dtr is True
+
+
+@pytest.mark.parametrize("board_type, note", [(BoardType.FLIPPER_ZERO, SILENT),
+                                              (BoardType.UNKNOWN, "")],
+                         ids=["a Flipper's identity", "another"])
+def test_a_board_a_person_marked_a_flipper_keeps_dtr_high_when_it_is_silent(
+        monkeypatch, unplug, board_type, note):
+    port = SilentPort()
+    dm, _conn = plug(monkeypatch, port, board_type=board_type)
+    unplug(dm)
+    dm.set_firmware("COM7", "flipper", forced=True)
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert not result.identified and result.note == note
+    assert port.changes == [("dtr", True)] and port.dtr is True
 
 
 def test_the_word_is_written_to_the_board_and_nowhere_else(monkeypatch, unplug, caplog):

@@ -76,13 +76,28 @@ def _live(ports, firmware: str, board_type: BoardType = BoardType.UNKNOWN):
     ("flipper", "flipper", []),
     ("marauder", "marauder", []),
 ])
-def test_a_firmware_set_on_a_live_connection_moves_the_line(ports, before, after, moves):
+def test_a_firmware_a_person_sets_on_a_live_connection_moves_the_line(
+        ports, before, after, moves):
     dm, port = _live(ports, before)
     try:
-        assert dm.set_firmware("COM7", after) is True
+        assert dm.set_firmware("COM7", after, forced=True) is True
         assert port.changes == moves
         assert dm.get_device("COM7").firmware == after
         assert dm.get_connection("COM7").line_ending == ("\r" if after == "flipper" else "\n")
+    finally:
+        dm.close_connection("COM7")
+
+
+@pytest.mark.parametrize("board_type", [BoardType.FLIPPER_ZERO, BoardType.ESP32])
+@pytest.mark.parametrize("before", ["", "marauder"])
+def test_a_flippers_firmware_set_without_a_persons_word_raises_no_line(
+        ports, board_type, before):
+    # The app's own guess, as the retired desktop window makes one from a port's USB identity.
+    dm, port = _live(ports, before, board_type)
+    try:
+        dm.set_firmware("COM7", "flipper")
+        assert port.changes == [] and port.dtr is False
+        assert dm.get_connection("COM7").line_ending == "\r"
     finally:
         dm.close_connection("COM7")
 
@@ -132,7 +147,7 @@ def test_a_port_that_refuses_the_line_still_takes_the_firmware(monkeypatch, capl
     dm.on_device_changed(changed.append)
     try:
         with caplog.at_level("WARNING", logger="src.core.serial_handler"):
-            assert dm.set_firmware("COM7", "flipper") is True
+            assert dm.set_firmware("COM7", "flipper", forced=True) is True
         assert dm.get_device("COM7").firmware == "flipper"
         assert changed == [dm.get_device("COM7")]
         assert "Could not set DTR on COM7" in caplog.text
@@ -205,7 +220,7 @@ def _setter_waiting_on_the_write_lock(monkeypatch):
     there = threading.Event()
 
     def make_it_a_flipper():
-        dm.set_firmware("COM7", "flipper")
+        dm.set_firmware("COM7", "flipper", forced=True)
         there.set()
 
     setter = threading.Thread(target=make_it_a_flipper, daemon=True)
@@ -291,7 +306,7 @@ def test_a_firmware_set_while_the_port_opens_is_applied_once_it_is_open(
     opener.start()
     try:
         assert board.connecting.wait(60)
-        dm.set_firmware("COM7", after)
+        dm.set_firmware("COM7", after, forced=True)
     finally:
         board.release.set()
         opener.join(60)
@@ -319,14 +334,15 @@ def test_of_two_firmwares_set_at_once_the_last_one_set_decides_the_line(monkeypa
     dm.add_device(Device(port="COM7", board_type=BoardType.ESP32))
     board = dm.open_connection("COM7")
     asked, go = threading.Event(), threading.Event()
-    first = threading.Thread(target=dm.set_firmware, args=("COM7", "flipper"), daemon=True)
+    first = threading.Thread(target=dm.set_firmware, args=("COM7", "flipper"),
+                             kwargs={"forced": True}, daemon=True)
     wire = dm._wires["COM7"]
     wire.lock = HeldAtTheLock(wire.lock, first, asked, go)
     first.start()
     try:
         # The first has set its firmware and asked for the port's write lock.
         assert asked.wait(60)
-        dm.set_firmware("COM7", "marauder")
+        dm.set_firmware("COM7", "marauder", forced=True)
     finally:
         go.set()
         first.join(60)

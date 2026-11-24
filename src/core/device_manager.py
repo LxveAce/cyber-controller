@@ -147,6 +147,8 @@ class _Wire:
     epoch: int = 0
     #: ``time.monotonic()`` of the last such change.
     changed_at: float = 0.0
+    #: The ``epoch`` of the link on which a Flipper's command line answered a probe's word.
+    answered_on: int | None = None
 
     @property
     def state(self) -> PortState:
@@ -155,6 +157,15 @@ class _Wire:
         if self.proven_at is not None and self.proven_at == self.watch.gatings:
             return PortState.IDENTIFIED
         return PortState.UNKNOWN
+
+
+def _dtr_for(dev: Device, wire: _Wire) -> bool:
+    """Whether *wire*'s DTR line is held high: for a firmware that wants it, when a person chose
+    that firmware or a Flipper's command line answered a probe's word on this link."""
+    from src.protocols import holds_dtr_for
+
+    return holds_dtr_for(dev.firmware) and (
+        dev.firmware_forced or wire.answered_on == wire.epoch)
 
 
 @dataclass(frozen=True)
@@ -390,9 +401,10 @@ class DeviceManager:
 
     def _follow(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device's
-        firmware wants. Under the port's write lock, so neither moves in the middle of a write or
-        of a run of lines. Nothing when the port has no serial connection open."""
-        from src.protocols import holds_dtr_for, line_ending_for
+        firmware wants (see :func:`_dtr_for`). Under the port's write lock, so neither moves in
+        the middle of a write or of a run of lines. Nothing when the port has no serial
+        connection open."""
+        from src.protocols import line_ending_for
 
         with self._lock:
             wire = self._wires.get(port)
@@ -401,9 +413,8 @@ class DeviceManager:
             return
         with wire.lock:
             # Read once the lock is held, so the last of two settings wins.
-            firmware = dev.firmware
-            wire.conn.set_dtr(holds_dtr_for(firmware))
-            wire.conn.line_ending = line_ending_for(firmware)
+            wire.conn.set_dtr(_dtr_for(dev, wire))
+            wire.conn.line_ending = line_ending_for(dev.firmware)
 
     def set_detected_chip(self, port: str, chip: str) -> Device:
         """Cache the real esptool-read chip id ('esp32', 'esp32s3', ...) for *port*, registering a minimal
@@ -995,7 +1006,8 @@ class DeviceManager:
         high: a name a board prints from the air cannot hold a word made a moment ago here.
         Otherwise DTR is low again before this returns, and the result's ``note`` is
         :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
-        RTS is never raised.
+        RTS is never raised. A port a person marked a Flipper is asked the same word, its line
+        high on their word, since no line a board prints by itself names a Flipper.
 
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
@@ -1021,7 +1033,9 @@ class DeviceManager:
             selection = (dev.firmware, dev.firmware_forced)
             token = object()
             self._probe_tokens[port] = token
-            ask_flipper = not dev.firmware and dev.board_type is BoardType.FLIPPER_ZERO
+            flipper_identity = dev.board_type is BoardType.FLIPPER_ZERO
+            ask_flipper = ((not dev.firmware and flipper_identity)
+                           or (dev.firmware == "flipper" and dev.firmware_forced))
         from src.core.handshake import NOT_WRITTEN, probe_device
         from src.protocols import line_ending_for
         from src.protocols.flipper import answers, new_word
@@ -1074,7 +1088,9 @@ class DeviceManager:
                     if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
                         wire.proven_at = gatings
                         proven = True
-            if ask_flipper and not result.identified:
+                        if ask_flipper:
+                            wire.answered_on = wire.epoch
+            if ask_flipper and flipper_identity and not result.identified:
                 return replace(result, note=FLIPPER_SILENT)
             return result
         finally:

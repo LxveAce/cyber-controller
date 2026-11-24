@@ -308,24 +308,9 @@ class FlipperProtocol(BaseProtocol):
             return f"{cmd} {arg_str}"
         return cmd
 
-    # ── Auto-detection ───────────────────────────────────────────────
-
-    def identify(self, line: str) -> bool:
-        """Return True if line looks like genuine Flipper Zero CLI output.
-
-        Care: OTHER firmware (LxveOS, GhostESP, Marauder) ships a Flipper *detector* feature that prints
-        "Flipper Zero detector" / a "flipper" command — a Flipper HUNTER is not a Flipper. Matching a bare
-        "Flipper" substring misidentified an LxveOS device (whose "Passive Flipper Zero detector" help line
-        contains the name) as a Flipper (HW-confirmed on a real LxveOS board). So identify only on
-        Flipper's OWN CLI markers, and accept the device name only outside a detector/scanner context.
-        """
-        strong = ("SubGhz:", "NFC:", "RFID:", ">: ", "Power: Battery:")
-        if any(m in line for m in strong):
-            return True
-        low = line.lower()
-        return "flipper zero" in low and not any(
-            w in low for w in ("detect", "hunter", "passive", "sniff", "scan")
-        )
+    # No line claims a Flipper (``identify`` stays the base's): every line it prints can stand
+    # inside a name another board prints from the air. It is known only by its answer to a word
+    # (see ``answers``).
 
 
 # --- Target actions: what this protocol can do to each target type ---

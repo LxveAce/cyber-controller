@@ -24,11 +24,13 @@ def test_flipper_identify_rejects_flipper_detector_feature():
     assert fp.identify("Scanning for Flipper Zero devices...") is False
 
 
-def test_flipper_identify_still_matches_real_flipper():
+def test_no_line_a_board_prints_makes_it_a_flipper():
+    # A board prints names other people choose, and a name can hold any of these. A Flipper is
+    # known only by its answer to identify's word (tests/test_identify_flipper.py).
     fp = FlipperProtocol()
-    assert fp.identify(">: ") is True                       # the Flipper CLI prompt
-    assert fp.identify("SubGhz: ready") is True
-    assert fp.identify("Flipper Zero fw 1.0.0") is True     # a genuine banner, no detector context
+    assert fp.identify(">: ") is False
+    assert fp.identify("SubGhz: ready") is False
+    assert fp.identify("Flipper Zero fw 1.0.0") is False
 
 
 def test_lxveos_identify_matches_lock_and_prompt():
@@ -49,6 +51,6 @@ def test_detect_firmware_lxveos_not_flipper():
     assert detect_firmware(lines) == "lxveos"
 
 
-def test_detect_firmware_real_flipper_still_detects():
+def test_detect_firmware_names_no_flipper_from_its_words():
     lines = ["Flipper Zero fw 1.0.0", "SubGhz: ready", ">: "]
-    assert detect_firmware(lines) == "flipper"
+    assert detect_firmware(lines) != "flipper"
