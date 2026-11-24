@@ -726,6 +726,20 @@ def test_a_folder_has_the_files_under_it_and_nothing_that_cannot_be_read(
                                                  str(tmp_path / "a folder" / "b.bin"))) == 500
 
 
+def test_what_the_store_holds_is_its_files_and_not_its_folders(tmp_path):
+    """A folder has a size of its own where the system gives one: on Linux always, on NTFS once
+    its index has grown. It is no download, and is not counted."""
+    bundle = tmp_path / "rtl8720_bundle"
+    bundle.mkdir()
+    for number in range(400):
+        (bundle / (f"{number:03d}-" + "a-long-name-of-a-file-" * 3 + ".bin")).write_bytes(
+            bytes(number % 7))
+    (tmp_path / "fw.bin").write_bytes(bytes(1000))
+    files = sum(path.stat().st_size for path in tmp_path.rglob("*") if path.is_file())
+
+    assert downloads._kept_bytes(str(tmp_path), ()) == files
+
+
 # -- how a body is held to a length ---------------------------------------------------------------
 
 @pytest.mark.parametrize("length", ["²", "٣"])
