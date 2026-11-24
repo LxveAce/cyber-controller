@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import conftest
+import psutil
 import pytest
 
 from src.core import backup, firmware_files, flash_core, flash_engine, tool_process
@@ -793,6 +795,151 @@ def test_only_the_last_line_of_a_run_says_that_its_work_was_cancelled():
     assert flash_core.cancelled([not_started])
     assert not flash_core.cancelled([ended, "[exit 0]"])
     assert not flash_core.cancelled([silent]) and not flash_core.cancelled([])
+
+
+# -- what a tool printed before the app ended it ---------------------------------------------------
+
+#: Each piece of work that writes to a board or erases it: its start, the field of its record
+#: that says whether it began, what is said when it did not, and when that is not known.
+NOT_KNOWN = {
+    "flash": (lambda esptool: esptool.engine.flash_file_outcome(
+        PORT, kept_file(whole_image()), esptool.progress),
+        "wrote", "Nothing was written.", "Whether anything was written is not known."),
+    "restore": (lambda esptool: esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress),
+                "wrote", "Nothing was written.", "Whether anything was written is not known."),
+    "erase": (lambda esptool: esptool.engine.erase_outcome(PORT, esptool.progress),
+              "started", "Nothing was erased.", "Whether the erase began is not known."),
+}
+
+
+@pytest.mark.parametrize("gone", [True, False], ids=["seen gone", "not seen gone"])
+@pytest.mark.parametrize("cut", ["cancelled", "silent"])
+@pytest.mark.parametrize("work", sorted(NOT_KNOWN))
+def test_nothing_is_said_to_be_written_unless_the_app_read_all_the_tool_printed(monkeypatch,
+                                                                                work, cut, gone):
+    """A tool the app ended and did not see gone may have printed more than the app read, for
+    a cancel and for silence alike. It was said to have written nothing."""
+    kept_backup()
+    runs = ((READ, 0), ([], WHILE_IT_RUNS if cut == "cancelled" else CUT))
+    esptool = (Esptool if cut == "cancelled" else SilentEsptool)(monkeypatch, *runs, gone=gone)
+    start, field, not_done, not_known = NOT_KNOWN[work]
+
+    outcome = start(esptool)
+
+    held = "" if gone else f" {tool_process.NOT_SEEN_GONE}"
+    message = {"cancelled": f"Cancelled. {not_known if held else not_done}{held} {RESET}",
+               "silent": f"{SILENT}{held} {not_known if held else not_done} {RESET}"}[cut]
+    assert (outcome.message, getattr(outcome, field)) == (message, False if gone else None)
+    assert esptool.said[-1] == (0, message)
+
+
+#: The mark in the script of each tool these tests start, by which one left running is found.
+A_TOOL_OF_THESE_TESTS = "# a tool that writes, started by the tests of a cancel"
+
+
+@pytest.fixture
+def writing_tool(monkeypatch):
+    """``writing_tool(*lines)``: every esptool the engine starts is a plain Python that prints
+    *lines* and then waits far longer than a test may take, and the real runner runs it. A
+    tool that is still running when the test is over is ended."""
+    def make(*lines):
+        script = "\n".join([A_TOOL_OF_THESE_TESTS, "import time",
+                            *(f"print({line!r}, flush=True)" for line in lines),
+                            "time.sleep(600)"])
+        monkeypatch.setattr(flash_core, "esptool_argv",
+                            lambda *words: [sys.executable, "-c", script])
+
+    yield make
+    for process in psutil.Process().children(recursive=True):
+        try:
+            if A_TOOL_OF_THESE_TESTS in " ".join(process.cmdline()):
+                process.kill()
+        except psutil.Error:
+            pass
+
+
+def within(call, seconds: float = 120.0):
+    """What *call* gives, made on a thread of its own. A call that is not over after *seconds*
+    has hung, and fails the test: a guard, not a measure."""
+    result: dict = {}
+
+    def made():
+        try:
+            result["gave"] = call()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the test
+            result["raised"] = exc
+
+    thread = threading.Thread(target=made, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert not thread.is_alive(), f"the work was not over after {seconds} seconds"
+    if "raised" in result:
+        raise result["raised"]
+    return result["gave"]
+
+
+def cancelled_before_the_app_read(monkeypatch, engine, words: str) -> list:
+    """The work on the port is cancelled, as meant, just after the tool printed a line with
+    *words* and before the app read it: the bytes that carry the line are held back from the
+    runner's look. Gives what the cancel answered."""
+    read, held, answered = tool_process._bytes_from, [], []
+
+    def bytes_from(output):
+        if held:
+            return held.pop()
+        chunk = read(output)
+        if chunk and words.encode() in chunk and not answered:
+            answered.append(engine.cancel(PORT, meant=True))
+            held.append(chunk)
+            return None
+        return chunk
+
+    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    return answered
+
+
+def an_esp32(monkeypatch):
+    monkeypatch.setattr(flash_core, "read_board",
+                        lambda port, on_line: flash_core.Board("esp32", 4))
+
+
+def test_a_write_cancelled_as_its_first_block_was_sent_is_said_to_have_begun(monkeypatch,
+                                                                            writing_tool):
+    """esptool says "Writing at" just before it sends the first block. A cancel that came after
+    the line and before the app read it threw the line away, and the restore was said to have
+    written nothing."""
+    kept_backup()
+    engine = FlashEngine()
+    an_esp32(monkeypatch)
+    writing_tool(*BEFORE_THE_WRITE, WRITING_5)
+    answered = cancelled_before_the_app_read(monkeypatch, engine, "Writing at")
+
+    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin"))
+
+    assert answered == ["asked"]
+    assert outcome == RestoreOutcome(False, message=f"{WRITE_CANCELLED} {RESET}", wrote=True,
+                                     chip="esp32", stopped="cancelled")
+
+
+def test_a_write_whose_tool_was_not_seen_to_end_is_not_said_to_have_written_nothing(
+        monkeypatch, writing_tool):
+    kept_backup()
+    engine = FlashEngine()
+    an_esp32(monkeypatch)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    writing_tool(*BEFORE_THE_WRITE)
+
+    def progress(percent, message):
+        if message == BEFORE_THE_WRITE[-1]:
+            assert engine.cancel(PORT, meant=True) == "asked"
+
+    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin", progress))
+
+    assert outcome == RestoreOutcome(
+        False, message=(f"Cancelled. Whether anything was written is not known. "
+                        f"{tool_process.NOT_SEEN_GONE} {RESET}"),
+        wrote=None, chip="esp32", stopped="cancelled")
 
 
 # -- a tool that is not esptool -------------------------------------------------------------------

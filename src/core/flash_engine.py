@@ -242,10 +242,16 @@ class EraseOutcome:
 
 NO_CHIP = ("Nothing was written. The board did not answer, so its chip is not known. Hold BOOT "
            "while you press Flash, and check the cable and the port.")
-#: What did not happen, for each thing that needs the board's chip before it starts.
+#: What did not happen, for each thing that needs the board's chip before it starts, and for
+#: the read of a board's table before an app is written.
 _NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
              "erase": "Nothing was erased.", "restore": "Nothing was written.",
-             "board": "The board was not read."}
+             "board": "The board was not read.", "table": "Nothing was written."}
+#: What is said instead for work whose tool writes to the board or erases it, when the app
+#: ended the tool and did not see it gone: the tool may have printed more than the app read.
+_NOT_KNOWN = {"flash": "Whether anything was written is not known.",
+              "restore": "Whether anything was written is not known.",
+              "erase": "Whether the erase began is not known."}
 _WRITE_BEGUN = ("The write had begun, so the board may not start until it is flashed again, "
                 "and it can be flashed again.")
 _WRITE_CANCELLED = ("Cancelled while it was writing. The board may not start until it is "
@@ -269,10 +275,14 @@ def _after_a_cancel(ended: str) -> str:
     return f"{held} {flash_core.PRESS_RESET}"
 
 
-def _cut_short(said, doing: str) -> "tuple[str, bool, str] | None":
+def _cut_short(said, doing: str) -> "tuple[str, bool | None, str] | None":
     """What work whose run of esptool the app cut short comes to, by the lines of the run: the
     words for it, whether esptool had begun to change the board's flash, and the record's
     ``stopped``. None when the app did not cut the run short.
+
+    esptool began when it said so. It did not when it did not say so and the app read all it
+    printed. For a tool the app did not see gone, which may have printed more, that is not
+    known where the tool writes or erases.
 
     For a silent esptool the words are what the app said, then what the run left of the board.
     A cancel is said as one, but for an erase that was already with the board. Whenever the app
@@ -281,15 +291,18 @@ def _cut_short(said, doing: str) -> "tuple[str, bool, str] | None":
     cancelled = flash_core.cancelled(said)
     if not why and not cancelled:
         return None
-    changed = flash_core.began_to_change(said)
+    if flash_core.began_to_change(said):
+        began = True
+        left = _ERASE_BEGUN if doing == "erase" else (
+            _WRITE_CANCELLED if cancelled else _WRITE_BEGUN)
+    elif doing in _NOT_KNOWN and why.endswith(tool_process.NOT_SEEN_GONE):
+        began, left = None, _NOT_KNOWN[doing]
+    else:
+        began, left = False, _NOT_DONE[doing]
     if cancelled:
-        if changed:
-            left = _ERASE_BEGUN if doing == "erase" else _WRITE_CANCELLED
-        else:
-            left = _cancelled(doing)
-        return left + _after_a_cancel(why), changed, STOPPED_CANCELLED
-    left = (_ERASE_BEGUN if doing == "erase" else _WRITE_BEGUN) if changed else _NOT_DONE[doing]
-    return f"{why} {left} {flash_core.PRESS_RESET}", changed, STOPPED_SILENT
+        words = left if began else f"Cancelled. {left}"
+        return words + _after_a_cancel(why), began, STOPPED_CANCELLED
+    return f"{why} {left} {flash_core.PRESS_RESET}", began, STOPPED_SILENT
 
 
 #: What a record's ``stopped`` holds for work that ended because its board was not read, by
@@ -2958,7 +2971,7 @@ class FlashEngine:
                 progress(0, line)
 
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
-        cut = _cut_short(said, "flash")
+        cut = _cut_short(said, "table")
         if cut:
             return replace(refused(cut[0]), stopped=cut[2])
         if table is None:

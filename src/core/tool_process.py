@@ -244,16 +244,28 @@ def _bytes_from(output: int) -> Optional[bytes]:
         return None
 
 
-def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> Optional[Cut]:
+def _pass_on(tree: _Tree, say: Callable[[str], None],
+             silence: float) -> "tuple[Optional[Cut], bool]":
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
-    holds its output open. A last line with no line end is passed on too.
+    holds its output open. A last line with no line end is passed on too. Then end what is
+    left of the tree.
 
     ``SILENT`` when the tool printed nothing for *silence* seconds while it ran, and
     ``CANCELLED`` when the work of this thread was asked to stop while it ran: either ends the
-    reading there. None otherwise."""
+    tree there, and what the tool printed before it was ended is then read and passed on to
+    its last line. None otherwise. And whether the tree was seen gone: only then is all that
+    the tool printed known to have been read."""
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
     text, heard, ended_at, output_open, cut = "", time.monotonic(), None, True, None
+
+    def take(chunk: bytes) -> None:
+        nonlocal text
+        text += decoder.decode(chunk)
+        *lines, text = text.split("\n")
+        for line in lines:
+            say(line)
+
     while True:
         if stop_asked() and tree.process.poll() is None:
             cut = CANCELLED
@@ -261,10 +273,7 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> Optiona
         chunk = _bytes_from(tree.output) if output_open else None
         if chunk:
             heard = time.monotonic()
-            text += decoder.decode(chunk)
-            *lines, text = text.split("\n")
-            for line in lines:
-                say(line)
+            take(chunk)
             continue
         if chunk == b"":
             output_open = False
@@ -276,10 +285,17 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> Optiona
             cut = SILENT
             break
         time.sleep(_TICK)
+    gone = tree.gone() or tree.end()
+    if cut:
+        # The words of the work go by every line the tool printed before it was ended. A tree
+        # that is gone has all it printed in the pipe; one that is not may go on printing.
+        until = time.monotonic() + LEFT_OPEN
+        while output_open and time.monotonic() < until and (chunk := _bytes_from(tree.output)):
+            take(chunk)
     text += decoder.decode(b"", final=True)
     if text:
         say(text)
-    return cut
+    return cut, gone
 
 
 def _as_names(argv) -> list:
@@ -301,6 +317,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     A tool that prints nothing for *silence* seconds is ended with everything it started, and
     the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*,
     a path of *argv* as its name. A tool that prints is never ended, however long it runs.
+    What a tool printed before the app ended it is said before that line, to its last line.
 
     A run for work that was asked to stop (``for_work``) starts no tool. A tool that runs when
     its work is asked to stop is ended with everything it started at the run's next look. Each
@@ -328,8 +345,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
         say(f"[error] {exc}")
         return NOT_STARTED
     try:
-        cut = _pass_on(tree, say, silence)
-        gone = tree.gone() or tree.end()
+        cut, gone = _pass_on(tree, say, silence)
     except BaseException:
         tree.end()
         raise
