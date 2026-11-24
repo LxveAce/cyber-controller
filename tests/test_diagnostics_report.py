@@ -300,7 +300,7 @@ def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_it
     made = build_report("it broke", facts={}, logs="none", known=known, now=NOW,
                         not_listed=("port", "network-name", "port", "secret"))
     assert made.text.splitlines()[3:9] == [
-        "Nothing private that the app knows of was found.",
+        "Nothing that the app looked for was found.",
         "Not looked for, as shorter than three letters (four for a secret), not text, or "
         "past the first 5,000 values: 1 secret.",
         "The app could not list all of its secrets, so some may not have been looked for.",

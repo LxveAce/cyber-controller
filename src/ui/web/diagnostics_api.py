@@ -165,10 +165,10 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     user, a web password the app made, every field of the settings whose name says it holds a
     secret, a RuView address that holds more than a host and a port, the secrets of the
     environment, and this computer's home, user and name. A value is handed over without the
-    spaces around it, and only when it is long enough for the redactor to look for. A value
-    that is not text, as a capture file written by hand can hold, is not handed over and is in
-    ``passed_over``. The web user is handed over only when the person named one, and a
-    device's name only when it is a name.
+    spaces around it, also when it is too short for the redactor to look for, so that the
+    redactor counts it. A value that is not text, as a capture file written by hand can hold,
+    is not handed over and is in ``passed_over``. The web user is handed over only when the
+    person named one, and a device's name only when it is a name.
 
     The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
     name. What captures hold comes in thousands, so it is handed over last, the newest capture
@@ -188,15 +188,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
             return None
 
     def handed(values: Iterable, kind: str) -> tuple[str, ...]:
-        """*values* that are text, without the spaces around them, each long enough for the
-        redactor to look for: a shorter one would take out every word it is part of, and an
-        empty one is no value. A value that is not text is passed over under *kind*."""
-        least = redaction.SECRET_LEAST if kind == "secret" else redaction.NAME_LEAST
+        """*values* that are text, without the spaces around them: an empty one is no value.
+        A value that is not text is passed over under *kind*."""
         texts = []
         for value in values:
             if not isinstance(value, str):
                 passed_over.append(kind)
-            elif len(text := value.strip()) >= least:
+            elif text := value.strip():
                 texts.append(text)
         return tuple(texts)
 

@@ -273,6 +273,7 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             "The app has not sent this report anywhere. It leaves this computer only if you send "
             "it.",
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
+            else "Nothing that the app looked for was found." if not_looked_for
             else "Nothing private that the app knows of was found."]
     if not_looked_for:
         head.append("Not looked for, as shorter than three letters (four for a secret), not "

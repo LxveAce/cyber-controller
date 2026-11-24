@@ -384,7 +384,7 @@ def test_a_board_s_serial_number_and_its_tags_are_handed_over_as_its_names(rig):
                                    tags=["  kitchen shelf ", "   ", "ab"]))
     made.devices.add_device(Device(port="COM9", name="Old board", serial_number=""))
     known = made.gather().known
-    assert sorted(known.device_names) == ["A50285BI", "Old board", "kitchen shelf"]
+    assert sorted(known.device_names) == ["A50285BI", "Old board", "ab", "kitchen shelf"]
 
 
 def test_a_board_s_serial_number_and_its_tags_are_taken_out_of_a_note_and_a_record(rig, ring):
@@ -525,6 +525,16 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
             f"the first {redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
 
 
+def test_a_value_too_short_to_look_for_is_said_in_the_head_and_nothing_private_is_not(rig, ring):
+    made = rig()
+    made.devices.add_device(Device(port="COM7", name="COM7", serial_number="12", tags=["a"]))
+    head = head_of(made.make(note="it broke", logs="none").get_json()["text"])
+    assert head[3:5] == [
+        "Nothing that the app looked for was found.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, or past the "
+        "first 5,000 values: 2 device names or serial numbers."]
+
+
 def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     made = rig()
     made.settings["uploads"]["wigle_token"] = None
@@ -538,8 +548,9 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
 
     known = made.gather().known
 
-    assert sorted(known.secrets) == ["abcd", "test-pass-123"]
-    assert known.network_names == ("abc",)
+    # A short value is handed over all the same, for the redactor to count as not looked for.
+    assert sorted(known.secrets) == ["abc", "abc", "abcd", "test-pass-123"]
+    assert known.network_names == ("ab", "abc")
 
 
 def test_a_secret_of_the_settings_is_read_as_utf8_as_it_was_written(rig):
