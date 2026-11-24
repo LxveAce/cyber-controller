@@ -439,14 +439,15 @@ class AuditTrail:
 
     def _head_hash(self) -> str:
         """The hash the next record continues from: the last record's, in this file or in the
-        one set aside before it."""
+        one set aside before it. A file the system does not let be read raises: the next
+        record must not continue the chain from another one."""
         assert self._persist_path is not None
         for path in (self._persist_path, self._older(1)):
             try:
                 line = next(_lines_from_the_end(path), None) if path.exists() else None
                 if line is not None:
                     return _entry(line).entry_hash
-            except (OSError, ValueError):
+            except ValueError:
                 log.warning("The last record of %s could not be read", path)
         return _GENESIS_HASH
 
@@ -456,12 +457,19 @@ class AuditTrail:
         oldest place is taken nothing is moved: the log is full. When the system will not let a
         file be moved, because another program holds it, or the new file's first record cannot
         be written, what was moved is moved back, so that every file stands where it stood, and
-        what the system raised goes on to the caller. A trail in memory is full at
-        ``_MEMORY_ENTRIES``."""
-        if self.full:
-            return False
+        what the system raised goes on to the caller. The size of the file is read once, and a
+        refusal to read it goes on too: a file whose size is not known is not set aside, which
+        could move a file over the oldest. A trail in memory is full at ``_MEMORY_ENTRIES``."""
         path = self._persist_path
-        if path is None or not path.exists() or path.stat().st_size < self._max_bytes:
+        if path is None:
+            return not self.full
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            return True     # removed by hand, or cleared: a new file is started
+        if self._full_at(size):
+            return False
+        if size < self._max_bytes:
             return True
         last = self._head_hash()
         moves = [(self._older(number), self._older(number + 1))
@@ -490,7 +498,11 @@ class AuditTrail:
                 size = path.stat().st_size
             except OSError:
                 return False    # gone, or set aside by another process: the next file is new
-            return size >= self._max_bytes and self._older(self._kept_files).exists()
+            return self._full_at(size)
+
+    def _full_at(self, size: int) -> bool:
+        """Whether a current file of *size* bytes leaves the log full."""
+        return size >= self._max_bytes and self._older(self._kept_files).exists()
 
     @property
     def refusal(self) -> Refusal | None:

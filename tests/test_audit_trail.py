@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import json
+import re
 import stat
 import subprocess
 import sys
@@ -1633,3 +1634,253 @@ def test_a_count_that_cannot_be_read_while_a_file_is_held_is_not_started_again(
     assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
     assert trail.entries[-2].details == {"records": None, "from": None, "to": None}
     assert trail.not_written() is None and trail.verify_integrity() == (True, -1)
+
+
+# -- every call of the system on a record's way ---------------------------------------------------
+
+def at_its_size_with_a_count(path) -> AuditTrail:
+    """The next record moves every file, and writes the count of two records before itself."""
+    trail = at_its_size_with_two_older_files(path)
+    path.with_name("audit-trail.jsonl.unwritten").write_text(json.dumps(
+        {"records": 2, "from": "2026-11-24T00:00:00+00:00", "to": "2026-11-24T00:01:00+00:00"}),
+        encoding="utf-8")
+    return trail
+
+
+def with_a_torn_line(path) -> AuditTrail:
+    """The next record mends a line another process left torn."""
+    trail = small(path)
+    for number in range(3):
+        trail.record("flash", {"n": number})
+    with path.open("ab") as fh:
+        fh.write(b'{"timestamp": "torn')
+    return trail
+
+
+def full_with_a_count(path) -> AuditTrail:
+    trail = small(path)
+    while not trail.full:
+        trail.record("flash")
+    trail.record("flash")
+    return trail
+
+
+C, T = "audit-trail.jsonl", "audit-trail.jsonl.unwritten"
+#: Each call of the system on the way of one record, in the order it is made, and what becomes
+#: of the record when the system refuses that call: "counted" (and the refusal is said),
+#: "written", "written, not known" (the count could not be read, and a record says so), "full"
+#: (counted, as a full log counts), "full, not known", "full, in memory" (the count's file could
+#: not be written).
+WAY = {
+    "making room with a count to write": (at_its_size_with_a_count, [
+        ("stat", C, "counted"), ("stat", C, "counted"),
+        ("read", C, "counted"),                            # is its last line torn
+        ("stat", C, "counted"),                            # its size
+        ("stat", "audit-trail.3.jsonl", "counted"),        # is the last place taken
+        ("stat", C, "counted"), ("read", C, "counted"),    # its last record
+        ("stat", "audit-trail.2.jsonl", "counted"), ("stat", "audit-trail.1.jsonl", "counted"),
+        ("move", "audit-trail.2.jsonl -> audit-trail.3.jsonl", "counted"),
+        ("move", "audit-trail.1.jsonl -> audit-trail.2.jsonl", "counted"),
+        ("move", f"{C} -> audit-trail.1.jsonl", "counted"),
+        ("open", C, "counted"), ("write", C, "counted"),  # the new file's first record
+        ("fsync", C, "written"),
+        ("read", T, "written, not known"),                 # the count
+        ("stat", C, "counted"), ("read", C, "counted"),    # the count's record
+        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written"),
+        ("stat", T, "written"), ("remove", T, "written"),  # the count let go
+        ("stat", C, "counted"), ("read", C, "counted"),    # the record
+        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written")]),
+    "mending a torn line": (with_a_torn_line, [
+        ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
+        ("read", C, "counted"), ("read whole", C, "counted"),
+        ("open", f"{C}.tmp", "counted"), ("fsync", f"{C}.tmp", "counted"),
+        ("move", f"{C}.tmp -> {C}", "counted"),
+        ("chmod", C, "written"),
+        ("stat", C, "counted"),
+        ("read", T, "written, not known"),
+        ("stat", T, "written"), ("remove", T, "written"),
+        ("stat", C, "counted"), ("read", C, "counted"),
+        ("open", C, "counted"), ("write", C, "counted"), ("fsync", C, "written")]),
+    "a full log": (full_with_a_count, [
+        ("stat", C, "counted"), ("stat", C, "counted"), ("read", C, "counted"),
+        ("stat", C, "counted"), ("stat", "audit-trail.2.jsonl", "counted"),
+        ("read", T, "full, not known"),
+        ("open", f"{T}.tmp", "full, in memory"), ("fsync", f"{T}.tmp", "full, in memory"),
+        ("move", f"{T}.tmp -> {T}", "full, in memory")]),
+}
+
+
+def refused(call: str, name: str, kind: str) -> tuple[OSError, bool]:
+    """What the system raises for *call* on *name*, and whether that says the file is held.
+    Another program's hold, as read on this machine: a move away from a held file and its
+    removal carry Windows's number of a sharing violation, a move onto it is "Access is
+    denied", and an open, a read or a write goes through the C runtime, which gives errno 13
+    and no number of Windows's. Elsewhere a hold is EBUSY. The other error is a full disk."""
+    if kind == "other":
+        return OSError(errno.ENOSPC, "There is not enough space on the disk", name), False
+    if sys.platform != "win32":
+        return OSError(errno.EBUSY, "Device or resource busy", name), True
+    if call == "move" and ".tmp" in name.split(" -> ")[0]:
+        return OSError(errno.EACCES, "Access is denied", name, 5), False
+    if call in ("move", "remove", "stat"):
+        return OSError(errno.EACCES, "The process cannot access the file because it is being "
+                       "used by another process", name, 32), True
+    return OSError(errno.EACCES, "Permission denied", name), False
+
+
+class TheSystem:
+    """Stands in for the system under the activity log. It notes, in order, each call made on a
+    file of the log, and refuses the one at *refuse* as the system would."""
+
+    def __init__(self, patch, refuse: tuple[int, str] | None):
+        self.calls: list[tuple[str, str]] = []
+        self.refused: tuple[OSError, bool] | None = None
+        fds: dict[int, str] = {}
+        real_open, real_os_open, real_write = open, audit_trail.os.open, audit_trail.os.write
+        real_fsync, real_replace = audit_trail.os.fsync, audit_trail.os.replace
+        real_chmod, real_unlink = audit_trail.os.chmod, Path.unlink
+        real_read_bytes, real_stat = Path.read_bytes, Path.stat
+
+        def call(kind, name):
+            self.calls.append((kind, re.sub(r"\.tmp\.\d+", ".tmp", name)))
+            if refuse is not None and len(self.calls) - 1 == refuse[0]:
+                self.refused = refused(*self.calls[-1], refuse[1])
+                raise self.refused[0]
+
+        def ours(file) -> bool:
+            return Path(file).name.startswith("audit-trail") and Path(file).suffix != ".lock"
+
+        def fake_open(file, *args, **kwargs):
+            if ours(file):
+                call("read", Path(file).name)
+            return real_open(file, *args, **kwargs)
+
+        def fake_os_open(file, flags, mode=0o777):
+            if not ours(file):
+                return real_os_open(file, flags, mode)
+            call("open", Path(file).name)
+            fd = real_os_open(file, flags, mode)
+            fds[fd] = Path(file).name
+            return fd
+
+        def fake_write(fd, data):
+            if fd in fds:
+                call("write", fds[fd])
+            return real_write(fd, data)
+
+        def fake_fsync(fd):
+            if fd in fds:
+                call("fsync", fds[fd])
+            return real_fsync(fd)
+
+        def fake_replace(source, target):
+            if ours(source):
+                call("move", f"{Path(source).name} -> {Path(target).name}")
+            return real_replace(source, target)
+
+        def fake_chmod(file, mode):
+            if ours(file):
+                call("chmod", Path(file).name)
+            return real_chmod(file, mode)
+
+        def fake_unlink(self, missing_ok=False):
+            if ours(self):
+                call("remove", self.name)
+            return real_unlink(self, missing_ok=missing_ok)
+
+        def fake_read_bytes(self):
+            if ours(self):
+                call("read whole", self.name)
+            return real_read_bytes(self)
+
+        def fake_stat(self, *, follow_symlinks=True):
+            if ours(self):
+                call("stat", self.name)
+            return real_stat(self, follow_symlinks=follow_symlinks)
+
+        patch.setattr(audit_trail, "open", fake_open, raising=False)
+        patch.setattr(audit_trail.os, "open", fake_os_open)
+        patch.setattr(audit_trail.os, "write", fake_write)
+        patch.setattr(audit_trail.os, "fsync", fake_fsync)
+        patch.setattr(audit_trail.os, "replace", fake_replace)
+        patch.setattr(audit_trail.os, "chmod", fake_chmod)
+        patch.setattr(Path, "unlink", fake_unlink)
+        patch.setattr(Path, "read_bytes", fake_read_bytes)
+        patch.setattr(Path, "stat", fake_stat)
+
+
+def accounted(trail) -> tuple[int, bool]:
+    """How many records were tried, as the records in the files and the count say, and whether
+    some of them are an unknown number."""
+    tried, unknown = 0, False
+    counts = [entry.details for entry in trail.entries if entry.action == audit_trail.UNWRITTEN]
+    tried += sum(1 for entry in trail.entries
+                 if entry.action not in (audit_trail.UNWRITTEN, audit_trail.CONTINUED))
+    for counted in [*counts, trail.not_written() or {"records": 0}]:
+        unknown |= counted["records"] is None
+        tried += counted["records"] or 0
+    return tried, unknown
+
+
+def kept_as_they_were(before: dict, now: dict) -> list[str]:
+    """What became of the files a person kept: each stands where it stood with its bytes, or
+    each moved one place along whole, and the current file lost no whole line."""
+    moved = "audit-trail.3.jsonl" in now and "audit-trail.3.jsonl" not in before
+    wrong = []
+    for name, data in before.items():
+        place = ({C: "audit-trail.1.jsonl", "audit-trail.1.jsonl": "audit-trail.2.jsonl",
+                  "audit-trail.2.jsonl": "audit-trail.3.jsonl"}[name] if moved else name)
+        whole = data[:data.rfind(b"\n") + 1] if place == C else data
+        if not now.get(place, b"").startswith(whole) or (place != C and now[place] != data):
+            wrong.append(f"{name} is not kept as {place}")
+    if not moved and set(now) != set(before):
+        wrong.append(f"the files {sorted(before)} became {sorted(now)}")
+    return wrong
+
+
+CASES = [(way, at, kind) for way, (_made, calls) in WAY.items()
+         for at in [None, *range(len(calls))] for kind in ([None] if at is None
+                                                           else ["held", "other"])]
+
+
+@pytest.mark.parametrize("way, at, kind", CASES, ids=[
+    f"{way}, nothing refused" if at is None
+    else f"{way}, {at} {WAY[way][1][at][0]} {WAY[way][1][at][1]}, {kind}"
+    for way, at, kind in CASES])
+def test_a_record_is_written_or_counted_whatever_call_on_its_way_the_system_refuses(
+        path, monkeypatch, way, at, kind):
+    made, calls = WAY[way]
+    trail = made(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    tried, _unknown = accounted(trail)
+
+    with monkeypatch.context() as patch:
+        system = TheSystem(patch, None if at is None else (at, kind))
+        entry = trail.record("flash", {"case": way})
+
+    expected = [(call, name) for call, name, _then in calls]
+    if at is None:
+        assert system.calls == expected, "a call on the way that the sweep does not refuse"
+        return
+    assert system.calls[:at + 1] == expected[:at + 1]
+    then = calls[at][2]
+    error, held = system.refused
+    written = entry.entry_hash in [entry.entry_hash for entry in trail.entries]
+    now, unknown = accounted(trail)
+    assert written is then.startswith("written"), then
+    assert trail.refusal == (Refusal(held, error.strerror) if then == "counted" else None)
+    assert trail.count_not_on_disk() == (error.strerror if then == "full, in memory" else None)
+    if then.endswith("not known"):
+        # Read or not, the count is there no more as a number: it is said as not known.
+        assert unknown and now <= tried + 1
+    else:
+        assert (now, unknown) == (tried + 1, False), "neither written nor counted, or both"
+    assert kept_as_they_were(before, {file.name: file.read_bytes() for file in trail.files()}
+                             ) == []
+    assert not list(path.parent.glob("*.tmp*")), "a temporary file is left"
+
+    trail.record("app_start")
+
+    assert trail.verify_integrity() == (True, -1)
+    again, unknown = accounted(trail)
+    assert again == tried + 2 if not unknown else again <= tried + 2
