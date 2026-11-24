@@ -266,6 +266,14 @@ def test_reading_the_list_starts_nothing_and_records_nothing(rig, monkeypatch):
     assert rig.events == []
 
 
+@pytest.mark.parametrize("method", ["post", "put", "delete"])
+def test_the_list_takes_only_a_read(rig, method):
+    answer = getattr(rig.client, method)("/api/firmware-list", headers={"X-CSRF-Token": "tok"})
+
+    assert answer.status_code == 405
+    assert rig.nothing_left()
+
+
 def test_the_list_takes_no_request_token(rig):
     with rig.client.session_transaction() as sess:
         del sess["csrf"]
