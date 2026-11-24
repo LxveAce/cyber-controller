@@ -20,7 +20,7 @@ def startup(monkeypatch):
 
     def bootstrap():
         events.append("bootstrap")
-        return (manager, *([None] * 7))
+        return (manager, *([None] * 6))
 
     monkeypatch.setattr(app, "_setup_logging", lambda *a: None)
     monkeypatch.setattr(install, "reconcile", lambda: None)

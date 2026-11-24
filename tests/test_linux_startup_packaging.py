@@ -41,7 +41,7 @@ def test_headless_default_never_imports_qt_and_preserves_gate(monkeypatch, allow
     def bootstrap():
         assert events == [("gate", "web")] and allowed
         events.append("bootstrap")
-        return (SimpleNamespace(shutdown=lambda: events.append("shutdown")), *([None] * 7))
+        return (SimpleNamespace(shutdown=lambda: events.append("shutdown")), *([None] * 6))
 
     monkeypatch.setattr(access_gate, "enforce", gate)
     monkeypatch.setattr(entry, "_bootstrap", bootstrap)
