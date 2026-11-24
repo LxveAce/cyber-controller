@@ -11,8 +11,9 @@ in the app's words is the sign-in of the workspace over its socket, and
 tests/test_smoke_window_reads_the_app.py holds it to the app's. The log file has the app's format.
 
 ``SMOKE_FAKE`` picks one way to be wrong: ``nowindow``, ``nosignin``, ``nowebview2``, ``dies``,
-``error``, ``othertitle`` or ``werkzeug``, which writes Werkzeug's line for the page's script, as
-the app wrote it once, and no sign-in.
+``error``, ``othertitle``, ``stranger``, whose window has the app's title after other words, or
+``werkzeug``, which writes Werkzeug's line for the page's script, as the app wrote it once, and no
+sign-in.
 
 When it has done what its case is, it writes ``ready`` into its folder: ``stays`` when it then
 waits to be stopped, as an app whose window works does, and ``ends`` when it then waits for a file
@@ -47,7 +48,7 @@ WS_OVERLAPPEDWINDOW, WS_VISIBLE = 0x00CF0000, 0x10000000
 #: How long it waits to be stopped or let go before it gives up and ends with exit code 8.
 WAITS_AT_MOST = 300.0
 #: The ways to be wrong that end the app once its window has been seen.
-ENDS = {"nosignin", "othertitle"}
+ENDS = {"nosignin", "othertitle", "stranger"}
 
 
 def done(home: Path, ends: bool) -> None:
@@ -82,6 +83,8 @@ def sign_in() -> None:
 def case(title: str, wrong: str, home: Path, workspace: bool) -> None:
     """Show a window titled *title* and write what the workspace in it would, as *wrong* says.
     A chooser has no *workspace*."""
+    if wrong == "stranger":
+        title = "Error in " + title
     if wrong != "nowindow":
         show_window(title)
     if wrong == "error":
