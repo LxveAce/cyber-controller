@@ -108,7 +108,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             return jsonify({"error": "rate limited"}), 429
         if step not in arm_gate.STEPS:
             return jsonify({"error": STEP}), 400
-        code = data.get("code")
+        # A bad code mustn't block disarming, even if the page sends it with every step.
+        code = data.get("code") if step == "confirm" else None
         if step == "confirm" and code in (None, ""):
             return jsonify({"error": TYPE_CODE}), 400
         try:
