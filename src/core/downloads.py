@@ -294,7 +294,7 @@ def kept_for(record: Record, address: str, said: Said) -> bool:
     return record.address == address
 
 
-def _record_of_a_download(name) -> Optional[Record]:
+def kept_as(name) -> Optional[Record]:
     """The record of the download kept as *name*, or None when the store keeps no download of
     that name. A download is a file directly in the store's folder that has a record beside it:
     a record, what is still arriving and a folder of a bundle are none."""
@@ -307,14 +307,14 @@ def _record_of_a_download(name) -> Optional[Record]:
 def kept() -> List[Tuple[str, Record]]:
     """Every download that is kept in the store, by its name, with its record."""
     return [(name, record) for name in os.listdir(folder())
-            if (record := _record_of_a_download(name)) is not None]
+            if (record := kept_as(name)) is not None]
 
 
 def delete(name) -> bool:
     """Remove the download kept as *name* and its record. False when the store keeps no
     download of that name. Raises ``kept_files.NotDeleted`` when the system does not let the
     file go, as Windows does while a tool writes it to a board, and then nothing is removed."""
-    if _record_of_a_download(name) is None:
+    if kept_as(name) is None:
         return False
     return _STORE.delete(name, _RECORD)
 

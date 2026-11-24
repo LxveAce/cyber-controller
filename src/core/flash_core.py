@@ -878,7 +878,9 @@ _downloaded_paths: Dict[str, str] = {}
 
 
 def _path_lock(path: str) -> threading.Lock:
-    """Return a stable per-path lock so concurrent downloads of the same dest serialize."""
+    """Return a stable per-path lock so concurrent downloads of the same dest serialize. On a
+    system that reads a name in any case, a path has one lock however its letters are written."""
+    path = os.path.normcase(path)
     with _cache_locks_guard:
         lk = _cache_path_locks.get(path)
         if lk is None:
@@ -1034,6 +1036,23 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
         return _handed(dest)
 
 
+def delete_download(name: str) -> bool:
+    """Delete the kept download called *name* and its record (``downloads.delete``), under the
+    hold a flash takes on that file while it fetches, checks and copies it. False when the
+    store keeps no download of that name. While a flash holds the file nothing is deleted, and
+    ``kept_files.NotDeleted`` says so."""
+    if downloads.kept_as(name) is None:
+        return False
+    hold = _path_lock(os.path.join(downloads.folder(), name))
+    if not hold.acquire(blocking=False):
+        raise kept_files.NotDeleted(f"{name} is in use by a flash, so it was not deleted. It "
+                                    "can be deleted when the flash is done.")
+    try:
+        return downloads.delete(name)
+    finally:
+        hold.release()
+
+
 class NotInTheArchive(ValueError):
     """An archive holds no member of the name asked for (``download_and_extract``)."""
 
@@ -1062,7 +1081,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     # Serialize on the shared archive path so concurrent flashes never truncate the zip another
     # thread is reading, and reuse an already-extracted member instead of re-truncating out_path
     # (which a concurrent flash's esptool may be mid-read of). See the concurrent-cache note above.
-    with _path_lock(zip_path):
+    # The member is held by its own name too, so that it is not deleted while it is taken out
+    # and copied (``delete_download``).
+    with _path_lock(zip_path), _path_lock(out_path):
         of_build = downloads.said_at(url)
         of_the_build = downloads.Said(firmware=of_build.firmware, release=of_build.release,
                                       build=of_build.build)
