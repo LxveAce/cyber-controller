@@ -12,7 +12,8 @@ token.
 """
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Any, Mapping
 
 from flask import jsonify
 
@@ -35,12 +36,13 @@ def refusal(row: flash_badges.Row, unproven: Any) -> dict[str, Any] | None:
     return answer
 
 
-def register(app, *, requires_auth) -> None:
-    """Add the route to *app*. Everything it needs of the app is handed in."""
+def register(app, *, requires_auth, profiles: Mapping[str, Path]) -> None:
+    """Add the route to *app*. Everything it needs of the app is handed in: *profiles* are the
+    firmware profiles the app read at its start, which its flash route knows."""
 
     @app.route("/api/firmware-list")
     @requires_auth
     def api_firmware_list():
-        listing = flash_badges.rows()
+        listing = flash_badges.rows(paths=profiles)
         return jsonify({"rows": [row.as_dict() for row in listing],
                         "cats": flash_badges.categories(listing)})

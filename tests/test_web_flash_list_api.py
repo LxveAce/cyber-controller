@@ -622,6 +622,28 @@ def test_the_route_goes_past_the_row_exactly_where_the_list_says_it_can_be_flash
     assert len(can) == (26 if tools is _no_tools else 31)
 
 
+def test_the_list_the_older_page_and_the_flash_route_know_the_firmwares_of_the_start(monkeypatch,
+                                                                                    tmp_path):
+    for name in ("bruce.json", "ghost_esp.json"):
+        (tmp_path / name).write_bytes((PROFILES_DIR / name).read_bytes())
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        (tmp_path / "ghost_esp.json").unlink()
+        (tmp_path / "marauder.json").write_bytes((PROFILES_DIR / "marauder.json").read_bytes())
+
+        listed = made.client.get("/api/firmware-list").get_json()
+        page = made.client.get("/flash").get_data(as_text=True)
+        posted = _post(made, port=PORT, profile_id="ESP32 Marauder")
+    finally:
+        made.close()
+
+    assert [(row["name"], row["why"]) for row in listed["rows"]] == [
+        ("Bruce", ""), ("GhostESP", "unreadable")]
+    assert _offered_on_the_older_page(page) == ["Bruce"]
+    assert posted.status_code == 404
+
+
 # -- the older page -----------------------------------------------------------------------------
 
 def _offered_on_the_older_page(page):

@@ -569,7 +569,7 @@ def create_app(
             must_finish=True),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
-    flash_list_api.register(app, requires_auth=requires_auth)
+    flash_list_api.register(app, requires_auth=requires_auth, profiles=profiles)
 
     diagnostics_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
@@ -2380,8 +2380,9 @@ def create_app(
     @requires_auth
     def flash_page():
         ports = device_manager.scan_ports()
-        # Only what the flash route would take: it refuses every row with a reason.
-        offered = [row.name for row in flash_badges.rows() if not row.reason]
+        # Only what the flash route takes from this page, which never sends the word that a row
+        # no board has shown is meant: the route refuses every other row with a reason.
+        offered = [row.name for row in flash_badges.rows(paths=profiles) if not row.reason]
         return render_template("flash.html", ports=ports, profiles=offered)
 
     @app.route("/targets")
