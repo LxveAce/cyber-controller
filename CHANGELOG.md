@@ -249,6 +249,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Flipper Zero RFID Emulate and Bruce SubGHz Replay say that, as sent, the board only prints how to use them, because they need a saved signal or key that the app does not fill in.
 - LxveOS: `evilportal stop` and `badble stop` are sent without a confirmation. Each was read as the attack it stops, and a person was asked to confirm a stop as if it were one.
 - A password in the second or a later line of a target action is left out of the activity log, as one in a single command was. It stayed in the record. Lines recorded before this are still in the log until it is cleared.
+- A password in the lines of a target action or a broadcast is left out of the event the app makes of the run, as it is left out of the activity log. The Cross-Comm tab showed it in its event log and action history.
 
 ## [2.0.1] — 2026-09-04
 
