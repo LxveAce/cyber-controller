@@ -73,6 +73,15 @@ def test_another_st_device_with_the_same_ids_is_not_a_flipper(info):
     assert _guess_board_type(info) is BoardType.UNKNOWN
 
 
+@pytest.mark.parametrize("vid", [ST_VID, 0x2E8A, None], ids=["ST", "another vendor", "none"])
+def test_a_port_with_no_serial_number_at_all_keeps_its_board_type(vid):
+    # As pyserial gives a built-in port on Linux, and many adapters.
+    info = ListPortInfo("/dev/ttyS0", skip_link_detection=True)
+    info.vid = vid
+    assert info.serial_number is None
+    assert _guess_board_type(info) is BoardType.UNKNOWN
+
+
 def test_another_vendors_port_with_such_a_serial_number_is_not_a_flipper():
     info = linux_or_macos("/dev/ttyACM2", "flip_Uhrem", "Raspberry Pi", "Pico")
     info.vid, info.pid = 0x2E8A, 0x000A
