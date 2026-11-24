@@ -428,9 +428,10 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     A control-map node is marked ``"no-cli"`` with no write. Best-effort: never raises on I/O
     trouble.
 
-    *expect* asks for one firmware by a line only it prints: a pair of its name and a check of a
-    whole line. Then only ``help`` is sent, the wait ends when such a line comes or at *timeout*,
-    and that line is the only proof."""
+    *expect* asks for one firmware by a question only it can answer: the firmware's name, the one
+    line to send, and a check of a whole line of the answer. Then only that line is sent, the
+    wait ends when such a line comes or at *timeout*, and that line is the only proof. It is kept
+    as no banner, because it holds what was asked."""
     wrote: list[bool] = []
 
     def counted(put):
@@ -489,9 +490,10 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         return admitted(put)
 
     commands = probe_commands_for(device)
-    until = None
+    expected, until = "", None
     if expect is not None:
-        commands, until = commands[:1], expect[1]
+        expected, question, until = expect
+        commands = [question]
     try:
         for cmd in commands:
             if sent and len(lines) <= written_at[0]:
@@ -536,8 +538,8 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     if expect is None:
         firmware, banner = firmware_proof(answers, device, sent)
     else:
-        banner = next((ln for ln in answers if until(ln)), "")
-        firmware = expect[0] if banner else ""
+        banner = ""
+        firmware = expected if any(until(ln) for ln in answers) else ""
     if firmware and firmware != (getattr(device, "firmware", "") or ""):
         device.firmware = firmware
         try:

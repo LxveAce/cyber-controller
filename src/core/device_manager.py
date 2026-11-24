@@ -205,9 +205,13 @@ class DeviceManager:
     - Managed :class:`SerialConnection` instances per device.
     """
 
-    def __init__(self, *, identify_on_connect: Callable[[], bool] | None = None) -> None:
+    def __init__(self, *, identify_on_connect: Callable[[], bool] | None = None,
+                 probe_word: Callable[[], str] | None = None) -> None:
         # Asked each time the connect probe wants to write to an unknown board.
         self._identify_on_connect = identify_on_connect or identify_on_connect_enabled
+        # Makes the word a Flipper is asked with; the system's randomness unless a test hands
+        # one in.
+        self._probe_word = probe_word
         self._devices: dict[str, Device] = {}  # keyed by port
         self._connections: dict[str, SerialConnection] = {}
         self._conn_owners: dict[str, set[str]] = {}  # port -> UI owners sharing the connection
@@ -968,7 +972,7 @@ class DeviceManager:
                  settle: float = GATE_SETTLE_SECONDS):
         """Ask the board on *port* what it runs. This is the only thing that makes a port
         identified, and it writes to the board: ``help``, and ``status`` once the board has
-        answered, or one framed request for a stream device.
+        answered, one framed request for a stream device, or one word for a Flipper.
 
         The result (a ``HandshakeResult``) keeps three facts apart. ``alive``: something came
         back. ``identified``: a line only that firmware prints came back, on this connection, in
@@ -985,10 +989,13 @@ class DeviceManager:
         A port that is a Flipper Zero's by its USB identity, with no firmware set, is asked as a
         Flipper. Its command line starts only once DTR is high and takes a line only on CR, but
         its USB-UART bridge has the same identity and hands DTR on to a pin. So DTR goes high
-        with the probe's ``help``, sent with CR, and the probe waits *timeout* for the welcome
-        the command line prints when it starts. That welcome alone makes the port a Flipper's,
-        and the line stays high. Otherwise DTR is low again before this returns, and the
-        result's ``note`` is :data:`FLIPPER_SILENT`. RTS is never raised.
+        with the probe's one line: a fresh random word that is no command, sent with CR. The
+        probe waits *timeout* for the command line's own sentence for a line that is no command,
+        whole, with that word in it. That alone makes the port a Flipper's, and the line stays
+        high: a name a board prints from the air cannot hold a word made a moment ago here.
+        Otherwise DTR is low again before this returns, and the result's ``note`` is
+        :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
+        RTS is never raised.
 
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
@@ -1017,7 +1024,12 @@ class DeviceManager:
             ask_flipper = not dev.firmware and dev.board_type is BoardType.FLIPPER_ZERO
         from src.core.handshake import NOT_WRITTEN, probe_device
         from src.protocols import line_ending_for
-        from src.protocols.flipper import is_cli_welcome
+        from src.protocols.flipper import answers, new_word
+
+        expect = None
+        if ask_flipper:
+            word = (self._probe_word or new_word)()
+            expect = ("flipper", word, answers(word))
 
         def admitted(put: Callable[[], Any]) -> Any:
             def write() -> Any:
@@ -1037,7 +1049,7 @@ class DeviceManager:
         try:
             self._admit(port, state, origin, wire)
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
-                                  expect=("flipper", is_cli_welcome) if ask_flipper else None)
+                                  expect=expect)
             with self._lock:
                 if (self._probe_tokens.get(port) is not token
                         or self._devices.get(port) is not dev

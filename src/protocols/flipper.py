@@ -18,6 +18,9 @@ Example serial lines:
 from __future__ import annotations
 
 import re
+import secrets
+import string
+from collections.abc import Callable
 
 from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
@@ -81,16 +84,30 @@ _RE_POWER = re.compile(
 )
 
 
-# The line the command line prints by itself when it starts, which it does when DTR goes high:
-# on firmware 1.2.0, from 1.3 on, and on Momentum, Unleashed and RogueMaster alike. From 1.3 on a
-# colour code comes first.
-_CLI_WELCOME = re.compile(r"(?:\x1b\[[0-9;]*m)*Welcome to Flipper Zero Command Line Interface!")
+#: A probe's word: small letters, which every firmware gives back unchanged in its sentence for a
+#: line that is no command, and enough of them that nobody guesses one within a probe's wait.
+_WORD_LETTERS = string.ascii_lowercase
+_WORD_LENGTH = 20
+
+# What the command line prints, as a whole line, for a line that is no command. From 1.3 on in
+# red, and on Momentum and RogueMaster with a command's name near it. Up to 1.2.0 the bell goes
+# out first, while the sentence waits for the line end of the prompt.
+_NOT_A_COMMAND = (
+    r"(?:\x1b\[[0-9;]*m)*could not find command `{word}`, (?:try `help`|did you mean `[^`]*`\? "
+    r"Use `help` to list all available commands)(?:\x1b\[[0-9;]*m)*"
+    r"|\x07`{word}` command not found, use `help` or `\?` to list all available commands")
 
 
-def is_cli_welcome(line: str) -> bool:
-    """Whether *line* is, whole, the welcome of a Flipper's command line. It is held to the whole
-    line because a board prints names other people choose, and a name can hold these words."""
-    return _CLI_WELCOME.fullmatch(line) is not None
+def new_word() -> str:
+    """A fresh word for a probe, from the system's own source of randomness."""
+    return "".join(secrets.choice(_WORD_LETTERS) for _ in range(_WORD_LENGTH))
+
+
+def answers(word: str) -> Callable[[str], bool]:
+    """A check of a whole line: whether it is the command line's own sentence for *word*, a line
+    that is no command. Only a Flipper that read *word* a moment ago prints that."""
+    pattern = re.compile(_NOT_A_COMMAND.format(word=re.escape(word)))
+    return lambda line: pattern.fullmatch(line) is not None
 
 
 class FlipperProtocol(BaseProtocol):
