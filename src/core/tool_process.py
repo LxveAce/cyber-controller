@@ -185,8 +185,9 @@ class _Tree:
                 self._job = _job_holding(self.process.pid)
             self.output = self.process.stdout.fileno()
             os.set_blocking(self.output, False)
-        except OSError:
-            # A tool the app could not hold is not left to run where it cannot be ended.
+        except BaseException:
+            # A tool the app could not hold is not left to run where it cannot be ended, also
+            # when an interrupt came between its start and the hold.
             self.process.kill()
             self.process.wait()
             self.close()
@@ -308,7 +309,8 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     What is left of the tool when its run is over is ended too: what it started that still
     holds its output open after it ended, and the whole tree when *on_line* raises. The error
     is then raised on. A tool that could not be started, whatever the system's reason, answers
-    ``NOT_STARTED`` after a line with that reason.
+    ``NOT_STARTED`` after a line with that reason. An interrupt that comes before the app holds
+    the tool ends the tool, and is raised on.
     """
     names = _as_names(argv)
 

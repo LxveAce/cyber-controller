@@ -281,6 +281,29 @@ def test_a_tool_the_app_could_not_put_in_a_job_is_ended_and_was_not_started(boun
                 if held in " ".join(process.cmdline())], "it is not left running"
 
 
+def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_raised_on(
+        bounded, monkeypatch):
+    """An interrupt between the start of a tool and the app's hold on it left the tool running
+    where the app could not end it with what it started."""
+    held = "a tool an interrupt kept from being held"
+
+    def interrupted(output, blocking):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tool_process.os, "set_blocking", interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bounded(lambda: flash_core._run_stream(tool(f"# {held}\n" + SLEEPS),
+                                                   bounded.lines.append))
+        left = [process for process in psutil.Process().children(recursive=True)
+                if held in " ".join(process.cmdline())]
+        assert left == [], "it is not left running"
+    finally:
+        for process in psutil.Process().children(recursive=True):
+            if held in " ".join(process.cmdline()):
+                process.kill()
+
+
 @windows_only
 def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, monkeypatch):
     """A question to the job that failed was read as a job with nothing running in it, so the
