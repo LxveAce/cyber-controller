@@ -13,16 +13,33 @@ build it has none. Every route asks for it when it is called and says so when th
 """
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Callable
 
 from flask import jsonify, request
 
-from src.core.broadcast import BROADCAST_ACTIONS, BroadcastPlan
+from src.core import safety
+from src.core.broadcast import (
+    AT_GATE,
+    BROADCAST_ACTIONS,
+    BroadcastPlan,
+    BroadcastResult,
+    BroadcastVerb,
+)
+from src.core.device_manager import Origin
 
 #: The most boards a request names.
 MAX_PORTS = 64
+#: The intents a request may name, by their verb.
+INTENTS = {verb.value: verb for verb in BROADCAST_ACTIONS}
 
 NO_HUB = "The device layer is not running in this window."
+VERB = "verb must be one of: " + ", ".join(INTENTS)
+SIGNATURE = "signature is required: the one the list of intents gave"
+CHANGED = ("What would be sent changed since you looked: a board came or went, or its firmware "
+           "changed. Nothing was sent. Look again.")
+NONE_READY = "No connected board can do this. Nothing was sent."
+ASK = "This intent transmits. Confirm authorized use to send it."
 
 
 def ports_wrong(ports: Any, known_port: Callable[[str], bool]) -> str:
@@ -38,6 +55,36 @@ def ports_wrong(ports: Any, known_port: Callable[[str], bool]) -> str:
     return ""
 
 
+def send_wrong(data: dict, known_port: Callable[[str], bool]) -> str:
+    """What is wrong with the fields of a request to send an intent, or ``""``. Every intent
+    but STOP ALL is sent only with the signature of the plan the person was shown."""
+    verb = data.get("verb")
+    if not isinstance(verb, str) or verb not in INTENTS:
+        return VERB
+    if "ports" in data:
+        wrong = ports_wrong(data["ports"], known_port)
+        if wrong:
+            return wrong
+    if INTENTS[verb] is not BroadcastVerb.STOP_ALL and not isinstance(data.get("signature"), str):
+        return SIGNATURE
+    return ""
+
+
+def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
+    """What became of *plan*, with each board's account in *results*."""
+    counts = Counter(result.status for result in results)
+    return {
+        "verb": plan.action.verb.value, "label": plan.action.label,
+        "sent": counts["sent"], "failed": counts["failed"], "unknown": counts["unknown"],
+        "skipped": len(plan.skipped) + counts["skipped"],
+        "results": [{"port": result.port, "firmware": result.firmware, "lines": list(board.lines),
+                     "status": result.status, "written": result.written, "of": result.of,
+                     "detail": result.detail}
+                    for board, result in zip(plan.concrete, results)],
+        "skipped_boards": plan.to_dict()["skipped"],
+    }
+
+
 def _intent(plan: BroadcastPlan) -> dict:
     return {"verb": plan.action.verb.value, "label": plan.action.label,
             "category": plan.action.category.value, "description": plan.action.description,
@@ -50,7 +97,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *hub* gives the
-    device layer, or ``None``. *known_port* says whether the app knows a port."""
+    device layer, or ``None``. *audit_command* records what went to a board, without a password
+    in it. *limited* says whether a request is over the limit that typed commands share, and
+    *known_port* whether the app knows a port. *confirmed* reads the consent of a request and
+    *confirm_body* says what is asked, as every web send does."""
 
     @app.route("/api/broadcast/intents")
     @requires_auth
@@ -65,3 +115,36 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if found is None:
             return jsonify({"error": NO_HUB}), 503
         return jsonify([_intent(found.broadcast.plan(verb, ports)) for verb in BROADCAST_ACTIONS])
+
+    @app.route("/api/broadcast/intent", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_broadcast_intent():
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = body()
+        wrong = send_wrong(data, known_port)
+        if wrong:
+            return jsonify({"error": wrong}), 400
+        found = hub()
+        if found is None:
+            return jsonify({"error": NO_HUB}), 503
+        verb = INTENTS[data["verb"]]
+        stop = verb is BroadcastVerb.STOP_ALL
+        # Made again for this request: the lines go only to the connections it was made on.
+        plan = found.broadcast.plan(verb, data.get("ports"))
+        gated = [port for port, _firmware, why in plan.skipped if why == AT_GATE]
+        if gated and not stop:
+            return jsonify({
+                "error": f"{', '.join(gated)} is waiting at its Dead Man's Switch prompt. "
+                         "Nothing was sent to any board. Unlock it or leave it out.",
+                "gated": True, "ports": gated}), 409
+        if not stop and plan.signature != data["signature"]:
+            return jsonify({"error": CHANGED}), 409
+        if not plan.concrete:
+            return jsonify({"error": NONE_READY, "skipped": plan.to_dict()["skipped"]}), 409
+        danger = plan.worst_danger
+        if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
+            return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
+        results = found.broadcast.dispatch(plan, confirmed=True, origin=Origin.PERSON)
+        return jsonify(_sent(plan, results))

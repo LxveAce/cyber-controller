@@ -119,23 +119,29 @@ class BroadcastPlan:
         return hashlib.sha256(
             json.dumps([self.action.verb.value, boards]).encode("utf-8")).hexdigest()
 
-    def to_dict(self) -> dict[str, Any]:
-        """The plan as a page shows it before anything is sent. *words* are what a person is
-        asked with, naming every board's lines, and are empty when the plan is safe."""
-        from src.core import safety
+    @property
+    def to_send(self) -> str:
+        """The intent's label and each board's lines, as a person is asked about them, with
+        what the lines do that they do not say."""
         from src.protocols import resolve_protocol_name
-        danger = self.worst_danger
         to_send = "\n".join([self.action.label, *(
             f"{c.port} ({c.firmware}): {' ; '.join(c.lines)}" for c in self.concrete)])
         if any(resolve_protocol_name(c.firmware) == "marauder" and "select -a all" in c.pre_commands
                for c in self.concrete):
             to_send += "\n\n" + _MARAUDER_SELECT_ALL
+        return to_send
+
+    def to_dict(self) -> dict[str, Any]:
+        """The plan as a page shows it before anything is sent. *words* are what a person is
+        asked with, naming every board's lines, and are empty when the plan is safe."""
+        from src.core import safety
+        danger = self.worst_danger
         return {
             "verb": self.action.verb.value,
             "label": self.action.label,
             "category": self.action.category.value,
             "danger": danger,
-            "words": safety.lab_only_warning_text(to_send, danger) if danger else "",
+            "words": safety.lab_only_warning_text(self.to_send, danger) if danger else "",
             "boards": [{"port": c.port, "firmware": c.firmware, "lines": list(c.lines),
                         "danger": c.danger} for c in self.concrete],
             "skipped": [{"port": port, "firmware": firmware, "reason": reason}
@@ -158,6 +164,9 @@ class BroadcastResult:
     written: int = 0
     of: int = 0
 
+
+#: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
+AT_GATE = "waiting at its Dead Man's Switch prompt"
 
 #: How long a broadcast waits for every board's lines before it gives its account, in all.
 #: STOP ALL first waits as long again for a port that another action holds.
@@ -308,7 +317,7 @@ class BroadcastEngine:
         if self._busy is not None and self._busy(port):
             return "busy with a flash"
         if self._dm.gate(port) is not None:
-            return "waiting at its Dead Man's Switch prompt"
+            return AT_GATE
         if binding is None:
             return "no live connection"
         return ""

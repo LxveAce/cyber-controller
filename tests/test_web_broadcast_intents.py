@@ -6,12 +6,15 @@ connection its plan was made on, and only once the person has seen what would go
 """
 from __future__ import annotations
 
+import threading
+import types
+
 import pytest
 
 pytest.importorskip("flask")
 
+from src.core import broadcast, safety
 from src.core import device_manager as dm_module
-from src.core import safety
 from src.core.broadcast import BROADCAST_ACTIONS, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
@@ -20,7 +23,7 @@ from src.core.flash_engine import FlashEngine
 from src.models.device import Device
 from src.ui.web import app as webapp
 from tests.ports import identified
-from tests.test_web_send_gate import FakeSerial
+from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
 from tests.test_web_target_actions import Workspace, _creds, clock, safety_settings  # noqa: F401
 
 
@@ -197,3 +200,401 @@ def test_a_window_with_no_device_layer_says_so_for_the_intents(ws):
 
     assert (answer.status_code, answer.get_json()) == (
         503, {"error": "The device layer is not running in this window."})
+
+
+# -- sending one ------------------------------------------------------------------------------
+
+def shown(ws, verb, **query):
+    """The signature of *verb*'s plan, as the list of intents gave it."""
+    return intents(ws, **query)[verb]["signature"]
+
+
+def send(ws, verb, **fields):
+    return ws.post("/api/broadcast/intent", {"verb": verb, **fields})
+
+
+def test_an_intent_goes_to_each_board_that_can_do_it_in_its_own_lines(ws):
+    marauder, flipper = marauder_and_flipper(ws)
+
+    answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {
+        "verb": "find_aps", "label": "Find APs", "sent": 1, "failed": 0, "unknown": 0,
+        "skipped": 1,
+        "results": [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
+                     "status": "sent", "written": 1, "of": 1, "detail": ""}],
+        "skipped_boards": [{"port": "COM8", "firmware": "flipper",
+                            "reason": "unsupported by this firmware"}]}
+    assert (marauder.wire, flipper.wire) == (["scanall\n"], [])
+
+
+def test_a_flipper_is_sent_its_lines_with_its_own_terminator(ws):
+    marauder, flipper = marauder_and_flipper(ws)
+
+    answer = send(ws, "subghz_scan", signature=shown(ws, "subghz_scan"))
+
+    assert answer.status_code == 200
+    assert (marauder.wire, flipper.wire) == ([], ["subghz rx\r"])
+
+
+DEAUTH_WIRE = ["select -a all\n", "attack -t deauth\n"]
+
+
+def test_an_intent_that_transmits_asks_first_naming_every_line_and_sends_nothing(ws):
+    marauder, flipper = marauder_and_flipper(ws)
+    listed = intents(ws)["deauth_all"]
+
+    answer = send(ws, "deauth_all", signature=listed["signature"])
+
+    assert answer.status_code == 403
+    assert answer.get_json() == {
+        "error": "This intent transmits. Confirm authorized use to send it.",
+        "needs_confirm": True, "danger": "lab-only", "label": listed["plan"]["words"]}
+    assert "COM7 (marauder): select -a all ; attack -t deauth" in answer.get_json()["label"]
+    assert (marauder.wire, flipper.wire) == ([], [])
+
+
+@pytest.mark.parametrize("word", ["confirm", "consent"])
+def test_an_intent_that_transmits_goes_once_it_is_confirmed(ws, word):
+    marauder, flipper = marauder_and_flipper(ws)
+
+    answer = send(ws, "deauth_all", signature=shown(ws, "deauth_all"), **{word: True})
+
+    assert answer.status_code == 200
+    assert answer.get_json()["results"][0]["status"] == "sent"
+    assert (marauder.wire, flipper.wire) == (DEAUTH_WIRE, [])
+
+
+@pytest.mark.parametrize("said", ["true", 1, "yes"])
+def test_only_a_literal_true_confirms_an_intent(ws, said):
+    marauder, _flipper = marauder_and_flipper(ws)
+
+    answer = send(ws, "deauth_all", signature=shown(ws, "deauth_all"), confirm=said,
+                  consent=said)
+
+    assert answer.status_code == 403
+    assert marauder.wire == []
+
+
+@pytest.mark.parametrize("confirm, suppress, acknowledged, asked", [
+    (True, False, False, True),
+    (True, False, True, True),
+    (True, True, False, True),
+    (True, True, True, False),
+    (False, False, False, False),
+    (False, False, True, False),
+    (False, True, False, False),
+    (False, True, True, False),
+], ids=lambda value: {True: "on", False: "off"}.get(value, value))
+def test_the_safety_settings_and_the_notice_decide_for_an_intent_as_for_a_typed_command(
+        ws, safety_settings, confirm, suppress, acknowledged, asked):  # noqa: F811
+    # Suppressing every warning takes effect only once the one-time notice is acknowledged.
+    marauder = ws.board()
+    ws.start()
+    signature = shown(ws, "deauth_all")
+    safety_settings(confirm=confirm, suppress=suppress, acknowledged=acknowledged)
+
+    intent = send(ws, "deauth_all", signature=signature)
+    typed = ws.post("/api/command", {"port": "COM7", "command": "attack -t deauth"})
+
+    assert (intent.status_code, typed.status_code) == ((403, 403) if asked else (200, 200))
+    assert marauder.wire == ([] if asked else [*DEAUTH_WIRE, "attack -t deauth\n"])
+
+
+CHANGED = ("What would be sent changed since you looked: a board came or went, or its firmware "
+           "changed. Nothing was sent. Look again.")
+
+
+def test_a_board_that_came_since_the_intents_were_shown_stops_the_intent(ws):
+    com7 = ws.board("COM7")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    com8 = ws.board("COM8")
+
+    answer = send(ws, "find_aps", signature=signature)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": CHANGED})
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_a_board_replaced_on_its_port_since_the_intents_were_shown_stops_the_intent(ws):
+    before = ws.board("COM7")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    ws.dm.close_connection("COM7")
+    after = ws.dm.open_connection("COM7", owner="web")
+    identified(ws.dm, "COM7")
+
+    answer = send(ws, "find_aps", signature=signature)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": CHANGED})
+    assert (before.wire, after.wire) == ([], [])
+
+
+def test_a_board_whose_firmware_changed_since_the_intents_were_shown_stops_the_intent(ws):
+    conn = ws.board("COM7")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    ws.dm.set_firmware("COM7", "ghost-esp")
+
+    answer = send(ws, "find_aps", signature=signature)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": CHANGED})
+    assert conn.wire == []
+
+
+def test_the_signature_of_every_board_does_not_send_to_fewer(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+
+    answer = send(ws, "find_aps", ports=["COM8"], signature=shown(ws, "find_aps"))
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": CHANGED})
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_ports_names_the_only_boards_an_intent_goes_to(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+
+    answer = send(ws, "find_aps", ports=["COM8"], signature=shown(ws, "find_aps", ports="COM8"))
+
+    assert answer.status_code == 200
+    assert [result["port"] for result in answer.get_json()["results"]] == ["COM8"]
+    assert (com7.wire, com8.wire) == ([], ["scanall\n"])
+
+
+def test_stop_all_asks_for_no_signature(ws):
+    marauder, flipper = marauder_and_flipper(ws)
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    assert (answer.get_json()["sent"], answer.get_json()["skipped"]) == (1, 1)
+    assert (marauder.wire, flipper.wire) == (["stopscan\n"], [])
+
+
+GATED = ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent to any board. "
+         "Unlock it or leave it out.")
+
+
+def test_a_board_at_its_prompt_stops_an_intent_for_every_board(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    com8.emit(PROMPT_LINE)
+
+    answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert (answer.status_code, answer.get_json()) == (
+        409, {"error": GATED, "gated": True, "ports": ["COM8"]})
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_stop_all_leaves_a_board_at_its_prompt_out_and_stops_the_others(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    com8.emit(PROMPT_LINE)
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    assert answer.get_json()["skipped_boards"] == [
+        {"port": "COM8", "firmware": "marauder", "reason": "waiting at its Dead Man's Switch prompt"}]
+    assert (com7.wire, com8.wire) == (["stopscan\n"], [])
+
+
+def test_a_board_busy_with_a_flash_is_left_out_by_name_and_the_others_are_sent(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+
+    with ws.engine._port_guard("COM8"):
+        answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert answer.status_code == 200
+    assert answer.get_json()["skipped_boards"] == [
+        {"port": "COM8", "firmware": "marauder", "reason": "busy with a flash"}]
+    assert (com7.wire, com8.wire) == (["scanall\n"], [])
+
+
+def test_a_board_running_another_action_is_skipped_and_counted(ws):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        answer = send(ws, "find_aps", signature=signature)
+
+    body = answer.get_json()
+    assert (answer.status_code, body["sent"], body["skipped"]) == (200, 0, 1)
+    assert body["results"] == [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
+                                "status": "skipped", "written": 0, "of": 1,
+                                "detail": "running another action"}]
+    assert conn.wire == []
+
+
+NONE_READY = "No connected board can do this. Nothing was sent."
+
+
+def test_with_no_board_that_can_do_an_intent_nothing_is_sent(ws):
+    flipper = ws.board("COM8", "flipper")
+    ws.start()
+
+    answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": NONE_READY,
+        "skipped": [{"port": "COM8", "firmware": "flipper",
+                     "reason": "unsupported by this firmware"}]})
+    assert flipper.wire == []
+
+
+def test_stop_all_with_no_board_connected_says_nothing_was_sent(ws):
+    ws.start()
+
+    answer = send(ws, "stop_all")
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": NONE_READY, "skipped": []})
+
+
+def test_stop_all_ends_what_an_lxveos_board_runs_and_disarms_it_without_asking(ws):
+    conn = ws.board("COM9", "lxveos")
+    ws.start()
+
+    answer = send(ws, "stop_all")
+
+    assert answer.status_code == 200
+    assert conn.wire == ["evilportal stop\n", "badble stop\n", "disarm\n"]
+
+
+def test_find_aps_turns_an_lxveos_board_s_bridge_on_before_it_scans(ws):
+    conn = ws.board("COM9", "lxveos")
+    ws.start()
+
+    answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
+
+    assert answer.status_code == 200
+    assert conn.wire == ["bridge on\n", "scan\n"]
+
+
+def test_a_board_whose_write_does_not_end_in_time_is_said_to_be_not_known(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    release, started = hold_writes(conn, monkeypatch)
+    # The broadcast gives its account at once: the write it waits for cannot end before.
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    try:
+        answer = send(ws, "find_aps", signature=signature)
+    finally:
+        release.set()
+        for thread in started:
+            thread.join()
+
+    body = answer.get_json()
+    assert (answer.status_code, body["sent"], body["unknown"]) == (200, 0, 1)
+    [result] = body["results"]
+    assert (result["status"], result["written"], result["of"]) == ("unknown", 0, 1)
+    assert "may still reach the board" in result["detail"]
+    assert conn.wire == ["scanall\n"], "the write went on after the answer, and once"
+
+
+def hold_writes(conn, monkeypatch):
+    """Every write to *conn* waits until the test lets it go. Gives the event that lets the
+    writes go and the list of the threads the broadcast starts, to be joined."""
+    release, started = threading.Event(), []
+    original = conn.write
+
+    def write(text):
+        release.wait()
+        original(text)
+    conn.write = write
+
+    class Started(threading.Thread):
+        def start(self):
+            started.append(self)
+            super().start()
+    monkeypatch.setattr(broadcast, "threading",
+                        types.SimpleNamespace(Thread=Started, Lock=threading.Lock))
+    return release, started
+
+
+VERB = ("verb must be one of: find_aps, scan_stations, ble_scan, subghz_scan, "
+        "capture_handshakes, deauth_all, beacon_spam, ble_spam, stop_all")
+PORTS = "ports must be a list of port names"
+SIGNATURE = "signature is required: the one the list of intents gave"
+
+
+@pytest.mark.parametrize("fields, said", [
+    ({"verb": "jam_everything"}, VERB),
+    ({"verb": "custom", "signature": "x"}, VERB),
+    ({"verb": "mesh_relay", "signature": "x"}, VERB),
+    ({"verb": None}, VERB),
+    ({"verb": ["find_aps"]}, VERB),
+    ({"verb": "find_aps", "signature": "x", "ports": "COM7"}, PORTS),
+    ({"verb": "find_aps", "signature": "x", "ports": None}, PORTS),
+    ({"verb": "find_aps", "signature": "x", "ports": []}, PORTS),
+    ({"verb": "find_aps", "signature": "x", "ports": ["COM7", 7]}, PORTS),
+    ({"verb": "find_aps", "signature": "x", "ports": ["COM7", ""]}, PORTS),
+    ({"verb": "find_aps", "signature": "x", "ports": ["COM99"]},
+     "ports names a port the app does not know: COM99"),
+    ({"verb": "find_aps", "signature": "x", "ports": ["COM7"] * 65},
+     "ports names more than 64 boards"),
+    ({"verb": "find_aps"}, SIGNATURE),
+    ({"verb": "find_aps", "signature": 7}, SIGNATURE),
+], ids=["an unknown verb", "a raw command", "a verb with no button", "no verb", "a list for a verb",
+        "text for ports", "null for ports", "no ports", "a number among the ports",
+        "an empty port name", "an unknown port", "one port too many", "no signature",
+        "a number for a signature"])
+def test_a_field_missing_or_of_the_wrong_kind_is_named(ws, fields, said):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.post("/api/broadcast/intent", {**fields, "confirm": True})
+
+    assert (answer.status_code, answer.get_json()) == (400, {"error": said})
+    assert conn.wire == []
+
+
+def test_ports_up_to_the_most_taken_are_sent_to(ws):
+    conn = ws.board()
+    ws.start()
+    ports = ["COM7"] * 64
+
+    answer = send(ws, "find_aps", ports=ports, signature=shown(ws, "find_aps", ports="COM7"))
+
+    assert answer.status_code == 200
+    assert conn.wire == ["scanall\n"]
+
+
+def test_an_intent_needs_the_page_s_token(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.client.post("/api/broadcast/intent", json={"verb": "stop_all"})
+
+    assert answer.status_code == 403
+    assert conn.wire == []
+
+
+def test_an_intent_is_sent_only_for_a_session_that_signed_in(ws):
+    conn = ws.board()
+    ws.start()
+
+    answer = ws.app.test_client().post("/api/broadcast/intent", headers=HDR,
+                                       json={"verb": "stop_all"})
+
+    assert answer.status_code == 401
+    assert conn.wire == []
+
+
+def test_an_intent_in_a_window_with_no_device_layer_says_so(ws):
+    conn = ws.board()
+    ws.start(hub=False)
+
+    answer = send(ws, "stop_all")
+
+    assert (answer.status_code, answer.get_json()) == (
+        503, {"error": "The device layer is not running in this window."})
+    assert conn.wire == []
