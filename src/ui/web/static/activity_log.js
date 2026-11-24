@@ -222,6 +222,7 @@
     activity_log_file_deleted: d => "Deleted the older activity log file" + named(d.name) +
       (count(d.records) === null ? "" : ", with " + many(d.records, "record")) + ".",
     wordlist_delete: d => "Deleted the wordlist" + named(d.name) + ".",
+    log_file_delete: d => "Deleted the log file" + named(d.name) + ".",
   };
 
   function sent(d, how) {

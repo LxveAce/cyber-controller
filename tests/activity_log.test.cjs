@@ -533,3 +533,7 @@ test('a target action says what ran where, what went, and how far a run that was
 test('a wordlist that is deleted has its words', () => {
   assert.equal(says('wordlist_delete', { name: 'rockyou.txt' }), 'Deleted the wordlist rockyou.txt.');
 });
+
+test('a log file that is deleted has its words', () => {
+  assert.equal(says('log_file_delete', { name: 'cyber-controller-1.log' }), 'Deleted the log file cyber-controller-1.log.');
+});

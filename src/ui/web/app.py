@@ -67,6 +67,7 @@ from src.ui.web import activity_api
 from src.ui.web import board_api
 from src.ui.web import firmware_files_api
 from src.ui.web import gate_api
+from src.ui.web import logs_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
 from src.ui.web import mesh_status_api
@@ -635,6 +636,8 @@ def create_app(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf,
         trail=audit if isinstance(audit, AuditTrail) else None,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    logs_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit)
 
     # ── async "Get tools" job service (owner-bound, polling) ──────────────────────────────────────────
     # One shared registry per app instance; a process-local HMAC key so the owner discriminator never
