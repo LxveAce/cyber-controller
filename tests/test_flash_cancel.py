@@ -311,6 +311,58 @@ def test_a_stop_is_set_in_one_step_with_the_look_at_the_mark(how):
                                        (held_off, [True], [(True, False)])]
 
 
+def test_the_work_noted_for_a_thread_is_that_threads_alone():
+    """Shared worker state could cancel the wrong port or leave a write unprotected."""
+    engine = FlashEngine()
+    step = {name: threading.Event() for name in (
+        "in 1", "in 2", "marked", "cancelled", "seen 1", "seen 2", "seen", "out")}
+    seen = {}
+
+    def first():
+        with engine._port_guard("COM1", "flash", "11111111"):
+            step["in 1"].set()
+            step["in 2"].wait(HANG)
+            engine._writing()
+            step["marked"].set()
+            step["cancelled"].wait(HANG)
+            seen["COM1"] = tool_process.stop_asked()
+            step["seen 1"].set()
+            step["out"].wait(HANG)
+
+    def second():
+        step["in 1"].wait(HANG)
+        with engine._port_guard("COM2", "backup", "22222222"):
+            step["in 2"].set()
+            step["cancelled"].wait(HANG)
+            seen["COM2"] = tool_process.stop_asked()
+            step["seen 2"].set()
+            step["out"].wait(HANG)
+
+    def with_no_work():
+        step["cancelled"].wait(HANG)
+        seen["no work"] = (tool_process.stop_asked(), engine._writing())
+        step["seen"].set()
+
+    threads = [threading.Thread(target=run, daemon=True) for run in (first, second, with_no_work)]
+    for thread in threads:
+        thread.start()
+    assert step["marked"].wait(HANG)
+
+    answers = [engine.cancel("COM2")]
+    step["cancelled"].set()
+    for name in ("seen 1", "seen 2", "seen"):
+        assert step[name].wait(HANG)
+    answers.append(engine.cancel("COM1"))
+    writing = {port: engine._busy_ports[port].writing for port in ("COM1", "COM2")}
+    step["out"].set()
+    for thread in threads:
+        thread.join(HANG)
+
+    assert answers == ["asked", "confirm"]
+    assert seen == {"COM1": False, "COM2": True, "no work": (False, True)}
+    assert writing == {"COM1": True, "COM2": False}
+
+
 CANCELLED = "Cancelled. Nothing was written."
 #: How a run of ``Esptool`` ends besides with a code of its own: the work is cancelled while
 #: the tool runs, or just as the tool has ended by itself.
