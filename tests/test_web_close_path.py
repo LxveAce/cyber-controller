@@ -15,7 +15,6 @@ import sys
 import threading
 import time
 import types
-from pathlib import Path
 
 import pytest
 import werkzeug.serving
@@ -175,7 +174,9 @@ def start_flash(open_desktop, monkeypatch):
         finished.set()
         return FlashOutcome(True)
 
-    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": Path("synthetic.json")})
+    # A file the firmware list reads: the flash route refuses a profile it cannot read.
+    readable = webapp.flash_badges.PROFILES_DIR / "bruce.json"
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": readable})
     live = open_desktop()
     monkeypatch.setattr(live.engine, "load_profile", lambda _path: types.SimpleNamespace())
     monkeypatch.setattr(live.engine, "flash_outcome", flash)
