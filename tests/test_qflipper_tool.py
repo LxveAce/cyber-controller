@@ -181,6 +181,26 @@ def test_atomic_promote_creates_and_replaces(tmp_path):
     assert not any(n.startswith("1.3.3.old") for n in os.listdir(str(d)))
 
 
+@pytest.mark.parametrize("name, can", [("nt", True), ("posix", False), ("java", False)])
+def test_qflipper_can_be_fetched_on_windows_only(monkeypatch, name, can):
+    with monkeypatch.context() as system:
+        system.setattr(q.os, "name", name)
+        answer = q.can_provision()
+
+    assert answer is can
+
+
+def test_the_fetch_of_qflipper_refuses_where_it_says_it_cannot_fetch(tmp_path, monkeypatch):
+    monkeypatch.setattr(q.os, "name", "nt")
+    monkeypatch.setattr(q, "can_provision", lambda: False)
+    monkeypatch.setattr(q, "_resolve_portable", lambda *_a, **_k: pytest.fail("fetched"))
+    d = tmp_path / "qflipper"
+
+    with pytest.raises(RuntimeError, match="only on Windows"):
+        q.provision_qflipper(directory=str(d))
+    assert not d.exists()
+
+
 def test_provision_qflipper_failure_keeps_existing_install(tmp_path, monkeypatch):
     d = str(tmp_path / "qflipper")
     os.makedirs(os.path.join(d, "1.3.3"))

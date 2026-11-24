@@ -234,6 +234,7 @@ def test_a_flipper_firmware_flashes_where_the_app_is_set_to_fetch_qflipper(monke
 
     monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: True)
     monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
+    monkeypatch.setattr(qflipper_tool, "can_provision", lambda: True)
     made = _Rig(monkeypatch, _no_tools)
     try:
         listed = made.client.get("/api/firmware-list").get_json()["rows"]
@@ -256,6 +257,28 @@ def test_a_flipper_firmware_flashes_where_the_app_is_set_to_fetch_qflipper(monke
         assert all((row["why"], row["tool_found"]) == ("no tool", False) for row in flippers)
         assert [answer.get_json()["why"] for answer in answers] == ["no tool"] * 3
         assert made.nothing_left()
+
+
+@pytest.mark.parametrize("word", [{}, {"unproven": True}], ids=["without the word", "with it"])
+def test_a_flipper_firmware_is_refused_where_qflipper_cannot_be_fetched(monkeypatch, unlimited,
+                                                                       word):
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+    # A computer that is not Windows, where the app cannot fetch qFlipper.
+    monkeypatch.setattr(qflipper_tool, "can_provision", lambda: False)
+    made = _Rig(monkeypatch, _no_tools)
+    try:
+        flippers = [row for row in made.client.get("/api/firmware-list").get_json()["rows"]
+                    if row["backend"] == "qflipper"]
+        answers = [_post(made, port=PORT, profile_id=row["name"], **word) for row in flippers]
+    finally:
+        made.close()
+
+    assert len(flippers) == 3
+    assert all((row["reason"], row["why"], row["tool_found"]) == (
+        flash_badges.NO_QFLIPPER, "no tool", False) for row in flippers)
+    assert [(answer.status_code, answer.get_json()) for answer in answers] == [
+        (409, {"error": flash_badges.NO_QFLIPPER, "why": "no tool", "key": ""})] * 3
+    assert made.nothing_left()
 
 
 def test_reading_the_list_starts_nothing_and_records_nothing(rig, monkeypatch):

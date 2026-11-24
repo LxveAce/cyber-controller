@@ -1892,18 +1892,27 @@ def test_the_list_and_the_flash_find_the_same_nrfutil(rig, tmp_path, monkeypatch
 @pytest.mark.parametrize("allowed", ["1", "true", "yes", "TRUE", "Yes", "", "0", "no", "false",
                                      "2"])
 @pytest.mark.parametrize("cli", [None, "/opt/cli"], ids=["no qFlipper-cli", "qFlipper-cli"])
+@pytest.mark.parametrize("windows", [True, False], ids=["Windows", "not Windows"])
 def test_the_list_and_the_flash_agree_about_qflipper_and_its_fetch(rig, tmp_path, monkeypatch,
-                                                                   allowed, cli):
+                                                                   allowed, cli, windows):
     """A Flipper firmware the flash would fetch qFlipper for and write is one the list offers,
-    and the list says the tool will be fetched; where the flash would refuse, the list does."""
+    and the list says the tool will be fetched; where the flash would refuse, the list does.
+    Where the app cannot fetch qFlipper, the real fetch is asked, and it refuses at once."""
     import json
 
     from src.core import flash_badges
 
     monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", allowed)
     fetched = []
-    monkeypatch.setattr(qflipper_tool, "provision_qflipper",
-                        lambda on_line=None, **_o: fetched.append(True) or "/q/cli")
+    if windows:
+        monkeypatch.setattr(qflipper_tool, "can_provision", lambda: True)
+        monkeypatch.setattr(qflipper_tool, "provision_qflipper",
+                            lambda on_line=None, **_o: fetched.append(True) or "/q/cli")
+    else:
+        monkeypatch.setattr(qflipper_tool, "can_provision", lambda: False)
+        monkeypatch.setattr(qflipper_tool, "default_qflipper_dir", lambda: str(tmp_path / "q"))
+        monkeypatch.setattr(qflipper_tool, "_resolve_portable",
+                            lambda *_a, **_k: fetched.append(True) or pytest.fail("fetched"))
     if cli:
         rig.programs["qFlipper-cli"] = cli
     rig.build("fw.tgz", flipper_package(rig.tmp / "made.tgz").read_bytes(), chip="stm32wb55")
@@ -1918,4 +1927,4 @@ def test_the_list_and_the_flash_agree_about_qflipper_and_its_fetch(rig, tmp_path
     (row,) = flash_badges.rows()
     assert outcome.ok is (row.reason == "") and outcome.ok is (row.why == "")
     assert row.tool_found == (True if cli else "fetch" if fetched else False)
-    assert bool(fetched) is (not cli and allowed.lower() in ("1", "true", "yes"))
+    assert bool(fetched) is (windows and not cli and allowed.lower() in ("1", "true", "yes"))

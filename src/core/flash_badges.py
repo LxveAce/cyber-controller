@@ -99,7 +99,8 @@ def _tool_found(profile: dict[str, Any], backend: str,
                 installed: Callable[[str], bool]) -> bool | str:
     """Whether the tool of *profile* is on this computer, looked for as its flash looks for it:
     by the program the profile names first, where its backend takes one, else by *installed*.
-    :data:`FETCH` where qFlipper is not here and the flash is set to fetch it first."""
+    :data:`FETCH` where qFlipper is not here and the flash is set to fetch it first, on a
+    computer where it can be fetched."""
     key = _PROGRAM_OF_PROFILE.get(backend)
     first = profile.get(key) if key else None
     if isinstance(first, str) and first:
@@ -107,7 +108,8 @@ def _tool_found(profile: dict[str, Any], backend: str,
     found = installed(backend)
     # The setting as the flash reads it (FlashEngine._tool_and_file).
     if not found and backend == "qflipper" and os.environ.get(
-            "CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes"):
+            "CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes") and (
+            qflipper_tool.can_provision()):
         return FETCH
     return found
 
@@ -207,7 +209,8 @@ class Row:
     #: where the app does not know the backend.
     tool: str
     #: Whether that tool was found. None where the row names no tool, and "fetch" where it is not
-    #: here and the flash is set to fetch it first (qFlipper with ``CC_QFLIPPER_AUTOFETCH``).
+    #: here and the flash is set to fetch it first (qFlipper with ``CC_QFLIPPER_AUTOFETCH``, on
+    #: Windows).
     tool_found: bool | str | None
     #: Where its file comes from: "release", "pinned", "yours" or "none".
     file: str
