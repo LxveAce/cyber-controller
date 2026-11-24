@@ -84,7 +84,9 @@ def test_flash_releases_managed_connection_before_esptool(monkeypatch):
     # the stand-in must carry those attributes (a bare object() can't hold them).
     monkeypatch.setattr(fe, "load_profile", lambda path: SimpleNamespace(baud=921600, variant=""))
     monkeypatch.setattr(fe, "flash_outcome", lambda *a, **k: FlashOutcome(True))  # no real esptool
-    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": webapp.Path("x.json")})
+    # A file the firmware list reads: the flash route refuses a profile it cannot read.
+    readable = webapp.flash_badges.PROFILES_DIR / "bruce.json"
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"test-fw": readable})
 
     resp = _csrf(_client(dm, fe), "/api/flash", {"port": "COM5", "profile_id": "test-fw"})
     assert resp.status_code == 200

@@ -362,20 +362,20 @@ def test_the_limit_on_requests_is_still_asked_first(rig, monkeypatch):
     assert rig.nothing_left()
 
 
-def test_a_profile_whose_file_went_after_the_start_is_answered_as_before(monkeypatch, tmp_path):
+def test_a_profile_whose_file_went_after_the_start_cannot_be_read(monkeypatch, tmp_path):
     (tmp_path / "bruce.json").write_bytes((PROFILES_DIR / "bruce.json").read_bytes())
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
     made = _Rig(monkeypatch, _all_tools)
     try:
         (tmp_path / "bruce.json").unlink()
 
-        answer = _post(made, port=PORT, profile_id="Bruce")
+        answer = _post(made, port=PORT, profile_id="Bruce", unproven=True)
     finally:
         made.close()
 
-    assert answer.status_code == 400
-    assert answer.get_json()["error"].startswith("Invalid firmware profile (bruce.json)")
-    assert made.engine.flashed == [] and made.records.made == []
+    assert answer.status_code == 409
+    assert answer.get_json() == {"error": flash_badges.UNREADABLE, "why": "unreadable", "key": ""}
+    assert made.nothing_left()
 
 
 def test_a_name_that_is_no_profile_is_still_unknown(rig):

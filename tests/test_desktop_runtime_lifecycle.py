@@ -12,7 +12,6 @@ import time
 import types
 from http.cookies import SimpleCookie
 from importlib.machinery import ModuleSpec
-from pathlib import Path
 
 import pytest
 import werkzeug.serving
@@ -314,7 +313,9 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
     started, release, committed = threading.Event(), threading.Event(), threading.Event()
     closing, closed = threading.Event(), threading.Event()
     errors = []
-    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": Path("synthetic.json")})
+    # A file the firmware list reads: the flash route refuses a profile it cannot read.
+    readable = webapp.flash_badges.PROFILES_DIR / "bruce.json"
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": readable})
     monkeypatch.setattr(engine, "load_profile", lambda _path: types.SimpleNamespace())
     monkeypatch.setattr(dm, "close_connection", lambda _port: None)
 

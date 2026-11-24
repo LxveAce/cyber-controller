@@ -2497,10 +2497,10 @@ def create_app(
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
         # What the list does not offer is refused in the list's own words, so the page and a
         # script read the same reason, and before any port: it can never be flashed on one. A
-        # firmware no board has shown yet goes on with the request's word. A profile whose file
-        # left the folder after the app started has no row, and loading it below says so.
-        row = next((row for row in flash_badges.rows() if row.name == profile_name), None)
-        refused = flash_list_api.refusal(row, data.get("unproven")) if row is not None else None
+        # firmware no board has shown yet goes on with the request's word. Only this firmware's
+        # row is made, so another profile's file never stands in the way.
+        (row,) = flash_badges.rows(paths={profile_name: profile_path})
+        refused = flash_list_api.refusal(row, data.get("unproven"))
         if refused:
             return jsonify(refused), 409
         if not port:
@@ -2536,7 +2536,7 @@ def create_app(
         # A row with a reason that got here went on by the request's word: no board has shown it.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
                **({"mode": mode} if mode else {}),
-               **({"unproven": True} if row is not None and row.reason else {}))
+               **({"unproven": True} if row.reason else {}))
 
         # Free the UART before esptool takes it. A web-opened monitor connection (/api/connect, /terminal)
         # still holds this port: on Windows the handle is exclusive so esptool's open fails with
