@@ -33,6 +33,7 @@ from src.core.flash_engine import (
     RestoreOutcome,
 )
 from tests.esp_image_vectors import esp_image_bytes
+from tests.test_flash_app_alone import ESP32, MIN_SPIFFS, Bench, build
 from tests.test_flash_tool_ended import (
     BEFORE_THE_WRITE,
     CHIP,
@@ -1294,6 +1295,37 @@ def test_work_goes_on_to_its_next_tool_once_each_tool_it_left_is_gone():
     assert (while_one_is_there, once_both_are_gone) == (NOT_GONE, "")
     assert FlashEngine()._left_on_the_port() == "", "work that holds no port left nothing on one"
     assert not engine.is_port_busy(PORT)
+
+
+#: Each place a flash of a firmware from the list looks at what its tools left on the port: the
+#: mode it is asked for, and the step whose tool leaves something there.
+LOOKS_OF_A_FLASH = {
+    "an app, at the read of its table": ("app", "read_board"),
+    "an app, at its write": ("app", "read_partition_table"),
+    "a full flash, at its write": ("full", "read_board"),
+}
+
+
+@pytest.mark.parametrize("where", sorted(LOOKS_OF_A_FLASH))
+def test_a_flash_held_by_a_tool_left_on_the_port_offers_no_other_mode(monkeypatch, tmp_path,
+                                                                      where):
+    """An app held at the read of its table offered a full flash, which a held port refuses
+    all the same, and which writes the boot chain too."""
+    mode, step = LOOKS_OF_A_FLASH[where]
+    bench = Bench(monkeypatch, tmp_path, ("esp32", 4), {"old_hardware": build(ESP32)}, MIN_SPIFFS)
+    stand_in = getattr(flash_core, step)
+
+    def leaves_a_tool(*args):
+        bench.engine._here.work.held.append(Tree(gone=False))
+        return stand_in(*args)
+
+    monkeypatch.setattr(flash_core, step, leaves_a_tool)
+
+    outcome = bench.flash(flash_mode=mode, variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32", mode=mode)
+    assert outcome.try_mode == ""
+    assert bench.writes == [] and bench.said[-1] == (0, NOT_GONE)
 
 
 def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):

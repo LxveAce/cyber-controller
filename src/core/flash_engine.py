@@ -3068,7 +3068,8 @@ class FlashEngine:
                 progress(0, line)
 
         if held := self._left_on_the_port():
-            return refused(held)
+            # The other mode gets no further: the port is held whatever is written.
+            return replace(refused(held), try_mode="")
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         cut = _cut_short(said, "table")
         if cut:
