@@ -12,7 +12,9 @@ import hashlib
 import json
 import logging
 import re
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import conftest
 import pytest
@@ -113,8 +115,12 @@ def rig(settings, monkeypatch):
     real = diagnostics_api.register
 
     def register(app, **how):
-        handed.update(how)
-        real(app, **how)
+        def counted():
+            handed["asked"] += 1
+            return how["gather"]()
+
+        handed.update(how, asked=0)
+        real(app, **{**how, "gather": counted})
 
     monkeypatch.setattr(diagnostics_api, "register", register)
 
@@ -125,6 +131,7 @@ def rig(settings, monkeypatch):
             made.save()
             return handed["gather"]()
         made.gather = gather
+        made.asked = lambda: handed["asked"]
         return made
     return make
 
@@ -314,6 +321,16 @@ def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, r
     assert "\n<user> on <computer>, ~\\cc.log, <network-name>\n" in text
 
 
+def test_the_ports_are_counted_once_each_however_many_devices_name_them(settings):
+    on_one_port = [Device(port="COM7", name="Board one", connected=True),
+                   Device(port="COM7", name="Board two")]
+    facts, _known, _not_listed = diagnostics_api.gathered(
+        targets=list, captures=list, devices=lambda: on_one_port,
+        credentials=SimpleNamespace(username="", source="env", generated_password=None),
+        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+    assert facts == {"ui": "web", "devices": 2, "connected": 1, "ports": 1}
+
+
 def test_the_app_window_is_named_as_the_desktop(rig):
     facts, _known, _not_listed = rig(desktop_token="one-time-token-of-the-test").gather()
     assert facts["ui"] == "desktop"
@@ -457,6 +474,26 @@ def test_making_reports_is_held_to_the_limit_on_requests(rig, ring, limit_clock)
     assert made.make(logs="none").status_code == 200
 
 
+def test_a_report_over_the_limit_is_refused_with_its_word_before_it_is_made(
+        rig, ring, limit_clock):
+    made = rig(clock=limit_clock)
+    for _ in range(60):
+        made.make(logs="none")
+    asked = made.asked()
+    answer = made.make(logs="none")
+    assert (answer.status_code, answer.get_json()) == (429, {"error": "rate limited"})
+    assert made.asked() == asked == 60
+
+
+def test_a_report_asked_from_the_network_is_refused_as_not_here_whatever_its_count(
+        rig, ring, limit_clock):
+    made = rig(clock=limit_clock)
+    answers = [made.make(environ_base=ELSEWHERE, note="x") for _ in range(61)]
+    assert {(answer.status_code, answer.get_json()["error"]) for answer in answers} == {
+        (403, "not_here")}
+    assert made.asked() == 0
+
+
 # -- saving a report ----------------------------------------------------------------------------
 
 def given(made, report_id, environ_base=None, client=None, **how):
@@ -521,6 +558,14 @@ def test_a_report_is_saved_only_at_this_computer(rig, ring, environ_base, header
     made = rig()
     got = made.make(note="it broke").get_json()
     answer = given(made, got["id"], environ_base=environ_base, headers=headers)
+    assert answer.status_code == 403
+    assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
+
+
+@pytest.mark.parametrize("how", [{"host_shell_loopback": False},
+                                 {"trusted_proxies": ["127.0.0.1"]}])
+def test_a_report_is_saved_only_at_this_computer_whatever_the_app_is_open_to(rig, ring, how):
+    answer = given(rig(**how), "0" * 32)
     assert answer.status_code == 403
     assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
 
@@ -804,19 +849,38 @@ def files_under(*folders):
             for folder in folders for path in Path(folder).rglob("*") if path.is_file()}
 
 
+def new_files_holding(text, before, *folders):
+    """The files directly in *folders* that were not in *before* and hold *text*. Other tests
+    may write there at the same time; none of theirs holds it."""
+    found = []
+    for folder in folders:
+        for path in Path(folder).iterdir():
+            if path.is_file() and path not in before:
+                try:
+                    if text in path.read_text("utf-8", errors="replace"):
+                        found.append(path)
+                except OSError:
+                    pass
+    return found
+
+
 def test_neither_route_writes_a_file(rig, ring, tmp_path, monkeypatch):
     made = rig()
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
     log_file = tmp_path / "cyber-controller.log"
     log_file.write_text("2026-11-23 14:05:09,000 INFO cc: a line of the file\n", "utf-8")
     monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(log_file), logging.Handler()))
+    shared = (tempfile.gettempdir(), Path.cwd())
     before = files_under(conftest.TEST_HOME, tmp_path)
+    before_shared = {path for folder in shared for path in Path(folder).iterdir()}
+    note = "it broke on COM7, a note that is written nowhere"
 
     for logs in ("this_run", "log_file", "none"):
-        got = made.make(note="it broke on COM7", logs=logs).get_json()
+        got = made.make(note=note, logs=logs).get_json()
         assert given(made, got["id"]).status_code == 200
 
     assert files_under(conftest.TEST_HOME, tmp_path) == before
+    assert new_files_holding("a note that is written nowhere", before_shared, *shared) == []
 
 
 def test_no_issue_address_with_the_report_in_it_is_made(rig, ring, monkeypatch):
