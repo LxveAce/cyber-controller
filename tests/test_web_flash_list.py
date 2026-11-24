@@ -182,11 +182,11 @@ def test_rows_are_grouped_by_category_and_categories_cover_both_groups():
 
 # -- the rendered page ────────────────────────────────────────────────
 
-def _signed_in(monkeypatch, tmp_path):
+def _signed_in(monkeypatch, tmp_path, devices=None):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(devices or DeviceManager(), FlashEngine(), EventBus(), TargetPool())
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
@@ -220,6 +220,37 @@ def test_a_profile_file_that_cannot_be_read_leaves_the_page_and_every_other_row(
     assert _flash_buttons(page) == ["ESP32 Marauder"]
     assert webapp_escape(flash_badges.UNREADABLE) in page
     assert 'data-name="broken"' in page
+
+
+def test_the_page_and_the_flash_route_know_the_same_firmwares(monkeypatch, tmp_path):
+    """The page lists the profiles the app read at its start, as the flash route takes them: a
+    file added while the app runs appears after a restart, and one taken away says it cannot be
+    read."""
+    from src.models.device import Device
+    from src.security.web_auth import new_csrf_token
+
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "a.json").write_text('{"id": "a", "name": "ESP32 Marauder"}', encoding="utf-8")
+    (folder / "b.json").write_text('{"id": "b", "name": "Bruce"}', encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", folder)
+    devices = DeviceManager()
+    devices.add_device(Device(port="COM7", name="Marauder", firmware="marauder", connected=True))
+    client = _signed_in(monkeypatch, tmp_path, devices)
+    (folder / "c.json").write_text('{"id": "c", "name": "Ghost ESP"}', encoding="utf-8")
+    (folder / "b.json").unlink()
+
+    page = client.get("/reform").get_data(as_text=True)
+
+    assert _flash_buttons(page) == ["ESP32 Marauder"]
+    assert 'data-name="ghost esp"' not in page
+    assert 'data-name="bruce"' in page and webapp_escape(flash_badges.UNREADABLE) in page
+    token = new_csrf_token()
+    with client.session_transaction() as sess:
+        sess["csrf"] = token
+    answer = client.post("/api/flash", json={"port": "COM7", "profile_id": "Ghost ESP",
+                                             "_csrf": token}, headers={"X-CSRF-Token": token})
+    assert answer.status_code == 404
 
 
 def _rows(page):

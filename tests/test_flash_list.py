@@ -108,6 +108,20 @@ def test_a_profile_file_that_cannot_be_read_is_one_row_that_says_so(tmp_path, mo
             why="unreadable", key="", tool="", tool_found=None, file="none", boards=()), stem
 
 
+def test_the_list_is_made_of_the_profiles_it_is_handed(tmp_path, monkeypatch):
+    for stem, name in (("a", "Meshtastic"), ("b", "ESP32 Marauder")):
+        (tmp_path / f"{stem}.json").write_text(json.dumps({"id": stem, "name": name}),
+                                               encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    held = {"Meshtastic": tmp_path / "a.json", "Gone Since": tmp_path / "gone.json"}
+
+    listing = rows(_all_tools, paths=held)
+
+    assert [(row.name, row.why) for row in listing] == [("Meshtastic", ""),
+                                                         ("Gone Since", "unreadable")]
+    assert [row.name for row in rows(_all_tools)] == ["ESP32 Marauder", "Meshtastic"]
+
+
 def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order():
     listing = rows(_no_tools)
     cats = categories(listing)

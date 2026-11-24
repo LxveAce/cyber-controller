@@ -119,11 +119,11 @@ def _load_profiles() -> dict[str, Path]:
     return flash_badges.profiles()
 
 
-def _flash_rows(installed=None) -> dict[str, list]:
+def _flash_rows(installed=None, profiles=None) -> dict[str, list]:
     """The firmware list of the core (``flash_badges.rows``), in the shape the workspace page
     reads: ``flashable`` and ``unavailable``, each row ``Row.as_dict()`` in the list's order, and
-    ``cats``, the groups either uses. *installed* is handed on to the list."""
-    listing = flash_badges.rows(installed)
+    ``cats``, the groups either uses. *installed* and *profiles* are handed on to the list."""
+    listing = flash_badges.rows(installed, profiles)
     return {
         "flashable": [row.as_dict() for row in listing if not row.reason],
         "unavailable": [row.as_dict() for row in listing if row.reason],
@@ -936,7 +936,7 @@ def create_app(
             targets=[t.to_dict() for t in target_pool.all()],
             target_count=target_pool.count,
             sys=_gauge_ctx(),
-            flash=_flash_rows(),
+            flash=_flash_rows(profiles=profiles),
             simple_depth=stored["interface"]["mode"] == "simple",
             first_run_due=safety.needs_first_run_disclaimer(stored),
             first_run_text=safety.legal_disclaimer_text(),

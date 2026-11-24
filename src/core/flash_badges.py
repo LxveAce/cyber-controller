@@ -10,7 +10,7 @@ from __future__ import annotations
 import functools
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from src.core import flash_backends, profile_loader, qflipper_tool
 from src.core.backends import adb_backend, rtl8720_backend
@@ -234,14 +234,19 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
     )
 
 
-def rows(installed: Callable[[str], bool] | None = None) -> list[Row]:
+def rows(installed: Callable[[str], bool] | None = None,
+         paths: Mapping[str, Path] | None = None) -> list[Row]:
     """The firmware list: a row for every profile, sorted by group and then by name.
 
     *installed* answers whether a backend's tool is on this computer. It is :func:`tool_installed`
-    when not given, looked up when the list is made, and asked once a backend.
+    when not given, looked up when the list is made, and asked once a backend. *paths* are the
+    profiles, from a name to its file, as :func:`profiles` gives them; the app hands in those it
+    read at its start, so that the list knows the firmwares its flash route knows. Without them
+    the folder is walked now.
     """
     asked = functools.cache(installed or tool_installed)
-    made = [_row(name, path, asked) for name, path in profiles().items()]
+    made = [_row(name, path, asked) for name, path in (profiles() if paths is None
+                                                        else paths).items()]
     made.sort(key=lambda row: (CATEGORIES.index(row.cat), row.name.lower()))
     return made
 
