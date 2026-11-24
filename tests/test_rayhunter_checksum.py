@@ -232,9 +232,13 @@ def test_the_sha256_file_is_held_over_a_pin(monkeypatch, tmp_path, held):
     assert older.ran_the_installer() is (held == "sha256 file")
 
 
-@pytest.mark.parametrize("listed", ["with no address", "that cannot be read"])
+UNVERIFIED = "[error] refusing to install unverified firmware"
+
+
+@pytest.mark.parametrize("listed, why", [("with no address", "'browser_download_url'"),
+                                         ("that cannot be read", "the connection was reset")])
 def test_a_sha256_file_that_cannot_be_read_refuses_before_the_download(
-        monkeypatch, tmp_path, listed):
+        monkeypatch, tmp_path, listed, why):
     assets = listing()
     if listed == "with no address":
         del next(a for a in assets if a["name"] == ARCHIVE + ".sha256")["browser_download_url"]
@@ -247,7 +251,8 @@ def test_a_sha256_file_that_cannot_be_read_refuses_before_the_download(
     older.forbid("_download_to", "_extract_zip", "_run_adb")
 
     assert older.install() == 1
-    assert older.said[-1] == "[error] refusing to install unverified firmware"
+    assert older.said[-2:] == [f"[error] sha256 verification could not complete: {why}",
+                               UNVERIFIED]
 
 
 def test_an_archive_that_cannot_be_read_back_refuses(monkeypatch, tmp_path):
@@ -257,4 +262,5 @@ def test_an_archive_that_cannot_be_read_back_refuses(monkeypatch, tmp_path):
     older.forbid("_extract_zip", "_run_adb")
 
     assert older.install() == 1
-    assert older.said[-1] == "[error] refusing to install unverified firmware"
+    assert older.said[-2].startswith("[error] sha256 verification could not complete: ")
+    assert older.said[-1] == UNVERIFIED
