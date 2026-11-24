@@ -171,6 +171,79 @@ def test_colour_codes_are_taken_out_before_anything_else(ring):
     assert "\x1b" not in text and "hunter2" not in text
 
 
+SENT = "The app has not sent this report anywhere. It leaves this computer only if you send it."
+CANNOT = ("The app cannot take out a name or a secret it was never told, written in a form it "
+          "does not know. Read the report before you send it.")
+
+
+def test_with_nothing_taken_out_the_head_says_nothing_private_was_found(ring):
+    lines = report("it broke", known=Known()).text.splitlines()
+    assert lines[:7] == [
+        "Cyber Controller diagnostics report",
+        f"Made 2026-11-23 14:05:09 UTC by Cyber Controller {diagnostics.__version__}.",
+        SENT,
+        "Nothing private that the app knows of was found.",
+        CANNOT,
+        "",
+        "## What happened",
+    ]
+
+
+def test_the_head_says_what_was_taken_out_by_kind_in_words(ring):
+    said(ring, "joined HomeNet from 192.168.1.23, then HomeNet again")
+    note = "Logs in C:\\Users\\robin\\a, C:\\Users\\robin\\b and C:\\Users\\robin\\c on COM3"
+    known = dataclasses.replace(HOST, network_names=("HomeNet",))
+    lines = report(note, known=known).text.splitlines()
+    assert lines[3] == ("Taken out before you saw it: 2 network names, 1 address, "
+                        "3 paths in your home folder, 1 port name.")
+    assert lines[4] == CANNOT
+
+
+def test_the_head_says_how_many_values_were_not_looked_for(ring):
+    known = Known(secrets=("abc", "hunter2"), network_names=("ab", "x", "Home"),
+                  device_names=("M5",))
+    lines = report("hunter2 on Home", known=known).text.splitlines()
+    assert lines[3:6] == [
+        "Taken out before you saw it: 1 secret, 1 network name.",
+        "Not looked for, as shorter than three letters (four for a secret) or past the first "
+        "5,000 values: 1 secret, 2 network names, 1 device name.",
+        CANNOT,
+    ]
+
+
+EACH_KIND = "\n".join([
+    "password=hunter2",
+    "-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----",
+    "ghp_" + "A" * 30,
+    "dana@example.org",
+    "robin", "deskbox", "HomeNet", "MarauderV6",
+    "192.168.1.23", "aa:bb:cc:dd:ee:ff", "37.77490,-122.41940",
+    "C:\\Users\\robin\\x", "D:\\fw\\a.bin",
+    "WPA*02*abc*def",
+    "COM3",
+])
+EACH_KNOWN = dataclasses.replace(HOST, network_names=("HomeNet",), device_names=("MarauderV6",))
+
+
+def test_every_kind_the_redactor_takes_out_has_its_words(ring):
+    made = report(EACH_KIND, known=EACH_KNOWN, logs="none")
+    assert made.removed == dict.fromkeys(diagnostics.KIND_WORDS, 1)
+    assert made.text.splitlines()[3] == (
+        "Taken out before you saw it: 1 secret, 1 private key, 1 GitHub token, 1 email address, "
+        "1 user name, 1 computer name, 1 network name, 1 device name, 1 address, 1 MAC address, "
+        "1 place, 1 path in your home folder, 1 path outside your home folder, "
+        "1 Wi-Fi password hash, 1 port name.")
+
+
+def test_more_than_one_of_every_kind_has_its_words(ring):
+    made = report(f"{EACH_KIND}\n{EACH_KIND}", known=EACH_KNOWN, logs="none")
+    assert made.text.splitlines()[3] == (
+        "Taken out before you saw it: 2 secrets, 2 private keys, 2 GitHub tokens, "
+        "2 email addresses, 2 user names, 2 computer names, 2 network names, 2 device names, "
+        "2 addresses, 2 MAC addresses, 2 places, 2 paths in your home folder, "
+        "2 paths outside your home folder, 2 Wi-Fi password hashes, 2 port names.")
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)

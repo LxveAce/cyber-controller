@@ -142,6 +142,25 @@ NOTE_MOST = 4000
 #: The facts a report writes with their values. Any other fact handed in is only named.
 REPORT_FACTS = ("app", "version", "platform", "python", "frozen", "ui", "renderer", "devices",
                 "connected", "ports")
+#: Each kind the redactor takes out (``src.core.redaction``, where each has its mark), in the
+#: words a report says it in, for one and for more, in the order a report names them.
+KIND_WORDS: dict[str, tuple[str, str]] = {
+    "secret": ("secret", "secrets"),
+    "private-key": ("private key", "private keys"),
+    "github-token": ("GitHub token", "GitHub tokens"),
+    "email": ("email address", "email addresses"),
+    "user": ("user name", "user names"),
+    "computer": ("computer name", "computer names"),
+    "network-name": ("network name", "network names"),
+    "device-name": ("device name", "device names"),
+    "address": ("address", "addresses"),
+    "mac": ("MAC address", "MAC addresses"),
+    "place": ("place", "places"),
+    "home": ("path in your home folder", "paths in your home folder"),
+    "path": ("path outside your home folder", "paths outside your home folder"),
+    "hash-line": ("Wi-Fi password hash", "Wi-Fi password hashes"),
+    "port": ("port name", "port names"),
+}
 #: The most log records a report holds, the newest.
 LOG_RECORDS = 300
 #: The most of the end of the log file a report reads, in bytes.
@@ -187,12 +206,29 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
                  *(log.records or ([] if log.said else ["Nothing was logged."]))]
     # A colour code can stand between a name and what reads it, as in "\x1b[33mCOM9".
     redacted = redaction.redact(_TERMINAL_COLOUR.sub("", "\n".join(body)), known)
-    text = "\n".join(["Cyber Controller diagnostics report",
-                      f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
-                      "", redacted.text, ""])
+    head = ["Cyber Controller diagnostics report",
+            f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
+            "The app has not sent this report anywhere. It leaves this computer only if you send "
+            "it.",
+            f"Taken out before you saw it: {_counted(redacted.removed)}." if redacted.removed
+            else "Nothing private that the app knows of was found."]
+    if redacted.not_looked_for:
+        head.append("Not looked for, as shorter than three letters (four for a secret) or past "
+                    f"the first {redaction.MOST_VALUES:,} values: "
+                    f"{_counted(redacted.not_looked_for)}.")
+    head.append("The app cannot take out a name or a secret it was never told, written in a form "
+                "it does not know. Read the report before you send it.")
+    text = "\n".join([*head, "", redacted.text, ""])
     data = text.encode("utf-8")
     return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
                   redacted.not_looked_for, logs, made_at)
+
+
+def _counted(counts: dict[str, int]) -> str:
+    """*counts* by kind in words, in the order of ``KIND_WORDS``."""
+    order = list(KIND_WORDS)
+    return ", ".join(f"{counts[kind]} {KIND_WORDS[kind][counts[kind] > 1]}"
+                     for kind in sorted(counts, key=order.index))
 
 
 def _fact_lines(facts: dict) -> list[str]:
