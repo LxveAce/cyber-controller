@@ -12,8 +12,11 @@ never logged, never written, never put in an answer and never kept once the repo
 from __future__ import annotations
 
 import secrets
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import fields
+from time import monotonic
 
 from flask import Response, jsonify
 
@@ -31,6 +34,39 @@ REFUSED = {
                              "characters. Shorten it."),
     "logs": ("bad_logs", "Choose the log of this run, the end of the log file, or no log."),
 }
+#: How many reports are held, the newest, and for how many seconds each.
+HELD, HELD_FOR = 4, 30 * 60
+
+
+class _Held:
+    """The reports made lately, in memory only, the oldest first: no more than ``HELD``, and
+    none older than ``HELD_FOR``. A report is held so that it can be saved after it was read."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._reports: OrderedDict[str, tuple[float, diagnostics.Report]] = OrderedDict()
+
+    def put(self, report: diagnostics.Report) -> str:
+        """Hold *report* and give its id: random, and never the hash, which the activity log
+        keeps."""
+        report_id = secrets.token_hex(16)
+        with self._lock:
+            self._drop_old()
+            self._reports[report_id] = (monotonic(), report)
+            while len(self._reports) > HELD:
+                self._reports.popitem(last=False)
+        return report_id
+
+    def get(self, report_id: str) -> diagnostics.Report | None:
+        with self._lock:
+            self._drop_old()
+            held = self._reports.get(report_id)
+        return held[1] if held else None
+
+    def _drop_old(self) -> None:
+        now = monotonic()
+        while self._reports and now - next(iter(self._reports.values()))[0] > HELD_FOR:
+            self._reports.popitem(last=False)
 
 
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
@@ -67,7 +103,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
              gather: Callable[[], tuple[dict, redaction.Known]]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in.
     ``gate_api.asked_here`` says what the two flags mean."""
-    kept: dict[str, diagnostics.Report] = {}
+    held = _Held()
 
     @app.route("/api/diagnostics", methods=["POST"])
     @requires_auth
@@ -87,10 +123,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         except ValueError as refused:
             error, message = REFUSED[refused.args[0]]
             return jsonify({"error": error, "message": message}), 400
-        # Random, and never the hash, which the activity log keeps.
-        report_id = secrets.token_hex(16)
-        kept[report_id] = report
-        return jsonify({"id": report_id, "text": report.text, "sha256": report.sha256,
+        return jsonify({"id": held.put(report), "text": report.text, "sha256": report.sha256,
                         "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
                         "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
                         "message": MESSAGE})
@@ -102,7 +135,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         """The bytes of a report that was made, as a file to save: the text that was answered,
         not made again."""
         asked_here(local_only, behind_proxy, "A diagnostics report is made")
-        report = kept.get(report_id)
+        report = held.get(report_id)
         if report is None:
             return jsonify({"error": "gone",
                             "message": "This report is no longer kept. Make it again."}), 404

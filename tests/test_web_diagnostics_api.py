@@ -321,3 +321,67 @@ def test_a_report_is_saved_only_at_this_computer(rig, ring, environ_base, header
     answer = given(made, got["id"], environ_base=environ_base, headers=headers)
     assert answer.status_code == 403
     assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
+
+
+# -- how long a report is held ------------------------------------------------------------------
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    held = Clock()
+    monkeypatch.setattr(diagnostics_api, "monotonic", held)
+    return held
+
+
+def test_the_newest_four_reports_are_held_and_a_fifth_drops_the_oldest(rig, ring, clock):
+    made = rig()
+    ids = [made.make(note=f"report {number}").get_json()["id"] for number in range(5)]
+
+    assert given(made, ids[0]).status_code == 404
+    for number, report_id in enumerate(ids[1:], 1):
+        assert given(made, report_id).get_data(as_text=True).count(f"report {number}") == 1
+
+
+def test_a_report_is_held_for_thirty_minutes_and_no_longer(rig, ring, clock):
+    made = rig()
+    first = made.make(note="first").get_json()["id"]
+    clock.now += 60
+    second = made.make(note="second").get_json()["id"]
+
+    clock.now += 30 * 60 - 60
+    assert given(made, first).status_code == 200
+    clock.now += 1
+    assert given(made, first).get_json()["error"] == "gone"
+    assert given(made, second).status_code == 200
+    clock.now += 60
+    assert given(made, second).get_json()["error"] == "gone"
+
+
+def test_a_report_out_of_time_does_not_come_back_when_the_clock_does(rig, ring, clock):
+    made = rig()
+    first = made.make(note="first").get_json()["id"]
+    clock.now += 30 * 60 + 1
+    assert given(made, first).status_code == 404
+    clock.now -= 30 * 60 + 1
+    assert given(made, first).status_code == 404
+
+
+def test_a_report_out_of_time_leaves_room_for_four_new_ones(rig, ring, clock):
+    made = rig()
+    made.make(note="old")
+    clock.now += 30 * 60 + 1
+    ids = [made.make(note=f"new {number}").get_json()["id"] for number in range(4)]
+    assert [given(made, report_id).status_code for report_id in ids] == [200] * 4
+
+
+def test_a_new_start_of_the_app_holds_no_report_of_the_last(rig, ring):
+    report_id = rig().make(note="it broke").get_json()["id"]
+    assert given(again := rig(), report_id).status_code == 404
+    assert again.make(note="it broke").get_json()["id"] != report_id
