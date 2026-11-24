@@ -11,7 +11,8 @@ The list keeps ``MOST`` captures and refuses a new one past that. Given a file, 
 the store is made and written after every change, kept to the person's account since it holds
 every recovered key. What the store cannot read is kept as it was and never written over, and
 what it cannot save is said: :meth:`CaptureStore.state` gives both. A saved row that holds
-another recovered key of a capture is kept as it was too, and shown on that capture.
+another recovered key of a capture is kept as it was too, and shown on that capture, and so is
+the key a new crack of the capture replaces.
 """
 
 from __future__ import annotations
@@ -85,8 +86,9 @@ class CaptureStore:
         self._full_said = False
         # Rows of the saved file that could not be read: never shown, written back as they were.
         self._unread: list = []
-        # Rows of the saved file that hold another recovered key of a capture the list holds, by
-        # its key: shown on that capture and written back as they were.
+        # Rows that hold another recovered key of a capture the list holds, by its key, from the
+        # saved file or of a key a later crack replaced: shown on that capture and written back
+        # as they were.
         self._other_keys: dict[str, list[dict]] = {}
         self._saved = True
         # What is said of the file that was read, and of the last save when it failed. The
@@ -231,12 +233,20 @@ class CaptureStore:
         *password_hex* carries a recovered key that is not text, as its bytes in hex, and
         *password* is then empty. Returns True if the key was present. The crack slice calls
         this from its ``_on_done`` so a solved capture updates its row in place (rather than
-        appending a duplicate).
+        appending a duplicate). A key the capture held before is kept beside the new one, as a
+        second key of the saved file is, and a key is shown once.
         """
         with self._lock:
             rec = self._captures.get(key)
             if rec is None:
                 return False
+            recovered = (password, password_hex)
+            if rec.crack_status == "cracked" and (rec.password, rec.password_hex) != recovered:
+                self._other_keys.setdefault(key, []).append(rec.to_dict())
+            others = [row for row in self._other_keys.pop(key, [])
+                      if (row.get("password", ""), row.get("password_hex", "")) != recovered]
+            if others:
+                self._other_keys[key] = others
             rec.crack_status = "cracked"
             rec.password = password
             rec.password_hex = password_hex

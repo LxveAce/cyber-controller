@@ -790,3 +790,57 @@ def test_two_rows_of_one_key_with_one_recovered_key_are_one_capture(tmp_path):
     (one,) = store.all()
     assert (one.ssid, one.password, one.password_hex) == ("LabNet", "made-up-one", "00")
     assert store.state()["unread"] == 0
+
+
+# -- a key that a new crack replaces ---------------------------------------------------------------
+
+@pytest.mark.parametrize("first, kept", [
+    ({"password": "made-up-one"}, {"password": "made-up-one", "password_hex": ""}),
+    ({"password": "", "password_hex": "00ff"}, {"password": "", "password_hex": "00ff"}),
+], ids=["a key that is text", "a key that is bytes"])
+def test_a_key_a_new_crack_replaces_is_kept_beside_it_until_the_capture_is_deleted(
+        tmp_path, caplog, first, kept):
+    path = tmp_path / "captures.json"
+    store = CaptureStore(persist_path=str(path))
+    store.add(_capture(1, ssid="LabNet"))
+    store.add(_capture(2))
+    key = _capture(1).key
+
+    with caplog.at_level(logging.DEBUG):
+        store.mark_cracked(key, first["password"], password_hex=first.get("password_hex", ""))
+        store.mark_cracked(key, "made-up-three")
+        store.mark_cracked(key, "made-up-three")
+        again = CaptureStore(persist_path=str(path))
+
+    for shown in (store, again):
+        assert (shown.get(key).password, shown.get(key).password_hex) == ("made-up-three", "")
+        assert shown.other_keys(key) == [kept], "the key the crack replaced is shown once"
+        assert shown.other_keys(_capture(2).key) == []
+        assert shown.state()["other_key_rows"] == 1
+    assert again.get(key).to_dict() == store.get(key).to_dict()
+
+    assert again.take(key)[1] == 1
+    again.save()
+
+    assert [c.key for c in CaptureStore(persist_path=str(path)).all()] == [_capture(2).key]
+    assert "made-up" not in path.read_text("utf-8") and "00ff" not in path.read_text("utf-8")
+    assert "made-up" not in caplog.text and "00ff" not in caplog.text
+
+
+def test_a_crack_that_recovers_a_key_shown_beside_the_capture_shows_each_key_once(tmp_path):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    path.write_text(json.dumps([first, {**first, "password": "made-up-two", "times_seen": 5}]),
+                    encoding="utf-8")
+    store = CaptureStore(persist_path=str(path))
+    key = _capture(1).key
+
+    store.mark_cracked(key, "made-up-two")
+    again = CaptureStore(persist_path=str(path))
+
+    for shown in (store, again):
+        assert shown.get(key).password == "made-up-two"
+        assert shown.other_keys(key) == [{"password": "made-up-one", "password_hex": ""}]
+        assert shown.state()["other_key_rows"] == 1
+    assert again.get(key).to_dict() == store.get(key).to_dict(), "a row was merged at the start"
+    assert again.get(key).times_seen == first["times_seen"]
