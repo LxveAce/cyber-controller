@@ -534,7 +534,7 @@ def test_the_count_is_written_before_the_first_record_once_there_is_room(path):
     assert actions(trail).count(audit_trail.UNWRITTEN) == 1, "the count was written twice"
 
 
-def test_a_count_the_system_holds_is_written_once_and_the_records_meanwhile_are_counted(
+def test_a_count_whose_file_the_system_holds_is_written_once_and_the_records_meanwhile_too(
         path, monkeypatch):
     trail, _given = full(path)
     counted = trail.not_written()
@@ -542,18 +542,50 @@ def test_a_count_the_system_holds_is_written_once_and_the_records_meanwhile_are_
     undo = monkeypatch.context()
     with undo as held:
         held_by_another_program(held, "audit-trail.jsonl.unwritten")
-        given = [trail.record("erase", {"n": number}) for number in range(3)]
+        for number in range(3):
+            assert written_or_counted(trail, "erase", {"n": number}) == (True, False)
 
-    assert audit_trail.UNWRITTEN not in actions(trail) and "erase" not in actions(trail)
-    assert trail.not_written() == {"records": counted["records"] + 3, "from": counted["from"],
-                                   "to": given[-1].timestamp}
+    assert actions(trail)[-4:] == [audit_trail.UNWRITTEN, "erase", "erase", "erase"]
+    assert trail.entries[-4].details == counted
+    assert trail.not_written() is None
+    assert path.with_name("audit-trail.jsonl.unwritten").exists()
+
+    trail.record("app_start")
+
+    assert actions(trail)[-1] == "app_start"
+    assert actions(trail).count(audit_trail.UNWRITTEN) == 1 and trail.not_written() is None
+    assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_count_whose_own_record_cannot_be_written_stays_and_counts_the_record(
+        path, monkeypatch):
+    trail = at_its_size_with_two_older_files(path)
+    with monkeypatch.context() as holding:
+        held_by_another_program(holding, "audit-trail.1.jsonl")
+        given = [trail.record("flash", {"held": number}) for number in range(2)]
+    assert trail.not_written() == {"records": 2, "from": given[0].timestamp,
+                                   "to": given[1].timestamp}
+    real = AuditTrail._write
+
+    def full_disk(self, file, entry):
+        if entry.action == audit_trail.UNWRITTEN:
+            raise OSError(28, "There is not enough space on the disk")
+        return real(self, file, entry)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(AuditTrail, "_write", full_disk)
+        entry = trail.record("erase")
+
+    went = {"records": 3, "from": given[0].timestamp, "to": entry.timestamp}
+    assert trail.not_written() == went
+    assert "erase" not in actions(trail) and audit_trail.UNWRITTEN not in actions(trail)
+    assert trail.verify_integrity() == (True, -1)
 
     trail.record("app_start")
 
     assert actions(trail)[-2:] == [audit_trail.UNWRITTEN, "app_start"]
-    assert trail.entries[-2].details == {"records": counted["records"] + 3,
-                                         "from": counted["from"], "to": given[-1].timestamp}
-    assert actions(trail).count(audit_trail.UNWRITTEN) == 1 and trail.not_written() is None
+    assert trail.entries[-2].details == went and trail.not_written() is None
     assert trail.verify_integrity() == (True, -1)
 
 

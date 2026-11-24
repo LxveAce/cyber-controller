@@ -267,6 +267,9 @@ class AuditTrail:
         # The count of a trail in memory, and of one whose count file could not be written.
         self._unwritten: NotWritten | None = None
         self._not_on_disk: str | None = None     # what the system said when it could not
+        # The count's file holds a count that stands in the log, and that the system did not let
+        # go: it is not written again.
+        self._stale = False
         self._held = False
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
@@ -494,6 +497,8 @@ class AuditTrail:
         with self._lock:
             if self._persist_path is None or self._unwritten is not None:
                 return self._unwritten
+            if self._stale:
+                return None     # what its file holds stands in the log already
             path = self._unwritten_path()
             try:
                 with open(path, "rb") as fh:
@@ -525,6 +530,7 @@ class AuditTrail:
             self._unwritten, self._not_on_disk = counted, failed.strerror
             return
         self._unwritten = self._not_on_disk = None
+        self._stale = False
 
     def _drop_count(self) -> None:
         """Let the count go, from its file and from memory. A folder where the file should be
@@ -532,6 +538,7 @@ class AuditTrail:
         if self._persist_path is not None and not self._unwritten_path().is_dir():
             self._unwritten_path().unlink(missing_ok=True)
         self._unwritten = self._not_on_disk = None
+        self._stale = False
 
     @staticmethod
     def _now() -> str:
@@ -577,19 +584,24 @@ class AuditTrail:
                 return AuditEntry(self._now(), action, details, _GENESIS_HASH)
 
     def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
-        """Append a record when there is room, after the count of those that were not written.
-        Count it when there is none, or when the count cannot be let go: written then, it would
-        be written again with the next record."""
+        """Append a record when there is room, after the record of the count of those that were
+        not written. The count is let go only once that record stands: when it cannot be
+        written, the count stays and this record is counted with it. Count it when there is no
+        room."""
         if not self._room():
             return self._count(action, details, self.not_written())
         counted = self.not_written()
+        if counted is not None:
+            try:
+                self._append(UNWRITTEN, dict(counted))
+            except OSError:
+                return self._count(action, details, counted)
         try:
             self._drop_count()
         except OSError:
-            if counted is not None:
-                return self._count(action, details, counted)
-        if counted is not None:
-            self._append(UNWRITTEN, dict(counted))
+            # The count stands in the log: while its file cannot go, it is not written again.
+            self._unwritten = self._not_on_disk = None
+            self._stale = True
         return self._append(action, details)
 
     def _count(self, action: str, details: dict[str, Any], counted: NotWritten | None
