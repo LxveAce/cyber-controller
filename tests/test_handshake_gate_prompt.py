@@ -57,6 +57,9 @@ class FakeSerial:
         for line in self._reply:
             self.emit(line)
 
+    def set_dtr(self, value):
+        self.dtr = value
+
 
 @pytest.fixture
 def open_port(monkeypatch):

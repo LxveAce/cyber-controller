@@ -367,15 +367,22 @@ class DeviceManager:
             dev = self._devices.get(port)
             if dev is None:
                 return False
-            changed = dev.firmware != firmware or dev.firmware_forced != forced
-            if changed:
-                self._probe_tokens.pop(port, None)
-            dev.firmware = firmware
-            dev.firmware_forced = forced
+            changed = self._choose_firmware(port, dev, firmware, forced)
         if changed:
             self._follow(port)
             self._fire_changed(dev)
         return True
+
+    def _choose_firmware(self, port: str, dev: Device, firmware: str, forced: bool) -> bool:
+        """Set *dev*'s firmware and whether a person chose it, and say whether either changed.
+        A probe in flight on *port* is then out of date. Call with the lock held, and then
+        :meth:`_follow` when it changed."""
+        changed = dev.firmware != firmware or dev.firmware_forced != forced
+        if changed:
+            self._probe_tokens.pop(port, None)
+        dev.firmware = firmware
+        dev.firmware_forced = forced
+        return changed
 
     def _follow(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device's
@@ -1023,7 +1030,7 @@ class DeviceManager:
             except SendRefused:
                 return NOT_WRITTEN
 
-        changed = proven = False
+        changed = moved = proven = False
         try:
             self._admit(port, state, origin, wire)
             result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
@@ -1042,15 +1049,16 @@ class DeviceManager:
                 if self._state(conn, wire) is PortState.GATED:
                     # The gate answered the probe. Nothing the board said counts as a banner.
                     return result.at_gate()
-                fields = ["health", "fw_banner"]
-                if result.identified:
-                    fields += ["firmware", "protocol"]
-                    if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
-                        wire.proven_at = gatings
-                        proven = True
+                fields = ["health", "fw_banner"] + (["protocol"] if result.identified else [])
                 changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
                 for name in fields:
                     setattr(dev, name, getattr(candidate, name))
+                if result.identified:
+                    moved = self._choose_firmware(
+                        port, dev, candidate.firmware, dev.firmware_forced)
+                    if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
+                        wire.proven_at = gatings
+                        proven = True
             if ask_flipper and not result.identified:
                 return replace(result, note=FLIPPER_SILENT)
             return result
@@ -1058,11 +1066,11 @@ class DeviceManager:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
-            if ask_flipper:
-                # High for the probe's wait, and from now on only if the welcome made the
-                # device a Flipper.
+            if ask_flipper or moved:
+                # For a Flipper the line was high for the probe's wait, and stays so only if
+                # its welcome made the device a Flipper.
                 self._follow(port)
-            if changed or proven:
+            if changed or moved or proven:
                 self._fire_changed(dev)
 
     # ── Hot-plug monitor ─────────────────────────────────────────────
