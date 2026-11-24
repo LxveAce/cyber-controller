@@ -179,8 +179,11 @@ def _guess_board_type(info: ListPortInfo) -> BoardType:
     # FTDI / CH340 — common on ESP32 boards
     if vid in (0x0403, 0x1A86):
         return BoardType.ESP32
-    # Flipper Zero
-    if vid == 0x0483 and "flipper" in desc:
+    # Flipper Zero, on ST's VID. Its firmware makes its USB serial number "flip_" and its name.
+    # That is the one string of its own a scan gets on every system: Windows describes the port
+    # in its own words, and some firmwares leave "Flipper" out of the product name.
+    serial_number = (info.serial_number or "").lower()
+    if vid == 0x0483 and ("flipper" in desc or serial_number.startswith("flip_")):
         return BoardType.FLIPPER_ZERO
     return BoardType.UNKNOWN
 
