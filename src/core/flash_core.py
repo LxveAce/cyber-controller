@@ -1057,6 +1057,21 @@ class NotInTheArchive(ValueError):
     """An archive holds no member of the name asked for (``download_and_extract``)."""
 
 
+def _member_name(archive: str, member: str) -> str:
+    """The name the *member* taken out of the archive called *archive* is kept under."""
+    return _safe_cache_name(
+        f"{os.path.splitext(_safe_cache_name(archive))[0]}_{os.path.basename(member)}")
+
+
+def kept_name(variant: dict) -> str:
+    """The name the file of *variant* that a flash is handed is kept under
+    (``download_variant_image``): the member a build names out of its archive, and else the
+    build's own file. ``downloads.Refused`` for a name no file is kept under."""
+    if variant.get("zip_member"):
+        return _member_name(variant.get("zip_name") or variant["name"], variant["zip_member"])
+    return _safe_cache_name(variant["name"])
+
+
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line) -> str:
     """Download a `.zip` release asset into `cache_dir` and extract `member`
     (e.g. "merged.bin"), returning the path to the extracted file, or to the copy a flash
@@ -1077,7 +1092,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
             and not os.path.realpath(zip_path).startswith(real_dir + os.sep)):
         raise ValueError(f"refusing zip dest that escapes the cache dir: {zip_path!r}")
     want = os.path.basename(member)
-    out_path = os.path.join(cache_dir, _safe_cache_name(f"{os.path.splitext(safe_zip)[0]}_{want}"))
+    out_path = os.path.join(cache_dir, _member_name(safe_zip, member))
     # Serialize on the shared archive path so concurrent flashes never truncate the zip another
     # thread is reading, and reuse an already-extracted member instead of re-truncating out_path
     # (which a concurrent flash's esptool may be mid-read of). See the concurrent-cache note above.
