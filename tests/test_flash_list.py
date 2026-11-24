@@ -5,6 +5,7 @@ not depend on the machine that runs the tests.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 
@@ -580,6 +581,40 @@ def test_a_program_is_looked_for_by_the_name_asked_first_and_then_by_the_records
     assert flash_backends.program("dfu") is None
     assert flash_backends.program("esptool") is None
     assert "" not in asked, "no empty name is looked up"
+
+
+def test_a_profile_that_names_its_own_program_is_looked_for_as_its_flash_looks(
+        tmp_path, monkeypatch):
+    """The flash of an nRF DFU firmware looks for the program its profile names first, then for
+    the names of the record. The list looks the same way for that profile, and asks the check of
+    the backend once for the profiles that name none."""
+    found = {"my-nrfutil": "/opt/my-nrfutil"}
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: found.get(name))
+    monkeypatch.setitem(BACKENDS, "nrf_dfu",
+                        dataclasses.replace(BACKENDS["nrf_dfu"], offered=True))
+    github = {"resolver": "github_release", "resolver_params": {"api_url": LATEST}}
+    for pid, more in (("own", {"backend": "nrf_dfu", "nrf_dfu_tool": "my-nrfutil"}),
+                      ("none", {"backend": "nrf_dfu", "nrf_dfu_tool": None}),
+                      ("gone", {"backend": "nrf_dfu", "nrf_dfu_tool": "not-here"}),
+                      ("number", {"backend": "nrf_dfu", "nrf_dfu_tool": 7}),
+                      ("other", {"backend": "cc2538_bsl", "nrf_dfu_tool": "my-nrfutil"})):
+        (tmp_path / f"{pid}.json").write_text(json.dumps({"id": pid, "name": pid, **github,
+                                                          **more}), encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    asked = []
+
+    def installed(backend):
+        asked.append(backend)
+        return flash_badges.tool_installed(backend)
+
+    by_id = _by_id(rows(installed))
+
+    assert flash_backends.program("nrf_dfu", "my-nrfutil") == "/opt/my-nrfutil"
+    assert (by_id["own"].why, by_id["own"].tool_found) == ("", True)
+    for pid in ("none", "gone", "number"):
+        assert (by_id[pid].why, by_id[pid].tool_found) == ("no tool", False), pid
+    assert by_id["other"].tool_found is False
+    assert sorted(asked) == ["cc2538_bsl", "nrf_dfu"]
 
 
 def test_a_backend_with_a_tool_and_no_way_to_look_for_it_has_no_tool(monkeypatch):

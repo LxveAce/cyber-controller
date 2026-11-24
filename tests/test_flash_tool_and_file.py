@@ -1772,16 +1772,27 @@ def test_the_flash_looks_for_its_program_where_the_list_does(rig, monkeypatch):
     assert rig.started[0][0] == "/x/tool"
 
 
-def test_the_list_and_the_flash_find_the_same_nrfutil(rig):
-    from src.core import flash_backends, flash_badges
+def test_the_list_and_the_flash_find_the_same_nrfutil(rig, tmp_path, monkeypatch):
+    """A program the profile names goes before the names of the record, in the flash and in the
+    list: with only that program on the PATH, the list finds the tool the flash starts."""
+    import json
 
-    rig.programs["nrfutil"] = "/usr/bin/nrfutil"
+    from src.core import flash_badges
+
+    rig.programs["adafruit-nrfutil"] = "/usr/bin/adafruit-nrfutil"
+    rig.programs["mytool"] = "/opt/mytool"
     rig.build("pkg.zip", nrf_package(rig.tmp / "made.zip").read_bytes())
-    profile = FirmwareProfile(backend="nrf_dfu", core_id="fw", chip="rp2040",
-                              raw={"nrf_dfu_tool": "nrfutil"})
 
-    ready = FlashEngine()._tool_and_file("nrf_dfu", profile, None, lambda line: None,
-                                         first="nrfutil")
+    rig.flash("nrf_dfu", raw={"nrf_dfu_tool": "mytool"})
 
-    assert ready.tool == flash_backends.program("nrf_dfu", "nrfutil") == "/usr/bin/nrfutil"
-    assert flash_badges.tool_installed("nrf_dfu") is True
+    assert rig.started[0][0] == "/opt/mytool"
+    del rig.programs["adafruit-nrfutil"]
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "fw.json").write_text(json.dumps(
+        {"id": "fw", "name": "Fw", "backend": "nrf_dfu", "nrf_dfu_tool": "mytool"}),
+        encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", folder)
+    (row,) = flash_badges.rows()
+    assert (row.tool, row.tool_found) == ("adafruit-nrfutil", True)
+    assert flash_badges.tool_installed("nrf_dfu") is False

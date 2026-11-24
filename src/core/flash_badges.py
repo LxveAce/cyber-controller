@@ -53,6 +53,10 @@ _NOT_IN_WORKSPACE: dict[str, tuple[str, str]] = {
 _FILE_OF: dict[str, str] = {"github_release": "release", "pinned_release": "pinned",
                             "local": "yours"}
 
+#: The backends whose profile can name the program the flash starts, by the key that names it.
+#: The flash looks for that program before the names of the backend's record.
+_PROGRAM_OF_PROFILE: dict[str, str] = {"nrf_dfu": "nrf_dfu_tool"}
+
 #: The kinds of reason under which there is no file to flash, whatever the resolver.
 _NO_FILE: frozenset[str] = frozenset({"no file", "not published", "source only", "no image"})
 
@@ -85,11 +89,22 @@ def _source_only_reason(pid: str, profile: dict[str, Any]) -> str | None:
     return None
 
 
+def _tool_found(profile: dict[str, Any], backend: str, installed: Callable[[str], bool]) -> bool:
+    """Whether the tool of *profile* is on this computer, looked for as its flash looks for it:
+    by the program the profile names first, where its backend takes one, else by *installed*."""
+    key = _PROGRAM_OF_PROFILE.get(backend)
+    first = profile.get(key) if key else None
+    if isinstance(first, str) and first:
+        return flash_backends.program(backend, first) is not None
+    return installed(backend)
+
+
 def _why_not(profile: dict[str, Any], backend: str, record: Backend,
-             installed: Callable[[str], bool]) -> tuple[str, str, str]:
+             found: bool | None) -> tuple[str, str, str]:
     """Why the workspace cannot flash *profile* here: the kind of reason, as one of the words a
     row's ``why`` takes, the reason in plain words, and the key of the profile it is about where
-    the profile can find no file. Three empty texts when it can be flashed."""
+    the profile can find no file. Three empty texts when it can be flashed. *found* says whether
+    the tool of its backend is here, None where it needs none."""
     no_file = profile_loader.why_no_file(profile)
     if no_file:
         why = "not published" if no_file.reason == profile_loader.NOT_FIXED else "no file"
@@ -105,7 +120,7 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
         return "source only", reason, ""
     if profile.get("resolver") == "local":
         return "your file", YOUR_FILE, ""
-    if record.tool and not installed(backend):
+    if found is False:
         return "no tool", _not_found(backend, record), ""
     return "", "", ""
 
@@ -215,7 +230,8 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
     backend = str(profile.get("backend") or "esptool").strip().lower()
     # A name the app has no record of is its own label and tool, and is not offered.
     record = BACKENDS.get(backend) or Backend(backend, backend)
-    why, reason, key = _why_not(profile, backend, record, installed)
+    found = _tool_found(profile, backend, installed) if record.tool else None
+    why, reason, key = _why_not(profile, backend, record, found)
     return Row(
         id=str(profile.get("id") or path.stem),
         name=name,
@@ -227,7 +243,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
         why=why,
         key=key,
         tool=record.tool,
-        tool_found=installed(backend) if record.tool else None,
+        tool_found=found,
         file="none" if why in _NO_FILE else _FILE_OF.get(str(profile.get("resolver")), "none"),
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
