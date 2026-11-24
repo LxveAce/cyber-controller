@@ -90,6 +90,45 @@ def test_a_capture_shows_the_other_recovered_keys_its_saved_rows_hold(tmp_path):
     assert (body["other_key_rows"], body["unread"]) == (1, 0)
 
 
+KEYS = ("made-up-one", "made-up-two", "6d6164652d75702d74776f")
+
+
+def test_both_recovered_keys_are_kept_until_the_person_deletes_their_capture(tmp_path, caplog):
+    path = tmp_path / "captures.json"
+    _two_recovered_keys(path)
+    cannot_be_read = {**_capture(1).to_dict(), "a_field_of_a_later_version": 1}
+    path.write_text(json.dumps([*json.loads(path.read_text("utf-8")), cannot_be_read]),
+                    encoding="utf-8")
+
+    def both_shown(rig):
+        (shown,) = [row for row in rig.client.get("/api/captures").get_json()["captures"]
+                    if row["key"] == _capture(1).key]
+        assert (shown["password"], shown["other_keys"]) == ("made-up-one", [
+            {"password": "", "password_hex": "6d6164652d75702d74776f"}])
+
+    with caplog.at_level("DEBUG"):
+        first = CaptureStore(persist_path=str(path))
+        both_shown(Rig(first))
+        assert first.add(_capture(1, ssid="LabNet")) is False
+        second = Rig(CaptureStore(persist_path=str(path)))
+        both_shown(second)
+        assert second.store.get(_capture(1).key).ssid == "LabNet"
+
+        answer = second.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
+
+        assert (answer.status_code, answer.get_json()) == (200, {
+            "deleted": _capture(1).key, "other_key_rows": 1, "saved": True, "problem": ""})
+        assert second.records.made == [("capture_delete", {
+            "user": "admin", "key": _capture(1).key, "other_key_rows": 1, "saved": True})]
+        after = CaptureStore(persist_path=str(path))
+    assert (after.get(_capture(1).key), after.other_keys(_capture(1).key)) == (None, [])
+    assert [c.key for c in after.all()] == [_capture(2).key]
+    assert after.rows_held_apart() == [cannot_be_read]
+    said = json.dumps([answer.get_json(), second.records.made]) + caplog.text
+    assert [key for key in KEYS if key in said] == []
+    assert [key for key in KEYS if key in path.read_text("utf-8")] == []
+
+
 def test_one_capture_is_deleted_by_its_key_and_recorded(tmp_path):
     path = tmp_path / "captures.json"
     store = CaptureStore(persist_path=str(path))
@@ -100,11 +139,11 @@ def test_one_capture_is_deleted_by_its_key_and_recorded(tmp_path):
     answer = rig.client.delete(f"/api/captures/{_capture(1).key}", headers=TOKEN)
 
     assert (answer.status_code, answer.get_json()) == (200, {
-        "deleted": _capture(1).key, "saved": True, "problem": ""})
+        "deleted": _capture(1).key, "other_key_rows": 0, "saved": True, "problem": ""})
     assert [c.key for c in store.all()] == [_capture(2).key]
     assert [row["bssid"] for row in json.loads(path.read_text("utf-8"))] == [_capture(2).bssid]
     assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key,
-                                                    "saved": True})]
+                                                    "other_key_rows": 0, "saved": True})]
 
 
 def test_a_delete_that_was_not_saved_says_so(tmp_path, monkeypatch):
@@ -121,11 +160,11 @@ def test_a_delete_that_was_not_saved_says_so(tmp_path, monkeypatch):
     monkeypatch.undo()
 
     assert (answer.status_code, answer.get_json()) == (200, {
-        "deleted": _capture(1).key, "saved": False,
+        "deleted": _capture(1).key, "other_key_rows": 0, "saved": False,
         "problem": "The capture list could not be saved. The system said: No space left on "
                    "device. Captures since then are kept until the app closes."})
     assert rig.records.made == [("capture_delete", {"user": "admin", "key": _capture(1).key,
-                                                    "saved": False})]
+                                                    "other_key_rows": 0, "saved": False})]
     assert CaptureStore(persist_path=str(path)).get(_capture(1).key).password == (
         "made-up-for-a-test")
 
