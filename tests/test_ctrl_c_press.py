@@ -126,6 +126,27 @@ def test_a_count_of_presses_outside_one_to_three_is_refused_before_anything_is_w
     assert conn._serial.written == []
 
 
+@pytest.mark.parametrize("presses, said", [
+    (True, "True"), (False, "False"), (2.0, "2.0"), (1.5, "1.5"), ("2", "'2'"), (None, "None")])
+def test_a_count_that_is_not_a_whole_number_is_refused_before_anything_is_written(presses, said):
+    conn = real_connection()
+    dm = managed(conn)
+
+    with pytest.raises(ValueError) as refused:
+        dm.send_interrupt(conn.port, presses, origin=PERSON)
+    assert str(refused.value) == f"Ctrl+C is pressed 1 to 3 times in one write, not {said}."
+    assert conn._serial.written == []
+
+
+@pytest.mark.parametrize("presses", [True, 2.0, 4])
+def test_a_count_is_refused_before_the_port_is_looked_at(bench, presses):
+    _origin, _bound, [board] = at_its_gate(bench)
+
+    with pytest.raises(ValueError):
+        bench.dm.send_interrupt(board.port, presses, origin=PERSON)
+    assert board.wire == []
+
+
 @pytest.fixture
 def bench(monkeypatch):
     return Bench(monkeypatch)

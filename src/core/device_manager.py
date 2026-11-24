@@ -881,12 +881,13 @@ class DeviceManager:
         command a parser keeps a note of.
 
         Raises:
-            ValueError: *presses* is not 1 to :data:`MOST_PRESSES`. Nothing was written.
+            ValueError: *presses* is not an ``int`` from 1 to :data:`MOST_PRESSES`: a ``bool``
+                is not a count. Nothing was written, and the port was not looked at.
             PortGated, NotIdentified, SendRefused: As for a line.
         """
-        if not 1 <= presses <= MOST_PRESSES:
+        if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
             raise ValueError(
-                f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses}.")
+                f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
         self._deliver(port, origin, bound,
                       lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses))
 
