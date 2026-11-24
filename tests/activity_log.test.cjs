@@ -454,14 +454,19 @@ test('from another computer the card says where the log is cleared, and stops of
   assert.ok(p.shown('Check the chain'), 'reading and checking stay');
 });
 
-test('a log that could not be cleared says what the app said', async () => {
-  const p = await page({ answers: { '/api/activity-log/clear': { status: 500, body: { error: 'not_cleared',
-    message: 'The log could not be cleared (the file is open). Its older files may be gone, and the rest is as it was.' } } } });
+test('a log cleared only in part says what the app said', async () => {
+  // The route's own words, as activity_api.py writes them around what the system said.
+  const before = 'The activity log was cleared only in part. The system said: ';
+  const after = '. Some of its records may be gone.';
+  const route = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'web', 'activity_api.py'), 'utf8');
+  assert.ok(route.includes('"' + before + '"') && route.includes(after + '"'), 'the route says this');
+  const message = before + 'The file is open in another program' + after;
+  const p = await page({ answers: { '/api/activity-log/clear': { status: 500, body: { error: 'cleared_in_part', message } } } });
 
   await p.press('Clear the log…');
   await p.press('Clear the log');
 
-  assert.match(p.said(), /^The log could not be cleared \(the file is open\)/);
+  assert.equal(p.said(), message);
   assert.equal(p.rows().length, 1);
 });
 
