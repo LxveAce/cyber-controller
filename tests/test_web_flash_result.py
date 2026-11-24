@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 
 import pytest
 
@@ -57,12 +58,24 @@ class _EndsWith(FlashEngine):
 
 
 def _flash_events(engine, variant=None):
-    """Post one flash to the route and give every event it sent, and what the POST answered."""
+    """Post one flash to the route and give every event it sent, and what the POST answered.
+
+    The app is closed once the engine has answered. Closing asks a flash that has not begun to
+    write to stop, so it does not wait for one that is still on its way."""
     dm = DeviceManager()
     dm.add_device(Device(port=PORT, name="fake board"))
     app, sio = create_app(dm, engine, EventBus(), TargetPool())
     events = []
     sio.emit = lambda name, payload=None, **_kw: events.append((name, payload))
+    answered, flash_outcome = threading.Event(), engine.flash_outcome
+
+    def outcome(*args, **kwargs):
+        try:
+            return flash_outcome(*args, **kwargs)
+        finally:
+            answered.set()
+
+    engine.flash_outcome = outcome
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True
@@ -74,6 +87,7 @@ def _flash_events(engine, variant=None):
             asked["variant"] = variant
         response = client.post("/api/flash", json=asked, headers={"X-CSRF-Token": "tok"})
         assert response.status_code == 200, response.get_data(as_text=True)
+        assert answered.wait(120), "the flash did not end"
     finally:
         app.extensions["cc_begin_close"]()
         app.extensions["cc_finish_close"]()

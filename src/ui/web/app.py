@@ -4077,11 +4077,12 @@ def create_app(
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
 
     def _stop_cancellable_work() -> None:
-        """Tell the crack, the macro, the tool installs and the scans to stop. Each is told
-        whatever happened to the others, and what failed is raised together afterwards."""
+        """Tell the crack, the macro, the tool installs, the scans and the work on the boards
+        that does not write to stop. Each is told whatever happened to the others, and what
+        failed is raised together afterwards."""
         failed = []
         for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all,
-                     recon_service.cancel_all):
+                     recon_service.cancel_all, flash_engine.cancel_all):
             try:
                 stop()
             except Exception as error:  # noqa: BLE001 -- the other stops still have to be sent
