@@ -541,25 +541,39 @@ test('a log file that is deleted has its words', () => {
 // -- an intent ---------------------------------------------------------------------------------------
 
 test('an intent says what went to each board, how far a board that was cut off got, and what is not known', () => {
-  const sent = { port: 'COM7', verb: 'deauth_all', label: 'Deauth All', offensive: true };
+  const sent = { port: 'COM7', verb: 'deauth_all', label: 'Deauth All', offensive: true, boards: 2 };
   const where = 'Sent the intent Deauth All to COM7, as one of several boards';
+  const tried = 'Tried to send the intent Deauth All to COM7, as one of several boards.';
+  const unseen = ' The app did not see the write end and cannot tell whether it reached the board';
   assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all ; attack -t deauth', status: 'sent',
     written: 2, of: 2 }), where + ': select -a all ; attack -t deauth.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all', status: 'failed', written: 1, of: 2 }),
     where + ': select -a all. Only 1 of 2 commands were sent.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all', not_known: 'attack -t deauth',
     status: 'unknown', written: 1, of: 2 }),
-    where + ': select -a all. The app did not see the write end and cannot tell whether this reached the board: ' +
-    'attack -t deauth.');
+    tried + ' These went: select -a all.' + unseen + ': attack -t deauth.');
   assert.equal(says('broadcast_intent', { ...sent, command: '', not_known: 'scanall', status: 'unknown',
-    written: 0, of: 1 }),
-    where + '. The app did not see the write end and cannot tell whether this reached the board: scanall.');
+    written: 0, of: 1 }), tried + unseen + ': scanall.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', status: 'unknown' }),
-    where + ': scanall. The app did not see the write end.');
+    tried + ' These went: scanall.' + unseen + '.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', status: 'sent', written: 2, of: 1 }),
     where + ': scanall.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: 0 }), where + ': scanall.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: '1', of: 2 }), where + ': scanall.');
   assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: 1, of: '2' }), where + ': scanall.');
-  assert.equal(says('broadcast_intent', {}), 'Sent the intent, as one of several boards.');
+  assert.equal(says('broadcast_intent', {}), 'Sent the intent.');
+});
+
+test('an intent that went to one board does not say that others were sent it', () => {
+  const one = { port: 'COM7', verb: 'find_aps', label: 'Find APs', offensive: false, boards: 1 };
+  assert.equal(says('broadcast_intent', { ...one, command: 'scanall', status: 'sent', written: 1, of: 1 }),
+    'Sent the intent Find APs to COM7: scanall.');
+  assert.equal(says('broadcast_intent', { ...one, command: '', not_known: 'scanall', status: 'unknown',
+    written: 0, of: 1 }),
+    'Tried to send the intent Find APs to COM7. The app did not see the write end and cannot tell whether it ' +
+    'reached the board: scanall.');
+  for (const boards of [undefined, '2', 2.5, -2]) {
+    assert.equal(says('broadcast_intent', { ...one, boards, command: 'scanall', status: 'sent' }),
+      'Sent the intent Find APs to COM7: scanall.');
+  }
 });

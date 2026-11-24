@@ -1020,7 +1020,7 @@ def test_each_board_an_intent_went_to_is_recorded_once_with_its_lines(ws):
     assert records(ws) == [{
         "command": "select -a all ; attack -t deauth", "user": "admin", "port": "COM7",
         "verb": "deauth_all", "label": "Deauth All", "offensive": True, "status": "sent",
-        "written": 2, "of": 2}]
+        "written": 2, "of": 2, "boards": 1}]
 
 
 def test_a_safe_intent_is_recorded_for_every_board_as_not_offensive(ws):
@@ -1030,8 +1030,8 @@ def test_a_safe_intent_is_recorded_for_every_board_as_not_offensive(ws):
 
     assert send(ws, "find_aps", signature=shown(ws, "find_aps")).status_code == 200
 
-    assert [(record["port"], record["command"], record["offensive"]) for record in records(ws)] == [
-        ("COM7", "scanall", False), ("COM8", "scanap", False)]
+    assert [(record["port"], record["command"], record["offensive"], record["boards"])
+            for record in records(ws)] == [("COM7", "scanall", False, 2), ("COM8", "scanap", False, 2)]
 
 
 def test_an_intent_that_wrote_nothing_is_not_recorded(ws):
@@ -1060,6 +1060,7 @@ def test_a_board_written_to_is_recorded_after_a_board_that_was_sent_nothing(ws):
     assert [result["status"] for result in answer.get_json()["results"]] == ["skipped", "sent"]
     assert (com7.wire, com8.wire) == ([], ["scanall\n"])
     assert [(record["port"], record["command"]) for record in records(ws)] == [("COM8", "scanall")]
+    assert records(ws)[0]["boards"] == 1, "the board that was sent nothing is not counted"
 
 
 def test_a_board_written_to_is_recorded_after_a_board_that_was_cut_off(ws):
@@ -1170,7 +1171,7 @@ def test_a_board_whose_write_was_not_seen_to_end_is_recorded_as_not_known(ws, mo
     assert records(ws) == [{
         "command": "", "not_known": "scanall", "user": "admin", "port": "COM7",
         "verb": "find_aps", "label": "Find APs", "offensive": False, "status": "unknown",
-        "written": 0, "of": 1}]
+        "written": 0, "of": 1, "boards": 1}]
 
 
 def test_lines_that_may_have_gone_are_judged_as_if_they_did(ws, monkeypatch):

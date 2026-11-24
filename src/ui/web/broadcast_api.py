@@ -222,9 +222,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # One STOP ALL at a time goes to a port. Another request's is answered at once.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
             results = _dispatched(found.broadcast, plan, boards)
-        for board, result in zip(plan.concrete, results):
-            if not reached(board, result):
-                continue
+        written_to = [(board, result) for board, result in zip(plan.concrete, results)
+                      if reached(board, result)]
+        for board, result in written_to:
             # The lines the app saw go, and apart from them those it cannot tell about.
             unseen = ({"not_known": " ; ".join(board.lines[result.written:])}
                       if result.status == "unknown" else {})
@@ -232,5 +232,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                           user=session.get("user"), port=board.port,
                           verb=plan.action.verb.value, label=plan.action.label,
                           offensive=transmits(board, result), status=result.status,
-                          written=result.written, of=result.of, **unseen)
+                          written=result.written, of=result.of, boards=len(written_to),
+                          **unseen)
         return jsonify(_sent(plan, results))
