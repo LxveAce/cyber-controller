@@ -275,9 +275,27 @@ def test_a_capture_deleted_while_its_crack_starts_is_not_cracked(tmp_path, monke
 
     assert deleted == [200]
     assert (run.status_code, run.get_json()) == (400, {
-        "error": "select a captured handshake first"})
+        "error": "That capture was deleted just now, so no crack was started. "
+                 "Choose another capture."})
     assert started == []
     assert [action for action, _details in rig.records.made] == ["capture_delete"]
+
+
+def test_a_crack_of_a_capture_the_list_does_not_hold_asks_for_one(monkeypatch):
+    from src.core import crack_pipeline
+
+    rig = Rig(CaptureStore())
+    checked: list[str] = []
+    monkeypatch.setattr(crack_pipeline, "validate_wordlist", checked.append)
+    started: list = []
+    rig.socketio.start_background_task = lambda work, *_args: started.append(work)
+
+    run = rig.client.post("/api/crack/run", headers=TOKEN, json={
+        "consent": True, "capture_key": _capture(1).key, "wordlist": "words.txt"})
+
+    assert (run.status_code, run.get_json()) == (400, {
+        "error": "select a captured handshake first"})
+    assert checked == [] and started == [] and rig.records.made == []
 
 
 def test_a_delete_holds_the_crack_lock_for_the_removal_and_not_for_the_save(
