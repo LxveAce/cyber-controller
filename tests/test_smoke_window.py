@@ -290,6 +290,24 @@ def test_a_computer_without_webview2_cannot_tell_and_does_not_fail_the_build(run
     assert "window smoke cannot tell: this computer has no WebView2" in capsys.readouterr().out
 
 
+def test_only_the_app_s_line_of_a_missing_webview2_forgives_a_missing_window(run, capsys):
+    report = run("webviewfails")
+
+    assert report["ok"] is False and report["cannot_tell"] is None
+    assert report["problems"][0] == "the app ended with exit code 1 and no window had opened"
+    assert "WebView2 could not create the window" in report["log_errors"][0]
+
+    assert smoke_window.main([FAKE[0], "--app-arg", FAKE[1]]) == 1
+    assert "window smoke FAILED" in capsys.readouterr().out
+
+
+def test_a_window_that_opened_and_signed_in_is_never_cannot_tell(run):
+    report = run("windowafterline")
+
+    assert any(smoke_window.NO_WEBVIEW2 in line for line in report["log_tail"])
+    assert report["ok"] is True and report["cannot_tell"] is None
+
+
 def test_the_command_line_writes_the_report_and_returns_the_verdict(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("SMOKE_FAKE", "")
     out = tmp_path / "report.json"

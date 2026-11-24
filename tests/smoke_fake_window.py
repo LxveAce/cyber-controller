@@ -11,9 +11,10 @@ in the app's words is the sign-in of the workspace over its socket, and
 tests/test_smoke_window_reads_the_app.py holds it to the app's. The log file has the app's format.
 
 ``SMOKE_FAKE`` picks one way to be wrong: ``nowindow``, ``nosignin``, ``nowebview2``, ``dies``,
-``error``, ``othertitle``, ``stranger``, whose window has the app's title after other words, or
-``werkzeug``, which writes Werkzeug's line for the page's script, as the app wrote it once, and no
-sign-in.
+``error``, ``othertitle``, ``stranger``, whose window has the app's title after other words,
+``webviewfails``, whose pywebview fails with WebView2 in its words, ``windowafterline``, which
+opens its window after the app has said that WebView2 is missing, or ``werkzeug``, which writes
+Werkzeug's line for the page's script, as the app wrote it once, and no sign-in.
 
 When it has done what its case is, it writes ``ready`` into its folder: ``stays`` when it then
 waits to be stopped, as an app whose window works does, and ``ends`` when it then waits for a file
@@ -99,12 +100,20 @@ def case(title: str, wrong: str, home: Path, workspace: bool) -> None:
 
 def the_app_s_window(wrong: str, home: Path) -> int:
     """The app's own desktop code, with its window shown by *case*."""
-    webview = fake_webview(start=lambda: case(webview.windows[-1][0], wrong, home, True),
+    def start() -> None:
+        if wrong == "webviewfails":
+            raise RuntimeError("WebView2 could not create the window")
+        case(webview.windows[-1][0], wrong, home, True)
+
+    webview = fake_webview(start=start,
                            renderer="mshtml" if wrong == "nowebview2" else "edgechromium")
     webview.__spec__ = importlib.machinery.ModuleSpec("webview", None)
     sys.modules["webview"] = webview
     shell.launch_desktop = lambda *_args, **_kwargs: shell._run_desktop_window(
         webview, 50000, "a one-time token")
+    if wrong == "windowafterline":
+        # The app says that WebView2 is missing, and then a window opens all the same.
+        shell._run_desktop_window(fake_webview(renderer="mshtml"), 50000, "a one-time token")
     return entry._launch_desktop(None, None, None, None)
 
 
