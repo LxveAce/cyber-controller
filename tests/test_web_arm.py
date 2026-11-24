@@ -574,7 +574,7 @@ def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
                  "reached the board."})
     assert board.wire[-1] == f"arm {CODE}\n"
     assert CODE not in caplog.text
-    assert "COM7" in caplog.text and "OSError" in caplog.text
+    assert "arm step confirm on COM7 failed in the app (OSError)" in caplog.text
     assert [record["step"] for record in arm_records(ws)] == ["request"], (
         "a line that may be on the wire with no answer is no record of a step")
 
@@ -1206,6 +1206,28 @@ def test_a_step_that_moves_the_lamp_tells_the_page(ws, told, waits):
     step(ws, "disarm")
 
     assert told == ["safety_changed"]
+
+
+def test_a_status_line_that_moves_the_lamp_tells_the_page(ws, told):
+    board = ws.lxveos()
+    board.emit("arm state: safe")
+    told.clear()
+
+    board.emit(STATUS.format("armed"))
+
+    assert told == ["safety_changed"]
+
+
+def test_ages_alone_tell_the_page_nothing(ws, told):
+    com7, com8 = ws.lxveos("COM7"), ws.lxveos("COM8")
+    com7.emit("arm state: armed")
+    com8.emit("arm state: safe")
+    told.clear()
+    ws.dm.get_device("COM7").arm_state_at -= 10.0
+
+    com8.emit("arm state: safe")
+
+    assert told == []
 
 
 def test_a_line_that_says_nothing_of_the_gate_tells_the_page_nothing(ws, told):

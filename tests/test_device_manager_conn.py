@@ -161,6 +161,18 @@ def test_what_a_board_said_of_its_gate_holds_for_that_connection_only(monkeypatc
 
 
 @pytest.mark.parametrize("end", [_closed, _lost])
+def test_the_window_of_a_code_goes_with_its_connection(monkeypatch, end):
+    dm = _dm(monkeypatch)
+    conn = dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "pending", "window": 45})
+
+    end(dm, conn)
+
+    assert (dev.arm_state, dev.arm_window_s, dev.armed_when_ended) == ("", None, False)
+
+
+@pytest.mark.parametrize("end", [_closed, _lost])
 def test_attacks_seen_running_are_kept_apart_when_the_link_ends(monkeypatch, end):
     dm = _dm(monkeypatch)
     conn = dm.open_connection("COM7", owner="devices_tab")
@@ -200,6 +212,42 @@ def test_ended_armed_holds_through_a_connection_in_which_the_board_said_nothing(
     dev.apply_arm_state({"state": "safe"})
     dm.close_connection("COM7", owner="devices_tab")
     assert dev.armed_when_ended is False
+
+
+def test_what_ran_when_two_connections_ended_is_named_once(monkeypatch):
+    dm = _dm(monkeypatch)
+    dev = dm.get_device("COM7")
+    for _ in range(2):
+        dm.open_connection("COM7", owner="devices_tab")
+        dev.apply_attack_seen({"started": "the evil portal"})
+        dm.close_connection("COM7", owner="devices_tab")
+    assert dev.running_when_ended == ("the evil portal",)
+
+
+def test_a_state_change_that_leaves_the_link_up_keeps_what_the_board_said(monkeypatch):
+    dm = _dm(monkeypatch)
+    conn = dm.open_connection("COM7", owner="devices_tab")
+    dev = dm.get_device("COM7")
+    dev.apply_arm_state({"state": "armed"})
+
+    conn._fire()
+
+    assert (dev.connected, dev.arm_state) == (True, "armed")
+
+
+def test_a_link_the_app_did_not_open_forgets_what_the_board_said_when_it_is_lost():
+    import src.core.device_manager as DM
+    from src.models.device import Device
+    dm = DM.DeviceManager()
+    link = _FakeConn("NODE1")
+    link.connect()
+    dev = Device(port="NODE1", firmware="lxveos")
+    dm.attach_connection(dev, link)
+    dev.apply_arm_state({"state": "armed"})
+
+    _lose(link)
+
+    assert (dev.connected, dev.arm_state, dev.armed_when_ended) == (False, "", True)
 
 
 def test_one_owner_letting_go_ends_no_connection(monkeypatch):
