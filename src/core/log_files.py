@@ -13,12 +13,16 @@ from __future__ import annotations
 import logging
 import os
 import re
+import stat
+from pathlib import Path
 from typing import List, Optional
 
 #: How large a file of the log grows before it is set aside.
 FILE_BYTES = 1024 * 1024
 #: How many files of the log are kept, the one being written among them.
 FILES = 32
+#: The file the app writes its log to, in its log folder, unless it was started with another.
+NAME = "cyber-controller.log"
 
 _MIB = 1024 * 1024
 
@@ -43,8 +47,11 @@ def _number(name: str, base: str) -> Optional[int]:
 
 
 def _is_of(name: str, base: str) -> bool:
-    """True for the name of a file of the log written to *base*."""
-    return name == base or _number(name, base) is not None
+    """True for the name of a file of the log written to *base*: the file itself, one set aside
+    from it, or one an earlier version of the app set aside as *base* with ``.1`` to ``.3``
+    after it."""
+    return (name == base or _number(name, base) is not None
+            or re.fullmatch(re.escape(base) + r"\.[0-9]+", name) is not None)
 
 
 class KeptLogHandler(logging.FileHandler):
@@ -116,3 +123,46 @@ class KeptLogHandler(logging.FileHandler):
         except OSError:
             pass  # another program holds the file: the lines go on in it, and the next tries again
         self.stream = self._open()
+
+
+def folder() -> str:
+    """The app's own log folder."""
+    return os.path.join(Path.home(), ".cyber-controller", "logs")
+
+
+def writing() -> Optional[KeptLogHandler]:
+    """The handler the app writes its log with, or None when it writes to no file."""
+    found = [h for h in logging.getLogger().handlers if isinstance(h, KeptLogHandler)]
+    return found[-1] if found else None
+
+
+def _writes_here(handler: Optional[KeptLogHandler]) -> bool:
+    """True when *handler* writes to the app's own file in the app's own folder."""
+    return handler is not None and (os.path.normcase(handler.baseFilename)
+                                    == os.path.normcase(os.path.join(folder(), NAME)))
+
+
+def known() -> List[dict]:
+    """Every file of the log in the app's log folder, the newest first: its name, its size, when
+    it was last written, and whether the app writes to it now. No path is given. A file that is
+    deleted while the list is made is left out of it."""
+    here = folder()
+    try:
+        names = os.listdir(here)
+    except FileNotFoundError:
+        return []
+    current = _writes_here(writing())
+    found = []
+    for name in names:
+        path = os.path.join(here, name)
+        if not _is_of(name, NAME) or os.path.islink(path):
+            continue
+        try:
+            there = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(there.st_mode):
+            found.append((there.st_mtime, name, {
+                "name": name, "size": there.st_size, "written": int(there.st_mtime),
+                "current": current and name == NAME}))
+    return [row for _, _, row in sorted(found, key=lambda each: each[:2], reverse=True)]

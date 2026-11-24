@@ -213,6 +213,17 @@ def test_one_line_not_written_is_said_as_one(folder, handler_in):
         "1 line was not written to a file while the log was full.", line(8)]
 
 
+def test_files_an_earlier_version_left_are_counted_in_the_limit(folder, handler_in):
+    for n in (1, 2):
+        (folder / f"cc.log.{n}").write_text(f"older {n}\n", encoding="utf-8")
+    (folder / "cc.log.notes").write_text("not of the log\n", encoding="utf-8")
+    handler = handler_in(folder, files=4)
+    write(handler, 1, 7)
+
+    assert names(folder) == ["cc-1.log", "cc.log", "cc.log.1", "cc.log.2", "cc.log.notes"]
+    assert handler.full and handler.not_written == 1
+
+
 # -- a start that finds every file full ------------------------------------------------------------
 
 def _every_file_full(folder, last_bytes: int) -> bytes:
