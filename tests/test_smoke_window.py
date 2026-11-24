@@ -5,11 +5,16 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
+import re
 import secrets
 import sys
 from pathlib import Path
 
 import pytest
+
+from src import app as entry
+from src.core.diagnostics import LogLineFormatter
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows desktops and windows")
 
@@ -50,6 +55,23 @@ def test_a_window_that_opens_and_signs_in_passes(monkeypatch):
     assert report["exit_code"] is not None, "the app was stopped"
 
 
+def after_the_time(line: str) -> str:
+    return line.partition("  ")[2]
+
+
+def test_the_stand_in_writes_the_sign_in_line_as_the_app_writes_it(monkeypatch):
+    app_line = LogLineFormatter(entry._LOG_FORMAT).format(logging.makeLogRecord({
+        "name": "src.ui.web.app", "levelno": logging.INFO, "levelname": "INFO",
+        "msg": "WebSocket client authenticated %s", "args": ("here",)}))
+
+    report = run(monkeypatch)
+
+    signed_in = [line for line in report["log_tail"] if smoke_window.SIGNED_IN in line]
+    assert [after_the_time(line) for line in signed_in] == [after_the_time(app_line)]
+    assert re.match(r"\d{4}-\d\d-\d\d ", signed_in[0]), "dated, as the app's file is"
+    assert not [line for line in report["log_tail"] if "werkzeug" in line]
+
+
 def test_the_chooser_passes_when_its_dialog_shows(monkeypatch):
     report = run(monkeypatch, chooser=True)
 
@@ -62,6 +84,9 @@ def test_the_chooser_passes_when_its_dialog_shows(monkeypatch):
     ("nowindow", False, "no window opened within 2 seconds"),
     ("nowindow", True, "no window opened within 2 seconds"),
     ("nosignin", False, "the window opened and the workspace in it did not sign in"),
+    # Werkzeug's line for the page's script, as the app wrote it once, is no sign of a page
+    # whose script ran.
+    ("werkzeug", False, "the window opened and the workspace in it did not sign in"),
     ("dies", False, "the app ended with exit code 3 and no window had opened"),
     ("error", False, "the app's log has 1 error(s)"),
     # The chooser's dialog is not the window, and the window is not the chooser.

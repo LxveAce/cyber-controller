@@ -2,8 +2,10 @@
 
 It is started the way that script starts the app: with ``--ui desktop`` for the window, or with
 no interface named for the chooser. It opens a real window with the title the app would give it,
-and writes the log lines the app writes when its workspace loads. ``SMOKE_FAKE`` picks one way to
-be wrong: ``nowindow``, ``nosignin``, ``nowebview2``, ``dies``, ``error`` or ``othertitle``.
+and writes the log lines the app writes when its workspace loads, through the app's own format of
+its log file. ``SMOKE_FAKE`` picks one way to be wrong: ``nowindow``, ``nosignin``,
+``nowebview2``, ``dies``, ``error``, ``othertitle`` or ``werkzeug``, which writes Werkzeug's line
+for the page's script, as the app wrote it once, and no sign-in.
 
 It only ever opens a window on the desktop the smoke made for it, never on one a person is
 looking at.
@@ -12,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import logging
 import os
 import sys
 import time
@@ -19,6 +22,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 from smoke_fake_app import desktop
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.app import _LOG_FORMAT  # noqa: E402
+from src.core.diagnostics import LogLineFormatter  # noqa: E402
 
 WS_OVERLAPPEDWINDOW, WS_VISIBLE = 0x00CF0000, 0x10000000
 
@@ -58,15 +65,20 @@ def main() -> int:
     if wrong == "dies":
         return 3
 
-    def log(text: str) -> None:
-        with open(args.log_file, "a", encoding="utf-8") as out:
-            out.write(text + "\n")
+    file = logging.FileHandler(args.log_file, encoding="utf-8", delay=True)
+    file.setFormatter(LogLineFormatter(_LOG_FORMAT))
+    logging.getLogger().addHandler(file)
+    logging.getLogger().setLevel(logging.INFO)
 
     if wrong == "nowebview2":
-        log("2026-11-12 12:00:00,000 WARNING src.ui.web.desktop The WebView2 runtime is not "
-            "installed, so the system webview cannot show the workspace.")
-        log("2026-11-12 12:00:00,001 ERROR cyber-controller The selected pywebview shell could "
-            "not start; see the preceding diagnostic.")
+        logging.getLogger("src.ui.web.desktop").warning(
+            "The WebView2 runtime is not installed, so the system webview cannot show the "
+            "workspace.")
+        logging.getLogger("cyber-controller").warning(
+            "The system-webview shell did not start (rc=%s)", 3)
+        logging.getLogger("cyber-controller").error(
+            "The selected pywebview shell could not start; see the preceding diagnostic. "
+            "Run --ui web to try the browser interface.")
         return 1
     title = "Cyber Controller — Select Interface" if chooser else "Cyber Controller"
     if wrong == "othertitle":
@@ -74,13 +86,15 @@ def main() -> int:
     if wrong != "nowindow":
         show_window(title)
     if not chooser:
-        log("2026-11-12 12:00:00,000 INFO src.ui.web.desktop Opening Cyber Controller desktop "
-            "window (loopback :50000)")
+        logging.getLogger("src.ui.web.desktop").info(
+            "Opening Cyber Controller desktop window (loopback :%d)", 50000)
         if wrong == "error":
-            log("2026-11-12 12:00:00,150 ERROR src.core.something a thing went wrong")
-        if wrong != "nosignin":
-            log("2026-11-12 12:00:00,200 INFO src.ui.web.app WebSocket client authenticated "
-                "here")
+            logging.getLogger("src.core.something").error("a thing went wrong")
+        if wrong == "werkzeug":
+            logging.getLogger("werkzeug").info(
+                '127.0.0.1 - - [12/Nov/2026 12:00:00] "GET /static/reform.js HTTP/1.1" 200 -')
+        elif wrong != "nosignin":
+            logging.getLogger("src.ui.web.app").info("WebSocket client authenticated %s", "here")
     time.sleep(60)
     return 0
 
