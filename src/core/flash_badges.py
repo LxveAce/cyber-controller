@@ -247,13 +247,13 @@ def profiles() -> dict[str, Path]:
     return found
 
 
-def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
+def _row(name: str, path: Path, installed: Callable[[str], bool], build: str) -> Row:
     profile = _read(path)
     if profile is None:
         return Row(id=path.stem, name=name, cat=_category(name), backend="", label="", danger="",
                    reason=UNREADABLE, why="unreadable", key="", tool="", tool_found=None,
                    port="", file="none", boards=())
-    backend, _chip = flash_backends.backend_of(profile)
+    backend, _chip = flash_backends.backend_of(profile, build)
     # A name the app has no record of is its own label, with no tool the app could name.
     record = BACKENDS.get(backend) or Backend(backend)
     found = _tool_found(profile, backend, installed) if record.tool else None
@@ -278,18 +278,20 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
 
 
 def rows(installed: Callable[[str], bool] | None = None,
-         paths: Mapping[str, Path] | None = None) -> list[Row]:
+         paths: Mapping[str, Path] | None = None, build: str = "") -> list[Row]:
     """The firmware list: a row for every profile, sorted by group and then by name.
 
     *installed* answers whether a backend's tool is on this computer. It is :func:`tool_installed`
     when not given, looked up when the list is made, and asked once a backend. *paths* are the
     profiles, from a name to its file, as :func:`profiles` gives them; the app hands in those it
     read at its start, so that the list knows the firmwares its flash route knows. Without them
-    the folder is walked now.
+    the folder is walked now. *build* is the build a flash names: a row is then of the backend
+    the flash reaches with it (``flash_backends.backend_of``), so that a build that reaches a
+    backend the workspace does not offer gives its row that reason.
     """
     asked = functools.cache(installed or tool_installed)
-    made = [_row(name, path, asked) for name, path in (profiles() if paths is None
-                                                        else paths).items()]
+    made = [_row(name, path, asked, build) for name, path in (profiles() if paths is None
+                                                               else paths).items()]
     made.sort(key=lambda row: (CATEGORIES.index(row.cat), row.name.lower()))
     return made
 

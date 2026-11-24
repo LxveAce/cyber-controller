@@ -52,7 +52,7 @@ from flask import (
 from flask_socketio import SocketIO, emit
 
 from src.config import settings as app_settings
-from src.core import flash_badges, host_shell, node_provision
+from src.core import flash_backends, flash_badges, host_shell, node_provision
 from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
@@ -2501,8 +2501,10 @@ def create_app(
         # What the list does not offer is refused in the list's own words, so the page and a
         # script read the same reason, and before any port: it can never be flashed on one. A
         # firmware no board has shown yet goes on with the request's word. Only this firmware's
-        # row is made, so another profile's file never stands in the way.
-        (row,) = flash_badges.rows(paths={profile_name: profile_path})
+        # row is made, so another profile's file never stands in the way. The row is of the
+        # backend the named build reaches: a Meshtastic build for a UF2 board is a UF2 copy.
+        requested_variant = str(data.get("variant", "")).strip()
+        (row,) = flash_badges.rows(paths={profile_name: profile_path}, build=requested_variant)
         refused = flash_list_api.refusal(row, data.get("unproven"))
         if refused:
             return jsonify(refused), 409
@@ -2518,10 +2520,13 @@ def create_app(
         # The build the caller chose, by name. The engine holds it against the builds for the chip
         # the board says it is, and refuses one that is not among them. With none chosen the engine
         # takes the only build for that chip, and where there are several it ends the flash and
-        # sends them back in the final event, for the card to offer.
-        requested_variant = str(data.get("variant", "")).strip()
+        # sends them back in the final event, for the card to offer. A build for a UF2 board
+        # names the board's chip, which sends the engine to its UF2 copy.
         if requested_variant:
             profile.variant = requested_variant
+            _backend, uf2_chip = flash_backends.backend_of(profile.raw, requested_variant)
+            if uf2_chip:
+                profile.chip = uf2_chip
         if mode:
             profile.flash_mode = mode
         # Apply the saved flash baud (Settings) to THIS freshly-loaded profile so a user's explicit choice
