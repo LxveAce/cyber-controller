@@ -406,10 +406,10 @@ def passed_on(monkeypatch, *reads):
 
     monkeypatch.setattr(tool_process, "time", clock)
     monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
-    tool_now = SimpleNamespace(output=None,
+    tool_now = SimpleNamespace(output=None, gone=lambda: True, end=lambda: True,
                                process=SimpleNamespace(poll=lambda: None if left else 0))
     lines: list = []
-    cut = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
+    cut, _gone = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
     return lines, cut
 
 
@@ -604,13 +604,60 @@ def test_a_tool_that_ended_by_itself_is_not_taken_for_one_the_app_ended(monkeypa
     stop.set()
     monkeypatch.setattr(tool_process, "time", Clock())
     monkeypatch.setattr(tool_process, "_bytes_from", lambda output: reads.pop(0))
-    ended = SimpleNamespace(output=None, process=SimpleNamespace(poll=lambda: 0))
+    ended = SimpleNamespace(output=None, gone=lambda: True, process=SimpleNamespace(poll=lambda: 0))
     lines: list = []
 
     with tool_process.for_work(stop):
-        cut = tool_process._pass_on(ended, lines.append, tool_process.TOOL_SILENCE)
+        cut, _gone = tool_process._pass_on(ended, lines.append, tool_process.TOOL_SILENCE)
 
     assert (lines, cut) == (["done"], None)
+
+
+def test_a_line_in_the_pipe_when_the_cancel_is_seen_is_passed_on(monkeypatch):
+    """Drain pending output on cancellation or an erase already in progress may appear never to
+    have started.
+    """
+    stop = threading.Event()
+    stop.set()
+
+    with tool_process.for_work(stop):
+        lines, cut = passed_on(monkeypatch, b"Erasing flash (this may take a while)...\n", None)
+
+    assert (lines, cut) == (["Erasing flash (this may take a while)..."], tool_process.CANCELLED)
+
+
+@pytest.mark.parametrize("cut", ["cancelled", "silent"])
+def test_what_a_tool_printed_before_the_app_ended_it_is_read_to_its_last_line(
+        bounded, monkeypatch, clock, cut):
+    """A write notice may still be buffered after cancellation or timeout. Missing it could turn
+    an interrupted write into a false report that nothing was written.
+    """
+    stop, read, held = threading.Event(), tool_process._bytes_from, []
+    writing = "Writing at 0x00001000... (3 %)"
+
+    def bytes_from(output):
+        if held:
+            return held.pop()
+        chunk = read(output)
+        if chunk and writing.encode() in chunk and not stop.is_set() and not clock.now:
+            # Printed, and not read before the app ends the tool.
+            held.append(chunk)
+            if cut == "cancelled":
+                stop.set()
+            else:
+                clock.now += tool_process.TOOL_SILENCE
+            return None
+        return chunk
+
+    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+
+    code = bounded(for_work(stop, lambda: flash_core._run_stream(
+        starts_a_child(f"print({writing!r}, flush=True)\n" + SLEEPS), bounded.lines.append)))
+
+    ended = {"cancelled": f"[ended] The work was cancelled, so the app ended {PYTHON}.",
+             "silent": f"[ended] {PYTHON} printed nothing for 10 minutes, so the app ended it."}
+    assert code is {"cancelled": tool_process.CANCELLED, "silent": tool_process.SILENT}[cut]
+    assert bounded.lines[-2:] == [writing, ended[cut]]
 
 
 def test_a_cancelled_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_maybe(
