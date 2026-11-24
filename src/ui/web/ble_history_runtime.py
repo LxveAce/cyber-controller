@@ -13,6 +13,7 @@ outcomes/bodies and the route maps them to HTTP.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -71,6 +72,9 @@ class BleHistoryRuntime:
         self._start_failed = False
         self._run_id: Optional[str] = None
         self._limit = 0
+        # Taken by a read and by a clear, so that a clear falls wholly before a page or wholly
+        # after it, and a page's rows, cursor and status are of one run.
+        self._hold = threading.Lock()
 
     # ── lifecycle ──────────────────────────────
     def start(self) -> None:
@@ -103,8 +107,9 @@ class BleHistoryRuntime:
         Gives the number of rows removed. Nothing in the app calls this on its own."""
         if self._journal is None or not self._started:
             raise ValueError("There is no BLE history to clear.")
-        removed = self._journal.clear()
-        self._run_id = self._journal.counters()["run_id"]
+        with self._hold:
+            removed = self._journal.clear()
+            self._run_id = self._journal.counters()["run_id"]
         return removed
 
     def close(self, timeout: float = 5.0):
@@ -189,41 +194,43 @@ class BleHistoryRuntime:
             return self._bad_request("limit_malformed")
 
         # cursor -- validate the exact wire form here; never leak Cursor.parse's raw exception.
-        parsed: Optional[Cursor] = None
+        asked: Optional[tuple[str, int]] = None
         if cursor is not None:
             if len(cursor) > _MAX_CURSOR_LEN:
                 return self._bad_request("cursor_too_long")
             match = _CURSOR_RE.fullmatch(cursor)
             if match is None:
                 return self._bad_request("cursor_malformed")
-            cur_run, req_seq = match.group(1), int(match.group(2))
-            if cur_run != self._run_id:   # run identity first: an old lifetime is expired
-                return self._expired()
-            counts = journal.counters()
-            if counts["run_id"] != cur_run:   # a clear began a new run since the check above
-                return self._expired()
-            if req_seq > max(0, counts["confirmed_seq"]):
-                return self._bad_request("cursor_future_offset")
-            parsed = Cursor(0, cur_run, req_seq)   # the run that was checked, never a later one
+            asked = match.group(1), int(match.group(2))
 
-        page = journal.read(parsed, max_rows=max_rows, max_bytes=_PAGE_BYTES)
-        if page.expired:
-            return self._expired(earliest_seq=page.earliest_seq)
-        if page.budget_too_small:   # impossible while page budget > max row, but a finite outcome
-            return HistoryReadResult(
-                OUTCOME_UNAVAILABLE,
-                {"status": self._status_metadata(), "reason": "page_budget_too_small"})
+        with self._hold:
+            parsed: Optional[Cursor] = None
+            if asked is not None:
+                cur_run, req_seq = asked
+                if cur_run != self._run_id:   # run identity first: an old lifetime is expired
+                    return self._expired()
+                if req_seq > max(0, journal.counters()["confirmed_seq"]):
+                    return self._bad_request("cursor_future_offset")
+                parsed = Cursor(0, cur_run, req_seq)
 
-        # A response cursor advances ONLY through rows actually returned -- never a sampled total --
-        # and names the run they came from, which a clear since the read has ended.
-        if page.rows:
-            resume = f"0:{page.rows[-1]['run_id']}:{page.rows[-1]['seq']}:0"
-        elif cursor is not None:
-            resume = cursor   # empty page: retain the validated input cursor
-        else:
-            resume = f"0:{self._run_id}:0:0"   # fresh empty run
-        body = {"status": self.status(), "rows": page.rows, "cursor": resume,
-                "has_more": page.next_cursor is not None, "earliest_seq": page.earliest_seq}
+            page = journal.read(parsed, max_rows=max_rows, max_bytes=_PAGE_BYTES)
+            if page.expired:
+                return self._expired(earliest_seq=page.earliest_seq)
+            if page.budget_too_small:   # impossible while budget > max row, but a finite outcome
+                return HistoryReadResult(
+                    OUTCOME_UNAVAILABLE,
+                    {"status": self._status_metadata(), "reason": "page_budget_too_small"})
+
+            # A response cursor advances ONLY through rows actually returned -- never a sampled
+            # total -- and names the run they came from.
+            if page.rows:
+                resume = f"0:{page.rows[-1]['run_id']}:{page.rows[-1]['seq']}:0"
+            elif cursor is not None:
+                resume = cursor   # empty page: retain the validated input cursor
+            else:
+                resume = f"0:{self._run_id}:0:0"   # fresh empty run
+            body = {"status": self.status(), "rows": page.rows, "cursor": resume,
+                    "has_more": page.next_cursor is not None, "earliest_seq": page.earliest_seq}
         return HistoryReadResult(OUTCOME_OK, body)
 
     def _bad_request(self, reason: str) -> HistoryReadResult:

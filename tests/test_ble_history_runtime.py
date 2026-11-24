@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import builtins
 import os
+import threading
 
 import pytest
 
@@ -167,79 +168,79 @@ def test_foreign_run_cursor_is_expired_not_rebased():
     assert "rows" not in res.body and res.body["earliest_seq"] is None
 
 
-def _run_before_the_watermark_is_read(rt, action):
-    """Make *action* happen inside read_page, just before the journal's counters are read."""
+#: How long a test waits for a clear it started to end. It ends as soon as the read lets go.
+ENDS_WITHIN = 60.0
+
+#: Where inside read_page another thread asks for a clear, by the journal call it comes before
+#: or after.
+INSIDE_THE_READ = {"before the counters": ("counters", True),
+                   "after the counters": ("counters", False),
+                   "after the rows": ("read", False)}
+
+
+def _a_clear_asked_for_inside_the_read(rt, at: str):
+    """Make another thread ask for a clear inside read_page, at *at*, and note whether the read
+    held the history then. Gives the thread, to be joined once the read is done, and the notes."""
     journal = rt._journal
+    name, before = INSIDE_THE_READ[at]
+    clearing, held = threading.Thread(target=rt.clear, daemon=True), []
 
-    def counters_after_the_action():
-        del journal.counters
-        action()
-        return journal.counters()
+    def ask():
+        held.append(rt._hold.locked())
+        clearing.start()
 
-    journal.counters = counters_after_the_action
+    def step(*args, **how):
+        delattr(journal, name)
+        if before:
+            ask()
+        done = getattr(journal, name)(*args, **how)
+        if not before:
+            ask()
+        return done
 
-
-def _run_after_the_watermark_is_read(rt, action):
-    """Make *action* happen inside read_page, just after the journal's counters are read."""
-    journal = rt._journal
-
-    def counters_before_the_action():
-        del journal.counters
-        seen = journal.counters()
-        action()
-        return seen
-
-    journal.counters = counters_before_the_action
+    setattr(journal, name, step)
+    return clearing, held
 
 
-def test_a_cursor_of_a_history_cleared_while_it_is_read_is_expired():
-    rt = _ready(5)
-    cursor = rt.read_page(limit="3").body["cursor"]
-    _run_after_the_watermark_is_read(rt, lambda: (rt.clear(), _submit(rt, 5)))
-    res = rt.read_page(cursor=cursor)
-    assert res.outcome == hr.OUTCOME_EXPIRED and res.body["reason"] == "cursor_expired"
-    assert "rows" not in res.body and res.body["earliest_seq"] == 1
-
-
-def test_a_cursor_of_a_history_cleared_before_its_position_is_checked_is_expired_not_future():
-    rt = _ready(5)
-    cursor = rt.read_page(limit="3").body["cursor"]
-    _run_before_the_watermark_is_read(rt, rt.clear)
-    res = rt.read_page(cursor=cursor)
-    assert res.outcome == hr.OUTCOME_EXPIRED and res.body["reason"] == "cursor_expired"
-    assert "rows" not in res.body
-
-
-def _clear_after_the_rows_are_read(rt):
-    """Make the history clear itself inside read_page, just after the journal gave the rows."""
-    journal = rt._journal
-
-    def read_then_clear(*args, **how):
-        del journal.read
-        page = journal.read(*args, **how)
-        rt.clear()
-        return page
-
-    journal.read = read_then_clear
-
-
-@pytest.mark.parametrize("from_the_start", [True, False])
-def test_rows_answered_across_a_clear_carry_a_cursor_of_their_run(from_the_start):
-    rt = _ready(5)
+@pytest.mark.parametrize("kept", [5, 0], ids=["rows", "empty"])
+@pytest.mark.parametrize("from_the_start", [True, False], ids=["from the start", "a cursor"])
+@pytest.mark.parametrize("at", INSIDE_THE_READ)
+def test_a_clear_asked_for_while_a_page_is_read_falls_wholly_after_it(at, from_the_start, kept):
+    rt = _ready(kept)
     old_run = rt._run_id
     cursor = None if from_the_start else rt.read_page(limit="2").body["cursor"]
-    _clear_after_the_rows_are_read(rt)
+    clearing, held = _a_clear_asked_for_inside_the_read(rt, at)
 
     answer = rt.read_page(cursor=cursor, limit="2")
+    clearing.join(ENDS_WITHIN)
 
+    assert not clearing.is_alive() and held == [True]
     assert answer.outcome == hr.OUTCOME_OK and rt._run_id != old_run
-    assert {row["run_id"] for row in answer.body["rows"]} == {old_run}
-    assert answer.body["cursor"].split(":")[1] == old_run
+    body = answer.body
+    first = 0 if from_the_start else min(2, kept)
+    assert _seqs(answer) == list(range(first + 1, min(first + 2, kept) + 1))
+    assert {row["run_id"] for row in body["rows"]} <= {old_run}
+    assert body["cursor"].split(":")[1] == old_run
+    assert body["status"]["run_id"] == old_run and body["status"]["kept"] == kept
     _submit(rt, 5)
-    after = rt.read_page(cursor=answer.body["cursor"])
+    after = rt.read_page(cursor=body["cursor"])
     assert after.outcome == hr.OUTCOME_EXPIRED and after.body["reason"] == "cursor_expired"
     assert "rows" not in after.body
     assert _seqs(rt.read_page()) == [1, 2, 3, 4, 5]
+
+
+def test_a_clear_holds_the_history_as_a_read_does():
+    rt = _ready(3)
+    journal, held = rt._journal, []
+
+    def clear():
+        held.append(rt._hold.locked())
+        return type(journal).clear(journal)
+
+    journal.clear = clear
+
+    assert rt.clear() == 3 and held == [True]
+    assert not rt._hold.locked()
 
 
 @pytest.fixture(scope="module")
