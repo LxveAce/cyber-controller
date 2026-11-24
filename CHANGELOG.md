@@ -333,7 +333,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Meshtastic node on the preset LONG_FAST, or with no region chosen, has its preset and region in the mesh status. A node does not send a setting that is at its default, and the app read such a one as not reported. A node that runs modem settings of its own has no preset named, and `radio.custom` says so.
 - A message that a connected Meshtastic node hands in is kept by the app. The app decoded it and then dropped it, so a message sent to your node while it was on the app was lost to the app.
 - A signal that is not a number, hops past 255 or a name of more than 256 characters, sent by another node on the mesh, no longer breaks the list of nodes or the list of messages. Each is none in the answer, as the status already had it, and the answers stay readable as JSON.
-- A Flipper Zero's command line now opens when the app connects to it. Before, the app held the port's DTR line low, and Flipper firmware from 1.3 on does not listen then.
+- A Flipper Zero's command line now opens once the app has identified the Flipper, or once the board is marked as a Flipper: the app then holds the port's DTR line high. Before, the app held DTR low on every port, and Flipper firmware from 1.3 on does not listen then. A port that is a Flipper's by its USB identity alone keeps DTR low, because a Flipper in USB-UART bridge mode has that identity too and hands DTR on to a board wired to it.
+- Identify can name a Flipper Zero. It raises the port's DTR line for its question and sends it with the carriage return the Flipper's command line needs. Before, it asked with DTR low and a line feed, and a Flipper never answered. When the Flipper's command line does not answer, DTR is low again once identify is done.
 
 ## [2.0.1] — 2026-09-04
 
