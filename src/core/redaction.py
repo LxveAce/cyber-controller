@@ -121,43 +121,41 @@ _V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{0,40}"
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 #: The zeros a part of an address starts with, which ipaddress refuses in an IPv4 address.
 _LEADING_ZEROS = re.compile("(?<![0-9A-Fa-f])0+(?=[0-9])")
+_GROUP = re.compile("[0-9A-Fa-f]{1,4}")
+_IPV4 = re.compile(_V4)
 
 
 def _addresses(text: str) -> Iterator[Found]:
-    """Each address that is not loopback or unspecified. A run of the pattern that is no
-    address gives up the longest address it starts with, as in ``2001:db8::7: timed out`` or
-    an address with a port written straight after it, and what follows is read again. A run
-    that starts with none gives up only an IPv4 address at its end."""
+    """Each run of the pattern that holds an address that is not loopback or unspecified, whole,
+    with everything written together with the address: a port, a second address. A colon at the
+    end of a run is no part of it, as in ``2001:db8::7: timed out``."""
     for found in _ADDRESS.finditer(text):
-        start, run = found.start(), found.group()
-        size, address = _first_address(found)
-        if address is not None and not (address.is_loopback or address.is_unspecified):
-            yield start, start + size, "<address>", "address"
-        for begin, stop, mark, kind in _addresses(run[size:]):
-            yield start + size + begin, start + size + stop, mark, kind
+        run = found.group()
+        if run.endswith(":") and not run.endswith("::"):
+            run = run[:-1]
+        if _goes(run):
+            yield found.start(), found.start() + len(run), "<address>", "address"
 
 
-_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+def _goes(run: str) -> bool:
+    """Whether *run* is an address that is not loopback or unspecified, read with any leading
+    zeros of its parts dropped, or, where it is no address whole, holds one. One that holds six
+    pairs or more is left to the rule for a MAC."""
+    try:
+        address = ipaddress.ip_address(_LEADING_ZEROS.sub("", run))
+    except ValueError:
+        return not _MAC.search(run) and _holds_an_address(run.partition("%")[0])
+    return not (address.is_loopback or address.is_unspecified)
 
 
-def _first_address(found: re.Match[str]) -> tuple[int, _Address | None]:
-    """The longest address a run of the pattern starts with, read with any leading zeros of its
-    parts dropped, and its length: the whole run, or else the run cut before one of its colons,
-    from the most an address holds down. It is not cut before a colon that another follows: a
-    run of colons would give up ``::`` once for every two of them. A run that holds six pairs or
-    more is left to the rule for a MAC. With no address, the length is all of the run but an
-    IPv4 address at its end, which is read again."""
-    run = found.group()
-    cuts = [len(run)]
-    if not _MAC.search(run):
-        cuts += reversed([at for at, sign in enumerate(run) if sign == ":"][2:9])
-        cuts = [cut for cut in cuts if run[cut + 1:cut + 2] != ":"]
-    for cut in cuts:
-        try:
-            return cut, ipaddress.ip_address(_LEADING_ZEROS.sub("", run[:cut]))
-        except ValueError:
-            pass
-    return (found.start("tail") if found["tail"] else found.end()) - found.start(), None
+def _holds_an_address(body: str) -> bool:
+    """Whether a part of *body*, from the start of a group to the end of one, reads as an
+    address: eight groups in a row, a group beside a double colon, or an IPv4 address after a
+    colon. A body with no digit but 0 holds only the unspecified address."""
+    shape = "".join("e" if not field else "g" if _GROUP.fullmatch(field)
+                    else "v" if _IPV4.fullmatch(field) else "x" for field in body.split(":"))
+    return ("g" * 8 in shape or "ge" in shape or "eg" in shape or "v" in shape[1:]) and not (
+        set(body) <= set("0.:"))
 
 
 _HEX = "[0-9A-Fa-f]"

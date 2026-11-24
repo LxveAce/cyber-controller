@@ -378,15 +378,6 @@ def test_an_ipv4_tail_with_leading_zeros_goes_with_its_address(address):
     check(f"via {address} at 14:05:09", Known(), "via <address> at 14:05:09", {"address": 1})
 
 
-@pytest.mark.parametrize("text, out", [
-    ("1:2:3:4:5:6:7:192.0.2.1", "1:2:3:4:5:6:7:<address>"),
-    ("at 14:05:192.0.2.1 up", "at 14:05:<address> up"),
-    ("dead:192.0.2.1%eth0", "dead:<address>%eth0"),
-])
-def test_an_ipv4_address_at_the_end_of_what_is_no_ipv6_address_goes_alone(text, out):
-    check(text, Known(), out, {"address": 1})
-
-
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("address", ["::ffff:127.0.0.1", "::FFFF:0.0.0.0",
                                      "0:0:0:0:0:ffff:127.0.0.1", "::ffff:127.0.0.1%eth0",
@@ -401,28 +392,29 @@ def test_every_other_address_with_an_ipv4_tail_goes(address):
     check(f"from {address} at 14:05:09", Known(), "from <address> at 14:05:09", {"address": 1})
 
 
+#: Runs that are no address whole and hold one, with more beside it: a port, a group too many,
+#: a second address, an IPv4 address after what is no IPv6 address.
+HOLDING = ["2001:db8:1:2:3:4:5:6:443", "fe80:0:0:0:0:0:0:1:5353%eth0", "2001:db8:::443",
+           "::2:3:4:5:6:7:8:443", "2001:db8::192.0.2.1:443", "::ffff:192.0.2.1:8080",
+           "2001:db8:0:0:0:0:0:1:2001:db8::2", "1:2:3:4:5:6:7:8:2001:db8::192.0.2.1",
+           "2001:db8:1:2:3:4:5:6:7:192.0.2.1", "fe80::1:fe80::2", "::1:fe80::2",
+           "fe80::1:2001:db8:85a3:0:0:8a2e:370:7334",
+           "DAD:2001:0db8:85a3:0000:0000:8a2e:0370:7334", "2001:db8:1:2:3:4:5:6:::1",
+           "2001:db8:1:2:3:4:5:6:::ffff:192.0.2.1", "0:0:0:0:0:0:0:1:8080",
+           "::ffff:127.0.0.1:80", "1:2:3:4:5:6:7:192.0.2.1", "14:05:192.0.2.1",
+           "dead:192.0.2.1%eth0"]
+
+
 @pytest.mark.parametrize("around", AROUND)
-@pytest.mark.parametrize("written, out, counts", [
-    ("2001:db8:1:2:3:4:5:6:443", "<address>:443", {"address": 1}),
-    ("fe80:0:0:0:0:0:0:1:5353%eth0", "<address>:5353%eth0", {"address": 1}),
-    ("2001:db8:1:2:3:4:5:6:8080:", "<address>:8080:", {"address": 1}),
-    ("2001:db8:0:0:0:0:0:1:2001:db8::2", "<address>:<address>", {"address": 2}),
-    ("1:2:3:4:5:6:7:8:2001:db8::192.0.2.1", "<address>:<address>", {"address": 2}),
-    ("2001:db8:1:2:3:4:5:6:7:192.0.2.1", "<address>:7:<address>", {"address": 2}),
-    ("fe80::1:fe80::2", "<address>:<address>", {"address": 2}),
-    ("2001:db8:::443", "<address>:443", {"address": 1}),
-    ("::2:3:4:5:6:7:8:443", "<address>:443", {"address": 1}),
-    ("2001:db8::192.0.2.1:443", "<address>:443", {"address": 1}),
-    ("::ffff:192.0.2.1:8080", "<address>:8080", {"address": 1}),
-])
-def test_what_is_no_address_gives_up_the_address_it_starts_with(written, out, counts, around):
-    check(around.format(written), Known(), around.format(out), counts)
+@pytest.mark.parametrize("run", HOLDING)
+def test_a_run_that_holds_an_address_goes_whole(run, around):
+    check(around.format(run), Known(), around.format("<address>"), {"address": 1})
 
 
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("written", ["12:30:45", "1:2:3", "fe80:", "16:9", "1:2:3:4",
-                                     "ab:cd:ef", "0:0:0:0:0:0:0:1:8080", "::ffff:127.0.0.1:80"])
-def test_what_is_no_address_and_starts_with_none_to_take_out_stays(written, around):
+                                     "ab:cd:ef", "0:0:0:0:0:0:0:0:0", "0::0::0"])
+def test_a_run_with_no_address_to_take_out_stays(written, around):
     check(around.format(written), Known(), around.format(written), {})
 
 
