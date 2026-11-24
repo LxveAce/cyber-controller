@@ -185,6 +185,34 @@ def test_a_full_log_still_reaches_the_other_handlers(folder, handler_in):
     assert handler.not_written == 2
 
 
+# -- writing comes back by itself ------------------------------------------------------------------
+
+def test_once_a_file_is_deleted_the_next_line_sets_the_full_one_aside_and_says_what_went(
+        folder, handler_in):
+    handler = handler_in(folder, files=3)
+    write(handler, 1, 12)
+    os.remove(folder / "cc-1.log")
+
+    write(handler, 13, 14)
+
+    assert names(folder) == ["cc-2.log", "cc-3.log", "cc.log"]
+    assert lines_of(folder / "cc-3.log") == [line(7), line(8), line(9), FULL]
+    assert lines_of(folder / "cc.log") == [
+        "3 lines were not written to a file while the log was full.", line(13), line(14)]
+    assert not handler.full and handler.not_written == 0
+
+
+def test_one_line_not_written_is_said_as_one(folder, handler_in):
+    handler = handler_in(folder, files=2)
+    write(handler, 1, 7)
+    os.remove(folder / "cc-1.log")
+
+    write(handler, 8, 8)
+
+    assert lines_of(folder / "cc.log") == [
+        "1 line was not written to a file while the log was full.", line(8)]
+
+
 # -- a handler never raises into a caller of logging -----------------------------------------------
 
 def test_a_full_disk_raises_nothing_into_the_caller(folder, handler_in, monkeypatch):
