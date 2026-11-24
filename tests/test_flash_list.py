@@ -199,6 +199,20 @@ def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found():
         assert row.label == BACKENDS[row.backend].label
 
 
+@pytest.mark.parametrize("there, gone", [("rtl8720", "flipper_momentum"),
+                                         ("flipper_momentum", "rtl8720")])
+def test_each_row_follows_the_answer_for_its_own_backend(monkeypatch, there, gone):
+    from src.core import qflipper_tool
+
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda directory=None: qflipper_tool.QFlipperTools(None, None, ""))
+    backend = {"rtl8720": "rtl8720", "flipper_momentum": "qflipper"}
+    by_id = _by_id(rows(lambda name: name == backend[there]))
+
+    assert (by_id[there].why, by_id[there].tool_found) == ("", True)
+    assert (by_id[gone].why, by_id[gone].tool_found) == ("no tool", False)
+
+
 def test_the_tools_are_asked_once_a_backend_in_one_list():
     asked = []
 
