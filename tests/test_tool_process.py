@@ -314,6 +314,44 @@ def test_a_tool_an_interrupt_kept_from_being_held_is_ended_and_the_interrupt_rai
 
 
 @windows_only
+def test_an_interrupt_as_a_tool_is_put_in_its_job_leaves_no_handle_open(bounded, monkeypatch):
+    """An interrupt during assignment must close both job and process handles."""
+    kernel32, opened, closed = tool_process._kernel32, [], []
+    create, open_process, close = (kernel32.CreateJobObjectW, kernel32.OpenProcess,
+                                   kernel32.CloseHandle)
+
+    def created(*args):
+        opened.append(create(*args))
+        return opened[-1]
+
+    def process_opened(*args):
+        opened.append(open_process(*args))
+        return opened[-1]
+
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    def closing(handle):
+        closed.append(handle)
+        return close(handle)
+
+    monkeypatch.setattr(kernel32, "CreateJobObjectW", created)
+    monkeypatch.setattr(kernel32, "OpenProcess", process_opened)
+    monkeypatch.setattr(kernel32, "AssignProcessToJobObject", interrupted)
+    monkeypatch.setattr(kernel32, "CloseHandle", closing)
+    held = "a tool an interrupt met as it was put in its job"
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bounded(lambda: flash_core._run_stream(tool(f"# {held}\n" + SLEEPS),
+                                                   bounded.lines.append))
+        assert len(opened) == 2 and [handle in closed for handle in opened] == [True, True]
+        assert left_running(held) == [], "it is not left running"
+    finally:
+        for process in left_running(held):
+            process.kill()
+
+
+@windows_only
 def test_a_tree_the_job_could_not_be_asked_about_is_not_taken_for_gone(bounded, monkeypatch):
     """A failed job query gives no evidence that the job is empty. A child could still be
     running.

@@ -2373,9 +2373,9 @@ def create_app(
                     # verified it, the chip that was found, and the builds for that chip when
                     # one of them has to be chosen first. And why the board could not be
                     # read, when that is what ended the flash: "no answer", "no port",
-                    # "no tool", "unknown chip" or "not read". The mode a firmware of
-                    # parts was flashed or refused in, and the other mode where that one
-                    # gets past the refusal.
+                    # "no tool", "unknown chip", "not read", "ended" or "cancelled". The
+                    # mode a firmware of parts was flashed or refused in, and the other mode
+                    # where that one gets past the refusal.
                     "wrote": outcome.wrote,
                     "verified": outcome.verified,
                     "chip": outcome.chip,
