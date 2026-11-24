@@ -1101,7 +1101,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     with _path_lock(zip_path), _path_lock(out_path):
         of_build = downloads.said_at(url)
         of_the_build = downloads.Said(firmware=of_build.firmware, release=of_build.release,
-                                      build=of_build.build)
+                                      build=of_build.build, archive=of_build.archive)
         taken = _ONLY_KEPT.get()
         if taken is not None:
             # Only the member is asked for: it is kept with a record of its own, and an
