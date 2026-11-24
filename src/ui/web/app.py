@@ -63,6 +63,7 @@ from src.ui.web import activity_api
 from src.ui.web import board_api
 from src.ui.web import diagnostics_api
 from src.ui.web import firmware_files_api
+from src.ui.web import flash_list_api
 from src.ui.web import gate_api
 from src.ui.web import logs_api
 from src.ui.web import macro_api
@@ -511,6 +512,8 @@ def create_app(
             lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
             must_finish=True),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    flash_list_api.register(app, requires_auth=requires_auth)
 
     diagnostics_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
