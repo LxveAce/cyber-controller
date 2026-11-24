@@ -48,10 +48,15 @@ ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes 
 TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to arm."
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
 SEEN_RUNNING = "The app saw {} start and has not seen {} stop."
-# Said beside the consent of an attack to a board that did not say it is armed. It is sent all
-# the same: the board refuses it itself, and what the app last heard can be old.
-NOT_ARMED = "The board last said {}. It refuses attacks until it is armed."
-NOT_SAID = "The board has not said whether it is armed. It refuses attacks until it is armed."
+# Said beside the consent of an attack to a board that is not armed as the app knows it. The
+# attack is sent all the same once it is confirmed.
+LAST_SAID = {"safe": "The board last said it is not armed.",
+             "pending": "The board last said it is waiting for its arm code."}
+REFUSES = "It refuses this command until it is armed."
+MAY_TRANSMIT = ("The app has not read that the board holds this command to its arm gate, so it "
+                "may transmit.")
+DOES_NOT_KNOW = ("The app does not know whether this board is armed. It may transmit when you "
+                 "confirm.")
 # Why the lamp cannot be sure of a board. The status line says the state and no more, not what
 # runs (lxveos_cli.c:200-212), and the board may be armed by more than the console the app holds.
 NOT_SAID_YET = "{} has not said whether it is armed since it was connected. Ask it."
@@ -64,10 +69,32 @@ STOP_HERE = "Stop {} from its terminal."
 _KNOWN = ("safe", "pending", "armed", "tx_disabled")
 
 
-def not_armed(state: str) -> str:
-    """What the consent of an attack adds for a board whose last word on its gate is *state*,
-    not armed."""
-    return NOT_ARMED.format(state) if state else NOT_SAID
+def gate_holds(command: str) -> bool:
+    """Whether the firmware asks its gate before *command* starts anything (lxveos_cli.c: the
+    evil portal at :1999 and :2020, the BLE keyboard at :2068). Their stop, creds, templates,
+    template <id> and status start nothing and ask nothing (:1965-1993, :2048-2063). What
+    other commands do is not read."""
+    words = command.split()
+    if words[:1] == ["evilportal"]:
+        return (words[1:2] not in (["stop"], ["creds"], ["templates"])
+                and not (len(words) >= 3 and words[1] == "template"))
+    if words[:1] == ["badble"]:
+        return len(words) >= 2 and words[1] not in ("stop", "status")
+    return False
+
+
+def before_attack(device: Device, command: str, now: float) -> str:
+    """What the consent of *command* to *device* adds, by what the board said of its gate in
+    this connection, as of *now*: nothing for a board armed within its 2 minutes."""
+    state = device.arm_state
+    if state == "tx_disabled":
+        return TX_DISABLED
+    if state in LAST_SAID:
+        return LAST_SAID[state] + " " + (REFUSES if gate_holds(command) else MAY_TRANSMIT)
+    idle = _age(_armed_from(device), now)
+    if state == "armed" and idle is not None and idle < IDLE_DISARM_S:
+        return ""
+    return DOES_NOT_KNOW
 
 
 def command_for(step: str, code: str | None = None) -> str:

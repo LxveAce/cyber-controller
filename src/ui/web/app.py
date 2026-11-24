@@ -2972,14 +2972,15 @@ def create_app(
 
     def _confirm_body(danger: str, text: str, error: str, port: str = "") -> dict:
         """What is asked before *text* goes. For a board on *port* that must be armed before it
-        attacks, its last word on its gate, and when that is not armed, that it refuses."""
+        attacks, its last word on its gate in this connection, and what the app knows of it."""
         body = {"error": error, "needs_confirm": True, "danger": danger,
                 "label": safety.lab_only_warning_text(text, danger)}
         device = device_manager.get_device(port)
         if device is not None and arm_gate.supports_arm(device.firmware):
             body["arm_state"] = device.arm_state
-            if device.arm_state != "armed":
-                body["label"] += "\n\n" + arm_gate.not_armed(device.arm_state)
+            words = arm_gate.before_attack(device, text, time.monotonic())
+            if words:
+                body["label"] += "\n\n" + words
         return body
 
     def _gate_body(port: str) -> dict | None:

@@ -1082,7 +1082,7 @@ def test_an_attack_to_a_board_that_said_safe_asks_with_its_state_and_goes_with_c
     body = asked.get_json()
     assert body["arm_state"] == "safe"
     assert body["label"] == label_of("evilportal MyNet") + (
-        "\n\nThe board last said safe. It refuses attacks until it is armed.")
+        "\n\nThe board last said it is not armed. It refuses this command until it is armed.")
     assert board.wire == ["arm status\n"]
 
     sent = attack(ws, confirm=True)
@@ -1099,19 +1099,164 @@ def test_an_attack_to_a_board_waiting_for_its_code_says_so(ws, waits):
     body = attack(ws).get_json()
 
     assert body["arm_state"] == "pending"
-    assert body["label"].endswith(
-        "\n\nThe board last said pending. It refuses attacks until it is armed.")
+    assert body["label"].endswith("\n\nThe board last said it is waiting for its arm code. It "
+                                  "refuses this command until it is armed.")
 
 
-def test_an_attack_to_a_board_that_said_nothing_of_its_gate_says_that(ws):
+DOES_NOT_KNOW = ("\n\nThe app does not know whether this board is armed. It may transmit when "
+                 "you confirm.")
+
+
+def test_an_attack_to_a_board_that_said_nothing_of_its_gate_says_the_app_does_not_know(ws):
     ws.lxveos()
     ws.start()
 
     body = attack(ws).get_json()
 
     assert body["arm_state"] == ""
-    assert body["label"].endswith(
-        "\n\nThe board has not said whether it is armed. It refuses attacks until it is armed.")
+    assert body["label"].endswith(DOES_NOT_KNOW)
+
+
+def test_an_attack_to_a_board_that_said_a_word_the_app_does_not_know_says_so(ws):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(STATUS.format("?"))
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == "?"
+    assert body["label"].endswith(DOES_NOT_KNOW)
+
+
+def test_an_attack_to_a_board_armed_longer_than_the_app_can_count_says_it_does_not_know(ws,
+                                                                                    waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    ws.dm.get_device("COM7").arm_state_since -= 120.0
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == "armed"
+    assert body["label"].endswith(DOES_NOT_KNOW)
+
+
+def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws):
+    board = ws.lxveos()
+    ws.start()
+    # lxveos_cli.c:1872
+    board.emit("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) — nothing to "
+               "arm.")
+
+    body = attack(ws).get_json()
+
+    assert body["arm_state"] == "tx_disabled"
+    assert body["label"] == label_of("evilportal MyNet") + (
+        "\n\nThis build of LxveOS cannot transmit attacks. There is nothing to arm.")
+
+
+@pytest.mark.parametrize("command", [
+    "subghz replay 4", "nrf24 mousejack hello", "nfc clone DEADBEEF", "evilportal creds"])
+@pytest.mark.parametrize("said, last", [
+    ("status", "it is not armed"), ("request", "it is waiting for its arm code")])
+def test_an_attack_the_app_has_not_read_the_gate_hold_may_transmit(ws, waits, command, said,
+                                                                    last):
+    # Their components are not among the firmware's sources read, or the handler returns before
+    # the gate (lxveos_cli.c:1971-1980).
+    ws.lxveos()
+    ws.start()
+    step(ws, said)
+
+    body = ws.post("/api/command", {"port": "COM7", "command": command}).get_json()
+
+    assert body["label"] == label_of(command) + (
+        f"\n\nThe board last said {last}. The app has not read that the board holds this "
+        "command to its arm gate, so it may transmit.")
+
+
+@pytest.mark.parametrize("command", [
+    "evilportal", "evilportal karma", "evilportal Free WiFi", "evilportal template",
+    'badble "GUI r;ENTER"'])
+def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, waits, command):
+    # lxveos_cli.c:1999, :2020, :2068
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    body = ws.post("/api/command", {"port": "COM7", "command": command}).get_json()
+
+    assert body["label"].endswith("It refuses this command until it is armed.")
+
+
+@pytest.mark.parametrize("state", ["safe", "pending", "tx_disabled", "?"])
+def test_no_sentence_of_the_label_carries_the_firmware_s_word(ws, state):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(STATUS.format(state))
+
+    label = attack(ws).get_json()["label"]
+
+    assert f"said {state}" not in label and "tx_disabled" not in label
+
+
+# -- each way the app loses sight of a board ---------------------------------------------------
+
+def never_spoke(ws):
+    ws.stand_ins["COM7"].state = "armed"  # armed before the app connected, and never asked
+
+
+def closed_while_armed(ws):
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    closed(ws)
+
+
+def lost_while_armed(ws):
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    lost(ws)
+
+
+def back_after_it_was_closed(ws):
+    step(ws, "status")
+    closed(ws)
+    ws.stand_ins["COM7"].state = "armed"  # armed while the app was away
+    ws.connect()
+
+
+def back_after_it_was_lost(ws):
+    step(ws, "status")
+    lost(ws)
+    ws.stand_ins["COM7"].state = "armed"
+    ws.connect()
+
+
+def started_again(ws):
+    step(ws, "status")
+    ws.stand_ins["COM7"].emit(STARTED)
+
+
+@pytest.mark.parametrize("unseen", [never_spoke, closed_while_armed, lost_while_armed,
+                                    back_after_it_was_closed, back_after_it_was_lost,
+                                    started_again])
+def test_no_answer_says_a_board_is_not_armed_or_refuses_unless_it_said_so_now(ws, waits,
+                                                                             unseen):
+    ws.lxveos()
+    ws.start()
+
+    unseen(ws)
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert [entry["port"] for entry in lamp["not_known"]] == ["COM7"]
+    view = arm_state(ws).get_json()
+    assert (view["state"], view["words"]) == ("", UNKNOWN_WORDS)
+    asked = attack(ws)
+    if ws.dm.get_device("COM7").connected:
+        assert asked.get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
+    else:
+        assert asked.status_code == 400 and "label" not in asked.get_json()
 
 
 def test_an_attack_to_an_armed_board_asks_as_before(ws, waits):

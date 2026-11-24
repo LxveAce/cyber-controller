@@ -335,6 +335,54 @@ def test_an_attack_before_the_board_was_armed_again_does_not_count(ticks):
     assert arm_gate.view(dev, now=220.0)["words"] == ARMED_STALE
 
 
+# ── what is said before an attack ──
+
+DOES_NOT_KNOW = ("The app does not know whether this board is armed. It may transmit when you "
+                 "confirm.")
+
+
+@pytest.mark.parametrize("command, holds", [
+    ("evilportal", True), ("evilportal karma", True), ("evilportal Free WiFi", True),
+    ("evilportal template", True), ("evilportal template corp", False),
+    ("evilportal stop", False), ("evilportal creds", False), ("evilportal templates", False),
+    ('badble "GUI r"', True), ("badble", False), ("badble stop", False), ("badble status", False),
+    ("subghz replay 4", False), ("nrf24 mousejack hi", False), ("nfc clone DEADBEEF", False),
+    ("Evilportal X", False), ("scan", False)])
+def test_which_command_the_board_asks_its_gate_about(command, holds):
+    assert arm_gate.gate_holds(command) is holds
+
+
+def test_an_attack_to_a_board_armed_within_its_2_minutes_adds_nothing():
+    dev = _board("armed", 100.0)
+    assert arm_gate.before_attack(dev, "evilportal X", now=219.9) == ""
+    assert arm_gate.before_attack(dev, "evilportal X", now=220.0) == DOES_NOT_KNOW
+
+
+def test_the_2_minutes_before_an_attack_run_from_the_last_attack_in_time():
+    dev = _board("armed", 100.0, attack_sent_at=200.0)
+    assert arm_gate.before_attack(dev, "evilportal X", now=319.9) == ""
+    assert arm_gate.before_attack(dev, "evilportal X", now=320.0) == DOES_NOT_KNOW
+
+
+def test_an_attack_to_a_board_armed_with_no_time_is_not_known():
+    assert arm_gate.before_attack(_board("armed"), "evilportal X", now=5.0) == DOES_NOT_KNOW
+
+
+@pytest.mark.parametrize("state", ["", "?", "ARMED"])
+def test_an_attack_to_a_board_whose_word_the_app_does_not_know(state):
+    assert arm_gate.before_attack(_board(state, 1.0), "evilportal X", now=2.0) == DOES_NOT_KNOW
+
+
+def test_an_attack_to_a_board_not_armed_is_said_by_whether_the_gate_holds_it():
+    assert arm_gate.before_attack(_board("safe", 1.0), "evilportal X", now=2.0) == (
+        "The board last said it is not armed. It refuses this command until it is armed.")
+    assert arm_gate.before_attack(_board("pending", 1.0), "nfc clone DEADBEEF", now=2.0) == (
+        "The board last said it is waiting for its arm code. The app has not read that the "
+        "board holds this command to its arm gate, so it may transmit.")
+    assert arm_gate.before_attack(_board("tx_disabled", 1.0), "evilportal X", now=2.0) == (
+        TX_DISABLED)
+
+
 # ── what the lamp cannot be sure of ──
 
 NOT_SAID = "COM23 has not said whether it is armed since it was connected. Ask it."
