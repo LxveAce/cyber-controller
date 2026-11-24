@@ -517,6 +517,25 @@ def test_a_count_line_the_disk_refused_is_counted_with_the_others(folder, handle
     assert lines_of(folder / "cc.log") == [NOT_WRITTEN.format(3), line(10)]
 
 
+def test_once_a_failure_is_said_lines_later_lost_to_a_full_log_are_said_as_such(
+        folder, handler_in, monkeypatch):
+    handler = handler_in(folder, files=2)
+    write(handler, 1, 1)
+    refusing = [True]
+    _refusing(handler, monkeypatch, lambda text: refusing[0])
+    monkeypatch.setattr(handler, "handleError", lambda record: None)
+    write(handler, 2, 2)
+    refusing[0] = False
+    write(handler, 3, 9)
+    assert handler.full and handler.not_written == 2
+
+    os.remove(folder / "cc-1.log")
+    write(handler, 10, 10)
+
+    assert lines_of(folder / "cc.log") == [
+        "2 lines were not written to a file while the log was full.", line(10)]
+
+
 def test_a_line_past_the_limit_of_the_stack_is_counted_and_raises_nothing(folder, handler_in,
                                                                          monkeypatch):
     handler = handler_in(folder)
