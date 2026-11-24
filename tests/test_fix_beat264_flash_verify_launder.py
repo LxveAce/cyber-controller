@@ -99,6 +99,21 @@ def test_a_download_github_could_not_answer_writes_the_pinned_kept_copy(monkeypa
     assert outcome.message.startswith("Flashed the copy of app.bin from release v0")
 
 
+def test_a_copy_kept_of_an_earlier_pin_is_not_the_build_any_more(monkeypatch, core, tmp_path):
+    """The profile pins other bytes now. The copy is whole, and of the build, and not the pin's."""
+    other = b"the build as it was pinned before"
+    (tmp_path / "app.bin").write_bytes(other)
+    downloads._write_record(str(tmp_path / "app.bin"), downloads.Record(
+        _ADDRESS, hashlib.sha256(other).hexdigest(), len(other), "20261120_140300",
+        firmware="bluejammer-esp32", release="v0", build="app.bin"))
+    serve(monkeypatch, {_ADDRESS: urllib.error.URLError("network down")})
+
+    outcome = _flash()
+
+    assert outcome.message.endswith("No copy of app.bin is kept on this computer.")
+    assert core.written == []
+
+
 def test_a_pinned_kept_copy_that_is_not_its_pins_is_not_written(monkeypatch, core, tmp_path):
     (tmp_path / "app.bin").write_bytes(b"another file")
     serve(monkeypatch, {_ADDRESS: urllib.error.URLError("network down")})

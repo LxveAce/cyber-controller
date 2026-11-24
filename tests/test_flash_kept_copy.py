@@ -28,7 +28,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, flash_core, releases
+from src.core import downloads, flash_core, flash_engine, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes
 from tests.github_stand_in import Answer, asset, serve
@@ -82,12 +82,15 @@ class Esptool:
 
     def __init__(self, monkeypatch):
         self.handed: list[dict] = []
+        #: The folders of the files of each start.
+        self.folders: list[set] = []
         monkeypatch.setattr(flash_core, "_run_stream", self.run)
 
     def run(self, argv, on_line):
-        self.handed.append({place: Path(path).read_bytes()
-                            for place, path in zip(argv, argv[1:])
-                            if place.startswith("0x") and os.path.isfile(path)})
+        files = {place: path for place, path in zip(argv, argv[1:])
+                 if place.startswith("0x") and os.path.isfile(path)}
+        self.handed.append({place: Path(path).read_bytes() for place, path in files.items()})
+        self.folders.append({str(Path(path).parent) for path in files.values()})
         for line in VERIFIED:
             on_line(line)
         return 0
@@ -175,6 +178,46 @@ def test_rnode_is_flashed_from_its_kept_copy_in_a_later_run_and_says_which(monke
     assert said[-1] == message
     assert esptool.handed == [written_rnode("1.86")]
     assert github.asked == [RNODE_API], "nothing but the release was asked for"
+
+
+def test_a_kept_copy_is_handed_to_esptool_as_a_copy_of_the_flashs_own(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok and len(esptool.folders[0]) == 1
+    (folder,) = esptool.folders[0]
+    assert Path(folder).parent == Path(tempfile.gettempdir())
+    assert Path(folder).name.startswith("cc-flash-")
+
+
+def test_the_sha256_is_held_against_the_copy_that_is_handed(monkeypatch):
+    """The copy, and not the kept file, is what esptool writes, so it is what is held."""
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+    copy_into = flash_core.copy_into
+
+    def a_copy_that_came_out_otherwise(path, folder):
+        copied = copy_into(path, folder)
+        with open(copied, "ab") as f:
+            f.write(b"one byte more")
+        return copied
+
+    monkeypatch.setattr(flash_core, "copy_into", a_copy_that_came_out_otherwise)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message.startswith(f"Nothing was written. The copy of {RNODE_ZIP} kept on this "
+                                      "computer has changed.")
+    assert esptool.handed == []
+
+
+def test_nothing_a_flash_noted_of_its_release_is_left_after_it(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    assert flash_engine._OF_ITS_RELEASE.get() is None
 
 
 @pytest.mark.parametrize("cannot", [
@@ -353,6 +396,31 @@ def test_a_download_that_fails_in_another_way_takes_no_kept_copy(monkeypatch):
     assert esptool.handed == []
 
 
+def test_an_optional_part_whose_kept_copy_changed_writes_nothing(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    Path(downloads.folder(), "rnode_firmware_t3s3_console_image.bin").write_bytes(b"another")
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.message == (
+        "Nothing was written. The copy of console_image.bin kept on this computer has changed. "
+        "Its SHA-256 differs. Delete it, and flash again when GitHub can be asked.")
+    assert esptool.handed == []
+
+
+def test_a_kept_copy_whose_write_failed_does_not_say_it_was_flashed(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 2)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, True, "")
+    assert said[-1] == "Flash failed"
+
+
 def test_an_optional_part_that_was_never_in_the_archive_is_passed_over_offline(monkeypatch):
     files = rnode_files("1.86")
     del files["console_image.bin"]
@@ -440,8 +508,9 @@ def test_a_boot_file_that_is_not_kept_writes_nothing(monkeypatch):
     assert esptool.handed == []
 
 
-def test_a_boot_file_whose_bytes_changed_writes_nothing(monkeypatch):
-    marauder_was_flashed_once(monkeypatch, "main")
+@pytest.mark.parametrize("branch", ["master", "main"])
+def test_a_boot_file_whose_bytes_changed_writes_nothing(monkeypatch, branch):
+    marauder_was_flashed_once(monkeypatch, branch)
     Path(downloads.folder(), KEPT_BOOT["0x1000"]).write_bytes(b"another bootloader")
     serve(monkeypatch, {MARAUDER_API: OFFLINE})
     esptool = Esptool(monkeypatch)
@@ -643,6 +712,16 @@ def test_a_picker_under_a_limit_says_until_when(monkeypatch):
     assert listed.builds and listed.builds[0]["kept"] == "1.86"
 
 
+def test_a_picker_given_a_list_by_github_now_says_when(monkeypatch):
+    clock = Clock(NOW)
+    monkeypatch.setattr(releases, "time", types.SimpleNamespace(time=clock.time))
+    serve(monkeypatch, rnode_release("1.86"))
+
+    listed = a_picker()
+
+    assert (listed.asked, listed.problem, listed.not_asked) == (releases.iso(NOW), "", "")
+
+
 def test_a_build_with_no_copy_kept_says_so(monkeypatch):
     serve(monkeypatch, rnode_release("1.86"))
 
@@ -660,8 +739,9 @@ def test_a_copy_kept_of_another_firmware_is_not_the_builds(monkeypatch):
     assert a_picker().builds[0]["kept"] == ""
 
 
-@pytest.mark.parametrize("failure, why", [(OFFLINE, "no network"), (refusal(404), "no release")],
-                         ids=["no network", "no release"])
+@pytest.mark.parametrize("failure, why", [(OFFLINE, "no network"), (refusal(404), "no release"),
+                                          (refusal(429, Retry_After=60), "limit")],
+                         ids=["no network", "no release", "limit"])
 def test_a_picker_with_no_list_kept_says_why_and_that_none_was_given(monkeypatch, failure, why):
     serve(monkeypatch, {RNODE_API: failure})
 
@@ -669,6 +749,16 @@ def test_a_picker_with_no_list_kept_says_why_and_that_none_was_given(monkeypatch
 
     assert (listed.builds, listed.asked, listed.not_asked, listed.fetched) == ([], "", why, False)
     assert listed.problem.startswith("GitHub")
+    assert bool(listed.wait_until) is (why == "limit")
+
+
+def test_a_copy_whose_record_says_no_time_is_not_offered_as_kept(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    for name in (RNODE_ZIP, RNODE_APP):
+        meta = Path(downloads.folder(), name + ".meta")
+        meta.write_text(meta.read_text().replace("fetched=", "fetched=not a time "))
+
+    assert a_picker().builds[0]["kept"] == ""
 
 
 def test_a_picker_of_a_list_kept_by_github_refusing_takes_no_kept_list(monkeypatch):

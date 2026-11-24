@@ -734,6 +734,22 @@ def test_a_realtek_bundle_whose_release_could_not_be_fetched_wrote_nothing(rig, 
     assert realtek.flashed == []
 
 
+def test_a_realtek_bundle_github_has_no_release_of_names_the_firmware_and_why(rig,
+                                                                              monkeypatch):
+    realtek = RealtekRig(rig, monkeypatch)
+
+    def gone():
+        raise releases.NotAsked(releases.NO_RELEASE)
+
+    monkeypatch.setattr(rig.release, "latest_release", gone)
+
+    outcome = rig.flash("rtl8720", name="BW16 deauther")
+
+    assert outcome.message == ("Nothing was written. GitHub has no release of BW16 deauther at "
+                               "its address. The repository may be private, or the release gone.")
+    assert outcome.not_asked == "no release" and realtek.flashed == []
+
+
 def test_a_realtek_bundle_that_could_not_be_downloaded_wrote_nothing(rig, monkeypatch):
     realtek = RealtekRig(rig, monkeypatch)
 

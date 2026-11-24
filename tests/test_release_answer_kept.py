@@ -122,18 +122,25 @@ def test_each_release_address_has_a_file_of_its_own(monkeypatch, clock):
     assert github.asked == [API, OTHER_API]
 
 
+KEPT_NOW = 1_794_969_000.0
+
+
 @pytest.mark.parametrize("broken", [
-    b"", b"{", b"[]", json.dumps({"tag": "1.86", "assets": [], "given": 0}).encode(),
-    json.dumps({"address": OTHER_API, "tag": "1.86", "assets": [], "given": 0}).encode(),
-    json.dumps({"address": API, "tag": "", "assets": [], "given": 0}).encode(),
-    json.dumps({"address": API, "tag": 186, "assets": [], "given": 0}).encode(),
-    json.dumps({"address": API, "tag": "1.86", "assets": {}, "given": 0}).encode(),
-    json.dumps({"address": API, "tag": "1.86", "assets": [], "given": "0"}).encode(),
-], ids=["empty", "cut", "a list", "no address", "another address", "no tag", "a number",
-        "no list", "no time"])
+    b"", b"{", b"[]", {"tag": "1.80", "assets": [], "given": KEPT_NOW},
+    {"address": OTHER_API, "tag": "1.80", "assets": [], "given": KEPT_NOW},
+    {"address": API, "tag": "", "assets": [], "given": KEPT_NOW},
+    {"address": API, "tag": "  ", "assets": [], "given": KEPT_NOW},
+    {"address": API, "tag": 180, "assets": [], "given": KEPT_NOW},
+    {"address": API, "tag": "1.80", "assets": {}, "given": KEPT_NOW},
+    {"address": API, "tag": "1.80", "assets": [], "given": str(KEPT_NOW)},
+], ids=["empty", "cut", "a list", "no address", "another address", "no tag", "a blank tag",
+        "a number", "no list", "no time"])
 def test_a_kept_file_that_is_no_answer_is_not_taken(monkeypatch, clock, broken):
+    """Each kept file is young enough to be taken, if it were an answer."""
     github = serve(monkeypatch, {API: release("1.86")})
-    Path(kept_file()).write_bytes(broken)
+    clock.now = KEPT_NOW + 60
+    Path(kept_file()).write_bytes(broken if isinstance(broken, bytes) else
+                                  json.dumps(broken).encode())
     assert a_picker()[0] == "1.86"
     assert github.asked == [API]
 
@@ -169,6 +176,30 @@ def test_an_answer_that_cannot_be_kept_is_still_the_answer(monkeypatch, clock):
     assert github.asked == [API, API]
     assert [name for name in os.listdir(releases._STORE.folder())] == [
         os.path.basename(kept_file())]
+
+
+def test_a_picker_takes_an_answer_of_less_than_ten_minutes_and_no_older(monkeypatch, clock):
+    github = serve(monkeypatch, {API: release("1.86")})
+    flash_core._github_latest(API)
+    clock.now += 599
+    a_picker()
+    assert len(github.asked) == 1
+    clock.now += 1
+    a_picker()
+    assert len(github.asked) == 2
+
+
+def test_the_answer_is_kept_in_a_file_named_for_its_address(monkeypatch, clock):
+    serve(monkeypatch, {API: release("1.86")})
+    flash_core._github_latest(API)
+    assert os.listdir(releases._STORE.folder()) == [
+        "api.github.com_repos_markqvist_RNode_Firmware_releases_latest.json"]
+
+
+def test_an_answer_that_is_a_list_is_the_profiles_fault(monkeypatch, clock):
+    serve(monkeypatch, {API: json.dumps([{"tag_name": "1.86"}]).encode()})
+    with pytest.raises(ValueError, match="/releases"):
+        flash_core._github_latest(API)
 
 
 def test_a_picker_takes_what_a_flash_kept_on_disk(monkeypatch, clock):

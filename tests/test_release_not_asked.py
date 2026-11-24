@@ -100,9 +100,11 @@ LIMITED = "Without a GitHub token it allows 60 an hour."
     (429, {"Retry_After": 7200}, 3600),
     (429, {"Retry_After": "Wed, 21 Oct 2026 07:28:00 GMT"}, 60),
     (429, {"Retry_After": "1" * 11}, 60),
+    (429, {"Retry_After": "soon"}, 60),
 ], ids=["used up", "names in small letters", "429 used up", "secondary", "429 names no time",
         "used up and no reset", "the reset is later", "the wait is later",
-        "a reset with requests left", "longer than an hour", "a date", "a number too long"])
+        "a reset with requests left", "longer than an hour", "a date", "a number too long",
+        "a word"])
 def test_a_limit_holds_until_the_time_github_names(monkeypatch, clock, status, named, waits):
     refused = not_asked(monkeypatch, refusal(status, **named))
     assert refused.why == releases.LIMIT
@@ -167,6 +169,19 @@ def test_an_answer_the_download_refuses_is_refused_in_its_own_words(monkeypatch,
                                                                     words):
     refused = not_asked(monkeypatch, answer)
     assert (refused.why, refused.reason("RNode")) == (releases.REFUSED, words)
+
+
+@pytest.mark.parametrize("failure, name", [
+    (refusal(429), "limit"), (urllib.error.URLError("down"), "no network"),
+    (refusal(502), "server"), (refusal(404), "no release"), (refusal(401), "refused"),
+], ids=["limit", "no network", "server", "no release", "refused"])
+def test_each_reason_has_the_name_a_page_reads(monkeypatch, clock, failure, name):
+    assert not_asked(monkeypatch, failure).why == name
+
+
+def test_the_fault_of_a_profile_has_the_name_a_page_reads():
+    assert releases.why_no_release(KeyError("chip")).why == "profile"
+    assert releases.CANNOT_BE_ASKED == {"limit", "no network", "server"}
 
 
 def test_what_is_no_failure_of_github_is_no_refusal_of_it(monkeypatch, clock):
@@ -279,6 +294,23 @@ def test_a_picker_gives_the_words_as_its_problem(monkeypatch, clock):
     assert (listed.builds, listed.problem) == (
         [], f"GitHub takes no more requests from this computer until {clock_at(NOW + 60)}. "
             f"{LIMITED}")
+
+
+def test_a_picker_names_the_firmware_as_its_profile_does(monkeypatch, clock):
+    serve(monkeypatch, {API: refusal(404)})
+    listed = FlashEngine().builds_of(FirmwareProfile(name="RNode", core_id="rnode"))
+    assert listed.problem == ("GitHub has no release of RNode at its address. The repository may "
+                              "be private, or the release gone.")
+
+
+def test_another_tool_names_the_firmware_as_its_profile_does(monkeypatch, clock):
+    serve(monkeypatch, {MAYHEM_API: refusal(404)})
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "/usr/bin/" + program)
+    outcome = FlashEngine().flash_outcome(
+        "PORT-OF-A-TEST", FirmwareProfile(name="Mayhem", core_id="mayhem",
+                                          backend="hackrf_spiflash"))
+    assert outcome.message == ("Nothing was written. GitHub has no release of Mayhem at its "
+                               "address. The repository may be private, or the release gone.")
 
 
 def test_another_tool_ends_in_the_same_words(monkeypatch, clock):
