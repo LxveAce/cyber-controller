@@ -248,6 +248,10 @@ def test_a_flipper_firmware_flashes_where_the_app_is_set_to_fetch_qflipper(monke
                    for row in flippers)
         assert [answer.status_code for answer in answers] == [200] * 3
         assert sorted(made.engine.flashed) == sorted((PORT, row["name"]) for row in flippers)
+        # The setting fetches qFlipper and nothing else: every other row is as it is without it.
+        monkeypatch.delenv("CC_QFLIPPER_AUTOFETCH")
+        assert [row for row in listed if row["backend"] != "qflipper"] == json.loads(json.dumps(
+            [row.as_dict() for row in flash_badges.rows(_no_tools) if row.backend != "qflipper"]))
     else:
         assert all((row["why"], row["tool_found"]) == ("no tool", False) for row in flippers)
         assert [answer.get_json()["why"] for answer in answers] == ["no tool"] * 3
