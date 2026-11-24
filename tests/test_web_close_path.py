@@ -495,69 +495,6 @@ def an_esp32_with_4_mb(monkeypatch):
                         lambda port, on_line: flash_core.Board("esp32", 4))
 
 
-def begin_closing(monkeypatch, live):
-    """Begin to close the app, and say whether it asked the work on the boards to stop. The
-    stops are sent before the call returns."""
-    asked = noted(monkeypatch, live.engine, "cancel_all")
-    live.app.extensions["cc_begin_close"]()
-    return bool(asked)
-
-
-def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monkeypatch,
-                                                                   tools_that_hang):
-    """Closing waited for a reading of a board until its tool ended, by itself or never."""
-    live = desktop()
-    answers = []
-    request = threading.Thread(daemon=True, target=lambda: answers.append(
-        live.post("/api/board", {"port": PORT})))
-    request.start()
-    assert tools_that_hang.wait(HANG)
-
-    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
-    closing = Closing(live.server)
-
-    request.join(HANG)
-    assert closing.finished_within(HANG) and closing.error is None
-    assert answers[0].get_json()["not_read"] == "cancelled"
-    assert answers[0].get_json()["message"].startswith("Cancelled. The board was not read.")
-
-
-def test_close_ends_a_backup_instead_of_waiting_for_it(desktop, monkeypatch, tools_that_hang):
-    """A backup of 16 MB at a low speed runs for more than 20 minutes, and closing waited for
-    it up to 15 minutes, then stopped with an error."""
-    an_esp32_with_4_mb(monkeypatch)
-    live = desktop()
-    gave = noted(monkeypatch, live.engine, "backup_outcome")
-    assert live.post("/api/backup", {"port": PORT}).status_code == 200
-    assert tools_that_hang.wait(HANG)
-
-    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
-    closing = Closing(live.server)
-
-    assert closing.finished_within(HANG) and closing.error is None
-    assert (gave[0].stopped, gave[0].message) == ("cancelled", (
-        "Cancelled. No backup was made. Press the board's reset button before you use it "
-        "again."))
-
-
-def test_close_ends_a_flash_that_has_not_begun_to_write(desktop, monkeypatch, tools_that_hang):
-    # A file the firmware list reads: the flash route refuses a profile it cannot read.
-    readable = webapp.flash_badges.PROFILES_DIR / "marauder.json"
-    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"marauder": readable})
-    live = desktop()
-    monkeypatch.setattr(live.engine, "load_profile", lambda _path: FirmwareProfile(
-        core_id="marauder"))
-    gave = noted(monkeypatch, live.engine, "flash_outcome")
-    assert live.post("/api/flash", {"port": PORT, "profile_id": "marauder"}).status_code == 200
-    assert tools_that_hang.wait(HANG)
-
-    assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
-    closing = Closing(live.server)
-
-    assert closing.finished_within(HANG) and closing.error is None
-    assert (gave[0].stopped, gave[0].wrote, gave[0].not_read) == ("cancelled", False, "cancelled")
-
-
 def closing_the_server(monkeypatch, live):
     """Close the app the way a shell does, through its server and on a thread of its own, and
     give the close once it has sent its first stops, with whether it asked the work on the
@@ -575,6 +512,96 @@ def closing_the_server(monkeypatch, live):
     closing = Closing(live.server)
     begun.wait(HANG)
     return closing, bool(asked)
+
+
+def test_close_ends_a_reading_of_a_board_instead_of_waiting_for_it(desktop, monkeypatch,
+                                                                   tools_that_hang):
+    """Closing waited for a reading of a board until its tool ended, by itself or never."""
+    live = desktop()
+    answers = []
+    request = threading.Thread(daemon=True, target=lambda: answers.append(
+        live.post("/api/board", {"port": PORT})))
+    request.start()
+    assert tools_that_hang.wait(HANG)
+
+    closing, asked = closing_the_server(monkeypatch, live)
+    assert asked, "close did not ask the work on the boards to stop"
+
+    request.join(HANG)
+    assert closing.finished_within(HANG) and closing.error is None
+    assert answers[0].get_json()["not_read"] == "cancelled"
+    assert answers[0].get_json()["message"].startswith("Cancelled. The board was not read.")
+
+
+def test_close_ends_a_backup_instead_of_waiting_for_it(desktop, monkeypatch, tools_that_hang):
+    """A backup of 16 MB at a low speed runs for more than 20 minutes, and closing waited for
+    it up to 15 minutes, then stopped with an error."""
+    an_esp32_with_4_mb(monkeypatch)
+    live = desktop()
+    gave = noted(monkeypatch, live.engine, "backup_outcome")
+    assert live.post("/api/backup", {"port": PORT}).status_code == 200
+    assert tools_that_hang.wait(HANG)
+
+    closing, asked = closing_the_server(monkeypatch, live)
+    assert asked, "close did not ask the work on the boards to stop"
+
+    assert closing.finished_within(HANG) and closing.error is None
+    assert (gave[0].stopped, gave[0].message) == ("cancelled", (
+        "Cancelled. No backup was made. Press the board's reset button before you use it "
+        "again."))
+
+
+def test_close_ends_a_flash_whose_reading_has_not_ended(desktop, monkeypatch, tools_that_hang):
+    # A file the firmware list reads: the flash route refuses a profile it cannot read.
+    readable = webapp.flash_badges.PROFILES_DIR / "marauder.json"
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"marauder": readable})
+    live = desktop()
+    monkeypatch.setattr(live.engine, "load_profile", lambda _path: FirmwareProfile(
+        core_id="marauder"))
+    gave = noted(monkeypatch, live.engine, "flash_outcome")
+    assert live.post("/api/flash", {"port": PORT, "profile_id": "marauder"}).status_code == 200
+    assert tools_that_hang.wait(HANG)
+
+    closing, asked = closing_the_server(monkeypatch, live)
+    assert asked, "close did not ask the work on the boards to stop"
+
+    assert closing.finished_within(HANG) and closing.error is None
+    assert (gave[0].stopped, gave[0].wrote, gave[0].not_read) == ("cancelled", False, "cancelled")
+
+
+def test_close_ends_a_flash_at_the_step_after_its_reading(desktop, monkeypatch):
+    """The board was read, and the flash had not yet fetched its release. Only a flash whose
+    reading hung was held to end at a close."""
+    readable = webapp.flash_badges.PROFILES_DIR / "marauder.json"
+    monkeypatch.setattr(webapp, "_load_profiles", lambda: {"marauder": readable})
+    reading, go_on, fetched = threading.Event(), threading.Event(), []
+
+    def read_board(port, on_line):
+        reading.set()
+        go_on.wait(HANG)
+        return flash_core.Board("esp32", 4)
+
+    def latest_release():
+        fetched.append("the release")
+        return "v1", []
+
+    monkeypatch.setattr(flash_core, "read_board", read_board)
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: types.SimpleNamespace(
+        image_model=flash_core.IMAGE_MULTI, has_boot_chain=lambda chip: True,
+        latest_release=latest_release))
+    live = desktop()
+    monkeypatch.setattr(live.engine, "load_profile", lambda _path: FirmwareProfile(
+        core_id="marauder"))
+    gave = noted(monkeypatch, live.engine, "flash_outcome")
+    assert live.post("/api/flash", {"port": PORT, "profile_id": "marauder"}).status_code == 200
+    assert reading.wait(HANG)
+
+    closing, asked = closing_the_server(monkeypatch, live)
+    go_on.set()
+
+    assert asked and closing.finished_within(HANG) and closing.error is None
+    assert (gave[0].stopped, gave[0].wrote, gave[0].message, fetched) == (
+        "cancelled", False, "Cancelled. Nothing was written.", [])
 
 
 def test_a_reading_let_in_just_before_close_is_asked_to_stop_as_it_comes_in(
@@ -601,7 +628,11 @@ def test_a_reading_let_in_just_before_close_is_asked_to_stop_as_it_comes_in(
     go_on.set()
     assert began.wait(HANG)
 
-    assert asked_to_stop == [True], "the reading ran on while the app closed"
+    try:
+        assert asked_to_stop == [True], "the reading ran on while the app closed"
+    finally:
+        # A reading that ran on would hold the close for its tool: it is ended with the test.
+        live.engine.cancel(PORT)
     request.join(HANG)
     assert closing.finished_within(HANG) and closing.error is None
     assert (answers[0].get_json()["not_read"], answers[0].get_json()["message"]) == (
@@ -610,7 +641,10 @@ def test_a_reading_let_in_just_before_close_is_asked_to_stop_as_it_comes_in(
 
 
 def test_close_waits_for_an_erase_that_has_begun(desktop, monkeypatch):
-    """Ending a tool that writes or erases can leave a board that does not start."""
+    """Ending a tool that writes or erases can leave a board that does not start. With its
+    ceiling made short, close gives up on the erase it waited for and names it, and the same
+    close completes once the erase has ended."""
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 0.3)
     an_esp32_with_4_mb(monkeypatch)
     erasing, release, asked = threading.Event(), threading.Event(), []
 
@@ -627,13 +661,17 @@ def test_close_waits_for_an_erase_that_has_begun(desktop, monkeypatch):
     assert erasing.wait(HANG)
 
     try:
-        assert begin_closing(monkeypatch, live), "close did not ask the work on the boards to stop"
-        closing = Closing(live.server)
-        assert not closing.finished_within(0), "close did not wait for the erase"
+        closing, sent = closing_the_server(monkeypatch, live)
+        assert sent, "close did not ask the work on the boards to stop"
+        assert closing.finished_within(HANG)
+        assert isinstance(closing.error, DesktopCleanupError), "close did not wait for the erase"
+        assert f"erase on {PORT}" in str(closing.error)
     finally:
         release.set()
+        # The retry below must not race the erase it let go against the short ceiling.
+        monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 10.0)
 
-    assert closing.finished_within(HANG) and closing.error is None
+    live.server.close()
     assert asked == [False] and gave[0].ok and gave[0].stopped == ""
 
 

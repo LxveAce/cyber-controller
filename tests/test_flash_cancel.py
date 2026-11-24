@@ -849,7 +849,18 @@ def test_a_board_whose_reading_was_cancelled_before_esptool_started_needs_no_res
 
 
 def test_a_backup_that_was_cancelled_leaves_nothing_in_the_store(monkeypatch):
+    """esptool cut while it writes its file leaves a part of one, and a record can be beside it.
+    The stand-in leaves both where the backup was to be."""
     esptool = Esptool(monkeypatch, (READ, 0), (["Reading at 0x00010000... (25 %)"], WHILE_IT_RUNS))
+    run = flash_core._run_stream
+
+    def leaves_a_part(argv, on_line):
+        if "read_flash" in argv:
+            Path(argv[-1]).write_bytes(b"\x5a" * 100)
+            Path(argv[-1] + ".meta").write_text("chip=esp32\n", encoding="utf-8")
+        return run(argv, on_line)
+
+    monkeypatch.setattr(flash_core, "_run_stream", leaves_a_part)
 
     outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
 
