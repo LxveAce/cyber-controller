@@ -570,6 +570,70 @@ def test_a_board_a_person_marked_a_flipper_opens_high_on_the_next_connection(mon
     assert opened.built_with == [False, True]
 
 
+class NotWaitedFor:
+    """The port's write lock. The thread that asks the board fails at once when it asks for
+    the lock again once its line went out, instead of waiting for the run that holds it."""
+
+    def __init__(self, lock, asking: threading.Thread, sent: threading.Event) -> None:
+        self._lock, self._asking, self._sent = lock, asking, sent
+
+    def acquire(self, *args, **kwargs):
+        if threading.current_thread() is self._asking and self._sent.is_set():
+            raise AssertionError("the probe's end waited for the run that holds the port")
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def test_the_line_falls_when_the_probe_ends_whatever_run_took_the_port(monkeypatch, unplug):
+    sent, run_holds, let_go = threading.Event(), threading.Event(), threading.Event()
+    asking = threading.current_thread()
+
+    class Bridge(SilentPort):
+        def answer(self, payload):
+            sent.set()
+            runner.start()  # a person's macro takes the port as the probe's line goes out
+
+    port = Bridge()
+    dm, _conn = plug(monkeypatch, port)
+    unplug(dm)
+
+    def run():
+        with dm.hold("COM7", dm.bind("COM7")):
+            run_holds.set()
+            let_go.wait(60)
+
+    runner = threading.Thread(target=run, daemon=True)
+    wire = dm._wires["COM7"]
+    lock = wire.lock
+    wire.lock = NotWaitedFor(lock, asking, sent)
+    sleep = handshake.time.sleep
+
+    def pause(seconds):
+        # The probe's wait goes on once the run holds the port.
+        if threading.current_thread() is not asking:
+            return sleep(seconds)
+        assert run_holds.wait(60)
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
+    try:
+        result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.05, settle=0)
+        assert not let_go.is_set() and run_holds.is_set()
+        assert not result.identified and result.note == SILENT
+        assert port.events[-1] == ("dtr", False) and port.dtr is False
+    finally:
+        let_go.set()
+        runner.join(60)
+        wire.lock = lock
+
+
 def test_the_word_is_written_to_the_board_and_nowhere_else(monkeypatch, unplug, caplog):
     port = FlipperPort()
     dm, _conn = plug(monkeypatch, port)

@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Iterator
 
@@ -149,6 +149,8 @@ class _Wire:
     changed_at: float = 0.0
     #: The ``epoch`` of the link on which a Flipper's command line answered a probe's word.
     answered_on: int | None = None
+    #: Taken to decide and set the DTR line and the line end. No write and no run holds it.
+    line_lock: Any = field(default_factory=threading.Lock)
 
     @property
     def state(self) -> PortState:
@@ -401,8 +403,18 @@ class DeviceManager:
 
     def _follow(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device's
-        firmware wants (see :func:`_dtr_for`). Under the port's write lock, so neither moves in
-        the middle of a write or of a run of lines. Nothing when the port has no serial
+        firmware wants (see :meth:`_set_line`), under the port's write lock, so neither moves in
+        the middle of a write or of a run of lines."""
+        with self._lock:
+            wire = self._wires.get(port)
+        if wire is not None:
+            with wire.lock:
+                self._set_line(port)
+
+    def _set_line(self, port: str) -> None:
+        """Set the DTR line and the line end of *port*'s serial connection to what its device
+        wants now (see :func:`_dtr_for`), under the connection's line lock alone. No write and no
+        run holds that lock, so this waits for none of them. Nothing when the port has no serial
         connection open."""
         from src.protocols import line_ending_for
 
@@ -411,7 +423,7 @@ class DeviceManager:
             dev = self._devices.get(port)
         if wire is None:
             return
-        with wire.lock:
+        with wire.line_lock:
             # Read once the lock is held, so the last of two settings wins.
             wire.conn.set_dtr(_dtr_for(dev, wire))
             wire.conn.line_ending = line_ending_for(dev.firmware)
@@ -1100,9 +1112,10 @@ class DeviceManager:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
             if ask_flipper or moved:
-                # For a Flipper the line was high for the probe's wait, and stays so only if
-                # its welcome made the device a Flipper.
-                self._follow(port)
+                # At once, behind no write or run that took the port meanwhile: for a Flipper
+                # the line was high for the probe's wait and no longer, unless its word was
+                # answered on this link.
+                self._set_line(port)
             if changed or moved or proven:
                 self._fire_changed(dev)
 
