@@ -23,6 +23,7 @@ from flask import jsonify, request, session
 
 from src.core import arm_gate
 from src.core.device_manager import Origin, PortGated, SendRefused
+from src.protocols import resolve_protocol_name
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ NO_BOARD = "No board on that port."
 BUSY = "{port} is busy with a flash. Nothing was sent."
 NO_LINK = "{port} has no live connection. Nothing was sent."
 NO_GATE = "This board's firmware has no arm gate. Its attacks are confirmed one by one."
+UNKNOWN_FIRMWARE = ("The app does not know this board's firmware, so it does not know whether it "
+                    "has an arm gate. Nothing was sent. You can type disarm in its terminal.")
 TYPE_CODE = "Type the number the board printed after arm."
 NOT_KNOWN = ("The app failed while sending to {port}. It cannot tell whether the line reached "
              "the board.")
@@ -128,7 +131,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         if device is None or conn is None or not conn.is_connected:
             return jsonify({"error": NO_LINK.format(port=port)}), 400
         if not arm_gate.supports_arm(device.firmware):
-            return jsonify({"error": NO_GATE}), 400
+            known = resolve_protocol_name(device.firmware) is not None
+            return jsonify({"error": NO_GATE if known else UNKNOWN_FIRMWARE}), 400
         with first_disarm(port) if step == "disarm" else nullcontext(True) as mine:
             if not mine:
                 return jsonify({"status": "already_disarming", "step": step,

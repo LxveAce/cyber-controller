@@ -463,6 +463,20 @@ def test_a_firmware_with_no_arm_gate_is_sent_nothing(ws, waits, name):
     assert board.wire == []
 
 
+@pytest.mark.parametrize("name", ["request", "disarm"])
+@pytest.mark.parametrize("firmware", ["", "nosuchfirmware"])
+def test_a_board_whose_firmware_the_app_does_not_know_is_told_so(ws, waits, name, firmware):
+    board = ws.lxveos(firmware=firmware)
+    ws.start()
+
+    answer = step(ws, name)
+
+    assert (answer.status_code, answer.get_json()) == (400, {
+        "error": "The app does not know this board's firmware, so it does not know whether it "
+                 "has an arm gate. Nothing was sent. You can type disarm in its terminal."})
+    assert board.wire == []
+
+
 def test_a_board_at_its_dead_man_s_switch_prompt_is_sent_nothing(ws, waits):
     board = ws.lxveos()
     ws.start()
