@@ -88,17 +88,57 @@ _ASKS = 500
 _PAUSE = 0.01
 
 
-def _taken_once_the_holder_has_gone():
-    """Ask for the lock without waiting, again and again while it is refused, and say how many
-    asks it took. Fails with the number of asks when the lock is never given."""
+def _ask_for_the_lock():
+    with storage_fence(wait=False):
+        require_storage_owner()
+
+
+def _taken_once_the_holder_has_gone(ask=_ask_for_the_lock, pause=_PAUSE):
+    """Ask for the lock without waiting, again and again while it is refused as busy, and say how
+    many asks it took. Fails with the number of asks when the lock is never given. Any other
+    refusal comes out at once."""
     for asked in range(1, _ASKS + 1):
         try:
-            with storage_fence(wait=False):
-                require_storage_owner()
+            ask()
             return asked
         except StorageBusy:
-            time.sleep(_PAUSE)
+            time.sleep(pause)
     pytest.fail(f"the lock was still refused after {_ASKS} asks")
+
+
+def test_a_lock_that_stays_busy_fails_the_test_after_its_number_of_asks():
+    asked = []
+
+    def always_busy():
+        asked.append(1)
+        raise StorageBusy("storage owner busy")
+
+    with pytest.raises(pytest.fail.Exception, match=f"still refused after {_ASKS} asks"):
+        _taken_once_the_holder_has_gone(always_busy, 0)
+    assert len(asked) == _ASKS
+
+
+def test_a_lock_that_is_given_on_a_later_ask_says_which_ask():
+    refusals = [StorageBusy("storage owner busy")] * 3
+
+    def busy_three_times():
+        if refusals:
+            raise refusals.pop()
+
+    assert _taken_once_the_holder_has_gone(busy_three_times, 0) == 4
+
+
+def test_a_refusal_that_is_not_busy_ends_the_asking_at_the_first_ask():
+    asked = []
+
+    def unavailable():
+        asked.append(1)
+        raise StorageUnavailable("storage owner unavailable")
+
+    with pytest.raises(StorageUnavailable) as raised:
+        _taken_once_the_holder_has_gone(unavailable, 0)
+    assert not isinstance(raised.value, StorageBusy)
+    assert len(asked) == 1
 
 
 def test_the_lock_is_free_again_after_the_body():
