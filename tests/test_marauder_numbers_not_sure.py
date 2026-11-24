@@ -158,7 +158,8 @@ def test_a_sniffbeacon_row_has_no_two_bytes_and_changes_no_number():
     parse(parser, ["#sniffbeacon", "StartingBeacon sniff. Stop with stopscan"])
 
     # sniffbeacon prints no two bytes (WiFiScan.cpp:9040-9083).
-    events = parse(parser, read(f"-58 Ch: 6 {B} ESSID: Lab \r\n", f"-41 Ch: 1 {A} ESSID: Home \r\n"))
+    events = parse(parser, read(f"-58 Ch: 6 {B} ESSID: Lab \r\n",
+                                f"-41 Ch: 1 {A} ESSID: Home \r\n"))
 
     assert given(events) == [None, 0]
     assert not_sure(events) == []
@@ -435,7 +436,8 @@ NOT_PRINTED = ["EAPOL found 02:00:00:00:00:01", "handshake captured x 02:00:00:0
 
 def test_a_handshake_line_or_a_saved_file_line_is_plain_output():
     for line in NOT_PRINTED:
-        alone, behind = MarauderProtocol().parse_line(line), MarauderProtocol().parse_line("> " + line)
+        alone = MarauderProtocol().parse_line(line)
+        behind = MarauderProtocol().parse_line("> " + line)
 
         assert (alone.event_type, alone.data) == ("info", {"message": line})
         assert (behind.event_type, behind.data) == ("status", {"message": line})
