@@ -27,6 +27,10 @@ FILES = 32
 NAME = "cyber-controller.log"
 
 _MIB = 1024 * 1024
+#: No file of the log has a longer name: Windows and Linux give no file a longer one, and the app
+#: never counts its files to a number of 234 digits. A longer name is no file of the log, and
+#: its digits are never read as a number.
+_LONGEST_NAME = 255
 
 
 def full_words(files: int, file_bytes: int) -> str:
@@ -52,6 +56,8 @@ def _is_of(name: str, base: str) -> bool:
     """True for the name of a file of the log written to *base*: the file itself, one set aside
     from it, or one an earlier version of the app set aside as *base* with ``.1`` to ``.3``
     after it."""
+    if len(name) > _LONGEST_NAME:
+        return False
     return (name == base or _number(name, base) is not None
             or re.fullmatch(re.escape(base) + r"\.[0-9]+", name) is not None)
 
