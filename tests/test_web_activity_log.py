@@ -908,7 +908,8 @@ WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecor
 
 def test_the_card_has_words_for_every_record_the_app_writes_and_for_no_other():
     # A new kind of record with no words would be shown by its name. Give it a sentence.
-    written = {audit_trail.CONTINUED, audit_trail.CLEARED, audit_trail.UNWRITTEN}
+    written = {audit_trail.CONTINUED, audit_trail.CLEARED, audit_trail.CLEARED_IN_PART,
+               audit_trail.UNWRITTEN}
     for file in SOURCE.rglob("*.py"):
         written |= set(WRITES.findall(file.read_text("utf-8")))
     card = (SOURCE / "ui/web/static/activity_log.js").read_text("utf-8")
@@ -983,4 +984,30 @@ def test_a_clear_the_system_stops_at_an_older_file_says_in_the_log_how_many_reco
                    "in another program. Some of its records may be gone."}
     last = full.trail.entries[-1]
     assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": went})
+    assert full.trail.verify_integrity() == (True, -1)
+
+
+def test_a_clear_stopped_part_way_whose_record_is_refused_too_says_the_log_does_not_hold_it(
+        home, full, monkeypatch):
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        if self.name == "audit-trail.1.jsonl":
+            raise PermissionError(13, "The file is open in another program", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    def refused(self, file, entry):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "unlink", held)
+    monkeypatch.setattr(audit_trail.AuditTrail, "_write", refused)
+
+    answer = full.clear()
+
+    assert answer.status_code == 500 and answer.get_json() == {
+        "error": "cleared_in_part",
+        "message": "The activity log was cleared only in part, and the log could not record "
+                   "that. The system said: The file is open in another program. Some of its "
+                   "records may be gone."}
+    assert "log_cleared_in_part" not in full.actions()
     assert full.trail.verify_integrity() == (True, -1)

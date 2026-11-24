@@ -113,6 +113,11 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             return jsonify({"error": "not_cleared", "message":
                             f"The activity log could not be cleared. The system said: {held}. "
                             "Nothing was removed."}), 409
+        except audit_trail.NotRecorded as unsaid:
+            return jsonify({"error": "cleared_in_part", "message":
+                            "The activity log was cleared only in part, and the log could not "
+                            f"record that. The system said: {unsaid}. Some of its records may "
+                            "be gone."}), 500
         except OSError as failed:
             return jsonify({"error": "cleared_in_part", "message":
                             "The activity log was cleared only in part. The system said: "

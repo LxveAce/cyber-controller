@@ -1081,16 +1081,22 @@ def test_clearing_a_full_log_removes_its_count_too(path):
 
 
 def held_by_another_program(monkeypatch, name):
-    """The system will not let the file called *name* go, as Windows does while another program
-    has it open."""
-    real = Path.unlink
+    """The system will not let the file called *name* go, nor be moved or replaced, as Windows
+    does while another program has it open."""
+    real, real_replace = Path.unlink, audit_trail.os.replace
 
     def unlink(self, missing_ok=False):
         if self.name == name:
             raise PermissionError(13, "The file is open in another program", str(self))
         return real(self, missing_ok=missing_ok)
 
+    def replace(source, target):
+        if name in (Path(source).name, Path(target).name):
+            raise PermissionError(13, "The file is open in another program", str(source))
+        return real_replace(source, target)
+
     monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(audit_trail.os, "replace", replace)
 
 
 def test_a_clear_whose_count_the_system_holds_removes_nothing(path, monkeypatch):
@@ -1105,6 +1111,7 @@ def test_a_clear_whose_count_the_system_holds_removes_nothing(path, monkeypatch)
     assert str(refused.value) == "The file is open in another program"
     assert {file.name: file.read_bytes() for file in trail.files()} == before
     assert trail.not_written() == counted and audit_trail.CLEARED not in actions(trail)
+    assert "log_cleared_in_part" not in actions(trail)
     assert trail.verify_integrity() == (True, -1)
 
 
@@ -1152,14 +1159,6 @@ def test_none_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(path)
 
 # -- a clear that stops part way ------------------------------------------------------------------
 
-def the_current_file_is_not_emptied(monkeypatch):
-    """The system will not let the file the log writes now be replaced by an empty one."""
-    def refused(path, data):
-        raise PermissionError(13, "The file is open in another program", str(path))
-
-    monkeypatch.setattr(audit_trail, "_atomic_write_bytes", refused)
-
-
 @pytest.mark.parametrize("stopped_at, went_with", [
     ("audit-trail.1.jsonl", ["audit-trail.2.jsonl"]),
     ("audit-trail.jsonl", ["audit-trail.2.jsonl", "audit-trail.1.jsonl"]),
@@ -1169,32 +1168,91 @@ def test_a_clear_the_system_stops_says_in_the_log_how_many_records_went(
     trail, _given = full(path)
     went = sum(lines_of(path.parent / name) for name in went_with)
     left = [entry.entry_hash for entry in trail.entries][went:]
-    if stopped_at == "audit-trail.jsonl":
-        the_current_file_is_not_emptied(monkeypatch)
-    else:
-        held_by_another_program(monkeypatch, stopped_at)
+    held_by_another_program(monkeypatch, stopped_at)
 
     with pytest.raises(PermissionError):
         trail.clear()
 
     last = trail.entries[-1]
     assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": went})
-    assert [entry.entry_hash for entry in trail.entries][:len(left)] == left
+    assert [entry.entry_hash for entry in trail.entries][:-1] == left
     assert audit_trail.CLEARED not in actions(trail)
     assert trail.verify_integrity() == (True, -1)
 
 
-def test_a_clear_the_system_stops_at_the_first_file_removes_no_record(path, monkeypatch):
-    trail, _given = full(path)
+@pytest.mark.parametrize("records", [20, 200], ids=["a log with room", "a full log"])
+def test_a_clear_the_system_stops_at_the_first_file_says_no_record_went(
+        path, monkeypatch, records):
+    trail, _given = full(path, records)
     there = [entry.entry_hash for entry in trail.entries]
-    held_by_another_program(monkeypatch, "audit-trail.2.jsonl")
+    held_by_another_program(monkeypatch, trail.files()[0].name)
 
     with pytest.raises(PermissionError):
         trail.clear()
 
-    assert [entry.entry_hash for entry in trail.entries] == there
-    assert trail.not_written()["records"] == 1, "the log is still full: its record is counted"
+    *kept, last = trail.entries
+    assert [entry.entry_hash for entry in kept] == there
+    assert (last.action, last.details) == ("log_cleared_in_part", {"records_removed": 0})
     assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_clear_whose_record_the_system_refuses_too_says_so_and_tries_nothing_more(
+        path, monkeypatch, caplog):
+    trail, _given = full(path)
+    there = trail.length - lines_of(path.parent / "audit-trail.2.jsonl")
+    held_by_another_program(monkeypatch, "audit-trail.1.jsonl")
+    written = []
+
+    def refused(self, file, entry):
+        written.append(entry.action)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(AuditTrail, "_write", refused)
+
+    with pytest.raises(audit_trail.NotRecorded) as unsaid:
+        trail.clear()
+
+    assert str(unsaid.value) == "The file is open in another program"
+    assert written == ["log_cleared_in_part"]
+    assert trail.length == there and "log_cleared_in_part" not in actions(trail)
+    assert "Failed to append" not in caplog.text
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_file_gone_before_the_clear_reached_it_does_not_stop_the_clear(path, monkeypatch):
+    trail, _given = full(path, 20)
+    there = trail.length
+    real = AuditTrail.files
+    monkeypatch.setattr(AuditTrail, "files", lambda self: [
+        path.with_name("audit-trail.2.jsonl"), *real(self)])
+
+    assert trail.clear() == there
+
+    monkeypatch.setattr(AuditTrail, "files", real)
+    (left,) = trail.entries
+    assert (left.action, left.details) == (audit_trail.CLEARED, {"records_removed": there})
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_clear_that_cannot_take_the_lock_removes_nothing_and_says_nothing_of_a_part(
+        path, monkeypatch):
+    trail, _given = full(path, 20)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+    real, asked = AuditTrail._locked, []
+
+    def refused_once(self):
+        asked.append(None)
+        if len(asked) == 1:
+            raise PermissionError(13, "The lock is held")
+        return real(self)
+
+    monkeypatch.setattr(AuditTrail, "_locked", refused_once)
+
+    with pytest.raises(PermissionError):
+        trail.clear()
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+    assert "log_cleared_in_part" not in actions(trail)
 
 
 def test_a_blank_line_of_a_file_a_clear_removed_is_not_counted_as_a_record(path, monkeypatch):
