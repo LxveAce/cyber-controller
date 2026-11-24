@@ -44,6 +44,12 @@ def presses_in(line: str) -> int:
     return 0 if line.strip(CTRL_C) else len(line)
 
 
+def as_shown(line: str) -> str:
+    """*line* of a run as the activity log shows it: ``Ctrl+C`` for each press, joined by a
+    space, and any other line as it is."""
+    return " ".join(["Ctrl+C"] * presses) if (presses := presses_in(line)) else line
+
+
 class Origin(Enum):
     """Who decided that a line should be written to a board. Every send names one.
 

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
 from src.core.command_secrets import lines_without_secrets
-from src.core.device_manager import Origin, PortRunning, SendRefused, presses_in
+from src.core.device_manager import Origin, PortRunning, SendRefused, as_shown, presses_in
 from src.core.diagnostics import first_word
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
@@ -224,7 +224,7 @@ def _echo_routed(device_port: str, cmd: str) -> None:
         return
     try:
         from src.core.activity_log import activity_log
-        activity_log().emit_line("route", f"[{device_port}] > {cmd}")
+        activity_log().emit_line("route", f"[{device_port}] > {as_shown(cmd)}")
     except Exception:  # noqa: BLE001 — echoing must never break the send path
         pass
 

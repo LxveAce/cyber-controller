@@ -11,7 +11,7 @@ import serial
 
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastVerb
-from src.core.device_manager import CTRL_C
+from src.core.device_manager import CTRL_C, as_shown
 from src.core.serial_handler import (
     IncompleteSerialWrite,
     WriteDisposition,
@@ -22,7 +22,7 @@ from src.models.action import ActionCategory, TargetAction
 from src.protocols import get_protocol_module
 from tests.ports import PERSON
 from tests.test_ctrl_c_press import managed, real_connection
-from tests.test_target_action_run import Bench
+from tests.test_target_action_run import Bench, echoed  # noqa: F401
 from tests.test_web_command_records import intent_record, told
 from tests.test_web_target_actions import (  # noqa: F401
     _creds,
@@ -172,3 +172,21 @@ def test_an_intent_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
     [executed] = [payload for topic, payload in heard if topic == "action.executed"]
     assert (record["command"], "secret_removed" in record) == (PRESSES, False)
     assert executed["command"] == PRESSES
+
+
+# -- what the activity log shows ---------------------------------------------------------------
+
+@pytest.mark.parametrize("line, shown", [
+    (CTRL_C, "Ctrl+C"), (PRESSES, "Ctrl+C Ctrl+C Ctrl+C"), ("stopscan", "stopscan"),
+    ("", ""), (CTRL_C + "stopscan", CTRL_C + "stopscan")])
+def test_a_line_of_presses_is_shown_as_the_key_once_a_press(line, shown):
+    assert as_shown(line) == shown
+
+
+def test_the_activity_log_shows_the_key_of_a_run_not_the_byte(bench, echoed):  # noqa: F811
+    bench.plug("COM8")
+
+    assert held(bench.dm, "COM8", "stopscan", PRESSES) == ("sent", 2, "")
+
+    assert echoed == [("route", "[COM8] > stopscan"),
+                      ("route", "[COM8] > Ctrl+C Ctrl+C Ctrl+C")]
