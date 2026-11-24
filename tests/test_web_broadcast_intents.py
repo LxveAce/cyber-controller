@@ -64,7 +64,8 @@ def ws(monkeypatch, safety_settings):  # noqa: F811
 
 def a_board_on(monkeypatch, dm, port="COM7", firmware="marauder"):
     monkeypatch.setattr(dm_module, "SerialConnection",
-                        lambda port_, baud=115200, line_ending="\n", dtr=False: FakeSerial(port_, line_ending))
+                        lambda port_, baud=115200, line_ending="\n", dtr=False:
+                        FakeSerial(port_, line_ending))
     dm.add_device(Device(port=port, firmware=firmware))
     dm.open_connection(port, owner="web")
     identified(dm, port)
