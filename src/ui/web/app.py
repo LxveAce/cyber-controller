@@ -2619,7 +2619,9 @@ def create_app(
                     # read, when that is what ended the flash: "no answer", "no port",
                     # "no tool", "unknown chip" or "not read". The mode a firmware of
                     # parts was flashed or refused in, and the other mode where that one
-                    # gets past the refusal.
+                    # gets past the refusal. The release that was written, when the copy
+                    # was kept where it is a kept copy, why GitHub was not asked and until
+                    # when it takes no more requests.
                     "wrote": outcome.wrote,
                     "verified": outcome.verified,
                     "chip": outcome.chip,
@@ -2627,6 +2629,10 @@ def create_app(
                     "not_read": outcome.not_read,
                     "mode": outcome.mode,
                     "try_mode": outcome.try_mode,
+                    "release": outcome.release,
+                    "kept_copy": outcome.kept_copy,
+                    "not_asked": outcome.not_asked,
+                    "wait_until": outcome.wait_until,
                 },
             )
 

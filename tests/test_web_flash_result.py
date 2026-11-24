@@ -15,6 +15,8 @@ from src.models.device import Device
 from src.ui.web.app import create_app
 
 PORT = "COM-FAKE-RESULT"
+#: What the last event of a flash that names no release says of one.
+NO_RELEASE = {"release": "", "kept_copy": "", "not_asked": "", "wait_until": ""}
 
 
 @pytest.fixture(autouse=True)
@@ -106,7 +108,8 @@ def test_a_matching_image_is_still_reported_as_complete():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "Detected flash size: 4MB"))
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
                     "done": True, "success": True, "wrote": True, "verified": False,
-                    "chip": "", "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
+                    "chip": "", "choose_from": [], "not_read": "", "mode": "", "try_mode": "",
+                    **NO_RELEASE}
 
 
 def test_a_failed_write_is_reported_as_failed():
@@ -129,7 +132,7 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
                     "done": True, "success": False, "wrote": False, "verified": False,
                     "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
                                                      {"name": "fw_b.bin", "label": ""}],
-                    "not_read": "", "mode": "", "try_mode": ""}
+                    "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
 
 
 def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
@@ -150,7 +153,8 @@ def test_a_board_that_could_not_be_read_sends_back_the_reason():
 
     assert done == {"port": PORT, "percent": 0, "message": words, "done": True,
                     "success": False, "wrote": False, "verified": False, "chip": "",
-                    "choose_from": [], "not_read": "no port", "mode": "", "try_mode": ""}
+                    "choose_from": [], "not_read": "no port", "mode": "", "try_mode": "",
+                    **NO_RELEASE}
 
 
 def test_a_flash_that_esptool_verified_says_so():
@@ -160,7 +164,7 @@ def test_a_flash_that_esptool_verified_says_so():
 
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
-                    "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
 
 
 def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
@@ -294,7 +298,7 @@ def test_a_flash_that_ended_well_gives_the_engines_last_word_where_it_has_one():
 
     assert done == {"port": PORT, "percent": 100, "message": words, "done": True,
                     "success": True, "wrote": True, "verified": False, "chip": "",
-                    "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
 
 
 # -- the mode a flash is asked for -----------------------------------------------------------------
@@ -421,3 +425,28 @@ def test_a_mode_that_is_wrong_is_refused_also_when_the_port_is_busy():
 
     assert wrong.status_code == 400 and records == []
     assert right.status_code == 409, "the busy port is what ends a right mode"
+
+
+def test_the_last_event_names_the_release_the_kept_copy_and_why_github_was_not_asked():
+    said = ("Flashed the copy of rnode_firmware_t3s3.zip from release 1.86, kept on this "
+            "computer on 2026-11-20 at 14:03. GitHub takes no more requests from this computer "
+            "until 14:05. Without a GitHub token it allows 60 an hour.")
+    engine = _EndsWith(FlashOutcome(True, message=said, wrote=True, verified=True,
+                                    chip="esp32s3", release="1.86",
+                                    kept_copy="2026-11-20T13:03:00+00:00", not_asked="limit",
+                                    wait_until="2026-11-23T13:05:00+00:00"))
+
+    events, _answer = _flash_events(engine)
+
+    last = events[-1]
+    assert last["done"] and last["success"] and last["message"] == said
+    assert (last["release"], last["kept_copy"], last["not_asked"], last["wait_until"]) == (
+        "1.86", "2026-11-20T13:03:00+00:00", "limit", "2026-11-23T13:05:00+00:00")
+
+
+def test_the_last_event_of_a_flash_with_no_release_says_so_with_nothing_in_the_fields():
+    events, _answer = _flash_events(_EndsWith(FlashOutcome(True, wrote=True)))
+
+    last = events[-1]
+    assert (last["release"], last["kept_copy"], last["not_asked"], last["wait_until"]) == (
+        "", "", "", "")

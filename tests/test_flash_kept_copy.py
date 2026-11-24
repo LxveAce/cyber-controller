@@ -483,3 +483,92 @@ def test_what_is_kept_beside_a_download_names_the_firmware_its_release_and_the_b
     body = rnode_release("1.86")[rnode_address("1.86")]
     assert downloads.record_of(os.path.join(downloads.folder(), RNODE_ZIP)).sha256 == (
         hashlib.sha256(body).hexdigest())
+
+
+# -- what the outcome says of the release --------------------------------------------------------
+
+def utc_of(name: str) -> str:
+    when = downloads.kept_on(downloads.record_of(os.path.join(downloads.folder(), name)))
+    return releases.iso(when.timestamp())
+
+
+def test_a_flash_names_the_release_it_wrote(monkeypatch):
+    serve(monkeypatch, rnode_release("1.86"))
+    Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.release, outcome.kept_copy, outcome.not_asked,
+            outcome.wait_until) == (True, "1.86", "", "", "")
+
+
+def test_a_flash_of_a_kept_copy_names_its_release_when_it_was_kept_and_why(monkeypatch):
+    rnode_was_flashed_once(monkeypatch, "1.86")
+    newer = rnode_release("1.87")
+    newer[rnode_address("1.87")] = OFFLINE
+    serve(monkeypatch, newer)
+    Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok
+    assert (outcome.release, outcome.kept_copy, outcome.not_asked, outcome.wait_until) == (
+        "1.86", utc_of(RNODE_APP), "no network", "")
+
+
+def test_a_kept_copy_under_a_limit_says_until_when(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    a_new_run(monkeypatch)
+    serve(monkeypatch, {RNODE_API: refusal(429, Retry_After=120)})
+    Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert outcome.ok and outcome.not_asked == "limit"
+    assert outcome.wait_until == releases.iso(releases._held_until)
+
+
+@pytest.mark.parametrize("failure, why", [(refusal(429), "limit"), (OFFLINE, "no network"),
+                                          (refusal(404), "no release"), (refusal(401), "refused")],
+                         ids=["limit", "no network", "no release", "refused"])
+def test_a_flash_that_got_no_release_says_why_by_its_name(monkeypatch, failure, why):
+    serve(monkeypatch, {RNODE_API: failure})
+    Esptool(monkeypatch)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.not_asked, outcome.release, outcome.kept_copy) == (
+        False, why, "", "")
+    assert bool(outcome.wait_until) is (why == "limit")
+
+
+def test_a_flash_that_wrote_nothing_names_no_release(monkeypatch):
+    listed = {"tag_name": "v1.13.0", "assets": [
+        asset(name, repo="justcallmekoko/ESP32Marauder", tag="v1.13.0")
+        for name in ("esp32_marauder_v1_13_0_old_hardware.bin", "esp32_marauder_v1_13_0_lddb.bin")]}
+    serve(monkeypatch, {MARAUDER_API: json.dumps(listed).encode()})
+    a_board(monkeypatch, "esp32", 4)
+
+    outcome, _said = flash("Marauder", "marauder")
+
+    assert len(outcome.choose_from) == 2 and outcome.release == ""
+
+
+def test_a_write_that_failed_names_the_release_it_wrote(monkeypatch):
+    serve(monkeypatch, rnode_release("1.86"))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: 2)
+
+    outcome, _said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote, outcome.release) == (False, True, "1.86")
+
+
+def test_another_tool_says_why_it_got_no_release(monkeypatch):
+    serve(monkeypatch, {
+        "https://api.github.com/repos/portapack-mayhem/mayhem-firmware/releases/latest":
+            refusal(429, Retry_After=60)})
+    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/" + program)
+
+    outcome, _said = flash("Mayhem", "mayhem", backend="hackrf_spiflash")
+
+    assert (outcome.ok, outcome.not_asked) == (False, "limit") and outcome.wait_until
