@@ -18,7 +18,7 @@ pytest.importorskip("flask")
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import BuildList, FlashEngine
 from src.ui.web import app as web_app
 from src.ui.web.app import create_app
 
@@ -54,16 +54,18 @@ def test_variants_lists_engine_resolved_builds(monkeypatch):
         {"name": "Bruce-m5stack-core4mb.bin", "label": "M5Stack Core (4MB)", "chip": "esp32"},
         {"name": "Bruce-cyd-2432S028.bin", "label": "CYD 2432S028", "chip": "esp32", "url": "x"},
     ]
-    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: (fake, ""))
+    monkeypatch.setattr(FlashEngine, "builds_of",
+                        lambda self, profile, chip=None: BuildList(fake))
 
     resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
     assert resp.status_code == 200
     assert (resp.get_json()["fetched"], resp.get_json()["problem"]) == (True, "")
     variants = resp.get_json()["variants"]
     assert [v["name"] for v in variants] == [f["name"] for f in fake]
-    # Only name/label/chip are surfaced (no internal url), exactly what the dropdown needs.
+    # Only name/label/chip and the release of a kept copy are surfaced (no internal url),
+    # exactly what the dropdown needs.
     assert variants[0] == {"name": "Bruce-m5stack-core4mb.bin", "label": "M5Stack Core (4MB)",
-                           "chip": "esp32"}
+                           "chip": "esp32", "kept": ""}
     assert "url" not in variants[1]
 
 
@@ -82,19 +84,44 @@ def test_variants_unknown_profile_is_404():
 def test_variants_offline_release_yields_empty_list(monkeypatch):
     # The real list_variants() returns [] when the release can't be fetched (offline). The endpoint
     # must pass that through as a clean empty list, NOT a 500 — the picker then shows only "Default".
-    why = "The list of builds could not be fetched (offline)."
-    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: ([], why))
+    why = ("GitHub could not be reached. The system said: offline. Check the connection and "
+           "flash again.")
+    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: BuildList(
+        [], why, not_asked="no network"))
     resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
     assert resp.status_code == 200
-    assert resp.get_json() == {"variants": [], "fetched": False, "problem": why}
+    assert resp.get_json() == {"variants": [], "fetched": False, "problem": why, "asked": "",
+                               "not_asked": "no network", "wait_until": ""}
 
 
 def test_a_firmware_with_no_builds_to_choose_from_is_not_a_list_that_could_not_be_fetched(
         monkeypatch):
     """An empty list has two meanings, and a page has to be able to tell them apart."""
-    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: ([], ""))
+    monkeypatch.setattr(FlashEngine, "builds_of",
+                        lambda self, profile, chip=None: BuildList([]))
     resp = _client().get("/api/variants?profile=" + _a_real_profile_name())
-    assert resp.get_json() == {"variants": [], "fetched": True, "problem": ""}
+    assert resp.get_json() == {"variants": [], "fetched": True, "problem": "", "asked": "",
+                               "not_asked": "", "wait_until": ""}
+
+
+def test_a_list_github_gave_earlier_says_when_and_why_and_which_builds_are_kept(monkeypatch):
+    problem = ("GitHub takes no more requests from this computer until 14:05. Without a GitHub "
+               "token it allows 60 an hour. This is the list GitHub gave at 13:20.")
+    listed = BuildList(
+        [{"name": "rnode_firmware_t3s3.zip", "label": "T3S3", "chip": "esp32s3", "kept": "1.86"},
+         {"name": "rnode_firmware_tdeck.zip", "label": "T-Deck", "chip": "esp32s3", "kept": ""}],
+        problem, "2026-11-23T13:20:00+00:00", "limit", "2026-11-23T14:05:00+00:00")
+    monkeypatch.setattr(FlashEngine, "builds_of", lambda self, profile, chip=None: listed)
+
+    answer = _client().get("/api/variants?profile=" + _a_real_profile_name()).get_json()
+
+    assert answer == {
+        "variants": [
+            {"name": "rnode_firmware_t3s3.zip", "label": "T3S3", "chip": "esp32s3", "kept": "1.86"},
+            {"name": "rnode_firmware_tdeck.zip", "label": "T-Deck", "chip": "esp32s3",
+             "kept": ""}],
+        "fetched": True, "problem": problem, "asked": "2026-11-23T13:20:00+00:00",
+        "not_asked": "limit", "wait_until": "2026-11-23T14:05:00+00:00"}
 
 
 def test_variants_requires_auth():

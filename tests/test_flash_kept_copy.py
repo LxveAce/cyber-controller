@@ -12,6 +12,7 @@ Anything else ends the flash with nothing written.
 """
 from __future__ import annotations
 
+import datetime
 import email.message
 import hashlib
 import io
@@ -19,6 +20,7 @@ import json
 import os
 import shutil
 import tempfile
+import types
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -572,3 +574,108 @@ def test_another_tool_says_why_it_got_no_release(monkeypatch):
     outcome, _said = flash("Mayhem", "mayhem", backend="hackrf_spiflash")
 
     assert (outcome.ok, outcome.not_asked) == (False, "limit") and outcome.wait_until
+
+
+# -- the picker ----------------------------------------------------------------------------------
+
+class Clock:
+    """The clock ``releases`` reads, moved by the test."""
+
+    def __init__(self, now: float):
+        self.now = now
+
+    def time(self) -> float:
+        return self.now
+
+
+NOW = 1_794_969_000.0
+
+
+def a_picker():
+    return FlashEngine().builds_of(FirmwareProfile(name="RNode", core_id="rnode", chip="esp32s3"))
+
+
+def rnode_listed_at(monkeypatch, when: float) -> Clock:
+    """RNode was flashed with the list GitHub gave at *when*. Gives the clock of ``releases``."""
+    clock = Clock(when)
+    monkeypatch.setattr(releases, "time", types.SimpleNamespace(time=clock.time))
+    rnode_was_flashed_once(monkeypatch)
+    return clock
+
+
+def test_a_picker_says_when_github_gave_its_list_and_which_builds_are_kept(monkeypatch):
+    rnode_listed_at(monkeypatch, NOW)
+    serve(monkeypatch, {})
+
+    listed = a_picker()
+
+    assert [(build["name"], build["kept"]) for build in listed.builds] == [(RNODE_ZIP, "1.86")]
+    assert (listed.problem, listed.asked, listed.not_asked, listed.wait_until, listed.fetched) == (
+        "", releases.iso(NOW), "", "", True)
+
+
+@pytest.mark.parametrize("later, day", [(660, False), (2 * 86400, True)],
+                         ids=["the same day", "two days later"])
+def test_a_picker_that_cannot_ask_github_gives_the_list_github_gave_last(monkeypatch, later, day):
+    clock = rnode_listed_at(monkeypatch, NOW)
+    clock.now = NOW + later
+    github = serve(monkeypatch, {RNODE_API: OFFLINE})
+
+    listed = a_picker()
+
+    given = datetime.datetime.fromtimestamp(NOW)
+    when = f"on {given:%Y-%m-%d} at {given:%H:%M}" if day else f"at {given:%H:%M}"
+    assert [build["name"] for build in listed.builds] == [RNODE_ZIP]
+    assert listed.problem == f"{NO_NETWORK} {CHECK} This is the list GitHub gave {when}."
+    assert (listed.asked, listed.not_asked, listed.fetched) == (
+        releases.iso(NOW), "no network", True)
+    assert github.asked == [RNODE_API]
+
+
+def test_a_picker_under_a_limit_says_until_when(monkeypatch):
+    clock = rnode_listed_at(monkeypatch, NOW)
+    clock.now = NOW + releases.PICKER_SECONDS
+    serve(monkeypatch, {RNODE_API: refusal(429, Retry_After=300)})
+
+    listed = a_picker()
+
+    assert (listed.not_asked, listed.wait_until) == ("limit", releases.iso(NOW + 900))
+    assert listed.builds and listed.builds[0]["kept"] == "1.86"
+
+
+def test_a_build_with_no_copy_kept_says_so(monkeypatch):
+    serve(monkeypatch, rnode_release("1.86"))
+
+    listed = a_picker()
+
+    assert [(build["name"], build["kept"]) for build in listed.builds] == [(RNODE_ZIP, "")]
+
+
+def test_a_copy_kept_of_another_firmware_is_not_the_builds(monkeypatch):
+    rnode_was_flashed_once(monkeypatch)
+    for name in (RNODE_ZIP, RNODE_APP):
+        meta = Path(downloads.folder(), name + ".meta")
+        meta.write_text(meta.read_text().replace("firmware=rnode", "firmware=rnode_nrf"))
+
+    assert a_picker().builds[0]["kept"] == ""
+
+
+@pytest.mark.parametrize("failure, why", [(OFFLINE, "no network"), (refusal(404), "no release")],
+                         ids=["no network", "no release"])
+def test_a_picker_with_no_list_kept_says_why_and_that_none_was_given(monkeypatch, failure, why):
+    serve(monkeypatch, {RNODE_API: failure})
+
+    listed = a_picker()
+
+    assert (listed.builds, listed.asked, listed.not_asked, listed.fetched) == ([], "", why, False)
+    assert listed.problem.startswith("GitHub")
+
+
+def test_a_picker_of_a_list_kept_by_github_refusing_takes_no_kept_list(monkeypatch):
+    clock = rnode_listed_at(monkeypatch, NOW)
+    clock.now = NOW + releases.PICKER_SECONDS
+    serve(monkeypatch, {RNODE_API: refusal(404)})
+
+    listed = a_picker()
+
+    assert (listed.builds, listed.not_asked, listed.fetched) == ([], "no release", False)

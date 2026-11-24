@@ -793,7 +793,8 @@ def test_the_builds_of_a_firmware_come_with_no_reason_when_the_release_was_read(
     r = rig()
     profile = FirmwareProfile(chip="esp32", core_id="marauder")
 
-    builds, problem = r.engine.builds_of(profile)
+    listed = r.engine.builds_of(profile)
+    builds, problem = listed.builds, listed.problem
 
     assert [build["name"] for build in builds] == [
         "fw_old_hardware.bin", "fw_cyd_2432S028.bin", "fw_cyd_2432S028_2usb.bin"]
@@ -815,16 +816,18 @@ def test_a_list_that_could_not_be_fetched_says_so(rig, monkeypatch):
     monkeypatch.setattr(r.core, "latest_release", no_network)
     profile = FirmwareProfile(chip="esp32", core_id="marauder")
 
-    assert r.engine.builds_of(profile) == (
+    listed = r.engine.builds_of(profile)
+    assert (listed.builds, listed.problem, listed.fetched) == (
         [], "GitHub could not be reached. The system said: no network. Check the "
-            "connection and flash again.")
+            "connection and flash again.", False)
     assert r.engine.list_variants(profile) == []
 
 
 def test_a_firmware_that_has_no_release_has_no_builds_and_no_reason(rig):
     r = rig()
 
-    assert r.engine.builds_of(FirmwareProfile(core_id="no-such-core")) == ([], "")
+    assert r.engine.builds_of(FirmwareProfile(core_id="no-such-core")) == (
+        flash_engine.BuildList([]))
 
 
 def test_the_backends_other_than_esptool_do_not_fall_back_to_a_default_either(rig):

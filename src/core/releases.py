@@ -71,6 +71,14 @@ def _at(when: float) -> str:
     return datetime.datetime.fromtimestamp(when).strftime("%H:%M")
 
 
+def given_at(given: float) -> str:
+    """When an answer was *given*, for a sentence: "at 13:20" today, and with its day before."""
+    day = datetime.datetime.fromtimestamp(given).date()
+    if day == datetime.datetime.fromtimestamp(time.time()).date():
+        return f"at {_at(given)}"
+    return f"on {day:%Y-%m-%d} at {_at(given)}"
+
+
 def iso(when: float) -> str:
     """*when*, in seconds since the epoch, in ISO 8601 and UTC."""
     return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat(
@@ -181,6 +189,8 @@ class Asked:
     def __init__(self, kept_younger_than: float) -> None:
         #: How old a kept answer may be and still be taken without asking GitHub.
         self.kept_younger_than = kept_younger_than
+        #: The answer the builds came from: GitHub's now, or a kept one.
+        self.answer: Optional[Answer] = None
         #: Why GitHub was not asked, where it was not. The answer is then a kept one.
         self.not_asked: Optional[NotAsked] = None
 
@@ -214,6 +224,7 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
     asked = _ASKING.get()
     kept = None if asked is None else _kept(address)
     if kept is not None and 0 <= now - kept.given < asked.kept_younger_than:
+        asked.answer = kept
         return kept
     try:
         answer = _read(address, _asked(ask, now), now)
@@ -223,8 +234,11 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
         asked.not_asked = not_asked
         if kept is None or not_asked.why not in CANNOT_BE_ASKED:
             raise
+        asked.answer = kept
         return kept
     _keep(answer)
+    if asked is not None:
+        asked.answer = answer
     return answer
 
 

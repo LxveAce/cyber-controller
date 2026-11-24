@@ -124,6 +124,24 @@ class FlashOutcome:
 STOPPED_SILENT = "silent"
 
 
+class BuildList(NamedTuple):
+    """The builds a picker offers (``FlashEngine.builds_of``), and what is known of the list."""
+
+    builds: list
+    #: Why there is no list, or why it is one GitHub gave earlier. Empty otherwise.
+    problem: str = ""
+    #: When GitHub gave the list, in ISO 8601 and UTC. Empty where none came from GitHub.
+    asked: str = ""
+    #: Why GitHub was not asked, by its name in ``releases``, and until when it takes no more.
+    not_asked: str = ""
+    wait_until: str = ""
+
+    @property
+    def fetched(self) -> bool:
+        """Whether a list was given: GitHub's, or the one it gave last where it cannot be asked."""
+        return not self.not_asked or bool(self.asked)
+
+
 class _OfItsRelease:
     """What the running flash came to know of its release, for its outcome (``_do_flash``):
     why GitHub was not asked, for any end, and the release and the kept copy of what it
@@ -559,6 +577,16 @@ def _flashed_a_kept_copy(name: str, kept, not_asked: releases.NotAsked) -> str:
     when = flash_core.downloads.kept_on(kept)
     return (f"Flashed the copy of {name} from release {kept.release}, kept on this computer on "
             f"{when:%Y-%m-%d} at {when:%H:%M}. {not_asked.fact()}")
+
+
+def _kept_release(kept, build: dict) -> str:
+    """The release of the copy of *build* among the *kept* downloads that a flash which cannot
+    ask GitHub would take by its record (``downloads.kept_for``), or "" where none is. Its bytes
+    are not hashed."""
+    address = flash_core.downloads.Address.of(build)
+    return next((record.release for _name, record in kept
+                 if flash_core.downloads.kept_on(record) is not None
+                 and flash_core.downloads.kept_for(record, address, address.said)), "")
 
 
 def _fetching_nothing_if(kept: bool):
@@ -1764,26 +1792,32 @@ class FlashEngine:
         """Return the selectable firmware variants (``{name, label, chip, url}``) for *profile*'s
         firmware on *chip*, so a UI can offer a board picker. Empty list if not a download profile
         or the release can't be fetched (offline). Never raises."""
-        return self.builds_of(profile, chip)[0]
+        return self.builds_of(profile, chip).builds
 
-    def builds_of(self, profile: "FirmwareProfile",
-                  chip: str | None = None) -> tuple[list[dict], str]:
-        """The builds of ``list_variants``, and why there are none when the list could not be had.
+    def builds_of(self, profile: "FirmwareProfile", chip: str | None = None) -> BuildList:
+        """The builds of ``list_variants``, why there are none when the list could not be had,
+        and what is known of the list.
 
-        The second value is empty when the release was read. An empty list with an empty reason
-        is a firmware that has no builds to choose from. Never raises.
+        The problem is empty when the release was read. An empty list with no problem is a
+        firmware that has no builds to choose from. Where GitHub cannot be asked, the list it
+        gave last is given, and the problem says so. Each build says under ``kept`` the
+        release of the copy of it kept on this computer, by its record and with no hash. Never
+        raises.
         """
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if core_id == "custom":
-            return [], ""
+            return BuildList([])
         core = flash_core.get_profile(core_id)
+        firmware = profile.name or core_id
         try:
             # A picker takes the answer GitHub gave a few minutes ago. A flash asks again.
-            with releases.asking(releases.PICKER_SECONDS):
+            with releases.asking(releases.PICKER_SECONDS) as asked:
                 _tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
-            return [], _why_no_release(exc).reason(profile.name or core_id)
+            not_given = _why_no_release(exc)
+            return BuildList([], not_given.reason(firmware), not_asked=not_given.why,
+                             wait_until=not_given.wait_until)
         # A pinned chip (explicit arg or single-chip profile) lists that chip's builds. A multi-chip /
         # auto profile lists EVERY board's builds (union) so the user can pick, say, the M5Stick-S3
         # image even though the profile's first board is an esp32 — the old "else esp32" fallback hid
@@ -1806,7 +1840,16 @@ class FlashEngine:
                         out.append(v)
             except Exception as exc:  # noqa: BLE001
                 log.debug("list_variants(%s,%s) failed: %s", core_id, c, exc)
-        return out, ""
+        kept = flash_core.downloads.kept()
+        out = [{**build, "kept": _kept_release(kept, {**build, "firmware": core_id})}
+               for build in out]
+        given, not_asked = asked.answer, asked.not_asked
+        if not_asked is None:
+            return BuildList(out, asked="" if given is None else releases.iso(given.given))
+        return BuildList(
+            out, f"{not_asked.reason(firmware)} This is the list GitHub gave "
+                 f"{releases.given_at(given.given)}.",
+            releases.iso(given.given), not_asked.why, not_asked.wait_until)
 
     def detect_chip(self, port: str, on_line: Optional[Callable[[str], None]] = None) -> Optional[str]:
         """Read the real esptool chip id ('esp32', 'esp32s3', 'esp32c3', ...) via a NON-destructive

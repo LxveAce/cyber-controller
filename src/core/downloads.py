@@ -24,7 +24,7 @@ import os
 import re
 import secrets
 import time
-from typing import Callable, NamedTuple, Optional, Tuple
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from src.core import kept_files
 
@@ -289,6 +289,21 @@ def kept_for(record: Record, address: str, said: Said) -> bool:
     if said.build:
         return (record.firmware, record.build) == (said.firmware, said.build)
     return record.address == address
+
+
+def kept() -> List[Tuple[str, Record]]:
+    """Every download that is kept in the store, by its name, with its record, in the order of
+    the names. A download is a file directly in the store's folder that has a record beside it:
+    a record, what is still arriving and a folder of a bundle are none."""
+    found = []
+    for name in sorted(os.listdir(folder())):
+        path = _STORE.path_of(name)
+        if path is None or name.endswith(_RECORD) or _ARRIVING.fullmatch(name):
+            continue
+        record = record_of(path)
+        if record is not None:
+            found.append((name, record))
+    return found
 
 
 def kept_on(record: Record) -> Optional[datetime.datetime]:

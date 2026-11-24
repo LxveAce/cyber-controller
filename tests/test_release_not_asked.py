@@ -275,9 +275,10 @@ def test_a_profile_that_cannot_find_its_builds_says_it_is_the_apps_fault(monkeyp
 
 def test_a_picker_gives_the_words_as_its_problem(monkeypatch, clock):
     serve(monkeypatch, {API: refusal(429)})
-    builds = FlashEngine().builds_of(FirmwareProfile(name="RNode", core_id="rnode"))
-    assert builds == ([], f"GitHub takes no more requests from this computer until "
-                          f"{clock_at(NOW + 60)}. {LIMITED}")
+    listed = FlashEngine().builds_of(FirmwareProfile(name="RNode", core_id="rnode"))
+    assert (listed.builds, listed.problem) == (
+        [], f"GitHub takes no more requests from this computer until {clock_at(NOW + 60)}. "
+            f"{LIMITED}")
 
 
 def test_another_tool_ends_in_the_same_words(monkeypatch, clock):
