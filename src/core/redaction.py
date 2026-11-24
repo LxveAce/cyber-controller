@@ -353,6 +353,23 @@ _EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: may hold either.
 _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\[][ \t]*"
                       r"(?P<v>\S[^\r\n]*)")
+#: A query, from its ``?`` to the end of its address: a space, a quote, ``>`` or the end of the
+#: line. It needs no scheme before it: urllib3 names only the path and the query in "Max retries
+#: exceeded with url: /...?...". Nothing after the ``?`` can fail, so a text is read once.
+_QUERY = re.compile(r"\?[^\s\"'>]*")
+#: The fields of a query that sign a link: ``sig`` and ``jwt``, as a GitHub release download is
+#: redirected with, ``signature``, and S3's ``X-Amz-Signature`` and ``X-Amz-Credential``.
+_SIGNED = re.compile(r"[?&](?:sig|signature|jwt|x-amz-signature|x-amz-credential)=",
+                     re.IGNORECASE)
+
+
+def _signed_queries(text: str) -> Iterator[Found]:
+    """The whole query of each signed link. Its host and its path stay."""
+    for found in _QUERY.finditer(text):
+        if _SIGNED.search(found.group()):
+            yield found.start(), found.end(), "<secret>", "secret"
+
+
 #: A WPA hash line, in any case and wherever it starts, to the end of its line.
 _HASH_LINE = re.compile(r"WPA\*0[12]\*[^\r\n]*", re.IGNORECASE)
 #: A PMKID as a board prints it: the rest of the line after ``[PMKID]`` (ESP32-DIV's
@@ -393,9 +410,10 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     """*text* with everything *known* holds and every rule finds taken out."""
     secrets, names, not_looked_for = _values(known)
     table = {name: number for number, name in enumerate(ports, 1)}
-    rules = (_by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES, _home(known.homes),
-             _by_value(names, NAME_LEAST, folded=True), _paths, *_AFTER_NAMES,
-             _ports(known.ports, table))
+    # A signed query is read first: a secret handed in that stood in it would cut it in two.
+    rules = (_signed_queries, _by_value(secrets, SECRET_LEAST, folded=False), *_BEFORE_NAMES,
+             _home(known.homes), _by_value(names, NAME_LEAST, folded=True), _paths,
+             *_AFTER_NAMES, _ports(known.ports, table))
     removed: dict[str, int] = {}
     pieces = [(text, False)]
     for rule in rules:
