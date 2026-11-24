@@ -24,6 +24,14 @@ _RE_CLI_RESULT = re.compile(r"\[CLI\]\s*Result:\s*(TRUE|FALSE)\b", re.IGNORECASE
 _NOTES_KEPT = 8
 
 
+def _without_prompt(line: str) -> tuple[str, bool]:
+    """The line with the prompt taken off its front, and whether it had one. The board prints
+    "# " with no line end, so the next line it prints begins with it."""
+    if line.startswith("# "):
+        return line[2:].lstrip(), True
+    return line, False
+
+
 class BruceProtocol(BaseProtocol):
     """Parser and command formatter for Bruce firmware's serial CLI."""
 
@@ -72,9 +80,17 @@ class BruceProtocol(BaseProtocol):
         if not line:
             return None
 
-        # The board prints its prompt with no line end, so the next line it prints begins with it.
-        body = line[2:].lstrip() if line.startswith("# ") else line
+        if line == "#":
+            return ParsedEvent(event_type="status", data={"prompt": True}, raw=line)
 
+        body, after_prompt = _without_prompt(line)
+        event = self._read(body, line)
+        if after_prompt:
+            event.data["after_prompt"] = True
+        return event
+
+    def _read(self, body: str, raw: str) -> ParsedEvent:
+        """The event of a line with the prompt taken off."""
         # Command echo: "COMMAND: <x>".
         m = _RE_COMMAND.match(body)
         if m:
@@ -82,7 +98,7 @@ class BruceProtocol(BaseProtocol):
             data = {"command": command}
             if self._was_noted(command):
                 data["noted"] = True
-            return ParsedEvent(event_type="command", data=data, raw=line)
+            return ParsedEvent(event_type="command", data=data, raw=raw)
 
         # Pass/fail result line: "[CLI] Result: TRUE" / "[CLI] Result: FALSE".
         m = _RE_CLI_RESULT.search(body)
@@ -91,13 +107,10 @@ class BruceProtocol(BaseProtocol):
             return ParsedEvent(
                 event_type="status",
                 data={"success": result == "TRUE", "result": result},
-                raw=line,
+                raw=raw,
             )
 
-        if line == "#":
-            return ParsedEvent(event_type="status", data={"prompt": True}, raw=line)
-
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return ParsedEvent(event_type="info", data={"message": body}, raw=raw)
 
     def get_commands(self) -> list[CommandInfo]:
         """Use verbs registered in pr3y/Bruce src/core/serial_commands/*.cpp. Wi-Fi and
