@@ -156,6 +156,8 @@ class MarauderProtocol(BaseProtocol):
         self._ap_indices: dict[str, int] = {}
         self._ap_names: dict[int, str] = {}
         self._numbering = False
+        # Why the numbers of the list went, until the next scanall start (see numbers_not_sure).
+        self._doubt = ""
         # Commands the host sent and has not yet seen echoed, each with the count of lines
         # read when it was sent, and the command whose echo was the last line but one.
         # The sender's thread adds to the list and the reader's thread takes from it.
@@ -212,13 +214,22 @@ class MarauderProtocol(BaseProtocol):
         """The board's access point list starts again from nothing."""
         self.reset_scan_index()
         self._numbering = numbering
+        if numbering:
+            self._doubt = ""
         return ParsedEvent(event_type="ap_list_restarted", data={"cause": cause}, raw=raw)
 
     def _not_sure(self, why: str, raw: str) -> ParsedEvent:
         """The count and the board's list may differ from here on, so every number goes."""
         event = self._restart("not_sure", raw, numbering=False)
         event.data["why"] = why
+        self._doubt = why
         return event
+
+    def numbers_not_sure(self) -> str:
+        """Why no number of the board's list is given: "line_end", "row_without_bytes",
+        "listed_twice" or "added", the last sign seen. "" while numbers are given, and until
+        a sign is seen. It stays until the next scanall start."""
+        return self._doubt
 
     def _numbers_stand(self) -> bool:
         """Numbers are given, or some given ones may still be in use."""
@@ -501,10 +512,11 @@ class MarauderProtocol(BaseProtocol):
             if row["kept"] and bssid in self._ap_indices:
                 # The board prints a network once a list (WiFiScan.cpp:7567, 7580).
                 return self._not_sure("listed_twice", line)
-            if not (row["kept"] or self._beacon_rows):
+            if self._numbering and not (row["kept"] or self._beacon_rows):
                 # Its name held a line end, or the board did not keep it (:7631). The numbers
                 # given so far are still the board's own: it printed this row after theirs.
                 self._numbering = False
+                self._doubt = "row_without_bytes"
             return self._ap_event(line, bssid, str(row["ssid"]), listed=bool(row["kept"]),
                                   rssi=row["rssi"], channel=row["channel"])
         if _RE_LABEL_ROW.match(line):

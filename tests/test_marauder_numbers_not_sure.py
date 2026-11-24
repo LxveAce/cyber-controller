@@ -254,3 +254,60 @@ def test_the_ingestor_keeps_no_number_of_the_port_after_a_split_row():
     assert set(numbers(pool).values()) == {None}
     assert set(numbers(pool)) == {A, B, C, D}
     assert all(target.device_source == PORT for target in pool.all())
+
+
+# ── why the numbers went ──────────────────────────────────────────────
+
+def test_nothing_is_doubted_while_numbers_are_given_or_before_any_list():
+    fresh = MarauderProtocol()
+    parse(fresh, read(printed(A, "Home", kept=False)))
+    parser = scanning()
+    parse(parser, read(printed(A, "Home"), printed(B, "Lab")))
+
+    assert fresh.numbers_not_sure() == "" and parser.numbers_not_sure() == ""
+
+
+def test_the_parser_says_why_the_numbers_went():
+    split, twice, added = scanning(), scanning(), scanning()
+    parse(split, four_networks("Cafe\n"))
+    parse(twice, read(printed(A, "Home"), printed(A, "Home")))
+    parse(added, read(printed(A, "Home")))
+    added.note_command("load -a")
+    added.parse_line("#load -a")
+
+    assert split.numbers_not_sure() == "line_end"
+    assert twice.numbers_not_sure() == "listed_twice"
+    assert added.numbers_not_sure() == "added"
+
+
+def test_a_row_without_its_two_bytes_is_kept_as_the_reason_until_a_later_sign():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home"), printed(B, "NoRoom", kept=False)))
+    assert parser.numbers_not_sure() == "row_without_bytes"
+
+    parser.parse_line("31 04")
+
+    assert parser.numbers_not_sure() == "line_end"
+
+
+def test_a_row_without_its_two_bytes_after_the_numbers_went_keeps_the_reason():
+    parser = scanning()
+    parse(parser, four_networks("\n"))
+
+    parse(parser, read(printed(E, "NoRoom", kept=False)))
+
+    assert parser.numbers_not_sure() == "line_end"
+
+
+def test_the_reason_stays_until_the_next_scanall_start():
+    parser = scanning()
+    parse(parser, four_networks("\n"))
+    parser.note_command("clearlist -a")
+    parser.parse_line("#clearlist -a")
+    parser.reset_scan_index()
+    assert parser.numbers_not_sure() == "line_end"
+
+    parser.note_command("scanall")
+    parse(parser, ["#scanall", "Scanning for APs and Stations. Stop with stopscan"])
+
+    assert parser.numbers_not_sure() == ""
