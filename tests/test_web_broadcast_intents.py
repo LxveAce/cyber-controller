@@ -735,6 +735,32 @@ def test_an_intent_that_wrote_nothing_is_not_recorded(ws):
     assert (com7.wire, com8.wire, records(ws)) == ([], [], [])
 
 
+def test_a_board_written_to_is_recorded_after_a_board_that_was_sent_nothing(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    signature = shown(ws, "find_aps")
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        answer = send(ws, "find_aps", signature=signature)
+
+    assert [result["status"] for result in answer.get_json()["results"]] == ["skipped", "sent"]
+    assert (com7.wire, com8.wire) == ([], ["scanall\n"])
+    assert [(record["port"], record["command"]) for record in records(ws)] == [("COM8", "scanall")]
+
+
+def test_a_board_written_to_is_recorded_after_a_board_that_was_cut_off(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    signature = shown(ws, "deauth_all")
+    swap_after_first_line(ws, com7)
+
+    answer = send(ws, "deauth_all", signature=signature, confirm=True)
+
+    assert [result["status"] for result in answer.get_json()["results"]] == ["failed", "sent"]
+    assert [(record["port"], record["command"], record["status"]) for record in records(ws)] == [
+        ("COM7", "select -a all", "failed"), ("COM8", "select -a all ; attack -t deauth", "sent")]
+
+
 def test_a_board_left_out_of_an_intent_is_not_recorded(ws):
     ws.board("COM7")
     ws.board("COM8")
