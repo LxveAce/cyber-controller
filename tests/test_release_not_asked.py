@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import email.message
+import email.utils
 import http.client
 import json
 import shutil
@@ -24,7 +25,7 @@ import pytest
 
 from src.core import flash_core, flash_engine, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine
-from tests.github_stand_in import Answer, asset, serve
+from tests.github_stand_in import Answer, asset, refusal_sent_at, serve
 
 API = "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest"
 OTHER_API = "https://api.github.com/repos/someone/firmware/releases/latest"
@@ -114,7 +115,7 @@ LIMITED = "Without a GitHub token it allows 60 an hour."
         "a reset within the minute", "a sign that is a digit and no number",
         "digits of another script"])
 def test_a_limit_holds_until_the_time_github_names(monkeypatch, clock, status, named, waits):
-    refused = not_asked(monkeypatch, refusal(status, **named))
+    refused = not_asked(monkeypatch, refusal_sent_at(NOW, status, **named))
     assert refused.why == releases.LIMIT
     assert refused.until == NOW + waits
     assert refused.wait_until == utc(NOW + waits)
@@ -218,14 +219,95 @@ def test_nothing_is_sent_to_github_while_a_limit_holds(monkeypatch, clock):
 
 
 def test_a_limit_whose_reset_has_gone_by_holds_for_a_minute_from_now(monkeypatch, clock):
-    github = serve(monkeypatch, {API: refusal(403, X_RateLimit_Remaining=0,
-                                              X_RateLimit_Reset=int(NOW) - 30)})
+    github = serve(monkeypatch, {API: refusal_sent_at(NOW, 403, X_RateLimit_Remaining=0,
+                                                      X_RateLimit_Reset=int(NOW) - 30)})
     with pytest.raises(releases.NotAsked):
         flash_core._github_latest(API)
     clock.now += 59
     with pytest.raises(releases.NotAsked) as held:
         flash_core._github_latest(API)
     assert held.value.until == NOW + 60 and github.asked == [API]
+
+
+@pytest.mark.parametrize("off", [-7200, 0, 7200],
+                         ids=["a clock two hours behind", "a right clock",
+                              "a clock two hours ahead"])
+def test_a_limit_ends_by_githubs_clock_whatever_this_computers_says(monkeypatch, clock, off):
+    """GitHub names the end of a limit by its own clock. What it means is the wait from the
+    time it sent its answer, and that wait is the same on any computer."""
+    clock.now = NOW + off
+    github = serve(monkeypatch, {API: refusal_sent_at(NOW, 403, X_RateLimit_Remaining=0,
+                                                      X_RateLimit_Reset=int(NOW) + 600),
+                                 OTHER_API: json.dumps({"tag_name": "v2"}).encode()})
+
+    with pytest.raises(releases.NotAsked) as raised:
+        flash_core._github_latest(API)
+
+    refused = raised.value
+    assert refused.until == clock.now + 600
+    assert refused.wait_until == utc(clock.now + 600)
+    assert refused.reason("RNode") == (
+        f"GitHub takes no more requests from this computer until {clock_at(clock.now + 600)}. "
+        f"{LIMITED}")
+    clock.now += 599
+    with pytest.raises(releases.NotAsked):
+        flash_core._github_latest(OTHER_API)
+    clock.now += 1
+    assert flash_core._github_latest(OTHER_API)[0] == "v2"
+    assert github.asked == [API, OTHER_API]
+
+
+@pytest.mark.parametrize("sent", [
+    "Wed, 18 Nov 2026 02:30:00 GMT", "wed, 18 nov 2026 02:30:00 gmt",
+    "Wed, 18 Nov 2026 04:30:00 +0200", "Wed, 18 Nov 2026 02:30:00 -0000",
+    "Wed, 18 Nov 2026 02:30:00"],
+    ids=["GMT", "small letters", "another zone", "a zone not known", "no zone"])
+def test_the_time_github_sent_its_answer_is_read_as_http_gives_it(monkeypatch, clock, sent):
+    """HTTP gives the time an answer was sent in GMT. A zone another server names is read, and
+    a time that names none is GMT."""
+    assert email.utils.formatdate(NOW, usegmt=True) == "Wed, 18 Nov 2026 02:30:00 GMT"
+    clock.now = NOW - 7200
+    refused = not_asked(monkeypatch, refusal(
+        403, X_RateLimit_Remaining=0, X_RateLimit_Reset=int(NOW) + 600, Date=sent))
+    assert refused.until == clock.now + 600
+
+
+NOT_KNOWN = ("GitHub takes no more requests from this computer for now. The app asks again in a "
+             f"minute. {LIMITED}")
+
+
+@pytest.mark.parametrize("named", [
+    {}, {"Date": "soon"}, {"Date": ""}, {"Date": "Sat, 31 Feb 2026 02:30:00 GMT"},
+    {"Date": "Wed, 18 Nov 99999 02:30:00 GMT"}],
+    ids=["no time it was sent", "a word", "nothing", "a day that is none",
+         "a year that is none"])
+def test_a_reset_with_no_time_it_was_sent_holds_a_minute_and_names_no_time(monkeypatch, clock,
+                                                                            named):
+    github = serve(monkeypatch, {API: refusal(403, X_RateLimit_Remaining=0,
+                                              X_RateLimit_Reset=int(NOW) + 900, **named)})
+    with pytest.raises(releases.NotAsked) as refused:
+        flash_core._github_latest(API)
+    assert (refused.value.why, refused.value.until, refused.value.wait_until) == (
+        releases.LIMIT, None, "")
+    assert refused.value.reason("RNode") == NOT_KNOWN
+
+    clock.now += 59
+    with pytest.raises(releases.NotAsked) as held:
+        flash_core._github_latest(API)
+    assert (held.value.until, held.value.wait_until, held.value.reason("RNode")) == (
+        None, "", NOT_KNOWN)
+    assert github.asked == [API]
+    clock.now += 1
+    with pytest.raises(releases.NotAsked):
+        flash_core._github_latest(API)
+    assert github.asked == [API, API], "a minute on, GitHub is asked again"
+
+
+def test_a_wait_in_seconds_is_used_as_it_is_where_no_time_it_was_sent_is_given(monkeypatch,
+                                                                               clock):
+    refused = not_asked(monkeypatch, refusal(429, Retry_After=300, X_RateLimit_Remaining=0,
+                                             X_RateLimit_Reset=int(NOW) + 900))
+    assert (refused.until, refused.wait_until) == (NOW + 300, utc(NOW + 300))
 
 
 def test_a_limit_is_not_held_into_a_new_run(monkeypatch, clock):
@@ -273,6 +355,7 @@ RNODE = "RNode"
 @pytest.mark.parametrize("failure, words", [
     (refusal(429, Retry_After=120),
      f"GitHub takes no more requests from this computer until {clock_at(NOW + 120)}. {LIMITED}"),
+    (refusal(403, X_RateLimit_Remaining=0, X_RateLimit_Reset=int(NOW) + 900), NOT_KNOWN),
     (urllib.error.URLError("the network is down"),
      "GitHub could not be reached. The system said: the network is down. Check the connection "
      "and flash again."),
@@ -281,7 +364,8 @@ RNODE = "RNode"
                    "private, or the release gone."),
     (Answer(b"", declares=5 * 1024 * 1024),
      "GitHub's answer is 5 MB, and the app takes a download of 4 MB at most."),
-], ids=["limit", "no network", "server", "no release", "refused"])
+], ids=["limit", "a limit whose end is not known", "no network", "server", "no release",
+        "refused"])
 def test_a_flash_ends_in_the_words_of_why_github_gave_no_release(monkeypatch, clock, failure,
                                                                  words):
     github = serve(monkeypatch, {API: failure})

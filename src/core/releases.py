@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextvars
 import datetime
+import email.utils
 import http.client
 import json
 import logging
@@ -47,13 +48,15 @@ NO_RELEASE, REFUSED = "no release", "refused"
 PROFILE = "profile"
 CANNOT_BE_ASKED = frozenset((LIMIT, NO_NETWORK, SERVER))
 #: The least a limit holds: GitHub asks for a minute where it names no time, and a time it
-#: names can have gone by already on this computer's clock.
+#: names can have gone by already.
 _LEAST_WAIT_SECONDS = 60
 #: The longest a limit holds. GitHub counts its requests in an hour, so a time that is further
 #: away is none GitHub meant.
 _LONGEST_WAIT_SECONDS = 3600
-#: Until when this run sends GitHub's API nothing, in seconds since the epoch.
+#: Until when this run sends GitHub's API nothing, in seconds since the epoch, and the end of
+#: the limit as GitHub named it, or None where that is not known.
 _held_until = 0.0
+_held_named: Optional[float] = None
 #: The first time an answer can have been kept, in seconds since the epoch: none was kept before
 #: the store of answers was made, and an earlier time is none the app noted.
 _FIRST_KEPT = 1_767_225_600
@@ -97,7 +100,7 @@ class NotAsked(Exception):
     """GitHub was not asked for a release, or gave none. ``why`` names the reason, one of the
     names above. *said* is the system's reason for a network that did not answer, the words of
     a download that was refused, or what a profile does not find. *status* is GitHub's, and
-    *until* is the end of a limit."""
+    *until* is the end of a limit, or None where it is not known."""
 
     def __init__(self, why: str, said: str = "", status: Optional[int] = None,
                  until: Optional[float] = None) -> None:
@@ -107,13 +110,15 @@ class NotAsked(Exception):
     @property
     def wait_until(self) -> str:
         """The end of a limit in ISO 8601 and UTC, and else nothing."""
-        return iso(self.until) if self.why == LIMIT else ""
+        return "" if self.until is None else iso(self.until)
 
     def fact(self) -> str:
         """What is so of GitHub, where it cannot be asked."""
         if self.why == LIMIT:
-            return (f"GitHub takes no more requests from this computer until {_at(self.until)}. "
-                    "Without a GitHub token it allows 60 an hour.")
+            until = ("for now. The app asks again in a minute" if self.until is None
+                     else f"until {_at(self.until)}")
+            return (f"GitHub takes no more requests from this computer {until}. Without a GitHub "
+                    "token it allows 60 an hour.")
         if self.why == NO_NETWORK:
             return f"GitHub could not be reached. The system said: {self.said}."
         return f"GitHub could not answer just now (HTTP {self.status})."
@@ -149,19 +154,39 @@ def _seconds(text) -> Optional[int]:
     return int(text) if text.isascii() and text.isdigit() and len(text) <= 10 else None
 
 
-def _until(headers, now: float) -> float:
+def _sent_at(headers) -> Optional[float]:
+    """When the answer with *headers* was sent, by the clock of the server that sent it, in
+    seconds since the epoch: its ``Date``, which HTTP gives in GMT. None where it gives none
+    that can be read."""
+    try:
+        sent = email.utils.parsedate_to_datetime(headers.get("Date"))
+    except ValueError:
+        return None
+    return sent.replace(tzinfo=sent.tzinfo or datetime.timezone.utc).timestamp()
+
+
+def _until(headers, now: float) -> Optional[float]:
     """Until when GitHub asks not to be asked, by the headers of its refusal as its docs give
-    them: ``Retry-After`` seconds, and ``X-RateLimit-Reset`` where none remain. Where it names
-    both, the later. It is a moment still to come: a minute from *now* where that is later, and
-    where it names neither."""
-    named = [now + _LEAST_WAIT_SECONDS]
+    them, on this computer's clock at *now*: ``Retry-After`` seconds, and where none remain the
+    wait to ``X-RateLimit-Reset`` from the time GitHub sent its answer, both by GitHub's own
+    clock. Where it names both, the later. It is a minute where it names neither, and it is a
+    minute at least and an hour at most.
+
+    None where the end is not known: a reset with no time it was sent that can be read, and no
+    wait in seconds. This computer's clock can be wrong by hours, so a reset is never held
+    against it."""
+    waits = [_LEAST_WAIT_SECONDS]
     retry = _seconds(headers.get("Retry-After"))
     if retry is not None:
-        named.append(now + retry)
+        waits.append(retry)
     reset = _seconds(headers.get("X-RateLimit-Reset"))
     if headers.get("X-RateLimit-Remaining") == "0" and reset is not None:
-        named.append(float(reset))
-    return min(max(named), now + _LONGEST_WAIT_SECONDS)
+        sent = _sent_at(headers)
+        if sent is not None:
+            waits.append(reset - sent)
+        elif retry is None:
+            return None
+    return now + min(max(waits), _LONGEST_WAIT_SECONDS)
 
 
 def _refusal(status: int, headers, now: float) -> NotAsked:
@@ -256,10 +281,10 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
 
 def _asked(ask: Callable[[], bytes], now: float) -> bytes:
     """What *ask* gives at *now*. While a limit holds nothing is sent. A refusal that is a
-    limit holds until the time it names."""
-    global _held_until
+    limit holds until the time it names, and for a minute where that is not known."""
+    global _held_until, _held_named
     if now < _held_until:
-        raise NotAsked(LIMIT, until=_held_until)
+        raise NotAsked(LIMIT, until=_held_named)
     try:
         return ask()
     except Exception as exc:
@@ -267,7 +292,8 @@ def _asked(ask: Callable[[], bytes], now: float) -> bytes:
         if not_asked is None:
             raise
         if not_asked.why == LIMIT:
-            _held_until = not_asked.until
+            _held_named = not_asked.until
+            _held_until = now + _LEAST_WAIT_SECONDS if _held_named is None else _held_named
         raise not_asked from exc
 
 

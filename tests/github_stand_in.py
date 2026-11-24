@@ -5,11 +5,13 @@ gives it, in pieces, as the network does. Nothing is fetched.
 
 An answer declares the length of its body, as GitHub's hosts do for a release's file
 (``release-assets.githubusercontent.com`` answers with a ``Content-Length`` and with no
-``Transfer-Encoding``), and it gives no more than it declared, as ``http.client`` does.
+``Transfer-Encoding``), and it gives no more than it declared, as ``http.client`` does. A
+refusal carries the time GitHub sent it by its own clock (``refusal_sent_at``).
 """
 from __future__ import annotations
 
 import email.message
+import email.utils
 import urllib.error
 
 from src.core import flash_core
@@ -87,6 +89,16 @@ def asset(name: str, body: bytes = b"", *, repo: str = "someone/firmware", tag: 
     }
     listed.update(other)
     return listed
+
+
+def refusal_sent_at(sent: float, status: int, **named) -> urllib.error.HTTPError:
+    """GitHub's refusal with *status* and the headers *named* (``X_RateLimit_Reset`` for
+    ``X-RateLimit-Reset``), sent at *sent* by GitHub's own clock, as its ``Date`` says."""
+    headers = email.message.Message()
+    headers["Date"] = email.utils.formatdate(sent, usegmt=True)
+    for name, value in named.items():
+        headers[name.replace("_", "-")] = str(value)
+    return urllib.error.HTTPError("https://api.github.com/", status, "refused", headers, None)
 
 
 def serve(monkeypatch, files=None) -> GitHub:

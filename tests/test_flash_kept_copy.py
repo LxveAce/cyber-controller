@@ -33,7 +33,7 @@ import pytest
 from src.core import downloads, flash_core, flash_engine, kept_files, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes
-from tests.github_stand_in import Answer, asset, serve
+from tests.github_stand_in import Answer, asset, refusal_sent_at, serve
 
 PORT = "PORT-OF-A-TEST"
 RNODE_API = "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest"
@@ -909,6 +909,25 @@ def test_a_picker_under_a_limit_says_until_when(monkeypatch):
 
     assert (listed.not_asked, listed.wait_until) == ("limit", releases.iso(NOW + 900))
     assert listed.builds and listed.builds[0]["kept"] == "1.86"
+
+
+@pytest.mark.parametrize("off", [-7200, 7200],
+                         ids=["a clock two hours behind", "a clock two hours ahead"])
+def test_on_a_clock_two_hours_off_a_limit_says_what_is_kept_and_until_when(monkeypatch, off):
+    clock = rnode_listed_at(monkeypatch, NOW + off)
+    clock.now += releases.PICKER_SECONDS
+    sent = NOW + releases.PICKER_SECONDS
+    serve(monkeypatch, {RNODE_API: refusal_sent_at(sent, 403, X_RateLimit_Remaining=0,
+                                                   X_RateLimit_Reset=int(sent) + 900)})
+
+    listed = a_picker()
+
+    assert (listed.not_asked, listed.wait_until) == ("limit", releases.iso(clock.now + 900))
+    assert listed.builds[0]["kept"] == "1.86"
+    Esptool(monkeypatch)
+    outcome, _said = flash_rnode(monkeypatch)
+    assert (outcome.ok, outcome.release, outcome.wait_until) == (
+        True, "1.86", releases.iso(clock.now + 900))
 
 
 def test_a_flash_asks_github_though_a_picker_was_given_a_list_a_moment_ago(monkeypatch):
