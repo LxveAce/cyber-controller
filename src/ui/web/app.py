@@ -66,6 +66,7 @@ from src.core.target_freshness import summarize_freshness
 from src.ui.web import activity_api
 from src.ui.web import board_api
 from src.ui.web import diagnostics_api
+from src.ui.web import downloads_api
 from src.ui.web import firmware_files_api
 from src.ui.web import flash_list_api
 from src.ui.web import gate_api
@@ -565,6 +566,9 @@ def create_app(
         requires_csrf_header=requires_csrf_header, audit=_audit,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    downloads_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+                           audit=_audit)
 
     request_log.register(app, behind_proxy=bool(trusted_proxy_ips))
 
