@@ -6,8 +6,12 @@
 
 Without ``--chooser`` the app is started with ``--ui desktop``, its default interface: a window
 of the system's own browser engine (WebView2) over the workspace. The check passes when a window
-titled "Cyber Controller" is showing, the app's log shows the workspace's script being served,
-and the workspace has signed in over its socket, which only a page whose script ran can do.
+titled "Cyber Controller" is showing and the app's log says that the workspace signed in over its
+socket. Only the workspace's own script can sign in. The server lets a socket in only from the
+signed-in session and with the token it wrote into the page for that script, and the page opens
+its socket from ``reform.js`` as it starts, through the Socket.IO client the page loads. A page
+whose scripts did not run makes plain requests only, and none of them writes that line. The log
+names no file the app served, so the sign-in is the sign that the script ran.
 
 With ``--chooser`` the app is started with no interface named, as a double click starts it. The
 check passes when the dialog that asks which interface to use is showing.
@@ -25,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import tempfile
 import time
@@ -37,7 +40,6 @@ import smoke_web  # noqa: E402
 WINDOW = "Cyber Controller"
 CHOOSER = "Select Interface"
 SIGNED_IN = "WebSocket client authenticated"
-SCRIPT_SERVED = re.compile(r'"GET /static/reform\.js[^"]*" 200 ')
 NO_WEBVIEW2 = "The WebView2 runtime is not installed"
 
 
@@ -101,9 +103,6 @@ def smoke(command: list[str], *, chooser: bool = False, wait: float = 60.0,
                 else:
                     report["problems"].append("the window opened and the workspace in it did "
                                               f"not sign in within {wait:g} seconds")
-            elif not chooser and not SCRIPT_SERVED.search(text):
-                report["problems"].append("the workspace signed in, and the log does not show "
-                                          "its script being served")
         finally:
             report["exit_code"] = process.stop()
             process.close()

@@ -62,7 +62,6 @@ def test_the_chooser_passes_when_its_dialog_shows(monkeypatch):
     ("nowindow", False, "no window opened within 2 seconds"),
     ("nowindow", True, "no window opened within 2 seconds"),
     ("nosignin", False, "the window opened and the workspace in it did not sign in"),
-    ("noscript", False, "the log does not show its script being served"),
     ("dies", False, "the app ended with exit code 3 and no window had opened"),
     ("error", False, "the app's log has 1 error(s)"),
     # The chooser's dialog is not the window, and the window is not the chooser.

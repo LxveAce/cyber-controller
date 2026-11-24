@@ -3,8 +3,7 @@
 It is started the way that script starts the app: with ``--ui desktop`` for the window, or with
 no interface named for the chooser. It opens a real window with the title the app would give it,
 and writes the log lines the app writes when its workspace loads. ``SMOKE_FAKE`` picks one way to
-be wrong: ``nowindow``, ``nosignin``, ``noscript``, ``nowebview2``, ``dies``, ``error`` or
-``othertitle``.
+be wrong: ``nowindow``, ``nosignin``, ``nowebview2``, ``dies``, ``error`` or ``othertitle``.
 
 It only ever opens a window on the desktop the smoke made for it, never on one a person is
 looking at.
@@ -77,9 +76,6 @@ def main() -> int:
     if not chooser:
         log("2026-11-12 12:00:00,000 INFO src.ui.web.desktop Opening Cyber Controller desktop "
             "window (loopback :50000)")
-        if wrong != "noscript":
-            log('2026-11-12 12:00:00,100 INFO werkzeug 127.0.0.1 - - [12/Nov/2026 12:00:00] '
-                '"GET /static/reform.js HTTP/1.1" 200 -')
         if wrong == "error":
             log("2026-11-12 12:00:00,150 ERROR src.core.something a thing went wrong")
         if wrong != "nosignin":
