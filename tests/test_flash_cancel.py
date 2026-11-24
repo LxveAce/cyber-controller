@@ -250,6 +250,76 @@ def test_a_cancel_just_after_the_mark_finds_the_work_writing():
     assert meanwhile.answers == ["confirm"]
 
 
+#: How long a thread of these tests may wait for another before it is taken to hang. A guard,
+#: not a measure: no assertion reads whether it passed.
+HANG = 120
+
+
+class Watched:
+    """The engine's lock, which says when a thread has to wait to take it."""
+
+    def __init__(self, lock, told: threading.Event):
+        self.lock, self.told = lock, told
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.told.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc):
+        self.lock.release()
+
+
+class HandedOver(threading.Event):
+    """The stop of a work. Its setting first hands over to the work's own thread, which marks
+    its write then, and goes on once that thread has marked it or has to wait for the engine's
+    lock to do so."""
+
+    def __init__(self, go: threading.Event, turn: threading.Event):
+        super().__init__()
+        self.go, self.turn = go, turn
+
+    def set(self):
+        self.go.set()
+        self.turn.wait(HANG)
+        super().set()
+
+
+@pytest.mark.parametrize("how", ["cancel", "cancel_all"])
+def test_a_stop_is_set_in_one_step_with_the_look_at_the_mark(how):
+    """A cancel looks whether the work writes and sets its stop. Were the two not one step
+    under the engine's lock, the work could be marked in between and its tool given the board,
+    and the stop would then cut a write that nobody said was meant."""
+    engine = FlashEngine()
+    entered, go, turn, cancelled = (threading.Event() for _ in range(4))
+    marked, state = [], []
+
+    def work():
+        with engine._port_guard(PORT, "flash", WORK):
+            held = engine._busy_ports[PORT]
+            held.stop = HandedOver(go, turn)
+            entered.set()
+            go.wait(HANG)
+            marked.append(engine._writing())
+            turn.set()
+            cancelled.wait(HANG)
+            state.append((held.writing, held.stop.is_set()))
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    assert entered.wait(HANG)
+    engine._lock = Watched(engine._lock, turn)
+
+    answer = engine.cancel(PORT) if how == "cancel" else engine.cancel_all()
+    cancelled.set()
+    thread.join(HANG)
+
+    asked = "asked" if how == "cancel" else None
+    held_off = "confirm" if how == "cancel" else None
+    assert (answer, marked, state) in [(asked, [False], [(False, True)]),
+                                       (held_off, [True], [(True, False)])]
+
+
 # -- each step of a flash looks before it begins -------------------------------------------------
 
 CANCELLED = "Cancelled. Nothing was written."
