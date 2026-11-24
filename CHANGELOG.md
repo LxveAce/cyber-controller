@@ -45,6 +45,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The access gate writes to the activity log: an unlock and what it was made with, each wrong attempt, a start that was refused and why, and each change of the gate, whether it was made in Settings, in the setup dialog or from the command line. It never records what was typed.
 - `scripts/check_wheel.py` builds the Python package from a clean copy of the checkout, compares it file by file with the source, installs it into a new environment and starts it. The Tests workflow runs it on every push. No job built the package before, and the script that checks one had gone on asking for a page template that was removed.
 - A flash can be asked for as the app alone or in full, through `mode` on `/api/flash`: "app" or "full". Any other word is refused before anything starts. With no mode the flash is what the firmware's profile says, as before. The final `flash_progress` event carries `mode`, the mode a firmware of parts was flashed or refused in, and `try_mode`, the other mode where that one gets past the refusal. The pages of the workspace do not offer this yet.
+- `GET /api/firmware-list` gives the firmware list to a program: every firmware as a row, with why the workspace cannot flash it on this computer, the kind of that reason, its tool and whether the tool was found, and the groups the rows are in. It takes a signed-in session, only reads, and records nothing in the activity log.
 
 ### Changed
 - On Windows the interface chooser and the unlock prompt of the access gate are dialogs of Windows itself. The Windows build no longer carries PyQt5, which made up more than half of it: the folder build is 58 MiB where it was 138. Linux and macOS are unchanged.
@@ -115,6 +116,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The firmware list says the true reason for six firmwares whose files it finds: Sniffle, Z-Stack, CatSniffer, PortaPack Mayhem, WHAD ButteRFly and RNode on the nRF52840 say that no board has shown them flashed with their tool, so the workspace does not offer it, and that the app can get the file and the command ready. They said flashing with their tool "is not available in the workspace yet".
 - The custom and ESP-AT rows of the firmware list say they are flashed as a file of your own, not from the list. They said the workspace cannot take a local file.
 - RayHunter's description says it installs onto the Orbic over the network, with the project's own installer, as the Orbic card does. It said it installs over ADB and needs platform-tools.
+- The older flash page lists only the firmware the workspace can flash on this computer. It listed all 52.
 
 ### Fixed
 - A whole image whose partition table lists the bootloader and the table itself, as ESP-IDF 5.5 and later can make one, is held against the board's flash by where its partitions end. Such a table was taken for none, and the image was written without that check. The two records are passed over only where they begin before 0x9000. One that begins later counts like any other partition.
@@ -242,6 +244,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Kali Linux ARM and RaspyJack say in the firmware list that the app has no single image of them to write. They said that writing SD card images is not available yet, which is not what stops them.
 - A Flipper row of the firmware list where only qFlipper-cli is missing names qFlipper-cli and says that the qFlipper app with a window is here and can install the package by hand. It said qFlipper is not installed.
 - One damaged firmware file no longer stops the firmware card. A file that is not valid JSON made the whole card fail to draw, so nothing could be flashed from it. Its row now says "The app's own file for this firmware cannot be read, so it cannot be flashed.", and every other firmware can still be flashed.
+- `/api/flash` refuses a firmware the firmware list does not offer, with 409, the list's own sentence as `error`, the kind of the reason as `why` and the key of the profile as `key`. Nothing is started, no connection is closed and nothing is recorded. Such a firmware could be posted from the older flash page or by a script, and it closed the connection on the port and ran a path that cannot work, for RayHunter the older install over adb. The firmware is now checked before the port, so such a request is no longer told that a port is required or unknown.
 
 ## [2.0.1] — 2026-09-04
 
