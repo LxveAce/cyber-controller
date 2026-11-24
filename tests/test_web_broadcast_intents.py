@@ -589,6 +589,65 @@ def test_an_intent_is_sent_only_for_a_session_that_signed_in(ws):
     assert conn.wire == []
 
 
+#: How many requests a session may make to send something in a window, and the window.
+LIMIT, WINDOW = 60, 10.0
+
+
+def test_stop_all_goes_past_the_limit_on_requests_and_another_intent_does_not(ws, clock):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    for _ in range(LIMIT):
+        assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    sent = list(conn.wire)
+
+    over = send(ws, "find_aps", signature=signature)
+    stop = send(ws, "stop_all")
+
+    assert (over.status_code, over.get_json()) == (429, {"error": "rate limited"})
+    assert stop.status_code == 200
+    assert conn.wire == [*sent, "stopscan\n"]
+
+
+def test_an_intent_draws_on_the_same_limit_as_a_typed_command(ws, clock):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    for _ in range(LIMIT - 1):
+        assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    assert send(ws, "find_aps", signature=signature).status_code == 200
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 429
+
+    clock[0] += WINDOW
+
+    assert send(ws, "find_aps", signature=signature).status_code == 200
+    assert conn.wire[-2:] == ["scanall\n", "scanall\n"]
+
+
+def test_an_intent_refused_for_its_fields_still_counts_against_the_limit(ws, clock):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    for _ in range(LIMIT):
+        assert send(ws, "find_aps").status_code == 400
+
+    assert send(ws, "find_aps", signature=signature).status_code == 429
+    assert conn.wire == []
+
+
+def test_stop_all_takes_nothing_from_the_limit(ws, clock):  # noqa: F811
+    conn = ws.board()
+    ws.start()
+    for _ in range(LIMIT - 1):
+        assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    for _ in range(3):
+        assert send(ws, "stop_all").status_code == 200
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    assert conn.wire[-4:] == ["stopscan\n"] * 3 + ["scanap\n"]
+
+
 def test_an_intent_in_a_window_with_no_device_layer_says_so(ws):
     conn = ws.board()
     ws.start(hub=False)
