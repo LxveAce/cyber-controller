@@ -242,6 +242,27 @@ def test_once_a_file_is_deleted_a_full_log_writes_again(folder, writing, rig):
     assert (answer["full"], answer["not_written"], "message" in answer) == (False, 0, False)
 
 
+def test_a_delete_that_makes_room_answers_that_the_log_is_not_full(folder, writing, rig):
+    fill(writing(), 9)
+    one = rig()
+
+    answer = one.delete("cyber-controller-1.log")
+
+    assert answer.status_code == 200
+    for picture in (answer.get_json(), one.logs().get_json()):
+        assert (picture["full"], picture["not_written"], "message" in picture) == (False, 3, False)
+
+
+def test_a_delete_while_another_file_was_added_leaves_the_log_full(folder, writing, rig):
+    fill(writing(), 9)
+    at(folder / "cyber-controller-5.log", 100)
+    one = rig()
+
+    picture = one.delete("cyber-controller-1.log").get_json()
+
+    assert (picture["full"], picture["message"]) == (True, FULL)
+
+
 def test_a_file_that_is_not_there_is_404_with_words_and_no_record(folder, rig):
     one = rig()
 

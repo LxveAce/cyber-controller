@@ -20,7 +20,7 @@ def _picture() -> dict:
     handler = log_files.writing()
     files, file_bytes = ((handler.files, handler.file_bytes) if handler is not None
                          else (log_files.FILES, log_files.FILE_BYTES))
-    full = handler is not None and handler.full
+    full = handler is not None and handler.still_full()
     picture = {"files": log_files.known(), "limit_bytes": files * file_bytes, "full": full,
                "not_written": handler.not_written if handler is not None else 0,
                "elsewhere": handler is not None and not log_files.writes_here(handler)}

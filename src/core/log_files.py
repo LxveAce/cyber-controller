@@ -90,6 +90,11 @@ class KeptLogHandler(logging.FileHandler):
         except Exception:
             self.handleError(record)
 
+    def still_full(self) -> bool:
+        """Whether no file takes a line now. ``full`` changes only with the next line, so a file
+        deleted since then makes room already."""
+        return self.full and len(self._names()) >= self.files
+
     def _said(self, words: str) -> str:
         return self.format(logging.LogRecord(__name__, logging.WARNING, __file__, 0, words,
                                              None, None)) + self.terminator
