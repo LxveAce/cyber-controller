@@ -48,6 +48,25 @@ def _try_without_waiting():
         return "held"
 
 
+#: How often a test asks again for a lock whose last holder has ended. The system does not say
+#: when it lets go of what a dead holder held, so the first ask can still be refused.
+_ASKS = 500
+_PAUSE = 0.01
+
+
+def _taken_once_the_holder_has_gone():
+    """Ask for the lock without waiting, again and again while it is refused, and say how many
+    asks it took. Fails with the number of asks when the lock is never given."""
+    for asked in range(1, _ASKS + 1):
+        try:
+            with storage_fence(wait=False):
+                require_storage_owner()
+            return asked
+        except StorageBusy:
+            time.sleep(_PAUSE)
+    pytest.fail(f"the lock was still refused after {_ASKS} asks")
+
+
 def test_the_lock_is_free_again_after_the_body():
     with storage_fence():
         pass
@@ -165,7 +184,7 @@ def test_a_wait_for_the_lock_ends_as_busy(monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="an abandoned mutex is a Windows state")
-def test_a_lock_whose_holder_died_is_taken():
+def test_a_lock_whose_holder_died_is_taken(caplog):
     """Windows hands over a mutex whose owning thread ended, and says so. That is the lock,
     not a failure: the next operation must go ahead."""
     import ctypes
@@ -189,8 +208,10 @@ def test_a_lock_whose_holder_died_is_taken():
         dying.join(10)
         assert took == [0], "the helper thread did not get the mutex"
 
-        with storage_fence(wait=False):
-            require_storage_owner()
+        with caplog.at_level("WARNING", logger=owner.log.name):
+            _taken_once_the_holder_has_gone()
+        assert "previous holder ended without releasing it" in caplog.text, (
+            "the lock was given, but not as the lock of a holder that ended")
         assert _in_thread(_try_without_waiting) == "held", "and it is released as usual afterwards"
     finally:
         kernel.CloseHandle(keep)
@@ -227,8 +248,7 @@ def test_a_second_process_holding_the_lock_makes_this_one_busy():
         child.stdin.write("\n")
         child.stdin.close()
         child.wait(10)
-    with storage_fence(wait=False):
-        require_storage_owner()
+    _taken_once_the_holder_has_gone()
 
 
 def test_the_lock_of_a_process_that_was_killed_is_taken():
