@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import pytest
 
 from src import app
-from src.core import diagnostics
+from src.core import diagnostics, log_files
 from src.core.redaction import Known
 
 NOW = datetime(2026, 11, 23, 14, 5, 9, tzinfo=timezone.utc)
@@ -506,4 +506,92 @@ def test_the_handler_is_let_go_when_the_file_could_not_be_read(tmp_path):
     diagnostics.note_log_file(tmp_path / "gone.log", handler)
     text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
     assert text.endswith(UNREAD)
+    assert free_to_another_thread(handler)
+
+
+class KeptWriter(log_files.KeptLogHandler):
+    """The app's own file handler, with files of 600 bytes, which says when a record asks to be
+    written and whether the end of the file was still being read when it was."""
+
+    def __init__(self, path, reading: threading.Event) -> None:
+        super().__init__(str(path), 600, 5, encoding="utf-8")
+        self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"))
+        self.asked = threading.Event()
+        self.during_the_read: list[bool] = []
+        self._reading = reading
+
+    def handle(self, record):
+        self.asked.set()
+        return super().handle(record)
+
+    def emit(self, record):
+        self.during_the_read.append(self._reading.is_set())
+        super().emit(record)
+
+
+def test_a_line_that_fills_the_apps_log_file_while_its_end_is_read_waits_and_no_file_is_lost(
+        tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    reading = threading.Event()
+    handler = KeptWriter(path, reading)
+    logger = logging.getLogger("cc.test.reading.kept")
+    logger.addHandler(handler)
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    # About 128 bytes a line, so four to a file: the first eight fill two files, and the current
+    # one has no room for the ninth, which sets it aside inside emit.
+    lines = [f"line {number:03d} " + "x" * 60 for number in range(9)]
+    for line in lines[:8]:
+        logger.info(line)
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    handler.asked.clear()
+    diagnostics.note_log_file(path, handler)
+
+    held = []
+    meanwhile = threading.Thread(target=logger.info, args=(lines[8],))
+
+    class Read(Opened):
+        """The file as the report reads it: while it is read, another thread logs the line that
+        fills it."""
+
+        def __enter__(self):
+            reading.set()
+            return self
+
+        def __exit__(self, *exc) -> None:
+            self.file.close()
+            reading.clear()
+
+        def read(self, size=-1):
+            held.append(not free_to_another_thread(handler))
+            meanwhile.start()
+            handler.asked.wait()
+            return self.file.read(size)
+
+    monkeypatch.setattr(diagnostics, "open", Read, raising=False)
+    try:
+        section = log_section(diagnostics.build_report(
+            "", facts={}, logs="log_file", known=Known(), now=NOW).text)
+        # Were one hold kept, the release lets it go, and the thread that logs is not left waiting.
+        with pytest.raises(RuntimeError):
+            handler.lock.release()
+        meanwhile.join()
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = True
+        logger.setLevel(logging.NOTSET)
+        handler.close()
+
+    assert held == [True]
+    assert handler.during_the_read == [False] * 9
+    assert "line 007" in section and "line 008" not in section
+    after = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    assert sorted(before) == ["cc-1.log", "cc.log"]
+    assert sorted(after) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert after["cc-1.log"] == before["cc-1.log"] and after["cc-2.log"] == before["cc.log"]
+    newest = after["cc.log"].decode("utf-8").splitlines()
+    assert len(newest) == 1 and newest[0].endswith(lines[8])
+    written = b"".join(after.values()).decode("utf-8")
+    assert [line for line in lines if line not in written] == []
+    assert (handler.not_written, handler.full) == (0, False)
     assert free_to_another_thread(handler)
