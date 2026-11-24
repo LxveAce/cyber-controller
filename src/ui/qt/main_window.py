@@ -457,7 +457,7 @@ class CyberControllerWindow(QMainWindow):
         # Slice E: keep the Operate Home landing summary live. Target/capture counts refresh on
         # their bus events (like the shell badges); the device count refreshes with the sidebar.
         for _evt in ("target.added", "target.updated", "target.removed", "target.cleared",
-                     "capture.added", "capture.removed", "capture.cleared", "capture.cracked"):
+                     "capture.added", "capture.removed", "capture.cracked"):
             self._bus.subscribe(_evt, self._refresh_home_summary)
         self._refresh_home_summary()
 

@@ -596,7 +596,7 @@ class CrackLabTab(QWidget):
         # arrive on the ingest thread, so they only poke the bridge signal (queued to GUI thread).
         if self._captures is not None:
             for topic in ("capture.added", "capture.updated", "capture.removed",
-                          "capture.cleared", "capture.cracked"):
+                          "capture.cracked"):
                 self._captures.bus.subscribe(topic, self._on_capture_event)
             self._refresh_captures()
 

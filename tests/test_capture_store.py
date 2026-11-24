@@ -21,8 +21,7 @@ from src.models.capture import CaptureRecord
 def _bus_recorder(bus: EventBus) -> list[tuple[str, dict]]:
     """Record every capture.* event the store publishes, as (topic, payload)."""
     events: list[tuple[str, dict]] = []
-    for topic in ("capture.added", "capture.updated", "capture.removed",
-                  "capture.cleared", "capture.cracked"):
+    for topic in ("capture.added", "capture.updated", "capture.removed", "capture.cracked"):
         bus.subscribe(topic, lambda t, p: events.append((t, p)))
     return events
 
@@ -88,16 +87,13 @@ def test_different_capture_types_same_bssid_are_distinct():
     assert store.count == 2   # a PMKID and an EAPOL capture of the same AP are separate rows
 
 
-def test_remove_and_clear_publish_and_empty():
+def test_take_publishes_and_empties():
     bus = EventBus()
     events = _bus_recorder(bus)
     store = CaptureStore(bus)
     store.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="eapol"))
     assert store.take("eapol:aa:bb:cc:dd:ee:ff") is not None and store.count == 0
-    store.add(CaptureRecord(bssid="11:22:33:44:55:66", capture_type="pmkid"))
-    assert store.clear() == 1 and store.count == 0
-    topics = [e[0] for e in events]
-    assert "capture.removed" in topics and "capture.cleared" in topics
+    assert "capture.removed" in [e[0] for e in events]
 
 
 def test_mark_cracked_flips_and_publishes():
@@ -168,9 +164,6 @@ def test_remove_and_clear_are_persisted(tmp_path):
     assert CaptureStore(EventBus(), persist_path=path).count == 2   # taken, and not yet saved
     s1.save()
     assert CaptureStore(EventBus(), persist_path=path).count == 1   # only the eapol row remains
-
-    s1.clear()
-    assert CaptureStore(EventBus(), persist_path=path).count == 0   # cleared on disk too
 
 
 def test_no_persist_path_means_no_disk(tmp_path):

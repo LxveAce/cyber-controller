@@ -4,7 +4,7 @@ A direct structural mirror of :class:`src.core.cross_comm.TargetPool`: records a
 :attr:`CaptureRecord.key` (``capture_type:bssid``), and adding a duplicate key upserts the existing
 record (bumping ``times_seen`` / refreshing ``last_seen``) instead of spawning a duplicate row. An
 :class:`~src.core.cross_comm.EventBus` broadcasts ``capture.added`` / ``capture.updated`` /
-``capture.removed`` / ``capture.cleared`` / ``capture.cracked`` so the Captures list fills
+``capture.removed`` / ``capture.cracked`` so the Captures list fills
 in live — exactly the way the Targets tab rides ``target.*``.
 
 The list keeps ``MOST`` captures and refuses a new one past that. Given a file, it is read when
@@ -178,15 +178,6 @@ class CaptureStore:
             self.bus.publish("capture.removed", rec.to_dict())
         return rec
 
-    def clear(self) -> int:
-        """Remove all captures, return the count removed."""
-        with self._lock:
-            n = len(self._captures)
-            self._captures.clear()
-        self.bus.publish("capture.cleared", {"count": n})
-        self.save()
-        return n
-
     def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
                      password_hex: str = "") -> bool:
         """Flip a capture to ``cracked`` with its recovered PSK and publish ``capture.cracked``.
@@ -250,7 +241,7 @@ class CaptureStore:
                             and (held.password, held.password_hex)
                             != (rec.password, rec.password_hex)):
                         raise ValueError("a second recovered key")
-                except (TypeError, ValueError, KeyError, AttributeError):
+                except (TypeError, ValueError, AttributeError):
                     log.warning("Holding apart capture row %d in %s, which cannot be read",
                                 index, self._persist_path)
                     self._unread.append(d)

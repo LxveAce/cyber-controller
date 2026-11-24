@@ -22,7 +22,7 @@ class PageLayoutBinder:
         if bus is not None:
             for t in ("target.added", "target.updated", "target.removed", "target.cleared"):
                 bus.subscribe(t, self._on_target_event)
-            for t in ("capture.added", "capture.removed", "capture.cleared", "capture.cracked"):
+            for t in ("capture.added", "capture.removed", "capture.cracked"):
                 bus.subscribe(t, self._on_capture_event)
         # Mirror the shell's VISIBLE display posture into src.core.posture so any surface can read
         # the current indicator. Sync the initial state now, then track every host-driven change
