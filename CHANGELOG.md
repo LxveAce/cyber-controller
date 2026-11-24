@@ -368,6 +368,9 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The offline copy is held against its record: the firmware, the build and its SHA-256, with its boot files of the same archive or address. Before, any file at the vault's path was written at 0x0 as one whole image, the archive of another board too.
 - `--check-firmware-updates` no longer says every cached firmware is up to date when GitHub could not be asked. It says why.
 - A release whose answer has no tag is refused, and is no longer taken for one called "latest".
+- A fault of this computer's own disk during a flash, a kept file that is gone, that another program holds, or that cannot be opened or unpacked, no longer leads to the kept copy of an earlier release and to the words that GitHub could not be reached. The flash ends with nothing written and names the file that could not be read, with the system's reason.
+- `DELETE /api/downloads/<name>` no longer deletes a file a flash is fetching, checking or copying. The answer is 409 and says it can be deleted when the flash is done.
+- `--check-firmware-updates` says of a firmware whose release the app pins that GitHub was not asked, and of a kept download that names no firmware that it is kept and not known. Neither is called up to date. The downloads of the tools that are not esptool now name their firmware and release.
 
 ## [2.0.1] — 2026-09-04
 
