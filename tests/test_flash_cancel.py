@@ -1227,6 +1227,68 @@ def test_new_work_on_a_port_that_work_holds_is_refused_as_busy():
         "running")
 
 
+#: Each piece of work that starts a tool on the board after its reading, and what it comes to
+#: when the reading left a tool that may still hold the port.
+NEXT_TOOLS = {
+    "flash": (STARTS["flash"], FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "flash-file": (STARTS["flash-file"],
+                   FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "an app of your own, whose place is read first": (
+        lambda engine: engine.flash_file_outcome(
+            PORT, kept_file(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)),
+            work_id=WORK),
+        FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "restore": (STARTS["restore"],
+                RestoreOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "erase": (STARTS["erase"],
+              EraseOutcome(False, message=NOT_GONE, started=False, chip="esp32")),
+    "backup": (STARTS["backup"], BackupOutcome(False, message=NOT_GONE, chip="esp32")),
+}
+
+
+@pytest.mark.parametrize("work", sorted(NEXT_TOOLS))
+def test_no_next_tool_starts_while_the_reading_may_still_hold_the_port(monkeypatch, work):
+    """The reading ended by itself and what it left was not seen gone. The work went on and
+    started its next esptool on the same port."""
+    kept_backup()
+    engine = FlashEngine()
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    script = "\n".join([A_TOOL_OF_THESE_TESTS, *(f"print({line!r})" for line in READ)])
+    monkeypatch.setattr(flash_core, "esptool_argv",
+                        lambda *words: [sys.executable, "-c", script, *words])
+    started, run = [], tool_process.run
+
+    def recorded(argv, on_line, **how):
+        started.append([word for word in argv[3:] if word.endswith("flash") or word == "flash_id"])
+        return run(argv, on_line, **how)
+
+    monkeypatch.setattr(tool_process, "run", recorded)
+
+    start, record = NEXT_TOOLS[work]
+
+    outcome = within(lambda: start(engine))
+
+    assert started == [["flash_id"]], "the reading alone was started"
+    assert outcome == record
+    assert engine.held_ports() == [PORT]
+
+
+def test_work_goes_on_to_its_next_tool_once_each_tool_it_left_is_gone():
+    engine = FlashEngine()
+    first, second = Tree(gone=True), Tree(gone=False)
+
+    with engine._port_guard(PORT, "erase", WORK):
+        engine._busy_ports[PORT].held.extend([first, second])
+        while_one_is_there = engine._left_on_the_port()
+        second.is_gone = True
+        once_both_are_gone = engine._left_on_the_port()
+
+    assert (while_one_is_there, once_both_are_gone) == (NOT_GONE, "")
+    assert FlashEngine()._left_on_the_port() == "", "work that holds no port left nothing on one"
+    assert not engine.is_port_busy(PORT)
+
+
 def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):
     engine = FlashEngine()
     writing_tool("Connecting...")

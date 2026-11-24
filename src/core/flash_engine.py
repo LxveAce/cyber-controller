@@ -1074,6 +1074,7 @@ def _sd_line_progress_adapters(
 class _Work:
     """The work that holds a port, and what a cancel needs to know of it."""
 
+    port: str
     #: What it is: "flash", "board", "backup", "restore", "erase" or "flash-file", or for the
     #: Qt tab's own work "detect" or "sd-image".
     kind: str
@@ -1196,7 +1197,7 @@ class FlashEngine:
         if not port:
             yield
             return
-        work = _Work(kind, work_id, time.time())
+        work = _Work(port, kind, work_id, time.time())
         with self._lock:
             holder = self._holder(port)
             if holder is not None:
@@ -1256,6 +1257,16 @@ class FlashEngine:
         with self._lock:
             self._closing = False
 
+    def _left_on_the_port(self) -> str:
+        """The words that end the work of this thread before it starts its next tool, while a
+        tool it ran before may still hold the port: the app ended what was left of that tool
+        and did not see it gone. Empty when the work holds no port, or when each such tool is
+        gone by now."""
+        work = getattr(self._here, "work", None)
+        if work is None or all(tree.gone() for tree in work.held):
+            return ""
+        return _not_gone(work.port)
+
     def _writing(self, stoppable: bool = True) -> bool:
         """Mark the work of this thread as writing, just before a tool gets the board, in one
         step with a look at whether it was asked to stop. So a cancel finds the work writing, or
@@ -1286,7 +1297,10 @@ class FlashEngine:
                                 stoppable: bool = True) -> FlashOutcome | None:
         """Mark the work of this thread as writing (``_writing``), just before a tool gets the
         board. Or, for work that was asked to stop, the end of the flash: nothing was written,
-        and no tool is started. None when the flash goes on."""
+        and no tool is started. So too while a tool the work ran before may still hold the
+        port (``_left_on_the_port``). None when the flash goes on."""
+        if held := self._left_on_the_port():
+            return self._refused(progress, held, chip=chip)
         if self._writing(stoppable):
             return None
         return self._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
@@ -2694,6 +2708,8 @@ class FlashEngine:
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return ended(_board_not_read(port, board, "backup"), **_unread(board))
+        if held := self._left_on_the_port():
+            return ended(held, chip=board.chip)
         if board.flash_mb:
             size, detected = hex(board.flash_mb * 1024 * 1024), True
         else:
@@ -2807,6 +2823,8 @@ class FlashEngine:
             regions.line(line)
             on_line(line)
 
+        if held := self._left_on_the_port():
+            return refused(held, chip=board.chip)
         if not self._writing():
             return refused(_cancelled("restore"), chip=board.chip, stopped=STOPPED_CANCELLED)
         code = flash_core._run_stream(flash_core.esptool_argv(
@@ -2863,6 +2881,10 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
+        if held := self._left_on_the_port():
+            if progress:
+                progress(0, held)
+            return EraseOutcome(False, message=held, chip=chip)
         if not self._writing():
             message = _cancelled("erase")
             if progress:
@@ -3045,6 +3067,8 @@ class FlashEngine:
             if progress:
                 progress(0, line)
 
+        if held := self._left_on_the_port():
+            return refused(held)
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         cut = _cut_short(said, "table")
         if cut:
