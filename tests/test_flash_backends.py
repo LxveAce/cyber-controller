@@ -19,12 +19,16 @@ def test_the_workspace_offers_esptool_qflipper_and_the_realtek_tool():
 
 
 def test_the_list_takes_its_labels_and_its_tools_from_the_records():
-    assert flash_badges.WORKSPACE_BACKENDS == {
-        "esptool": "esptool bundled", "qflipper": "qFlipper", "rtl8720": "Realtek ImageTool"}
-    assert flash_badges.BACKEND_TOOL == {
+    listing = flash_badges.rows(lambda backend: False)
+
+    assert {row.backend: row.label for row in listing if not row.reason} == {
+        "esptool": "esptool bundled"}
+    assert {name: backend.tool for name, backend in BACKENDS.items() if backend.tool} == {
         "qflipper": "the qFlipper app", "adb": "Android platform-tools (adb)",
         "rtl8720": "the Realtek AmebaD ImageTool", "cc2538_bsl": "cc2538-bsl",
         "nrf_dfu": "adafruit-nrfutil", "hackrf_spiflash": "the hackrf tools", "dfu": "dfu-util"}
+    assert {(row.backend, row.tool) for row in listing} <= {
+        (name, backend.tool) for name, backend in BACKENDS.items()}
 
 
 def test_each_tool_takes_the_kind_of_file_it_writes():

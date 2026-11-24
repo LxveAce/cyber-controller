@@ -1,11 +1,7 @@
 """Explain readiness from facts already collected for the selected device.
 It never probes, connects, installs, executes, enables, or transmits — it only classifies
 supplied strings and returns text. The live serial/handshake/flash paths remain the sole authorities;
-this is a read-only explanation layer, the same way ``flash_badges.badge_for`` is an honest static hint
-over the flash path.
-
-Reused vocabulary (no new status type is invented here — these are the exact strings the existing
-layers already produce; a caller passes them straight through):
+the report needs only the standard library.
 
 * ``status`` — from ``health_monitor.get_device_health()``: one of ``registered`` / ``connected`` /
   ``no-reply`` / ``disconnected`` / ``not_registered`` / ``error``.
@@ -17,7 +13,7 @@ layers already produce; a caller passes them straight through):
   or the ``unsupported`` sentinel from ``core.drivers.UnsupportedDriver`` (CC has no driver for it). A
   value that is none of those is UNRECOGNISED and is classified honestly as unclear, never as ready.
 * ``missing_dependency`` — an external host tool the caller already knows is absent, named exactly as
-  ``flash_badges.BACKEND_TOOL`` / the ``NEEDS_TOOL`` badge names it (CC bundles none of those). ``""``
+  the ``tool`` of its backend's record in ``flash_backends`` names it (CC bundles none). ``""``
   when nothing is missing or the dependency is unknown.
 """
 from __future__ import annotations
