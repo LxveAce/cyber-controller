@@ -622,7 +622,7 @@ def _pmkid_report(ingestor: TargetIngestor, n: int) -> None:
                                 raw="PMKID"), "COM7")
 
 
-@pytest.mark.parametrize("count", ["3", True, 2.5, None, -1], ids=repr)
+@pytest.mark.parametrize("count", ["3", True, 2.5, None, -1, -2.0, float("inf")], ids=repr)
 def test_a_row_whose_count_is_no_whole_number_is_held_apart_and_its_network_captured_anew(
         tmp_path, count):
     path = tmp_path / "captures.json"
@@ -652,6 +652,21 @@ def test_a_row_whose_count_is_a_whole_number_is_read_and_merged(tmp_path, count)
 
     assert store.state()["unread"] == 0 and store.count == 1
     assert store.get(_capture(1).key).times_seen == count + 1
+
+
+def test_a_count_written_as_a_whole_number_with_a_point_is_that_number(tmp_path):
+    path = tmp_path / "captures.json"
+    path.write_text(json.dumps([{**_capture(1, crack_status="cracked",
+                                             password="made-up-one").to_dict(),
+                                 "times_seen": 3.0}]), encoding="utf-8")
+
+    store = CaptureStore(persist_path=str(path))
+
+    assert (store.count, store.state()["unread"]) == (1, 0)
+    shown = store.get(_capture(1).key)
+    assert (shown.password, shown.times_seen, type(shown.times_seen)) == ("made-up-one", 3, int)
+    _pmkid_report(TargetIngestor(TargetPool(store.bus), captures=store), 1)
+    assert json.loads(path.read_text("utf-8"))[0]["times_seen"] == 4
 
 
 @pytest.mark.parametrize("second", [

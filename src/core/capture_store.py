@@ -64,7 +64,9 @@ def _usable(row) -> CaptureRecord | None:
     except (TypeError, ValueError, AttributeError):
         return None
     # A count that is no whole number fails here and not in the merge of every later report
-    # of its network.
+    # of its network. One written with a point, as 3.0, is that number.
+    if type(rec.times_seen) is float and rec.times_seen.is_integer():
+        rec.times_seen = int(rec.times_seen)
     if type(rec.times_seen) is not int or rec.times_seen < 0:
         return None
     return rec
