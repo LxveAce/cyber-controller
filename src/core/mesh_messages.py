@@ -19,14 +19,16 @@ from src.protocols.stream_framer import StreamFramer
 
 @dataclass
 class _Port:
-    records: list[dict] = field(default_factory=list)
-    not_kept: int = 0
+    records: list[dict] = field(default_factory=list)  # oldest first, in the order they were kept
+    dropped: int = 0  # records that went to make room, since the list was last cleared
     reserved: int = 0  # places held for messages that are being written to the node
-    refused: set[tuple] = field(default_factory=set)  # packets a full list refused, as counted
 
 
 class MeshMessages:
-    """The messages of each port. Safe to call from a device's reader thread and a request's."""
+    """The messages of each port. Safe to call from a device's reader thread and a request's.
+
+    Anybody on the mesh can send, so a list at its limit keeps what is new and lets its oldest
+    record go, by the order the records were kept, and counts what went."""
 
     def __init__(self, limit: int = 1000, clock: Callable[[], float] = time.time) -> None:
         self.limit = limit
@@ -37,9 +39,7 @@ class MeshMessages:
 
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
-        or ``None`` when this packet is already kept or the list of the port is full. A full list
-        takes nothing more and drops nothing: the message is counted in ``not_kept``, once for
-        a packet that comes again, as far as the last ``limit`` packets it refused."""
+        or ``None`` when this packet is already kept."""
         to_num = event["to_num"]
         record = {
             "direction": "in", "port": event["port"],
@@ -53,28 +53,17 @@ class MeshMessages:
         }
         with self._lock:
             port = self._ports.setdefault(record["port"], _Port())
-            packet = _packet(record)
-            if _heard_before(port, packet):
-                return None
-            if self._full_locked(port):
-                if packet not in port.refused:
-                    port.not_kept += 1
-                    if packet is not None and len(port.refused) < self.limit:
-                        port.refused.add(packet)
+            if _heard_before(port, _packet(record)):
                 return None
             return self._append_locked(port, record)
 
     def messages(self, port: str) -> dict:
-        """The whole list of *port*, oldest first, with how many are kept and how many were not."""
+        """The whole list of *port*, oldest first, with how many are kept and how many went to
+        make room since the list was last cleared."""
         with self._lock:
             held = self._ports.get(port, _Port())
             return {"port": port, "messages": [dict(m) for m in held.records], "limit": self.limit,
-                    "kept": len(held.records), "not_kept": held.not_kept}
-
-    def not_kept(self, port: str) -> int:
-        """How many messages of *port* a full list did not keep."""
-        with self._lock:
-            return self._ports.get(port, _Port()).not_kept
+                    "kept": len(held.records), "dropped": held.dropped}
 
     def delete(self, port: str, message_id: str) -> bool:
         """Remove one message of *port*. Says whether it was there."""
@@ -87,14 +76,12 @@ class MeshMessages:
             return False
 
     def clear(self, port: str) -> int:
-        """Remove every message of *port* and forget how many were not kept. Gives the count
-        removed."""
+        """Remove every message of *port* and forget how many went. Gives the count removed."""
         with self._lock:
             held = self._ports.get(port)
             if held is None:
                 return 0
-            removed, held.records, held.not_kept = len(held.records), [], 0
-            held.refused.clear()
+            removed, held.records, held.dropped = len(held.records), [], 0
             return removed
 
     def reserve(self, port: str) -> bool:
@@ -123,6 +110,9 @@ class MeshMessages:
         return len(held.records) + held.reserved >= self.limit
 
     def _append_locked(self, port: _Port, record: dict) -> dict:
+        if len(port.records) >= self.limit:
+            del port.records[0]
+            port.dropped += 1
         self._made += 1
         record = {"id": str(self._made), **record, "at": int(self._clock())}
         port.records.append(record)
