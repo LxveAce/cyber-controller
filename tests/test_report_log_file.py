@@ -178,6 +178,32 @@ def test_a_section_cut_to_the_limit_says_so_before_what_was_under_info(tmp_path)
     assert kept[-1].startswith(record(299, message="kept 299")) and made.size <= 512 * 1024
 
 
+def test_the_end_of_the_file_and_its_sentences_go_through_the_one_pass_with_the_note(tmp_path):
+    # COM7 comes first in the file and COM3 first in the note: one table of ports gives COM3 the
+    # first mark wherever it is.
+    path = tmp_path / "cc.log"
+    write(path, [record(1, "DEBUG", "probing"),
+                 record(2, message="opened COM7, then \x1b[33mCOM3\x1b[0m"),
+                 record(3, message="joined with password=hunter2"),
+                 record(4, message="robin saved C:\\Users\\robin\\x.bin")])
+    diagnostics.note_log_file(path)
+    known = Known(user_names=("robin",), homes=("C:\\Users\\robin",), network_names=("below",))
+    made = diagnostics.build_report("It broke on COM3.", facts={}, logs="log_file", known=known,
+                                    now=NOW)
+
+    assert "## What happened\nIt broke on <port-1>.\n" in made.text
+    assert log_section(made.text).splitlines() == [
+        "Left out: 1 line <network-name> INFO.",
+        record(2, message="opened <port-2>, then <port-1>"),
+        record(3, message="joined with password=<secret>"),
+        record(4, message="<user> saved ~\\x.bin")]
+    assert made.removed == {"secret": 1, "user": 1, "network-name": 1, "home": 1, "port": 3}
+    assert made.text.splitlines()[3] == (
+        "Taken out before you saw it: 1 secret, 1 user name, 1 network name, "
+        "1 path in your home folder, 3 port names.")
+    assert "\x1b" not in made.text
+
+
 def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
     path = tmp_path / "robin-was-here" / "cc.log"
     diagnostics.note_log_file(path)

@@ -119,6 +119,13 @@ def test_a_fact_left_out_keeps_its_value_out_of_the_whole_report(ring):
     assert "marauder" not in text and "Home Net 5G" not in text
 
 
+def test_the_names_of_the_facts_left_out_go_through_the_redactor(ring):
+    text = report(facts={"HomeNet": 1, "COM3": "x"},
+                  known=dataclasses.replace(HOST, network_names=("HomeNet",))).text
+    assert "Not included: <port-1>, <network-name>" in text
+    assert "HomeNet" not in text and "COM3" not in text
+
+
 def test_with_no_fact_left_out_no_line_names_any(ring):
     assert "Not included" not in report(facts={"ui": "web"}).text
 
@@ -333,6 +340,15 @@ def test_a_limit_the_head_alone_is_over_ends_in_one_pass_more_with_every_record_
     assert passes == [0, 3]
     assert made.text.endswith(
         "## Log of this run\nThe oldest 3 records were left out to keep the report under 1 KiB.\n")
+
+
+def test_the_sentence_that_says_a_cut_goes_through_the_redactor(ring, monkeypatch):
+    for number in range(3):
+        said(ring, f"record {number}")
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", 1024)
+    made = report("x" * 1500, known=Known(network_names=("oldest",)))
+    assert made.text.endswith("## Log of this run\nThe <network-name> 3 records were left out to "
+                              "keep the report under 1 KiB.\n")
 
 
 def test_a_cut_measures_each_record_in_bytes_as_written_and_goes_on_from_the_last_cut(
