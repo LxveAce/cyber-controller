@@ -30,7 +30,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core import profile_loader
+from src.core import profile_loader, qflipper_tool
 from src.core.flash_backends import BACKENDS, Backend
 from src.core.flash_engine import FirmwareProfile
 from src.core.resources import resource_path
@@ -145,12 +145,12 @@ def badge_for(profile: dict[str, Any], board: dict[str, Any] | None = None) -> B
 WORKSPACE_BACKENDS: dict[str, str] = {name: backend.label for name, backend in BACKENDS.items()
                                       if backend.offered}
 
-_MISSING_TOOL: dict[str, str] = {
-    "qflipper": "Needs qFlipper, which is not installed. "
-                "Get it from the Flipper Zero card on the Dashboard.",
-    "rtl8720": "Needs the Realtek AmebaD ImageTool, which was not found on this computer.",
-}
-
+NO_QFLIPPER = ("Needs qFlipper, which is not installed. Get it from the Flipper Zero card on the "
+               "Dashboard.")
+NO_QFLIPPER_CLI = ("Needs qFlipper-cli, which was not found on this computer. The qFlipper app "
+                   "with a window is here, and it can install the package by hand.")
+YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file of your own, not "
+             "from this list.")
 NO_IMAGE = ("The app has no single image of this firmware to write, so there is nothing to "
             "flash.")
 SD_CARD = "Writing SD card images is not available in the workspace yet."
@@ -216,19 +216,29 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
     if pid in NO_FLASHABLE_IMAGE:
         return "no image", NO_IMAGE, ""
     if not record.offered:
-        why, reason = _NOT_IN_WORKSPACE.get(backend, (
-            "not shown", f"Flashing with {record.tool or f'the {backend} method'} is not "
-                         "available in the workspace yet."))
+        why, reason = _NOT_IN_WORKSPACE.get(backend, ("not shown", _not_shown(record)))
         return why, reason, ""
     reason = _source_only_reason(pid, profile)
     if reason is not None:
         return "source only", reason, ""
     if profile.get("resolver") == "local":
-        return "your file", ("Needs a firmware file from this computer. "
-                             "The workspace cannot take a local file yet."), ""
-    if backend in _MISSING_TOOL and not installed(backend):
-        return "no tool", _MISSING_TOOL[backend], ""
+        return "your file", YOUR_FILE, ""
+    if record.tool and not installed(backend):
+        return "no tool", _not_found(backend, record), ""
     return "", "", ""
+
+
+def _not_shown(record: Backend) -> str:
+    # Of the backends that are not offered, the UF2 copy alone has no tool to name.
+    how = record.tool or "a copy to a UF2 drive"
+    return (f"No board has shown this firmware flashed with {how} yet, so the workspace does not "
+            "offer it. The app can get its file and the command ready.")
+
+
+def _not_found(backend: str, record: Backend) -> str:
+    if backend != "qflipper":
+        return f"Needs {record.tool}, which was not found on this computer."
+    return NO_QFLIPPER_CLI if qflipper_tool.find_qflipper().gui else NO_QFLIPPER
 
 
 # Groups of the list, in the order a page shows them. A profile goes to the first group whose

@@ -301,3 +301,98 @@ def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
     assert built["b"].why == "source only"
     assert (built["c"].why, no_tool["c"].why) == ("your file", "your file")
     assert (built["d"].why, no_tool["d"].why) == ("", "no tool")
+
+
+# -- the words ---------------------------------------------------------------------------------
+
+def _not_shown(tool):
+    return (f"No board has shown this firmware flashed with {tool} yet, so the workspace does "
+            "not offer it. The app can get its file and the command ready.")
+
+
+@pytest.mark.parametrize("pid, tool", [
+    ("sniffle", "cc2538-bsl"), ("zstack_coordinator", "cc2538-bsl"),
+    ("catsniffer", "cc2538-bsl"), ("mayhem", "the hackrf tools"),
+    ("whad_butterfly", "adafruit-nrfutil"), ("rnode_nrf", "adafruit-nrfutil"),
+])
+def test_a_firmware_whose_tool_no_board_has_shown_says_so_with_its_tool(pid, tool):
+    for tools in (_no_tools, _all_tools):
+        row = _by_id(rows(tools))[pid]
+
+        assert (row.why, row.reason, row.tool) == ("not shown", _not_shown(tool), tool)
+
+
+def test_a_backend_with_no_tool_of_its_own_is_said_as_what_it_does(tmp_path, monkeypatch):
+    github = {"resolver": "github_release", "resolver_params": {"api_url": LATEST}}
+    built = _built(tmp_path, monkeypatch, a={**github, "backend": "uf2"},
+                   b={**github, "backend": "dfu"})
+
+    assert built["a"].reason == _not_shown("a copy to a UF2 drive")
+    assert built["b"].reason == _not_shown("dfu-util")
+
+
+YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file of your own, "
+             "not from this list.")
+
+
+def test_a_firmware_of_ones_own_says_where_it_is_flashed():
+    for tools in (_no_tools, _all_tools):
+        listing = _by_id(rows(tools))
+        for pid in ("custom", "esp_at"):
+            assert (listing[pid].why, listing[pid].reason) == ("your file", YOUR_FILE)
+
+
+def _qflipper(monkeypatch, cli, gui):
+    from src.core import qflipper_tool
+
+    monkeypatch.setattr(qflipper_tool, "find_qflipper",
+                        lambda directory=None: qflipper_tool.QFlipperTools(cli, gui, "PATH"))
+    return _by_id(rows())["flipper_momentum"]
+
+
+def test_qflipper_cli_missing_with_the_app_with_a_window_found_names_qflipper_cli(monkeypatch):
+    row = _qflipper(monkeypatch, None, "C:/qFlipper/qFlipper.exe")
+
+    assert (row.why, row.tool_found) == ("no tool", False)
+    assert row.reason == ("Needs qFlipper-cli, which was not found on this computer. The qFlipper "
+                          "app with a window is here, and it can install the package by hand.")
+
+
+def test_qflipper_with_neither_found_says_qflipper_is_not_installed(monkeypatch):
+    row = _qflipper(monkeypatch, None, None)
+
+    assert row.why == "no tool"
+    assert row.reason == ("Needs qFlipper, which is not installed. Get it from the Flipper Zero "
+                          "card on the Dashboard.")
+
+
+def test_qflipper_with_both_found_can_be_flashed(monkeypatch):
+    row = _qflipper(monkeypatch, "C:/qFlipper/qFlipper-cli.exe", "C:/qFlipper/qFlipper.exe")
+
+    assert (row.why, row.reason, row.tool_found) == ("", "", True)
+
+
+@pytest.mark.parametrize("pid, reason", [
+    ("pwnagotchi", "Writing SD card images is not available in the workspace yet."),
+    ("rayhunter", "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."),
+    ("rtl8720", "Needs the Realtek AmebaD ImageTool, which was not found on this computer."),
+    ("flock_you", "The project publishes source code only, so there is no firmware file to "
+                  "flash."),
+    ("nrf802154_sniffer", "The firmware is not published as a fixed version yet, so there is "
+                          "nothing to download."),
+])
+def test_the_sentences_that_were_true_stay(pid, reason):
+    assert _by_id(rows(_no_tools))[pid].reason == reason
+
+
+def test_every_reason_is_a_plain_sentence_with_no_long_dash(monkeypatch):
+    listings = [rows(_no_tools), rows(_all_tools)]
+    listings.append([_qflipper(monkeypatch, None, "C:/qFlipper/qFlipper.exe")])
+    for listing in listings:
+        for row in listing:
+            if row.reason:
+                assert row.reason[0].isupper() and row.reason.endswith("."), row
+                assert chr(0x2014) not in row.reason and chr(0x2013) not in row.reason, row
+                assert "_" not in row.reason, row
+                # Only the SD card images wait for work that is planned.
+                assert row.reason.endswith("yet.") == (row.why == "sd card"), row
