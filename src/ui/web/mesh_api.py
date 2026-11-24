@@ -93,11 +93,19 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     @app.route("/api/mesh/messages")
     @requires_auth
     def api_mesh_messages():
-        """The messages of a port, oldest first, with how many are kept and how many went."""
+        """The messages of a port, oldest first, with how many are kept and how many went. While
+        any went, ``message`` says so in words."""
         port, wrong = port_asked(request.args.get("port"))
         if wrong:
             return wrong
-        return jsonify(store.messages(port))
+        listed = store.messages(port)
+        dropped = listed["dropped"]
+        if dropped:
+            older = "1 older one has" if dropped == 1 else f"{dropped:,} older ones have"
+            listed["message"] = (
+                f"The list holds the {listed['limit']:,} newest messages of this port. {older} "
+                "gone from it since it was last cleared.")
+        return jsonify(listed)
 
     @app.route("/api/mesh/messages", methods=["POST"])
     @requires_auth

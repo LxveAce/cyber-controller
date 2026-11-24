@@ -175,6 +175,32 @@ def test_the_list_of_a_port_is_read_oldest_first_with_its_counts(rig):
     assert r == rig.store.messages(PORT)
 
 
+def test_a_list_that_let_messages_go_says_how_many_in_words(rig):
+    _plug(rig.hub, PORT)
+    for _ in range(1000 + 1234):
+        rig.store.heard(an_event(port=PORT, packet_id=0))
+    r = the_list(rig)
+    assert (r["kept"], r["dropped"], r["limit"]) == (1000, 1234, 1000)
+    assert r["message"] == (
+        "The list holds the 1,000 newest messages of this port. 1,234 older ones have gone from "
+        "it since it was last cleared.")
+    assert {key: value for key, value in r.items() if key != "message"} == rig.store.messages(PORT)
+
+
+def test_the_words_of_one_message_that_went_name_the_limit_of_the_list(rig):
+    conn = _plug(rig.hub, PORT)
+    rig.store.limit = 2
+    for n in (1, 2):
+        conn.feed(a_text("text", packet_id=n))
+    assert "message" not in the_list(rig)
+    conn.feed(a_text("text", packet_id=3))
+    assert the_list(rig)["message"] == (
+        "The list holds the 2 newest messages of this port. 1 older one has gone from it since "
+        "it was last cleared.")
+    clear(rig, port=PORT, confirm=True)
+    assert "message" not in the_list(rig)
+
+
 def test_a_port_the_app_knows_with_no_message_has_an_empty_list(rig):
     _plug(rig.hub, PORT)
     assert the_list(rig) == {"port": PORT, "messages": [], "limit": 1000, "kept": 0,
