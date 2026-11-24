@@ -117,8 +117,8 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             recorder["active"] = None
         audit("ruview_config", url=url, token_set=bool(token))
         answer = {"url": url, "token_set": bool(token)}
-        if problem := app_settings.problem():
-            answer["problem"] = problem
+        if not app_settings.last_change_written():
+            answer["problem"] = app_settings.problem()
         return jsonify(answer)
 
     # ── what it says ──────────────────────────────────────────────────

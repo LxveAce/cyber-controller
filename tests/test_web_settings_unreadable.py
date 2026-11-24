@@ -1,6 +1,7 @@
 """The settings routes when the settings file could not be read, or could not be opened."""
 from __future__ import annotations
 
+import json
 import re
 import types
 
@@ -241,3 +242,38 @@ def test_the_nmap_path_saved_as_always_says_nothing_is_wrong(local, path):
     assert answer.status_code == 200
     assert answer.get_json() == NoRecon().engines(NMAP)
     assert S.load_settings()["recon"]["nmap_path"] == NMAP
+
+
+URL = "http://127.0.0.1:8080"
+
+
+def set_aside(client, path):
+    """Make the settings file one that cannot be read, and have the app set it aside."""
+    path.write_bytes(GARBAGE)
+    assert client.get("/api/settings").get_json()["problem"].startswith(
+        "Your settings could not be read.")
+
+
+def on_disk(path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_the_nmap_path_saved_after_the_file_was_set_aside_says_nothing_is_wrong(local, path):
+    set_aside(local, path)
+
+    answer = local.post("/api/recon/engines/nmap", json={"path": NMAP}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == NoRecon().engines(NMAP)
+    assert on_disk(path)["recon"]["nmap_path"] == NMAP
+
+
+def test_the_ruview_address_saved_after_the_file_was_set_aside_says_nothing_is_wrong(client,
+                                                                                    path):
+    set_aside(client, path)
+
+    answer = client.post("/api/ruview/config", json={"url": URL, "token": "abc"}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"url": URL, "token_set": True}
+    assert on_disk(path)["ruview"] == {"url": URL, "token": "abc"}
