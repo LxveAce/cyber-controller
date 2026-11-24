@@ -1230,19 +1230,24 @@ def test_new_work_on_a_port_that_work_holds_is_refused_as_busy():
 #: Each piece of work that starts a tool on the board after its reading, and what it comes to
 #: when the reading left a tool that may still hold the port.
 NEXT_TOOLS = {
-    "flash": (STARTS["flash"], FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
-    "flash-file": (STARTS["flash-file"],
-                   FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
-    "an app of your own, whose place is read first": (
-        lambda engine: engine.flash_file_outcome(
-            PORT, kept_file(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)),
-            work_id=WORK),
+    "flash": (
+        lambda engine, said: engine.flash_outcome(
+            PORT, FirmwareProfile(local_path=firmware_files.path_of(kept_file(whole_image()))),
+            said),
         FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
-    "restore": (STARTS["restore"],
+    "flash-file": (
+        lambda engine, said: engine.flash_file_outcome(PORT, kept_file(whole_image()), said),
+        FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "an app of your own, whose place is read first": (
+        lambda engine, said: engine.flash_file_outcome(
+            PORT, kept_file(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)), said),
+        FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
+    "restore": (lambda engine, said: engine.restore_outcome(PORT, "kept.bin", said),
                 RestoreOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
-    "erase": (STARTS["erase"],
+    "erase": (lambda engine, said: engine.erase_outcome(PORT, said),
               EraseOutcome(False, message=NOT_GONE, started=False, chip="esp32")),
-    "backup": (STARTS["backup"], BackupOutcome(False, message=NOT_GONE, chip="esp32")),
+    "backup": (lambda engine, said: engine.backup_outcome(PORT, said),
+               BackupOutcome(False, message=NOT_GONE, chip="esp32")),
 }
 
 
@@ -1266,11 +1271,13 @@ def test_no_next_tool_starts_while_the_reading_may_still_hold_the_port(monkeypat
     monkeypatch.setattr(tool_process, "run", recorded)
 
     start, record = NEXT_TOOLS[work]
+    said = []
 
-    outcome = within(lambda: start(engine))
+    outcome = within(lambda: start(engine, lambda percent, message: said.append(message)))
 
     assert started == [["flash_id"]], "the reading alone was started"
     assert outcome == record
+    assert said[-1] == NOT_GONE, "the work ends with the words"
     assert engine.held_ports() == [PORT]
 
 
