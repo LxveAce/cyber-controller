@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.models.device import Device
 from tests.test_web_broadcast_intents import system_ports
 from tests.test_web_target_actions import _creds, safety_settings, ws  # noqa: F401
 
@@ -71,10 +72,10 @@ def test_the_first_port_known_neither_way_is_named(ws, monkeypatch):  # noqa: F8
     listed = system_ports(ws, monkeypatch, "COM5")
 
     answer = ws.client.get("/api/broadcast/intents",
-                           query_string={"ports": "COM7,COM5,COM98,COM99"})
+                           query_string={"ports": "COM7,COM5,COM99,COM98"})
 
     assert (answer.status_code, answer.get_json()) == (
-        400, {"error": "ports names a port the app does not know: COM98"})
+        400, {"error": "ports names a port the app does not know: COM99"})
     assert len(listed) == 1
 
 
@@ -110,6 +111,39 @@ def test_a_typed_command_answers_for_each_port_named_in_its_order(ws, monkeypatc
         {"port": "COM8", "status": "sent"}]
     assert len(listed) == 1
     assert (seven.wire, eight.wire) == (["scanall\n"], ["scanall\n"] * 2)
+
+
+def times_listed(dm, monkeypatch):
+    """Gives the list of the times the registered boards of *dm* are listed from now on."""
+    listed, original = [], dm.list_devices
+
+    def list_devices():
+        listed.append(1)
+        return original()
+    monkeypatch.setattr(dm, "list_devices", list_devices)
+    return listed
+
+
+@pytest.mark.parametrize("ask", [
+    lambda rig, ports: rig.client.get("/api/broadcast/intents",
+                                      query_string={"ports": ",".join(ports)}),
+    lambda rig, ports: rig.post("/api/broadcast", {"command": "scanall", "ports": ports}),
+], ids=["the list of intents", "a typed command"])
+def test_the_registered_boards_are_listed_as_often_for_64_ports_as_for_one(
+        ws, monkeypatch, ask):  # noqa: F811
+    ws.board()
+    for port in PRESENT[1:]:
+        ws.dm.add_device(Device(port=port, firmware="marauder"))
+    ws.start()
+    listed = times_listed(ws.dm, monkeypatch)
+    times = []
+
+    for ports in (["COM7"], ["COM7", *PRESENT[1:]]):
+        listed.clear()
+        assert ask(ws, ports).status_code == 200
+        times.append(len(listed))
+
+    assert times[0] == times[1]
 
 
 def test_a_port_known_either_way_is_known_to_a_route_that_takes_one(ws, monkeypatch):  # noqa: F811
