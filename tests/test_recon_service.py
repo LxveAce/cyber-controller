@@ -995,3 +995,63 @@ def test_a_store_that_breaks_for_no_reason_of_the_system_ends_a_scan_as_it_did_b
     assert waits == [] and service._unsaved == {} and service._live == {}
     assert [str(error.exc_value) for error in thread_errors] == ["the store has a fault"]
     assert ended.saved is True, "what is read from disk is not held in memory"
+
+
+def test_a_scan_that_still_runs_cannot_be_saved_again_and_nothing_is_written(
+        tmp_path, engine, waits):
+    service, _kept, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    running = a_second_scan_that_runs(service, engine)
+    writes.refuse = ()
+    tries = len(writes.handed)
+
+    assert service.save_again(running) is None
+
+    assert len(writes.handed) == tries and running in service._live
+    engine.release.set()
+    wait_for(service, running, "done")
+
+
+def test_a_person_asking_for_one_kept_scan_to_be_saved_does_not_try_the_others(
+        tmp_path, engine, waits):
+    service, first, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    second = start_builtin(service).id
+    wait_for(service, second, "done")
+    tries = len(writes.handed)
+    writes.refuse = ()
+
+    assert service.save_again(first).saved is True
+
+    assert writes.handed[tries:] == ["done"], "one write, for the scan that was asked for"
+    assert list(service._unsaved) == [second]
+
+
+def test_closing_with_a_scan_that_still_runs_tries_only_the_kept_scans_and_leaves_it_running(
+        tmp_path, engine, waits):
+    service, kept, writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    running = a_second_scan_that_runs(service, engine)
+    writes.refuse = ()
+    tries = len(writes.handed)
+
+    service.close()
+
+    assert writes.handed[tries:] == ["done"] and kept not in service._unsaved
+    assert service.get(running)[0].state == "running" and not service._live[running].cancel.is_set()
+    engine.release.set()
+    done = wait_for(service, running, "done")
+    assert done.saved is True and writes.handed[tries + 1:] == ["done"], (
+        "a scan that ends after the close is saved as any scan is")
+
+
+def test_closing_says_so_for_each_scan_that_could_not_be_saved(
+        tmp_path, engine, waits, caplog):
+    service, first, _writes = a_scan_that_ended_and_could_not_be_saved(tmp_path, engine)
+    second = start_builtin(service).id
+    wait_for(service, second, "done")
+    caplog.clear()
+
+    with caplog.at_level("WARNING", logger=service_module.log.name):
+        service.close()
+
+    assert sorted(record.getMessage() for record in caplog.records) == sorted(
+        f"scan {scan_id}: the result could not be saved when the app closed"
+        for scan_id in (first, second))

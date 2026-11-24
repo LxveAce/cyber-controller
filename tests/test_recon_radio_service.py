@@ -686,3 +686,20 @@ def test_what_a_caller_changes_in_the_sightings_of_a_kept_survey_is_not_kept(
 
     assert [(one.address, one.rows) for one in service.sightings(scan_id)[0]] == [
         (f"02:00:00:aa:bb:{number:02x}", 1) for number in (1, 2, 3, 4, 5)]
+
+
+def test_a_survey_whose_rows_are_refused_at_its_end_is_not_written_as_ended(
+        tmp_path, boards, waits):
+    ticks = [0.0]
+    service, _sightings, scan_id = a_survey_with_a_saved_file(
+        tmp_path, boards, ticks, refuse=range(2, 10_000))
+    boards.hear("SIM7", *an_ap(3))
+    wait_until(lambda: len(seen(service, scan_id)) == 3)
+    assert service.cancel(scan_id) is True
+    wait_until(lambda: scan_id not in service._live)
+
+    scan = service.get(scan_id)[0]
+
+    assert (scan.state, scan.saved) == ("done", False)
+    assert ReconService(ScanStore(tmp_path / "scans"), boards=boards).get(
+        scan_id)[0].state == "interrupted", "the record on disk does not say it ended"

@@ -26,6 +26,7 @@ from src.core.recon.scan_store import ScanStore  # noqa: E402
 from src.core.recon.service import ReconService  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 from src.ui.web import recon_api  # noqa: E402
+from src.ui.web import server_lifecycle  # noqa: E402
 from tests.recon_fakes import (  # noqa: E402
     BOARD,
     NMAP,
@@ -1303,3 +1304,19 @@ def test_a_person_can_delete_a_scan_that_could_not_be_saved_when_its_folder_is_g
     assert rig.get("/api/recon/engines").get_json()["unsaved_scans"] == 0
     assert rig.get(f"/api/recon/scans/{scan['id']}").status_code == 404
     assert rig.audit.records[-1][0] == "recon_delete"
+
+
+def test_the_close_of_the_app_tries_the_kept_scans_when_the_wait_for_work_gave_up(
+        rig, monkeypatch):
+    scan, writes = a_scan_that_ended_and_the_disk_refused(rig, monkeypatch)
+    writes.refuse = ()
+
+    def gave_up(_work, *_waits):
+        raise RuntimeError("work was still running")
+
+    monkeypatch.setattr(server_lifecycle.WorkTracker, "close", gave_up)
+
+    with pytest.raises(RuntimeError, match="work was still running"):
+        rig.close()
+
+    assert rig.service.get(scan["id"])[0].saved is True
