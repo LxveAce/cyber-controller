@@ -67,14 +67,11 @@ TARGETS_DROPPED = ("The list holds the {:,} targets seen most recently. {:,} see
 
 
 class TargetPool:
-    """Thread-safe shared collection of discovered wireless targets.
-
-    Targets are keyed by their :attr:`Target.key` (``type:mac``).
-    Adding a duplicate key updates the existing entry's last_seen
-    and signal fields instead of creating a new one.
-
-    An :class:`EventBus` is used to broadcast ``target.added`` and
-    ``target.updated`` events.
+    """Thread-safe targets keyed by ``type:mac``. Repeat sightings refresh last_seen and
+    signal fields. The bus reports ``target.added`` for new entries and
+    ``target.updated`` for sightings or scan index removal. ``target.removed`` covers
+    manual removal and eviction of the stalest target at capacity. ``target.cleared``
+    includes the count.
     """
 
     def __init__(self, bus: EventBus | None = None) -> None:
