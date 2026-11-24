@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from src.core import redaction
+from src.core.report_preview import _render_scalar, build_preview
 from src.version import __version__
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -138,6 +139,9 @@ def redact(text: str) -> str:
 
 #: The most characters a person's note may have.
 NOTE_MOST = 4000
+#: The facts a report writes with their values. Any other fact handed in is only named.
+REPORT_FACTS = ("app", "version", "platform", "python", "frozen", "ui", "renderer", "devices",
+                "connected", "ports")
 
 
 @dataclass(frozen=True)
@@ -165,6 +169,7 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     made_at = now or datetime.now(timezone.utc)
     handler = get_ring_handler()
     body = "\n".join(["## What happened", note if note.strip() else "(no description given)",
+                      "", "## This computer and this app", *_fact_lines(facts),
                       "", "## Log of this run",
                       *(handler.records() if handler else [])])
     redacted = redaction.redact(body, known)
@@ -174,6 +179,18 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     data = text.encode("utf-8")
     return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
                   redacted.not_looked_for, logs, made_at)
+
+
+def _fact_lines(facts: dict) -> list[str]:
+    """The facts on ``REPORT_FACTS`` one a line, the report's own beneath the caller's, and the
+    names of the others in one line with no value."""
+    own = {"app": "Cyber Controller", "version": __version__, "platform": platform.platform(),
+           "python": platform.python_version(), "frozen": bool(getattr(sys, "frozen", False))}
+    preview = build_preview({**own, **facts}, allow=REPORT_FACTS)
+    lines = [f"{name}: {_render_scalar(value)}" for name, value in preview["included"].items()]
+    if preview["omitted"]:
+        lines.append("Not included: " + ", ".join(preview["omitted"]))
+    return lines
 
 
 def collect_report(

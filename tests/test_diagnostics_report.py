@@ -78,6 +78,56 @@ def test_an_empty_note_says_none_was_given(ring, note):
     assert "## What happened\n(no description given)\n" in report(note).text
 
 
+def facts_of(text: str) -> list[str]:
+    section = text.split("## This computer and this app\n", 1)[1]
+    return section.split("\n\n", 1)[0].splitlines()
+
+
+def test_the_facts_on_the_list_are_written_one_a_line_and_the_others_only_named(ring):
+    lines = facts_of(report(facts={"ui": "web", "devices": 2, "wifi_password": "hunter2xyz",
+                                   "connected": {"COM3": "marauder"}, "renderer": None}).text)
+    assert lines == [
+        "app: Cyber Controller",
+        "devices: 2",
+        "frozen: false",
+        f"platform: {diagnostics.platform.platform()}",
+        f"python: {diagnostics.platform.python_version()}",
+        "renderer: null",
+        "ui: web",
+        f"version: {diagnostics.__version__}",
+        "Not included: connected, wifi_password",
+    ]
+
+
+def test_every_fact_of_the_list_is_written_and_no_other(ring):
+    given = {name: f"v-{name}" for name in diagnostics.REPORT_FACTS}
+    assert sorted(facts_of(report(facts=given).text)) == sorted(
+        f"{name}: v-{name}" for name in diagnostics.REPORT_FACTS)
+    assert diagnostics.REPORT_FACTS == ("app", "version", "platform", "python", "frozen", "ui",
+                                        "renderer", "devices", "connected", "ports")
+
+
+def test_a_fact_the_caller_gives_stands_over_the_one_the_report_adds(ring):
+    lines = facts_of(report(facts={"version": "9.9", "frozen": True}).text)
+    assert "version: 9.9" in lines and "frozen: true" in lines
+    assert f"version: {diagnostics.__version__}" not in lines
+
+
+def test_a_fact_left_out_keeps_its_value_out_of_the_whole_report(ring):
+    text = report(facts={"connected": {"COM3": "marauder"}, "target": "Home Net 5G"}).text
+    assert "Not included: connected, target" in text
+    assert "marauder" not in text and "Home Net 5G" not in text
+
+
+def test_with_no_fact_left_out_no_line_names_any(ring):
+    assert "Not included" not in report(facts={"ui": "web"}).text
+
+
+def test_the_facts_are_taken_through_the_redactor(ring):
+    lines = facts_of(report(facts={"ports": "COM3, /dev/ttyUSB0", "ui": "robin"}).text)
+    assert "ports: <port-1>, <port-2>" in lines and "ui: <user>" in lines
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)
