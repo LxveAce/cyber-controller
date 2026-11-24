@@ -90,21 +90,76 @@ def test_the_window_check_s_stand_in_signs_in_with_the_app_s_own_line(app, caplo
     assert len(app_said) == 1
 
 
+def session_of(app, **fields):
+    """A client whose session holds *fields* and nothing else."""
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess.update(fields)
+    return client
+
+
+def messages(text: str) -> list[str]:
+    """The lines of the app's log file without their time."""
+    return [line.partition("  ")[2] for line in text.splitlines()]
+
+
+UNAUTHENTICATED = "WARNING   src.ui.web.app  Rejected unauthenticated WebSocket here"
+BAD_TOKEN = "WARNING   src.ui.web.app  Rejected WebSocket with bad CSRF here"
+
+
 @pytest.mark.parametrize("level", [BUILD_LEVEL, "DEBUG"])
 def test_what_a_page_does_without_its_script_writes_no_line_taken_for_a_sign_in(app_log, app,
                                                                                 level):
     log = app_log(level)
     client = signed_in(app)
-    page = client.get("/reform")
+    token = page_token(client.get("/reform"))
     for path in ("/static/reform.js", "/static/vendor/socket.io.min.js", "/static/reform.css"):
         assert client.get(path).status_code == 200, path
-    assert not socket(app, app.test_client(), csrf=page_token(page)).is_connected()
-    assert not socket(app, client, csrf="").is_connected()
-    assert not socket(app, client, csrf="not-the-page-s").is_connected()
+    live = {"authenticated": True, "user": "alice", "csrf": token,
+            "cred_gen": app.extensions["cc_web_credentials"].generation}
+    tried = [
+        ("no session, with the page's token", app.test_client(), token, UNAUTHENTICATED),
+        ("a session that is not signed in and holds the page's token",
+         session_of(app, **{**live, "authenticated": False}), token, UNAUTHENTICATED),
+        ("a session of a password that has changed since",
+         session_of(app, **{**live, "cred_gen": "an-older-one"}), token, UNAUTHENTICATED),
+        # What the page's script sends when it has no token: window.CSRF_TOKEN || "".
+        ("a session with no token, and an empty one",
+         session_of(app, **{k: v for k, v in live.items() if k != "csrf"}), "", BAD_TOKEN),
+        ("a session whose token is empty, and an empty one",
+         session_of(app, **{**live, "csrf": ""}), "", BAD_TOKEN),
+        ("a token that is not the page's", client, "not-the-page-s", BAD_TOKEN),
+    ]
+    for case, each, csrf, refused in tried:
+        before = len(log())
+        assert not socket(app, each, csrf=csrf).is_connected(), case
+        assert [line for line in messages(log()[before:]) if "WebSocket" in line] == [refused], \
+            case
+
+    assert smoke_window.SIGNED_IN not in log()
+
+
+@pytest.mark.parametrize("level", [BUILD_LEVEL, "DEBUG"])
+def test_a_request_that_carries_the_sign_in_s_words_writes_no_line_taken_for_a_sign_in(
+        app_log, app, level):
+    log = app_log(level)
+    words = smoke_window.SIGNED_IN
+    client = signed_in(app)
+    carried = {"User-Agent": words, "Referer": "http://127.0.0.1/" + words,
+               "X-Forwarded-For": words, "Origin": "http://" + words.replace(" ", "-")}
+    client.get("/static/" + words, query_string={"q": words}, headers=carried)
+    client.get("/reform", query_string={"q": words}, headers=carried)
+    client.post("/api/settings", json={"q": words}, headers={**carried, "X-CSRF-Token": words})
+    client.get("/socket.io/", query_string={"EIO": "4", "transport": "polling", "q": words},
+               headers=carried)
+    assert not socket(app, client, csrf=words).is_connected()
 
     text = log()
-    assert "Rejected" in text, "the refusals were written"
-    assert smoke_window.SIGNED_IN not in text
+    assert BAD_TOKEN in messages(text), "the requests and the socket were written"
+    # A line the check counts as an error fails it whatever else it holds.
+    taken = [entry for entry in smoke_window.smoke_web.log_entries(text)
+             if words in entry and not smoke_window.smoke_web.BAD_LOG.search(entry)]
+    assert taken == []
 
 
 def test_a_computer_without_webview2_writes_the_line_the_window_check_reads(app_log):
