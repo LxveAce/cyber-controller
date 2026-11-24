@@ -29,7 +29,9 @@ class MeshMessages:
     """The messages of each port. Safe to call from a device's reader thread and a request's.
 
     Anybody on the mesh can send, so a list at its limit keeps what is new and lets its oldest
-    record go, by the order the records were kept, and counts what went."""
+    record go, by the order the records were kept, and counts what went. :attr:`on_dropped` is
+    told of each record that went, with its port, its id and the count of the port, after the
+    list has let go of its lock."""
 
     def __init__(self, limit: int = 1000, clock: Callable[[], float] = time.time) -> None:
         self.limit = limit
@@ -37,6 +39,7 @@ class MeshMessages:
         self._lock = threading.Lock()
         self._ports: dict[str, _Port] = {}
         self._made = 0
+        self.on_dropped: Callable[[str, str, int], None] = lambda port, message_id, dropped: None
 
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
@@ -52,11 +55,7 @@ class MeshMessages:
             "rx_snr": _finite(event["rx_snr"]), "rx_rssi": event["rx_rssi"],
             "packet_id": event["packet_id"], "session_id": event["session_id"],
         }
-        with self._lock:
-            port = self._ports.setdefault(record["port"], _Port())
-            if _heard_before(port, _packet(record)):
-                return None
-            return self._append_locked(port, record)
+        return self._keep(record, _packet(record))
 
     def messages(self, port: str) -> dict:
         """The whole list of *port*, oldest first, with how many are kept and how many went to
@@ -89,21 +88,28 @@ class MeshMessages:
 
     def sent(self, port: str, **message) -> dict:
         """Keep a message that went out. Gives the record."""
-        with self._lock:
-            held = self._ports.setdefault(port, _Port())
-            return self._append_locked(held, {"direction": "out", "port": port, **message})
+        return self._keep({"direction": "out", "port": port, **message}, None)
 
-    def _append_locked(self, port: _Port, record: dict) -> dict:
-        if len(port.records) >= self.limit:
-            gone = port.records.pop(0)
-            port.dropped += 1
-            if gone["direction"] == "in" and (packet := _packet(gone)) is not None:
-                port.went[packet] = None
-                if len(port.went) > self.limit:
-                    del port.went[next(iter(port.went))]
-        self._made += 1
-        record = {"id": str(self._made), **record, "at": int(self._clock())}
-        port.records.append(record)
+    def _keep(self, record: dict, packet: tuple | None) -> dict | None:
+        """Add *record* at the end of its port's list, unless *packet* was heard before. At the
+        limit the oldest record goes for it."""
+        with self._lock:
+            held = self._ports.setdefault(record["port"], _Port())
+            if _heard_before(held, packet):
+                return None
+            gone = held.records.pop(0) if len(held.records) >= self.limit else None
+            if gone is not None:
+                held.dropped += 1
+                if gone["direction"] == "in" and (went := _packet(gone)) is not None:
+                    held.went[went] = None
+                    if len(held.went) > self.limit:
+                        del held.went[next(iter(held.went))]
+            self._made += 1
+            record = {"id": str(self._made), **record, "at": int(self._clock())}
+            held.records.append(record)
+            dropped = held.dropped
+        if gone is not None:
+            self.on_dropped(record["port"], gone["id"], dropped)
         return dict(record)
 
 
