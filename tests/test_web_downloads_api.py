@@ -14,6 +14,7 @@ import os
 import posixpath
 import shutil
 import threading
+import urllib.error
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -28,7 +29,7 @@ from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
-from tests.github_stand_in import serve  # noqa: E402
+from tests.github_stand_in import Answer, serve  # noqa: E402
 
 KEPT = "/api/downloads"
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -322,6 +323,25 @@ def test_an_archive_or_its_member_a_flash_is_taking_out_is_not_deleted(monkeypat
     assert [(answer.status_code, answer.get_json()) for answer in answers] == [
         (409, {"error": IN_USE_BY_A_FLASH.format(asked)})]
     assert in_the_store() == ["fw.zip", "fw.zip.meta", "fw_app.bin", "fw_app.bin.meta"]
+
+
+@pytest.mark.parametrize("served, ends_with", [
+    (urllib.error.URLError("no route to the host"), urllib.error.URLError),
+    (Answer(b"a newer build", declares=100), downloads.Refused),
+], ids=["the network fails", "fewer bytes come than were declared"])
+def test_a_kept_download_can_be_deleted_right_after_a_download_of_it_failed(
+        monkeypatch, served, ends_with):
+    kept("fw.bin")
+    rig = Rig()
+    serve(monkeypatch, {address_of("fw.bin"): served})
+
+    with pytest.raises(ends_with):
+        flash_core.download_to(address_of("fw.bin"), downloads.folder(), "fw.bin",
+                               lambda line: None)
+
+    answer = rig.client.delete(f"{KEPT}/fw.bin", headers=TOKEN)
+    assert answer.status_code == 200 and answer.get_json() == {"deleted": "fw.bin"}
+    assert in_the_store() == []
 
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows reads a name in any case")
