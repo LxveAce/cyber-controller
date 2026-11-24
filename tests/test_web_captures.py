@@ -59,7 +59,7 @@ def test_captures_display_fields_only_and_secrets_hidden():
     assert len(caps) == 2
     # display fields + the run-wiring fields (key to select a row, crackable flag); still no raw secrets
     allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password",
-               "password_hex", "key", "crackable"}
+               "password_hex", "other_keys", "key", "crackable"}
     for cap in caps:
         assert set(cap) == allowed        # ONLY these fields, no raw pcap/hashline/serial leak
     # crackable/raw material never crosses the wire

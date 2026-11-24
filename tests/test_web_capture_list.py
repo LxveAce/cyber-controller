@@ -63,10 +63,31 @@ def test_the_list_s_state_stands_beside_its_rows():
     store.add(_capture(1, ssid="LabNet"))
     body = Rig(store).client.get("/api/captures").get_json()
 
-    assert [row["ssid"] for row in body["captures"]] == ["LabNet"]
+    assert [(row["ssid"], row["other_keys"]) for row in body["captures"]] == [("LabNet", [])]
     assert {name: value for name, value in body.items() if name != "captures"} == {
-        "kept": 1, "limit": 5000, "refused": 0, "full": False, "unread": 0, "saved": True,
-        "problem": ""}
+        "kept": 1, "limit": 5000, "refused": 0, "full": False, "unread": 0,
+        "other_key_rows": 0, "saved": True, "problem": ""}
+
+
+def _two_recovered_keys(path) -> None:
+    """A saved list that holds two recovered keys of one network, one as text and one as bytes,
+    and a network with none."""
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    path.write_text(json.dumps([
+        first, {**first, "password": "", "password_hex": "6d6164652d75702d74776f"},
+        _capture(2).to_dict()]), encoding="utf-8")
+
+
+def test_a_capture_shows_the_other_recovered_keys_its_saved_rows_hold(tmp_path):
+    path = tmp_path / "captures.json"
+    _two_recovered_keys(path)
+    body = Rig(CaptureStore(persist_path=str(path))).client.get("/api/captures").get_json()
+
+    assert [(row["key"], row["password"], row["other_keys"]) for row in body["captures"]] == [
+        (_capture(1).key, "made-up-one", [{"password": "", "password_hex":
+                                            "6d6164652d75702d74776f"}]),
+        (_capture(2).key, "", [])]
+    assert (body["other_key_rows"], body["unread"]) == (1, 0)
 
 
 def test_one_capture_is_deleted_by_its_key_and_recorded(tmp_path):

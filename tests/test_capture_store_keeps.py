@@ -119,7 +119,7 @@ def test_a_merge_into_the_full_list_gives_it_no_room_to_be_said_full_again():
 def test_a_list_says_what_it_is_in_one_call():
     store = CaptureStore()
     assert store.state() == {"kept": 0, "limit": 5000, "refused": 0, "full": False,
-                             "unread": 0, "saved": True, "problem": ""}
+                             "unread": 0, "other_key_rows": 0, "saved": True, "problem": ""}
 
     store.add(_capture(1))
     store.add(_capture(1))
@@ -669,11 +669,50 @@ def test_two_rows_of_one_key_with_two_recovered_keys_keep_both_keys(tmp_path, se
     store.add(_capture(2))
 
     assert store.get(_capture(1).key).password == "made-up-one"
-    assert store.state()["unread"] == 1
+    assert store.other_keys(_capture(1).key) == [
+        {"password": other["password"], "password_hex": other["password_hex"]}]
+    assert store.other_keys(_capture(2).key) == []
+    assert (store.state()["other_key_rows"], store.state()["unread"]) == (1, 0)
     written = json.loads(path.read_text("utf-8"))
     assert [(row["bssid"], row["password"], row["password_hex"]) for row in written] == [
         (_capture(1).bssid, "made-up-one", ""), (_capture(2).bssid, "", ""),
         (_capture(1).bssid, other["password"], other["password_hex"])]
+
+
+def test_a_second_recovered_key_is_logged_as_one_and_not_as_a_row_that_cannot_be_read(
+        tmp_path, caplog):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    path.write_text(json.dumps([first, 7, {**first, "password": "made-up-two"}]),
+                    encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="src.core.capture_store"):
+        store = CaptureStore(persist_path=str(path))
+
+    assert [r.getMessage() for r in caplog.records if r.name == "src.core.capture_store"] == [
+        f"Holding apart capture row 1 in {path}, which cannot be read",
+        f"Holding apart capture row 2 in {path}, which holds a second recovered key"]
+    assert "made-up" not in caplog.text
+    assert (store.state()["other_key_rows"], store.state()["unread"]) == (1, 1)
+
+
+def test_the_rows_held_apart_are_read_and_not_changed_by_their_reader(tmp_path):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    second = {**first, "password": "made-up-two", "pmkid": "11" * 16}
+    unknown = {**_capture(2).to_dict(), "a_field_of_a_later_version": {"password": "made-up"}}
+    wrong_count = {**_capture(3).to_dict(), "times_seen": "3", "hc22000_line": "WPA*02*made"}
+    path.write_text(json.dumps([first, second, unknown, wrong_count]), encoding="utf-8")
+    store = CaptureStore(persist_path=str(path))
+
+    held = store.rows_held_apart()
+    assert held == [second, unknown, wrong_count]
+    held[0]["password"] = "changed"
+    held[1]["a_field_of_a_later_version"]["password"] = "changed"
+    held.clear()
+
+    assert store.rows_held_apart() == [second, unknown, wrong_count]
+    assert CaptureStore().rows_held_apart() == []
 
 
 def test_two_rows_of_one_key_with_one_recovered_key_are_one_capture(tmp_path):

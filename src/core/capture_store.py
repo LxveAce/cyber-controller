@@ -10,12 +10,14 @@ in live — exactly the way the Targets tab rides ``target.*``.
 The list keeps ``MOST`` captures and refuses a new one past that. Given a file, it is read when
 the store is made and written after every change, kept to the person's account since it holds
 every recovered key. What the store cannot read is kept as it was and never written over, and
-what it cannot save is said: :meth:`CaptureStore.state` gives both.
+what it cannot save is said: :meth:`CaptureStore.state` gives both. A saved row that holds
+another recovered key of a capture is kept as it was too, and shown on that capture.
 """
 
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -50,6 +52,24 @@ def _said(error: OSError) -> str:
     return error.strerror or str(error) or type(error).__name__
 
 
+def _usable(row) -> CaptureRecord | None:
+    """The capture a saved row holds, or None for a row this version cannot use."""
+    try:
+        rec = CaptureRecord.from_dict(row)
+        if not isinstance(rec.bssid, str) or not isinstance(rec.capture_type, str):
+            return None
+        # A field of the wrong kind, such as a time that is no text, fails here and not in
+        # every save after it.
+        rec.to_dict()
+    except (TypeError, ValueError, AttributeError):
+        return None
+    # A count that is no whole number fails here and not in the merge of every later report
+    # of its network.
+    if type(rec.times_seen) is not int or rec.times_seen < 0:
+        return None
+    return rec
+
+
 class CaptureStore:
     """Thread-safe shared store of captured handshakes/PMKIDs (mirrors :class:`TargetPool`)."""
 
@@ -63,6 +83,9 @@ class CaptureStore:
         self._full_said = False
         # Rows of the saved file that could not be read: never shown, written back as they were.
         self._unread: list = []
+        # Rows of the saved file that hold another recovered key of a capture the list holds, by
+        # its key: shown on that capture and written back as they were.
+        self._other_keys: dict[str, list[dict]] = {}
         self._saved = True
         # What is said of the file that was read, and of the last save when it failed. The
         # second goes first, and is cleared by the next save that works.
@@ -95,15 +118,33 @@ class CaptureStore:
         with self._lock:
             return self._captures.get(key)
 
+    def other_keys(self, key: str) -> list[dict]:
+        """The recovered keys of the saved rows of *key* that hold another one than its
+        capture, each as its row has it."""
+        with self._lock:
+            return [{"password": row.get("password", ""),
+                     "password_hex": row.get("password_hex", "")}
+                    for row in self._other_keys.get(key, [])]
+
+    def rows_held_apart(self) -> list:
+        """A copy of every saved row the list keeps and does not list: those that hold another
+        recovered key of a capture, then those it cannot read."""
+        with self._lock:
+            return copy.deepcopy(
+                [row for rows in self._other_keys.values() for row in rows] + self._unread)
+
     def state(self) -> dict:
         """What the list is: the captures it keeps and its limit, the new captures it did not
-        keep, the rows of its file it could not read, whether its last save worked, and what
-        the person has to know about its file, in words ("" when nothing)."""
+        keep, the rows of its file it could not read, the rows that hold another recovered key
+        of a capture, whether its last save worked, and what the person has to know about its
+        file, in words ("" when nothing)."""
         with self._lock:
             kept = len(self._captures)
             return {"kept": kept, "limit": MOST, "refused": len(self._refused),
                     "full": kept >= MOST,
-                    "unread": len(self._unread), "saved": self._saved,
+                    "unread": len(self._unread),
+                    "other_key_rows": sum(len(rows) for rows in self._other_keys.values()),
+                    "saved": self._saved,
                     "problem": self._save_problem or self._problem}
 
     # ── Mutation ─────────────────────────────────────────────────────
@@ -224,27 +265,20 @@ class CaptureStore:
             return
         with self._lock:
             for index, d in enumerate(data):
-                try:
-                    rec = CaptureRecord.from_dict(d)
-                    if not isinstance(rec.bssid, str) or not isinstance(rec.capture_type, str):
-                        raise ValueError("invalid capture identity")
-                    key = rec.key
-                    # A field of the wrong kind, such as a time that is no text, fails here
-                    # and not in every save after it, and a count that is no whole number
-                    # here and not in the merge of every later report of its network.
-                    rec.to_dict()
-                    if type(rec.times_seen) is not int or rec.times_seen < 0:
-                        raise ValueError("invalid capture count")
-                    held = self._captures.get(key)
-                    # A capture keeps one recovered key, so a second one is not merged away.
-                    if (held is not None and held.crack_status == rec.crack_status == "cracked"
-                            and (held.password, held.password_hex)
-                            != (rec.password, rec.password_hex)):
-                        raise ValueError("a second recovered key")
-                except (TypeError, ValueError, AttributeError):
-                    log.warning("Holding apart capture row %d in %s, which cannot be read",
-                                index, self._persist_path)
-                    self._unread.append(d)
+                rec = _usable(d)
+                held = None if rec is None else self._captures.get(rec.key)
+                # A capture keeps one recovered key, so a second one is not merged away.
+                second = (held is not None and held.crack_status == rec.crack_status == "cracked"
+                          and (held.password, held.password_hex)
+                          != (rec.password, rec.password_hex))
+                if rec is None or second:
+                    log.warning("Holding apart capture row %d in %s, %s", index,
+                                self._persist_path, "which holds a second recovered key"
+                                if second else "which cannot be read")
+                    if second:
+                        self._other_keys.setdefault(rec.key, []).append(d)
+                    else:
+                        self._unread.append(d)
                     continue
                 if held is not None:
                     # Rows of one key are one capture, merged as a capture is merged into one
@@ -254,7 +288,7 @@ class CaptureStore:
                         held, rec = rec, held
                     held.update_from(rec)
                     rec = held
-                self._captures[key] = rec
+                self._captures[rec.key] = rec
 
     def _set_aside(self) -> None:
         """Move the file that could not be read to a name of its own in the same folder, one no
@@ -306,7 +340,9 @@ class CaptureStore:
         said = ""
         with self._save_lock:
             with self._lock:
-                payload = [r.to_dict() for r in self._captures.values()] + self._unread
+                payload = ([r.to_dict() for r in self._captures.values()]
+                           + [row for rows in self._other_keys.values() for row in rows]
+                           + self._unread)
             tmp = ""
             try:
                 fd, tmp = tempfile.mkstemp(
