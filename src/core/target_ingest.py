@@ -33,10 +33,10 @@ from src.models.target import Target, TargetType
 # happened to be hex must never resolve to a phantom manufacturer.
 _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
-#: The most BLE reports the list shows. At the limit a new report is taken in and the oldest goes.
+#: The most BLE reports the list shows. At the limit the oldest goes for a new one.
 BLE_REPORTS_KEPT = 200
-BLE_REPORTS_DROPPED = ("The list shows the {:,} newest scan reports. {:,} older ones have gone from "
-                       "the list since it was last cleared.")
+BLE_REPORTS_DROPPED = ("The list shows the {:,} newest scan reports. {:,} older ones have gone "
+                       "from the list since it was last cleared.")
 
 log = logging.getLogger(__name__)
 
