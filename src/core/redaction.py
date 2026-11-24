@@ -142,10 +142,13 @@ def _addresses(text: str) -> Iterator[Found]:
 def _first_address(run: str) -> tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address | None]:
     """The longest address *run* starts with, read with any leading zeros of its parts dropped,
     and its length: the whole run, or else the run cut before one of its colons, from the most
-    an address holds down. A run that holds six pairs or more is left to the rule for a MAC."""
+    an address holds down. It is not cut before a colon that another follows: a run of colons
+    would give up ``::`` once for every two of them. A run that holds six pairs or more is left
+    to the rule for a MAC."""
     cuts = [len(run)]
     if not _MAC.search(run):
         cuts += reversed([at for at, sign in enumerate(run) if sign == ":"][2:9])
+        cuts = [cut for cut in cuts if run[cut + 1:cut + 2] != ":"]
     for cut in cuts:
         try:
             return cut, ipaddress.ip_address(_LEADING_ZEROS.sub("", run[:cut]))
