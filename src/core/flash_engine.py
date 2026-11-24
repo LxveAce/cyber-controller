@@ -874,7 +874,8 @@ class FlashEngine:
     @contextmanager
     def _port_guard(self, port: str, kind: str = "", work_id: str = ""):
         """Reserve *port* for a single serial operation. Raises :class:`_PortBusy` if it's already in use.
-        A falsy port (SD/UF2/DFU paths, blank) is not reserved — only real serial ports need the guard.
+        A falsy port (SD/UF2/DFU paths, blank) is not reserved — only real serial ports need the
+        guard.
 
         The port is held for work of *kind*, which its route calls *work_id*. That work is this
         thread's, and the tools the thread runs are run for it, while the port is held."""
