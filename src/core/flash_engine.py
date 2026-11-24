@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -398,6 +398,30 @@ def _choose_one_of(count: int, chip: str) -> str:
             "for your board and press Flash again.")
 
 
+def _not_kept(not_kept, name: str, not_asked: releases.NotAsked, firmware: str) -> str:
+    """The words for a flash that GitHub could not be asked for, and that has no kept copy of
+    *name* to write, or one whose bytes have changed."""
+    if not_kept.changed:
+        return (f"Nothing was written. The copy of {name} kept on this computer has changed. Its "
+                "SHA-256 differs. Delete it, and flash again when GitHub can be asked.")
+    return (f"Nothing was written. {not_asked.reason(firmware)} No copy of {name} is kept on "
+            "this computer.")
+
+
+def _flashed_a_kept_copy(name: str, kept, not_asked: releases.NotAsked) -> str:
+    """The words for a good end of a flash of the kept copy of *name*, whose record is *kept*,
+    and why it was that copy."""
+    when = flash_core.downloads.kept_on(kept)
+    return (f"Flashed the copy of {name} from release {kept.release}, kept on this computer on "
+            f"{when:%Y-%m-%d} at {when:%H:%M}. {not_asked.fact()}")
+
+
+def _fetching_nothing_if(kept: bool):
+    """Where *kept*, nothing is fetched while this lasts, and every file is a kept copy
+    (``flash_core.only_what_is_kept``)."""
+    return flash_core.only_what_is_kept() if kept else nullcontext()
+
+
 def _not_downloaded(build: str, why) -> str:
     return f"Nothing was written. {build} could not be downloaded: {why}"
 
@@ -637,10 +661,6 @@ class FirmwareProfile:
     extra_args: list[str] = field(default_factory=list)
     flash_mode: str = "full"  # 'full' (blank board) or 'app' (update only)
     local_path: str = ""
-    offline_fallback_path: str = ""  # vaulted binary to flash if the live download can't run (offline
-                                     # flashing). Set by the UI from FirmwareVault.get_cached(); the engine
-                                     # consults it ONLY after a release/download failure, so a board-aware
-                                     # variant pick still wins whenever the network is up.
     variant: str = ""  # explicit release-asset variant (name or label). Empty = per-chip default.
                        # CYD and M5 boards can share a chip ID but need different display
                        # drivers. The wrong variant can leave the screen white.
@@ -751,6 +771,12 @@ def _support_from_zip_members(variant: dict, cache: str, on_line: Callable[[str]
                 on_line(f"[info] optional member {m['member']} not in the zip; skipping")
                 continue
             raise
+        except flash_core.downloads.NotKept as not_kept:
+            # Where nothing is fetched, one that was not in the zip was never kept either.
+            if not m.get("optional") or not_kept.changed:
+                raise
+            on_line(f"[info] optional member {m['member']} has no copy kept; skipping")
+            continue
         support[m["offset"]] = path
     return support
 
@@ -999,18 +1025,20 @@ class FlashEngine:
         # flash intact.
         options = self._write_options(profile, on_line)
 
+        firmware = profile.name or core_id
         try:
             on_line(f"[release] fetching latest {core_id} release...")
-            _tag, assets = core.latest_release()
+            # When GitHub is unavailable, use the last release response and write only a cached
+            # copy.
+            with releases.asking() as asked:
+                tag, assets = core.latest_release()
         except Exception as exc:
-            not_asked = _why_no_release(exc)
-            if not_asked.why in releases.CANNOT_BE_ASKED:
-                fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
-                                                  f"could not fetch release ({exc})", flash_mb)
-                if fb is not None:
-                    return fb
-            return self._refused(progress, _no_release(not_asked, profile.name or core_id),
+            return self._refused(progress, _no_release(_why_no_release(exc), firmware),
                                  chip=chip)
+        not_asked = asked.not_asked
+        if not_asked is not None:
+            on_line(f"[release] {not_asked.fact()} The list of builds kept on this computer is "
+                    "used, and nothing is downloaded.")
         variant = self._build_for_board(core, assets, chip, profile.variant, on_line, progress)
         if isinstance(variant, FlashOutcome):
             return variant
@@ -1026,36 +1054,45 @@ class FlashEngine:
             return self._refused(progress, _no_build_for(chip), chip=chip)
 
         cache = flash_core.cache_dir()
-        try:
-            # Firmwares that ship a per-board ZIP bundle (e.g. GhostESP) carry a "zip_member" — the
-            # zip is downloaded and the flashable merged image extracted; otherwise the raw asset is
-            # fetched. Shared with BatchFlasher._flash_one via flash_core.download_variant_image so
-            # the zip-vs-raw choice can't drift between the two flash paths. (zip_name, when set, is
-            # the actual archive filename — shared across boards in a chip-wide bundle so the big
-            # download is cached/reused, e.g. Meshtastic.) What is checked and written from here
-            # on is this flash's own copy, in its folder.
-            with flash_core.copies_into(scratch):
-                app_path = flash_core.download_variant_image(variant, cache, on_line)
-        except flash_core.downloads.Refused as refused:
-            # What the download itself refused is no failure of the network: a file that is
-            # too large, is not the one the release lists, or cannot be kept. Its words are
-            # for the person, and no kept copy is written in its place.
-            return self._refused(progress, str(refused), chip=chip)
-        except Exception as exc:
-            # A DOWNLOAD/network failure legitimately falls back to the offline vault copy.
-            fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
-                                              f"download failed ({exc})", flash_mb)
-            if fb is not None:
-                return fb
-            on_line(f"[error] download failed: {exc}")
-            return unwritten
+        name = variant["name"]
+        # The record beside the download names the firmware, its release and the build.
+        build = {**variant, "firmware": core_id, "release": tag}
+        if not_asked is None:
+            try:
+                # Batch and single flashes share the archive selection logic. Boards in a
+                # chip-wide archive reuse one download, but each job checks and writes its own
+                # copy.
+                with flash_core.copies_into(scratch):
+                    app_path = flash_core.download_variant_image(build, cache, on_line)
+            except flash_core.downloads.Refused as refused:
+                # A rejected download may be oversized, fail verification or exceed local
+                # storage. Report the refusal without falling back to a cached copy.
+                return self._refused(progress, str(refused), chip=chip)
+            except Exception as exc:
+                not_asked = releases.not_asked_for(exc)
+                if not_asked is None:
+                    on_line(f"[error] download failed: {exc}")
+                    return self._refused(progress, _not_downloaded(name, exc), chip=chip)
+                if not_asked.why not in releases.CANNOT_BE_ASKED:
+                    return self._refused(progress, _no_release(not_asked, firmware), chip=chip)
+                on_line(f"[download] {not_asked.fact()} A copy kept on this computer is looked "
+                        "for.")
+        kept = None
+        if not_asked is not None:
+            try:
+                with flash_core.copies_into(scratch), flash_core.only_what_is_kept() as taken:
+                    app_path = flash_core.download_variant_image(build, cache, on_line)
+            except flash_core.downloads.NotKept as not_kept:
+                return self._refused(progress, _not_kept(not_kept, name, not_asked, firmware),
+                                     chip=chip)
+            except flash_core.downloads.Refused as refused:
+                return self._refused(progress, str(refused), chip=chip)
+            kept = taken[0]
+        #: The last word of a good end: what was written, where it is a kept copy.
+        done = "" if kept is None else _flashed_a_kept_copy(name, kept, not_asked)
 
-        # Pinned-firmware integrity gate (closed-source profiles carry a "sha256"): reject a
-        # tampered/changed app image BEFORE esptool writes it. A mismatch here is a TAMPER signal,
-        # NOT a network failure, so it must HARD-FAIL (like _resolve_binary/_flash_qflipper/
-        # _flash_rtl8720) and NEVER fall through to the offline vault: get_cached stores the cached
-        # copy TOFU/unverified (no re-check against this pin), so a fallback would flash exactly the
-        # unverified image the gate just fired on.
+        # A digest mismatch can indicate tampering. Reject even a cached image before esptool
+        # runs.
         if variant.get("sha256"):
             try:
                 flash_core.verify_sha256(app_path, variant["sha256"], on_line)
@@ -1068,7 +1105,6 @@ class FlashEngine:
 
         # Build names can be ambiguous or newer than the profile. Check the header too because
         # esptool won't inspect a header at 0x1000 inside a merged image.
-        name = variant["name"]
         with open(app_path, "rb") as file:
             what = firmware_file.read(file.read(firmware_file.HEAD))
         if what.chip and what.chip != chip:
@@ -1092,7 +1128,7 @@ class FlashEngine:
                         port, chip, app_path, capture, mode="full" if files_at else "app",
                         baud=profile.baud, support=files_at or None, app_offset=hex(app_at),
                         extra_args=options or None),
-                    flash_mb=flash_mb, chip=chip, files=(app_path, *files_at.values())),
+                    done, flash_mb=flash_mb, chip=chip, files=(app_path, *files_at.values())),
                     mode="app")
 
             return self._write_an_app(
@@ -1107,9 +1143,14 @@ class FlashEngine:
             # by the app extraction above). Pull each member out of that one zip and map it to its
             # flash offset — no core.support_files() call (this firmware has many boards per chip, so
             # the boot chain can't be keyed on chip alone; it must come from the selected board's zip).
+            # A kept app came out of the archive its record names, and so must its boot chain.
+            of_the_app = variant if kept is None else {**variant, "url": kept.address}
             try:
-                with flash_core.copies_into(scratch):
-                    support = _support_from_zip_members(variant, cache, on_line)
+                with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
+                    support = _support_from_zip_members(of_the_app, cache, on_line)
+            except flash_core.downloads.NotKept as not_kept:
+                return self._refused(
+                    progress, _not_kept(not_kept, not_kept.name, not_asked, firmware), chip=chip)
             except flash_core.downloads.Refused as refused:
                 return self._refused(progress, str(refused), chip=chip)
             except Exception as exc:
@@ -1123,8 +1164,11 @@ class FlashEngine:
                 # Merged-image profiles legitimately return None here (no fetch, no raise). An EXCEPTION
                 # is a real failure to obtain the bootloader/partitions/boot_app0 a multi-file profile
                 # needs — and writing only the app to a blank board produces a non-booting device.
-                with flash_core.copies_into(scratch):
+                with flash_core.copies_into(scratch), _fetching_nothing_if(kept is not None):
                     support = core.support_files(chip, cache, on_line)
+            except flash_core.downloads.NotKept as not_kept:
+                return self._refused(
+                    progress, _not_kept(not_kept, not_kept.name, not_asked, firmware), chip=chip)
             except flash_core.downloads.Refused as refused:
                 return self._refused(progress, str(refused), chip=chip)
             except Exception as exc:
@@ -1148,7 +1192,7 @@ class FlashEngine:
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
                 support=support, app_offset=app_offset, extra_args=options or None,
             ),
-            flash_mb=flash_mb, chip=chip, files=(app_path, *(support or {}).values()),
+            done, flash_mb=flash_mb, chip=chip, files=(app_path, *(support or {}).values()),
         )
         if core.image_model != flash_core.IMAGE_MULTI:
             return outcome
@@ -1272,7 +1316,7 @@ class FlashEngine:
         on_line: Callable[[str], None],
         progress: ProgressCallback | None,
         run: Callable[[Callable[[str], None]], int],
-        ok_msg: str = "Flash complete",
+        done: str = "",
         *,
         flash_mb: int | None = None,
         chip: str = "",
@@ -1292,6 +1336,9 @@ class FlashEngine:
 
         *files* are the files esptool is about to be handed. One that is empty or cannot be
         read ends the flash here, because esptool would skip it and end well.
+
+        *done* is the last word of a good end where there is more to say than that it is
+        complete: what was written.
 
         The outcome also says whether esptool verified every region it wrote."""
         empty = _nothing_in(files)
@@ -1327,46 +1374,10 @@ class FlashEngine:
                 progress(0, message)
             return FlashOutcome(False, message=message, wrote=True, chip=chip)
         if progress:
-            progress(100 if rc == 0 else 0, ok_msg if rc == 0 else "Flash failed")
-        return FlashOutcome(rc == 0, wrote=True, verified=rc == 0 and regions.verified, chip=chip)
-
-    def _flash_offline_fallback(
-        self, port: str, chip: str, profile: "FirmwareProfile",
-        on_line: Callable[[str], None], progress: ProgressCallback | None, reason: str,
-        flash_mb: int | None = None,
-    ) -> FlashOutcome | None:
-        """Flash the vaulted binary when the live download can't run (offline flashing).
-
-        This is the READ side of the FirmwareVault contract: the UI hands us the cached path via
-        ``profile.offline_fallback_path`` (from :meth:`FirmwareVault.get_cached`) so a network-less
-        flash can still succeed instead of failing despite the firmware sitting in the "offline
-        cache". Returns the outcome when a cached binary was flashed, or ``None`` when no
-        usable cached binary is available (the caller then reports the original download error).
-
-        The online path is untouched — this runs ONLY after a release/download failure, so a
-        board-aware variant pick still wins whenever the network is up. The cached image is treated
-        as a merged blob @0x0 (same as an explicit ``local_path``). With *flash_mb*, the size the
-        board gave when its chip was read, a copy too large for the board is refused before the
-        write.
-        """
-        path = getattr(profile, "offline_fallback_path", "") or ""
-        if not path or not Path(path).exists():
-            return None
-        on_line(f"[vault] {reason}; flashing cached firmware from the offline vault: {path}")
-        custom = flash_core.get_profile("custom")
-        # FLASH-MERGED-4MB: the vault only ever caches merged-single-bin blobs written at 0x0, so this
-        # path is uniquely exposed to the size-mismatch bootloop. Route it through the same guard the
-        # download + local_path branches use, so a too-big cached image warns instead of reporting a
-        # clean "Flash complete (offline vault)" on a board it will bootloop.
-        image = self._merged_image(getattr(custom, "image_model", None), path, chip)
-        return self._flash_with_size_warning(
-            image, on_line, progress,
-            lambda capture: custom.flash_local(
-                port, chip, path, capture, baud=profile.baud,
-                extra_args=self._write_options(profile, on_line) or None),
-            ok_msg="Flash complete (offline vault)", flash_mb=flash_mb, chip=chip,
-            files=(path,),
-        )
+            progress(100 if rc == 0 else 0,
+                     (done or "Flash complete") if rc == 0 else "Flash failed")
+        return FlashOutcome(rc == 0, message=done if rc == 0 else "", wrote=True,
+                            verified=rc == 0 and regions.verified, chip=chip)
 
     @staticmethod
     def _named_build(cands, requested, on_line):
