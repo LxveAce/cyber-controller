@@ -131,7 +131,7 @@ def _address_secrets(settings: Mapping) -> list[str]:
         return [text]
     if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
         return []
-    return [text, text.partition("//" + parts.netloc)[2] if parts.netloc else ""]
+    return [text, text.partition("//" + parts.netloc)[2]]
 
 
 def _secrets_of_rows(rows: Iterable) -> list[str]:
