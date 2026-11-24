@@ -189,15 +189,20 @@ def _built(note: str, fact_lines: list[str], logs: str, known: redaction.Known,
     cut = 0
     while True:
         text, redacted = _written(made_at, top, log, cut, known, unlisted)
-        data = text.encode("utf-8")
+        data = _utf8(text)
         over = len(data) - REPORT_MOST
         if over <= 0 or cut == len(records):
             break
-        sizes = sizes or [len(_redacted(record, known).text.encode("utf-8")) + 1
-                          for record in records]
+        sizes = sizes or [len(_utf8(_redacted(record, known).text)) + 1 for record in records]
         cut += _oldest_to_cut(sizes[cut:], over)
-    return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
-                  redacted.not_looked_for, logs, made_at)
+    return Report(data.decode("utf-8"), hashlib.sha256(data).hexdigest(), len(data),
+                  redacted.removed, redacted.not_looked_for, logs, made_at)
+
+
+def _utf8(text: str) -> bytes:
+    """*text* as UTF-8, with ``?`` for a character UTF-8 cannot hold: half of a pair, sent alone
+    in a note's JSON, or a byte a path was read with."""
+    return text.encode("utf-8", "replace")
 
 
 def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int,

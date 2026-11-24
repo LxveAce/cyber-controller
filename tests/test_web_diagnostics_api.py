@@ -385,6 +385,30 @@ def test_a_log_that_is_not_one_of_the_three_is_refused_with_words(rig, ring, log
         "message": "Choose the log of this run, the end of the log file, or no log."}
 
 
+def test_a_note_with_a_character_utf8_cannot_hold_is_made_into_a_report(rig, ring):
+    made = rig()
+    logged(ring, "a record that holds \udce9 as read")
+    answer = made.client.post("/api/diagnostics", data='{"note": "it broke \\ud800 here"}',
+                              content_type="application/json", headers=TOKEN)
+
+    assert answer.status_code == 200
+    got = answer.get_json()
+    data = given(made, got["id"]).get_data()
+    assert "\nit broke ? here\n" in got["text"] and "holds ? as read" in got["text"]
+    assert data == got["text"].encode("utf-8")
+    assert (got["size"], got["sha256"]) == (len(data), hashlib.sha256(data).hexdigest())
+
+
+def test_only_the_two_refusals_of_a_report_are_refused(rig, ring, monkeypatch, caplog):
+    def fails(*_args, **_how):
+        raise ValueError("utf-8")
+
+    monkeypatch.setattr(diagnostics, "build_report", fails)
+    answer = rig().make(note="it broke")
+    assert answer.status_code == 500
+    assert [record.exc_info[0] for record in caplog.records if record.exc_info] == [ValueError]
+
+
 @pytest.mark.parametrize("asked", [{"note": 7}, {"logs": ["none"]}, {"note": "x", "path": "C:/x"}])
 def test_a_body_with_a_field_of_another_kind_is_refused(rig, ring, asked):
     answer = rig().make(**asked)

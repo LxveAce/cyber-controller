@@ -61,6 +61,26 @@ def test_the_hash_and_the_size_are_of_the_text_as_utf8(ring):
     assert made.size == len(data) > len(made.text)
 
 
+def test_a_character_utf8_cannot_hold_is_replaced_and_the_hash_and_size_agree(ring):
+    said(ring, "a path read as bytes: /media/robin/caf\udce9")
+    made = report("it broke \ud800 here")
+    data = made.text.encode("utf-8")
+    assert "\nit broke ? here\n" in made.text
+    assert "caf?" in made.text
+    assert made.sha256 == hashlib.sha256(data).hexdigest()
+    assert made.size == len(data)
+    assert "it broke ? here" in diagnostics.collect_report("it broke \ud800 here")
+
+
+def test_a_record_utf8_cannot_hold_is_measured_when_the_report_is_cut(ring, monkeypatch):
+    for number in range(3):
+        said(ring, f"record {number} \udce9")
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", 1024)
+    made = report("x" * 1500)
+    assert made.text.endswith("## Log of this run\nThe oldest 3 records were left out to keep the "
+                              "report under 1 KiB.\n")
+
+
 def test_a_note_over_four_thousand_characters_is_refused(ring):
     assert "x" * 4000 in report("x" * 4000).text
     with pytest.raises(ValueError, match="^too_long$"):

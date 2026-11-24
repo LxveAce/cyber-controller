@@ -199,7 +199,9 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                 data.get("note") or "", facts=facts, logs=data.get("logs", "this_run"),
                 known=_with_this_computer(known), not_listed=not_listed)
         except ValueError as refused:
-            error, message = REFUSED[refused.args[0]]
+            if str(refused) not in REFUSED:
+                raise
+            error, message = REFUSED[str(refused)]
             return jsonify({"error": error, "message": message}), 400
         return jsonify({"id": held.put(report), "text": report.text, "sha256": report.sha256,
                         "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
