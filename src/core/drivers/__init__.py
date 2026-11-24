@@ -42,6 +42,11 @@ class TextCliDriver(Driver):
         conn.write(command)  # SerialConnection.write rejects embedded control chars
         return True
 
+    def deliver_interrupt(self, conn, dev, presses: int) -> bool:
+        """Press Ctrl+C *presses* times: the bytes 0x03 alone in one write, with no line end."""
+        conn.write_bytes(b"\x03" * presses)
+        return True
+
 
 class StreamDriver(Driver):
     """Framed binary stream such as Meshtastic protobuf, with no text channel."""
