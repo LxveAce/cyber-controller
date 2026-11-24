@@ -56,6 +56,8 @@ REPEAT_SECONDS = 60.0
 #: The first record of a file that continues the chain of the file before it.
 CONTINUED = "log_continued"
 CLEARED = "log_cleared"
+#: The record of a clear the system stopped part way, with how many records went before.
+CLEARED_IN_PART = "log_cleared_in_part"
 #: The record that says how many records a full log did not write, once it has room again.
 UNWRITTEN = "log_not_written"
 _TAIL_BYTES = 64 * 1024
@@ -210,6 +212,11 @@ class NoLongerTheOldest(ValueError):
 class NotCleared(Exception):
     """The log was not cleared and nothing of it was removed: the system did not let its count of
     what a full log did not write go. The text is what the system said."""
+
+
+class NotRecorded(Exception):
+    """The log was cleared only in part, and the record that says so could not be written. The
+    text is what the system said when it kept a file of the log."""
 
 
 def _lines_from_the_end(path: Path) -> Iterator[bytes]:
@@ -754,6 +761,7 @@ class AuditTrail:
 
         Raises:
             NotCleared: the count could not be let go, so nothing was removed.
+            NotRecorded: the clear stopped part way, and its record could not be written.
             OSError: the system did not let a file of the log go, and the clear stopped there.
                 A record says how many records the files removed before it held, and the
                 chain checks from the file that was kept.
@@ -764,13 +772,13 @@ class AuditTrail:
                 self._memory.clear()
             else:
                 gone = 0
-                try:
-                    with self._locked():
+                with self._locked():
+                    try:
+                        self._drop_count()
+                    except OSError as held:
+                        raise NotCleared(held.strerror) from held
+                    for path in self.files():
                         try:
-                            self._drop_count()
-                        except OSError as held:
-                            raise NotCleared(held.strerror) from held
-                        for path in self.files():
                             with open(path, "rb") as fh:
                                 lines = sum(1 for line in fh if line.strip())
                             if path == self._persist_path:
@@ -778,10 +786,18 @@ class AuditTrail:
                                 self._harden_perms(path)
                             else:
                                 path.unlink(missing_ok=True)
-                            gone += lines
-                except OSError:
-                    self.record("log_cleared_in_part", {"records_removed": gone})
-                    raise
+                        except FileNotFoundError:
+                            continue    # gone since the files were listed
+                        except OSError as stopped:
+                            # Appended to the current file as it stands, which may pass its
+                            # size by this record: making room would move the file the system
+                            # holds, and that would stop the record too.
+                            try:
+                                self._append(CLEARED_IN_PART, {"records_removed": gone})
+                            except OSError:
+                                raise NotRecorded(stopped.strerror) from stopped
+                            raise
+                        gone += lines
             self._repeats.clear()
             self.record(CLEARED, {"records_removed": gone})
             log.info("Audit trail cleared (%d records)", gone)
