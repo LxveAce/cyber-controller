@@ -124,14 +124,13 @@ def _address_secrets(settings: Mapping) -> list[str]:
     url = section.get("url") if isinstance(section, Mapping) else None
     if not isinstance(url, str):
         return []
-    text = url.strip()
     try:
-        parts = urlsplit(text)
+        parts = urlsplit(url)
     except ValueError:
-        return [text]
+        return [url]
     if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
         return []
-    return [text, text.partition("//" + parts.netloc)[2]]
+    return [url, url.partition("//" + parts.netloc)[2]]
 
 
 def _secrets_of_rows(rows: Iterable) -> list[str]:
