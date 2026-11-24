@@ -108,21 +108,26 @@ def test_a_line_whose_start_was_not_read_goes_also_when_the_read_starts_at_its_f
 
 
 def test_only_debug_and_lower_are_left_out(tmp_path):
-    # "Level 5" is the name logging gives a level that has none.
+    # "Level 5" is the name logging gives a level that has none. Each of the two comes after a
+    # record of the other side of INFO, so that one read as no level would go with it.
     path = tmp_path / "cc.log"
-    levels = ["NOTSET", "DEBUG", "Level 5", "INFO", "WARNING", "ERROR", "CRITICAL", "Level 25"]
+    levels = ["NOTSET", "INFO", "Level 5", "DEBUG", "Level 25", "WARNING", "ERROR", "CRITICAL"]
     write(path, [record(n, level, f"at {level}") for n, level in enumerate(levels)])
 
     section = end_of(path)
     assert section.splitlines() == ["Left out: 3 lines below INFO."] + [
-        record(n, level, f"at {level}") for n, level in enumerate(levels) if n > 2]
+        record(n, level, f"at {level}") for n, level in enumerate(levels) if n in (1, 4, 5, 6, 7)]
 
 
 def test_a_line_whose_word_after_the_time_is_no_level_stays_with_the_record_above(tmp_path):
     path = tmp_path / "cc.log"
-    write(path, [record(1, "DEBUG", "scan"), "2026-11-23 10:00:00,000  home-wifi  joined",
-                 "2026-11-23 10:00:00,000  Level 5x  joined", record(2, message="kept")])
-    assert end_of(path) == "Left out: 3 lines below INFO.\n" + record(2, message="kept") + "\n"
+    output = "2026-11-23 10:00:00,000  Level 5x  output"
+    write(path, [record(1, message="ran a tool"), output,
+                 record(2, "DEBUG", "scan"), "2026-11-23 10:00:00,000  home-wifi  joined",
+                 "Took 10:00:00,000  ERROR  in all", record(3, message="kept")])
+    assert end_of(path) == "\n".join(["Left out: 3 lines below INFO.",
+                                      record(1, message="ran a tool"), output,
+                                      record(3, message="kept"), ""])
 
 
 def test_what_follows_the_last_line_break_is_left_out(tmp_path):
@@ -454,36 +459,33 @@ def test_a_line_logged_while_the_end_is_read_is_written_after_the_read_and_kept(
 
     held = []
     meanwhile = threading.Thread(target=lambda: [logger.info(line) for line in lines[20:]])
-    real_open = open
 
-    class Read:
+    class Read(Opened):
         """The file as the report reads it: while it is read, another thread logs lines that
         roll the file over."""
-
-        def __init__(self, *args, **kwargs) -> None:
-            self._file = real_open(*args, **kwargs)
 
         def __enter__(self):
             reading.set()
             return self
 
         def __exit__(self, *exc) -> None:
-            self._file.close()
+            self.file.close()
             reading.clear()
-
-        def seek(self, *args):
-            return self._file.seek(*args)
 
         def read(self, size=-1):
             held.append(not free_to_another_thread(handler))
             meanwhile.start()
             handler.asked.wait()
-            return self._file.read(size)
+            return self.file.read(size)
 
     monkeypatch.setattr(diagnostics, "open", Read, raising=False)
     try:
         section = log_section(diagnostics.build_report(
             "", facts={}, logs="log_file", known=Known(), now=NOW).text)
+        # The report keeps no hold of the handler: a release here has nothing to let go. Were
+        # one hold kept, the release lets it go, and the thread that logs is not left waiting.
+        with pytest.raises(RuntimeError):
+            handler.lock.release()
         meanwhile.join()
     finally:
         logger.removeHandler(handler)

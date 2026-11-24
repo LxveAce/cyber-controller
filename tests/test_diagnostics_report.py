@@ -67,6 +67,10 @@ def test_a_note_over_four_thousand_characters_is_refused(ring):
         report("x" * 4001)
 
 
+def test_a_note_at_the_limit_is_kept_whole_where_its_marks_make_it_longer(ring):
+    assert "\n" + "x" * 3995 + " <port-1>\n" in report("x" * 3995 + " COM3").text
+
+
 def test_a_note_is_kept_as_typed_and_taken_through_the_redactor(ring):
     note = "  Flashing failed.\n\n  Mail robin@example.org, log in C:\\Users\\robin\\cc.log  "
     text = report(note).text
