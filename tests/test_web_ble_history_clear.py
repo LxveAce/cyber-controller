@@ -1,7 +1,7 @@
 """A full BLE history kept in memory is emptied by a person through the web, and by nothing else."""
 from __future__ import annotations
 
-import re
+import ast
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,8 @@ from src.core.ble_history_policy import decide_ble_history_policy
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.target_ingest import TargetIngestor
+from src.protocols.marauder import MarauderProtocol
 from src.ui.web.app import create_app
 from src.ui.web.ble_history_runtime import BleHistoryRuntime
 
@@ -119,9 +121,87 @@ def test_a_clear_needs_the_request_token_and_a_session():
     rig.history.close()
 
 
+def test_an_empty_history_in_memory_is_cleared_with_a_count_of_none():
+    history = _history({"ble_history": {"mode": "memory"}})
+    rig = Rig(history)
+
+    answer = rig.client.post("/api/ble-history/clear", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": 0})
+    assert rig.records.made == [("ble_history_cleared", {"user": "admin", "count": 0})]
+    history.close()
+
+
+class Refuses(BleHistoryRuntime):
+    """A history that fails to clear for a reason of its own."""
+
+    def clear(self):
+        raise RuntimeError("the journal is closing")
+
+
+def test_a_history_that_fails_to_clear_for_another_reason_is_not_said_to_be_elsewhere():
+    rig = Rig(Refuses(decide_ble_history_policy({"ble_history": {"mode": "memory"}})))
+    rig.app.config["PROPAGATE_EXCEPTIONS"] = False
+
+    answer = rig.client.post("/api/ble-history/clear", headers=TOKEN)
+
+    assert answer.status_code == 500
+    assert rig.records.made == []
+
+
+class Board:
+    port = "COM1"
+
+    def on_line(self, callback):
+        self.feed = callback
+
+
+def test_reading_and_reporting_into_a_full_history_never_empty_it():
+    rig = Rig(_full_history())
+    ingestor = TargetIngestor(TargetPool(), journal=rig.history.sink)
+    board = Board()
+    ingestor.attach(board, MarauderProtocol())
+
+    first = rig.client.get("/api/ble-history?limit=5").get_json()
+    rig.client.get(f"/api/ble-history?limit=5&cursor={first['cursor']}")
+    board.feed("-60 Device: Label 1")
+    rig.client.get("/api/ble-history")
+
+    assert rig.history.status()["kept"] == 4096
+    assert ingestor.journal_status()["receipts"]["rejected:full"] == 1
+    rig.history.close()
+
+
+def _clears(source: Path) -> list[tuple[str, str, str]]:
+    """Every call of clear() on a BLE history, its journal or its sink, and on the history itself
+    from inside it: the file, the function it is in and what it clears."""
+    found = []
+
+    class Walk(ast.NodeVisitor):
+        def __init__(self, name):
+            self.name, self.inside = name, ["-"]
+
+        def visit_FunctionDef(self, node):
+            self.inside.append(node.name)
+            self.generic_visit(node)
+            self.inside.pop()
+
+        def visit_Call(self, node):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "clear":
+                what = ast.unparse(node.func.value)
+                own = what == "self" and self.name.endswith(("ble_journal.py",
+                                                             "ble_history_runtime.py"))
+                if own or any(word in what.lower() for word in ("journal", "history", "sink")):
+                    found.append((self.name, self.inside[-1], what))
+            self.generic_visit(node)
+
+    for path in sorted(source.rglob("*.py")):
+        Walk(path.relative_to(source).as_posix()).visit(ast.parse(path.read_text("utf-8")))
+    return found
+
+
 def test_only_the_route_clears_the_history():
     source = Path(__file__).resolve().parents[1] / "src"
-    calls = [(str(path.relative_to(source)), call) for path in sorted(source.rglob("*.py"))
-             for call in re.findall(r"\w*history\w*\s*\.\s*clear\s*\(", path.read_text("utf-8"))]
 
-    assert calls == [(str(Path("ui/web/app.py")), "ble_history.clear(")]
+    assert _clears(source) == [("ui/web/app.py", "api_ble_history_clear", "ble_history"),
+                               ("ui/web/ble_history_runtime.py", "clear", "self._journal")]
