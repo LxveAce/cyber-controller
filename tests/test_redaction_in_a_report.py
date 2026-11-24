@@ -31,6 +31,12 @@ MISSES = [
      ["pmkid="], "hash-line"),
     ("wpa*02*0a1b2c3d4e5f60718293a4b5c6d7e8f9*aabbccddeeff", ["0a1b2c3d", "aabbcc"], [],
      "hash-line"),
+    ("Download failed for marauder: 404 Client Error: Not Found for url: "
+     "https://release-assets.githubusercontent.com/a/b?sp=r&sig=AbCdEf&jwt=eyJ0eXAi",
+     ["AbCdEf", "eyJ0eXAi"], ["Download failed for marauder", "release-assets.github"], "secret"),
+    ("HTTPSConnectionPool(host='objects.githubusercontent.com', port=443): Max retries exceeded "
+     "with url: /a/b?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=0a1b2c3d (Caused by x)",
+     ["AKIAEXAMPLE", "0a1b2c3d"], ["Max retries exceeded", "/a/b", "(Caused by x)"], "secret"),
 ]
 
 

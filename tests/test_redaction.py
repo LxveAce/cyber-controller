@@ -1169,6 +1169,53 @@ def test_the_lines_of_a_pmkid_and_a_hash_line_in_any_case_go(text, out, counts):
     check(text, Known(), out, counts)
 
 
+#: A made-up path of a signed download, and the start of an S3 signed query.
+ASSET = "https://release-assets.githubusercontent.com/github-production-release-asset/1/ab-cd"
+AMZ = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261124T000000Z"
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{ASSET}?sp=r&sv=2018-11-09&sig=AbC%2Bd%3D&jwt=eyJ0.eyJz.c2ln&rscd=attachment",
+     f"{ASSET}<secret>"),
+    (f"{ASSET}?sp=r&jwt=eyJ0.eyJz.c2ln", f"{ASSET}<secret>"),
+    (f"{ASSET}?signature=AbCd&x=1", f"{ASSET}<secret>"),
+    (f"{ASSET}?{AMZ}&X-Amz-Signature=0a1b2c", f"{ASSET}<secret>"),
+    (f"{ASSET}?x-amz-credential=AKIAEXAMPLE%2F20261124&{AMZ}", f"{ASSET}<secret>"),
+    (f"{ASSET}?SIG=AbCd", f"{ASSET}<secret>"),
+    (f"Download failed for marauder: 404 Client Error: Not Found for url: {ASSET}?sig=AbCd",
+     f"Download failed for marauder: 404 Client Error: Not Found for url: {ASSET}<secret>"),
+    ("HTTPSConnectionPool(host='release-assets.githubusercontent.com', port=443): Max retries "
+     "exceeded with url: /github-production-release-asset/1/ab-cd?sp=r&sig=AbCd&jwt=eyJ0 "
+     "(Caused by NameResolutionError(\"no name\"))",
+     "HTTPSConnectionPool(host='release-assets.githubusercontent.com', port=443): Max retries "
+     "exceeded with url: /github-production-release-asset/1/ab-cd<secret> "
+     "(Caused by NameResolutionError(\"no name\"))"),
+    (f'"{ASSET}?sig=AbCd" then', f'"{ASSET}<secret>" then'),
+    (f"'{ASSET}?sig=AbCd'", f"'{ASSET}<secret>'"),
+    (f"<{ASSET}?sig=AbCd>", f"<{ASSET}<secret>>"),
+    (f"{ASSET}?sig=AbCd\nnext line", f"{ASSET}<secret>\nnext line"),
+    (f"{ASSET}?sig=AbCd\tnext", f"{ASSET}<secret>\tnext"),
+])
+def test_a_signed_link_loses_its_query_and_keeps_its_host_and_path(text, out):
+    check(text, Known(), out, {"secret": 1})
+
+
+@pytest.mark.parametrize("text", [
+    f"{ASSET}?sp=r&sv=2018-11-09&rscd=attachment",
+    f"{ASSET}?mysig=1&signed=2&jwt_x=3&design=4",
+    f"{ASSET}?sig&x=1",
+    "what is sig=1 without a question?",
+    f"{ASSET}?x=1 and later &sig=2",
+])
+def test_a_link_with_no_signed_field_in_its_query_stays(text):
+    check(text, Known(), text, {})
+
+
+def test_a_signed_query_is_one_mark_also_with_a_secret_handed_in_inside_it():
+    check(f"{ASSET}?token=hunter22&X-Amz-Signature=0a1b2c", Known(secrets=("hunter22",)),
+          f"{ASSET}<secret>", {"secret": 1})
+
+
 def test_a_pmkid_line_is_one_mark_also_with_a_network_name_in_it():
     check(f"[PMKID] AA:BB:CC:DD:EE:FF {A_PMKID} HomeNet", Known(network_names=("HomeNet",)),
           "[PMKID] <hash-line>", {"hash-line": 1})
