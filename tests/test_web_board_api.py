@@ -17,7 +17,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core import backup, firmware_files, flash_core
+from src.core import backup, firmware_files, flash_core, tool_process
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import (
@@ -1036,6 +1036,22 @@ def test_the_limit_on_requests_holds_for_a_cancel(rig):
         r.post("/api/board", port=PORT)
 
     assert r.post("/api/cancel", port=PORT).get_json() == {"error": "rate limited"}
+
+
+def test_a_window_opened_after_another_closed_lets_work_in():
+    """The engine outlives a window that could not open, and the next window is built on it.
+    The first one's close asks the work that comes in to stop: the next one's must not."""
+    engine = Engine()
+    first = Rig(engine)
+    first.close()
+    second = Rig(engine)
+    try:
+        with engine._port_guard(PORT, "board", HELD):
+            asked = tool_process.stop_asked()
+    finally:
+        second.close()
+
+    assert asked is False
 
 
 def test_every_last_event_says_how_the_work_was_stopped(rig):

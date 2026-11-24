@@ -45,6 +45,9 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
              local_only: bool, behind_proxy: bool) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in.
     ``gate_api.asked_here`` says what the two flags mean."""
+    # The engine outlives a window: one that could not show the workspace is closed, and the
+    # next is opened on the same engine. That close asked the work that comes in to stop.
+    engine.let_work_in()
 
     def port_named(data: dict):
         """The port a request names, or the answer that says what is wrong with it."""

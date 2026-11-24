@@ -202,6 +202,20 @@ def test_closing_asks_all_work_to_stop_but_a_write():
                     for port in ("COM1", "COM2", "COM3")] == [True, True, False]
 
 
+def test_work_that_comes_in_while_the_app_closes_is_asked_to_stop_as_it_comes_in():
+    """Closing asked the work that held a port as it began. Work let in a moment later, by a
+    request that was admitted before, ran on, and closing waited up to 15 minutes for it."""
+    engine = FlashEngine()
+
+    engine.cancel_all()
+    with engine._port_guard(PORT, "board", WORK):
+        assert (tool_process.stop_asked(), engine._writing()) == (True, False)
+
+    engine.let_work_in()
+    with engine._port_guard(PORT, "board", WORK):
+        assert tool_process.stop_asked() is False, "the next window's work is let in"
+
+
 class Meanwhile:
     """The engine's lock, with a cancel sent from another thread the next time this thread
     takes the lock (*at* "take"), or the next time it lets it go (*at* "let go")."""

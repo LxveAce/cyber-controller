@@ -558,6 +558,57 @@ def test_close_ends_a_flash_that_has_not_begun_to_write(desktop, monkeypatch, to
     assert (gave[0].stopped, gave[0].wrote, gave[0].not_read) == ("cancelled", False, "cancelled")
 
 
+def closing_the_server(monkeypatch, live):
+    """Close the app the way a shell does, through its server and on a thread of its own, and
+    give the close once it has sent its first stops, with whether it asked the work on the
+    boards to stop."""
+    asked = noted(monkeypatch, live.engine, "cancel_all")
+    begun, begin = threading.Event(), live.server._begin_close
+
+    def begin_close():
+        try:
+            begin()
+        finally:
+            begun.set()
+
+    monkeypatch.setattr(live.server, "_begin_close", begin_close)
+    closing = Closing(live.server)
+    begun.wait(HANG)
+    return closing, bool(asked)
+
+
+def test_a_reading_let_in_just_before_close_is_asked_to_stop_as_it_comes_in(
+        desktop, monkeypatch, tools_that_hang):
+    """A reading whose request was admitted before the close, and that took its port only after
+    the close had asked the work on the boards to stop, ran on, and closing waited for it."""
+    live = desktop()
+    reached, go_on = parked(monkeypatch, live.engine, "board")
+    read, began, asked_to_stop = flash_core.read_board, threading.Event(), []
+
+    def read_board(port, on_line):
+        asked_to_stop.append(tool_process.stop_asked())
+        began.set()
+        return read(port, on_line)
+
+    monkeypatch.setattr(flash_core, "read_board", read_board)
+    answers = []
+    request = threading.Thread(daemon=True, target=lambda: answers.append(
+        live.post("/api/board", {"port": PORT})))
+    request.start()
+    assert reached.wait(HANG)
+
+    closing, _asked = closing_the_server(monkeypatch, live)
+    go_on.set()
+    assert began.wait(HANG)
+
+    assert asked_to_stop == [True], "the reading ran on while the app closed"
+    request.join(HANG)
+    assert closing.finished_within(HANG) and closing.error is None
+    assert (answers[0].get_json()["not_read"], answers[0].get_json()["message"]) == (
+        "cancelled", "Cancelled. The board was not read.")
+    assert not tools_that_hang.is_set(), "a tool was started"
+
+
 def test_close_waits_for_an_erase_that_has_begun(desktop, monkeypatch):
     """Ending a tool that writes or erases can leave a board that does not start."""
     an_esp32_with_4_mb(monkeypatch)
