@@ -214,7 +214,8 @@ def test_ended_armed_holds_through_a_connection_in_which_the_board_said_nothing(
     assert dev.running_when_ended == ("the evil portal",)
 
     dm.open_connection("COM7", owner="devices_tab")
-    dev.apply_arm_state({"state": "safe", **ANSWER})
+    # The portal from before prints from the air: the answer counts once the app sent its stop.
+    dev.apply_arm_state({"state": "safe", "answer": {"stopped": ["the evil portal"]}})
     dm.close_connection("COM7", owner="devices_tab")
     assert dev.armed_when_ended is False
 

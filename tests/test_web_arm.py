@@ -92,6 +92,8 @@ class LxveOS(FakeSerial):
             return [DISARMED]
         if words == ["evilportal", "stop"]:
             return ["evil-portal stopped (0 credential(s) captured)"]
+        if words == ["badble", "stop"]:
+            return ["badble stopped"]
         if words[:1] == ["evilportal"]:
             if self.state != "armed":
                 return [NOT_PERMITTED]
@@ -145,8 +147,10 @@ def ws(monkeypatch, safety_settings):  # noqa: F811
     apps: list = []
     workspace = Arming(monkeypatch, apps)
     # The clock the board's parser reads, handed in: it stands still unless a test moves it.
+    # And no quiet time before a question, unless a test hands one in.
     workspace.board_time = Clock()
     monkeypatch.setattr(lxveos, "time", workspace.board_time)
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
     yield workspace
     if workspace.hub is not None:
         workspace.hub.close()
@@ -998,18 +1002,18 @@ def test_an_attack_seen_start_and_not_stop_keeps_the_lamp_armed_after_a_disarm(w
     ws.start()
     step(ws, "request")
     step(ws, "confirm", code=CODE)
-    board.emit(PORTAL_UP)
+    board.emit(KEYBOARD_UP)
     step(ws, "disarm")
 
     state = safety(ws)
     view = arm_state(ws).get_json()
 
     assert state["armed_boards"] == []
-    assert state["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert state["still_running"] == [{"port": "COM7", "what": ["the BLE keyboard"]}]
     assert state["armed"] is True
     assert view["state"] == "safe"
     assert view["words"].endswith(
-        "The app saw the evil portal start and has not seen it stop.")
+        "The app saw the BLE keyboard start and has not seen it stop.")
 
 
 def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits):
@@ -1017,9 +1021,9 @@ def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits):
     ws.start()
     step(ws, "request")
     step(ws, "confirm", code=CODE)
-    board.emit(PORTAL_UP)
+    board.emit(KEYBOARD_UP)
     step(ws, "disarm")
-    board.emit("evil-portal stopped (2 credential(s) captured)")
+    board.emit("badble stopped")
 
     state = safety(ws)
 
@@ -1082,7 +1086,7 @@ def test_an_attack_running_when_the_connection_ended_is_not_known_when_it_is_bac
     assert state["not_known"] == [not_known(
         "COM7", "ended_running", ENDED_RUNNING + "Stop it from its terminal.",
         what=["the evil portal"])]
-    assert arm_state(ws).get_json()["state"] == "safe"
+    assert arm_state(ws).get_json()["state"] == "", "the portal may still print from the air"
 
 
 def test_several_attacks_running_when_the_connection_ended_are_all_named(ws, waits):
@@ -1512,6 +1516,218 @@ def test_a_line_that_says_armed_is_taken_at_once_from_anywhere(ws, waits, line):
     assert (lamp["armed"], lamp["sure"]) == (True, True)
     assert [(b["port"], b["state"]) for b in lamp["armed_boards"]] == [("COM7", "armed")]
     assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
+
+
+# -- an answer counts only on a quiet line, with nothing running that prints from the air ------
+
+QUIET_S = 1.0
+
+
+@pytest.fixture
+def quiet(ws, monkeypatch):
+    """The time a board must have printed nothing before a question, handed in."""
+    monkeypatch.setattr(lxveos, "QUIET_S", QUIET_S)
+    return QUIET_S
+
+
+def quietly(ws):
+    """The board prints nothing for as long as a question needs before it."""
+    ws.board_time.sleep(QUIET_S)
+
+
+def armed_quietly(ws):
+    quietly(ws)
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+
+def test_an_answer_that_came_while_the_board_was_printing_is_not_taken(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+
+    body = step(ws, "disarm").get_json()
+
+    assert board.wire[-1] == "disarm\n" and board.state == "safe", "the disarm went at once"
+    assert (body["status"], body["answered"], body["arm"]["state"]) == ("sent", True, "armed")
+    assert "words" not in body
+    assert (arm_records(ws)[-1]["answered"], arm_records(ws)[-1]["said"]) == (True, None)
+    assert [(b["port"], b["state"]) for b in safety(ws)["armed_boards"]] == [("COM7", "armed")]
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
+
+
+def test_the_same_answer_asked_again_on_a_quiet_line_is_taken(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+    step(ws, "disarm")
+    quietly(ws)
+
+    body = step(ws, "status").get_json()
+
+    assert body["arm"]["state"] == "safe"
+    assert arm_records(ws)[-1]["said"] == "safe"
+    assert safety(ws)["armed_boards"] == []
+
+
+def test_a_line_just_before_the_quiet_time_is_over_holds_the_answer(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    aired(ws, board, "MyNet")
+    ws.board_time.sleep(QUIET_S - 0.01)
+    step(ws, "disarm")
+    assert arm_state(ws).get_json()["state"] == "armed"
+    aired(ws, board, "MyNet")
+    ws.board_time.sleep(QUIET_S)
+
+    step(ws, "disarm")
+
+    assert arm_state(ws).get_json()["state"] == "safe"
+
+
+def test_a_question_right_after_the_connection_opened_is_not_quiet(ws, waits, quiet):
+    # The app cannot know what the board printed before it connected.
+    ws.lxveos()
+    ws.start()
+
+    step(ws, "status")
+
+    assert arm_state(ws).get_json()["state"] == ""
+    quietly(ws)
+    step(ws, "status")
+    assert arm_state(ws).get_json()["state"] == "safe"
+
+
+def printing(ws, board):
+    """The board printed a line just now, as one that prints without end always has."""
+    board.emit("I (5) wifi: some log line")
+
+
+def test_every_step_goes_at_once_to_a_board_printing_without_end(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    answers = []
+    for name, fields in (("request", {}), ("confirm", {"code": CODE}), ("status", {}),
+                         ("disarm", {})):
+        printing(ws, board)
+        answers.append(step(ws, name, **fields))
+        assert arm_state(ws).get_json()["state"] in ("", "armed"), name
+
+    assert [(a.status_code, a.get_json()["status"]) for a in answers] == [(200, "sent")] * 4
+    assert board.wire == ["arm\n", f"arm {CODE}\n", "arm status\n", "disarm\n"]
+    assert board.state == "safe"
+    lamp = safety(ws)
+    assert lamp["armed"] is True
+    assert [(b["port"], b["state"]) for b in lamp["armed_boards"]] == [("COM7", "armed")]
+
+
+def test_stop_all_sent_on_a_quiet_line_is_answered_line_after_line(ws, waits, quiet):
+    # Each answer comes before the next line is sent: one question after another, the first of
+    # them on a quiet line, is still quiet.
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    ws.board_time.sleep(lxveos.ANSWER_WAIT_S + QUIET_S)
+
+    assert ws.post("/api/broadcast/intent", {"verb": "stop_all"}).status_code == 200
+
+    assert board.wire[-3:] == ["evilportal stop\n", "badble stop\n", "disarm\n"]
+    assert arm_state(ws).get_json()["state"] == "safe"
+
+
+def test_a_line_the_app_sent_that_is_no_question_ends_a_run_of_questions(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    assert ws.post("/api/command", {"port": "COM7", "command": "scan"}).status_code == 200
+    for line in scan_row("MyNet"):
+        board.emit(line)
+
+    step(ws, "disarm")
+
+    assert arm_state(ws).get_json()["state"] == "armed"
+
+
+def test_an_answer_while_the_board_runs_its_portal_is_not_taken(ws, waits):
+    # lxveos_cli.c:2028: a running portal logs what its visitors submit, at any time.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+
+    body = step(ws, "disarm").get_json()
+
+    assert board.wire[-1] == "disarm\n" and board.state == "safe", "the disarm went at once"
+    assert (body["answered"], body["arm"]["state"]) == (True, "armed")
+    assert arm_records(ws)[-1]["said"] is None
+    assert [b["state"] for b in safety(ws)["armed_boards"]] == ["armed"]
+
+
+def test_an_answer_once_the_app_sent_the_portal_its_stop_is_taken(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+    board.silent = True
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+    board.silent = False
+
+    body = step(ws, "status").get_json()
+
+    assert body["arm"]["state"] == "safe"
+    assert arm_records(ws)[-1]["said"] == "safe"
+
+
+def test_a_portal_started_again_after_its_stop_holds_the_answer_again(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    board.silent = True
+    ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
+    board.silent = False
+    board.emit(PORTAL_UP)
+
+    step(ws, "disarm")
+
+    assert arm_state(ws).get_json()["state"] == "armed"
+
+
+def test_a_portal_running_when_the_connection_ended_holds_the_answer_when_it_is_back(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+    closed(ws)
+    ws.connect()
+
+    step(ws, "status")
+
+    assert arm_state(ws).get_json()["state"] == ""
+    assert arm_records(ws)[-1]["said"] is None
+
+
+def test_the_ble_keyboard_running_does_not_hold_an_answer(ws, waits):
+    # Not read that it prints anything a host chose: its component is not among the sources.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(KEYBOARD_UP)
+
+    step(ws, "disarm")
+
+    assert arm_state(ws).get_json()["state"] == "safe"
 
 
 # -- each way the app loses sight of a board ---------------------------------------------------

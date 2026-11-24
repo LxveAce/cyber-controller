@@ -20,8 +20,10 @@ from src.protocols.lxveos import LxveOSProtocol
 
 @pytest.fixture
 def still(monkeypatch):
-    """The clock the board's parser reads, handed in: it does not move."""
+    """The clock the board's parser reads, handed in: it does not move. And no quiet time
+    before a question."""
     monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
 
 # Verbatim COM23 captures (LxveOS 0.1.0-m0, bare_esp32_headless) — as in the protocol tests.
 _STATUS = (

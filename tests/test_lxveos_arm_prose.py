@@ -170,8 +170,11 @@ class _Still:
 
 @pytest.fixture(autouse=True)
 def board_time(monkeypatch):
+    """The parser's clock, handed in, and no quiet time before a question unless a test hands
+    one in."""
     clock = _Still()
     monkeypatch.setattr(lxveos, "time", clock)
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
     return clock
 
 
@@ -313,6 +316,128 @@ def test_a_question_that_was_not_written_after_all_makes_no_answer():
     assert _answer(parser, DISARMED) == {}, "the status asked before is still waiting"
     parser.forget_command("arm status")
     assert _answer(parser, DISARMED) == "unasked"
+
+
+QUIET_S = 1.0
+ROW = "  MyNet                            -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff"
+PORTAL_UP = 'evil-portal up: OPEN AP "x" — captive login at http://192.168.4.1/  (armed)'
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """The time the board must have printed nothing before a question, handed in."""
+    monkeypatch.setattr(lxveos, "QUIET_S", QUIET_S)
+
+
+def test_a_question_after_the_board_printed_nothing_for_the_quiet_time_is_quiet(board_time,
+                                                                                 quiet):
+    parser = LxveOSProtocol()
+    parser.parse_line(ROW)
+    board_time.now += QUIET_S
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {}
+
+
+def test_a_question_sent_while_the_board_was_printing_is_answered_as_printing(board_time,
+                                                                                quiet):
+    parser = LxveOSProtocol()
+    parser.parse_line(ROW)
+    board_time.now += QUIET_S - 0.01
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_a_question_right_after_the_connection_opened_is_not_quiet(board_time, quiet):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S - 0.01
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("safe")) == {"printing": True}
+
+
+def test_questions_one_after_another_keep_the_quiet_of_the_first(board_time, quiet):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S
+    for sent, said in (("evilportal stop", "evil-portal stopped (0 credential(s) captured)"),
+                       ("badble stop", "badble stopped"), ("arm status", ASKED.format("armed"))):
+        parser.note_command(sent)
+        parser.parse_line(said)
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {
+        "stopped": ["the BLE keyboard", "the evil portal", "the karma access point"]}
+
+
+@pytest.mark.parametrize("sent", ["scan", "bridge on", "evilportal MyNet"])
+def test_a_line_the_app_sent_that_is_no_question_ends_a_run_of_questions(board_time, quiet,
+                                                                        sent):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S
+    parser.note_command("arm status")
+    parser.parse_line(ASKED.format("armed"))
+    parser.note_command(sent)
+    parser.parse_line(ROW)
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_a_run_of_questions_ends_with_the_wait_of_its_last_question(board_time, quiet):
+    parser = LxveOSProtocol()
+    board_time.now += QUIET_S
+    parser.note_command("arm status")
+    board_time.now += lxveos.ANSWER_WAIT_S
+    parser.parse_line(ROW)
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {}
+    board_time.now += lxveos.ANSWER_WAIT_S + 0.01
+    parser.parse_line(ROW)
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("safe")) == {"printing": True}
+
+
+def test_a_question_on_a_line_that_was_not_quiet_starts_no_run(board_time, quiet):
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    parser.parse_line(ASKED.format("armed"))
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {"printing": True}
+
+
+def test_the_stops_the_app_sent_on_this_connection_go_with_each_answer():
+    parser = LxveOSProtocol()
+    parser.note_command("badble stop")
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("safe")) == {"stopped": ["the BLE keyboard"]}
+    parser.note_command("evilportal stop")
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {
+        "stopped": ["the BLE keyboard", "the evil portal", "the karma access point"]}
+
+
+def test_a_stop_sent_after_the_question_is_not_with_its_answer():
+    parser = LxveOSProtocol()
+    parser.note_command("arm status")
+    parser.note_command("evilportal stop")
+    assert _answer(parser, ASKED.format("safe")) == {}
+
+
+def test_a_start_seen_after_its_stop_takes_it_out_of_the_stops():
+    parser = LxveOSProtocol()
+    parser.note_command("evilportal stop")
+    parser.parse_line(PORTAL_UP)
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("safe")) == {"stopped": ["the karma access point"]}
+
+
+def test_a_stop_that_was_not_written_after_all_is_not_among_the_stops():
+    parser = LxveOSProtocol()
+    parser.note_command("evilportal stop")
+    parser.note_command("evilportal stop")
+    parser.forget_command("evilportal stop")
+    parser.note_command("arm status")
+    assert _answer(parser, ASKED.format("safe")) == {
+        "stopped": ["the evil portal", "the karma access point"]}
+    parser.forget_command("evilportal stop")
+    parser.note_command("disarm")
+    assert _answer(parser, DISARMED) == {}
 
 
 def test_a_line_about_something_else_carries_no_answer():

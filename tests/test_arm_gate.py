@@ -6,6 +6,7 @@ import pytest
 from src.core import arm_gate, safety
 from src.models import device as device_module
 from src.models.device import Device
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 
 CODE_WORDS = "The code is the number the board printed after arm: 1 to 10 digits."
@@ -195,7 +196,8 @@ def test_can_transmit_is_the_status_lines_tx():
     assert arm_gate.view(dev, now=1.0)["can_transmit"] is None
 
 
-def test_the_view_never_carries_the_code(clock):
+def test_the_view_never_carries_the_code(clock, monkeypatch):
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
     dev, parser = _board(), LxveOSProtocol()
     parser.note_command("arm")
     dev.apply_arm_state(parser.parse_line(

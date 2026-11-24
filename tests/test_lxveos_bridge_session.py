@@ -163,6 +163,7 @@ def test_full_session_through_ingestor_updates_device_state(monkeypatch):
     from src.models.device import Device
 
     monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
     asked = {"LXVEOS/1 arm state=pending token=123456789 window=30": "arm",
              "LXVEOS/1 arm state=armed": "arm 123456789", "LXVEOS/1 arm state=safe": "disarm"}
     dev = Device(port="COM23", firmware="lxveos")

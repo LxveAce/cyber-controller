@@ -121,6 +121,11 @@ class Device:
     #: Attacks seen running when a connection ended, which no line has said stopped since: the
     #: app sees no stop while it is not connected. Not written out.
     running_when_ended: tuple[str, ...] = ()
+    #: Why the board's last answer in this connection was not taken: "" (it was, or none came),
+    #: "printing" (the board printed within the quiet time before it was asked) or "air" (it
+    #: runs something that prints what other devices send, and the app sent it no stop). Not
+    #: written out.
+    not_taken: str = ""
     #: The most recent detector/watchlist alert this device reported (a parsed ``alert`` event's data:
     #: kind + its fields) and a session counter. A LxveOS detector firing (deauth attack, evil twin,
     #: tracker, watchlist hit, ...) would otherwise scroll past in the terminal; these let the device tab
@@ -188,7 +193,8 @@ class Device:
         Returns True if it changed.
         A missing/blank ``state`` is ignored (leaves the prior state intact), so a malformed line can
         never silently clear a live "armed" indicator. A word that would make the app less careful
-        is taken only as the board's answer to the app (an ``answer`` its parser gave it)."""
+        is taken only as the board's answer to the app (an ``answer`` its parser gave it, see
+        :meth:`_doubt`). An answer that is not taken is counted, and why is kept."""
         if not isinstance(data, dict):
             return False
         state = data.get("state")
@@ -196,8 +202,15 @@ class Device:
             return False
         # A name another device chose can carry a whole line of the board's. Such a line costs
         # only care when it makes the app more careful, so only that kind is taken unasked.
-        if self._lowers(state) and data.get("answer") is None:
-            return False
+        if self._lowers(state):
+            doubt = self._doubt(data.get("answer"))
+            if doubt is None:
+                return False
+            if doubt:
+                self.not_taken = doubt
+                self.arm_said += 1
+                return False
+        self.not_taken = ""
         self.arm_state_at = time.monotonic()
         self.arm_said += 1
         window = data.get("window")
@@ -216,6 +229,21 @@ class Device:
         of those leads the app to say the board refuses an attack, or cannot make one."""
         return not (state == "armed"
                     or (state == "pending" and self.arm_state in ("safe", "tx_disabled")))
+
+    def _doubt(self, answer: dict | None) -> str | None:
+        """Why the app does not take *answer*, the board's answer to a question of the app's
+        that would make it less careful: "air" while it is seen to run something that prints
+        what other devices send and the app sent that no stop before the question, "printing"
+        when the board was printing as it was asked, "" when the app takes it. None for a word
+        nobody asked for, which changes nothing."""
+        if answer is None:
+            return None
+        from src.protocols.lxveos import PRINTS_FROM_AIR  # lazy: models stay free of parsers
+        stopped = answer.get("stopped", ())
+        if any(name in PRINTS_FROM_AIR and name not in stopped
+               for name in self.seen_running + self.running_when_ended):
+            return "air"
+        return "printing" if answer.get("printing") else ""
 
     def connection_ended(self) -> None:
         """A connection to the board ended, closed or lost. What the board said of its gate
@@ -236,7 +264,7 @@ class Device:
         self._forget_gate()
 
     def _forget_gate(self) -> None:
-        self.arm_state = ""
+        self.arm_state = self.not_taken = ""
         self.arm_state_at = self.arm_state_since = self.attack_sent_at = None
         self.arm_window_s = None
 

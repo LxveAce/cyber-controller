@@ -9,7 +9,13 @@ from __future__ import annotations
 from src.core import arm_gate
 from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
-from tests.test_lxveos_arm_prose import Asked, _board_after, _fed, board_time  # noqa: F401
+from tests.test_lxveos_arm_prose import (  # noqa: F401
+    LATER,
+    Asked,
+    _board_after,
+    _fed,
+    board_time,
+)
 
 # lxveos_cli.c:2027 (one string in the source, cut here at 100 columns)
 #   printf("evil-portal up: OPEN AP \"%s\" — captive login at http://192.168.4.1/"
@@ -72,16 +78,23 @@ def test_a_refused_or_failed_start_is_no_start():
         assert _seen(line) is None, line
 
 
-def test_a_portal_left_running_after_disarm_is_said():
-    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), Asked("disarm"), DISARMED)
+def test_an_attack_left_running_after_disarm_is_said():
+    dev = _board_after(ARMED, KEYBOARD_UP, Asked("disarm"), DISARMED)
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
-    assert v["state"] == "safe" and v["seen_running"] == ["the evil portal"]
-    assert v["words"] == SAFE + " The app saw the evil portal start and has not seen it stop."
+    assert v["state"] == "safe" and v["seen_running"] == ["the BLE keyboard"]
+    assert v["words"] == SAFE + " The app saw the BLE keyboard start and has not seen it stop."
+
+
+def test_a_disarm_beside_a_running_portal_is_not_taken():
+    # lxveos_cli.c:2028: a running portal logs what its visitors submit, at any time.
+    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), LATER, Asked("disarm"), DISARMED)
+    assert (dev.arm_state, dev.not_taken, dev.seen_running) == (
+        "armed", "air", ("the evil portal",))
 
 
 def test_a_portal_seen_to_stop_is_no_longer_said():
-    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), Asked("disarm"), DISARMED,
-                       PORTAL_STOPPED.format(2))
+    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), PORTAL_STOPPED.format(2),
+                       Asked("disarm"), DISARMED)
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["seen_running"] == [] and v["words"] == SAFE
 
@@ -92,8 +105,9 @@ def test_a_portal_stopped_ends_the_karma_one_too():
 
 
 def test_two_left_running_are_both_said_in_the_order_seen():
+    # The portal's stop was sent, and the board did not answer it.
     dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"), KEYBOARD_UP,
-                       Asked("disarm"), DISARMED)
+                       Asked("evilportal stop"), Asked("disarm"), DISARMED)
     assert dev.seen_running == ("the BLE keyboard", "the evil portal")
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["words"] == (SAFE + " The app saw the BLE keyboard and the evil portal start and has "

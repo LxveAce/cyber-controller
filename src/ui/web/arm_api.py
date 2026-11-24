@@ -153,8 +153,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
             answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
         # What the board said, which is not always what the step asked for: another word can
-        # land in the wait.
-        said = (device.arm_state or None) if answered else None
+        # land in the wait. None for an answer the app did not take.
+        said = (device.arm_state or None) if answered and not device.not_taken else None
         audit("arm_step", user=session.get("user"), port=port, step=step, answered=answered,
               said=said)
         answer = {"status": "sent", "step": step, "answered": answered,

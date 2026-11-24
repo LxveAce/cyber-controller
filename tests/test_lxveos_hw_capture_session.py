@@ -145,6 +145,7 @@ def test_real_boot_to_arm_session_drives_device_state(monkeypatch):
     from src.models.device import Device
 
     monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
     asked = {"LXVEOS/1 arm state=pending token=428913 window=30": "arm",
              "LXVEOS/1 arm state=armed": "arm 428913", "LXVEOS/1 arm state=safe": "disarm"}
 
