@@ -7,5 +7,5 @@
    "message": "Copied to E:\\. The app cannot see whether the board took the file.",
    "done": true, "success": true, "wrote": true, "verified": false, "chip": "",
    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", "release": "",
-   "kept_copy": "", "not_asked": "", "wait_until": ""}
+   "kept_copy": "", "not_asked": "", "wait_until": "", "stopped": ""}
 ]

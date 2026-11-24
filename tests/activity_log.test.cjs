@@ -115,6 +115,11 @@ test('reading a board, backing it up, writing a backup back and erasing each hav
   assert.equal(says('erase', { port: 'COM7' }), 'Started erasing the board on COM7.');
 });
 
+test('asking to stop the work on a board has its words', () => {
+  assert.equal(says('work_cancel', { port: 'COM7', work: '0a1b2c3d' }), 'Asked to stop the work on COM7.');
+  assert.equal(says('work_cancel', { port: 'COM7', work: '' }), 'Asked to stop the work on COM7.');
+});
+
 test('a firmware file that is taken in or deleted has its words', () => {
   assert.equal(says('firmware_file_add', { name: 'marauder.bin', size: 1048576 }),
     'Took the firmware file marauder.bin into the app, 1048576 bytes.');

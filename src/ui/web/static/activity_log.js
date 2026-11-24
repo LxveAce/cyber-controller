@@ -239,6 +239,7 @@
       (d.secret_removed === true ? " A password was left out of this record." : ""),
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
+    work_cancel: d => "Asked to stop the work" + on(d) + ".",
   };
 
   function sent(d, how) {

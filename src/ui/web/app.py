@@ -2601,7 +2601,8 @@ def create_app(
         def flash_thread() -> None:
             if left_alone:
                 progress_cb(0, flash_backends.left_alone(row.backend, left_alone))
-            outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb)
+            outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb,
+                                                 work_id=flash_id)
             if outcome.busy:
                 # The port is held by a flash that is still running. It has its own ending to
                 # come, and every listener on the port would take a final event here for it.
@@ -2637,6 +2638,7 @@ def create_app(
                     "kept_copy": outcome.kept_copy,
                     "not_asked": outcome.not_asked,
                     "wait_until": outcome.wait_until,
+                    "stopped": outcome.stopped,
                 },
             )
 

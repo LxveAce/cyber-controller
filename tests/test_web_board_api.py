@@ -63,7 +63,7 @@ class Engine(FlashEngine):
 
     def __init__(self, **answers):
         super().__init__()
-        self.answers, self.asked = answers, []
+        self.answers, self.asked, self.ids = answers, [], []
 
     def _answer(self, what, progress, *asked):
         self.asked.append((what, *asked))
@@ -75,20 +75,26 @@ class Engine(FlashEngine):
     def board(self, port, progress_callback=None):
         return self._answer("board", None, port)
 
-    def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600):
+    def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600,
+                       work_id=""):
+        self.ids.append(work_id)
         if self.hold is not None:
             self.let_go = self.hold.wait(5)
         if progress_callback:
             progress_callback(37, "Reading from 0x00060000 [==>   ] 37.0% 393216/1048576 bytes...")
         return self._answer("backup", progress_callback, port, label, baud)
 
-    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600):
+    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id=""):
+        self.ids.append(work_id)
         return self._answer("restore", progress_callback, port, name, baud)
 
-    def erase_outcome(self, port, progress_callback=None, *, chip="auto"):
+    def erase_outcome(self, port, progress_callback=None, *, chip="auto", work_id=""):
+        self.ids.append(work_id)
         return self._answer("erase", progress_callback, port, chip)
 
-    def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None):
+    def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None,
+                           work_id=""):
+        self.ids.append(work_id)
         return self._answer("flash-file", progress_callback, port, name, baud, place)
 
 
@@ -293,7 +299,7 @@ def test_a_backup_is_started_and_its_events_say_whose_they_are(rig):
     assert events[0]["percent"] == 37 and "Reading from" in events[0]["message"]
     assert events[-1] == {"port": PORT, "work": which["work"], "percent": 100, "message": "",
                           "done": True, "success": True, "busy": False, "not_read": "",
-                          "chip": "esp32",
+                          "chip": "esp32", "stopped": "",
                           "name": "esp32_20261113_102030.bin", "size": 1048576,
                           "sha256": "ab" * 32, "size_detected": True}
     assert r.engine.asked == [("backup", PORT, "desk " + "x" * 75, 921600)], (
@@ -492,8 +498,8 @@ def test_a_restore_that_is_meant_goes_through(rig):
     assert answer.status_code == 200 and which["status"] == "restore"
     assert events_of(r, "restore_progress")[-1] == {
         "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32", "wrote": True,
-        "verified": True}
+        "success": True, "busy": False, "not_read": "", "chip": "esp32", "stopped": "",
+        "wrote": True, "verified": True}
     assert r.engine.asked == [("restore", PORT, "kept.bin", 921600)]
     assert r.records.made == [("restore", {"user": "admin", "port": PORT, "name": "kept.bin"})]
 
@@ -560,7 +566,8 @@ def test_an_erase_that_is_meant_goes_through(rig):
     assert answer.status_code == 200 and which["status"] == "erase"
     assert events_of(r, "erase_progress")[-1] == {
         "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32c3", "started": True}
+        "success": True, "busy": False, "not_read": "", "chip": "esp32c3", "stopped": "",
+        "started": True}
     assert r.engine.asked == [("erase", PORT, "auto")]
     assert r.records.made == [("erase", {"user": "admin", "port": PORT})]
 
@@ -601,8 +608,8 @@ def test_a_flash_of_a_file_is_started_and_ends_with_the_engines_record(rig):
                                                    "work": which["work"]}
     assert events_of(r, "flash_file_progress")[-1] == {
         "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32s3", "wrote": True,
-        "verified": True}
+        "success": True, "busy": False, "not_read": "", "chip": "esp32s3", "stopped": "",
+        "wrote": True, "verified": True}
     assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
     assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
                                               "place": ""})]
@@ -859,3 +866,146 @@ def test_a_file_is_flashed_at_the_speed_the_person_set(rig, monkeypatch):
     r.close()
 
     assert r.engine.asked == [("flash-file", PORT, "mine.bin", 115200, None)]
+
+
+# -- a cancel -------------------------------------------------------------------------------------
+
+#: The id of the work that holds the port in these tests.
+HELD = "0a1b2c3d"
+
+
+def test_each_piece_of_work_reaches_the_engine_with_the_id_its_events_carry(rig):
+    """The ids were the routes' alone, so nothing could name the work to stop."""
+    kept()
+    mine()
+    r = rig(backup=BackupOutcome(True), restore=RestoreOutcome(True, wrote=True),
+            erase=EraseOutcome(True, started=True), **{"flash-file": FlashOutcome(True)})
+
+    ids = [r.post("/api/backup", port=PORT).get_json()["work"],
+           r.post("/api/restore", port=PORT, name="kept.bin", confirm=True).get_json()["work"],
+           r.post("/api/erase", port=PORT, confirm=True).get_json()["work"],
+           r.post("/api/flash-file", port=PORT, name="mine.bin").get_json()["work"]]
+    r.close()
+
+    assert r.engine.ids == ids
+
+
+def test_work_on_a_port_is_asked_to_stop_and_the_answer_says_only_that(rig):
+    r = rig()
+
+    with r.engine._port_guard(PORT, "backup", HELD):
+        answer = r.post("/api/cancel", port=PORT, work=HELD)
+        asked = r.engine._busy_ports[PORT].stop.is_set()
+
+    assert (answer.status_code, answer.get_json()) == (
+        200, {"cancel_requested": True, "port": PORT, "work": HELD})
+    assert asked
+    assert r.records.made == [("work_cancel", {"user": "admin", "port": PORT, "work": HELD})]
+
+
+def test_work_is_cancelled_by_its_port_alone(rig):
+    r = rig()
+
+    with r.engine._port_guard(PORT, "backup", HELD):
+        answer = r.post("/api/cancel", port=PORT)
+        asked = r.engine._busy_ports[PORT].stop.is_set()
+
+    assert (answer.status_code, answer.get_json()["work"], asked) == (200, "", True)
+
+
+@pytest.mark.parametrize("held", [None, "ffffffff"], ids=["no work", "other work"])
+def test_a_cancel_of_work_that_is_not_running_is_refused_in_words(rig, held):
+    r = rig()
+
+    if held is None:
+        answer = r.post("/api/cancel", port=PORT, work=HELD)
+    else:
+        with r.engine._port_guard(PORT, "backup", held):
+            answer = r.post("/api/cancel", port=PORT, work=HELD)
+            assert not r.engine._busy_ports[PORT].stop.is_set()
+
+    assert (answer.status_code, answer.get_json()) == (409, {
+        "error": "not_running",
+        "message": f"Nothing that can be cancelled is running on {PORT}."})
+    assert r.records.made == []
+
+
+def test_a_write_is_stopped_in_its_middle_only_when_the_request_says_it_is_meant(rig):
+    r = rig()
+
+    with r.engine._port_guard(PORT, "restore", HELD):
+        assert r.engine._writing()
+        refused = r.post("/api/cancel", port=PORT, work=HELD)
+        refused_asked = r.engine._busy_ports[PORT].stop.is_set()
+        meant = r.post("/api/cancel", port=PORT, work=HELD, confirm=True)
+        meant_asked = r.engine._busy_ports[PORT].stop.is_set()
+
+    assert (refused.status_code, refused.get_json()) == (409, {
+        "error": "confirm_required", "what": "cancel",
+        "message": (f"This stops a write on {PORT} in its middle. The board may not start "
+                    "until it is flashed again.")})
+    assert (refused_asked, meant.status_code, meant_asked) == (False, 200, True)
+    assert r.records.made == [("work_cancel", {"user": "admin", "port": PORT, "work": HELD})]
+
+
+def test_a_person_who_turned_the_warnings_off_is_not_asked_before_a_write_is_stopped(
+        rig, monkeypatch):
+    warnings_off(monkeypatch)
+    r = rig()
+
+    with r.engine._port_guard(PORT, "erase", HELD):
+        assert r.engine._writing()
+        answer = r.post("/api/cancel", port=PORT, work=HELD)
+
+    assert answer.status_code == 200
+
+
+def test_a_cancel_is_held_to_what_the_board_routes_are_held_to_but_a_busy_port(rig):
+    r, stranger = rig(), Rig(Engine(), signed_in=False)
+    try:
+        with r.engine._port_guard(PORT, "backup", HELD):
+            missing = r.post("/api/cancel", work=HELD)
+            unknown = r.post("/api/cancel", port="NO-SUCH-PORT-FOR-A-TEST", work=HELD)
+            no_token = r.post("/api/cancel", headers={}, port=PORT, work=HELD)
+            not_signed_in = stranger.post("/api/cancel", port=PORT, work=HELD)
+            asked = r.engine._busy_ports[PORT].stop.is_set()
+    finally:
+        stranger.close()
+
+    assert (missing.status_code, missing.get_json()) == (400, {"error": "port is required"})
+    assert (unknown.status_code, unknown.get_json()) == (
+        400, {"error": "Unknown/unregistered port: NO-SUCH-PORT-FOR-A-TEST"})
+    assert no_token.status_code == 403 and not_signed_in.status_code in (401, 302)
+    assert not asked and r.records.made == []
+
+
+def test_the_limit_on_requests_holds_for_a_cancel(rig):
+    r = rig(board=flash_core.Board("esp32", 4))
+
+    for _ in range(60):
+        r.post("/api/board", port=PORT)
+
+    assert r.post("/api/cancel", port=PORT).get_json() == {"error": "rate limited"}
+
+
+def test_every_last_event_says_how_the_work_was_stopped(rig):
+    message = ("Cancelled. No backup was made. Press the board's reset button before you use it "
+               "again.")
+    r = rig(backup=BackupOutcome(False, message=message, chip="esp32", stopped="cancelled"))
+
+    r.post("/api/backup", port=PORT)
+
+    last = events_of(r, "backup_progress")[-1]
+    assert (last["stopped"], last["message"], last["success"]) == ("cancelled", message, False)
+
+
+def test_a_board_whose_reading_was_cancelled_is_answered_as_not_read(rig):
+    said = "The work was cancelled, so the app ended esptool."
+    r = rig(board=flash_core.Board(None, None, flash_core.CANCELLED, said))
+
+    answer = r.post("/api/board", port=PORT)
+
+    assert answer.get_json() == {
+        "port": PORT, "chip": "", "flash_mb": None, "not_read": "cancelled", "said": said,
+        "message": ("Cancelled. The board was not read. Press the board's reset button before "
+                    "you use it again.")}

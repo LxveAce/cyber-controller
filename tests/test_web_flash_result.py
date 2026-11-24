@@ -109,7 +109,7 @@ def test_a_matching_image_is_still_reported_as_complete():
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
                     "done": True, "success": True, "wrote": True, "verified": False,
                     "chip": "", "choose_from": [], "not_read": "", "mode": "", "try_mode": "",
-                    **NO_RELEASE}
+                    **NO_RELEASE, "stopped": ""}
 
 
 def test_a_failed_write_is_reported_as_failed():
@@ -132,7 +132,8 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
                     "done": True, "success": False, "wrote": False, "verified": False,
                     "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
                                                      {"name": "fw_b.bin", "label": ""}],
-                    "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
+                    "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE,
+                    "stopped": ""}
 
 
 def test_a_refusal_gives_its_reason_and_says_that_nothing_was_written():
@@ -154,7 +155,7 @@ def test_a_board_that_could_not_be_read_sends_back_the_reason():
     assert done == {"port": PORT, "percent": 0, "message": words, "done": True,
                     "success": False, "wrote": False, "verified": False, "chip": "",
                     "choose_from": [], "not_read": "no port", "mode": "", "try_mode": "",
-                    **NO_RELEASE}
+                    **NO_RELEASE, "stopped": ""}
 
 
 def test_a_flash_that_esptool_verified_says_so():
@@ -164,7 +165,8 @@ def test_a_flash_that_esptool_verified_says_so():
 
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
-                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE,
+                    "stopped": ""}
 
 
 def test_a_backend_that_only_answers_no_does_not_say_that_nothing_was_written():
@@ -298,7 +300,8 @@ def test_a_flash_that_ended_well_gives_the_engines_last_word_where_it_has_one():
 
     assert done == {"port": PORT, "percent": 100, "message": words, "done": True,
                     "success": True, "wrote": True, "verified": False, "chip": "",
-                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE}
+                    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE,
+                    "stopped": ""}
 
 
 # -- the mode a flash is asked for -----------------------------------------------------------------
@@ -450,3 +453,32 @@ def test_the_last_event_of_a_flash_with_no_release_says_so_with_nothing_in_the_f
     last = events[-1]
     assert (last["release"], last["kept_copy"], last["not_asked"], last["wait_until"]) == (
         "", "", "", "")
+
+
+# -- a flash that was cancelled -------------------------------------------------------------------
+
+def test_a_flash_that_was_cancelled_says_so_in_its_last_event():
+    cancelled = FlashOutcome(False, message="Cancelled. Nothing was written.", wrote=False,
+                             chip="esp32", stopped="cancelled")
+
+    done = _final_flash_event(_EndsWith(cancelled))
+
+    assert (done["stopped"], done["message"], done["wrote"], done["success"]) == (
+        "cancelled", "Cancelled. Nothing was written.", False, False)
+
+
+class _NotesItsId(_EndsWith):
+    """Notes the id each flash reaches the engine with."""
+
+    def flash_outcome(self, port, profile, progress_callback=None, *, work_id=""):
+        self.work_id = work_id
+        return super().flash_outcome(port, profile, progress_callback, work_id=work_id)
+
+
+def test_a_flash_reaches_the_engine_with_the_id_its_events_carry():
+    """A cancel names a flash by the id its events carry, and the engine knew of none."""
+    engine = _NotesItsId(FlashOutcome(True, wrote=True))
+
+    _events, answered = _flash_events(engine)
+
+    assert engine.work_id == answered["flash"]
