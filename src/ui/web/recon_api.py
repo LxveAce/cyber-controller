@@ -15,6 +15,7 @@ from typing import Any, Callable, ContextManager
 
 from flask import Response, jsonify, request, send_file, session
 
+from src.config import settings as app_settings
 from src.core import safety
 from src.core.recon import builtin_scan, inventory, nmap_command, radio, radio_net
 from src.core.recon import targets as target_parser
@@ -422,7 +423,10 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                 raise _invalid("path", "That file did not answer as Nmap.")
         patch_settings({"recon": {"nmap_path": path}})
         record("recon_nmap_path", path=path)
-        return jsonify(service.engines(path))
+        answer = service.engines(path)
+        if problem := app_settings.problem():
+            answer["problem"] = problem
+        return jsonify(answer)
 
     @app.route("/api/recon/profiles")
     @requires_auth
