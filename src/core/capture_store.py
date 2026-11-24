@@ -209,15 +209,18 @@ class CaptureStore:
         self.save()
         return True
 
-    def take(self, key: str) -> CaptureRecord | None:
-        """Take one capture out of the list, and give it, or None for a key the list does not
-        hold. The list in memory changes and nothing is written: :meth:`save` writes it, so a
-        caller that holds a lock of its own for the removal saves after it lets go."""
+    def take(self, key: str) -> tuple[CaptureRecord, int] | None:
+        """Take one capture out of the list with the saved rows of its other recovered keys,
+        and give it and how many such rows went, or None for a key the list does not hold. The
+        list in memory changes and nothing is written: :meth:`save` writes it, so a caller that
+        holds a lock of its own for the removal saves after it lets go."""
         with self._lock:
             rec = self._captures.pop(key, None)
-        if rec is not None:
-            self.bus.publish("capture.removed", rec.to_dict())
-        return rec
+            if rec is None:
+                return None
+            other_rows = len(self._other_keys.pop(key, []))
+        self.bus.publish("capture.removed", rec.to_dict())
+        return rec, other_rows
 
     def mark_cracked(self, key: str, password: str, detail: str = "", wordlist: str = "", *,
                      password_hex: str = "") -> bool:

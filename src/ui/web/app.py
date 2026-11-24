@@ -1800,9 +1800,10 @@ def create_app(
     @requires_auth
     @requires_csrf
     def api_capture_delete(key: str):
-        """Delete one capture from the list by its key. The record goes and nothing else: a
-        capture file it names is left where it is, since that path came from a device. The
-        capture a crack is running for stays until the crack ends."""
+        """Delete one capture from the list by its key, with the saved rows of its other
+        recovered keys that the list showed on it. The record goes and nothing else: a capture
+        file it names is left where it is, since that path came from a device. The capture a
+        crack is running for stays until the crack ends."""
         with _crack_lock:
             if _crack_run["key"] == key:
                 return jsonify({"error": "That capture is being cracked. Stop the crack, or "
@@ -1810,11 +1811,14 @@ def create_app(
             removed = capture_store.take(key) if capture_store is not None else None
         if removed is None:
             return jsonify({"error": f"There is no capture {key}."}), 404
+        _taken, other_rows = removed
         capture_store.save()
         # A delete that was not saved is back when the app starts again: the answer says so.
         state = capture_store.state()
-        _audit("capture_delete", user=session.get("user"), key=key, saved=state["saved"])
-        return jsonify({"deleted": key, "saved": state["saved"], "problem": state["problem"]})
+        _audit("capture_delete", user=session.get("user"), key=key, other_key_rows=other_rows,
+               saved=state["saved"])
+        return jsonify({"deleted": key, "other_key_rows": other_rows, "saved": state["saved"],
+                        "problem": state["problem"]})
 
     @app.route("/api/captures/export")
     @requires_auth

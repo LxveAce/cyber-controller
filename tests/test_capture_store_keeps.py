@@ -696,6 +696,28 @@ def test_a_second_recovered_key_is_logged_as_one_and_not_as_a_row_that_cannot_be
     assert (store.state()["other_key_rows"], store.state()["unread"]) == (1, 1)
 
 
+def test_a_capture_taken_out_takes_the_rows_of_its_other_keys_and_leaves_what_cannot_be_read(
+        tmp_path):
+    path = tmp_path / "captures.json"
+    first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
+    later = {**first, "password": "made-up-three", "a_field_of_a_later_version": 1}
+    path.write_text(json.dumps([first, {**first, "password": "made-up-two"},
+                                {**first, "password": "made-up-four"}, later,
+                                _capture(2).to_dict()]), encoding="utf-8")
+    store = CaptureStore(persist_path=str(path))
+
+    taken, other_rows = store.take(_capture(1).key)
+    store.save()
+
+    assert (taken.password, other_rows) == ("made-up-one", 2)
+    assert (store.other_keys(_capture(1).key), store.state()["other_key_rows"]) == ([], 0)
+    assert store.take(_capture(2).key)[1] == 0 and store.take(_capture(2).key) is None
+    store.save()
+    again = CaptureStore(persist_path=str(path))
+    assert (again.count, again.state()["other_key_rows"], again.state()["unread"]) == (0, 0, 1)
+    assert json.loads(path.read_text("utf-8")) == [later]
+
+
 def test_the_rows_held_apart_are_read_and_not_changed_by_their_reader(tmp_path):
     path = tmp_path / "captures.json"
     first = _capture(1, crack_status="cracked", password="made-up-one").to_dict()
