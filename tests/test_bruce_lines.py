@@ -8,6 +8,9 @@ prints.
 
 from __future__ import annotations
 
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.target_ingest import TargetIngestor
+from src.protocols import get_protocol
 from src.protocols.bruce import BruceProtocol
 
 
@@ -34,3 +37,94 @@ def test_a_result_line_behind_the_prompt_is_a_result():
     true, false = _parse(["# [CLI] Result: TRUE", "# [CLI] Result: FALSE"])
     assert (true.event_type, true.data["success"]) == ("status", True)
     assert (false.event_type, false.data["success"]) == ("status", False)
+
+
+# The echo of what the app wrote
+
+def test_the_echo_of_a_line_the_app_wrote_is_told():
+    parser = BruceProtocol()
+    parser.note_command("help")
+    assert parser.parse_line("# COMMAND: help").data["noted"] is True
+
+
+def test_the_echo_of_a_line_nobody_noted_is_not_told():
+    parser = BruceProtocol()
+    assert "noted" not in parser.parse_line("# COMMAND: help").data
+    parser.note_command("info")
+    assert "noted" not in parser.parse_line("# COMMAND: help").data
+
+
+def test_a_note_is_for_one_echo():
+    parser = BruceProtocol()
+    parser.note_command("help")
+    assert parser.parse_line("COMMAND: help").data["noted"] is True
+    assert "noted" not in parser.parse_line("# COMMAND: help").data
+
+
+def test_each_note_of_the_same_line_is_for_its_own_echo():
+    parser = BruceProtocol()
+    parser.note_command("info")
+    parser.note_command("info")
+    assert parser.parse_line("COMMAND: info").data["noted"] is True
+    assert parser.parse_line("# COMMAND: info").data["noted"] is True
+    assert "noted" not in parser.parse_line("# COMMAND: info").data
+
+
+def test_taking_a_note_back_leaves_the_ones_before_it():
+    parser = BruceProtocol()
+    parser.note_command("info")
+    parser.note_command("help")
+    parser.note_command("info")
+    parser.forget_command("info")
+    assert parser.parse_line("COMMAND: help").data["noted"] is True
+    assert parser.parse_line("# COMMAND: info").data["noted"] is True
+    assert "noted" not in parser.parse_line("# COMMAND: info").data
+
+
+def test_taking_back_a_line_that_was_not_noted_changes_nothing():
+    parser = BruceProtocol()
+    parser.note_command("info")
+    parser.forget_command("help")
+    assert parser.parse_line("COMMAND: info").data["noted"] is True
+
+
+def test_the_notes_kept_are_the_newest():
+    parser = BruceProtocol()
+    for number in range(20):
+        parser.note_command(f"gpio read {number}")
+    assert "noted" not in parser.parse_line("COMMAND: gpio read 0").data
+    assert parser.parse_line("COMMAND: gpio read 19").data["noted"] is True
+
+
+def test_the_ingestor_tells_the_parser_what_it_is_about_to_write_and_takes_it_back():
+    ingest = TargetIngestor(TargetPool(EventBus()))
+    board = _Board()
+    ingest.attach(board, get_protocol("bruce"))
+    seen = []
+    ingest.add_event_observer(lambda event, port: seen.append(event))
+
+    ingest.note_command_writing(board.port, "help")
+    take_back = ingest.note_command_writing(board.port, "info")
+    take_back()
+    board.feed("COMMAND: help", "COMMAND: info")
+
+    assert [event.data.get("noted") for event in seen] == [True, None]
+
+
+class _Board:
+    """A connection that hands the lines it is given to whoever listens."""
+    port = "COM7"
+
+    def __init__(self):
+        self._cbs = []
+
+    def on_line(self, cb):
+        self._cbs.append(cb)
+
+    def remove_line_callback(self, cb):
+        self._cbs.remove(cb)
+
+    def feed(self, *lines):
+        for line in lines:
+            for cb in list(self._cbs):
+                cb(line)

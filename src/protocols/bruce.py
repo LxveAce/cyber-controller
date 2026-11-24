@@ -26,6 +26,7 @@ Example serial exchange:
 from __future__ import annotations
 
 import re
+import threading
 
 from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
@@ -39,6 +40,10 @@ _RE_COMMAND = re.compile(r"^COMMAND:\s*(.+)$")
 # "[CLI] Result: TRUE" / "[CLI] Result: FALSE" — pass/fail of the last command.
 _RE_CLI_RESULT = re.compile(r"\[CLI\]\s*Result:\s*(TRUE|FALSE)\b", re.IGNORECASE)
 
+# Lines the app wrote that the board has not yet echoed. The board echoes at once, so a note
+# that is older than this many newer ones is not going to be matched.
+_NOTES_KEPT = 8
+
 
 class BruceProtocol(BaseProtocol):
     """Parser and command formatter for Bruce firmware's serial CLI."""
@@ -48,6 +53,40 @@ class BruceProtocol(BaseProtocol):
         return "bruce"
 
     capabilities = frozenset({"badusb", "ble", "ir", "nfc", "rfid", "subghz", "wifi"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        # The sender's thread adds to the list and the reader's thread takes from it.
+        self._noted: list[str] = []
+        self._noted_lock = threading.Lock()
+
+    def note_command(self, command: str) -> None:
+        """The host is about to write *command* to the board.
+
+        The board echoes each line it takes as ``COMMAND: <line>``. A line the app wrote is
+        told from one that a name or a peer put on the port by this note, which is made before
+        the write: the echo can be read before the write returns."""
+        command = command.strip()
+        if command:
+            with self._noted_lock:
+                self._noted = (self._noted + [command])[-_NOTES_KEPT:]
+
+    def forget_command(self, command: str) -> None:
+        """Take back the newest note of *command*: it was not written after all."""
+        command = command.strip()
+        with self._noted_lock:
+            for at in range(len(self._noted) - 1, -1, -1):
+                if self._noted[at] == command:
+                    del self._noted[at]
+                    return
+
+    def _was_noted(self, command: str) -> bool:
+        """Whether the host wrote *command*. The oldest note of it is used up."""
+        with self._noted_lock:
+            if command in self._noted:
+                self._noted.remove(command)
+                return True
+        return False
 
     # ── Parsing ──────────────────────────────────────────────────────
 
@@ -62,11 +101,11 @@ class BruceProtocol(BaseProtocol):
         # Command echo: "COMMAND: <x>".
         m = _RE_COMMAND.match(body)
         if m:
-            return ParsedEvent(
-                event_type="command",
-                data={"command": m.group(1).strip()},
-                raw=line,
-            )
+            command = m.group(1).strip()
+            data = {"command": command}
+            if self._was_noted(command):
+                data["noted"] = True
+            return ParsedEvent(event_type="command", data=data, raw=line)
 
         # Pass/fail result line: "[CLI] Result: TRUE" / "[CLI] Result: FALSE".
         m = _RE_CLI_RESULT.search(body)
