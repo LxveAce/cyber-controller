@@ -62,6 +62,9 @@ ALLOWED = {
         "asyncio stream to the network, never a serial port",
     ("core/log_files.py", "KeptLogHandler._put"):
         "a line of the app's own log, to its log file on disk",
+    ("core/action_resolver.py", "_write_lines"):
+        "DeviceManager.send_interrupt, the manager's own press of Ctrl+C in a run, which admits "
+        "it as send_text admits a line",
 }
 
 

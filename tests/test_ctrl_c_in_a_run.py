@@ -1,0 +1,174 @@
+"""A run of lines that holds presses of Ctrl+C.
+
+A line of a run made only of the key is that many presses, written in one write with nothing
+after them, bound to the connection the run began on. Every other line goes as a line. A press
+that fails is read as a line that fails.
+"""
+from __future__ import annotations
+
+import pytest
+import serial
+
+from src.core.action_resolver import send_held
+from src.core.broadcast import BroadcastVerb
+from src.core.device_manager import CTRL_C
+from src.core.serial_handler import (
+    IncompleteSerialWrite,
+    WriteDisposition,
+    WriteErrorCode,
+    WriteReceipt,
+)
+from src.models.action import ActionCategory, TargetAction
+from src.protocols import get_protocol_module
+from tests.ports import PERSON
+from tests.test_ctrl_c_press import managed, real_connection
+from tests.test_target_action_run import Bench
+from tests.test_web_command_records import intent_record, told
+from tests.test_web_target_actions import (  # noqa: F401
+    _creds,
+    records,
+    safety_settings,
+    with_table,
+    ws,
+)
+
+PRESSES = CTRL_C * 3
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    return Bench(monkeypatch)
+
+
+def held(dm, port, *lines):
+    """Run *lines* on *port* as a person's run, bound to the connection it has now."""
+    return send_held(dm, port, dm.bind(port), lines, PERSON)
+
+
+# -- what is written ---------------------------------------------------------------------------
+
+def test_a_run_of_three_presses_is_one_write_and_goes():
+    conn = real_connection()
+    dm = managed(conn)
+
+    assert held(dm, conn.port, PRESSES) == ("sent", 1, "")
+    assert conn._serial.written == [b"\x03\x03\x03"]
+
+
+def test_a_line_and_then_a_press_go_in_that_order_the_line_with_its_line_end():
+    conn = real_connection()
+    dm = managed(conn, "flipper")
+
+    assert held(dm, conn.port, "subghz rx", PRESSES) == ("sent", 2, "")
+    assert conn._serial.written == [b"subghz rx\r", b"\x03\x03\x03"]
+
+
+def test_a_press_after_a_line_is_held_to_the_connection_the_line_went_to(bench):
+    board = bench.plug()
+    replacement = bench.swap_after_first_line(board)
+
+    outcome = held(bench.dm, "COM3", "stopscan", PRESSES)
+
+    assert outcome == ("partly", 1, (
+        "1 of 2 commands went to COM3. The next was not sent: COM3 is not the connection this "
+        "was started on. The rest were not sent."))
+    assert (board.wire, replacement.wire) == (["stopscan"], [])
+
+
+@pytest.mark.parametrize("line", [CTRL_C + "stopscan", "stopscan" + CTRL_C, CTRL_C + "\r\n",
+                                  CTRL_C + "\x04", CTRL_C * 4],
+                         ids=["before a word", "after a word", "with a line end",
+                              "with another control byte", "four presses"])
+def test_a_line_that_is_not_one_to_three_presses_alone_writes_nothing(line):
+    conn = real_connection()
+    dm = managed(conn)
+
+    outcome, written, _words = held(dm, conn.port, line)
+
+    assert (written, conn._serial.written) == (0, [])
+    assert outcome != "sent"
+
+
+# -- what a failed press is read as ------------------------------------------------------------
+
+def not_written() -> IncompleteSerialWrite:
+    """How the serial layer fails a write of three presses when the port took none of them."""
+    return IncompleteSerialWrite(WriteReceipt(
+        WriteDisposition.DEFINITELY_NOT_WRITTEN, 3, 0, WriteErrorCode.ZERO_WRITE))
+
+
+def flush_failed() -> IncompleteSerialWrite:
+    """The port took the three presses and only the flush after them failed."""
+    return IncompleteSerialWrite(WriteReceipt(
+        WriteDisposition.DELIVERY_UNCERTAIN, 3, 3, WriteErrorCode.FLUSH_ERROR))
+
+
+def timed_out() -> serial.SerialTimeoutException:
+    """pyserial's own write timed out."""
+    error = serial.SerialTimeoutException("Write timeout")
+    error.receipt = WriteReceipt(WriteDisposition.DELIVERY_UNCERTAIN, 3,
+                                 safe_error_code=WriteErrorCode.WRITE_ERROR)
+    return error
+
+
+FAILURES = {
+    "nothing written": (not_written, (
+        "refused", 0, "Serial write did not complete (serial_zero_write)")),
+    "the flush failed": (flush_failed, (
+        "unknown", 0, "The app cannot tell whether command 1 of 1 reached COM3: Serial write "
+        "did not complete (serial_flush_error). Nothing after it was sent.")),
+    "the write timed out": (timed_out, (
+        "unknown", 0, "The app cannot tell whether command 1 of 1 reached COM3: Write timeout. "
+        "Nothing after it was sent.")),
+}
+
+
+@pytest.mark.parametrize("case", FAILURES)
+def test_a_press_whose_write_fails_is_read_as_a_line_that_fails(bench, case):
+    failure, expected = FAILURES[case]
+    board = bench.plug()
+    board.fails(1, failure())
+
+    assert held(bench.dm, "COM3", PRESSES) == expected
+    board.fails(2, failure())
+    assert held(bench.dm, "COM3", "stopscan") == expected
+
+
+# -- what a record and an event of the run hold ------------------------------------------------
+
+def test_a_target_action_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
+        ws, monkeypatch):  # noqa: F811
+    with_table(monkeypatch, TargetAction("Stop", PRESSES, "Stop what runs",
+                                         ActionCategory.UTILITY, pre_commands=["stopscan"]))
+    conn = ws.board()
+    conn.write_bytes = conn.wire.append
+    ws.start()
+    heard = told(ws.bus)
+
+    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
+                                             "action": "Stop", "lines": ["stopscan", PRESSES]})
+
+    assert answer.status_code == 200
+    assert conn.wire == ["stopscan\n", b"\x03\x03\x03"]
+    [record] = records(ws)
+    [executed] = [payload for topic, payload in heard if topic == "action.executed"]
+    assert (record["command"], "secret_removed" in record) == (f"stopscan ; {PRESSES}", False)
+    assert executed["detail"] == f"stopscan ; {PRESSES}"
+
+
+def test_an_intent_of_presses_is_recorded_and_told_with_the_key_as_it_is_sent(
+        ws, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(get_protocol_module("marauder").BROADCAST_CAPABILITIES,
+                        BroadcastVerb.FIND_APS, ((), PRESSES))
+    conn = ws.board()
+    conn.write_bytes = conn.wire.append
+    ws.start()
+    heard = told(ws.bus)
+
+    answer, record = intent_record(ws, "find_aps")
+
+    assert answer.status_code == 200
+    assert conn.wire == [b"\x03\x03\x03"]
+    [executed] = [payload for topic, payload in heard if topic == "action.executed"]
+    assert (record["command"], "secret_removed" in record) == (PRESSES, False)
+    assert executed["command"] == PRESSES

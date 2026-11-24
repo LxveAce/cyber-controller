@@ -22,6 +22,7 @@ from src.core.device_manager import (
 from src.core.drivers import driver_for
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
+from tests import test_serial_writer_inventory as inventory
 from tests.ports import AUTOMATIC, PERSON, identified
 from tests.support.sim_gate import PROMPT
 from tests.test_target_action_run import Bench, Board
@@ -256,3 +257,33 @@ def test_a_driver_with_no_text_channel_presses_nothing_and_logs_as_for_a_line(de
     assert (line, press) == (False, False)
     assert [record.getMessage() for record in caplog.records] == said_for_a_line
     assert len(said_for_a_line) == 1 and board.wire == []
+
+
+# -- the only way the key reaches a port -------------------------------------------------------
+
+#: The writers that put bytes on a port as they are, past the check every line passes.
+AS_THEY_ARE = {"write_bytes", "write_bytes_receipt", "write_bound_bytes_receipt",
+               "send_interrupt", "send_interrupt_receipt"}
+
+
+def test_the_manager_and_its_drivers_write_bytes_as_they_are_in_three_places_only():
+    sites = {(rel, function) for rel, function, _receiver, writer in inventory._sites()
+             if writer in AS_THEY_ARE and rel in inventory.LAYER - {"core/serial_handler.py"}}
+
+    assert sites == {
+        # A framed message to a stream device, which has no command line to type into.
+        ("core/device_manager.py", "DeviceManager.send_bytes"),
+        ("core/drivers/__init__.py", "StreamDriver.deliver_raw"),
+        # The press.
+        ("core/drivers/__init__.py", "TextCliDriver.deliver_interrupt"),
+    }
+
+
+def test_a_press_is_written_only_by_the_manager_and_asked_for_only_by_a_run(monkeypatch):
+    asked = {(rel, function) for rel, function, _receiver, writer in inventory._sites()
+             if writer in {"send_interrupt", "send_interrupt_receipt"}}
+    monkeypatch.setattr(inventory, "WRITERS", {"deliver_interrupt"})
+    written = {(rel, function) for rel, function, _receiver, _writer in inventory._sites()}
+
+    assert asked == {("core/action_resolver.py", "_write_lines")}
+    assert written == {("core/device_manager.py", "DeviceManager.send_interrupt")}

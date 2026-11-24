@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
 from src.core.command_secrets import lines_without_secrets
-from src.core.device_manager import Origin, PortRunning, SendRefused
+from src.core.device_manager import Origin, PortRunning, SendRefused, presses_in
 from src.core.diagnostics import first_word
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
@@ -245,15 +245,19 @@ def _not_written(failure: Exception) -> bool:
 
 def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
                  lines: tuple[str, ...], origin: Origin) -> tuple[int, str, bool]:
-    """Write *lines* to *port* in order, bound to *binding*, until one is not written. Gives
-    how many were, the words of what stopped the rest, and whether the line it stopped at may
-    have reached the board all the same."""
+    """Write *lines* to *port* in order, bound to *binding*, until one is not written. A line
+    made only of ``device_manager.CTRL_C`` is that many presses of the key, and every other
+    line is sent as a line. Gives how many were written, the words of what stopped the rest,
+    and whether the line it stopped at may have reached the board all the same."""
     written = 0
     for line in lines:
         try:
             if written:
                 dm.wait_for_answer(binding)
-            dm.send_text(port, line, origin=origin, bound=binding)
+            if presses := presses_in(line):
+                dm.send_interrupt(port, presses, origin=origin, bound=binding)
+            else:
+                dm.send_text(port, line, origin=origin, bound=binding)
         except SendRefused as refusal:
             return written, str(refusal), False
         except Exception as failure:  # noqa: BLE001 - the run gives its account whatever failed
