@@ -59,7 +59,7 @@ class KeptLogHandler(logging.FileHandler):
                  encoding: Optional[str] = None):
         super().__init__(filename, mode="a", encoding=encoding)
         self.file_bytes, self.files = file_bytes, files
-        self.full = False
+        self.full = self.stream.tell() >= file_bytes and len(self._names()) >= files
         self.not_written = 0
 
     def emit(self, record: logging.LogRecord) -> None:

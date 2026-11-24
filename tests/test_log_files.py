@@ -213,6 +213,48 @@ def test_one_line_not_written_is_said_as_one(folder, handler_in):
         "1 line was not written to a file while the log was full.", line(8)]
 
 
+# -- a start that finds every file full ------------------------------------------------------------
+
+def _every_file_full(folder, last_bytes: int) -> bytes:
+    for n in (1, 2):
+        (folder / f"cc-{n}.log").write_bytes(b"x" * LIMIT)
+    (folder / "cc.log").write_bytes(b"y" * last_bytes)
+    return (folder / "cc.log").read_bytes()
+
+
+@pytest.mark.parametrize("last_bytes", [LIMIT, LIMIT + 120])
+def test_a_start_that_finds_every_file_full_writes_nothing_to_a_file(folder, handler_in,
+                                                                     last_bytes):
+    before = _every_file_full(folder, last_bytes)
+    handler = handler_in(folder, files=3)
+    assert handler.full
+
+    write(handler, 1, 2)
+
+    assert (folder / "cc.log").read_bytes() == before
+    assert names(folder) == ["cc-1.log", "cc-2.log", "cc.log"]
+    assert handler.not_written == 2
+
+
+def test_a_start_whose_last_file_has_room_writes_until_it_is_full(folder, handler_in):
+    _every_file_full(folder, LIMIT - 60)
+    handler = handler_in(folder, files=3)
+    assert not handler.full
+
+    write(handler, 1, 2)
+
+    assert lines_of(folder / "cc.log") == ["y" * (LIMIT - 60) + line(1), FULL]
+    assert handler.full and handler.not_written == 1
+
+
+def test_a_start_with_fewer_files_than_are_kept_is_not_full(folder, handler_in):
+    (folder / "cc-1.log").write_bytes(b"x" * LIMIT)
+    (folder / "cc.log").write_bytes(b"y" * LIMIT)
+    handler = handler_in(folder, files=3)
+
+    assert not handler.full
+
+
 # -- a handler never raises into a caller of logging -----------------------------------------------
 
 def test_a_full_disk_raises_nothing_into_the_caller(folder, handler_in, monkeypatch):

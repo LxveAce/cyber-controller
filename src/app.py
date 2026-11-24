@@ -208,6 +208,8 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
             log.warning("log file %s could not be opened (%s); logging to the console only",
                         log_file, exc)
             return None
+        if fh.full:
+            log.warning(log_files.full_words(fh.files, fh.file_bytes))
         # A file outlives the day it was written on, so its lines carry the date as well.
         fh.setFormatter(LogLineFormatter(_LOG_FORMAT))
         root.addHandler(fh)

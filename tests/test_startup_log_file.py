@@ -315,3 +315,22 @@ def test_the_start_puts_the_recent_log_buffer_on_the_root_logger(root_logger):
     root_logger.removeHandler(ring)
     app._setup_logging("INFO", "")
     assert ring in root_logger.handlers
+
+
+def test_a_start_that_finds_every_log_file_full_says_so_once_and_writes_nothing_to_a_file(
+        root_logger, tmp_path, capsys, monkeypatch):
+    from src.core import log_files
+
+    monkeypatch.setattr(log_files, "FILE_BYTES", 100)
+    monkeypatch.setattr(log_files, "FILES", 2)
+    (tmp_path / "cc-1.log").write_bytes(b"x" * 100)
+    (tmp_path / "cc.log").write_bytes(b"y" * 100)
+
+    handler = app._setup_logging("INFO", str(tmp_path / "cc.log"))
+    logging.getLogger(LINE).warning("a line after the start")
+
+    err = capsys.readouterr().err
+    assert err.count("The log file is full: 2 files of 100 bytes are kept.") == 1
+    assert "a line after the start" in err
+    assert (tmp_path / "cc.log").read_bytes() == b"y" * 100
+    assert handler.not_written == 1
