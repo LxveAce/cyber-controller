@@ -239,3 +239,105 @@ def test_the_list_gives_no_path_of_the_computer(rig):
         for spelled in (str(place), place.as_posix(), json.dumps(str(place))[1:-1]):
             assert spelled not in text
     assert ".json" not in text
+
+
+# -- POST /api/flash asks the row first ---------------------------------------------------------
+
+def _post(rig, **asked):
+    return rig.client.post("/api/flash", json=asked, headers={"X-CSRF-Token": "tok"})
+
+
+def _refused(row):
+    return {"error": row.reason, "why": row.why, "key": row.key}
+
+
+def _one_of_each_why(tools):
+    chosen = {}
+    for row in flash_badges.rows(tools):
+        if row.reason:
+            chosen.setdefault(row.why, row)
+    return chosen
+
+
+def test_a_row_of_each_kind_of_reason_is_refused_with_the_words_of_the_list(monkeypatch):
+    made = _Rig(monkeypatch, _no_tools)
+    try:
+        chosen = _one_of_each_why(_no_tools)
+        assert set(chosen) == {"not published", "source only", "no image", "sd card", "own flow",
+                               "not shown", "your file", "no tool"}
+        for row in chosen.values():
+            answer = _post(made, port=PORT, profile_id=row.name)
+
+            assert answer.status_code == 409, row.name
+            assert answer.get_json() == _refused(row)
+        assert made.nothing_left()
+        assert made.events == []
+    finally:
+        made.close()
+
+
+def test_a_refusal_carries_the_key_of_the_profile_where_it_finds_no_file(rig):
+    row = next(row for row in flash_badges.rows(_all_tools) if row.why == "not published")
+
+    answer = _post(rig, port=PORT, profile_id=row.name)
+
+    assert answer.get_json()["key"] == row.key == "resolver_params.url_sources.raw"
+    assert answer.get_json()["error"] == (
+        "The firmware is not published as a fixed version yet, so there is nothing to download.")
+
+
+def test_a_refused_flash_is_refused_with_its_mode_and_build_named_too(rig):
+    answer = _post(rig, port=PORT, profile_id="RayHunter", mode="full", variant="orbic")
+
+    assert answer.status_code == 409 and answer.get_json()["why"] == "own flow"
+    assert rig.nothing_left()
+
+
+def test_a_flashable_row_goes_through_as_before(rig):
+    answer = _post(rig, port=PORT, profile_id="Bruce")
+    rig.close()
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"status": "flashing", "port": PORT, "profile": "Bruce",
+                                 "flash": answer.get_json()["flash"]}
+    assert rig.engine.flashed == [(PORT, "Bruce")]
+    assert rig.devices.closed == [PORT] and rig.engine.asked == [PORT]
+    assert rig.records.made == [("flash", {"user": "admin", "port": PORT, "profile": "Bruce"})]
+    assert rig.dispatched == [f"flash on {PORT}"]
+    done = [payload for name, payload in rig.events if payload.get("done")]
+    assert len(done) == 1 and done[0]["success"] is True and done[0]["message"] == "Flash complete"
+
+
+def test_the_limit_on_requests_is_still_asked_first(rig, monkeypatch):
+    from src.ui.web import app as webapp
+
+    monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: False)
+
+    answer = _post(rig, port=PORT, profile_id="RayHunter")
+
+    assert answer.status_code == 429 and answer.get_json() == {"error": "rate limited"}
+    assert rig.nothing_left()
+
+
+def test_a_profile_whose_file_went_after_the_start_is_answered_as_before(monkeypatch, tmp_path):
+    (tmp_path / "bruce.json").write_bytes((PROFILES_DIR / "bruce.json").read_bytes())
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        (tmp_path / "bruce.json").unlink()
+
+        answer = _post(made, port=PORT, profile_id="Bruce")
+    finally:
+        made.close()
+
+    assert answer.status_code == 400
+    assert answer.get_json()["error"].startswith("Invalid firmware profile (bruce.json)")
+    assert made.engine.flashed == [] and made.records.made == []
+
+
+def test_a_name_that_is_no_profile_is_still_unknown(rig):
+    answer = _post(rig, port=PORT, profile_id="No Such Firmware")
+
+    assert answer.status_code == 404
+    assert answer.get_json() == {"error": "Unknown profile: No Such Firmware"}
+    assert rig.nothing_left()

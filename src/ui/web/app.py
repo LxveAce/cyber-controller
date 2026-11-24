@@ -2498,6 +2498,12 @@ def create_app(
         profile_path = profiles.get(profile_name)
         if not profile_path:
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
+        # What the list does not offer is refused in the list's own words, so the page and a
+        # script read the same reason. A profile whose file left the folder after the app started
+        # has no row, and loading it below says so.
+        row = next((row for row in flash_badges.rows() if row.name == profile_name), None)
+        if row is not None and row.reason:
+            return jsonify({"error": row.reason, "why": row.why, "key": row.key}), 409
 
         try:
             profile = flash_engine.load_profile(profile_path)
