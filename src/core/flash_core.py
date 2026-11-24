@@ -68,7 +68,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from src.core import downloads, kept_files, profile_loader, tool_process
+from src.core import downloads, kept_files, profile_loader, releases, tool_process
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -1239,18 +1239,10 @@ def read_partition_table(port: str, chip: str, on_line: Line, folder: str) -> Op
 
 
 def _github_latest(api_url: str) -> Tuple[str, List[Dict]]:
-    """GET a GitHub /releases/latest API URL and return (tag, raw_assets_list)."""
-    data = json.loads(_http_get(api_url).decode("utf-8"))
-    if not isinstance(data, dict):
-        # /releases (plural) returns a JSON list; a single release must be an object. Fail
-        # honestly instead of crashing later with an opaque 'list' has no attribute 'get'.
-        raise ValueError(
-            f"expected a single release object but {api_url} returned a "
-            f"{type(data).__name__}; the api_url likely points at /releases (a list) "
-            "instead of /releases/latest or /releases/tags/<tag>"
-        )
-    tag = data.get("tag_name", "latest")
-    return tag, data.get("assets", [])
+    """GitHub's latest release at the /releases/latest API URL *api_url*, as (tag, raw assets),
+    through what is kept of GitHub's answers (``releases.latest``)."""
+    answer = releases.latest(api_url, lambda: _http_get(api_url))
+    return answer.tag, answer.assets
 
 
 # --------------------------------------------------------------------------- #

@@ -46,6 +46,7 @@ from src.core import (
     kept_files,
     profile_loader,
     qflipper_tool,
+    releases,
     tool_process,
 )
 
@@ -1719,7 +1720,9 @@ class FlashEngine:
             return [], ""
         core = flash_core.get_profile(core_id)
         try:
-            _tag, assets = core.latest_release()
+            # A picker takes the answer GitHub gave a few minutes ago. A flash asks again.
+            with releases.asking(releases.PICKER_SECONDS):
+                _tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
             return [], f"The list of builds could not be fetched ({exc})."
