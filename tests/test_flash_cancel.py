@@ -919,13 +919,15 @@ def test_an_erase_that_was_cancelled_after_its_line_is_not_called_cancelled(monk
     assert esptool.said[-1] == (0, message)
 
 
-def test_an_app_whose_table_read_was_cancelled_was_not_written(monkeypatch):
+@pytest.mark.parametrize("gone", [True, False], ids=["seen gone", "not seen gone"])
+def test_an_app_whose_table_read_was_cancelled_was_not_written(monkeypatch, gone):
+    """A read of the board's table writes nothing, also where the app did not see it end."""
     app = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
-    esptool = Esptool(monkeypatch, (READ, 0), ([], WHILE_IT_RUNS))
+    esptool = Esptool(monkeypatch, (READ, 0), ([], WHILE_IT_RUNS), gone=gone)
 
     outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress)
 
-    message = f"{CANCELLED} {RESET}"
+    message = f"{CANCELLED}{'' if gone else ' ' + tool_process.NOT_SEEN_GONE} {RESET}"
     assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32",
                                    stopped="cancelled")
     assert len(esptool.ran) == 2, "nothing is written after the table"
@@ -1142,18 +1144,21 @@ NOT_GONE = (f"A tool the app ended on {PORT} has not gone yet and may still hold
 
 def a_reading_the_app_ends(monkeypatch, engine, cut: str):
     """Read the board on the port with a tool that waits, and have the app end it: the work is
-    cancelled once the tool has printed, or the limit on silence is none at all."""
+    cancelled once the tool has printed, the limit on silence is none at all, or what reads
+    the tool's lines fails on one."""
     if cut == "silent":
         monkeypatch.setattr(tool_process, "TOOL_SILENCE", 0)
 
     def progress(percent, message):
         if message == "Connecting..." and cut == "cancelled":
             engine.cancel(PORT)
+        if message == "Connecting..." and cut == "what read it failed":
+            raise RuntimeError("the page went away")
 
     return within(lambda: engine.board(PORT, progress))
 
 
-@pytest.mark.parametrize("cut", ["cancelled", "silent"])
+@pytest.mark.parametrize("cut", ["cancelled", "silent", "what read it failed"])
 def test_a_port_whose_tool_was_not_seen_to_end_stays_busy_until_it_is(monkeypatch,
                                                                      writing_tool, cut):
     """The port was let go of as the work ended, while the tool the app ended and could not see
@@ -1167,10 +1172,14 @@ def test_a_port_whose_tool_was_not_seen_to_end_stays_busy_until_it_is(monkeypatc
 
     board = a_reading_the_app_ends(monkeypatch, engine, cut)
 
-    assert board.why == cut.replace("silent", "ended")
+    assert board.chip is None
     assert engine.is_port_busy(PORT) and engine.active_ports() == [PORT]
-    refused = engine.backup_outcome(PORT)
+    refused, said = engine.backup_outcome(PORT), []
     assert (refused.ok, refused.busy, refused.message) == (False, True, NOT_GONE)
+    assert engine.board(PORT, lambda percent, message: said.append(message)) is None
+    assert engine.flash_outcome(PORT, FirmwareProfile(chip="esp32"),
+                                lambda percent, message: said.append(message)).busy
+    assert said == [NOT_GONE, NOT_GONE]
     assert engine.tool_not_gone(PORT) == NOT_GONE
     assert engine.cancel(PORT) == "not running", "no work runs on the port"
 
@@ -1179,6 +1188,42 @@ def test_a_port_whose_tool_was_not_seen_to_end_stays_busy_until_it_is(monkeypatc
         tool.wait(HANG)
     assert not engine.is_port_busy(PORT) and engine.active_ports() == []
     assert engine.tool_not_gone(PORT) == ""
+
+
+class Tree:
+    """What the runner leaves of a tool the app ended and did not see gone."""
+
+    def __init__(self, gone: bool):
+        self.is_gone, self.closed = gone, False
+
+    def gone(self) -> bool:
+        return self.is_gone
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_a_port_is_let_go_of_once_every_tool_left_on_it_is_seen_gone():
+    engine = FlashEngine()
+    first, second = Tree(gone=True), Tree(gone=False)
+    with engine._port_guard(PORT, "backup", WORK):
+        engine._busy_ports[PORT].held.extend([first, second])
+
+    assert engine.active_ports() == [PORT] and engine.is_port_busy(PORT) and not first.closed
+    second.is_gone = True
+    assert engine.active_ports() == [] and (first.closed, second.closed) == (True, True)
+    assert not engine.is_port_busy(PORT)
+
+
+def test_new_work_on_a_port_that_work_holds_is_refused_as_busy():
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "backup", WORK):
+        refused = engine.backup_outcome(PORT)
+        said = engine.tool_not_gone(PORT)
+
+    assert (refused.busy, refused.message, said) == (
+        True, f"Port {PORT} is busy with another flash/backup/erase. No backup was made.", "")
 
 
 def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):
@@ -1201,10 +1246,16 @@ def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch,
 def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tmp_path, code,
                                                                  record):
     """Only the runner's own answer is a cancel: on Linux and macOS an interrupt ends a tool
-    with the same number."""
+    with the same number. The runner says that it ended the tool, as it does."""
     (tmp_path / "fw.dfu").write_bytes(dfuse_file())
+
+    def run_stream(argv, on_line):
+        if code is tool_process.CANCELLED:
+            return tool_process.ended_cancelled(on_line, "dfu-util.exe")
+        return code
+
     monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "C:/tools/dfu-util.exe")
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: code)
+    monkeypatch.setattr(flash_core, "_run_stream", run_stream)
     said = []
 
     outcome = FlashEngine().flash_outcome(

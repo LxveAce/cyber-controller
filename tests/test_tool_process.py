@@ -75,16 +75,17 @@ def still_running(pids) -> list:
 
 
 def left_running(mark: str) -> list:
-    """The processes this test started whose command has *mark* in it, that still run once the
-    system's own wait on each returned."""
+    """The processes this test started whose command has *mark* in it. Only for a tool the
+    runner could not hold: the runner ends it and waits for it by the system's own wait, so
+    one that is still there was not ended, and a wait here would last the whole guard."""
     found = []
     for process in psutil.Process().children(recursive=True):
         try:
-            if mark in " ".join(process.cmdline()):
+            if mark in " ".join(process.cmdline()) and running(process.pid):
                 found.append(process)
         except psutil.Error:
             pass
-    return [process for process, runs in zip(found, still_running(p.pid for p in found)) if runs]
+    return found
 
 
 def started(lines) -> list:
@@ -635,9 +636,12 @@ def for_work(stop: threading.Event, call):
     return made
 
 
-def test_a_tool_and_its_child_are_ended_at_the_next_look_once_the_work_is_cancelled(bounded):
+def test_a_tool_and_its_child_are_ended_at_the_next_look_once_the_work_is_cancelled(bounded,
+                                                                                    cut_after):
     """Nothing could stop the work on a port: the runner ended a tool only when it was silent
-    or what read it raised, and a tool that hangs prints nothing to read."""
+    or what read it raised, and a tool that hangs prints nothing to read. A runner that does
+    not look at the stop ends the tool for its silence at its next look, and does not wait."""
+    cut_after(r"started \d+ \d+\n")
     stop = threading.Event()
 
     def on_line(line: str) -> None:
@@ -654,7 +658,9 @@ def test_a_tool_and_its_child_are_ended_at_the_next_look_once_the_work_is_cancel
 
 
 def test_a_tool_that_prints_without_a_pause_is_ended_too(bounded):
-    """A tool that never stops printing never leaves the runner with nothing to read."""
+    """A tool that does not stop printing never leaves the runner with nothing to read. This
+    one prints far more than a pipe holds, so it is still printing at the runner's next look,
+    and then it ends by itself: a runner that does not look ends with its code."""
     stop = threading.Event()
 
     def on_line(line: str) -> None:
@@ -662,7 +668,7 @@ def test_a_tool_that_prints_without_a_pause_is_ended_too(bounded):
         if line.startswith("started "):
             stop.set()
 
-    prints = "while True: print('Writing at 0x00010000... (3 %)', flush=True)"
+    prints = "for _ in range(100000): print('Writing at 0x00010000... (3 %)', flush=True)"
     code = bounded(for_work(stop, lambda: flash_core._run_stream(starts_a_child(prints),
                                                                  on_line)))
 
@@ -716,6 +722,31 @@ def test_a_line_in_the_pipe_when_the_cancel_is_seen_is_passed_on(monkeypatch):
     assert (lines, cut) == (["Erasing flash (this may take a while)..."], tool_process.CANCELLED)
 
 
+def test_a_tool_the_app_could_not_see_end_is_read_for_a_moment_at_most(monkeypatch):
+    """A tool the app ended and did not see gone may go on printing. What it prints then is
+    read for ``LEFT_OPEN`` seconds of the runner's clock, and the run does not wait on it."""
+    clock, reads = Clock(), []
+
+    def bytes_from(output):
+        reads.append(clock.now)
+        assert len(reads) < 100, "the pipe of a tool the app ended is read without end"
+        clock.now += 0.25
+        return b"Writing at 0x00001000... (3 %)\n"
+
+    monkeypatch.setattr(tool_process, "time", clock)
+    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    stop = threading.Event()
+    stop.set()
+    printing = SimpleNamespace(output=None, gone=lambda: False, end=lambda: False,
+                               process=SimpleNamespace(poll=lambda: None))
+    lines: list = []
+
+    with tool_process.for_work(stop):
+        cut, gone = tool_process._pass_on(printing, lines.append, tool_process.TOOL_SILENCE)
+
+    assert (cut, gone, len(lines)) == (tool_process.CANCELLED, False, tool_process.LEFT_OPEN / 0.25)
+
+
 @pytest.mark.parametrize("cut", ["cancelled", "silent"])
 def test_what_a_tool_printed_before_the_app_ended_it_is_read_to_its_last_line(
         bounded, monkeypatch, clock, cut):
@@ -751,8 +782,9 @@ def test_what_a_tool_printed_before_the_app_ended_it_is_read_to_its_last_line(
 
 
 def test_a_cancelled_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_maybe(
-        bounded, monkeypatch):
-    monkeypatch.setattr(tool_process, "GONE_WAIT", 0.2)
+        bounded, monkeypatch, cut_after):
+    cut_after(r"started \d+ \d+\n")
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
     monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
     stop = threading.Event()
 
