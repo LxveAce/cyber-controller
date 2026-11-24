@@ -22,6 +22,7 @@ from src.core.device_manager import (
 from src.core.drivers import driver_for
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.models.device import Device
+from tests import test_node_link as node_link
 from tests import test_serial_writer_inventory as inventory
 from tests.ports import AUTOMATIC, PERSON, identified
 from tests.support.sim_gate import PROMPT
@@ -246,6 +247,21 @@ def test_a_press_bound_to_the_connection_it_started_on_goes(bench):
     bench.dm.send_interrupt(board.port, 1, origin=AUTOMATIC, bound=bench.dm.bind(board.port))
 
     assert board.wire == [b"\x03"]
+
+
+def test_a_press_to_a_node_is_one_sealed_frame_its_node_opens_to_the_presses():
+    host, host_gateway, node, node_gateway = node_link._pair()
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.attach_connection(Device(port=host.port, firmware="marauder"), host)
+    heard = []
+    node.on_line(heard.append)
+
+    dm.send_interrupt(host.port, 3, origin=PERSON)
+
+    [frame] = host_gateway.sent
+    assert CTRL_C not in frame
+    node_link.pump(host_gateway, node_gateway)
+    assert heard == [CTRL_C * 3]
 
 
 def test_a_press_tells_no_listener_of_a_command(bench):
