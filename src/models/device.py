@@ -169,15 +169,13 @@ class Device:
             if key in data and self.telemetry.get(key) != data[key]:
                 self.telemetry[key] = data[key]
                 changed = True
-        # Route the status line's authoritative arm= through apply_arm_state. A firmware that
-        # disarms WITHOUT a disarm event (watchdog reboot, brown-out, auto-timeout) must not
-        # leave CC stale-"armed" — that keeps the Operate console TX buttons and the _send
-        # gate OPEN on a device the firmware reports SAFE. apply_arm_state validates and is
-        # forward-compat, and ignores a blank value, so an `info` block with no arm= never
-        # clears a live armed state. Fail-safe: a pre-arm status racing an arm event at worst
-        # shows a spurious SAFE, self-cleared next poll (TX briefly OFF, never wrongly ON).
+        # Route the status line's arm= through apply_arm_state, so a firmware that disarms
+        # WITHOUT a disarm event (watchdog reboot, brown-out, auto-timeout) is read SAFE once
+        # it says so in answer to the app. apply_arm_state validates and is forward-compat, and
+        # ignores a blank value, so an `info` block with no arm= never clears a live armed state.
         if data.get("arm"):
-            changed = self.apply_arm_state({"state": data["arm"]}) or changed
+            changed = self.apply_arm_state(
+                {"state": data["arm"], "answer": data.get("answer")}) or changed
         return changed
 
     #: Arm-state tokens a firmware may report (LxveOS EVENT-PROTOCOL `arm` event `state=`). Any other
@@ -189,11 +187,16 @@ class Device:
         state string so the device tab can show a prominent ARM/SAFE lamp, and when it was said.
         Returns True if it changed.
         A missing/blank ``state`` is ignored (leaves the prior state intact), so a malformed line can
-        never silently clear a live "armed" indicator."""
+        never silently clear a live "armed" indicator. A word that would make the app less careful
+        is taken only as the board's answer to the app (an ``answer`` its parser gave it)."""
         if not isinstance(data, dict):
             return False
         state = data.get("state")
         if not isinstance(state, str) or not state:
+            return False
+        # A name another device chose can carry a whole line of the board's. Such a line costs
+        # only care when it makes the app more careful, so only that kind is taken unasked.
+        if self._lowers(state) and data.get("answer") is None:
             return False
         self.arm_state_at = time.monotonic()
         self.arm_said += 1
@@ -206,6 +209,13 @@ class Device:
             return False
         self.arm_state = state
         return True
+
+    def _lowers(self, state: str) -> bool:
+        """Whether the word *state* would make the app less careful than the board's last word:
+        any word but armed, and waiting for a code but after not armed or cannot transmit. Each
+        of those leads the app to say the board refuses an attack, or cannot make one."""
+        return not (state == "armed"
+                    or (state == "pending" and self.arm_state in ("safe", "tx_disabled")))
 
     def connection_ended(self) -> None:
         """A connection to the board ended, closed or lost. What the board said of its gate

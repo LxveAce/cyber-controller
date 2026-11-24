@@ -13,6 +13,9 @@ event surface grows, extend this session so the contract stays covered end to en
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 
 # One realistic `bridge on` session, verbatim in the firmware's line shapes. Blank/prompt lines are included
@@ -151,19 +154,25 @@ class _CountingPool:
         self.added.append(target)
 
 
-def test_full_session_through_ingestor_updates_device_state():
+def test_full_session_through_ingestor_updates_device_state(monkeypatch):
     """End to end: the whole session -> a real TargetIngestor (Device + pool).
     Assert the Device state matches what the board reported; unit tests cover each hop alone.
-    This proves they compose."""
+    This proves they compose. The arm flow's lines answer what the app sent: a word that would
+    make the app less careful is taken only so."""
     from src.core.target_ingest import TargetIngestor
     from src.models.device import Device
 
+    monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    asked = {"LXVEOS/1 arm state=pending token=123456789 window=30": "arm",
+             "LXVEOS/1 arm state=armed": "arm 123456789", "LXVEOS/1 arm state=safe": "disarm"}
     dev = Device(port="COM23", firmware="lxveos")
     pool = _CountingPool()
     ingest = TargetIngestor(pool=pool, devices=_FakeDM({"COM23": dev}))
     conn = _FakeConn("COM23")
     ingest.attach(conn, LxveOSProtocol())
     for ln in _SESSION:
+        if ln in asked:
+            ingest.note_command_writing("COM23", asked[ln])
         conn.feed(ln)
 
     # device_info (status line): runtime capabilities + identity telemetry landed on the Device

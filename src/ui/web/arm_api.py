@@ -24,11 +24,11 @@ from flask import jsonify, request, session
 from src.core import arm_gate
 from src.core.device_manager import Origin, PortGated, SendRefused
 from src.protocols import resolve_protocol_name
+from src.protocols.lxveos import ANSWER_WAIT_S
 
 log = logging.getLogger(__name__)
 
-#: How long a step waits for the board to say its state, and how often it looks.
-ANSWER_WAIT_S = 1.5
+#: How often a step looks whether the board said its state, within ``ANSWER_WAIT_S``.
 LOOK_EVERY_S = 0.05
 
 STEP = "step must be one of: " + ", ".join(arm_gate.STEPS)

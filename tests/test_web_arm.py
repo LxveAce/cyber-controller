@@ -6,6 +6,7 @@ each line with the firmware's own line, as ``lxveos_cli.c`` prints it with the b
 from __future__ import annotations
 
 import logging
+import re
 import threading
 
 import pytest
@@ -17,6 +18,7 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.safety import lab_only_warning_text
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
+from src.protocols import lxveos
 from src.ui.web import arm_api
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
@@ -40,11 +42,13 @@ NOT_PERMITTED = "offensive TX not permitted — run 'arm' first (this is an offe
 class LxveOS(FakeSerial):
     """An LxveOS board with its terms accepted and the bridge off. It keeps its gate as
     ``lxveos_arm.c`` does, without the clock, and prints what ``lxveos_cli.c`` prints. A silent
-    board prints nothing."""
+    board prints nothing. A build without TX answers every arm command with its two lines, and
+    its gate stays safe (lxveos_cli.c:1871-1877)."""
 
     def __init__(self, port, line_ending="\n", silent=False):
         super().__init__(port, line_ending)
         self.state = "safe"
+        self.tx = True
         self.silent = silent
         self.watchers: list = []
 
@@ -66,6 +70,10 @@ class LxveOS(FakeSerial):
 
     def answer(self, text):
         words = text.split()
+        if words == ["status"]:
+            return [STATUS.format(self.state).replace("tx=1", f"tx={int(self.tx)}")]
+        if words[:1] == ["arm"] and not self.tx:
+            return [TX_OFF, "recon/defense ops need no arming; they run as usual."]
         if words == ["arm"] and self.state == "armed":
             return [ALREADY_ARMED]
         if words == ["arm"]:
@@ -136,6 +144,9 @@ class Arming(Workspace):
 def ws(monkeypatch, safety_settings):  # noqa: F811
     apps: list = []
     workspace = Arming(monkeypatch, apps)
+    # The clock the board's parser reads, handed in: it stands still unless a test moves it.
+    workspace.board_time = Clock()
+    monkeypatch.setattr(lxveos, "time", workspace.board_time)
     yield workspace
     if workspace.hub is not None:
         workspace.hub.close()
@@ -151,10 +162,10 @@ def arm_state(ws, port="COM7"):
 
 # -- what the board last said ------------------------------------------------------------------
 
-def test_the_arm_state_is_what_the_board_last_said_in_words(ws):
-    board = ws.lxveos()
+def test_the_arm_state_is_what_the_board_last_said_in_words(ws, waits):
+    ws.lxveos()
     ws.start()
-    board.emit("arm state: safe")
+    step(ws, "status")
 
     answer = arm_state(ws)
 
@@ -849,11 +860,12 @@ def test_a_board_disarmed_again_leaves_the_lamp(ws, waits):
     assert (state["armed"], state["armed_boards"]) == (False, [])
 
 
-@pytest.mark.parametrize("said", ["safe", "tx_disabled"])
-def test_a_board_that_says_it_is_safe_or_cannot_transmit_is_not_named(ws, said):
+@pytest.mark.parametrize("tx", [True, False])
+def test_a_board_that_says_it_is_safe_or_cannot_transmit_is_not_named(ws, waits, tx):
     board = ws.lxveos()
     ws.start()
-    board.emit(f"arm state: {said}")
+    board.tx = tx
+    step(ws, "status")
 
     state = safety(ws)
 
@@ -881,11 +893,17 @@ STATUS = ("LXVEOS/1 status board=bare_esp32_headless chip=esp32 ui=headless fw=0
           "panel=none caps=0x007 ops=12/3/6 ops_attach=0 heap=184988 arm={} tx=1")
 
 
+def asked_status(ws, said, port="COM7"):
+    """The person types status in the terminal of *port*, and the board says *said* in it."""
+    ws.stand_ins[port].state = said
+    assert ws.post("/api/command", {"port": port, "command": "status"}).status_code == 200
+
+
 def test_a_board_that_said_a_word_the_app_does_not_know_is_not_known(ws):
     # lxveos_arm.c:44: the firmware's own word for a state it cannot name.
-    board = ws.lxveos()
+    ws.lxveos()
     ws.start()
-    board.emit(STATUS.format("?"))
+    asked_status(ws, "?")
 
     state = safety(ws)
 
@@ -1151,7 +1169,7 @@ def told(ws, monkeypatch):
     return events
 
 
-def test_a_board_s_word_that_moves_the_lamp_tells_the_page_once(ws, told):
+def test_a_board_s_word_that_moves_the_lamp_tells_the_page_once(ws, told, waits):
     board = ws.lxveos()
     told.clear()
 
@@ -1160,13 +1178,13 @@ def test_a_board_s_word_that_moves_the_lamp_tells_the_page_once(ws, told):
     board.emit("arm state: armed")
     board.emit(STATUS.format("armed"))
     assert told == ["safety_changed"], "a word said again moves nothing"
-    board.emit(DISARMED)
+    step(ws, "disarm")
     assert told == ["safety_changed"] * 2
 
 
-def test_an_attack_seen_start_or_stop_tells_the_page(ws, told):
+def test_an_attack_seen_start_or_stop_tells_the_page(ws, told, waits):
     board = ws.lxveos()
-    board.emit("arm state: safe")
+    step(ws, "status")
     told.clear()
 
     board.emit(PORTAL_UP)
@@ -1175,9 +1193,9 @@ def test_an_attack_seen_start_or_stop_tells_the_page(ws, told):
     assert told == ["safety_changed"] * 2
 
 
-def test_a_board_that_started_again_tells_the_page(ws, told):
+def test_a_board_that_started_again_tells_the_page(ws, told, waits):
     board = ws.lxveos()
-    board.emit("arm state: safe")
+    step(ws, "status")
     told.clear()
 
     board.emit(STARTED)
@@ -1208,9 +1226,9 @@ def test_a_step_that_moves_the_lamp_tells_the_page(ws, told, waits):
     assert told == ["safety_changed"]
 
 
-def test_a_status_line_that_moves_the_lamp_tells_the_page(ws, told):
+def test_a_status_line_that_moves_the_lamp_tells_the_page(ws, told, waits):
     board = ws.lxveos()
-    board.emit("arm state: safe")
+    step(ws, "status")
     told.clear()
 
     board.emit(STATUS.format("armed"))
@@ -1218,21 +1236,22 @@ def test_a_status_line_that_moves_the_lamp_tells_the_page(ws, told):
     assert told == ["safety_changed"]
 
 
-def test_ages_alone_tell_the_page_nothing(ws, told):
-    com7, com8 = ws.lxveos("COM7"), ws.lxveos("COM8")
+def test_ages_alone_tell_the_page_nothing(ws, told, waits):
+    com7 = ws.lxveos("COM7")
+    ws.lxveos("COM8")
     com7.emit("arm state: armed")
-    com8.emit("arm state: safe")
+    step(ws, "status", port="COM8")
     told.clear()
     ws.dm.get_device("COM7").arm_state_at -= 10.0
 
-    com8.emit("arm state: safe")
+    step(ws, "status", port="COM8")
 
     assert told == []
 
 
-def test_a_line_that_says_nothing_of_the_gate_tells_the_page_nothing(ws, told):
+def test_a_line_that_says_nothing_of_the_gate_tells_the_page_nothing(ws, told, waits):
     board = ws.lxveos()
-    board.emit("arm state: safe")
+    step(ws, "status")
     told.clear()
 
     board.emit("scan done")
@@ -1328,9 +1347,9 @@ def test_an_attack_to_a_board_that_said_nothing_of_its_gate_says_the_app_does_no
 
 
 def test_an_attack_to_a_board_that_said_a_word_the_app_does_not_know_says_so(ws):
-    board = ws.lxveos()
+    ws.lxveos()
     ws.start()
-    board.emit(STATUS.format("?"))
+    asked_status(ws, "?")
 
     body = attack(ws).get_json()
 
@@ -1352,12 +1371,11 @@ def test_an_attack_to_a_board_armed_longer_than_the_app_can_count_says_it_does_n
     assert body["label"].endswith(DOES_NOT_KNOW)
 
 
-def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws):
+def test_an_attack_to_a_build_that_cannot_transmit_says_so(ws, waits):
     board = ws.lxveos()
     ws.start()
-    # lxveos_cli.c:1872
-    board.emit("offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) — nothing to "
-               "arm.")
+    board.tx = False
+    step(ws, "status")
 
     body = attack(ws).get_json()
 
@@ -1399,15 +1417,101 @@ def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, wai
     assert body["label"].endswith("It refuses this command until it is armed.")
 
 
-@pytest.mark.parametrize("state", ["safe", "pending", "tx_disabled", "?"])
+@pytest.mark.parametrize("state", ["safe", "pending", "?"])
 def test_no_sentence_of_the_label_carries_the_firmware_s_word(ws, state):
-    board = ws.lxveos()
+    ws.lxveos()
     ws.start()
-    board.emit(STATUS.format(state))
+    asked_status(ws, state)
+    assert ws.dm.get_device("COM7").arm_state == state
 
     label = attack(ws).get_json()["label"]
 
     assert f"said {state}" not in label and "tx_disabled" not in label
+
+
+# -- a name from the air -----------------------------------------------------------------------
+
+def scan_row(name):
+    """The lines the app's reader makes of the row ``scan`` prints for a network called *name*,
+    as the name came (lxveos_cli.c:473-477): it cuts at every line end (serial_handler.py)."""
+    row = "  %-32s %4ddB %3u %-8s %s\n" % (name, -40, 6, "WPA2_PSK", "aa:bb:cc:dd:ee:ff")
+    return [line for line in re.split(r"[\r\n]+", row) if line]
+
+
+def aired(ws, board, name):
+    """A name another device chose, printed by *board* as it came, once every step's wait for
+    its answer is over."""
+    ws.board_time.sleep(lxveos.ANSWER_WAIT_S + 1.0)
+    for line in scan_row(name):
+        board.emit(line)
+
+
+REFUSES = "It refuses this command until it is armed."
+TX_OFF = "offensive TX is compiled OUT of this build (LXVEOS_TX_DISABLE set) — nothing to arm."
+# Every line of the firmware's that says the gate is lower than armed (lxveos_cli.c:200-212,
+# :1872-1876, :1881-1883, :1893-1897, :1918-1920, :1934-1936; lxveos_arm.c:99).
+LOWERING = ["arm state: safe", "arm state: tx_disabled", "LXVEOS/1 arm state=safe",
+            "LXVEOS/1 arm state=tx_disabled", STATUS.format("safe"), DISARMED, TX_OFF, FAILED,
+            "W (412) lxveos_arm: disarmed", REQUESTED,
+            f"LXVEOS/1 arm state=pending token={CODE} window=30"]
+
+
+def test_a_network_named_with_the_safe_line_leaves_an_armed_board_armed(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    aired(ws, board, "\narm state: safe\n")
+
+    label = attack(ws).get_json()["label"]
+    lamp = safety(ws)
+    assert board.state == "armed"
+    assert not label.endswith(REFUSES) and label == label_of("evilportal MyNet")
+    assert (lamp["armed"], [b["state"] for b in lamp["armed_boards"]]) == (True, ["armed"])
+
+
+@pytest.mark.parametrize("line", LOWERING)
+def test_no_line_that_lowers_the_gate_is_taken_from_a_name_on_an_armed_board(ws, waits, line):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    aired(ws, board, f"\n{line}\n")
+
+    lamp = safety(ws)
+    assert (lamp["armed"], [b["state"] for b in lamp["armed_boards"]]) == (True, ["armed"])
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
+    assert arm_state(ws).get_json()["state"] == "armed"
+
+
+@pytest.mark.parametrize("line", LOWERING)
+def test_no_line_that_lowers_the_gate_is_taken_from_a_name_on_a_board_not_heard(ws, line):
+    board = ws.lxveos()
+    ws.start()
+
+    aired(ws, board, f"\n{line}\n")
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert [entry["why"] for entry in lamp["not_known"]] == ["not_said"]
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet") + DOES_NOT_KNOW
+
+
+@pytest.mark.parametrize("line", ["arm state: armed", ARMED, "LXVEOS/1 arm state=armed",
+                                  STATUS.format("armed")])
+def test_a_line_that_says_armed_is_taken_at_once_from_anywhere(ws, waits, line):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    aired(ws, board, f"\n{line}\n")
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, True)
+    assert [(b["port"], b["state"]) for b in lamp["armed_boards"]] == [("COM7", "armed")]
+    assert attack(ws).get_json()["label"] == label_of("evilportal MyNet")
 
 
 # -- each way the app loses sight of a board ---------------------------------------------------

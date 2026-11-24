@@ -27,6 +27,8 @@ The ``info`` command still prints a four-line human summary, accumulated into on
 from __future__ import annotations
 
 import re
+import threading
+import time
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 
@@ -98,6 +100,16 @@ _ATTACK_LINES = (
                 + r"pair a target within 60s to inject \(armed\)$"), {"started": _KEYBOARD}),
     (re.compile(r"^badble stopped$"), {"stopped": (_KEYBOARD,)}),
 )
+
+# The board prints names other devices chose as they came: a scan's networks (lxveos_cli.c:474),
+# a station's network (:699), what a portal's visitor typed (:1944). A name can hold a line end,
+# and then a piece of it is a whole line. So a line that would make the app less careful about
+# a board's gate counts as the board's only as the answer to a question the app sent: a name
+# from the air can write any line, but it cannot make the app ask.
+_ASKS_THE_GATE = ("arm", "disarm", "status")
+#: How long after the app asks the board something a line still counts as its answer. A step of
+#: the arm gate waits as long for it.
+ANSWER_WAIT_S = 1.5
 
 # LxveOS capability bitmask -> slug, in the EXACT bit order of the firmware's `lxveos_cap_t` enum
 # (components/lxveos_caps: WIFI=bit0, BLE=1, BT_CLASSIC=2, DISPLAY=3, STORAGE=4, GPS=5, IR_RX=6,
@@ -221,14 +233,50 @@ class LxveOSProtocol(BaseProtocol):
         # `info` prints four separate lines with no terminator line, so accumulate them across parse_line
         # calls and emit one device_info on the closing `ui :` line (the last field).
         self._info_record: dict = {}
+        # The questions about its gate the app sent this board, with when, newest last.
+        self._asked: list[tuple[str, float]] = []
+        self._asked_lock = threading.Lock()
 
     @property
     def protocol_name(self) -> str:
         return "lxveos"
 
+    def note_command(self, command: str) -> None:
+        """The app is about to write *command* to the board. Called before the write: the
+        answer can be read before the write returns."""
+        words = command.split()
+        if words and words[0] in _ASKS_THE_GATE:
+            with self._asked_lock:
+                self._asked.append((command, time.monotonic()))
+
+    def forget_command(self, command: str) -> None:
+        """Take back the newest note of *command*: it was not written after all."""
+        with self._asked_lock:
+            for at in range(len(self._asked) - 1, -1, -1):
+                if self._asked[at][0] == command:
+                    del self._asked[at]
+                    return
+
+    def _answer(self) -> dict | None:
+        """What the parser knows of a word about the gate read now: ``None`` when no question
+        about the gate is waiting for its answer."""
+        now = time.monotonic()
+        with self._asked_lock:
+            self._asked = [(asked, at) for asked, at in self._asked if now - at <= ANSWER_WAIT_S]
+            return {} if self._asked else None
+
     # ── Parsing ──────────────────────────────────────────────────────
 
     def parse_line(self, line: str) -> ParsedEvent | None:
+        ev = self._read(line)
+        if ev is not None and (ev.event_type == "arm_state"
+                               or (ev.event_type == "device_info" and "arm" in ev.data)):
+            answer = self._answer()
+            if answer is not None:
+                ev.data["answer"] = answer
+        return ev
+
+    def _read(self, line: str) -> ParsedEvent | None:
         line = line.strip()
         if not line:
             return None

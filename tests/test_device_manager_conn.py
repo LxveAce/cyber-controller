@@ -6,6 +6,10 @@ from __future__ import annotations
 
 import pytest
 
+#: What a board's parser adds to a word that answers a question the app sent it. A word that
+#: would make the app less careful is taken only so (LxveOSProtocol.note_command).
+ANSWER = {"answer": {}}
+
 
 class _FakeConn:
     def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
@@ -147,7 +151,7 @@ def test_what_a_board_said_of_its_gate_holds_for_that_connection_only(monkeypatc
     dm = _dm(monkeypatch)
     conn = dm.open_connection("COM7", owner="devices_tab")
     dev = dm.get_device("COM7")
-    dev.apply_arm_state({"state": "pending", "window": 45})
+    dev.apply_arm_state({"state": "pending", "window": 45, **ANSWER})
     dev.apply_arm_state({"state": "armed"})
     dev.attack_sent_at = dev.arm_state_since
     said = dev.arm_said
@@ -165,7 +169,8 @@ def test_the_window_of_a_code_goes_with_its_connection(monkeypatch, end):
     dm = _dm(monkeypatch)
     conn = dm.open_connection("COM7", owner="devices_tab")
     dev = dm.get_device("COM7")
-    dev.apply_arm_state({"state": "pending", "window": 45})
+    dev.apply_arm_state({"state": "pending", "window": 45, **ANSWER})
+    assert dev.arm_window_s == 45
 
     end(dm, conn)
 
@@ -191,7 +196,7 @@ def test_a_board_whose_last_word_was_not_armed_did_not_end_armed(monkeypatch):
     dm.open_connection("COM7", owner="devices_tab")
     dev = dm.get_device("COM7")
     dev.apply_arm_state({"state": "armed"})
-    dev.apply_arm_state({"state": "safe"})
+    dev.apply_arm_state({"state": "safe", **ANSWER})
     dm.close_connection("COM7", owner="devices_tab")
     assert dev.armed_when_ended is False
 
@@ -209,7 +214,7 @@ def test_ended_armed_holds_through_a_connection_in_which_the_board_said_nothing(
     assert dev.running_when_ended == ("the evil portal",)
 
     dm.open_connection("COM7", owner="devices_tab")
-    dev.apply_arm_state({"state": "safe"})
+    dev.apply_arm_state({"state": "safe", **ANSWER})
     dm.close_connection("COM7", owner="devices_tab")
     assert dev.armed_when_ended is False
 

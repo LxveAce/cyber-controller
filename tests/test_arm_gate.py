@@ -25,6 +25,11 @@ TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
 
 
+#: What a board's parser adds to a word that answers a question the app sent it. A word that
+#: would make the app less careful is taken only so (LxveOSProtocol.note_command).
+ANSWER = {"answer": {}}
+
+
 def _waiting(seconds: int) -> str:
     return (f"Waiting for the code. Type the number the board printed after arm "
             f"within {seconds} seconds.")
@@ -131,7 +136,7 @@ def clock(monkeypatch):
 
 def test_pending_keeps_the_window_the_board_gave(clock):
     dev = _board()
-    dev.apply_arm_state({"state": "pending", "token": 3735928559, "window": 45})
+    dev.apply_arm_state({"state": "pending", "token": 3735928559, "window": 45, **ANSWER})
     assert arm_gate.view(dev, now=144.9)["words"] == _waiting(45)
     assert arm_gate.view(dev, now=145.0)["words"] == LAPSED
 
@@ -140,15 +145,15 @@ def test_pending_keeps_the_window_the_board_gave(clock):
 def test_pending_with_no_usable_window_waits_30_seconds(clock, window):
     dev = _board()
     data = {"state": "pending"} if window is None else {"state": "pending", "window": window}
-    dev.apply_arm_state(data)
+    dev.apply_arm_state({**data, **ANSWER})
     assert arm_gate.view(dev, now=129.9)["words"] == _waiting(30)
     assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
 
 def test_pending_said_again_without_a_window_waits_30_seconds(clock):
     dev = _board()
-    dev.apply_arm_state({"state": "pending", "window": 45})
-    dev.apply_device_info({"arm": "pending"})
+    dev.apply_arm_state({"state": "pending", "window": 45, **ANSWER})
+    dev.apply_device_info({"arm": "pending", **ANSWER})
     assert arm_gate.view(dev, now=129.9)["words"] == _waiting(30)
     assert arm_gate.view(dev, now=130.0)["words"] == LAPSED
 
@@ -191,8 +196,9 @@ def test_can_transmit_is_the_status_lines_tx():
 
 
 def test_the_view_never_carries_the_code(clock):
-    dev = _board()
-    dev.apply_arm_state(LxveOSProtocol().parse_line(
+    dev, parser = _board(), LxveOSProtocol()
+    parser.note_command("arm")
+    dev.apply_arm_state(parser.parse_line(
         "arm requested. Confirm within 30s:  arm 3735928559").data)
     v = arm_gate.view(dev, now=110.0)
     assert v["state"] == "pending" and v["age_s"] == 10.0
@@ -216,12 +222,12 @@ def said_every(dev: Device, ticks: list, state: str, until: float, every: float 
     *until*."""
     while ticks[0] + every <= until:
         ticks[0] += every
-        dev.apply_device_info({"arm": state})
+        dev.apply_device_info({"arm": state, **ANSWER})
 
 
 def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repeats(ticks):
     dev = _board()
-    dev.apply_arm_state({"state": "pending", "window": 30})
+    dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     said_every(dev, ticks, "pending", 40.0)
 
     v = arm_gate.view(dev, now=40.0)
@@ -233,9 +239,9 @@ def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repe
 
 def test_a_new_request_gives_the_code_its_30_seconds_again(ticks):
     dev = _board()
-    dev.apply_arm_state({"state": "pending", "window": 30})
+    dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     ticks[0] = 25.0
-    dev.apply_arm_state({"state": "pending", "window": 30})
+    dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
 
     assert arm_gate.view(dev, now=50.0)["words"] == _waiting(30)
     assert arm_gate.view(dev, now=55.0)["words"] == LAPSED
@@ -308,7 +314,7 @@ def test_a_line_that_is_no_attack_does_not_start_the_2_minutes_again(ticks, comm
 def test_an_attack_to_a_board_that_is_not_armed_is_not_kept(ticks, state):
     dev = _board()
     if state:
-        dev.apply_arm_state({"state": state})
+        dev.apply_arm_state({"state": state, **ANSWER})
     arm_gate.note_sent(dev, "evilportal MyNet", 10.0)
 
     assert dev.attack_sent_at is None
@@ -327,7 +333,7 @@ def test_an_attack_before_the_board_was_armed_again_does_not_count(ticks):
     dev.apply_arm_state({"state": "armed"})
     arm_gate.note_sent(dev, "evilportal MyNet", 50.0)
     ticks[0] = 60.0
-    dev.apply_arm_state({"state": "safe"})
+    dev.apply_arm_state({"state": "safe", **ANSWER})
     ticks[0] = 100.0
     dev.apply_arm_state({"state": "armed"})
 

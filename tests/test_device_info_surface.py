@@ -9,8 +9,19 @@ capabilities) and the ingestor wire, end-to-end through the real hub over the ve
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from src.models.device import Device
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
+
+
+@pytest.fixture
+def still(monkeypatch):
+    """The clock the board's parser reads, handed in: it does not move."""
+    monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
 
 # Verbatim COM23 captures (LxveOS 0.1.0-m0, bare_esp32_headless) — as in the protocol tests.
 _STATUS = (
@@ -112,20 +123,22 @@ def test_apply_device_info_is_idempotent_and_rejects_non_dict():
     assert dev.apply_device_info("nope") is False
 
 
-def test_status_arm_field_corrects_stale_arm_state():
-    # HIGH (final 1.8.0 review): arm_state is set only by an explicit arm/disarm EVENT and has no
-    # reset path, so a firmware that disarms/reboots WITHOUT a disarm event (watchdog, brown-out,
-    # auto-timeout) would leave CC stale-"armed" — keeping the Operate console TX buttons + the
-    # _send gate OPEN on a device the firmware reports SAFE. The authoritative arm= in the periodic
-    # status line MUST correct it (dropped before the fix: apply_device_info kept only
-    # _TELEMETRY_KEYS, which excludes arm).
+def test_status_arm_field_corrects_stale_arm_state(still):
+    # arm_state is set only by an explicit arm/disarm EVENT, so a firmware that disarms or reboots
+    # WITHOUT a disarm event (watchdog, brown-out, auto-timeout) would leave CC stale-"armed". The
+    # arm= of the status line corrects it when the board gives it in answer to the app's status.
+    # A name another device chose can print a status line too (lxveos_cli.c:474), so one nobody
+    # asked for lowers nothing.
     status = LxveOSProtocol()
+    unasked = status.parse_line(_STATUS + " arm=safe tx=1").data
+    status.note_command("status")
     armed = status.parse_line(_STATUS + " arm=armed tx=1").data
     safe = status.parse_line(_STATUS + " arm=safe tx=1").data
     dev = Device(port="COM23", firmware="lxveos")
     dev.apply_arm_state({"state": "armed"})
-    assert dev.arm_state == "armed"
-    # A status reporting arm=safe (NO explicit disarm event) pulls CC back to safe.
+    dev.apply_device_info(unasked)
+    assert dev.arm_state == "armed", "a status line nobody asked for lowers nothing"
+    # A status reporting arm=safe in answer (NO explicit disarm event) pulls CC back to safe.
     changed = dev.apply_device_info(safe)
     assert dev.arm_state == "safe", "status arm= must correct a stale armed state (TX-lockout)"
     assert changed is True
@@ -154,10 +167,11 @@ def test_device_info_round_trips_through_dict():
 
 # ── arm state (offensive-TX ARM/SAFE lamp) ───────────────────────────
 
-def test_apply_arm_state_transitions_and_never_clears_on_a_blank():
+def test_apply_arm_state_transitions_and_never_clears_on_a_blank(still):
     # A firmware's arm/disarm lifecycle (real LXVEOS/1 arm lines, from the parser) drives the stored
     # arm_state; a malformed line carrying no state must leave the live state intact.
     p = LxveOSProtocol()
+    p.note_command("arm status")
     dev = Device(port="COM23", firmware="lxveos")
     assert dev.arm_state == ""
     pending = p.parse_line("LXVEOS/1 arm state=pending token=428913 window=30").data
@@ -180,7 +194,7 @@ def test_arm_state_round_trips_through_dict():
     assert restored.arm_state == "armed"
 
 
-def test_ingestor_routes_arm_state_to_the_ports_device():
+def test_ingestor_routes_arm_state_to_the_ports_device(still):
     from src.core.target_ingest import TargetIngestor
 
     dev = Device(port="COM23", firmware="lxveos")
@@ -189,7 +203,8 @@ def test_ingestor_routes_arm_state_to_the_ports_device():
     ingest.attach(conn, LxveOSProtocol())
     conn.feed("LXVEOS/1 arm state=armed")  # a real arm line over the wire
     assert dev.arm_state == "armed"
-    conn.feed("LXVEOS/1 arm state=safe")   # disarm
+    ingest.note_command_writing("COM23", "disarm")
+    conn.feed("LXVEOS/1 arm state=safe")   # the board's answer to the disarm
     assert dev.arm_state == "safe"
     assert ingest is not None  # (an arm line is not a Target/capture; only the arm state changed)
 

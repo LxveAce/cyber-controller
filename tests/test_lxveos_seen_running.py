@@ -7,9 +7,9 @@ So the app keeps the attacks that go on after their command, by the board's own 
 from __future__ import annotations
 
 from src.core import arm_gate
-from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.lxveos import LxveOSProtocol
+from tests.test_lxveos_arm_prose import Asked, _board_after, _fed, board_time  # noqa: F401
 
 # lxveos_cli.c:2027 (one string in the source, cut here at 100 columns)
 #   printf("evil-portal up: OPEN AP \"%s\" — captive login at http://192.168.4.1/"
@@ -72,51 +72,16 @@ def test_a_refused_or_failed_start_is_no_start():
         assert _seen(line) is None, line
 
 
-class _Conn:
-    def __init__(self, port: str) -> None:
-        self.port = port
-        self._cbs: list = []
-
-    def on_line(self, cb) -> None:
-        self._cbs.append(cb)
-
-    def feed(self, line: str) -> None:
-        for cb in list(self._cbs):
-            cb(line)
-
-
-class _Devices:
-    def __init__(self, devices: dict) -> None:
-        self._devices = devices
-
-    def get_device(self, port: str):
-        return self._devices.get(port)
-
-
-class _Pool:
-    def add(self, target) -> None:
-        pass
-
-
-def _board_after(*lines: str) -> Device:
-    dev = Device(port="COM23", firmware="lxveos")
-    ingest = TargetIngestor(pool=_Pool(), devices=_Devices({"COM23": dev}))
-    conn = _Conn("COM23")
-    ingest.attach(conn, LxveOSProtocol())
-    for line in lines:
-        conn.feed(line)
-    return dev
-
-
 def test_a_portal_left_running_after_disarm_is_said():
-    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), DISARMED)
+    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), Asked("disarm"), DISARMED)
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["state"] == "safe" and v["seen_running"] == ["the evil portal"]
     assert v["words"] == SAFE + " The app saw the evil portal start and has not seen it stop."
 
 
 def test_a_portal_seen_to_stop_is_no_longer_said():
-    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), DISARMED, PORTAL_STOPPED.format(2))
+    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), Asked("disarm"), DISARMED,
+                       PORTAL_STOPPED.format(2))
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["seen_running"] == [] and v["words"] == SAFE
 
@@ -127,7 +92,8 @@ def test_a_portal_stopped_ends_the_karma_one_too():
 
 
 def test_two_left_running_are_both_said_in_the_order_seen():
-    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"), KEYBOARD_UP, DISARMED)
+    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"), KEYBOARD_UP,
+                       Asked("disarm"), DISARMED)
     assert dev.seen_running == ("the BLE keyboard", "the evil portal")
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["words"] == (SAFE + " The app saw the BLE keyboard and the evil portal start and has "
@@ -171,15 +137,6 @@ def test_what_was_seen_running_is_not_written_out():
 def _ended_running(*names: str) -> Device:
     return Device(port="COM23", firmware="lxveos", running_when_ended=names,
                   armed_when_ended=True)
-
-
-def _fed(dev: Device, *lines: str) -> Device:
-    ingest = TargetIngestor(pool=_Pool(), devices=_Devices({"COM23": dev}))
-    conn = _Conn("COM23")
-    ingest.attach(conn, LxveOSProtocol())
-    for line in lines:
-        conn.feed(line)
-    return dev
 
 
 def test_a_stop_said_after_the_connection_came_back_ends_what_was_running():
