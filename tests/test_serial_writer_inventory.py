@@ -60,6 +60,8 @@ ALLOWED = {
     ("core/recon/builtin_scan.py", "_http"):
         "an HTTP request to a TCP connection the built-in scanner opened to a scan target. An "
         "asyncio stream to the network, never a serial port",
+    ("core/log_files.py", "KeptLogHandler._put"):
+        "a line of the app's own log, to its log file on disk",
 }
 
 
