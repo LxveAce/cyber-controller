@@ -335,6 +335,48 @@ def test_a_limit_the_head_alone_is_over_ends_in_one_pass_more_with_every_record_
         "## Log of this run\nThe oldest 3 records were left out to keep the report under 1 KiB.\n")
 
 
+def test_a_cut_measures_each_record_in_bytes_as_written_and_goes_on_from_the_last_cut(
+        ring, monkeypatch):
+    # Ten short records, then long ones of two-byte letters. The report is set to be over by
+    # exactly the ten and two long ones, so the first pass cuts twelve. The sentence that says
+    # so puts it over again, and the next long record goes: thirteen in all, in three passes.
+    def fill_with(last: str) -> list[int]:
+        ring.clear()
+        for number in range(10):
+            said(ring, f"t{number:02d}")
+        for number in range(255):
+            said(ring, f"b{number:03d} " + "é" * 1000)
+        said(ring, last)
+        return [len(line.encode("utf-8")) + 1 for line in ring.records()]
+
+    sizes = fill_with("")
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", 10**9)
+    whole = report().size
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", LIMIT)
+    fill_with("y" * (LIMIT + sum(sizes[:12]) - whole))
+
+    passes = []
+    written = diagnostics._written
+
+    def counted(*args):
+        passes.append(args[3])
+        return written(*args)
+
+    monkeypatch.setattr(diagnostics, "_written", counted)
+    made = report()
+    assert passes == [0, 12, 13]
+    assert "\nThe oldest 13 records were left out to keep the report under 512 KiB.\n" in made.text
+    assert made.size <= LIMIT
+
+
+def test_two_records_cut_are_said_as_two(ring):
+    for number in range(3):
+        said(ring, f"record {number} " + "x" * (LIMIT // 2))
+    made = report()
+    assert "\nThe oldest 2 records were left out to keep the report under 512 KiB.\n" in made.text
+    assert "record 2 " in made.text and "record 1 " not in made.text
+
+
 @pytest.fixture
 def here(monkeypatch):
     monkeypatch.setattr(diagnostics.redaction.Known, "here", lambda: HOST)
@@ -369,5 +411,6 @@ def test_collect_report_cuts_a_long_note_where_a_report_would_refuse_it(ring, he
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)
+    assert report(logs="none").logs == "none" and report(logs="log_file").logs == "log_file"
     with pytest.raises(dataclasses.FrozenInstanceError):
         made.text = "something else"  # type: ignore[misc]

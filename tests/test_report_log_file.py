@@ -137,6 +137,15 @@ def test_the_newest_three_hundred_records_of_the_file_are_kept(tmp_path):
     assert section.splitlines() == [record(n, message=f"record {n:03d}") for n in range(100, 400)]
 
 
+def test_a_record_with_its_lines_below_counts_once_among_the_newest_three_hundred(tmp_path):
+    path = tmp_path / "cc.log"
+    lines = []
+    for number in range(300):
+        lines += [record(number, "ERROR", f"failed {number:03d}"), f"  detail of {number:03d}"]
+    write(path, lines)
+    assert end_of(path).splitlines() == lines
+
+
 def test_a_file_of_exactly_half_a_mebibyte_is_read_from_its_first_line(tmp_path):
     path = tmp_path / "cc.log"
     lines = [record(0, message="the first record", width=1023)]
