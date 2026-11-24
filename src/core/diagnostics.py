@@ -130,13 +130,15 @@ LOG_RECORDS = 300
 #: The most of the end of the log file a report reads, in bytes.
 LOG_FILE_TAIL = 512 * 1024
 
-_LOG_FILE: str | None = None
+#: The file the app logs to, and the handler that writes it.
+_LOG_FILE: tuple[str, logging.Handler] | None = None
 
 
-def note_log_file(path: str | os.PathLike) -> None:
-    """Say which file the app logs to, so that a report can read its end."""
+def note_log_file(path: str | os.PathLike, handler: logging.Handler) -> None:
+    """Say which file the app logs to and which handler writes it, so that a report can read
+    its end while the handler is held."""
     global _LOG_FILE
-    _LOG_FILE = os.path.abspath(path)
+    _LOG_FILE = (os.path.abspath(path), handler)
 
 
 @dataclass(frozen=True)
@@ -277,10 +279,16 @@ def _end_of_log_file() -> _Log:
     unread = _Log("End of the log file", ("The log file could not be read.",), [])
     if _LOG_FILE is None:
         return unread
+    path, handler = _LOG_FILE
+    # Hold the handler lock to prevent rollover while the file is open. On Windows a failed
+    # rollover can lose a record and a backup.
+    handler.acquire()
     try:
-        lines = _tail(_LOG_FILE).splitlines()
+        lines = _tail(path).splitlines()
     except (OSError, UnicodeDecodeError):
         return unread
+    finally:
+        handler.release()
     records: list[tuple[bool, list[str]]] = []
     for line in lines:
         if start := _RECORD_START.match(line):
