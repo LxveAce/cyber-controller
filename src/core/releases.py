@@ -8,20 +8,27 @@ answer replaces the older.
 A picker takes a kept answer that is younger than ``PICKER_SECONDS`` and sends nothing
 (``asking``). A flash asks first. GitHub's answer is read here and nowhere else, and one that
 names no release is refused.
+
+Why GitHub gave no release has a name (``NotAsked``). A limit is told from a network that does
+not answer by the status and the headers GitHub's docs give, and while the time it names lasts
+this run of the app sends GitHub's API nothing: GitHub may ban a caller that goes on asking.
 """
 
 from __future__ import annotations
 
 import contextvars
+import datetime
+import http.client
 import json
 import logging
 import os
 import tempfile
 import time
+import urllib.error
 from contextlib import contextmanager
 from typing import Callable, Iterator, NamedTuple, Optional
 
-from src.core import kept_files
+from src.core import downloads, kept_files
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +37,21 @@ _STORE = kept_files.Kept("releases", ".json")
 #: list to pick from, and a computer without a token gets sixty requests an hour.
 PICKER_SECONDS = 10 * 60
 
-#: Why GitHub gave no release: it answered with something that is not one.
-REFUSED = "refused"
+#: Why GitHub was not asked, or gave no release. The first three are that GitHub cannot be
+#: asked: it allows no more requests, it cannot be reached, or it cannot answer.
+LIMIT, NO_NETWORK, SERVER = "limit", "no network", "server"
+#: GitHub has no release there, refused the request, or answered with what names none.
+NO_RELEASE, REFUSED = "no release", "refused"
+#: The profile does not find its builds in what GitHub gave, or says no address to ask.
+PROFILE = "profile"
+CANNOT_BE_ASKED = frozenset((LIMIT, NO_NETWORK, SERVER))
+#: How long a limit holds that names no time: GitHub asks for a minute at least.
+_UNNAMED_WAIT_SECONDS = 60
+#: The longest a limit holds. GitHub counts its requests in an hour, so a time that is further
+#: away is none GitHub meant.
+_LONGEST_WAIT_SECONDS = 3600
+#: Until when this run sends GitHub's API nothing, in seconds since the epoch.
+_held_until = 0.0
 
 
 class Answer(NamedTuple):
@@ -45,16 +65,113 @@ class Answer(NamedTuple):
     given: float
 
 
-class NotAsked(Exception):
-    """GitHub gave no release. ``why`` names the reason."""
+def _at(when: float) -> str:
+    """*when* as a clock of this computer shows it."""
+    return datetime.datetime.fromtimestamp(when).strftime("%H:%M")
 
-    def __init__(self, why: str) -> None:
-        super().__init__(why)
-        self.why = why
+
+def iso(when: float) -> str:
+    """*when*, in seconds since the epoch, in ISO 8601 and UTC."""
+    return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat(
+        timespec="seconds")
+
+
+#: What a person can do, after what is said of GitHub.
+_ADVICE = {NO_NETWORK: " Check the connection and flash again.", SERVER: " Try again later."}
+
+
+class NotAsked(Exception):
+    """GitHub was not asked for a release, or gave none. ``why`` names the reason, one of the
+    names above. *said* is the system's reason for a network that did not answer, the words of
+    a download that was refused, or what a profile does not find. *status* is GitHub's, and
+    *until* is the end of a limit."""
+
+    def __init__(self, why: str, said: str = "", status: Optional[int] = None,
+                 until: Optional[float] = None) -> None:
+        super().__init__(why, said, status)
+        self.why, self.said, self.status, self.until = why, said, status, until
+
+    @property
+    def wait_until(self) -> str:
+        """The end of a limit in ISO 8601 and UTC, and else nothing."""
+        return iso(self.until) if self.why == LIMIT else ""
+
+    def fact(self) -> str:
+        """What is so of GitHub, where it cannot be asked."""
+        if self.why == LIMIT:
+            return (f"GitHub takes no more requests from this computer until {_at(self.until)}. "
+                    "Without a GitHub token it allows 60 an hour.")
+        if self.why == NO_NETWORK:
+            return f"GitHub could not be reached. The system said: {self.said}."
+        return f"GitHub could not answer just now (HTTP {self.status})."
 
     def reason(self, firmware: str) -> str:
         """Why, in words for the person, of the firmware called *firmware*."""
+        if self.why in CANNOT_BE_ASKED:
+            return self.fact() + _ADVICE.get(self.why, "")
+        if self.why == NO_RELEASE:
+            return (f"GitHub has no release of {firmware} at its address. The repository may be "
+                    "private, or the release gone.")
+        if self.why == PROFILE:
+            return (f"The profile of {firmware} cannot find its builds: {self.said}. That is a "
+                    "fault of the app, not of the board.")
+        if self.said:
+            return self.said
+        if self.status is not None:
+            return f"GitHub refused to give the latest release of {firmware} (HTTP {self.status})."
         return f"GitHub's answer for {firmware} names no release."
+
+
+def _seconds(text) -> Optional[int]:
+    """A header's whole number of seconds, or None when it holds none."""
+    text = text or ""
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 10 else None
+
+
+def _until(headers, now: float) -> float:
+    """Until when GitHub asks not to be asked, by the headers of its refusal as its docs give
+    them: ``Retry-After`` seconds, and ``X-RateLimit-Reset`` where none remain. Where it names
+    both, the later. Where it names neither, a minute."""
+    named = []
+    retry = _seconds(headers.get("Retry-After"))
+    if retry is not None:
+        named.append(now + retry)
+    reset = _seconds(headers.get("X-RateLimit-Reset"))
+    if headers.get("X-RateLimit-Remaining") == "0" and reset is not None:
+        named.append(float(reset))
+    until = max(named) if named else now + _UNNAMED_WAIT_SECONDS
+    return min(until, now + _LONGEST_WAIT_SECONDS)
+
+
+def _refusal(status: int, headers, now: float) -> NotAsked:
+    """GitHub's refusal with *status* and *headers*, by its name. GitHub limits with 429, or with
+    403 and no requests remaining or a time to wait (``update_checker`` holds the same rule)."""
+    if status == 429 or status == 403 and (
+            headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")):
+        return NotAsked(LIMIT, until=_until(headers, now))
+    if status == 404:
+        return NotAsked(NO_RELEASE)
+    if 500 <= status <= 599:
+        return NotAsked(SERVER, status=status)
+    return NotAsked(REFUSED, status=status)
+
+
+def _system_said(reason) -> str:
+    return reason.strerror if isinstance(reason, OSError) and reason.strerror else str(reason)
+
+
+def not_asked_for(exc: BaseException, now: float) -> Optional[NotAsked]:
+    """Why a request to GitHub that raised *exc* at *now* gave nothing, by its name. None for
+    what is no answer of GitHub and no failure of the way to it."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return _refusal(exc.code, exc.headers, now)
+    if isinstance(exc, downloads.Refused):
+        return NotAsked(REFUSED, said=str(exc).removeprefix("Nothing was written. "))
+    if isinstance(exc, urllib.error.URLError):
+        return NotAsked(NO_NETWORK, said=_system_said(exc.reason))
+    if isinstance(exc, (OSError, http.client.HTTPException)):
+        return NotAsked(NO_NETWORK, said=_system_said(exc))
+    return None
 
 
 #: How old a kept answer may be and still be taken without asking GitHub (``asking``).
@@ -78,16 +195,34 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
     the body of the answer. What GitHub gives is kept, in the place of the answer kept before.
 
     Inside ``asking`` a kept answer that is young enough is given instead, and *ask* is not
-    called. Raises ``NotAsked`` for an answer that names no release."""
+    called. Raises ``NotAsked`` for an answer that names no release, and for a request that
+    GitHub or the way to it did not answer."""
     now = time.time()
     young = _KEPT_YOUNGER_THAN.get()
     if young:
         kept = _kept(address)
         if kept is not None and 0 <= now - kept.given < young:
             return kept
-    answer = _read(address, ask(), now)
+    answer = _read(address, _asked(ask, now), now)
     _keep(answer)
     return answer
+
+
+def _asked(ask: Callable[[], bytes], now: float) -> bytes:
+    """What *ask* gives at *now*. While a limit holds nothing is sent. A refusal that is a
+    limit holds until the time it names."""
+    global _held_until
+    if now < _held_until:
+        raise NotAsked(LIMIT, until=_held_until)
+    try:
+        return ask()
+    except Exception as exc:
+        not_asked = not_asked_for(exc, now)
+        if not_asked is None:
+            raise
+        if not_asked.why == LIMIT:
+            _held_until = not_asked.until
+        raise not_asked from exc
 
 
 def _read(address: str, body: bytes, now: float) -> Answer:

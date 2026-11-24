@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from src.core import flash_core, flash_engine, qflipper_tool, tool_process
+from src.core import flash_core, flash_engine, qflipper_tool, releases, tool_process
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests.github_stand_in import serve
 from tests.tool_file_vectors import (
@@ -221,14 +221,14 @@ def test_a_release_that_could_not_be_fetched_is_said(rig, monkeypatch):
     rig.programs["dfu-util"] = "/usr/bin/dfu-util"
 
     def offline():
-        raise RuntimeError("HTTP Error 404: Not Found")
+        raise releases.NotAsked(releases.NO_RELEASE)
 
     monkeypatch.setattr(rig.release, "latest_release", offline)
 
     outcome = rig.flash("dfu")
 
-    assert outcome == refused("Nothing was written. The latest release of this firmware could "
-                              "not be fetched: HTTP Error 404: Not Found")
+    assert outcome == refused("Nothing was written. GitHub has no release of fw at its "
+                              "address. The repository may be private, or the release gone.")
     assert rig.nothing_happened()
 
 
@@ -724,13 +724,13 @@ def test_a_realtek_bundle_whose_release_could_not_be_fetched_wrote_nothing(rig, 
     realtek = RealtekRig(rig, monkeypatch)
 
     def offline():
-        raise RuntimeError("no network")
+        raise releases.NotAsked(releases.NO_NETWORK, said="no network")
 
     monkeypatch.setattr(rig.release, "latest_release", offline)
 
     assert rig.flash("rtl8720") == refused(
-        "Nothing was written. The latest release of this firmware could not be fetched: "
-        "no network")
+        "Nothing was written. GitHub could not be reached. The system said: no network. "
+        "Check the connection and flash again.")
     assert realtek.flashed == []
 
 
@@ -1003,12 +1003,12 @@ def test_a_tool_the_profile_names_that_is_not_there_is_replaced_by_the_others(ri
     assert rig.started[0][0] == "/usr/bin/a"
 
 
-# -- a release that could not be fetched, in the log ----------------------------------------------
+# -- a release that could not be found in another way --------------------------------------------
 
 @pytest.mark.parametrize("error", [OSError("HTTP Error 404: Not Found"),
                                    RuntimeError("HTTP Error 404: Not Found")],
                          ids=["an OS error", "a runtime error"])
-def test_a_release_that_could_not_be_fetched_is_in_the_log_with_its_hint(rig, monkeypatch, error):
+def test_a_release_the_profile_cannot_find_is_said_to_be_the_apps_fault(rig, monkeypatch, error):
     rig.programs["dfu-util"] = "/usr/bin/dfu-util"
 
     def offline():
@@ -1016,12 +1016,12 @@ def test_a_release_that_could_not_be_fetched_is_in_the_log_with_its_hint(rig, mo
 
     monkeypatch.setattr(rig.release, "latest_release", offline)
 
-    outcome = rig.flash("dfu")
+    outcome = rig.flash("dfu", name="A firmware")
 
-    assert outcome == refused("Nothing was written. The latest release of this firmware could "
-                              "not be fetched: HTTP Error 404: Not Found")
-    assert "[dfu] could not fetch release: HTTP Error 404: Not Found" in rig.said
-    assert any(line.startswith("[hint] fw's release channel returned 404") for line in rig.said)
+    assert outcome == refused("Nothing was written. The profile of A firmware cannot find its "
+                              "builds: HTTP Error 404: Not Found. That is a fault of the app, "
+                              "not of the board.")
+    assert rig.said[-1] == outcome.message
 
 
 # -- a member of an archive, named as a person knows it -------------------------------------------

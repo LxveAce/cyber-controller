@@ -1,47 +1,30 @@
-"""A github_release fetch that 404s must explain WHY (private/missing channel), not bare-404.
+"""A firmware whose release GitHub does not have says so, and does not read like a fault of the app.
 
-Owner bug (1.8.0): "Flash LxveOS" on a CYD 3.5" logged only `could not fetch release: HTTP Error
-404: Not Found`. Root cause: `LxveAce/lxveos` is a PRIVATE repo, and a distributed CyberController
-build has no GitHub token — GitHub returns 404 (not 403) to an unauthenticated client for a private
-resource, so the marketed feature can never fetch its firmware. A bare "404 Not Found" reads like a
-CC bug; the flasher should name the real cause (private/unreachable channel or missing tag) + the
-way forward (public channel, or a local-file flash).
-
-The message builder is a pure staticmethod, so this asserts the copy without a live flash.
+A distributed build carries no GitHub token, and GitHub answers 404, not 403, to a caller with
+no token for a private repository. "LxveOS" is such a channel until it is public. A bare
+"404 Not Found" read like a bug. The words name what may be so and change nothing for the
+other refusals.
 """
 from __future__ import annotations
 
-import pytest
+import email.message
+import urllib.error
 
-fe = pytest.importorskip("src.core.flash_engine")
-_lines = fe.FlashEngine._release_fetch_error_lines
-
-
-def test_404_adds_an_honest_private_channel_hint():
-    exc = Exception("HTTP Error 404: Not Found")
-    out = _lines("lxveos", exc)
-    assert len(out) == 2
-    assert out[0] == "[error] could not fetch release: HTTP Error 404: Not Found"
-    hint = out[1]
-    assert hint.startswith("[hint]")
-    assert "lxveos" in hint           # names the firmware
-    assert "private" in hint          # the real cause
-    assert "404" in hint
-    assert "public" in hint           # the way forward
-    assert "local-file flash" in hint  # the workaround that actually exists (profile.local_path)
+from src.core import releases
 
 
-def test_non_404_error_stays_a_single_bare_line():
-    """A transient/offline error (not a 404) must NOT get the private-channel hint — that would
-    misdiagnose a network blip as a private repo."""
-    out = _lines("marauder", Exception("Connection reset by peer"))
-    assert len(out) == 1
-    assert out[0] == "[error] could not fetch release: Connection reset by peer"
+def refused(status: int) -> releases.NotAsked:
+    message = email.message.Message()
+    return releases.not_asked_for(
+        urllib.error.HTTPError("https://api.github.com/x", status, "x", message, None), 0.0)
 
 
-def test_prefix_is_honored_for_the_offline_fallback_path():
-    """The offline-download path logs under its own tag (e.g. 'dfu'/'uf2'); the raw-error line uses
-    the given prefix while the hint stays a [hint]."""
-    out = _lines("lxveos", Exception("HTTP Error 404: Not Found"), "uf2")
-    assert out[0].startswith("[uf2] could not fetch release:")
-    assert out[1].startswith("[hint]")
+def test_404_says_the_repository_may_be_private_or_the_release_gone():
+    assert refused(404).reason("LxveOS") == (
+        "GitHub has no release of LxveOS at its address. The repository may be private, or "
+        "the release gone.")
+
+
+def test_another_refusal_does_not_say_the_repository_may_be_private():
+    for status in (401, 403, 500):
+        assert "private" not in refused(status).reason("Marauder")

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import flash_core, flash_engine
+from src.core import flash_core, flash_engine, releases
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 
 PORT = "PORT-OF-A-TEST"
@@ -559,7 +559,7 @@ def test_an_esp8266_build_is_not_refused_for_a_byte_read_at_the_wrong_place(rig)
 
 
 def no_network(*_args, **_kwargs):
-    raise OSError("no network")
+    raise releases.NotAsked(releases.NO_NETWORK, said="no network")
 
 
 @pytest.mark.parametrize("step", ["the release", "the download"])
@@ -785,7 +785,8 @@ def test_a_list_that_could_not_be_fetched_says_so(rig, monkeypatch):
     profile = FirmwareProfile(chip="esp32", core_id="marauder")
 
     assert r.engine.builds_of(profile) == (
-        [], "The list of builds could not be fetched (no network).")
+        [], "GitHub could not be reached. The system said: no network. Check the "
+            "connection and flash again.")
     assert r.engine.list_variants(profile) == []
 
 

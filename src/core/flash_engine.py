@@ -432,8 +432,16 @@ NO_RELEASE = ("Nothing was written. The app has no release to download this firm
               "no file was given.")
 
 
-def _release_not_fetched(why) -> str:
-    return f"Nothing was written. The latest release of this firmware could not be fetched: {why}"
+def _why_no_release(exc: Exception) -> releases.NotAsked:
+    """Why a look at a firmware's latest release gave none: GitHub's, by its name, or the
+    profile's, which is anything else."""
+    if isinstance(exc, releases.NotAsked):
+        return exc
+    return releases.NotAsked(releases.PROFILE, said=str(exc))
+
+
+def _no_release(not_asked: releases.NotAsked, firmware: str) -> str:
+    return f"Nothing was written. {not_asked.reason(firmware)}"
 
 
 def _no_build_in_the_release(chip: str) -> str:
@@ -1073,26 +1081,6 @@ class FlashEngine:
             return "uf2"
         return None
 
-    @staticmethod
-    def _release_fetch_error_lines(
-        core_id: str, exc: object, prefix: str = "error"
-    ) -> "list[str]":
-        """Log line(s) for a failed github_release fetch. Always reports the raw error; on a 404
-        adds an honest hint. A distributed CC build carries no GitHub token, and GitHub returns 404
-        (not 403) to an unauthenticated client for a PRIVATE repo — so a bare "404 Not Found" on a
-        firmware whose release channel is private (e.g. LxveOS's ci-latest until it's public) reads
-        like a CC bug, not "this build channel isn't publicly reachable". Name the real cause + the
-        way forward. Pure so the message is unit-testable."""
-        lines = [f"[{prefix}] could not fetch release: {exc}"]
-        if "404" in str(exc):
-            lines.append(
-                f"[hint] {core_id}'s release channel returned 404 — it is likely private (a "
-                "distributed build carries no GitHub token, so a private channel can't be "
-                "reached) or the tag no longer exists. To flash it the channel must be public, "
-                "or point CC at a locally downloaded merged .bin (a local-file flash)."
-            )
-        return lines
-
     # ── esptool (the bulk of firmwares) ──────────────────────────────
 
     @_in_a_folder_of_its_own(_A_BUILD)
@@ -1161,13 +1149,14 @@ class FlashEngine:
             on_line(f"[release] fetching latest {core_id} release...")
             _tag, assets = core.latest_release()
         except Exception as exc:
-            fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
-                                              f"could not fetch release ({exc})", flash_mb)
-            if fb is not None:
-                return fb
-            for _line in self._release_fetch_error_lines(core_id, exc):
-                on_line(_line)
-            return unwritten
+            not_asked = _why_no_release(exc)
+            if not_asked.why in releases.CANNOT_BE_ASKED:
+                fb = self._flash_offline_fallback(port, chip, profile, on_line, progress,
+                                                  f"could not fetch release ({exc})", flash_mb)
+                if fb is not None:
+                    return fb
+            return self._refused(progress, _no_release(not_asked, profile.name or core_id),
+                                 chip=chip)
         variant = self._build_for_board(core, assets, chip, profile.variant, on_line, progress)
         if isinstance(variant, FlashOutcome):
             return variant
@@ -1667,10 +1656,9 @@ class FlashEngine:
             try:
                 on_line(f"[release] fetching latest {core_id} release...")
                 _tag, assets = core.latest_release()
-            except Exception as exc:  # offline / API error — never fake success
-                for _line in self._release_fetch_error_lines(core_id, exc, backend):
-                    on_line(_line)
-                return self._refused(progress, _release_not_fetched(exc))
+            except Exception as exc:
+                return self._refused(
+                    progress, _no_release(_why_no_release(exc), profile.name or core_id))
             build = self._build_named_for(core, assets, profile, on_line, progress)
             if isinstance(build, FlashOutcome):
                 return build
@@ -1725,7 +1713,7 @@ class FlashEngine:
                 _tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
-            return [], f"The list of builds could not be fetched ({exc})."
+            return [], _why_no_release(exc).reason(profile.name or core_id)
         # A pinned chip (explicit arg or single-chip profile) lists that chip's builds. A multi-chip /
         # auto profile lists EVERY board's builds (union) so the user can pick, say, the M5Stick-S3
         # image even though the profile's first board is an esp32 — the old "else esp32" fallback hid
@@ -2100,8 +2088,8 @@ class FlashEngine:
                 on_line(f"[rtl8720] resolving {core_id} AmebaD bundle...")
                 _tag, assets = core.latest_release()
             except Exception as exc:
-                on_line(f"[rtl8720] could not resolve firmware bundle: {exc}")
-                return self._refused(progress, _release_not_fetched(exc))
+                return self._refused(
+                    progress, _no_release(_why_no_release(exc), profile.name or core_id))
             kept_in = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
             os.makedirs(kept_in, exist_ok=True)
             for a in assets:
