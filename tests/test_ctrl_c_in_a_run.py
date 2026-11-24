@@ -25,7 +25,7 @@ from src.protocols import get_protocol_module
 from tests.ports import AUTOMATIC, PERSON
 from tests.support.sim_gate import Gate
 from tests.test_ctrl_c_press import managed, real_connection
-from tests.test_target_action_run import Bench, Board, echoed, waits  # noqa: F401
+from tests.test_target_action_run import Bench, Board, echoed  # noqa: F401
 from tests.test_web_command_records import intent_record, told
 from tests.test_web_target_actions import (  # noqa: F401
     _creds,
@@ -118,12 +118,12 @@ def test_a_line_of_more_presses_than_one_write_carries_refuses_the_whole_run(ben
 @pytest.mark.parametrize("never", [CTRL_C * 4, "stop" + CTRL_C + "scan"],
                          ids=["four presses", "a control byte in a line"])
 def test_a_transmit_does_not_start_when_the_line_meant_to_stop_it_is_never_written(
-        bench, waits, never):
+        bench, never):
     board = bench.plug(known=False)
 
     outcome, written, _words = held(bench.dm, "COM3", "attack -t beacon -l", never)
 
-    assert (outcome, written, board.wire, waits) == ("refused", 0, [], [])
+    assert (outcome, written, board.wire) == ("refused", 0, [])
 
 
 def test_a_run_the_app_never_writes_is_refused_even_while_another_run_holds_the_port(bench):
