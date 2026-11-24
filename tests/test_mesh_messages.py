@@ -224,14 +224,15 @@ def test_a_repeat_of_a_packet_whose_record_went_is_not_kept_again_and_not_counte
     assert seen["dropped"] == 1
 
 
-def test_the_packet_number_of_one_that_went_from_another_node_session_or_port_is_new():
+@pytest.mark.parametrize("other", [
+    {"from_num": OWN, "from_id": "!043ae298"}, {"session_id": "session-2"}, {"port": "COM-OTHER"}],
+    ids=["another node", "another session", "another port"])
+def test_the_packet_number_of_one_that_went_from_another_node_session_or_port_is_new(other):
     store = a_store(limit=1)
     store.heard(an_event(packet_id=1))
     store.heard(an_event(packet_id=2))
-    assert store.heard(an_event(packet_id=1, from_num=OWN, from_id="!043ae298")) is not None
-    assert store.heard(an_event(packet_id=1, session_id="session-2")) is not None
-    assert store.heard(an_event(packet_id=1, port="COM-OTHER")) is not None
-    assert store.messages(PORT)["dropped"] == 3
+    assert store.heard(an_event(packet_id=1, **other)) is not None
+    assert store.heard(an_event(packet_id=1)) is None            # the one that went is remembered
 
 
 def test_a_packet_with_no_number_that_went_is_never_taken_for_a_repeat():
