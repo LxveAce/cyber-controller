@@ -69,11 +69,9 @@ class EventBus:
 # ── Target Pool ──────────────────────────────────────────────────────
 
 # The most targets the list keeps. Rotating BLE and Wi-Fi addresses, or a flood of SubGHz signals,
-# could otherwise grow it until memory runs out. A full list refuses a new target and never drops
-# one a person may still act on: only a person removes a target.
+# could otherwise grow it until memory runs out. The list is a view of what is around now, so a
+# full list takes a new target in and lets the one seen longest ago go.
 _MAX_TARGETS = 5000
-TARGETS_FULL = ("The target list is full: it keeps {:,} targets. New ones are not added until "
-                "some are removed or the list is cleared.")
 
 
 class TargetPool:
@@ -91,8 +89,6 @@ class TargetPool:
         self._targets: OrderedDict[str, Target] = OrderedDict()
         self._lock = threading.Lock()
         self.bus = bus or EventBus()
-        self._refused = 0  # new targets refused while the list was full
-        self._said_full = False  # the refusal was said, and the list has had no room since
 
     # ── Accessors ────────────────────────────────────────────────────
 
@@ -115,24 +111,22 @@ class TargetPool:
             return self._targets.get(normalize_target_key(key))
 
     def state(self) -> dict[str, Any]:
-        """How many targets the list holds, its limit, how many new targets it refused while
-        full, and whether it is full."""
+        """How many targets the list holds, its limit, and whether it is full."""
         with self._lock:
-            count, refused = len(self._targets), self._refused
-        return {"count": count, "limit": _MAX_TARGETS, "refused": refused,
-                "full": count >= _MAX_TARGETS}
+            count = len(self._targets)
+        return {"count": count, "limit": _MAX_TARGETS, "full": count >= _MAX_TARGETS}
 
     # ── Mutation ─────────────────────────────────────────────────────
 
-    def add(self, target: Target) -> bool | None:
-        """Add or update a target.
+    def add(self, target: Target) -> bool:
+        """Add or update a target. A new target at the limit takes the place of the one seen
+        longest ago.
 
         Returns:
-            True if this is a new target, False if updated, None if the list is full and a new
-            target was refused.
+            True if this is a new target, False if updated.
         """
         updated_payload: dict | None = None
-        refused = say = False
+        gone: Target | None = None
         if target.target_type is TargetType.BLE:
             # Keep pool storage independent of the parser/caller's mutable metadata. Later BLE reports
             # replace this record, so a reader holding an earlier row keeps its coherent source/signal/time.
@@ -170,20 +164,16 @@ class TargetPool:
                     existing.device_source = target.device_source
                 updated_payload = existing.to_dict()
                 self._targets.move_to_end(target.key)
-            elif len(self._targets) >= _MAX_TARGETS:
-                self._refused += 1
-                refused, say = True, not self._said_full
-                self._said_full = True
             else:
+                # The dict stays in the order last seen (move_to_end on every sighting, a new key
+                # at the end), so the one seen longest ago is at the front.
+                if len(self._targets) >= _MAX_TARGETS:
+                    _key, gone = self._targets.popitem(last=False)
                 self._targets[target.key] = target
-                self._said_full = False
         # Publish OUTSIDE the lock: the non-reentrant pool lock must not be held across subscriber
         # callbacks, or a blocking subscriber that reads the pool would deadlock the reader thread.
-        if refused:
-            if say:
-                log.warning(TARGETS_FULL.format(_MAX_TARGETS))
-                self.bus.publish("target.refused", {"limit": _MAX_TARGETS})
-            return None
+        if gone is not None:
+            self.bus.publish("target.removed", gone.to_dict())
         if updated_payload is not None:
             self.bus.publish("target.updated", updated_payload)
             return False
@@ -198,11 +188,10 @@ class TargetPool:
         return t
 
     def clear(self) -> int:
-        """Remove all targets and the count of those refused, return the count removed."""
+        """Remove all targets, return the count removed."""
         with self._lock:
             n = len(self._targets)
             self._targets.clear()
-            self._refused = 0
         self.bus.publish("target.cleared", {"count": n})
         return n
 

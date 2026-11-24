@@ -6,14 +6,14 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core import cross_comm
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.models.target import Target, TargetType
 from src.ui.web.app import create_app
 
-FULL = ("The target list is full: it keeps 5,000 targets. New ones are not added until some are "
-        "removed or the list is cleared.")
+LIMIT = 3
 
 
 @pytest.fixture(autouse=True)
@@ -50,28 +50,32 @@ def _ap(n: int) -> Target:
     return Target(mac=f"02:00:00:00:{n // 256:02x}:{n % 256:02x}", target_type=TargetType.AP)
 
 
+@pytest.fixture
+def small(monkeypatch):
+    monkeypatch.setattr(cross_comm, "_MAX_TARGETS", LIMIT)
+
+
 def _fill(pool: TargetPool) -> None:
-    for n in range(5000):
+    for n in range(LIMIT):
         pool.add(_ap(n))
 
 
-def test_the_state_of_the_list_is_given_without_words_while_there_is_room():
+def test_the_state_of_the_list_is_given():
     rig = Rig()
     rig.pool.add(_ap(1))
 
     answer = rig.client.get("/api/targets/state")
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"count": 1, "limit": 5000, "refused": 0, "full": False}
+    assert answer.get_json() == {"count": 1, "limit": 5000, "full": False}
 
 
-def test_the_state_of_a_full_list_says_so_in_words():
+def test_the_state_of_a_full_list(small):
     rig = Rig()
     _fill(rig.pool)
-    rig.pool.add(_ap(5000))
 
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": 5000, "limit": 5000, "refused": 1, "full": True, "message": FULL}
+        "count": LIMIT, "limit": LIMIT, "full": True}
 
 
 def test_the_state_needs_a_session():
@@ -150,22 +154,22 @@ def test_a_key_with_a_slash_in_it_is_removed():
     assert rig.pool.count == 0
 
 
-def test_a_removal_from_a_full_list_makes_room_for_the_next_target():
+def test_a_removal_from_a_full_list_makes_room_for_the_next_target(small):
     rig = Rig()
     _fill(rig.pool)
-    rig.pool.add(_ap(5000))
 
-    rig.client.delete(f"/api/targets/{_ap(0).key}", headers=TOKEN)
+    rig.client.delete(f"/api/targets/{_ap(1).key}", headers=TOKEN)
+    rig.pool.add(_ap(LIMIT))
 
-    assert rig.pool.add(_ap(5001)) is True
+    assert [t.key for t in rig.pool.all()] == [_ap(0).key, _ap(2).key, _ap(LIMIT).key]
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": 5000, "limit": 5000, "refused": 1, "full": True, "message": FULL}
+        "count": LIMIT, "limit": LIMIT, "full": True}
 
 
-def test_the_targets_are_still_a_list():
+def test_the_targets_are_still_a_list(small):
     rig = Rig()
     _fill(rig.pool)
 
     body = rig.client.get("/api/targets").get_json()
 
-    assert isinstance(body, list) and len(body) == 5000
+    assert isinstance(body, list) and len(body) == LIMIT
