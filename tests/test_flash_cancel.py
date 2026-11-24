@@ -10,6 +10,7 @@ home.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import threading
 import time
@@ -21,6 +22,7 @@ import pytest
 
 from src.core import backup, firmware_files, flash_core, flash_engine, tool_process
 from src.core.flash_engine import (
+    BackupOutcome,
     EraseOutcome,
     FirmwareProfile,
     FlashEngine,
@@ -28,7 +30,23 @@ from src.core.flash_engine import (
     RestoreOutcome,
 )
 from tests.esp_image_vectors import esp_image_bytes
-from tests.test_flash_tool_ended import READ, WRITING_5, kept_backup, kept_file, whole_image
+from tests.test_flash_tool_ended import (
+    BEFORE_THE_WRITE,
+    CHIP,
+    ERASE_BEGUN,
+    ERASING_4,
+    ERASING_5,
+    READ,
+    RECORDS,
+    RESET,
+    ROM_ERASES,
+    WORKS,
+    WRITING_4,
+    WRITING_5,
+    kept_backup,
+    kept_file,
+    whole_image,
+)
 from tests.tool_file_vectors import (
     INTEL_HEX,
     dfuse_file,
@@ -242,7 +260,7 @@ class Esptool:
     tool runs or as it ends. The cancel says that a stop in a write is *meant*. A run whose
     write goes on, as it was not meant, ends with 0."""
 
-    def __init__(self, monkeypatch, *runs, meant=True):
+    def __init__(self, monkeypatch, *runs, meant=True, gone=True):
         self.runs, self.ran, self.said, self.answers = list(runs), [], [], []
         self.engine = FlashEngine()
 
@@ -256,7 +274,7 @@ class Esptool:
             if end in (WHILE_IT_RUNS, AS_IT_ENDS):
                 self.answers.append(self.engine.cancel(PORT, meant=meant))
                 if end == WHILE_IT_RUNS and tool_process.stop_asked():
-                    return tool_process.ended_cancelled(on_line, "esptool")
+                    return tool_process.ended_cancelled(on_line, "esptool", gone=gone)
                 return 0
             return end
 
@@ -526,3 +544,175 @@ def test_a_realtek_flash_fetches_nothing_more_once_it_is_cancelled(monkeypatch, 
 
     assert release.done == ["tool", *done]
     assert (outcome.message, outcome.wrote, outcome.stopped) == (CANCELLED, False, "cancelled")
+
+
+# -- what the records say of a run that was cancelled ---------------------------------------------
+
+WRITE_CANCELLED = ("Cancelled while it was writing. The board may not start until it is flashed "
+                   "again, and it can be flashed again.")
+
+
+@pytest.mark.parametrize("before", [[], CHIP], ids=["before anything", "after the chip"])
+@pytest.mark.parametrize("work", sorted(WORKS))
+def test_work_whose_reading_was_cancelled_says_so_and_to_press_reset(monkeypatch, work, before):
+    """A reading the app ended for a cancel was taken for one esptool could not do, in the
+    words of its last line, or for a board with no size once the chip was named."""
+    kept_backup()
+    esptool = Esptool(monkeypatch, (before, WHILE_IT_RUNS))
+    start, not_done = WORKS[work]
+
+    outcome = start(esptool)
+
+    message = f"Cancelled. {not_done} {RESET}"
+    wrote = {"wrote": False} if RECORDS[work] in (FlashOutcome, RestoreOutcome) else {}
+    assert outcome == RECORDS[work](False, message=message, not_read="cancelled",
+                                    stopped="cancelled", **wrote)
+    assert esptool.said[-1] == (0, message)
+    assert len(esptool.ran) == 1, "nothing is started after the reading"
+
+
+def test_a_board_whose_reading_was_cancelled_was_not_read(monkeypatch):
+    esptool = Esptool(monkeypatch, (CHIP, WHILE_IT_RUNS))
+
+    board = esptool.engine.board(PORT)
+
+    ended = "The work was cancelled, so the app ended esptool."
+    assert board == flash_core.Board(None, None, flash_core.CANCELLED, ended)
+    assert flash_engine.board_not_read(PORT, board) == f"Cancelled. The board was not read. {RESET}"
+
+
+def test_a_board_whose_reading_was_cancelled_before_esptool_started_needs_no_reset(monkeypatch):
+    Esptool(monkeypatch)
+    engine, lines = FlashEngine(), []
+
+    with engine._port_guard(PORT, "board"):
+        assert engine.cancel(PORT) == "asked"
+        board = flash_core.read_board(PORT, lines.append)
+
+    assert board == flash_core.Board(None, None, flash_core.CANCELLED, "")
+    assert flash_engine.board_not_read(PORT, board) == "Cancelled. The board was not read."
+    assert lines == ["[cancelled] The work was cancelled, so the app did not start esptool."]
+
+
+def test_a_backup_that_was_cancelled_leaves_nothing_in_the_store(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, 0), (["Reading at 0x00010000... (25 %)"], WHILE_IT_RUNS))
+
+    outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
+
+    message = f"Cancelled. No backup was made. {RESET}"
+    assert outcome == BackupOutcome(False, message=message, chip="esp32", stopped="cancelled")
+    assert esptool.said[-1] == (0, message)
+    assert os.listdir(backup.folder()) == [] and backup.known() == []
+
+
+@pytest.mark.parametrize("lines, wrote", [
+    ([], False), (BEFORE_THE_WRITE, False), (BEFORE_THE_WRITE + [WRITING_5], True),
+    (BEFORE_THE_WRITE + [WRITING_4], True), ([ROM_ERASES], True)],
+    ids=["before anything", "before the first block", "at the first block, 5.3.0",
+         "at the first block, 4.7.0", "a loader in ROM erasing"])
+def test_a_restore_that_was_cancelled_has_written_once_esptool_said_it_began(monkeypatch, lines,
+                                                                             wrote):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), (lines, WHILE_IT_RUNS))
+
+    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress)
+
+    message = f"{WRITE_CANCELLED if wrote else CANCELLED} {RESET}"
+    assert outcome == RestoreOutcome(False, message=message, wrote=wrote, chip="esp32",
+                                     stopped="cancelled")
+    assert esptool.said[-1] == (0, message) and esptool.answers == ["asked"]
+
+
+@pytest.mark.parametrize("lines, wrote", [
+    (BEFORE_THE_WRITE, False), (BEFORE_THE_WRITE + [WRITING_5], True),
+    ([ERASING_5, "Flash memory erased successfully in 7.2 seconds."], True)],
+    ids=["before the first block", "at the first block", "after the erase of the whole flash"])
+def test_a_flash_that_was_cancelled_has_written_once_esptool_said_it_began(monkeypatch, lines,
+                                                                           wrote):
+    esptool = Esptool(monkeypatch, (READ, 0), (lines, WHILE_IT_RUNS))
+
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress)
+
+    message = f"{WRITE_CANCELLED if wrote else CANCELLED} {RESET}"
+    assert outcome == FlashOutcome(False, message=message, wrote=wrote, chip="esp32",
+                                   stopped="cancelled")
+    assert esptool.said[-1] == (0, message) and not outcome.verified
+
+
+@pytest.mark.parametrize("lines, started", [([], False), ([ERASING_5], True), ([ERASING_4], True)],
+                         ids=["before its line", "after its line, 5.3.0", "after its line, 4.7.0"])
+def test_an_erase_that_was_cancelled_after_its_line_is_not_called_cancelled(monkeypatch, lines,
+                                                                            started):
+    """The chip erases as one call and answers when it is done, whatever becomes of esptool."""
+    esptool = Esptool(monkeypatch, (READ, 0), (lines, WHILE_IT_RUNS))
+
+    outcome = esptool.engine.erase_outcome(PORT, esptool.progress)
+
+    message = f"{ERASE_BEGUN if started else 'Cancelled. Nothing was erased.'} {RESET}"
+    assert outcome == EraseOutcome(False, message=message, started=started, chip="esp32",
+                                   stopped="cancelled")
+    assert esptool.said[-1] == (0, message)
+
+
+def test_an_app_whose_table_read_was_cancelled_was_not_written(monkeypatch):
+    app = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
+    esptool = Esptool(monkeypatch, (READ, 0), ([], WHILE_IT_RUNS))
+
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress)
+
+    message = f"{CANCELLED} {RESET}"
+    assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32",
+                                   stopped="cancelled")
+    assert len(esptool.ran) == 2, "nothing is written after the table"
+
+
+def test_a_cancelled_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_maybe(monkeypatch):
+    esptool = Esptool(monkeypatch, (READ, 0), ([], WHILE_IT_RUNS), gone=False)
+
+    outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
+
+    assert outcome.message == (f"Cancelled. No backup was made. {tool_process.NOT_SEEN_GONE} "
+                               f"{RESET}")
+
+
+def test_a_plain_backup_to_a_file_that_was_cancelled_says_so(monkeypatch, tmp_path):
+    esptool = Esptool(monkeypatch, (READ, 0), (["Reading at 0x00010000... (25 %)"], WHILE_IT_RUNS))
+
+    assert esptool.engine.backup(PORT, tmp_path / "the backup.bin", esptool.progress) is False
+    assert esptool.said[-1] == (0, f"Cancelled. No backup was made. {RESET}")
+
+
+def test_only_the_last_line_of_a_run_says_that_its_work_was_cancelled():
+    ended = "[ended] The work was cancelled, so the app ended esptool."
+    not_started = "[cancelled] The work was cancelled, so the app did not start esptool."
+    silent = "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+
+    assert flash_core.cancelled(["Connecting....", ended])
+    assert flash_core.cancelled([not_started])
+    assert not flash_core.cancelled([ended, "[exit 0]"])
+    assert not flash_core.cancelled([silent]) and not flash_core.cancelled([])
+
+
+# -- a tool that is not esptool -------------------------------------------------------------------
+
+@pytest.mark.parametrize("code, record", [
+    (tool_process.CANCELLED, FlashOutcome(
+        False, message="Cancelled while dfu-util.exe was writing. What it had written to the "
+                       "board is not known.", wrote=None, stopped="cancelled")),
+    (-2, FlashOutcome(False, wrote=True))],
+    ids=["the app ended it", "it ended with -2 by itself"])
+def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tmp_path, code,
+                                                                 record):
+    """Only the runner's own answer is a cancel: on Linux and macOS an interrupt ends a tool
+    with the same number."""
+    (tmp_path / "fw.dfu").write_bytes(dfuse_file())
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: "C:/tools/dfu-util.exe")
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: code)
+    said = []
+
+    outcome = FlashEngine().flash_outcome(
+        PORT, FirmwareProfile(backend="dfu", local_path=str(tmp_path / "fw.dfu")),
+        lambda percent, message: said.append(message))
+
+    assert outcome == record
+    assert said[-1] == (record.message or "Flash failed")

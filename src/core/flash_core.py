@@ -742,13 +742,15 @@ NO_TOOL = "no tool"            # esptool could not be started
 UNKNOWN_CHIP = "unknown chip"  # a chip answered, and esptool cannot say which it is
 NOT_READ = "not read"          # esptool ended in a way this app has no word for
 ENDED = "ended"                # the app ended esptool, which printed nothing for too long
+CANCELLED = "cancelled"        # the work was cancelled: the app ended esptool, or started none
 
 
 class Board(NamedTuple):
     """What a board said of itself: its chip as esptool names it, and the size of its flash.
 
-    With no chip, ``why`` is the reason, one of the six words above, and ``said`` is what
-    esptool or the system said about it, or for ``ENDED`` what the app said.
+    With no chip, ``why`` is the reason, one of the seven words above, and ``said`` is what
+    esptool or the system said about it, or for ``ENDED`` what the app said. For
+    ``CANCELLED`` it is what the app said as it ended esptool, and empty when it started none.
     """
 
     chip: Optional[str]
@@ -822,7 +824,7 @@ def read_board(port: str, on_line: Line) -> Board:
     port can be called after the chip that is plugged into it.
 
     A reading the app ended is no reading, whatever esptool said before: ``ENDED``, with what
-    the app said.
+    the app said, or ``CANCELLED`` for work that was cancelled.
     """
     argv = esptool_argv("--port", port, "flash_id")
     said: List[str] = []
@@ -833,6 +835,8 @@ def read_board(port: str, on_line: Line) -> Board:
 
     code = _run_stream(argv, cap)
     ended = ended_said(said)
+    if cancelled(said):
+        return Board(None, None, CANCELLED, ended)
     if ended:
         return Board(None, None, ENDED, ended)
     chip = _chip_said(said)
@@ -849,6 +853,14 @@ def ended_said(lines) -> str:
     the exit line, or the error of a start that failed."""
     last = lines[-1] if lines else ""
     return last[len(tool_process.ENDED_MARK):] if last.startswith(tool_process.ENDED_MARK) else ""
+
+
+def cancelled(lines) -> bool:
+    """Whether the run of *lines* was cut short because its work was cancelled. The runner says
+    so in the run's last line, when the app ended the tool for it and when it started none."""
+    last = lines[-1] if lines else ""
+    return last.startswith((tool_process.ENDED_MARK + tool_process.WORK_CANCELLED,
+                            tool_process.CANCELLED_MARK))
 
 
 #: How esptool says, in 4.7.0 and in 5.3.0, that it begins to change a board's flash: the erase

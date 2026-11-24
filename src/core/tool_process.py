@@ -73,9 +73,10 @@ _work = threading.local()
 
 
 @contextmanager
-def for_work(stop: threading.Event):
+def for_work(stop: Optional[threading.Event]):
     """Run the tools of this thread, while the block lasts, for work that *stop* is set for
-    once it is asked to stop. The work that was the thread's before is its work again after."""
+    once it is asked to stop, or for no work with None: nothing stops those. The work that was
+    the thread's before is its work again after."""
     before = getattr(_work, "stop", None)
     _work.stop = stop
     try:

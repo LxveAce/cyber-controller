@@ -252,10 +252,11 @@ def test_a_board_with_no_chip_says_why(esptool, lines, code, why, said):
     assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board(None, None, why, said)
 
 
-def test_the_six_reasons_are_six_words():
+def test_the_seven_reasons_are_seven_words():
     assert (flash_core.NO_ANSWER, flash_core.NO_PORT, flash_core.NO_TOOL,
-            flash_core.UNKNOWN_CHIP, flash_core.NOT_READ, flash_core.ENDED) == (
-        "no answer", "no port", "no tool", "unknown chip", "not read", "ended")
+            flash_core.UNKNOWN_CHIP, flash_core.NOT_READ, flash_core.ENDED,
+            flash_core.CANCELLED) == (
+        "no answer", "no port", "no tool", "unknown chip", "not read", "ended", "cancelled")
 
 
 @pytest.mark.parametrize("lines", [[], ID_5[:6], ID_4[:5], ID_5 + ["Hard resetting..."]],

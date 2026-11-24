@@ -248,6 +248,8 @@ _NOT_DONE = {"flash": "Nothing was written.", "backup": "No backup was made.",
              "board": "The board was not read."}
 _WRITE_BEGUN = ("The write had begun, so the board may not start until it is flashed again, "
                 "and it can be flashed again.")
+_WRITE_CANCELLED = ("Cancelled while it was writing. The board may not start until it is "
+                    "flashed again, and it can be flashed again.")
 #: Once the chip has the command, it erases to the end whatever becomes of esptool.
 _ERASE_BEGUN = "The erase was already with the board, so it may run to its end."
 
@@ -257,22 +259,47 @@ def _cancelled(doing: str) -> str:
     return f"Cancelled. {_NOT_DONE[doing]}"
 
 
-def _cut_short(said, doing: str) -> "tuple[str, bool] | None":
-    """What work whose esptool the app ended comes to, by the lines of the run: the words for
-    it, and whether esptool had begun to change the board's flash. None when the app did not
-    end it. The words are what the app said, then what the run left of the board."""
+def _after_a_cancel(ended: str) -> str:
+    """What follows the words for work that was cancelled, by what the app said as it ended
+    esptool for it: nothing where it ended none, and else to press the board's reset button,
+    after the note that the tool was not seen to end, where it was not."""
+    if not ended:
+        return ""
+    held = f" {tool_process.NOT_SEEN_GONE}" if ended.endswith(tool_process.NOT_SEEN_GONE) else ""
+    return f"{held} {flash_core.PRESS_RESET}"
+
+
+def _cut_short(said, doing: str) -> "tuple[str, bool, str] | None":
+    """What work whose run of esptool the app cut short comes to, by the lines of the run: the
+    words for it, whether esptool had begun to change the board's flash, and the record's
+    ``stopped``. None when the app did not cut the run short.
+
+    For a silent esptool the words are what the app said, then what the run left of the board.
+    A cancel is said as one, but for an erase that was already with the board. Whenever the app
+    ended esptool, the board's reset button is to be pressed."""
     why = flash_core.ended_said(said)
-    if not why:
+    cancelled = flash_core.cancelled(said)
+    if not why and not cancelled:
         return None
     changed = flash_core.began_to_change(said)
+    if cancelled:
+        if changed:
+            left = _ERASE_BEGUN if doing == "erase" else _WRITE_CANCELLED
+        else:
+            left = _cancelled(doing)
+        return left + _after_a_cancel(why), changed, STOPPED_CANCELLED
     left = (_ERASE_BEGUN if doing == "erase" else _WRITE_BEGUN) if changed else _NOT_DONE[doing]
-    return f"{why} {left} {flash_core.PRESS_RESET}", changed
+    return f"{why} {left} {flash_core.PRESS_RESET}", changed, STOPPED_SILENT
+
+
+#: What a record's ``stopped`` holds for work that ended because its board was not read, by
+#: why it was not.
+_STOPPED_BY = {flash_core.ENDED: STOPPED_SILENT, flash_core.CANCELLED: STOPPED_CANCELLED}
 
 
 def _unread(board: "flash_core.Board") -> dict:
     """The fields of a record of work that ended because its board was not read."""
-    return {"not_read": board.why,
-            "stopped": STOPPED_SILENT if board.why == flash_core.ENDED else ""}
+    return {"not_read": board.why, "stopped": _STOPPED_BY.get(board.why, "")}
 
 
 def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") -> str:
@@ -283,6 +310,8 @@ def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") 
     first = _NOT_DONE[doing]
     if board.why == flash_core.ENDED:
         return f"{board.said} {first} {flash_core.PRESS_RESET}"
+    if board.why == flash_core.CANCELLED:
+        return _cancelled(doing) + _after_a_cancel(board.said)
     if board.why == flash_core.NO_PORT:
         return (f"{first} The port {port} could not be opened, so the board was not asked. "
                 "Another program may have it open, or the board is no longer plugged in."
@@ -644,6 +673,13 @@ def _tool_silent(program: str) -> str:
     """The words for a tool other than esptool that the app ended for its silence."""
     return (f"{tool_process.silent_said(os.path.basename(program), tool_process.TOOL_SILENCE)} "
             "What it had written to the board is not known.")
+
+
+def _tool_cancelled(program: str) -> str:
+    """The words for a tool other than esptool that the app ended because its flash was
+    cancelled, once it had the board."""
+    return (f"Cancelled while {os.path.basename(program)} was writing. What it had written to "
+            "the board is not known.")
 
 
 #: Each kind of file (``firmware_file``), as a sentence names it.
@@ -1592,20 +1628,22 @@ class FlashEngine:
         """End a flash whose tool *program* was to be started on the board. Once it was,
         something was written, and the flash went well by the tool's exit code. No tool's own
         word that the board holds what it was handed is read, so nothing is verified. A
-        program that could not be started wrote nothing. What one that the app ended for its
-        silence wrote is not known.
+        program that could not be started wrote nothing. What one that the app ended, for its
+        silence or because its flash was cancelled, wrote is not known.
 
         Both runners answer ``tool_process.NOT_STARTED`` for a program they could not start,
         the Realtek tool's as a plain 127. Only the answer of ``flash_core._run_stream`` *is*
-        ``tool_process.SILENT``: the Realtek tool's runner answers -1 at a limit of its own on
-        the whole run."""
+        ``tool_process.SILENT`` or ``CANCELLED``: the Realtek tool's runner answers -1 at a
+        limit of its own on the whole run, and a tool an interrupt ended answers -2 on POSIX."""
         if code == tool_process.NOT_STARTED:
             return cls._refused(progress, _not_started(program))
-        if code is tool_process.SILENT:
-            message = _tool_silent(program)
+        if code is tool_process.SILENT or code is tool_process.CANCELLED:
+            message, stopped = ((_tool_silent(program), STOPPED_SILENT)
+                                if code is tool_process.SILENT
+                                else (_tool_cancelled(program), STOPPED_CANCELLED))
             if progress:
                 progress(0, message)
-            return FlashOutcome(False, message=message, wrote=None, stopped=STOPPED_SILENT)
+            return FlashOutcome(False, message=message, wrote=None, stopped=stopped)
         if progress:
             progress(100 if code == 0 else 0, "Flash complete" if code == 0 else "Flash failed")
         return FlashOutcome(code == 0, wrote=True)
@@ -1740,11 +1778,10 @@ class FlashEngine:
             return self._refused(progress, _not_started("esptool"), chip=chip)
         cut = _cut_short(said, "flash")
         if cut:
-            message, wrote = cut
+            message, wrote, stopped = cut
             if progress:
                 progress(0, message)
-            return FlashOutcome(False, message=message, wrote=wrote, chip=chip,
-                                stopped=STOPPED_SILENT)
+            return FlashOutcome(False, message=message, wrote=wrote, chip=chip, stopped=stopped)
         needs_mb = flash_core.flash_needed_mb(image, header_kept=header_kept[0])
         warn = flash_core.flash_size_mismatch_warning(needs_mb, detected_mb[0]) if rc == 0 else None
         if warn:
@@ -2595,7 +2632,7 @@ class FlashEngine:
                 return ended(_not_started("esptool", "backup"), chip=board.chip)
             cut = _cut_short(said, "backup")
             if cut:
-                return ended(cut[0], chip=board.chip, stopped=STOPPED_SILENT)
+                return ended(cut[0], chip=board.chip, stopped=cut[2])
             if code != 0:
                 return ended(_esptool_said("Backup failed.", said), chip=board.chip)
             if got != int(size, 16):
@@ -2691,11 +2728,11 @@ class FlashEngine:
             return refused(_not_started("esptool", "restore"), chip=board.chip)
         cut = _cut_short(said, "restore")
         if cut:
-            message, wrote = cut
+            message, wrote, stopped = cut
             if progress:
                 progress(0, message)
             return RestoreOutcome(False, message=message, wrote=wrote, chip=board.chip,
-                                  stopped=STOPPED_SILENT)
+                                  stopped=stopped)
         if code != 0:
             message = _esptool_said("Restore failed.", said)
             if progress:
@@ -2751,11 +2788,11 @@ class FlashEngine:
             return EraseOutcome(False, message=message, chip=chip)
         cut = _cut_short(said, "erase")
         if cut:
-            message, started = cut
+            message, started, stopped = cut
             if progress:
                 progress(0, message)
             return EraseOutcome(False, message=message, started=started, chip=chip,
-                                stopped=STOPPED_SILENT)
+                                stopped=stopped)
         message = "" if code == 0 else _esptool_said("Erase failed.", said)
         if progress:
             progress(100 if code == 0 else 0, message or "Erase complete")
@@ -2923,7 +2960,7 @@ class FlashEngine:
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         cut = _cut_short(said, "flash")
         if cut:
-            return replace(refused(cut[0]), stopped=STOPPED_SILENT)
+            return replace(refused(cut[0]), stopped=cut[2])
         if table is None:
             return no(_table_not_read(port))
         room = firmware_file.app_place(
