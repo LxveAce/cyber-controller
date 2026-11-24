@@ -14,8 +14,8 @@ from src.core.deadman_auth import GateWatch
 from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated
 from src.protocols import PROTOCOLS, get_protocol_module
 from tests.ports import PERSON
-from tests.support.sim_gate import PROMPT
-from tests.test_target_action_run import Bench, Board, flush_failed, not_written
+from tests.support.sim_gate import PROMPT, Gate
+from tests.test_target_action_run import Bench, Board, GateBoard, flush_failed, not_written
 
 #: Every firmware whose broadcast row has a STOP ALL, and that row.
 STOPS = {name: module.BROADCAST_CAPABILITIES[BroadcastVerb.STOP_ALL]
@@ -731,6 +731,27 @@ def test_a_board_the_app_has_not_identified_gets_each_line_after_the_settle_time
     assert known.wire == ["select -a all", "attack -d"]
 
 
+def test_a_silent_gate_answers_a_broadcast_s_first_line_before_its_second_is_written(bench):
+    # The gate printed its prompt before the port opened, and has two attempts left.
+    board = GateBoard("COM1", Gate("hunter2", max_attempts=5, attempts_before=3))
+    bench.plug("COM1", "marauder", board=board, known=False)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    try:
+        results = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True,
+                               origin=PERSON)
+    finally:
+        board.close()
+
+    # The gate took the select for a wrong password. The attack would have been its last.
+    assert [(r.status, r.written, r.of) for r in results] == [("failed", 1, 2)]
+    assert results[0].detail == (
+        "1 of 2 commands went to COM1. The next was not sent: COM1 is waiting at its Dead Man's "
+        "Switch prompt. Unlock the board first. The rest were not sent.")
+    assert board.wire == ["select -a all"]
+    assert board.gate.attempts_spent == 1 and not board.gate.erased
+
+
 # ── the account of a broadcast ────────────────────────────────────────
 
 class StuckBoard(Board):
@@ -765,8 +786,50 @@ def test_the_summary_counts_each_board_by_what_became_of_it(bench):
                                "sent": 1, "failed": 1, "unknown": 1, "skipped": 1}]
 
 
+def test_each_board_s_event_says_what_became_of_its_own_lines(bench):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"), ("COM3", "bw16"),
+                     ("COM4", "flipper"))
+    boards["COM2"].fails(1, not_written("scanap"))
+    boards["COM3"].fails(1, flush_failed("AT+SCAN"))
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
+
+    eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+
+    assert [payload for topic, payload in bus.events if topic == "broadcast.started"] == [
+        {"verb": "find_aps", "label": "Find APs", "count": 3,
+         "skipped": [{"port": "COM4", "firmware": "flipper",
+                      "reason": "unsupported by this firmware"}]}]
+    told = sorted((payload for topic, payload in bus.events if topic == "action.executed"),
+                  key=lambda payload: payload["port"])
+    assert told == [
+        {"port": "COM1", "firmware": "marauder", "command": "scanall", "status": "sent",
+         "detail": "", "source": "broadcast"},
+        {"port": "COM2", "firmware": "ghost-esp", "command": "scanap", "status": "failed",
+         "detail": "Serial write did not complete (serial_zero_write)", "source": "broadcast"},
+        {"port": "COM3", "firmware": "bw16", "command": "AT+SCAN", "status": "unknown",
+         "detail": "The app cannot tell whether command 1 of 1 reached COM3: Serial write did "
+                   "not complete (serial_flush_error). Nothing after it was sent.",
+         "source": "broadcast"},
+    ]
+
+
+@pytest.fixture
+def started(monkeypatch) -> list[threading.Thread]:
+    """Every thread started from here on, so that a test joins the ones it left running."""
+    kept: list[threading.Thread] = []
+
+    class Kept(threading.Thread):
+        def start(self) -> None:
+            kept.append(self)
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", Kept)
+    return kept
+
+
 def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_nothing(
-        bench, monkeypatch):
+        bench, monkeypatch, started):
     stuck = bench.plug("COM1", "marauder", board=StuckBoard("COM1"))
     # The limit is handed in: the board is past it as soon as its thread is started.
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
@@ -777,9 +840,8 @@ def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_n
         results = eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
     finally:
         stuck.let_go.set()
-    for thread in threading.enumerate():
-        if thread.name == "broadcast COM1":
-            thread.join()
+    for thread in started:
+        thread.join()
 
     assert [(r.port, r.status, r.written, r.of) for r in results] == [("COM1", "unknown", 0, 1)]
     assert results[0].detail == (
@@ -789,6 +851,58 @@ def test_a_board_still_writing_at_the_limit_is_not_known_and_its_late_end_says_n
     # The board got the line after the account was given, and nothing more was said.
     assert stuck.wire == ["scanall"]
     assert [topic for topic, _ in bus.events] == ["broadcast.started", "broadcast.completed"]
+    # A board's write that never ends does not keep the app from closing.
+    assert [thread.daemon for thread in started] == [True]
+
+
+def test_no_board_s_event_comes_after_the_summary_that_counts_it(bench, monkeypatch, started):
+    bench.plug("COM1", "marauder")
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    published = threading.Event()
+    go_on = threading.Event()
+    topics: list[str] = []
+
+    class Bus:
+        def publish(self, topic: str, payload: dict) -> None:
+            if topic == "action.executed":
+                # The board's event is on its way, and goes on once the account has either
+                # been given or has to wait for it.
+                published.set()
+                go_on.wait()
+            topics.append(topic)
+            if topic == "broadcast.completed":
+                go_on.set()
+
+    class Lock:
+        """The broadcast's own lock. The account takes it only once the board's event is on its
+        way, and says when it has to wait for the board to let it go."""
+
+        def __init__(self) -> None:
+            self._lock = threading.Lock()
+            self._account = threading.current_thread()
+
+        def __enter__(self) -> None:
+            if threading.current_thread() is self._account:
+                published.wait()
+                if self._lock.acquire(blocking=False):
+                    return
+                go_on.set()
+            self._lock.acquire()
+
+        def __exit__(self, *_exc) -> None:
+            self._lock.release()
+
+    eng = BroadcastEngine(bench.dm, Bus())
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    monkeypatch.setattr(broadcast, "threading",
+                        types.SimpleNamespace(Lock=Lock, Thread=threading.Thread))
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+    for thread in started:
+        thread.join()
+
+    assert [r.status for r in results] == ["sent"]
+    assert topics == ["broadcast.started", "action.executed", "broadcast.completed"]
 
 
 def test_a_broadcast_waits_ten_seconds_for_its_boards():
@@ -837,21 +951,13 @@ def test_stop_all_waits_for_its_boards_as_long_again_for_a_port_another_run_hold
 
 
 def test_a_stop_still_writing_at_the_deadline_is_said_after_the_whole_time_waited(
-        bench, monkeypatch):
+        bench, monkeypatch, started):
     stuck = bench.plug("COM1", "marauder", board=StuckBoard("COM1"))
     # The clock is handed in: the deadline is past as soon as it is taken.
     readings = iter([100.0])
     monkeypatch.setattr(broadcast, "time",
                         types.SimpleNamespace(monotonic=lambda: next(readings, 200.0)))
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 5.0)
-    started: list[threading.Thread] = []
-
-    class Kept(threading.Thread):
-        def start(self) -> None:
-            started.append(self)
-            super().start()
-
-    monkeypatch.setattr(threading, "Thread", Kept)
     eng = BroadcastEngine(bench.dm, _Bus())
 
     try:

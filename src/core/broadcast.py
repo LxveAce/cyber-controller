@@ -407,18 +407,18 @@ class BroadcastEngine:
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
                                   len(cc.lines))
+            # The event goes out under the lock the account is given under, so that none comes
+            # after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
-                payload = {
+                self._publish("action.executed", {
                     "port": cc.port, "firmware": cc.firmware, "command": cc.command,
                     "status": res.status, "detail": res.detail, "source": "broadcast",
-                }
-            self._publish("action.executed", payload)
+                })
 
-        threads = [threading.Thread(target=_send, args=(at, cc),
-                                    name=f"broadcast {cc.port}", daemon=True)
+        threads = [threading.Thread(target=_send, args=(at, cc), daemon=True)
                    for at, cc in enumerate(plan.concrete)]
         for t in threads:
             t.start()
