@@ -41,7 +41,8 @@ HELD, HELD_FOR = 4, 30 * 60
 
 class _Held:
     """The reports made lately, in memory only, the oldest first: no more than ``HELD``, and
-    none older than ``HELD_FOR``. A report is held so that it can be saved after it was read."""
+    none given that is older than ``HELD_FOR``. A report is held so that it can be saved after
+    it was read."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -52,7 +53,6 @@ class _Held:
         keeps."""
         report_id = secrets.token_hex(16)
         with self._lock:
-            self._drop_old()
             self._reports[report_id] = (monotonic(), report)
             while len(self._reports) > HELD:
                 self._reports.popitem(last=False)
@@ -106,8 +106,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
               environ.get("GH_TOKEN", ""))
     known = redaction.Known(
         secrets=tuple(secret for secret in tokens if secret.strip()),
-        network_names=tuple(one.ssid for one in seen if one.ssid),
-        device_names=tuple(device.name for device in found or () if device.name),
+        network_names=tuple(one.ssid for one in seen),
+        device_names=tuple(device.name for device in found or ()),
         user_names=(credentials.username,),
         ports=tuple(device.port for device in found or ()))
     facts: dict = {"ui": ui}
