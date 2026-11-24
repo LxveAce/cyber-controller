@@ -254,6 +254,29 @@ def test_a_socket_with_a_wrong_token_is_refused_without_its_address(app, lines):
     assert "192.168.1.51" not in everything(lines)
 
 
+def test_a_socket_whose_sign_in_changed_while_it_connected_is_refused_without_its_address(
+        app, lines, monkeypatch):
+    creds = app.extensions["cc_web_credentials"]
+    real, generations = webapp.csrf_valid, []
+
+    def changed_after_the_first_look(expected, given):
+        # The connect handler asks for the session's generation twice: once before anything,
+        # once under the lock of the sockets. Here it has changed in between.
+        if expected == creds.generation:
+            generations.append(given)
+            if len(generations) == 2:
+                return False
+        return real(expected, given)
+
+    monkeypatch.setattr(webapp, "csrf_valid", changed_after_the_first_look)
+
+    assert not socket(app, signed_in(app, REMOTE_ADDR="192.168.1.51")).is_connected()
+    assert [(r.levelno, r.getMessage()) for r in lines.records if "WebSocket" in r.getMessage()] \
+        == [(logging.WARNING,
+             "Rejected WebSocket whose generation rotated mid-connect (from the network)")]
+    assert "192.168.1.51" not in everything(lines)
+
+
 def test_a_socket_that_connects_names_its_user_only_at_debug(app, lines):
     sock = socket(app, signed_in(app))
 
