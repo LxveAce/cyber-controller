@@ -32,7 +32,6 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
-from src.core.command_secrets import without_secrets
 from src.core.device_manager import Origin
 
 log = logging.getLogger(__name__)
@@ -107,16 +106,10 @@ def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
 
 def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
     """What the record of *board* holds of its lines: those the app saw go as its command and,
-    when the app cannot tell, the rest apart as not known. A password is left out of each line,
-    and the record says so."""
-    seen = [without_secrets(line) for line in board.lines[:result.written]]
-    held = {"command": " ; ".join(line for line, _removed in seen)}
+    when the app cannot tell, the rest apart as not known."""
+    held = {"command": board.lines[:result.written]}
     if result.status == "unknown":
-        unseen = [without_secrets(line) for line in board.lines[result.written:]]
-        held["not_known"] = " ; ".join(line for line, _removed in unseen)
-        seen += unseen
-    if any(removed for _line, removed in seen):
-        held["secret_removed"] = True
+        held["not_known"] = board.lines[result.written:]
     return held
 
 

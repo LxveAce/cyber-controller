@@ -151,3 +151,21 @@ def test_a_line_the_app_is_not_sure_of_is_cleaned_as_the_lines_that_went(
         ("command", command), ("user", "admin"), ("port", "COM7"), ("target", key),
         ("name", "Join"), ("offensive", False), ("written", 1), ("of", 3),
         ("not_known", not_known), ("secret_removed", True)]
+
+
+def test_an_intent_s_record_with_no_password_is_as_before(ws):
+    conn = ws.board()
+    ws.start()
+    [signature] = [intent["signature"] for intent in ws.client.get("/api/broadcast/intents")
+                   .get_json() if intent["verb"] == "deauth_all"]
+    fail_after(conn, 1)
+
+    answer = ws.post("/api/broadcast/intent",
+                     {"verb": "deauth_all", "signature": signature, "confirm": True})
+
+    assert answer.get_json()["unknown"] == 1
+    [record] = [details for action, details in ws.audit.records if action == "broadcast_intent"]
+    assert list(record.items())[1:] == [
+        ("command", "select -a all"), ("not_known", "attack -t deauth"), ("user", "admin"),
+        ("port", "COM7"), ("verb", "deauth_all"), ("label", "Deauth All"), ("offensive", True),
+        ("status", "unknown"), ("written", 1), ("of", 2), ("boards", 1)]
