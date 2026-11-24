@@ -20,11 +20,17 @@ from src.protocols.stream_framer import StreamFramer
 
 log = logging.getLogger(__name__)
 
+#: How many packets whose record went are remembered, for each place in the list: a flood of
+#: the list's own size cannot make an old message come back as new.
+_REMEMBERED_PER_PLACE = 10
+
+
 @dataclass
 class _Port:
     records: list[dict] = field(default_factory=list)  # oldest first, in the order they were kept
     dropped: int = 0  # records that went to make room, since the list was last cleared
-    # The packets whose record went, oldest first, so that a repeat is not taken for a new one.
+    # The newest packets whose record went, oldest first, so that a repeat is not taken for a
+    # new one.
     went: dict[tuple, None] = field(default_factory=dict)
 
 
@@ -107,7 +113,7 @@ class MeshMessages:
                 held.dropped += 1
                 if gone["direction"] == "in" and (went := _packet(gone)) is not None:
                     held.went[went] = None
-                    if len(held.went) > self.limit:
+                    if len(held.went) > _REMEMBERED_PER_PLACE * self.limit:
                         del held.went[next(iter(held.went))]
             self._made += 1
             record = {"id": str(self._made), **record, "at": int(self._clock())}
