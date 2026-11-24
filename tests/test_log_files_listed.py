@@ -102,14 +102,58 @@ def test_what_is_not_a_file_of_the_log_is_not_listed(folder):
     assert [row["name"] for row in log_files.known()] == ["cyber-controller-1.log"]
 
 
+def _stand_in_link(monkeypatch, path: Path) -> None:
+    """Simulate a link on systems where the account cannot create one."""
+    real = os.path.islink
+    monkeypatch.setattr(log_files.os.path, "islink", lambda asked: (
+        os.path.normcase(str(asked)) == os.path.normcase(str(path)) or real(asked)))
+
+
 def test_a_link_is_not_listed(folder, monkeypatch):
     at(folder / "cyber-controller-1.log", 100)
     at(folder / "cyber-controller-2.log", 200)
-    real = os.path.islink
-    monkeypatch.setattr(log_files.os.path, "islink",
-                        lambda path: path.endswith("-2.log") or real(path))
+    _stand_in_link(monkeypatch, folder / "cyber-controller-2.log")
 
     assert [row["name"] for row in log_files.known()] == ["cyber-controller-1.log"]
+
+
+@pytest.fixture
+def linked_file(folder, tmp_path):
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("someone else's\n", encoding="utf-8")
+    try:
+        os.symlink(target, folder / "cyber-controller-1.log")
+    except OSError as refused:
+        pytest.skip(f"the system gives this account no link to a file: {refused}")
+    return target
+
+
+def test_a_real_link_to_a_file_is_not_listed_or_deleted_and_its_file_is_kept(folder,
+                                                                              linked_file):
+    at(folder / "cyber-controller-2.log", 200)
+
+    assert [row["name"] for row in log_files.known()] == ["cyber-controller-2.log"]
+    assert log_files.delete("cyber-controller-1.log") is False
+    assert (folder / "cyber-controller-1.log").is_symlink()
+    assert linked_file.read_text(encoding="utf-8") == "someone else's\n"
+
+
+def test_a_real_link_to_a_folder_is_not_listed_or_deleted_and_its_files_are_kept(folder,
+                                                                                tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    at(elsewhere / "kept.txt", 100)
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(elsewhere), str(folder / "cyber-controller-1.log"))
+    else:
+        os.symlink(elsewhere, folder / "cyber-controller-1.log", target_is_directory=True)
+
+    assert log_files.known() == []
+    assert log_files.delete("cyber-controller-1.log") is False
+    assert (folder / "cyber-controller-1.log" / "kept.txt").is_file()
+    assert sorted(os.listdir(elsewhere)) == ["kept.txt"]
 
 
 def test_a_file_an_earlier_version_numbered_past_3_is_listed_too(folder):
@@ -313,9 +357,7 @@ def test_a_name_longer_than_a_file_s_name_can_be_is_no_file_of_the_log(folder, m
 
 def test_a_link_is_not_deleted(folder, monkeypatch):
     at(folder / "cyber-controller-1.log", 100)
-    real = os.path.islink
-    monkeypatch.setattr(log_files.os.path, "islink",
-                        lambda path: path.endswith("-1.log") or real(path))
+    _stand_in_link(monkeypatch, folder / "cyber-controller-1.log")
 
     assert log_files.delete("cyber-controller-1.log") is False
     assert (folder / "cyber-controller-1.log").is_file()
