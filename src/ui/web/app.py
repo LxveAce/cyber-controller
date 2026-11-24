@@ -2545,7 +2545,8 @@ def create_app(
         # can brick the board. (The engine's per-port guard is the hard backstop against the TOCTOU
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
         # A flash with no port is held under its tool, so that two through one tool do not run.
-        if flash_engine.is_port_busy(port or flash_backends.held_as(row.backend)):
+        held = port or flash_backends.held_as(row.backend)
+        if flash_engine.is_port_busy(held):
             return jsonify({"error": f"Port {port} is busy with another operation" if port
                             else flash_backends.another_flash(row.backend)}), 409
         # A row with a reason that got here went on by the request's word: no board has shown it.
@@ -2570,11 +2571,14 @@ def create_app(
         # alone does not: two requests can name one port, and a page shows many firmwares.
         flash_id = secrets.token_hex(4)
         which = {"port": port, "profile": profile_name, "flash": flash_id}
+        # The events name the port the flash holds. A flash with no port names what it is held
+        # under, never an empty port, which a card that follows a port would take for its own.
+        heard = {**which, "port": held}
 
         def progress_cb(pct: int, msg: str) -> None:
             nonlocal last_message
             last_message = msg
-            socketio.emit("flash_progress", {**which, "percent": pct, "message": msg})
+            socketio.emit("flash_progress", {**heard, "percent": pct, "message": msg})
 
         import threading
 
@@ -2593,7 +2597,7 @@ def create_app(
             socketio.emit(
                 "flash_progress",
                 {
-                    **which,
+                    **heard,
                     "percent": 100 if outcome.ok else 0,
                     "message": (outcome.message or "Flash complete") if outcome.ok else failure,
                     "done": True,

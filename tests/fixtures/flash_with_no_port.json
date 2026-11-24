@@ -1,0 +1,10 @@
+[
+  {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 0,
+   "message": "A UF2 bootloader finds the board itself, so COM9 is left alone."},
+  {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 100,
+   "message": "Copied to E:\\. The app cannot see whether the board took the file."},
+  {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 100,
+   "message": "Copied to E:\\. The app cannot see whether the board took the file.",
+   "done": true, "success": true, "wrote": true, "verified": false, "chip": "",
+   "choose_from": [], "not_read": "", "mode": "", "try_mode": ""}
+]

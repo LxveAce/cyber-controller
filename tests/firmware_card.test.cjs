@@ -329,6 +329,31 @@ test('a line of the flash before is not taken for the last word of this one', as
     [['p', '[Flashing Marauder → COM9]'], ['tx', 'flash started…'], ['er', 'Flash failed']]);
 });
 
+// -- a flash with no port, while this card follows one on its port ------------------------------
+
+// The events of a copy to a UF2 drive that was named COM9, as the flash route sends them
+// (tests/test_web_flash_no_port.py holds the route to this file).
+const WITH_NO_PORT = JSON.parse(fs.readFileSync(
+  path.join(__dirname, 'fixtures/flash_with_no_port.json'), 'utf8'));
+
+test('a flash with no port does not end the flash this card follows on its port', async () => {
+  const p = page();
+  p.button.fire('click');
+  await settle();
+  const before = p.log();
+
+  for (const event of WITH_NO_PORT) p.ends(event);
+
+  assert.deepEqual(p.log(), before);
+  assert.deepEqual(p.status(), ['Starting…', 'var(--tx)']);
+  assert.deepEqual(p.notes, []);
+  assert.equal(p.byId['fw-bar'].style.width, '0');
+
+  p.ends(COMPLETE);
+  assert.deepEqual(p.status(), ['✔ Flashed and verified', 'var(--green)']);
+  assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
+});
+
 // -- the page ---------------------------------------------------------------------------------
 
 test('the picker starts with no build chosen, and says what it is for', () => {

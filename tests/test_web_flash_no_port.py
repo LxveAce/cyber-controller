@@ -8,13 +8,15 @@ network is reached.
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("flask")
 
-from src.core import flash_backends
-from src.core.flash_engine import FlashEngine
+from src.core import flash_backends, flash_engine
+from src.core.flash_engine import FlashEngine, FlashOutcome
 from tests import test_web_flash_list_api as list_api
 from tests.test_web_flash_list_api import (  # noqa: F401 - the module's own fixtures
     PORT,
@@ -152,6 +154,34 @@ def test_a_uf2_copy_that_is_offered_one_day_asks_no_word(rig, monkeypatch):
     assert rig.devices.closed == []
 
 
+# -- what the events of a flash with no port name as their port --------------------------------
+
+#: The events of a Meshtastic UF2 copy that was named COM9. The workspace card's test feeds the
+#: same file to a card that follows COM9 (tests/firmware_card.test.cjs).
+WITH_NO_PORT = Path(__file__).parent / "fixtures" / "flash_with_no_port.json"
+
+
+def test_the_events_of_a_flash_with_no_port_name_what_it_is_held_under(rig, monkeypatch):
+    copied = flash_engine._copied_to_the_drive("E:\\")
+
+    def copy(port, profile, progress_callback=None, **_kw):
+        progress_callback(100, copied)
+        return FlashOutcome(True, message=copied, wrote=True)
+
+    monkeypatch.setattr(rig.engine, "flash_outcome", copy)
+    answer = _post(rig, port="COM9", profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+    rig.close()
+
+    flash = answer.get_json()["flash"]
+    sent = json.loads(WITH_NO_PORT.read_text(encoding="utf-8"))
+    assert _progress(rig) == [{**event, "flash": flash} for event in sent]
+    # What was asked for is no port: the answer and the record say so.
+    assert answer.get_json() == {"status": "flashing", "port": "", "profile": MESHTASTIC,
+                                 "flash": flash}
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": MESHTASTIC,
+                                           "unproven": True})]
+
+
 # -- a tool that finds its board itself -------------------------------------------------------
 
 PORTAPACK = "PortaPack Mayhem (HackRF One / Pro / PortaRF)"
@@ -179,7 +209,7 @@ def test_a_tool_that_takes_no_port_flashes_with_none_named(rig, offered):
     assert [seen[0] for seen in rig.engine.profiles] == [""]
     assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
     events = _progress(rig)
-    assert events and all(event["port"] == "" for event in events)
+    assert events and all(event["port"] == HACKRF_HELD for event in events)
     assert [event["message"] for event in events] == ["Flash complete"]
     assert (rig.devices.closed, rig.devices.scans) == ([], 0)
     assert "" not in rig.engine.asked
@@ -194,9 +224,10 @@ def test_a_port_named_for_a_tool_that_takes_none_is_left_alone_and_said_so(rig, 
     assert answer.get_json()["port"] == ""
     assert [seen[0] for seen in rig.engine.profiles] == [""]
     events = _progress(rig)
-    assert events[0] == {"port": "", "profile": PORTAPACK, "flash": answer.get_json()["flash"],
-                         "percent": 0, "message": LEFT_ALONE.format(named)}
-    assert all(event["port"] == "" for event in events) and events[-1]["done"] is True
+    assert events[0] == {"port": HACKRF_HELD, "profile": PORTAPACK,
+                         "flash": answer.get_json()["flash"], "percent": 0,
+                         "message": LEFT_ALONE.format(named)}
+    assert all(event["port"] == HACKRF_HELD for event in events) and events[-1]["done"] is True
     assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
     assert named not in rig.engine.asked and named not in rig.devices.closed
     assert rig.devices.scans == 0
@@ -306,6 +337,8 @@ def test_every_tool_offered_one_day_is_handed_the_port_or_leaves_it_alone_by_its
     assert made.devices.closed == ([] if takes_none else [PORT])
     assert made.engine.asked == [flash_backends.held_as(backend) if takes_none else PORT]
     assert made.devices.scans == 0
+    assert {event["port"] for event in _progress(made)} == {
+        flash_backends.held_as(backend) if takes_none else PORT}
     label = flash_backends.BACKENDS[backend].label
     said = [event["message"] for event in _progress(made)]
     assert (said[0] == f"{label} finds the board itself, so {PORT} is left alone.") is takes_none
