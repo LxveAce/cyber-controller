@@ -102,27 +102,30 @@ def _taken_once_the_holder_has_gone():
 
 
 def test_the_lock_is_free_again_after_the_body():
-    with storage_fence():
-        pass
-    assert _in_thread(_try_without_waiting) == "held"
+    with _a_second_handle_to_the_lock():
+        with storage_fence():
+            pass
+        assert _in_thread(_try_without_waiting) == "held"
 
 
 def test_the_lock_is_free_again_after_the_body_raises():
-    with pytest.raises(RuntimeError, match="body failed"):
-        with storage_fence():
-            raise RuntimeError("body failed")
-    assert _in_thread(_try_without_waiting) == "held"
+    with _a_second_handle_to_the_lock():
+        with pytest.raises(RuntimeError, match="body failed"):
+            with storage_fence():
+                raise RuntimeError("body failed")
+        assert _in_thread(_try_without_waiting) == "held"
 
 
 def test_the_holding_thread_can_take_it_again():
-    with storage_fence():
+    with _a_second_handle_to_the_lock():
         with storage_fence():
-            with storage_fence(wait=False):
-                require_storage_owner()
-        # Leaving the inner uses must not give the lock up.
-        with pytest.raises(StorageBusy):
-            _in_thread(_try_without_waiting)
-    assert _in_thread(_try_without_waiting) == "held"
+            with storage_fence():
+                with storage_fence(wait=False):
+                    require_storage_owner()
+            # Leaving the inner uses must not give the lock up.
+            with pytest.raises(StorageBusy):
+                _in_thread(_try_without_waiting)
+        assert _in_thread(_try_without_waiting) == "held"
 
 
 def test_without_waiting_a_held_lock_is_busy():
