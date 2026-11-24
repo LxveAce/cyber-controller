@@ -90,13 +90,62 @@ def test_the_state_says_in_words_how_many_went(small):
                    "have gone from the list since it was last cleared."}
 
 
+TOKEN = {"X-CSRF-Token": "tok"}
+
+
+def test_a_full_list_says_one_has_gone_when_one_went(small):
+    rig = Rig()
+    _fill(rig.pool)
+    rig.pool.add(_ap(LIMIT))
+
+    assert rig.client.get("/api/targets/state").get_json()["message"] == (
+        f"The list holds the {LIMIT} targets seen most recently. 1 seen longer ago has gone from "
+        "the list since it was last cleared.")
+
+
+def _went_then_removed(rig, went: int, removed: int) -> None:
+    _fill(rig.pool)
+    for n in range(went):
+        rig.pool.add(_ap(LIMIT + n))
+    for target in rig.pool.all()[:removed]:
+        assert rig.client.delete(f"/api/targets/{target.key}", headers=TOKEN).status_code == 200
+
+
+def test_after_a_remove_the_list_says_how_many_went_while_it_was_full(small):
+    rig = Rig()
+    _went_then_removed(rig, went=2, removed=1)
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": LIMIT - 1, "limit": LIMIT, "dropped": 2, "full": False,
+        "message": "Since the list was last cleared, 2 targets seen longer ago went from it "
+                   "while it was full."}
+
+
+def test_after_a_remove_the_list_says_one_target_went_when_one_went(small):
+    rig = Rig()
+    _went_then_removed(rig, went=1, removed=2)
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": LIMIT - 2, "limit": LIMIT, "dropped": 1, "full": False,
+        "message": "Since the list was last cleared, 1 target seen longer ago went from it while "
+                   "it was full."}
+
+
+def test_a_list_full_again_after_a_remove_says_what_it_holds(small):
+    rig = Rig()
+    _went_then_removed(rig, went=2, removed=1)
+    rig.pool.add(_ap(100))
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+        "message": f"The list holds the {LIMIT} targets seen most recently. 2 seen longer ago "
+                   "have gone from the list since it was last cleared."}
+
+
 def test_the_state_needs_a_session():
     rig = Rig()
 
     assert rig.app.test_client().get("/api/targets/state").status_code == 401
-
-
-TOKEN = {"X-CSRF-Token": "tok"}
 
 
 def test_one_target_is_removed_by_its_key_and_recorded():
@@ -166,10 +215,10 @@ def test_a_key_with_a_slash_in_it_is_removed():
     assert rig.pool.count == 0
 
 
-def test_after_a_clear_the_state_has_no_words(small):
+@pytest.mark.parametrize("removed", [0, 1])
+def test_after_a_clear_the_state_has_no_words(small, removed):
     rig = Rig()
-    _fill(rig.pool)
-    rig.pool.add(_ap(LIMIT))
+    _went_then_removed(rig, went=1, removed=removed)
 
     rig.client.post("/api/targets/clear", headers=TOKEN)
     rig.pool.add(_ap(0))

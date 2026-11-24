@@ -3097,11 +3097,11 @@ def create_app(
         """Target count and limit, whether the list is full, how many entries it dropped and the
         notice to show after a drop.
         """
-        from src.core.cross_comm import TARGETS_DROPPED
+        from src.core.cross_comm import targets_went
 
         state = target_pool.state()
-        if state["dropped"]:
-            state["message"] = TARGETS_DROPPED.format(state["limit"], state["dropped"])
+        if (said := targets_went(state)) is not None:
+            state["message"] = said
         return jsonify(state)
 
     @app.route("/api/targets/<path:key>", methods=["DELETE"])
@@ -3118,14 +3118,14 @@ def create_app(
     @app.route("/api/ble-observations")
     @requires_auth
     def api_ble_observations():
-        from src.core.target_ingest import BLE_REPORTS_DROPPED
+        from src.core.target_ingest import reports_went
 
         hub = app.config.get("cc_hub")
         if hub is None:
             return jsonify({"available": False, "observations": []})
         state = hub.ingestor.ble_observations_state()
-        if state["dropped"]:
-            state["message"] = BLE_REPORTS_DROPPED.format(state["limit"], state["dropped"])
+        if (said := reports_went(state)) is not None:
+            state["message"] = said
         return jsonify({"available": True, **state})
 
     @app.route("/api/ble-observations/<observation_id>", methods=["DELETE"])
