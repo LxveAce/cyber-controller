@@ -108,6 +108,7 @@ class Inside:
             then, self.then = self.then, None
             if then:
                 self.second = self.flash(*then)
+                self.held_after = self.engine.active_ports()
             return FlashOutcome(True, wrote=True)
         return run
 
@@ -124,6 +125,52 @@ def test_a_second_flash_with_no_port_through_one_tool_is_busy_and_says_so():
     assert inside.second == FlashOutcome(False, message=ANOTHER_DFU, wrote=False, busy=True)
     assert inside.said == [ANOTHER_DFU]
     assert inside.engine.active_ports() == []
+
+
+def test_a_flash_with_no_port_is_still_held_once_a_second_was_refused():
+    inside = Inside(then=("dfu",))
+
+    inside.flash("dfu")
+
+    assert inside.second.busy is True
+    assert inside.held_after == ["dfu (no port)"]
+
+
+@pytest.mark.parametrize("ends", [RuntimeError("the tool went away"),
+                                  FlashOutcome(False, message="Nothing was written.", wrote=False),
+                                  FlashOutcome(False, wrote=True)],
+                         ids=["raised", "refused", "failed"])
+def test_the_hold_of_a_flash_with_no_port_goes_however_its_tool_ends(ends):
+    inside = Inside()
+
+    def run(port, profile, progress):
+        inside.ran.append(inside.engine.active_ports())
+        if isinstance(ends, Exception):
+            raise ends
+        return ends
+
+    inside.engine._backends["dfu"] = run
+    assert not inside.flash("dfu").ok
+    assert inside.ran == [["dfu (no port)"]]
+    assert inside.engine.active_ports() == []
+    assert not inside.engine.is_port_busy("dfu (no port)")
+
+    inside.engine._backends["dfu"] = inside.handler("dfu")
+    assert inside.flash("dfu") == FlashOutcome(True, wrote=True)
+
+
+def test_the_hold_of_a_flash_with_no_port_goes_when_an_error_gets_past_the_engine():
+    """The line that says a tool raised is sent through the caller's own function, which can
+    raise too: a socket that went away. The error then leaves the engine, and the hold with it."""
+    engine = FlashEngine()
+    engine._backends["dfu"] = lambda port, profile, progress: 1 / 0
+
+    def gone(_pct, _msg):
+        raise ConnectionError("the page went away")
+
+    with pytest.raises(ConnectionError):
+        engine.flash_outcome("", FirmwareProfile(backend="dfu", core_id="fw"), gone)
+    assert engine.active_ports() == []
 
 
 def test_a_second_flash_through_a_tool_the_app_has_no_record_of_is_refused_in_words():
