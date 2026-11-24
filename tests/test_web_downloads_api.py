@@ -361,6 +361,19 @@ def test_a_delete_in_other_letters_takes_the_hold_of_the_file_it_would_delete(mo
     assert in_the_store() == []
 
 
+def test_a_file_that_goes_while_the_folder_is_read_is_passed_over(monkeypatch):
+    kept("fw.bin")
+    a_volume_that_ignores_case(monkeypatch)
+    listed = os.listdir
+    monkeypatch.setattr(downloads.os, "listdir", lambda folder: ["gone.bin", *listed(folder)])
+
+    with flash_core._path_lock(os.path.join(downloads.folder(), "fw.bin")):
+        with pytest.raises(kept_files.NotDeleted):
+            flash_core.delete_download("FW.BIN")
+
+    assert sorted(listed(downloads.folder())) == ["fw.bin", "fw.bin.meta"]
+
+
 @pytest.mark.parametrize("asked", ["fw.bin.", "fw.bin ", "FW.BIN."],
                          ids=["a dot after it", "a space after it", "other letters and a dot"])
 def test_a_name_windows_takes_for_the_file_deletes_nothing_while_it_is_held(monkeypatch, asked):

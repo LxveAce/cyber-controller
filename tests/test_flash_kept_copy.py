@@ -1051,18 +1051,17 @@ def meshtastic_release() -> dict:
 def test_a_build_is_said_to_be_kept_by_the_tool_its_own_chip_goes_to(monkeypatch, chip, board,
                                                                      kept):
     serve(monkeypatch, meshtastic_release())
-    meshtastic = replace(FlashEngine().load_profile(
-        Path(flash_engine.__file__).parents[1] / "config" / "profiles" / "meshtastic.json"),
-        chip=chip)
+    meshtastic = FlashEngine().load_profile(
+        Path(flash_engine.__file__).parents[1] / "config" / "profiles" / "meshtastic.json")
     core = flash_core.get_profile("meshtastic")
     tag, assets = core.latest_release()
     (build,) = [found for found in core.variants_for_chip(assets, chip) if board in found["name"]]
     flash_core.download_variant_image({**build, "firmware": "meshtastic", "release": tag},
                                       flash_core.cache_dir(), lambda line: None)
 
-    listed = FlashEngine().builds_of(meshtastic).builds
-
-    assert [found["kept"] for found in listed if found["name"] == build["name"]] == [kept]
+    for profile in (meshtastic, replace(meshtastic, chip=chip)):
+        listed = FlashEngine().builds_of(profile, chip).builds
+        assert [found["kept"] for found in listed if found["name"] == build["name"]] == [kept]
 
 
 @pytest.mark.parametrize("failure, why", [(OFFLINE, "no network"), (refusal(404), "no release"),
