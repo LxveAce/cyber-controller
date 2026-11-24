@@ -286,6 +286,25 @@ def test_a_named_port_that_is_not_connected_is_skipped_in_words(bench):
     assert gone.wire == []
 
 
+def test_a_single_port_name_given_for_the_ports_is_refused(bench):
+    bench.plug("COM4", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    # Read as letters, "COM40" would take in COM4 and leave out C, O, M, 4 and 0.
+    with pytest.raises(TypeError):
+        eng.plan(BroadcastVerb.FIND_APS, ports="COM40")
+
+
+def test_a_port_named_twice_is_planned_or_left_out_once(bench):
+    bench.plug("COM4", "marauder")
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    plan = eng.plan(BroadcastVerb.FIND_APS, ports=["COM4", "COM9", "COM4", "COM9"])
+
+    assert [c.port for c in plan.concrete] == ["COM4"]
+    assert plan.skipped == [("COM9", "(unknown)", "not connected")]
+
+
 def test_a_plan_for_no_port_named_is_for_every_connected_board(bench):
     plugged(bench, ("COM3", "marauder"), ("COM4", "ghost-esp"))
     eng = BroadcastEngine(bench.dm, _Bus())

@@ -227,14 +227,21 @@ class BroadcastEngine:
     def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
         """Fan-out plan: the native realization of *verb* on each board on *ports*, or on every
         connected board when *ports* is ``None`` (or why a board is skipped). A port named that
-        is not connected is skipped, "not connected"."""
+        is not connected is skipped, "not connected". A port named twice counts once.
+
+        Raises:
+            TypeError: *ports* is one name, not a collection of them.
+        """
+        if isinstance(ports, str):
+            raise TypeError("ports is a collection of port names, not one name")
+        named = None if ports is None else list(dict.fromkeys(ports))
         plan = BroadcastPlan(action=self._actions[verb])
         connected = self._dm.list_connected()
         for device in connected:
-            if ports is None or device.port in ports:
+            if named is None or device.port in named:
                 self._plan_device(device, verb, plan)
         here = {device.port for device in connected}
-        for port in () if ports is None else ports:
+        for port in () if named is None else named:
             if port not in here:
                 dev = self._dm.get_device(port)
                 fw = (getattr(dev, "firmware", "") or "").strip() or "(unknown)"
