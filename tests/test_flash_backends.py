@@ -63,6 +63,14 @@ def test_each_backend_has_the_label_a_row_and_a_sentence_give_it():
         "uf2": "A UF2 bootloader", "nrf_dfu": "nrfutil"}
 
 
+def test_each_backend_says_what_it_does_with_a_port():
+    assert {name: backend.port for name, backend in BACKENDS.items()} == {
+        "esptool": "handed", "cc2538_bsl": "handed", "nrf_dfu": "handed", "rtl8720": "handed",
+        "qflipper": "freed",
+        "dfu": "none", "hackrf_spiflash": "none", "uf2": "none", "adb": "none", "sd": "none",
+        "sd-image": "none"}
+
+
 def test_a_backend_with_a_label_alone_has_no_tool_no_program_no_kind_and_is_not_offered():
     bare = flash_backends.Backend("a label")
 
