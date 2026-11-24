@@ -832,14 +832,20 @@ def test_the_shipped_rayhunter_profile_starts_nothing(monkeypatch):
     assert outcome == RAYHUNTER_ELSEWHERE and said == [outcome.message]
 
 
-def test_another_firmware_on_the_adb_backend_starts_nothing(rig, monkeypatch):
+def test_another_firmware_on_the_adb_backend_starts_nothing_and_says_the_list_s_reason(
+        rig, monkeypatch):
+    from src.core import flash_badges
+
     the_adb_install_fails_the_test(monkeypatch)
 
     outcome = rig.flash("adb", core_id="not-rayhunter")
 
-    assert outcome == refused(
-        "Nothing was written. The app installs RayHunter this way and no other firmware.")
+    assert outcome == refused("Nothing was written. Not flashed from this list. Use the Orbic / "
+                              "rayhunter card on the Dashboard.")
     assert rig.said == [outcome.message] and rig.nothing_happened()
+    adb_rows = [row for row in flash_badges.rows(lambda _backend: True) if row.backend == "adb"]
+    assert adb_rows and all(outcome.message == "Nothing was written. " + row.reason
+                            for row in adb_rows)
 
 
 # -- what the progress hears ----------------------------------------------------------------------

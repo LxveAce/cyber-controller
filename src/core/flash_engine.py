@@ -2051,11 +2051,13 @@ class FlashEngine:
     def _flash_adb(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
     ) -> FlashOutcome:
-        """RayHunter is installed over the network from the Orbic card, so a flash of it from
-        here looks for no program, fetches nothing and starts nothing."""
+        """Install nothing. RayHunter is installed over the network from the Orbic card, and
+        another firmware on the adb backend is told what the firmware list says of its row.
+        Either way no program is looked for, nothing is fetched and nothing is started."""
+        from src.core import flash_badges
+
         if profile.core_id != "rayhunter":
-            return self._refused(progress, (
-                "Nothing was written. The app installs RayHunter this way and no other firmware."))
+            return self._refused(progress, "Nothing was written. " + flash_badges.OWN_FLOW)
         return self._refused(progress, (
             "Nothing was written. RayHunter is installed over the network from the Orbic card on "
             "the Dashboard, not from the firmware list."))
