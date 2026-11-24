@@ -120,7 +120,7 @@ KIND_WORDS: dict[str, tuple[str, str]] = {
     "user": ("user name", "user names"),
     "computer": ("computer name", "computer names"),
     "network-name": ("network name", "network names"),
-    "device-name": ("device name", "device names"),
+    "device-name": ("device name or serial number", "device names or serial numbers"),
     "address": ("address", "addresses"),
     "mac": ("MAC address", "MAC addresses"),
     "place": ("place", "places"),

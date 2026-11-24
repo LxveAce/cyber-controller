@@ -288,7 +288,7 @@ def test_the_head_says_how_many_values_were_not_looked_for(ring):
     assert lines[3:6] == [
         "Taken out before you saw it: 1 secret, 1 network name.",
         "Not looked for, as shorter than three letters (four for a secret) or past the first "
-        "5,000 values: 1 secret, 2 network names, 1 device name.",
+        "5,000 values: 1 secret, 2 network names, 1 device name or serial number.",
         CANNOT,
     ]
 
@@ -328,17 +328,17 @@ def test_every_kind_the_redactor_takes_out_has_its_words(ring):
     assert made.removed == dict.fromkeys(diagnostics.KIND_WORDS, 1)
     assert made.text.splitlines()[3] == (
         "Taken out before you saw it: 1 secret, 1 private key, 1 GitHub token, 1 email address, "
-        "1 user name, 1 computer name, 1 network name, 1 device name, 1 address, 1 MAC address, "
-        "1 place, 1 path in your home folder, 1 path outside your home folder, "
-        "1 Wi-Fi password hash, 1 port name.")
+        "1 user name, 1 computer name, 1 network name, 1 device name or serial number, "
+        "1 address, 1 MAC address, 1 place, 1 path in your home folder, "
+        "1 path outside your home folder, 1 Wi-Fi password hash, 1 port name.")
 
 
 def test_more_than_one_of_every_kind_has_its_words(ring):
     made = report(f"{EACH_KIND}\n{EACH_KIND}", known=EACH_KNOWN, logs="none")
     assert made.text.splitlines()[3] == (
         "Taken out before you saw it: 2 secrets, 2 private keys, 2 GitHub tokens, "
-        "2 email addresses, 2 user names, 2 computer names, 2 network names, 2 device names, "
-        "2 addresses, 2 MAC addresses, 2 places, 2 paths in your home folder, "
+        "2 email addresses, 2 user names, 2 computer names, 2 network names, "
+        "2 device names or serial numbers, 2 addresses, 2 MAC addresses, 2 places, 2 paths in your home folder, "
         "2 paths outside your home folder, 2 Wi-Fi password hashes, 2 port names.")
 
 

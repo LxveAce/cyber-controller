@@ -237,6 +237,85 @@ def test_every_field_of_a_capture_is_known_for_whether_it_holds_a_secret(rig):
         secret for secret in known.secrets if secret.endswith("-of-the-test"))
 
 
+#: Each field of a device that a report is handed, and each it is not, with why. A field added
+#: later fails the test of the device until it is placed in one of the two.
+DEVICE_HANDED = {
+    "name": "the name the person or the board gave it",
+    "serial_number": "the USB serial number names one board",
+    "tags": "words the person gave it",
+    "port": "handed as a port, which a report numbers",
+}
+DEVICE_NOT_HANDED = {
+    "description": "the name the app gives a device with no other, handed as its name",
+    "firmware": "the name of a firmware the app knows",
+    "firmware_forced": "yes or no",
+    "protocol": "one of the app's protocols",
+    "connected": "yes or no",
+    "board_type": "one of the app's kinds of board",
+    "detected_chip": "a chip's family",
+    "baud_rate": "a number",
+    "vid": "the maker's USB number, the same on every board of the kind",
+    "pid": "the product's USB number, the same on every board of the kind",
+    "health": "one of four words",
+    "fw_banner": "the line a firmware says of itself",
+    "runtime_capabilities": "the radios a firmware says it has",
+    "telemetry": "versions, counts and the board's kind",
+    "arm_state": "one of five words",
+    "arm_state_at": "a time",
+    "arm_said": "a number",
+    "arm_state_since": "a time",
+    "attack_sent_at": "a time",
+    "arm_window_s": "a number of seconds",
+    "seen_running": "the names of attacks the app knows",
+    "armed_when_ended": "yes or no",
+    "running_when_ended": "the names of attacks the app knows",
+    "may_be_another": "yes or no",
+    "not_taken": "one of three words",
+    "last_alert": "what a detector of the board saw, as the board said it",
+    "alert_count": "a number",
+    "last_snapshot": "counts of what is on the air",
+    "link": "the state of a relay's radio link",
+    "link_ts": "a time",
+}
+
+
+def test_every_field_of_a_device_is_known_for_whether_a_report_is_handed_it(rig):
+    assert {field.name for field in dataclasses.fields(Device)} == (
+        set(DEVICE_HANDED) | set(DEVICE_NOT_HANDED))
+    assert not set(DEVICE_HANDED) & set(DEVICE_NOT_HANDED)
+    made = rig()
+    made.devices.add_device(Device(
+        port="COM7", name="name-of-the-test", serial_number="serial-of-the-test",
+        tags=["tag-of-the-test", "other-tag-of-the-test"], description="description-of-the-test",
+        firmware="marauder", fw_banner="banner-of-the-test"))
+    _facts, known, _not_listed = made.gather()
+    assert sorted(known.device_names) == ["name-of-the-test", "other-tag-of-the-test",
+                                          "serial-of-the-test", "tag-of-the-test"]
+    assert known.ports == ("COM7",)
+
+
+def test_a_board_s_serial_number_and_its_tags_are_handed_over_as_its_names(rig):
+    made = rig()
+    made.devices.add_device(Device(port="COM7", name="COM7", serial_number=" A50285BI ",
+                                   tags=["  kitchen shelf ", "   ", "ab"]))
+    made.devices.add_device(Device(port="COM9", name="Old board", serial_number=""))
+    _facts, known, _not_listed = made.gather()
+    assert sorted(known.device_names) == ["A50285BI", "Old board", "kitchen shelf"]
+
+
+def test_a_board_s_serial_number_and_its_tags_are_taken_out_of_a_note_and_a_record(rig, ring):
+    made = rig()
+    made.devices.add_device(Device(port="COM7", name="COM7", serial_number="A50285BI",
+                                   tags=["kitchen shelf"]))
+    logged(ring, "the board A50285BI on the kitchen shelf answered")
+
+    text = made.make(note="a50285bi stopped, on the Kitchen Shelf").get_json()["text"]
+
+    assert "\n<device-name> stopped, on the <device-name>\n" in text
+    assert text.endswith(" INFO cc.test: the board <device-name> on the <device-name> answered\n")
+    assert head_of(text)[3] == "Taken out before you saw it: 4 device names or serial numbers."
+
+
 def environment_names_the_app_reads():
     read = re.compile(r"""(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Z0-9_]+)["']""")
     source = Path(__file__).resolve().parents[1] / "src"
@@ -741,7 +820,7 @@ def head_of(text):
 @pytest.mark.parametrize("source, kinds", [
     ((TargetPool, "all"), ["network names"]),
     ((CaptureStore, "all"), ["secrets", "network names"]),
-    ((DeviceManager, "list_devices"), ["device names", "port names"]),
+    ((DeviceManager, "list_devices"), ["device names or serial numbers", "port names"]),
     (None, ["secrets"]),
 ])
 def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_looked_for(

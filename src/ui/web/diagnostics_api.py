@@ -125,14 +125,20 @@ def _named(device) -> bool:
                                f"Device@{device.port}"}
 
 
+def _names_of(device) -> list[str]:
+    """What names *device*: its name when it is one, the USB serial number of its board and the
+    tags the person gave it."""
+    return [*([device.name] if _named(device) else []), device.serial_number, *device.tags]
+
+
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
              devices: Callable[[], Iterable], credentials, settings_file: Path,
              environ: Mapping[str, str], ui: str) -> Gathered:
     """The facts a report writes of the app, and what the app knows is private: the names of
     the networks in the target pool and the capture store, the keys the capture store
-    recovered, the devices' names and ports, the web user, a web password the app made, every
-    field of the settings whose name says it holds a secret, and the secrets of the
-    environment. A value is handed over without the spaces around it, and only when it is long
+    recovered, the devices' names, serial numbers, tags and ports, the web user, a web password
+    the app made, every field of the settings whose name says it holds a secret, and the
+    secrets of the environment. A value is handed over without the spaces around it, and only when it is long
     enough for the redactor to look for. The web user is handed over only when the person named
     one, and a device's name only when it is a name.
 
@@ -161,7 +167,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         network_names=_looked_for((*(one.ssid for one in seen),
                                    *(one.cracked_ssid for one in captured)),
                                   redaction.NAME_LEAST),
-        device_names=_looked_for((device.name for device in found or () if _named(device)),
+        device_names=_looked_for((name for device in found or () for name in _names_of(device)),
                                  redaction.NAME_LEAST),
         user_names=_looked_for([credentials.username] if named_user else [],
                                redaction.NAME_LEAST),
