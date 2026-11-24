@@ -435,19 +435,38 @@ def test_a_run_has_no_limit_of_length(run):
 
 
 @pytest.mark.parametrize("around", AROUND)
-@pytest.mark.parametrize("written", ["12:30:45", "1:2:3", "fe80:", "16:9", "1:2:3:4",
-                                     "ab:cd:ef", "0:0:0:0:0:0:0:0:0", "0::0::0"])
+@pytest.mark.parametrize("written", ["12:30:45", "12:30:45.250", "1:2:3", "fe80:", "16:9",
+                                     "1:2:3:4", "1:2:3:4:5:6:7", "f0a:1b:2c:3d:4e:5f", "ab:cd:ef",
+                                     "0:0:0:0:0:0:0:0:0", "0::0::0"])
 def test_a_run_with_no_address_to_take_out_stays(written, around):
+    check(around.format(written), Known(), around.format(written), {})
+
+
+@pytest.mark.parametrize("around", AROUND)
+@pytest.mark.parametrize("written", ["::1", "::", "0:0:0:0:0:0:0:1", "0:0:0:0:0:0:0:0",
+                                     "::1%lo", "127.0.0.1", "127.31.4.9", "0.0.0.0",
+                                     "::ffff:7F01:1", "::FFFF:7f00:1", "::ffff:0:0"])
+def test_a_loopback_or_unspecified_address_that_is_the_whole_run_stays(written, around):
     check(around.format(written), Known(), around.format(written), {})
 
 
 @pytest.mark.parametrize("text, out", [
     ("0a:1b:2c:3d:4e:5f:6a:7b:8c", "<mac>"),
-    ("abc:0a:1b:2c:3d:4e:5f:6a:7b", "abc:<mac>"),
-    ("seen 2001:aa:bb:cc:dd:ee:ff:01:02 x", "seen 2001:<mac> x"),
+    ("aa:bb:cc:dd:ee:ff:00:11", "<mac>"),
+    ("seen AA:BB:CC:DD:EE:FF:01 x", "seen <mac> x"),
 ])
-def test_a_run_of_six_pairs_or_more_is_left_to_the_rule_for_a_mac(text, out):
+def test_a_run_made_only_of_pairs_is_left_to_the_rule_for_a_mac(text, out):
     check(text, Known(), out, {"mac": 1})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("seen 2001:aa:bb:cc:dd:ee:ff:01:02 x", "seen <address> x"),
+    ("abc:0a:1b:2c:3d:4e:5f:6a:7b", "<address>"),
+    ("from 2001:db8:aa:bb:cc:dd:ee:ff:443 now", "from <address> now"),
+    ("from fd00:10:20:30:40:50:60:70:443 now", "from <address> now"),
+])
+def test_a_run_of_pairs_and_other_groups_is_read_like_any_other(text, out):
+    check(text, Known(), out, {"address": 1})
 
 
 def test_a_crack_key_handed_in_as_a_secret_is_one_mark():

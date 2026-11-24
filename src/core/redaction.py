@@ -137,12 +137,14 @@ def _addresses(text: str) -> Iterator[Found]:
 
 def _goes(run: str) -> bool:
     """Whether *run* is an address that is not loopback or unspecified, read with any leading
-    zeros of its parts dropped, or, where it is no address whole, holds one. One that holds six
-    pairs or more is left to the rule for a MAC."""
+    zeros of its parts dropped, or, where it is no address whole, holds one. A run made only of
+    pairs of hex digits is left to the rule for a MAC."""
+    if _PAIRS.fullmatch(run):
+        return False
     try:
         address = ipaddress.ip_address(_LEADING_ZEROS.sub("", run))
     except ValueError:
-        return not _MAC.search(run) and _holds_an_address(run.partition("%")[0])
+        return _holds_an_address(run.partition("%")[0])
     return not (address.is_loopback or address.is_unspecified)
 
 
@@ -165,6 +167,7 @@ _MAC = re.compile(
     rf"(?<!{_HEX})(?:{_HEX}{_HEX}[:-]){{5,}}{_HEX}{_HEX}"
     rf"|(?<![0-9A-Fa-f.])(?:{_HEX}{_HEX}{_HEX}{_HEX}\.){{2}}{_HEX}{_HEX}{_HEX}{_HEX}"
     rf"(?!{_HEX}|\.{_HEX})")
+_PAIRS = re.compile(rf"(?:{_HEX}{_HEX}:)*{_HEX}{_HEX}")
 
 _NUMBER = r"-?[0-9]{1,3}\.[0-9]{3,}"
 #: Two numbers with three or more decimals each, joined by a comma or a space, or a number after
