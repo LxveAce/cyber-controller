@@ -59,9 +59,11 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         """The port a request names for work, or the answer that says what is wrong with it:
         also that it is busy with other work."""
         port, wrong = port_named(data)
-        if not wrong and engine.is_port_busy(port):
+        if wrong:
+            return None, wrong
+        if engine.is_port_busy(port):
             return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
-        return port, wrong
+        return port, None
 
     def not_meant(data: dict, what: str, message: str):
         """The answer to a request that destroys something and does not say that it is meant, or
