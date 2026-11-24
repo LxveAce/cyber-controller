@@ -424,3 +424,30 @@ def test_info_without_a_number_is_no_answer_about_a_network():
     events = parse(parser, ["#info", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
 
     assert answers(events) == []
+
+
+# ── no capture and no file from a line ────────────────────────────────
+# No Marauder prints a handshake line or a saved-file line. Only a name from the air did.
+
+NOT_PRINTED = ["EAPOL found 02:00:00:00:00:01", "handshake captured x 02:00:00:00:00:01",
+               r"PCAP saved to \\h\s", "pcap written to x"]
+
+
+def test_a_handshake_line_or_a_saved_file_line_is_plain_output():
+    for line in NOT_PRINTED:
+        alone, behind = MarauderProtocol().parse_line(line), MarauderProtocol().parse_line("> " + line)
+
+        assert (alone.event_type, alone.data) == ("info", {"message": line})
+        assert (behind.event_type, behind.data) == ("status", {"message": line})
+
+
+def test_a_handshake_line_or_a_saved_file_line_makes_no_capture():
+    ingest, conn, pool, captures = wire()
+    scanall(ingest, conn)
+    conn.feed(*read(printed(A, "Home")))
+
+    for line in NOT_PRINTED:
+        conn.feed(line, "> " + line)
+
+    assert captures.added == []
+    assert len(pool.all()) == 1

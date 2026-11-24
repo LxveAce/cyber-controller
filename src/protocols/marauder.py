@@ -44,11 +44,6 @@ _RE_CLIENT = re.compile(
     r"AP:\s*([\da-fA-F:]{17})"
 )
 
-_RE_HANDSHAKE = re.compile(
-    r"(?:Handshake|EAPOL)\s+(?:captured|found)\s+.*?([\da-fA-F:]{17})",
-    re.IGNORECASE,
-)
-
 _RE_SCAN_COMPLETE = re.compile(r"Scan\s+(?:complete|finished)", re.IGNORECASE)
 _RE_DEAUTH = re.compile(r"Deauth(?:entication)?\s+(?:sent|frame)", re.IGNORECASE)
 _RE_BEACON = re.compile(r"Beacon\s+(?:spam|flood)", re.IGNORECASE)
@@ -75,7 +70,6 @@ _RE_KARMA = re.compile(r"Karma\s+(?:AP|attack)", re.IGNORECASE)
 _RE_CHANNEL = re.compile(r"(?:Set|Changed)\s+channel\s+(\d+)", re.IGNORECASE)
 _RE_STATUS = re.compile(r"^>\s*(.+)", re.MULTILINE)
 _RE_ERROR = re.compile(r"(?:Error|FAIL|Failed):\s*(.*)", re.IGNORECASE)
-_RE_PCAP = re.compile(r"PCAP\s+(?:saved|written)\s+to\s+(.+)", re.IGNORECASE)
 
 # ── What ESP32 Marauder v1.20.0 (511bb36) prints, each matched over a whole line ──
 # The source lines are in esp32_marauder/. A row is taken for what its own format says it is:
@@ -675,15 +669,6 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        # Handshake captured
-        m = _RE_HANDSHAKE.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="handshake_captured",
-                data={"bssid": m.group(1)},
-                raw=line,
-            )
-
         # Scan complete
         if _RE_SCAN_COMPLETE.search(line):
             return ParsedEvent(event_type="scan_complete", raw=line)
@@ -713,14 +698,8 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        # PCAP saved
-        m = _RE_PCAP.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="pcap_saved",
-                data={"path": m.group(1).strip()},
-                raw=line,
-            )
+        # No Marauder prints a handshake line or a saved-file line, so none is read: only a name
+        # from the air could print one.
 
         # Error
         m = _RE_ERROR.search(line)
