@@ -34,12 +34,17 @@ NOT_ON_DISK = ("The activity log cannot keep its count of unwritten records on d
 
 def where(path: PurePath | None, known: Known) -> str | None:
     """Where a file is, as anyone signed in is shown it: below a home folder of *known* from
-    ``~``, and elsewhere by its name alone, so that no answer names the computer's user. None
-    for a log kept in memory."""
+    ``~`` with no ``..``, and elsewhere by its name alone, so that no answer names the
+    computer's user. None where that would still hold the user's name, and for a log kept in
+    memory."""
     if path is None:
         return None
-    shown = from_home(str(path), known.homes)
-    return shown if shown.startswith("~" + os.sep) else path.name
+    whole = os.path.normpath(path)
+    shown = from_home(whole, known.homes)
+    if shown == whole or not shown.startswith("~" + os.sep):
+        shown = path.name
+    folded = shown.casefold()
+    return None if any(name.casefold() in folded for name in known.user_names) else shown
 
 
 def _from_home(value: Any, homes: tuple[str, ...]) -> Any:

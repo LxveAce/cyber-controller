@@ -6,7 +6,7 @@ import base64
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("flask")
 
 from src.config import settings
+from src.core import redaction
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -209,6 +210,105 @@ def test_records_written_with_the_home_folder_name_it_as_tilde(home, user_home, 
     assert USER.upper() not in text.upper()
     assert trail.path.read_bytes().startswith(stored)
     assert trail.verify_integrity()[0] is True
+
+
+def known(*homes: str) -> redaction.Known:
+    return redaction.Known(homes=homes, user_names=(USER,))
+
+
+@pytest.mark.parametrize("home_folder", [Path.cwd().anchor, os.sep, "", "~"],
+                         ids=["a drive", "the root", "empty", "not found"])
+def test_a_home_folder_that_is_no_folder_of_a_person_s_has_nothing_below_it(home_folder):
+    log = Path(Path.cwd().anchor, "Users", USER, ".cyber-controller", "audit-trail.jsonl")
+
+    assert activity_api.where(log, known(home_folder)) == "audit-trail.jsonl"
+
+
+HOME = rf"C:\Users\{USER}"
+SHARE = rf"\\server\profiles\{USER}"
+LINKED = r"D:\homes\jane"
+#: Each spelling of a path, the home folders it is read against, and what the answer holds.
+SPELLINGS = {
+    "the home folder's own": (rf"{HOME}\.cyber-controller\audit-trail.jsonl", (HOME,),
+                              r"~\.cyber-controller\audit-trail.jsonl"),
+    "another case": (rf"c:\users\{USER.lower()}\cc\audit-trail.jsonl", (HOME,),
+                     r"~\cc\audit-trail.jsonl"),
+    "forward slashes": (rf"C:/Users/{USER}/cc/audit-trail.jsonl", (HOME,),
+                        r"~\cc\audit-trail.jsonl"),
+    "the short form": (r"C:\Users\JANEQ~1.EXA\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "a long-path prefix": (rf"\\?\{HOME}\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "a share beside it": (rf"\\server\share\Users\{USER}\cc\audit-trail.jsonl", (HOME,),
+                          "audit-trail.jsonl"),
+    "a home on a share": (rf"{SHARE}\cc\audit-trail.jsonl", (SHARE,), r"~\cc\audit-trail.jsonl"),
+    "a link to it": (r"D:\link-to-home\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "a home that is a link": (rf"{LINKED}\cc\audit-trail.jsonl", (HOME, LINKED),
+                              r"~\cc\audit-trail.jsonl"),
+    "relative": (r"cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "relative from ~": (r"~\cc\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "relative up to it": (rf"..\Users\{USER}\cc\audit-trail.jsonl", (HOME,),
+                          "audit-trail.jsonl"),
+    "out of it by ..": (rf"{HOME}\..\Other\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "back into it by ..": (rf"{HOME}\a\..\b\audit-trail.jsonl", (HOME,),
+                           r"~\b\audit-trail.jsonl"),
+    "a folder beside it": (rf"{HOME}-files\audit-trail.jsonl", (HOME,), "audit-trail.jsonl"),
+    "a folder beside it with a dot": (rf"{HOME}.old\audit-trail.jsonl", (HOME,),
+                                      "audit-trail.jsonl"),
+    "a file named after the user": (rf"D:\logs\{USER}.jsonl", (HOME,), None),
+    "a file named after the user in capitals": (rf"D:\logs\{USER.upper()}-log.jsonl", (HOME,),
+                                                None),
+    "a folder in it named after the user": (rf"{HOME}\{USER}\audit-trail.jsonl", (HOME,), None),
+}
+
+
+@pytest.mark.parametrize("path, homes, shown", SPELLINGS.values(), ids=SPELLINGS.keys())
+def test_each_spelling_of_a_path_is_shown_with_no_part_of_the_home_folder(path, homes, shown):
+    if os.name != "nt":
+        pytest.skip("Windows spellings")
+
+    answer = activity_api.where(PureWindowsPath(path), known(*homes))
+
+    assert answer == shown
+    for part in ("Users", USER, "JANEQ~1", "jane", "profiles", "homes"):
+        assert part.casefold() not in (answer or "").casefold()
+
+
+@pytest.mark.parametrize("home_is", ["the drive's root", "not found"])
+def test_a_home_folder_that_is_no_folder_of_a_person_s_gives_the_log_s_name(home, user_home,
+                                                                           monkeypatch, home_is):
+    trail = audit_trail.AuditTrail(user_home / ".cyber-controller" / "audit-trail.jsonl")
+    for name in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH"):
+        if home_is == "not found":
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, user_home.anchor)
+
+    shown, text = shown_by(home, monkeypatch, trail)
+
+    assert shown["path"] == "audit-trail.jsonl"
+    assert USER not in text and "Users" not in text
+
+
+def test_the_answers_of_a_delete_and_a_clear_name_no_user(home, user_home, monkeypatch):
+    trail = audit_trail.AuditTrail(user_home / ".cyber-controller" / "audit-trail.jsonl",
+                                   max_bytes=2000, kept_files=2)
+    for _ in range(500):
+        if trail.not_written():
+            break
+        trail.record("note", {"path": str(user_home / "a.bin")})
+    rig = app_for(home, monkeypatch, audit=trail)
+    try:
+        answers = [delete(rig, "audit-trail.2.jsonl"), rig.clear()]
+    finally:
+        rig.app.extensions["cc_begin_close"]()
+
+    for answer in answers:
+        assert answer.status_code == 200
+        assert answer.get_json()["path"] == os.path.join("~", ".cyber-controller",
+                                                         "audit-trail.jsonl")
+        assert USER not in answer.get_data(as_text=True)
+    notes = [record["details"] for record in answers[0].get_json()["records"]
+             if record["action"] == "note"]
+    assert notes and all(details == {"path": os.path.join("~", "a.bin")} for details in notes)
 
 
 def test_the_page_is_told_when_the_log_holds_records_an_earlier_version_wrote(home, rig):
