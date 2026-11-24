@@ -108,15 +108,132 @@ def test_a_line_whose_start_was_not_read_goes_also_when_the_read_starts_at_its_f
 
 
 def test_only_debug_and_lower_are_left_out(tmp_path):
+    # "Level 5" is the name logging gives a level that has none.
     path = tmp_path / "cc.log"
-    levels = ["NOTSET", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "Level"]
+    levels = ["NOTSET", "DEBUG", "Level 5", "INFO", "WARNING", "ERROR", "CRITICAL", "Level 25"]
     write(path, [record(n, level, f"at {level}") for n, level in enumerate(levels)])
 
     section = end_of(path)
-    assert section.startswith("Left out: 2 lines below INFO.\n")
-    assert "at DEBUG" not in section and "at NOTSET" not in section
-    for level in levels[2:]:
-        assert f"at {level}" in section
+    assert section.splitlines() == ["Left out: 3 lines below INFO."] + [
+        record(n, level, f"at {level}") for n, level in enumerate(levels) if n > 2]
+
+
+def test_a_line_whose_word_after_the_time_is_no_level_stays_with_the_record_above(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, "DEBUG", "scan"), "2026-11-23 10:00:00,000  home-wifi  joined",
+                 "2026-11-23 10:00:00,000  Level 5x  joined", record(2, message="kept")])
+    assert end_of(path) == "Left out: 3 lines below INFO.\n" + record(2, message="kept") + "\n"
+
+
+def test_what_follows_the_last_line_break_is_left_out(tmp_path):
+    path = tmp_path / "cc.log"
+    path.write_bytes(f"{record(1, message='whole')}\n{record(2, message='joined home-wif')}"
+                     .encode("utf-8"))
+    note(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", now=NOW,
+                                    known=Known(network_names=("home-wifi",))).text
+    assert log_section(text) == record(1, message="whole") + "\n"
+
+
+@pytest.mark.parametrize("cut", [b"\xc3", b"\xe2\x82"])
+def test_a_letter_cut_at_the_end_leaves_the_file_readable(tmp_path, cut):
+    path = tmp_path / "cc.log"
+    path.write_bytes(f"{record(1, message='whole')}\n{record(2, message='café')}".encode("utf-8")
+                     + b"\n" + record(3, message="caf").encode("utf-8") + cut)
+    assert end_of(path) == f"{record(1, message='whole')}\n{record(2, message='café')}\n"
+
+
+def test_a_line_is_ended_by_a_line_feed_only(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="joined psk=abc\x1cdefgh\x0b\x0c\x1d\x1e\x85   end"),
+                 record(2, message="next")], end="\r\n")
+    note(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert log_section(text) == "\n".join([record(1, message="joined psk=<secret>"),
+                                           record(2, message="next"), ""])
+
+
+def test_an_empty_file_says_nothing_was_logged(tmp_path):
+    path = tmp_path / "cc.log"
+    path.write_bytes(b"")
+    assert end_of(path) == "Nothing was logged.\n"
+
+
+REAL_OPEN = open
+
+
+class Opened:
+    """The log file as a report opens it, each call handed on, for a test to step in."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.file = REAL_OPEN(*args, **kwargs)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.file.close()
+
+    def seek(self, *args):
+        return self.file.seek(*args)
+
+    def read(self, size=-1):
+        return self.file.read(size)
+
+
+def changed_once_its_end_is_measured(monkeypatch, change) -> None:
+    class Changing(Opened):
+        def seek(self, offset, whence=os.SEEK_SET):
+            at = self.file.seek(offset, whence)
+            if whence == os.SEEK_END:
+                change()
+            return at
+    monkeypatch.setattr(diagnostics, "open", Changing, raising=False)
+
+
+def test_what_a_file_grew_by_after_its_end_was_measured_is_not_read(tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="before")])
+
+    def grow() -> None:
+        with REAL_OPEN(path, "ab") as more:
+            more.write((record(2, message="after") + "\n").encode("utf-8"))
+    changed_once_its_end_is_measured(monkeypatch, grow)
+    assert end_of(path) == record(1, message="before") + "\n"
+
+
+def test_a_file_that_rolled_over_after_its_end_was_measured_gives_its_whole_lines(
+        tmp_path, monkeypatch):
+    path = tmp_path / "cc.log"
+    write(path, [record(n, message=f"old {n}") for n in range(3)])
+
+    def roll_over() -> None:
+        path.write_bytes(f"{record(9, message='new')}\n{record(10, message='half wr')}"
+                         .encode("utf-8"))
+    changed_once_its_end_is_measured(monkeypatch, roll_over)
+    assert end_of(path) == record(9, message="new") + "\n"
+
+
+def test_a_cut_leaves_records_of_several_lines_whole_and_counts_them_whole(tmp_path):
+    # 300 records of two lines are read whole; a note of 16,000 bytes puts the report over.
+    path = tmp_path / "cc.log"
+    lines = []
+    for number in range(300):
+        lines += [record(number, "ERROR", f"failed {number:03d}"),
+                  f"  detail {number:03d} " + "x" * 1650 + " password=hunter2"]
+    write(path, lines)
+    assert path.stat().st_size <= 512 * 1024
+    note(path)
+    made = diagnostics.build_report("\U0001d11e" * 4000, facts={}, logs="log_file", known=HOST,
+                                    now=NOW)
+
+    first, *kept = log_section(made.text).splitlines()
+    assert 0 < len(kept) < 600 and len(kept) % 2 == 0
+    cut = 300 - len(kept) // 2
+    assert first == f"The oldest {cut} records were left out to keep the report under 512 KiB."
+    assert kept == [line.replace("password=hunter2", "password=<secret>")
+                    for line in lines[2 * cut:]]
+    assert made.removed == {"secret": 300 - cut} and made.size <= 512 * 1024
 
 
 def test_one_line_under_info_is_said_as_one(tmp_path):

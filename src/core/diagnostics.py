@@ -273,13 +273,25 @@ def _this_run() -> _Log:
     return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [])
 
 
-#: The start of a record in the log file: its date and time, then its level.
-_RECORD_START = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\S*\s+(?P<level>\S+)")
+#: The start of a record in the log file: its date and time, then the word that may name its
+#: level, or logging's name of a level that has none, as ``Level 5``.
+_RECORD_START = re.compile(
+    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\S*\s+(?P<level>Level (?P<number>\d+)|\S+)(?!\S)")
+
+
+def _level_started(line: str) -> int | None:
+    """The level of the record *line* starts, or None when it starts none: also when its word
+    after the date and time names no level, as in a line of a tool's output a record holds."""
+    if not (start := _RECORD_START.match(line)):
+        return None
+    if start["number"]:
+        return int(start["number"])
+    return logging.getLevelNamesMapping().get(start["level"])
 
 
 def _end_of_log_file() -> _Log:
     """The newest records at INFO and above of the end of the file the app logs to. A line that
-    does not start with a date is part of the record above it."""
+    starts no record is part of the record above it."""
     unread = _Log("End of the log file", ("The log file could not be read.",), [])
     if _LOG_FILE is None:
         return unread
@@ -288,15 +300,14 @@ def _end_of_log_file() -> _Log:
     # Windows that rollover would fail and lose the record and a backup with it.
     handler.acquire()
     try:
-        lines = _tail(path).splitlines()
+        lines = _whole_lines_at_the_end(path)
     except (OSError, UnicodeDecodeError):
         return unread
     finally:
         handler.release()
     records: list[tuple[bool, list[str]]] = []
     for line in lines:
-        if start := _RECORD_START.match(line):
-            level = logging.getLevelNamesMapping().get(start["level"], logging.INFO)
+        if (level := _level_started(line)) is not None:
             records.append((level < logging.INFO, [line]))
         elif records:
             records[-1][1].append(line)
@@ -307,14 +318,20 @@ def _end_of_log_file() -> _Log:
     return _Log("End of the log file", said, kept[-LOG_RECORDS:])
 
 
-def _tail(path: str) -> str:
-    """The last ``LOG_FILE_TAIL`` bytes of *path*, from the first whole line in them."""
+def _whole_lines_at_the_end(path: str) -> list[str]:
+    """The lines that are whole in the last ``LOG_FILE_TAIL`` bytes *path* held when its end was
+    measured. A line ends at a line feed only, as the app writes it: cut at any other break, a
+    secret the redactor takes to the end of its line would lose only its first half."""
     with open(path, "rb") as file:
-        start = max(0, file.seek(0, os.SEEK_END) - LOG_FILE_TAIL)
+        end = file.seek(0, os.SEEK_END)
+        start = max(0, end - LOG_FILE_TAIL)
         file.seek(start)
-        data = file.read(LOG_FILE_TAIL)
-    # Read from inside the file, the first line is cut, maybe inside a letter.
-    return (data.partition(b"\n")[2] if start else data).decode("utf-8")
+        data = file.read(end - start)
+    # Read from inside the file, the first line is cut, and the last can be a record still on
+    # its way in: either maybe inside a letter.
+    whole = data[:data.rfind(b"\n") + 1]
+    text = (whole.partition(b"\n")[2] if start else whole).decode("utf-8")
+    return [line.removesuffix("\r") for line in text.split("\n")[:-1]]
 
 
 #: The logs a report can hold, by the word that asks for each.
