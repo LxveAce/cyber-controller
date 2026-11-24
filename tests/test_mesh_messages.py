@@ -342,11 +342,13 @@ def test_the_message_kept_longest_ago_goes_first_whatever_its_time_and_its_direc
     assert store.messages(PORT)["dropped"] == 2
 
 
-def test_a_store_that_nobody_listens_to_lets_messages_go_all_the_same():
+def test_a_store_that_nobody_listens_to_lets_messages_go_all_the_same(caplog):
+    caplog.set_level("DEBUG")
     store = a_store(limit=1)
     store.heard(an_event(packet_id=1))
     assert store.heard(an_event(packet_id=2)) is not None
     assert store.messages(PORT)["dropped"] == 1
+    assert not caplog.records                         # no listener is no listener that failed
 
 
 def a_listener_that_fails(*_told):
