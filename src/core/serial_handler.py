@@ -303,6 +303,7 @@ class SerialConnection:
         encoding: str = "utf-8",
         line_ending: str = "\n",
         raw: bool = False,
+        dtr: bool = False,
     ) -> None:
         self.port = port
         self.baud = baud
@@ -317,6 +318,8 @@ class SerialConnection:
         # length-delimited protobuf frames arrive intact; every text-CLI firmware leaves it False. Settable
         # live (the reader checks it each iteration) so a backend can enable it right after connect.
         self.raw = raw
+        # The DTR line the port opens with. RTS always opens low.
+        self.dtr = dtr
 
         self._serial: serial.Serial | None = None
         self._state = ConnectionState.DISCONNECTED
@@ -954,20 +957,17 @@ class SerialConnection:
         try:
             if attempt.managed is not None:
                 self._check_managed_timeout(self.timeout)
-            # Open WITHOUT letting the adapter's DTR/RTS lines pulse the ESP32's EN/GPIO0 on connect.
-            # pyserial asserts both by default; on CYD panels (esp. the CH340K 2-USB / Guition boards)
-            # that lack the auto-reset transistor pair, an asserted DTR+RTS at open yanks GPIO0/EN low
-            # and drops the chip into ROM download mode ("waiting for download") — the firmware never
-            # runs and the display stays blank. That is exactly the "CYD shows no GUI" report: simply
-            # connecting to monitor a CYD was bricking its screen until power-cycle. Deassert both first
-            # so opening the port leaves the running firmware (and its on-screen GUI) undisturbed.
+            # pyserial normally asserts both lines on open. On CYD panels without auto-reset
+            # transistors, that can pull EN and GPIO0 low and boot into ROM download mode,
+            # leaving the display blank. Open with both lines low. Flipper has no reset wiring
+            # and its CLI needs DTR high, but RTS stays low.
             attempt.candidate_serial = serial.Serial()
             candidate_serial = attempt.candidate_serial
             candidate_serial.port = self.port
             candidate_serial.baudrate = self.baud
             candidate_serial.timeout = self.timeout
             candidate_serial.write_timeout = self.timeout
-            candidate_serial.dtr = False
+            candidate_serial.dtr = self.dtr
             candidate_serial.rts = False
             candidate_serial.open()
             # Keep the opened candidate local until the lifecycle still owns CONNECTING. A
