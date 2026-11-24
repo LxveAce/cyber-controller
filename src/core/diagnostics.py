@@ -142,6 +142,18 @@ NOTE_MOST = 4000
 #: The facts a report writes with their values. Any other fact handed in is only named.
 REPORT_FACTS = ("app", "version", "platform", "python", "frozen", "ui", "renderer", "devices",
                 "connected", "ports")
+#: The most log records a report holds, the newest.
+LOG_RECORDS = 300
+#: The most of the end of the log file a report reads, in bytes.
+LOG_FILE_TAIL = 512 * 1024
+
+_LOG_FILE: str | None = None
+
+
+def note_log_file(path: str | os.PathLike) -> None:
+    """Say which file the app logs to, so that a report can read its end."""
+    global _LOG_FILE
+    _LOG_FILE = os.path.abspath(path)
 
 
 @dataclass(frozen=True)
@@ -167,12 +179,13 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     if len(note) > NOTE_MOST:
         raise ValueError("too_long")
     made_at = now or datetime.now(timezone.utc)
-    handler = get_ring_handler()
-    body = "\n".join(["## What happened", note if note.strip() else "(no description given)",
-                      "", "## This computer and this app", *_fact_lines(facts),
-                      "", "## Log of this run",
-                      *(handler.records() if handler else [])])
-    redacted = redaction.redact(body, known)
+    body = ["## What happened", note if note.strip() else "(no description given)",
+            "", "## This computer and this app", *_fact_lines(facts)]
+    if logs != "none":
+        log = _LOGS[logs]()
+        body += ["", f"## {log.heading}", *log.said,
+                 *(log.records or ([] if log.said else ["Nothing was logged."]))]
+    redacted = redaction.redact("\n".join(body), known)
     text = "\n".join(["Cyber Controller diagnostics report",
                       f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
                       "", redacted.text, ""])
@@ -191,6 +204,61 @@ def _fact_lines(facts: dict) -> list[str]:
     if preview["omitted"]:
         lines.append("Not included: " + ", ".join(preview["omitted"]))
     return lines
+
+
+@dataclass(frozen=True)
+class _Log:
+    """A report's log section: its heading, the sentences that open it, and its records, the
+    oldest first."""
+
+    heading: str
+    said: tuple[str, ...]
+    records: list[str]
+
+
+def _this_run() -> _Log:
+    handler = get_ring_handler()
+    return _Log("Log of this run", (), handler.records()[-LOG_RECORDS:] if handler else [])
+
+
+#: The start of a record in the log file: its date and time, then its level.
+_RECORD_START = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\S*\s+(?P<level>\S+)")
+
+
+def _end_of_log_file() -> _Log:
+    """The newest records at INFO and above of the end of the file the app logs to. A line that
+    does not start with a date is part of the record above it."""
+    unread = _Log("End of the log file", ("The log file could not be read.",), [])
+    if _LOG_FILE is None:
+        return unread
+    try:
+        lines = _tail(_LOG_FILE).splitlines()
+    except (OSError, UnicodeDecodeError):
+        return unread
+    records: list[tuple[bool, list[str]]] = []
+    for line in lines:
+        if start := _RECORD_START.match(line):
+            level = logging.getLevelNamesMapping().get(start["level"], logging.INFO)
+            records.append((level < logging.INFO, [line]))
+        elif records:
+            records[-1][1].append(line)
+    left_out = sum(len(record) for below, record in records if below)
+    kept = ["\n".join(record) for below, record in records if not below]
+    said = (f"Left out: {left_out} lines below INFO.",) if left_out else ()
+    return _Log("End of the log file", said, kept[-LOG_RECORDS:])
+
+
+def _tail(path: str) -> str:
+    """The last ``LOG_FILE_TAIL`` bytes of *path*, from the first whole line in them."""
+    with open(path, "rb") as file:
+        start = max(0, file.seek(0, os.SEEK_END) - LOG_FILE_TAIL)
+        file.seek(start)
+        data = file.read(LOG_FILE_TAIL)
+    # Read from inside the file, the first line is cut, maybe inside a letter.
+    return (data.partition(b"\n")[2] if start else data).decode("utf-8")
+
+
+_LOGS = {"this_run": _this_run, "log_file": _end_of_log_file}
 
 
 def collect_report(

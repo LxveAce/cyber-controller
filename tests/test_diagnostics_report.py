@@ -128,6 +128,32 @@ def test_the_facts_are_taken_through_the_redactor(ring):
     assert "ports: <port-1>, <port-2>" in lines and "ui: <user>" in lines
 
 
+def test_the_log_of_this_run_is_the_newest_three_hundred_records_of_the_ring(ring):
+    for number in range(400):
+        said(ring, f"record {number:03d} of the run")
+    text = report(logs="this_run").text
+    log = text.split("## Log of this run\n", 1)[1]
+    assert [line.endswith(f"record {n:03d} of the run")
+            for n, line in zip(range(100, 400), log.splitlines())] == [True] * 300
+    assert len(log.splitlines()) == 300
+    assert "record 099" not in text
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_run_that_logged_nothing_says_so(ring, monkeypatch, installed):
+    if not installed:
+        monkeypatch.setattr(diagnostics, "_RING", None)
+    assert report(logs="this_run").text.endswith("## Log of this run\nNothing was logged.\n")
+
+
+def test_no_log_asked_for_gives_no_log_section(ring):
+    said(ring, "flash started on the board")
+    text = report(logs="none").text
+    assert "## Log" not in text and "## End of the log file" not in text
+    assert "flash started" not in text
+    assert text.endswith(f"version: {diagnostics.__version__}\n")
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)

@@ -1,0 +1,199 @@
+"""A report can hold the end of the file the app logs to: at most its last 512 KiB, put back
+together into records, records under INFO left out and counted, the newest 300 kept. The app
+says which file that is when it opens it. A file that is gone or cannot be read gives one
+sentence and no path.
+
+Every file here is one the test writes under its own folder, never the person's. The module's
+ring and its log file are put back as they were, and so are the root logger's handlers.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import datetime, timezone
+
+import pytest
+
+from src import app
+from src.core import diagnostics
+from src.core.redaction import Known
+
+NOW = datetime(2026, 11, 23, 14, 5, 9, tzinfo=timezone.utc)
+HOST = Known(user_names=("robin",), homes=("C:\\Users\\robin",))
+UNREAD = "## End of the log file\nThe log file could not be read.\n"
+
+
+@pytest.fixture(autouse=True)
+def own_state(monkeypatch):
+    monkeypatch.setattr(diagnostics, "_RING", diagnostics.RingLogHandler())
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", None)
+
+
+def record(number: int, level: str = "INFO", message: str = "", width: int = 0) -> str:
+    """A line as the app's log file writes it, *width* long when *width* is given."""
+    line = f"2026-11-23 10:00:00,{number % 1000:03d}  {level:<8}  cc.test  {message or number}"
+    return line.ljust(width, ".") if width else line
+
+
+def write(path, lines: list[str], *, end: str = "\n") -> None:
+    path.write_bytes("".join(line + end for line in lines).encode("utf-8"))
+
+
+def end_of(path) -> str:
+    diagnostics.note_log_file(path)
+    return log_section(diagnostics.build_report("", facts={}, logs="log_file", known=HOST,
+                                                now=NOW).text)
+
+
+def log_section(text: str) -> str:
+    return text.split("## End of the log file\n", 1)[1]
+
+
+def test_of_a_file_of_two_mebibytes_only_the_last_half_mebibyte_is_read(tmp_path):
+    # 20,972 lines of 100 bytes. The last 524,288 bytes begin 12 bytes into line 15,729, so
+    # that line goes, and lines 15,730 to 20,971 are read: 5,242, the last three at INFO.
+    lines = [record(n, "DEBUG", width=99) for n in range(20969)]
+    lines += [record(n, "INFO", f"kept {n}", width=99) for n in range(20969, 20972)]
+    path = tmp_path / "cc.log"
+    write(path, lines)
+    assert path.stat().st_size == 2_097_200
+
+    section = end_of(path)
+    assert section.startswith("Left out: 5239 lines below INFO.\n")
+    assert [line.split("cc.test  ")[1][:10] for line in section.splitlines()[1:]] == [
+        "kept 20969", "kept 20970", "kept 20971"]
+
+
+def test_a_traceback_stays_with_its_record_and_goes_with_a_record_under_info(tmp_path):
+    traceback = ["Traceback (most recent call last):", '  File "flash.py", line 3, in write',
+                 "    port.write(data)", "  File \"serial.py\", line 9, in write",
+                 "OSError: the port is gone"]
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="before"), record(2, "ERROR", "the flash failed"), *traceback,
+                 record(3, "DEBUG", "retrying"), *traceback, record(4, message="after")],
+          end="\r\n")
+
+    section = end_of(path)
+    assert section == "\n".join([
+        "Left out: 6 lines below INFO.", record(1, message="before"),
+        record(2, "ERROR", "the flash failed"), *traceback, record(4, message="after"), ""])
+
+
+def test_only_debug_and_lower_are_left_out(tmp_path):
+    path = tmp_path / "cc.log"
+    levels = ["NOTSET", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "Level"]
+    write(path, [record(n, level, f"at {level}") for n, level in enumerate(levels)])
+
+    section = end_of(path)
+    assert section.startswith("Left out: 2 lines below INFO.\n")
+    assert "at DEBUG" not in section and "at NOTSET" not in section
+    for level in levels[2:]:
+        assert f"at {level}" in section
+
+
+def test_with_nothing_under_info_no_line_says_any_was_left_out(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="only this")])
+    assert end_of(path) == record(1, message="only this") + "\n"
+
+
+def test_lines_before_the_first_record_read_belong_to_a_record_that_was_not(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, ["    port.write(data)", "OSError: the port is gone", record(1, message="first")])
+    assert end_of(path) == record(1, message="first") + "\n"
+
+
+def test_the_newest_three_hundred_records_of_the_file_are_kept(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(n, message=f"record {n:03d}") for n in range(400)])
+    section = end_of(path)
+    assert section.splitlines() == [record(n, message=f"record {n:03d}") for n in range(100, 400)]
+
+
+def test_a_file_of_exactly_half_a_mebibyte_is_read_from_its_first_line(tmp_path):
+    path = tmp_path / "cc.log"
+    lines = [record(0, message="the first record", width=1023)]
+    lines += [record(n, "DEBUG", width=1023) for n in range(1, 512)]
+    write(path, lines)
+    assert path.stat().st_size == 512 * 1024
+    assert end_of(path).splitlines()[1] == record(0, message="the first record", width=1023)
+
+
+def test_a_read_that_starts_inside_a_letter_of_two_bytes_is_read(tmp_path):
+    tail = "".join(record(n, message=f"tail {n}") + "\n" for n in range(5)).encode("utf-8")
+    rest = 512 * 1024 + 1 - len(tail) - 1
+    path = tmp_path / "cc.log"
+    path.write_bytes(("é" * (rest // 2) + "x" * (rest % 2) + "\n").encode("utf-8") + tail)
+    assert path.stat().st_size == 512 * 1024 + 1
+
+    assert end_of(path).splitlines() == [record(n, message=f"tail {n}") for n in range(5)]
+
+
+def test_a_file_that_is_gone_says_so_and_names_no_path(tmp_path):
+    path = tmp_path / "robin-was-here" / "cc.log"
+    diagnostics.note_log_file(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=Known(), now=NOW).text
+    assert text.endswith(UNREAD)
+    assert "robin-was-here" not in text and str(tmp_path) not in text
+
+
+def test_a_file_that_cannot_be_decoded_says_so(tmp_path):
+    path = tmp_path / "cc.log"
+    path.write_bytes(record(1).encode("utf-8") + b" \xff\xfe\n")
+    diagnostics.note_log_file(path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD)
+
+
+def test_a_folder_in_the_place_of_the_file_says_so(tmp_path):
+    diagnostics.note_log_file(tmp_path)
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD)
+
+
+def test_with_no_file_noted_the_log_file_could_not_be_read():
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD)
+
+
+def test_a_file_named_from_the_folder_the_app_started_in_is_found_from_any_other(
+        tmp_path, monkeypatch):
+    (tmp_path / "logs").mkdir()
+    write(tmp_path / "logs" / "cc.log", [record(1, message="found")])
+    monkeypatch.chdir(tmp_path)
+    diagnostics.note_log_file("logs/cc.log")
+    monkeypatch.chdir(tmp_path / "logs")
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert log_section(text) == record(1, message="found") + "\n"
+
+
+@pytest.fixture
+def root_logger():
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    yield root
+    for handler in list(root.handlers):
+        if handler not in saved_handlers:
+            root.removeHandler(handler)
+            handler.close()
+    root.handlers[:] = saved_handlers
+    root.setLevel(saved_level)
+
+
+def test_the_app_notes_the_file_it_logs_to_and_a_report_reads_it(root_logger, tmp_path):
+    target = tmp_path / "logs" / "cyber-controller.log"
+    handler = app._setup_logging("INFO", str(target))
+    assert os.path.samefile(diagnostics._LOG_FILE, target)
+
+    logging.getLogger("cc.test").info("the board answered")
+    handler.flush()
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert log_section(text).rstrip("\n").endswith("cc.test  the board answered")
+
+
+def test_a_file_the_app_could_not_open_is_not_noted(root_logger, tmp_path):
+    blocker = tmp_path / "afile"
+    blocker.write_text("x", encoding="ascii")
+    assert app._setup_logging("INFO", str(blocker / "cc.log")) is None
+    assert diagnostics._LOG_FILE is None

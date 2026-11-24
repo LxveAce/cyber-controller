@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from src.core import log_files
-from src.core.diagnostics import LogLineFormatter, install_ring_handler
+from src.core.diagnostics import LogLineFormatter, install_ring_handler, note_log_file
 from src.core.display import can_show_windows, has_display
 
 log = logging.getLogger("cyber-controller")
@@ -213,6 +213,7 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
         # A file outlives the day it was written on, so its lines carry the date as well.
         fh.setFormatter(LogLineFormatter(_LOG_FORMAT))
         root.addHandler(fh)
+        note_log_file(path)
         return fh
     return None
 
