@@ -64,12 +64,14 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         port, wrong = port_named(data)
         if wrong:
             return None, wrong
-        not_gone = engine.tool_not_gone(port)
-        if not_gone:
-            return None, (jsonify({"error": not_gone}), 409)
         if engine.is_port_busy(port):
-            return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
+            return None, busy(port)
         return port, None
+
+    def busy(port: str):
+        """The answer for a port that is busy, in the words of what holds it."""
+        return jsonify({"error": engine.busy_words(
+            port, f"Port {port} is busy with another operation")}), 409
 
     def word_asked(what: str, message: str):
         """The answer that asks for the word that something destructive is meant."""
@@ -127,7 +129,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         release_port(port)
         board = engine.board(port)
         if board is None:
-            return jsonify({"error": f"Port {port} is busy with another operation"}), 409
+            return busy(port)
         return jsonify({
             "port": port, "chip": board.chip or "", "flash_mb": board.flash_mb,
             "not_read": board.why, "said": board.said,

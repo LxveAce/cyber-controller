@@ -1173,21 +1173,21 @@ def test_a_port_whose_tool_was_not_seen_to_end_stays_busy_until_it_is(monkeypatc
     board = a_reading_the_app_ends(monkeypatch, engine, cut)
 
     assert board.chip is None
-    assert engine.is_port_busy(PORT) and engine.active_ports() == [PORT]
+    assert engine.is_port_busy(PORT) and engine.held_ports() == [PORT]
+    assert engine.active_ports() == []
     refused, said = engine.backup_outcome(PORT), []
     assert (refused.ok, refused.busy, refused.message) == (False, True, NOT_GONE)
     assert engine.board(PORT, lambda percent, message: said.append(message)) is None
     assert engine.flash_outcome(PORT, FirmwareProfile(chip="esp32"),
                                 lambda percent, message: said.append(message)).busy
     assert said == [NOT_GONE, NOT_GONE]
-    assert engine.tool_not_gone(PORT) == NOT_GONE
+    assert engine.busy_words(PORT, "running") == NOT_GONE
     assert engine.cancel(PORT) == "not running", "no work runs on the port"
 
     monkeypatch.setattr(tool_process._Tree, "gone", seen_gone)
     for tool in tools_of_these_tests():
         tool.wait(HANG)
-    assert not engine.is_port_busy(PORT) and engine.active_ports() == []
-    assert engine.tool_not_gone(PORT) == ""
+    assert not engine.is_port_busy(PORT) and engine.held_ports() == []
 
 
 class Tree:
@@ -1209,9 +1209,9 @@ def test_a_port_is_let_go_of_once_every_tool_left_on_it_is_seen_gone():
     with engine._port_guard(PORT, "backup", WORK):
         engine._busy_ports[PORT].held.extend([first, second])
 
-    assert engine.active_ports() == [PORT] and engine.is_port_busy(PORT) and not first.closed
+    assert engine.held_ports() == [PORT] and engine.is_port_busy(PORT) and not first.closed
     second.is_gone = True
-    assert engine.active_ports() == [] and (first.closed, second.closed) == (True, True)
+    assert engine.held_ports() == [] and (first.closed, second.closed) == (True, True)
     assert not engine.is_port_busy(PORT)
 
 
@@ -1220,10 +1220,11 @@ def test_new_work_on_a_port_that_work_holds_is_refused_as_busy():
 
     with engine._port_guard(PORT, "backup", WORK):
         refused = engine.backup_outcome(PORT)
-        said = engine.tool_not_gone(PORT)
+        said = engine.busy_words(PORT, "running")
 
     assert (refused.busy, refused.message, said) == (
-        True, f"Port {PORT} is busy with another flash/backup/erase. No backup was made.", "")
+        True, f"Port {PORT} is busy with another flash/backup/erase. No backup was made.",
+        "running")
 
 
 def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):

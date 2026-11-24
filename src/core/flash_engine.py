@@ -1150,16 +1150,27 @@ class FlashEngine:
         """Snapshot of the ports currently mid flash/backup/erase. The scalar :attr:`status` is a single
         SHARED field, but different ports flash in parallel (multi-board), so a finished op sets it to
         DONE even while another port is still writing — a surface polling ``status`` alone can read "done"
-        mid-flash. Consult this for an honest per-port picture (e.g. the web /api/health)."""
-        with self._lock:
-            return sorted(port for port in list(self._busy_ports) if self._holder(port))
+        mid-flash. Consult this for an honest per-port picture (e.g. the web /api/health). A port
+        that only a tool the app ended may still hold is not among them (``held_ports``)."""
+        return self._ports(over=False)
 
-    def tool_not_gone(self, port: str) -> str:
-        """The words for new work on *port* while a tool the app ended there is not seen gone, so
-        that the port stays taken although no work runs on it. Empty otherwise."""
+    def held_ports(self) -> list[str]:
+        """The ports no work runs on that a tool the app ended there and did not see gone may
+        still hold. They are busy until it is seen gone."""
+        return self._ports(over=True)
+
+    def _ports(self, *, over: bool) -> list[str]:
+        with self._lock:
+            return sorted(port for port in list(self._busy_ports)
+                          if (work := self._holder(port)) and work.over == over)
+
+    def busy_words(self, port: str, running: str) -> str:
+        """The words for *port*, which is busy: *running*, the words of whoever asks, for work
+        that runs on it, and for a tool the app ended there and did not see gone, the words
+        that say so and what frees the port."""
         with self._lock:
             work = self._holder(port)
-            return _not_gone(port) if work is not None and work.over else ""
+            return _not_gone(port) if work is not None and work.over else running
 
     def _holder(self, port: str) -> "_Work | None":
         """The work that holds *port*, with the engine's lock held: work that runs, or work that

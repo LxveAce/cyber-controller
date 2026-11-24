@@ -216,6 +216,21 @@ def test_a_board_on_a_port_that_became_busy_is_not_answered_for(rig):
     assert answer.get_json() == {"error": f"Port {PORT} is busy with another operation"}
 
 
+def test_a_board_on_a_port_a_tool_came_to_hold_is_answered_in_the_words_that_say_so(rig):
+    r = rig(board=None)
+
+    def held_as_it_was_asked(port, progress_callback=None):
+        with r.engine._port_guard(port, "backup", HELD):
+            r.engine._busy_ports[port].held.append(NotGone())
+
+    r.engine.board = held_as_it_was_asked
+    answer = r.post("/api/board", port=PORT)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": (
+        f"A tool the app ended on {PORT} has not gone yet and may still hold the port. Unplug "
+        "the board, or close the app and open it again.")})
+
+
 # -- what every one of them refuses ---------------------------------------------------------------
 
 WORK = [("/api/board", {}), ("/api/backup", {}), ("/api/restore", {"name": "kept.bin"}),
