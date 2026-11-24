@@ -298,9 +298,8 @@ def _record_of_a_download(name) -> Optional[Record]:
 
 
 def kept() -> List[Tuple[str, Record]]:
-    """Every download that is kept in the store, by its name, with its record, in the order of
-    the names."""
-    return [(name, record) for name in sorted(os.listdir(folder()))
+    """Every download that is kept in the store, by its name, with its record."""
+    return [(name, record) for name in os.listdir(folder())
             if (record := _record_of_a_download(name)) is not None]
 
 
