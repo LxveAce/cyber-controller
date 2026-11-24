@@ -111,11 +111,38 @@ def test_dtr_set_before_the_port_opens_is_what_it_opens_with(ports):
 
 
 class RefusingSerial(RecordingSerial):
-    """A port that was lost: setting a line on it fails, as an ioctl on a gone device does."""
+    """A port that was lost: setting a line on it fails, as an ioctl on a gone device does. Like
+    pyserial, it keeps the value before it tells the port."""
+
+    def refusal(self) -> Exception:
+        return OSError(5, "Input/output error")
 
     def _set(self, line: str, value: bool) -> None:
         if self.is_open:
-            raise OSError(5, "Input/output error")
+            self._lines[line] = value
+            raise self.refusal()
+        super()._set(line, value)
+
+
+class RefusingWithSerialError(RefusingSerial):
+    """A port whose refusal comes as pyserial's own error."""
+
+    def refusal(self) -> Exception:
+        return serial_handler.serial.SerialException("EscapeCommFunction failed")
+
+
+class RefusingOnce(RefusingSerial):
+    """A port that refuses the first line set on it once it is open, and takes the next."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refused = False
+
+    def _set(self, line: str, value: bool) -> None:
+        if self.refused or not self.is_open:
+            RecordingSerial._set(self, line, value)
+            return
+        self.refused = True
         super()._set(line, value)
 
 
@@ -129,5 +156,93 @@ def test_a_port_that_refuses_the_line_is_said_in_the_log_by_its_name(monkeypatch
         assert [r.getMessage() for r in caplog.records] == [
             "Could not set DTR on COM7: [Errno 5] Input/output error"]
         assert conn.dtr is True
+    finally:
+        conn.disconnect()
+
+
+def test_a_refusal_as_pyserials_own_error_is_said_in_the_log_too(monkeypatch, caplog):
+    monkeypatch.setattr(serial_handler.serial, "Serial",
+                        lambda *a, **k: RefusingWithSerialError())
+    conn = SerialConnection("COM7")
+    conn.connect()
+    try:
+        with caplog.at_level("WARNING", logger="src.core.serial_handler"):
+            conn.set_dtr(True)
+        assert [r.getMessage() for r in caplog.records] == [
+            "Could not set DTR on COM7: EscapeCommFunction failed"]
+    finally:
+        conn.disconnect()
+
+
+def test_a_line_the_port_refused_is_tried_again_the_next_time(monkeypatch):
+    port = RefusingOnce()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    conn = SerialConnection("COM7")
+    conn.connect()
+    try:
+        conn.set_dtr(True)
+        assert port.changes == []
+        conn.set_dtr(True)
+        assert port.changes == [("dtr", True)]
+    finally:
+        conn.disconnect()
+
+
+class LockWatching(RecordingSerial):
+    """Notes, for each line set on the open port, whether the connection's I/O lock, the lock
+    every write is made under, was held by the thread that set it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.conn = None
+        self.held: list[bool] = []
+
+    def _set(self, line: str, value: bool) -> None:
+        if self.is_open:
+            self.held.append(self.conn._io_lock._is_owned())
+        super()._set(line, value)
+
+
+def test_the_line_is_set_under_the_lock_every_write_is_made_under(monkeypatch):
+    port = LockWatching()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    conn = port.conn = SerialConnection("COM7")
+    conn.connect()
+    try:
+        conn.set_dtr(True)
+        assert port.held == [True]
+    finally:
+        conn.disconnect()
+
+
+class SlowToOpen(RecordingSerial):
+    """A port whose open waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.opening = threading.Event()
+        self.release = threading.Event()
+
+    def open(self) -> None:
+        self.opening.set()
+        self.release.wait()
+        super().open()
+
+
+def test_a_line_set_while_the_port_opens_is_the_one_it_ends_with(monkeypatch):
+    port = SlowToOpen()
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    conn = SerialConnection("COM7")
+    opener = threading.Thread(target=conn.connect, daemon=True)
+    opener.start()
+    try:
+        assert port.opening.wait(60)
+        conn.set_dtr(True)
+    finally:
+        port.release.set()
+        opener.join(60)
+    try:
+        assert port.at_open == {"dtr": False, "rts": False}
+        assert port.changes == [("dtr", True)]
     finally:
         conn.disconnect()

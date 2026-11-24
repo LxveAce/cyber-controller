@@ -331,6 +331,9 @@ class SerialConnection:
         self.raw = raw
         # The DTR line the port opens with. RTS always opens low.
         self.dtr = dtr
+        # The open handle and the DTR line set on it with success. pyserial keeps a value it
+        # could not set, so the handle's own is no proof.
+        self._dtr_set: tuple[object, bool] | None = None
 
         self._serial: serial.Serial | None = None
         self._state = ConnectionState.DISCONNECTED
@@ -1000,7 +1003,8 @@ class SerialConnection:
             candidate_serial.baudrate = self.baud
             candidate_serial.timeout = self.timeout
             candidate_serial.write_timeout = self.timeout
-            candidate_serial.dtr = self.dtr
+            dtr = self.dtr
+            candidate_serial.dtr = dtr
             candidate_serial.rts = False
             candidate_serial.open()
             # Keep the opened candidate local until the lifecycle still owns CONNECTING. A
@@ -1015,6 +1019,9 @@ class SerialConnection:
                     raise serial.SerialException("Serial connection changed during open")
                 self._serial = candidate_serial
                 self._stop_event.clear()
+                # A DTR line set while the port opened is put on it now.
+                self._dtr_set = (candidate_serial, dtr)
+                self._put_dtr_locked()
             reader_gate = threading.Event()
             attempt.reader_gate = reader_gate
             attempt.reader_loop_attempt = _ReaderLoopAttempt(
@@ -1433,17 +1440,25 @@ class SerialConnection:
 
     def set_dtr(self, value: bool) -> None:
         """Set the DTR line of the open port to *value*, and open the port with it from now on.
-        The same value again writes nothing to the port. RTS is not touched. A port that refuses
-        the line, such as one that was lost, is named in the log."""
+        A port being opened takes it once it is open. A value already set on the port with
+        success writes nothing to it. RTS is not touched."""
         with self._io_lock:
             self.dtr = value
-            handle = self._serial
-            if handle is None or handle.dtr == value:
-                return
-            try:
-                handle.dtr = value
-            except (OSError, serial.SerialException) as exc:
-                self._safe_log(logging.WARNING, "Could not set DTR on %s: %s", self.port, exc)
+            self._put_dtr_locked()
+
+    def _put_dtr_locked(self) -> None:
+        """Put ``self.dtr`` on the open port unless it was set there with success. A port that
+        refuses it, such as one that was lost, is named in the log, and the next set tries
+        again. Call with ``_io_lock`` held."""
+        handle = self._serial
+        if handle is None or self._dtr_set == (handle, self.dtr):
+            return
+        try:
+            handle.dtr = self.dtr
+        except (OSError, serial.SerialException) as exc:
+            self._safe_log(logging.WARNING, "Could not set DTR on %s: %s", self.port, exc)
+            return
+        self._dtr_set = (handle, self.dtr)
 
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
