@@ -12,9 +12,27 @@ token.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from flask import jsonify
 
 from src.core import flash_badges
+
+
+def refusal(row: flash_badges.Row, unproven: Any) -> dict[str, Any] | None:
+    """The 409 answer to a flash of *row*, or None where the flash goes on.
+
+    A row the list offers goes on. A firmware no board has shown flashed with its tool yet
+    (``why`` "not shown") goes on where the request says it is meant, with *unproven* the literal
+    ``true``; without it the answer asks for that word (``confirm_required``). Every other reason
+    is refused whatever the request says, because nothing can work there.
+    """
+    if not row.reason or (row.why == "not shown" and unproven is True):
+        return None
+    answer: dict[str, Any] = {"error": row.reason, "why": row.why, "key": row.key}
+    if row.why == "not shown":
+        answer["confirm_required"] = True
+    return answer
 
 
 def register(app, *, requires_auth) -> None:

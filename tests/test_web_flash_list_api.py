@@ -263,7 +263,9 @@ def _post(rig, **asked):
 
 
 def _refused(row):
-    return {"error": row.reason, "why": row.why, "key": row.key}
+    """The answer to a request without the word, for a row with a reason."""
+    answer = {"error": row.reason, "why": row.why, "key": row.key}
+    return {**answer, "confirm_required": True} if row.why == "not shown" else answer
 
 
 def _one_of_each_why(tools):
@@ -410,6 +412,158 @@ def test_a_name_that_is_no_profile_is_unknown_before_a_port(rig):
     assert rig.nothing_left()
 
 
+# -- a firmware no board has shown yet goes on with the request's word -------------------------
+
+PORTAPACK = "PortaPack Mayhem (HackRF One / Pro / PortaRF)"
+NOT_SHOWN = {"CatSniffer V3 (multiprotocol sniffer)", PORTAPACK, "RNode Firmware (nRF52)",
+             "Sniffle — BLE 4.x/5.x Sniffer (NCC Group)", "WHAD ButteRFly",
+             "Z-Stack 3.x Coordinator (CC2652/CC1352)"}
+
+
+def _not_shown(tools=_all_tools):
+    return [row for row in flash_badges.rows(tools) if row.why == "not shown"]
+
+
+@pytest.fixture
+def unlimited(monkeypatch):
+    """No limit on requests: a test posts one request a firmware."""
+    from src.ui.web import app as webapp
+
+    monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, key: True)
+
+
+@MACHINES
+def test_a_firmware_no_board_has_shown_is_refused_without_the_word(monkeypatch, unlimited, tools):
+    made = _Rig(monkeypatch, tools)
+    try:
+        assert {row.name for row in _not_shown(tools)} == NOT_SHOWN
+        for row in _not_shown(tools):
+            answer = _post(made, port=PORT, profile_id=row.name)
+
+            assert answer.status_code == 409, row.name
+            assert answer.get_json() == {"error": row.reason, "why": "not shown", "key": "",
+                                         "confirm_required": True}
+        assert made.nothing_left()
+        assert made.events == []
+    finally:
+        made.close()
+
+
+@MACHINES
+def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypatch, unlimited,
+                                                                       tools):
+    made = _Rig(monkeypatch, tools)
+    try:
+        names = [row.name for row in _not_shown(tools)]
+        answers = [_post(made, port=PORT, profile_id=name, unproven=True) for name in names]
+    finally:
+        made.close()
+
+    assert sorted(names) == sorted(NOT_SHOWN)
+    for name, answer in zip(names, answers):
+        assert answer.status_code == 200, (name, answer.get_json())
+        assert answer.get_json() == {"status": "flashing", "port": PORT, "profile": name,
+                                     "flash": answer.get_json()["flash"]}
+    assert sorted(made.engine.flashed) == sorted((PORT, name) for name in names)
+    assert made.records.made == [("flash", {"user": "admin", "port": PORT, "profile": name,
+                                            "unproven": True}) for name in names]
+    assert made.dispatched == [f"flash on {PORT}"] * 6
+    assert made.devices.closed == made.engine.asked == [PORT] * 6
+    done = [payload for _name, payload in made.events if payload.get("done")]
+    assert sorted(payload["profile"] for payload in done) == sorted(names)
+    assert all(payload["success"] is True and payload["message"] == "Flash complete"
+               for payload in done)
+
+
+def test_a_firmware_no_board_has_shown_is_flashed_with_its_mode_and_build(rig):
+    answer = _post(rig, port=PORT, profile_id=PORTAPACK, unproven=True, mode="full",
+                   variant="one")
+    rig.close()
+
+    assert answer.status_code == 200
+    assert rig.records.made == [("flash", {"user": "admin", "port": PORT, "mode": "full",
+                                           "profile": PORTAPACK, "unproven": True})]
+
+
+@pytest.mark.parametrize("word", ["true", "True", 1, "yes", [True], {"unproven": True}, None, False],
+                         ids=repr)
+def test_only_a_literal_true_is_the_word(rig, word):
+    answer = _post(rig, port=PORT, profile_id=PORTAPACK, unproven=word)
+
+    assert answer.status_code == 409 and answer.get_json()["confirm_required"] is True
+    assert rig.nothing_left()
+
+
+def test_another_word_does_not_stand_for_it(rig):
+    answer = _post(rig, port=PORT, profile_id=PORTAPACK, confirm=True, consent=True,
+                   confirmed=True)
+
+    assert answer.status_code == 409 and answer.get_json()["confirm_required"] is True
+    assert rig.nothing_left()
+
+
+def test_the_word_is_asked_whatever_the_warnings_setting(rig, monkeypatch):
+    from src.config import settings as app_settings
+    from src.core import safety
+
+    quiet = {**app_settings.load_settings(), safety.KEY_DISCLAIMER_ACK: True,
+             safety.SAFETY_SECTION: {safety.KEY_CONFIRM_DANGEROUS: False,
+                                     safety.KEY_SUPPRESS_ALL: True}}
+    monkeypatch.setattr(app_settings, "load_settings", lambda *a, **k: quiet)
+
+    answer = _post(rig, port=PORT, profile_id=PORTAPACK)
+
+    assert answer.status_code == 409 and answer.get_json()["confirm_required"] is True
+    assert rig.nothing_left()
+
+
+@MACHINES
+def test_no_other_reason_is_passed_by_any_word(monkeypatch, unlimited, tools):
+    every_word = {"unproven": True, "confirm": True, "consent": True, "confirmed": True}
+    made = _Rig(monkeypatch, tools)
+    try:
+        others = [row for row in flash_badges.rows(tools) if row.reason and row.why != "not shown"]
+        assert {row.why for row in others} == ({"not published", "source only", "no image",
+                                                "sd card", "own flow", "your file"}
+                                               | ({"no tool"} if tools is _no_tools else set()))
+        for row in others:
+            answer = _post(made, port=PORT, profile_id=row.name, **every_word)
+
+            assert answer.status_code == 409, row.name
+            assert answer.get_json() == {"error": row.reason, "why": row.why, "key": row.key}
+        assert made.nothing_left()
+        assert made.events == []
+    finally:
+        made.close()
+
+
+def test_the_word_on_a_firmware_the_list_offers_changes_nothing(rig):
+    answer = _post(rig, port=PORT, profile_id="Bruce", unproven=True)
+    rig.close()
+
+    assert answer.status_code == 200
+    assert rig.records.made == [("flash", {"user": "admin", "port": PORT, "profile": "Bruce"})]
+
+
+@pytest.mark.parametrize("why", ["not shown", "own flow", "unreadable", "unknown tool", "no tool"])
+def test_what_decides_whether_the_word_is_needed(why):
+    from src.ui.web import flash_list_api
+
+    row = flash_badges.Row(id="fw", name="Fw", cat="Other", backend="", label="", danger="",
+                           reason="It cannot.", why=why, key="k", tool="", tool_found=None,
+                           file="none", boards=())
+    refused = {"error": "It cannot.", "why": why, "key": "k"}
+    if why == "not shown":
+        refused["confirm_required"] = True
+
+    assert flash_list_api.refusal(row, None) == refused
+    assert flash_list_api.refusal(row, "true") == refused
+    assert flash_list_api.refusal(row, True) == (None if why == "not shown" else refused)
+    offered = flash_badges.Row(**{**row.as_dict(), "reason": "", "why": "", "key": ""})
+    assert flash_list_api.refusal(offered, None) is None
+    assert flash_list_api.refusal(offered, True) is None
+
+
 # -- the list and the route agree ---------------------------------------------------------------
 
 @MACHINES
@@ -432,8 +586,7 @@ def test_the_route_goes_past_the_row_exactly_where_the_list_says_it_can_be_flash
         answer = answers[row["name"]]
         if row["reason"]:
             assert answer.status_code == 409, row["name"]
-            assert answer.get_json() == {"error": row["reason"], "why": row["why"],
-                                         "key": row["key"]}
+            assert answer.get_json() == _refused(flash_badges.Row(**row))
         else:
             assert answer.status_code == 200, (row["name"], answer.get_json())
             assert answer.get_json()["status"] == "flashing"
