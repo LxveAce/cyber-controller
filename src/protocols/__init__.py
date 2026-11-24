@@ -223,6 +223,12 @@ def line_ending_for(name: str) -> str:
         return "\n"
 
 
+def holds_dtr_for(name: str) -> bool:
+    """Whether the firmware *name* wants its port's DTR line held high (see
+    ``BaseProtocol.holds_dtr``). False for an unknown name and for ``""``."""
+    return get_protocol(name).holds_dtr
+
+
 # Maps internal name -> dotted module path so get_protocol_module() can return
 # the module object itself (not just a parser instance).
 _NAME_TO_MODULE: dict[str, str] = {
@@ -293,4 +299,5 @@ __all__ = [
     "capabilities_for",
     "driver_type_for",
     "line_ending_for",
+    "holds_dtr_for",
 ]
