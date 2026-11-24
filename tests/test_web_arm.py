@@ -474,6 +474,55 @@ def test_a_step_is_taken_only_from_a_session_that_signed_in(ws, waits):
     assert board.wire == []
 
 
+# -- the code is the person's -----------------------------------------------------------------
+
+def test_no_answer_record_log_or_state_of_the_app_holds_the_code(ws, waits, caplog):
+    board = ws.lxveos()
+    ws.start()
+    answers = []
+
+    with caplog.at_level(logging.DEBUG):
+        for name, fields in (("request", {}), ("status", {}), ("confirm", {"code": CODE}),
+                             ("status", {}), ("disarm", {})):
+            answers.append(step(ws, name, **fields))
+        answers.append(arm_state(ws))
+        answers.append(ws.client.get("/api/devices"))
+        answers.append(ws.client.get("/api/safety-state"))
+
+    assert board.wire == ["arm\n", "arm status\n", f"arm {CODE}\n", "arm status\n",
+                          "disarm\n"]
+    assert all(answer.status_code == 200 for answer in answers)
+    for answer in answers:
+        assert CODE not in answer.get_data(as_text=True)
+    assert CODE not in repr(ws.audit.records)
+    assert CODE not in caplog.text
+    assert CODE not in repr(vars(ws.dm.get_device("COM7")))
+
+
+def test_the_app_never_sends_a_code_it_read(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    refused = [step(ws, "confirm"), step(ws, "confirm", code=None), step(ws, "confirm", code="")]
+    sent = [step(ws, name) for name in ("request", "status", "disarm")]
+
+    assert [answer.status_code for answer in refused] == [400, 400, 400]
+    assert [answer.status_code for answer in sent] == [200, 200, 200]
+    assert board.wire == ["arm\n", "arm\n", "arm status\n", "disarm\n"]
+
+
+def test_the_code_sent_is_the_one_the_request_carried(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    body = step(ws, "confirm", code="1717").get_json()
+
+    assert board.wire == ["arm\n", "arm 1717\n"]
+    assert (body["answered"], body["arm"]["state"]) == (True, "safe")
+
+
 # -- the limit on requests ---------------------------------------------------------------------
 
 LIMIT, WINDOW = 60, 10.0
