@@ -124,10 +124,13 @@ def test_note_command_sent_unknown_port_is_safe():
 
 def test_ghostesp_and_esp32div_expose_resets():
     g = GhostESPProtocol()
-    g._ap_indices["x"] = 5
-    g._ap_index = 6
+    for line in ("[5] SSID: Net,", "BSSID: AA:BB:CC:DD:EE:FF,", "RSSI: -40,", "Channel: 6,"):
+        g.parse_line(line)
     g.reset_scan_index()
-    assert g._ap_indices == {} and g._ap_index == 0
+    station = ("[0] Station MAC: 11:22:33:44:55:66,", "Station Vendor: Apple,",
+               "Associated AP: Net,", "AP BSSID: AA:BB:CC:DD:EE:FF,", "AP Vendor: Cisco")
+    client = [g.parse_line(line) for line in station][-1]
+    assert "index" not in client.data
 
     d = Esp32DivProtocol()
     d._ap_indices["x"] = 1

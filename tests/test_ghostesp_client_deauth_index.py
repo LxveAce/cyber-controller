@@ -68,14 +68,17 @@ def test_the_access_point_is_matched_whatever_the_letter_case():
     assert client.data["index"] == 1
 
 
-def test_single_line_scan_results_give_the_position_too():
+def test_single_line_scan_results_give_no_position():
+    # The one-line form holds no number of the board's list, so its access point has no place a
+    # station could be selected through.
     proto = GhostESPProtocol()
     _parse(proto, [
         "SSID: First | BSSID: 00:11:22:33:44:55 | CH: 1 | RSSI: -40",
         f"SSID: HomeNet | BSSID: {AP_BSSID} | CH: 6 | RSSI: -40",
     ])
     client = _parse(proto, _station(0))[-1]
-    assert client.data["index"] == 1
+    assert "index" not in client.data
+    assert all(a.name != "Deauth Client" for a in _client_actions(client))
 
 
 def test_clearing_the_access_point_list_forgets_the_positions():

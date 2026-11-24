@@ -17,7 +17,8 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 # put a lazy dot between two whitespace matchers before a required literal, so `SSID: <60k spaces>x`
 # (no '|') drove catastrophic backtracking (~40 s at 4 KB) on the serial READER thread — a spoofed
 # device could wedge the read path (ReDoS). [^|]+? can't overlap '|', so matching is linear; the
-# SSID (with surrounding spaces) is .strip()'d at the call site.
+# SSID (with surrounding spaces) is .strip()'d at the call site. Only an older GhostESP printed this
+# form; it holds no number of the board's list, so the row it gives carries none.
 _RE_AP = re.compile(
     r"SSID:([^|]+?)\|\s*BSSID:\s*([\da-fA-F:]{17})\s*\|\s*"
     r"CH:\s*(\d+)\s*\|\s*RSSI:\s*(-?\d+)"
@@ -159,14 +160,8 @@ class GhostESPProtocol(BaseProtocol):
 
     def __init__(self) -> None:
         super().__init__()
-        # Discovery-order AP ordinal. GhostESP's scan stream prints no index, but `select -a <n>`
-        # addresses the AP list by position, so we assign an ordinal by discovery order (deduped by
-        # BSSID) — the same approach as the Marauder parser. Without it the per-AP "Deauth AP" action
-        # (gated on `select -a {index}`) is dropped by the resolver and never offered.
-        self._ap_index = 0
-        self._ap_indices: dict[str, int] = {}
-        # Where each reported AP sits in the device's AP list (its own [idx], or the ordinal above),
-        # by upper-cased BSSID. A station is acted on through its AP, so its record needs this.
+        # Where each listed AP sits in the device's AP list (its own [n]), by upper-cased BSSID.
+        # A station is acted on through its AP, so its record needs this.
         self._ap_positions: dict[str, int] = {}
         # The record the board has begun to print, taken only line by whole line in its order.
         self._record: _Record | None = None
@@ -204,11 +199,9 @@ class GhostESPProtocol(BaseProtocol):
         return False
 
     def reset_scan_index(self) -> None:
-        """Reset the AP scan ordinals — call when the device's AP list is cleared
-        (`clearlist -a`/reboot) so the next scan restarts `select -a {index}` at 0. Wired from the
-        command sink; a UI-only Clear that never reaches the device must NOT call this."""
-        self._ap_index = 0
-        self._ap_indices.clear()
+        """Forget where each AP sits in the device's list: the list was cleared (`clearlist -a`) or
+        the device rebooted. Wired from the command sink; a UI-only Clear that never reaches the
+        device must NOT call this."""
         self._ap_positions.clear()
 
     def _note_ap_position(self, bssid: str, index: int) -> None:
@@ -216,15 +209,6 @@ class GhostESPProtocol(BaseProtocol):
         self._ap_positions[bssid.upper()] = index
         if len(self._ap_positions) > _MAX_AP_POSITIONS:
             del self._ap_positions[next(iter(self._ap_positions))]
-
-    def _assign_ap_index(self, bssid: str) -> int:
-        existing = self._ap_indices.get(bssid)
-        if existing is not None:
-            return existing
-        idx = self._ap_index
-        self._ap_indices[bssid] = idx
-        self._ap_index += 1
-        return idx
 
     @property
     def protocol_name(self) -> str:
@@ -284,20 +268,15 @@ class GhostESPProtocol(BaseProtocol):
         if self._record is not None and self._take(line):
             return self._give(line)
 
-        # AP found
-        m = _RE_AP.search(line)
+        m = _RE_AP.fullmatch(line)
         if m:
-            bssid = m.group(2)
-            index = self._assign_ap_index(bssid)
-            self._note_ap_position(bssid, index)
             return ParsedEvent(
                 event_type="ap_found",
                 data={
                     "ssid": m.group(1).strip(),
-                    "bssid": bssid,
+                    "bssid": m.group(2),
                     "channel": int(m.group(3)),
                     "rssi": int(m.group(4)),
-                    "index": index,
                 },
                 raw=line,
             )
