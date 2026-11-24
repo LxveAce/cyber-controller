@@ -11,15 +11,31 @@ home.
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import conftest
 import pytest
 
-from src.core import backup, firmware_files, flash_core, tool_process
-from src.core.flash_engine import FirmwareProfile, FlashEngine
-from tests.test_flash_tool_ended import kept_backup, kept_file, whole_image
+from src.core import backup, firmware_files, flash_core, flash_engine, tool_process
+from src.core.flash_engine import (
+    EraseOutcome,
+    FirmwareProfile,
+    FlashEngine,
+    FlashOutcome,
+    RestoreOutcome,
+)
+from tests.esp_image_vectors import esp_image_bytes
+from tests.test_flash_tool_ended import READ, WRITING_5, kept_backup, kept_file, whole_image
+from tests.tool_file_vectors import (
+    INTEL_HEX,
+    dfuse_file,
+    flipper_package,
+    nrf_package,
+    uf2_file,
+)
 
 PORT = "PORT-OF-A-TEST"
 #: The id a route gave the work.
@@ -101,3 +117,412 @@ def test_work_inside_other_work_on_the_thread_leaves_the_other_to_it():
             assert tool_process.stop_asked() is False
         assert tool_process.stop_asked() is True
     assert tool_process.stop_asked() is False
+
+
+# -- a cancel -------------------------------------------------------------------------------------
+
+def test_a_port_with_no_work_has_nothing_to_cancel():
+    engine = FlashEngine()
+
+    assert engine.cancel(PORT) == "not running" and engine.cancel(PORT, WORK) == "not running"
+
+
+def test_work_is_asked_to_stop_by_its_port_or_by_its_id_and_by_no_other_id():
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "backup", WORK):
+        assert engine.cancel(PORT, "ffffffff") == "not running"
+        assert tool_process.stop_asked() is False
+        assert engine.cancel(PORT, WORK) == "asked"
+        assert tool_process.stop_asked() is True
+    with engine._port_guard(PORT, "backup", WORK):
+        assert engine.cancel(PORT) == "asked"
+        assert tool_process.stop_asked() is True
+    with engine._port_guard(PORT, "board"):
+        assert engine.cancel(PORT, WORK) == "not running", "work with no id is not that work"
+        assert tool_process.stop_asked() is False
+
+
+def test_a_write_is_stopped_in_its_middle_only_when_the_cancel_says_it_is_meant():
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "restore", WORK):
+        assert engine._writing() is True
+        assert engine.cancel(PORT, WORK) == "confirm"
+        assert tool_process.stop_asked() is False, "without the word the write goes on"
+        assert engine.cancel(PORT, WORK, meant=True) == "asked"
+        assert tool_process.stop_asked() is True
+
+
+def test_work_asked_to_stop_before_its_write_is_not_marked_as_writing():
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "erase", WORK):
+        assert engine.cancel(PORT) == "asked"
+        assert engine._writing() is False
+        assert engine._busy_ports[PORT].writing is False
+
+
+def test_work_that_holds_no_port_is_never_asked_to_stop():
+    assert FlashEngine()._writing() is True
+
+
+def test_closing_asks_all_work_to_stop_but_a_write():
+    engine = FlashEngine()
+
+    with engine._port_guard("COM1", "backup"), engine._port_guard("COM2", "board"):
+        with engine._port_guard("COM3", "flash"):
+            assert engine._writing() is True
+            engine.cancel_all()
+            assert [engine._busy_ports[port].stop.is_set()
+                    for port in ("COM1", "COM2", "COM3")] == [True, True, False]
+
+
+class Meanwhile:
+    """The engine's lock, with a cancel sent from another thread the next time this thread
+    takes the lock (*at* "take"), or the next time it lets it go (*at* "let go")."""
+
+    def __init__(self, engine, at: str):
+        self.engine, self.lock, self.at, self.answers = engine, engine._lock, at, []
+        self.owner = threading.current_thread()
+
+    def _cancel(self):
+        self.at = ""
+        cancelling = threading.Thread(target=lambda: self.answers.append(self.engine.cancel(PORT)))
+        cancelling.start()
+        cancelling.join()
+
+    def __enter__(self):
+        if self.at == "take" and threading.current_thread() is self.owner:
+            self._cancel()
+        self.lock.acquire()
+
+    def __exit__(self, *exc):
+        self.lock.release()
+        if self.at == "let go" and threading.current_thread() is self.owner:
+            self._cancel()
+
+
+def test_a_cancel_just_before_the_mark_stops_the_work_before_its_tool_gets_the_board():
+    """The look and the mark are one step under the engine's lock. Were they two, a cancel
+    between them would be told that the work was asked to stop, and the write would begin."""
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "flash", WORK):
+        engine._lock = meanwhile = Meanwhile(engine, "take")
+        assert engine._writing() is False
+        engine._lock = meanwhile.lock
+    assert meanwhile.answers == ["asked"]
+
+
+def test_a_cancel_just_after_the_mark_finds_the_work_writing():
+    engine = FlashEngine()
+
+    with engine._port_guard(PORT, "flash", WORK):
+        engine._lock = meanwhile = Meanwhile(engine, "let go")
+        assert engine._writing() is True
+        engine._lock = meanwhile.lock
+        assert tool_process.stop_asked() is False
+    assert meanwhile.answers == ["confirm"]
+
+
+# -- each step of a flash looks before it begins -------------------------------------------------
+
+CANCELLED = "Cancelled. Nothing was written."
+#: How a run of ``Esptool`` ends besides with a code of its own: the work is cancelled while
+#: the tool runs, or just as the tool has ended by itself.
+WHILE_IT_RUNS, AS_IT_ENDS = "while it runs", "as it ends"
+
+
+class Esptool:
+    """Stands in for esptool and the board, one run after the other, and for the runner: a run
+    for work that was asked to stop starts nothing, and the tool of work that is cancelled
+    while it runs is ended, each as the runner says it. Each run is (lines, end): the lines are
+    printed, and then the run ends with *end* as its code, or the work is cancelled while the
+    tool runs or as it ends. The cancel says that a stop in a write is *meant*. A run whose
+    write goes on, as it was not meant, ends with 0."""
+
+    def __init__(self, monkeypatch, *runs, meant=True):
+        self.runs, self.ran, self.said, self.answers = list(runs), [], [], []
+        self.engine = FlashEngine()
+
+        def run_stream(argv, on_line):
+            if tool_process.stop_asked():
+                return tool_process.not_started_cancelled(on_line, "esptool")
+            self.ran.append(list(argv))
+            lines, end = self.runs.pop(0)
+            for line in lines:
+                on_line(line)
+            if end in (WHILE_IT_RUNS, AS_IT_ENDS):
+                self.answers.append(self.engine.cancel(PORT, meant=meant))
+                if end == WHILE_IT_RUNS and tool_process.stop_asked():
+                    return tool_process.ended_cancelled(on_line, "esptool")
+                return 0
+            return end
+
+        monkeypatch.setattr(flash_core, "_run_stream", run_stream)
+
+    def progress(self, percent, message):
+        self.said.append((percent, message))
+
+
+#: Each piece of work that writes to a board or erases it, started, and the record of a cancel
+#: that came before it did.
+WRITES = {
+    "flash": (STARTS["flash"], FlashOutcome(False, message=CANCELLED, wrote=False, chip="esp32",
+                                            stopped="cancelled")),
+    "flash-file": (STARTS["flash-file"], FlashOutcome(
+        False, message=CANCELLED, wrote=False, chip="esp32", stopped="cancelled")),
+    "restore": (STARTS["restore"], RestoreOutcome(False, message=CANCELLED, wrote=False,
+                                                  chip="esp32", stopped="cancelled")),
+    "erase": (STARTS["erase"], EraseOutcome(False, message="Cancelled. Nothing was erased.",
+                                            started=False, chip="esp32", stopped="cancelled")),
+}
+
+
+@pytest.mark.parametrize("work", sorted(WRITES))
+def test_a_write_that_was_cancelled_just_as_the_board_was_read_is_not_started(monkeypatch,
+                                                                              work):
+    """The reading ended by itself, and the cancel came before the write was started."""
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, AS_IT_ENDS))
+    start, record = WRITES[work]
+
+    outcome = start(esptool.engine)
+
+    assert outcome == record
+    assert len(esptool.ran) == 1 and esptool.answers == ["asked"]
+
+
+@pytest.mark.parametrize("work", sorted(WRITES))
+def test_a_write_goes_on_when_its_cancel_does_not_say_it_is_meant(monkeypatch, work):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), ([WRITING_5], WHILE_IT_RUNS), meant=False)
+
+    outcome = WRITES[work][0](esptool.engine)
+
+    assert esptool.answers == ["confirm"]
+    assert outcome.ok and outcome.stopped == ""
+
+
+class Core:
+    """A firmware of the list, made of parts, whose steps are noted as they are made. The work
+    is cancelled in the step *at*, which then goes on to its end."""
+
+    image_model = flash_core.IMAGE_MULTI
+
+    def __init__(self, engine, folder: Path, at: str):
+        self.engine, self.folder, self.at, self.done = engine, folder, at, []
+
+    def step(self, name: str) -> None:
+        self.done.append(name)
+        if name == self.at:
+            assert self.engine.cancel(PORT, WORK) == "asked"
+
+    def latest_release(self):
+        self.step("release")
+        return "v1", [{"name": "fw.bin", "url": "https://example.invalid/fw.bin", "chip": "esp32"}]
+
+    def variants_for_chip(self, assets, chip):
+        return list(assets)
+
+    def has_boot_chain(self, chip):
+        return True
+
+    def download(self, build, cache, on_line):
+        self.step("download")
+        app = self.folder / "fw.bin"
+        app.write_bytes(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2))
+        return str(app)
+
+    def support_files(self, chip, cache, on_line):
+        self.step("boot files")
+        files = {}
+        for offset in ("0x1000", "0x8000", "0xe000"):
+            files[offset] = str(self.folder / f"part-{offset}.bin")
+            Path(files[offset]).write_bytes(b"\x5a" * 64)
+        return files
+
+    def app_offset(self, chip):
+        return "0x10000"
+
+    def flash_assets(self, port, chip, app_path, on_line, **options):
+        self.step("write")
+        return 0
+
+
+@pytest.mark.parametrize("at, done", [
+    ("board", []), ("release", ["release"]), ("download", ["release", "download"]),
+    ("boot files", ["release", "download", "boot files"])],
+    ids=["before the release", "before the download", "before the boot files",
+         "before the write"])
+def test_a_flash_from_the_list_ends_at_the_next_step_once_it_is_cancelled(monkeypatch, tmp_path,
+                                                                          at, done):
+    """A step with no tool of its own looks before it begins, and the write looks as it is
+    marked. Nothing is fetched or written once the work was asked to stop."""
+    engine = FlashEngine()
+    core = Core(engine, tmp_path, at)
+
+    def read_board(port, on_line):
+        core.step("board")
+        return flash_core.Board("esp32", 4)
+
+    monkeypatch.setattr(flash_core, "read_board", read_board)
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: core)
+    monkeypatch.setattr(flash_core, "download_variant_image", core.download)
+    said = []
+
+    outcome = engine.flash_outcome(PORT, FirmwareProfile(chip="auto", core_id="marauder"),
+                                   lambda percent, message: said.append(message), work_id=WORK)
+
+    assert core.done == ["board", *done]
+    assert (outcome.ok, outcome.message, outcome.wrote, outcome.chip, outcome.stopped) == (
+        False, CANCELLED, False, "esp32", "cancelled")
+    assert said[-1] == CANCELLED
+
+
+#: Each tool that is not esptool, by its backend: what to make of the profile's file, and where
+#: the test hears that the tool would have been handed the board.
+OTHERS = {
+    "dfu": ("fw.dfu", lambda path: path.write_bytes(dfuse_file())),
+    "cc2538_bsl": ("fw.hex", lambda path: path.write_bytes(INTEL_HEX)),
+    "hackrf_spiflash": ("fw.bin", lambda path: path.write_bytes(b"\x5a" * 64)),
+    "nrf_dfu": ("fw.zip", nrf_package),
+    "qflipper": ("fw.tgz", flipper_package),
+    "uf2": ("fw.uf2", lambda path: path.write_bytes(uf2_file())),
+}
+
+
+@pytest.mark.parametrize("backend", sorted(OTHERS))
+def test_a_tool_that_is_not_esptool_is_not_started_once_its_flash_is_cancelled(
+        monkeypatch, tmp_path, backend):
+    """Each handler marks its work as writing just before its tool gets the board. A cancel
+    that came before is seen there, and no tool is handed the board."""
+    engine = FlashEngine()
+    name, make = OTHERS[backend]
+    make(tmp_path / name)
+    drive = tmp_path / "a drive"
+    drive.mkdir()
+    (drive / "INFO_UF2.TXT").write_text("Model: a board of the test\n", encoding="utf-8")
+    handed = []
+    read_path = flash_engine.firmware_file.read_path
+
+    def cancelled_as_it_is_read(path):
+        assert engine.cancel(PORT, WORK) == "asked"
+        return read_path(path)
+
+    monkeypatch.setattr(flash_engine.firmware_file, "read_path", cancelled_as_it_is_read)
+    monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
+    monkeypatch.setattr(flash_engine.qflipper_tool, "find_qflipper", lambda: SimpleNamespace(
+        cli="C:/tools/qFlipper-cli.exe", gui=None))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: handed.append(argv))
+    monkeypatch.setattr(flash_engine.shutil, "copyfile", lambda *paths: handed.append(paths))
+    profile = FirmwareProfile(backend=backend, local_path=str(tmp_path / name),
+                              raw={"uf2_target": str(drive)})
+
+    outcome = engine.flash_outcome(PORT, profile, work_id=WORK)
+
+    assert (outcome.ok, outcome.message, outcome.wrote, outcome.stopped) == (
+        False, CANCELLED, False, "cancelled")
+    assert handed == []
+
+
+def test_a_realtek_flash_is_not_started_once_it_is_cancelled(monkeypatch, tmp_path):
+    from src.core.backends import rtl8720_backend
+
+    engine = FlashEngine()
+    handed = []
+
+    def found():
+        assert engine.cancel(PORT, WORK) == "asked"
+        return "C:/tools/amebad_image_tool.exe"
+
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", found)
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd", lambda *a, **k: handed.append(a))
+    profile = FirmwareProfile(backend="rtl8720", local_path=str(tmp_path))
+
+    outcome = engine.flash_outcome(PORT, profile, work_id=WORK)
+
+    assert (outcome.message, outcome.wrote, outcome.stopped) == (CANCELLED, False, "cancelled")
+    assert handed == []
+
+
+class Release:
+    """The release of a firmware for a tool that is not esptool, with the files *names*, whose
+    steps are noted as they are made. The work is cancelled in the step *at*."""
+
+    def __init__(self, engine, folder: Path, at: str, *names: str):
+        self.engine, self.folder, self.at, self.names, self.done = engine, folder, at, names, []
+
+    def step(self, name: str) -> None:
+        self.done.append(name)
+        if name == self.at:
+            assert self.engine.cancel(PORT, WORK) == "asked"
+
+    def latest_release(self):
+        self.step("release")
+        return "v1", [{"name": name, "url": f"https://example.invalid/{name}", "chip": "esp32"}
+                      for name in self.names]
+
+    def variants_for_chip(self, assets, chip):
+        return list(assets)
+
+    def download(self, address, folder, name, on_line, *more):
+        self.step(f"download {name}")
+        path = self.folder / name
+        path.write_bytes(dfuse_file())
+        return str(path)
+
+
+@pytest.mark.parametrize("at, done", [
+    ("which", []), ("release", ["release"])], ids=["before the release", "before the download"])
+def test_a_flash_with_another_tool_fetches_nothing_once_it_is_cancelled(monkeypatch, tmp_path,
+                                                                        at, done):
+    engine = FlashEngine()
+    release = Release(engine, tmp_path, at, "fw.dfu")
+
+    def which(program):
+        release.step("which")
+        return "C:/tools/dfu-util.exe"
+
+    monkeypatch.setattr(flash_engine.shutil, "which", which)
+    monkeypatch.setattr(flash_core, "PROFILES", {"pico": object()})
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: release)
+    monkeypatch.setattr(flash_core, "download_variant_image",
+                        lambda build, cache, on_line: release.download(
+                            build["url"], cache, build["name"], on_line))
+    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line: pytest.fail("ran"))
+
+    outcome = engine.flash_outcome(PORT, FirmwareProfile(backend="dfu", core_id="pico"),
+                                   work_id=WORK)
+
+    assert release.done == ["which", *done]
+    assert (outcome.message, outcome.wrote, outcome.stopped) == (CANCELLED, False, "cancelled")
+
+
+@pytest.mark.parametrize("at, done", [
+    ("tool", []), ("release", ["release"]),
+    ("download km0_boot_all.bin", ["release", "download km0_boot_all.bin"])],
+    ids=["before the release", "before the first download", "before the second download"])
+def test_a_realtek_flash_fetches_nothing_more_once_it_is_cancelled(monkeypatch, tmp_path, at,
+                                                                   done):
+    from src.core.backends import rtl8720_backend
+
+    engine = FlashEngine()
+    release = Release(engine, tmp_path, at, "km0_boot_all.bin", "km4_boot_all.bin")
+
+    def found():
+        release.step("tool")
+        return "C:/tools/amebad_image_tool.exe"
+
+    monkeypatch.setattr(rtl8720_backend, "find_ambd_tool", found)
+    monkeypatch.setattr(flash_core, "get_profile", lambda core_id: release)
+    monkeypatch.setattr(flash_core, "cache_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(flash_core, "download_to", release.download)
+    monkeypatch.setattr(rtl8720_backend, "flash_ambd", lambda *a, **k: pytest.fail("flashed"))
+
+    outcome = engine.flash_outcome(PORT, FirmwareProfile(backend="rtl8720", core_id="rtl8720"),
+                                   work_id=WORK)
+
+    assert release.done == ["tool", *done]
+    assert (outcome.message, outcome.wrote, outcome.stopped) == (CANCELLED, False, "cancelled")

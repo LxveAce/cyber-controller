@@ -389,10 +389,10 @@ def test_a_tool_that_prints_nothing_is_ended_with_its_child_at_the_limit(bounded
 
 
 def passed_on(monkeypatch, *reads):
-    """What ``_pass_on`` passes on, and whether it found the tool silent, for a tool whose
-    output gives *reads* one after the other: bytes, None for nothing yet, and b"" once it is
-    closed. The tool runs until the last read is made. The runner's clock moves on by nine
-    tenths of the limit each time bytes come, and at no other time."""
+    """What ``_pass_on`` passes on, and how it cut the reading short, for a tool whose output
+    gives *reads* one after the other: bytes, None for nothing yet, and b"" once it is closed.
+    The tool runs until the last read is made. The runner's clock moves on by nine tenths of
+    the limit each time bytes come, and at no other time."""
     clock = Clock()
     left = list(reads)
 
@@ -407,17 +407,17 @@ def passed_on(monkeypatch, *reads):
     tool_now = SimpleNamespace(output=None,
                                process=SimpleNamespace(poll=lambda: None if left else 0))
     lines: list = []
-    silent = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
-    return lines, silent
+    cut = tool_process._pass_on(tool_now, lines.append, tool_process.TOOL_SILENCE)
+    return lines, cut
 
 
 def test_bytes_with_no_line_end_are_no_silence(monkeypatch):
     """esptool prints dots with no line end while it connects, and 4.7 draws the progress of a
     read with backspaces and one line end when the read is over. Here a whole limit and more
     passes between two lines, and never between two bytes."""
-    lines, silent = passed_on(monkeypatch, *[b".", None] * 3, b" connected\n", b"")
+    lines, cut = passed_on(monkeypatch, *[b".", None] * 3, b" connected\n", b"")
 
-    assert (lines, silent) == (["... connected"], False)
+    assert (lines, cut) == (["... connected"], None)
 
 
 def test_a_byte_that_is_no_letter_is_one_mark_and_the_run_goes_on():
@@ -431,12 +431,12 @@ def test_a_byte_that_is_no_letter_is_one_mark_and_the_run_goes_on():
 def test_a_letter_that_two_reads_cut_in_two_is_whole_in_its_line(monkeypatch):
     """esptool 5 prints the path of each file it writes, and a path can hold any letter."""
     assert passed_on(monkeypatch, b"to 'caf\xc3", None, b"\xa9.bin'\n", b"") == (
-        ["to 'café.bin'"], False)
+        ["to 'café.bin'"], None)
 
 
 def test_a_letter_the_tool_never_finished_is_one_mark_at_the_end(monkeypatch):
     assert passed_on(monkeypatch, b"done \xc3", b"") == (
-        ["done \N{REPLACEMENT CHARACTER}"], False)
+        ["done \N{REPLACEMENT CHARACTER}"], None)
 
 
 def test_a_tool_ended_for_its_silence_is_not_read_for_what_its_words_would_mean(
@@ -531,6 +531,104 @@ def test_a_stand_in_cuts_a_run_the_way_the_runner_does():
 
     assert tool_process.ended_silent(lines.append, "esptool", 300) is tool_process.SILENT
     assert lines == ["[ended] esptool printed nothing for 5 minutes, so the app ended it."]
+
+
+# -- work that is cancelled -----------------------------------------------------------------------
+
+def for_work(stop: threading.Event, call):
+    """*call*, made on the thread it is made on for work that *stop* is set for once that work
+    is cancelled."""
+    def made():
+        with tool_process.for_work(stop):
+            return call()
+
+    return made
+
+
+def test_a_tool_and_its_child_are_ended_at_the_next_look_once_the_work_is_cancelled(bounded):
+    """Nothing could stop the work on a port: the runner ended a tool only when it was silent
+    or what read it raised, and a tool that hangs prints nothing to read."""
+    stop = threading.Event()
+
+    def on_line(line: str) -> None:
+        bounded.lines.append(line)
+        if line.startswith("started "):
+            stop.set()
+
+    code = bounded(for_work(stop, lambda: flash_core._run_stream(starts_a_child(SLEEPS),
+                                                                 on_line)))
+
+    assert code is tool_process.CANCELLED and code == -2
+    assert bounded.lines[-1] == f"[ended] The work was cancelled, so the app ended {PYTHON}."
+    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+
+
+def test_a_tool_that_prints_without_a_pause_is_ended_too(bounded):
+    """A tool that never stops printing never leaves the runner with nothing to read."""
+    stop = threading.Event()
+
+    def on_line(line: str) -> None:
+        bounded.lines.append(line)
+        if line.startswith("started "):
+            stop.set()
+
+    prints = "while True: print('Writing at 0x00010000... (3 %)', flush=True)"
+    code = bounded(for_work(stop, lambda: flash_core._run_stream(starts_a_child(prints),
+                                                                 on_line)))
+
+    assert code is tool_process.CANCELLED
+    assert [running(pid) for pid in started(bounded.lines)] == [False, False]
+
+
+def test_a_run_for_work_that_was_cancelled_before_it_starts_starts_no_tool(bounded, monkeypatch):
+    stop, started_here, start = threading.Event(), [], subprocess.Popen
+    stop.set()
+
+    def popen(*args, **options):
+        started_here.append(args)
+        return start(*args, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    code = bounded(for_work(stop, lambda: flash_core._run_stream(tool(SLEEPS),
+                                                                 bounded.lines.append)))
+
+    assert code is tool_process.CANCELLED and started_here == []
+    assert bounded.lines == [
+        f"[cancelled] The work was cancelled, so the app did not start {PYTHON}."]
+
+
+def test_a_run_for_work_that_is_not_cancelled_ends_as_before(bounded):
+    code = bounded(for_work(threading.Event(), lambda: flash_core._run_stream(
+        tool("print('done')"), bounded.lines.append)))
+
+    assert code == 0 and code is not tool_process.CANCELLED
+    assert bounded.lines[1:] == ["done", "[exit 0]"]
+
+
+def test_a_tool_that_ended_with_minus_two_by_itself_was_not_cancelled(monkeypatch):
+    """On Linux and macOS an interrupt ends a tool with -2, the number of a cancelled run."""
+    monkeypatch.setattr(tool_process, "run", lambda argv, on_line, **how: -2)
+    lines: list = []
+
+    code = flash_core._run_stream(["/usr/bin/tool"], lines.append)
+
+    assert code == -2 and code is not tool_process.CANCELLED
+    assert lines == ["[exit -2]"]
+
+
+def test_a_stand_in_cuts_a_cancelled_run_the_way_the_runner_does():
+    lines: list = []
+
+    assert tool_process.ended_cancelled(lines.append, "esptool") is tool_process.CANCELLED
+    assert tool_process.ended_cancelled(lines.append, "esptool", gone=False) is (
+        tool_process.CANCELLED)
+    assert tool_process.not_started_cancelled(lines.append, "esptool") is tool_process.CANCELLED
+    assert lines == [
+        "[ended] The work was cancelled, so the app ended esptool.",
+        "[ended] The work was cancelled, so the app ended esptool. The app could not see the "
+        "tool end, and it may still hold the port.",
+        "[cancelled] The work was cancelled, so the app did not start esptool."]
 
 
 # -- the two routes that run a tool inside the request --------------------------------------------

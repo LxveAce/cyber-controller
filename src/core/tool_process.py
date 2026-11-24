@@ -44,6 +44,11 @@ NOT_SEEN_GONE = "The app could not see the tool end, and it may still hold the p
 #: How the line begins in which the runner says that the app ended a tool. It is the last
 #: line of such a run.
 ENDED_MARK = "[ended] "
+#: How the line begins in which the runner says that it started no tool, as the work it was
+#: to run the tool for had been cancelled. It is the one line of such a run.
+CANCELLED_MARK = "[cancelled] "
+#: How the runner's words begin for a run whose work was cancelled.
+WORK_CANCELLED = "The work was cancelled, so the app "
 
 
 class Cut(enum.IntEnum):
@@ -56,9 +61,11 @@ class Cut(enum.IntEnum):
     NOT_STARTED = 127
     #: The app ended the tool: it printed nothing for longer than its limit.
     SILENT = -1
+    #: The work the tool ran for was cancelled: the app ended the tool, or started none.
+    CANCELLED = -2
 
 
-NOT_STARTED, SILENT = Cut.NOT_STARTED, Cut.SILENT
+NOT_STARTED, SILENT, CANCELLED = Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED
 
 
 #: The work each thread runs tools for: an event that is set once that work is asked to stop.
@@ -104,6 +111,20 @@ def ended_silent(on_line: Callable[[str], None], name: str, silence: float, *,
     cut a run the way the runner does."""
     on_line(ENDED_MARK + silent_said(name, silence) + ("" if gone else " " + NOT_SEEN_GONE))
     return SILENT
+
+
+def ended_cancelled(on_line: Callable[[str], None], name: str, *, gone: bool = True) -> Cut:
+    """Say that the app ended the tool *name* because its work was cancelled, and give what the
+    run answers. The runner calls it once it has ended the tree, and so can a stand-in."""
+    on_line(f"{ENDED_MARK}{WORK_CANCELLED}ended {name}." + ("" if gone else " " + NOT_SEEN_GONE))
+    return CANCELLED
+
+
+def not_started_cancelled(on_line: Callable[[str], None], name: str) -> Cut:
+    """Say that the app did not start the tool *name* because its work had been cancelled, and
+    give what the run answers. The runner calls it, and so can a stand-in."""
+    on_line(f"{CANCELLED_MARK}{WORK_CANCELLED}did not start {name}.")
+    return CANCELLED
 
 
 if os.name == "nt":
@@ -221,16 +242,20 @@ def _bytes_from(output: int) -> Optional[bytes]:
         return None
 
 
-def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> bool:
+def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> Optional[Cut]:
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
     holds its output open. A last line with no line end is passed on too.
 
-    True when the tool printed nothing for *silence* seconds while it ran, which ends the
-    reading there."""
+    ``SILENT`` when the tool printed nothing for *silence* seconds while it ran, and
+    ``CANCELLED`` when the work of this thread was asked to stop while it ran: either ends the
+    reading there. None otherwise."""
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
-    text, heard, ended_at, output_open, silent = "", time.monotonic(), None, True, False
+    text, heard, ended_at, output_open, cut = "", time.monotonic(), None, True, None
     while True:
+        if stop_asked() and tree.process.poll() is None:
+            cut = CANCELLED
+            break
         chunk = _bytes_from(tree.output) if output_open else None
         if chunk:
             heard = time.monotonic()
@@ -246,13 +271,13 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float) -> bool:
             if not output_open or time.monotonic() - ended_at >= LEFT_OPEN:
                 break
         elif time.monotonic() - heard >= silence:
-            silent = True
+            cut = SILENT
             break
         time.sleep(_TICK)
     text += decoder.decode(b"", final=True)
     if text:
         say(text)
-    return silent
+    return cut
 
 
 def _as_names(argv) -> list:
@@ -275,6 +300,10 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*,
     a path of *argv* as its name. A tool that prints is never ended, however long it runs.
 
+    A run for work that was asked to stop (``for_work``) starts no tool. A tool that runs when
+    its work is asked to stop is ended with everything it started at the run's next look. Each
+    answers ``CANCELLED``, after the line of ``not_started_cancelled`` or ``ended_cancelled``.
+
     What is left of the tool when its run is over is ended too: what it started that still
     holds its output open after it ended, and the whole tree when *on_line* raises. The error
     is then raised on. A tool that could not be started, whatever the system's reason, answers
@@ -287,6 +316,8 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
             line = line.replace(path, its_name)
         on_line(line)
 
+    if stop_asked():
+        return not_started_cancelled(say, name)
     say(echo)
     try:
         tree = _Tree(argv, env)
@@ -294,15 +325,17 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
         say(f"[error] {exc}")
         return NOT_STARTED
     try:
-        silent = _pass_on(tree, say, silence)
+        cut = _pass_on(tree, say, silence)
         gone = tree.gone() or tree.end()
     except BaseException:
         tree.end()
         raise
     finally:
         tree.close()
-    if silent:
+    if cut is SILENT:
         return ended_silent(say, name, silence, gone=gone)
+    if cut is CANCELLED:
+        return ended_cancelled(say, name, gone=gone)
     if not gone:
         say(f"[note] {NOT_SEEN_GONE}")
     return tree.process.returncode
