@@ -80,6 +80,26 @@ def test_a_traceback_stays_with_its_record_and_goes_with_a_record_under_info(tmp
         record(2, "ERROR", "the flash failed"), *traceback, record(4, message="after"), ""])
 
 
+def test_a_date_inside_a_line_does_not_start_a_record(tmp_path):
+    lines = [record(1, "ERROR", "the flash failed"), "Traceback (most recent call last):",
+             "ValueError: no answer since 2026-11-23 10:00:00,000 DEBUG"]
+    path = tmp_path / "cc.log"
+    write(path, lines)
+    assert end_of(path) == "\n".join(lines) + "\n"
+
+
+def test_a_line_whose_start_was_not_read_goes_also_when_the_read_starts_at_its_first_letter(
+        tmp_path):
+    # Two bytes before the last half mebibyte: the read begins at the first letter of the first
+    # record, and it cannot see that the byte before it ended a line.
+    body = [record(0, message="first", width=1023)]
+    body += [record(n, "DEBUG", width=1023) for n in range(1, 512)]
+    path = tmp_path / "cc.log"
+    path.write_bytes(b"a\n" + "".join(line + "\n" for line in body).encode("utf-8"))
+    assert path.stat().st_size == 512 * 1024 + 2
+    assert end_of(path) == "Left out: 511 lines below INFO.\n"
+
+
 def test_only_debug_and_lower_are_left_out(tmp_path):
     path = tmp_path / "cc.log"
     levels = ["NOTSET", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "Level"]

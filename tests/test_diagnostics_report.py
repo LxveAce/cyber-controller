@@ -286,6 +286,55 @@ def test_the_records_are_cut_as_the_redactor_leaves_them(ring):
     assert made.size <= LIMIT < made.size + len(log[1]) + 1
 
 
+def fill(ring, last: str) -> None:
+    ring.clear()
+    for number in range(249):
+        said(ring, f"record {number:03d} " + "x" * 2000)
+    said(ring, last)
+
+
+def test_a_report_of_exactly_the_limit_is_kept_whole_and_one_byte_more_is_cut(ring):
+    fill(ring, "last ")
+    short = report().size
+    fill(ring, "last " + "y" * (LIMIT - short))
+    whole = report()
+    assert whole.size == LIMIT and "left out" not in whole.text
+
+    fill(ring, "last " + "y" * (LIMIT - short + 1))
+    cut = report()
+    assert "\nThe oldest record was left out to keep the report under 512 KiB.\n" in cut.text
+    assert cut.size <= LIMIT and "record 000" not in cut.text and "record 001" in cut.text
+
+
+def test_the_oldest_records_that_make_up_the_overshoot_are_cut_and_no_more():
+    oldest_to_cut = diagnostics._oldest_to_cut
+    assert oldest_to_cut([10, 10, 10], 1) == 1
+    assert oldest_to_cut([10, 10, 10], 20) == 2
+    assert oldest_to_cut([10, 10, 10], 21) == 3
+    assert oldest_to_cut([10, 10], 50) == 2
+
+
+def test_a_limit_the_head_alone_is_over_ends_in_one_pass_more_with_every_record_out(
+        ring, monkeypatch):
+    for number in range(3):
+        said(ring, f"record {number}")
+    passes = []
+    written = diagnostics._written
+
+    def counted(*args):
+        passes.append(args[3])
+        if len(passes) > 5:
+            raise AssertionError(f"the report was written again and again, cut {passes}")
+        return written(*args)
+
+    monkeypatch.setattr(diagnostics, "_written", counted)
+    monkeypatch.setattr(diagnostics, "REPORT_MOST", 1024)
+    made = report("x" * 1500)
+    assert passes == [0, 3]
+    assert made.text.endswith(
+        "## Log of this run\nThe oldest 3 records were left out to keep the report under 1 KiB.\n")
+
+
 @pytest.fixture
 def here(monkeypatch):
     monkeypatch.setattr(diagnostics.redaction.Known, "here", lambda: HOST)
@@ -298,10 +347,10 @@ def test_redact_takes_out_what_a_report_takes_out(here):
 
 def test_collect_report_is_the_text_of_a_report_with_its_extra_written(ring, here):
     said(ring, "opened COM3")
-    text = diagnostics.collect_report("it broke on COM3",
+    text = diagnostics.collect_report("robin: it broke on COM3",
                                       extra={"connected_devices": 2, "boards": {"COM3": "x"}})
     assert text.startswith("Cyber Controller diagnostics report\n")
-    assert "## What happened\nit broke on <port-1>\n" in text
+    assert "## What happened\n<user>: it broke on <port-1>\n" in text
     lines = facts_of(text)
     assert "connected_devices: 2" in lines and "Not included: boards" in lines
     assert "\n## Log of this run\n" in text and text.endswith(" INFO cc.test: opened <port-1>\n")
