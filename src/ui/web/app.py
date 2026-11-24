@@ -65,6 +65,7 @@ from src.core.resources import resource_path
 from src.core.target_freshness import summarize_freshness
 from src.ui.web import activity_api
 from src.ui.web import board_api
+from src.ui.web import diagnostics_api
 from src.ui.web import firmware_files_api
 from src.ui.web import gate_api
 from src.ui.web import logs_api
@@ -622,6 +623,17 @@ def create_app(
             lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
             must_finish=True),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    diagnostics_api.register(
+        app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
+        local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips),
+        gather=functools.partial(
+            diagnostics_api.gathered, targets=target_pool.all,
+            captures=capture_store.all if capture_store is not None else list,
+            devices=device_manager.list_devices, credentials=creds,
+            settings=lambda: app_settings.load_settings(), environ=os.environ,
+            ui="desktop" if desktop_token is not None else "web"))
 
     # What a board can do to a target. The hub is put on the app after it is made.
     from src.ui.web import target_actions_api
