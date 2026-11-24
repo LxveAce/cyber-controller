@@ -58,15 +58,15 @@ def test_malformed_clear_ble_envelope_cannot_fall_through_to_inner_events(line):
     assert parser.parse_line(line) is None
     assert parser._ap_indices == {}
     # Rejecting one envelope must not suppress a later genuine record.
-    event = parser.parse_line("Handshake captured for 02:00:00:00:00:03")
-    assert event is not None and event.event_type == "handshake_captured"
+    event = parser.parse_line("Received EAPOL: 02:00:00:00:00:03")
+    assert event is not None and event.event_type == "eapol_frame"
 
 
 @pytest.mark.parametrize("line,event_type", [
     ("AP: BLE: 02:00:00:00:00:01 Name: X BSSID: 02:00:00:00:00:02 Ch: 6 RSSI: -40", "ap_found"),
     ("-52 Ch: 6 02:00:00:00:00:02 ESSID: BLE: Name 11 15", "ap_found"),
     ("Client: 02:00:00:00:00:02 AP: 02:00:00:00:00:03", "client_found"),
-    ("Handshake captured for 02:00:00:00:00:03", "handshake_captured"),
+    ("Received EAPOL: 02:00:00:00:00:03", "eapol_frame"),
     ("-61 Device: Handshake captured for 02:00:00:00:00:03", "ble_observation"),
     ("[0][RSSI:-61] Client: 02:00:00:00:00:02 AP: 02:00:00:00:00:03", "ble_observation"),
 ])
