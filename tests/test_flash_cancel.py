@@ -1338,7 +1338,8 @@ def test_only_a_tool_run_on_the_port_leaves_something_on_it(monkeypatch, tmp_pat
     monkeypatch.setattr(flash_engine.shutil, "which", lambda program: f"C:/tools/{program}.exe")
     leaves = {"the package": "genpkg", "the write": "serial"}[left_by]
     monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
-    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: leaves not in tree.process.args[-1])
+    monkeypatch.setattr(tool_process._Tree, "gone",
+                        lambda tree: leaves not in tree.process.args[-1])
     started, ended, run, end = [], [], tool_process.run, tool_process._Tree.end
 
     def recorded(argv, on_line, **how):
