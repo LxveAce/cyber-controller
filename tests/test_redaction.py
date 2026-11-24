@@ -411,6 +411,29 @@ def test_a_run_that_holds_an_address_goes_whole(run, around):
     check(around.format(run), Known(), around.format("<address>"), {"address": 1})
 
 
+@pytest.mark.parametrize("text, out", [
+    ("Connection to 2001:db8::192.0.2.1: timed out", "Connection to <address>: timed out"),
+    ("::ffff:192.0.2.1: refused", "<address>: refused"),
+    ("64:ff9b::192.0.2.33: Name or service not known", "<address>: Name or service not known"),
+    ("2001:db8::192.0.2.1:443: refused", "<address>: refused"),
+    ("via 2001:db8::192.0.2.1xyz", "via <address>xyz"),
+    ("fe80::1.", "<address>."),
+    ("net 2001:db8::. ok", "net <address>. ok"),
+    ("2001:db8:1:2:3:4:5:6:8080:", "<address>:"),
+    ("2001:db8:::", "<address>:"),
+])
+def test_a_colon_or_a_dot_that_no_group_follows_is_no_part_of_a_run(text, out):
+    check(text, Known(), out, {"address": 1})
+
+
+@pytest.mark.parametrize("run", [
+    "2001:0db8:aaaa:bbbb:cccc:dddd:eeee:ffff:2001:0db8:aaaa:bbbb:cccc:dddd:eeee:1111",
+    "2001:0db8:85a3:0000:0000:8a2e:0370:7334:51234", "2001:db8:1:2:3:4:5:6:" * 50 + "7",
+])
+def test_a_run_has_no_limit_of_length(run):
+    check(f"from {run} now", Known(), "from <address> now", {"address": 1})
+
+
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("written", ["12:30:45", "1:2:3", "fe80:", "16:9", "1:2:3:4",
                                      "ab:cd:ef", "0:0:0:0:0:0:0:0:0", "0::0::0"])
@@ -802,8 +825,8 @@ def test_a_mebibyte_of_runs_that_are_no_address_is_read_with_work_that_grows_wit
 #: Near misses of every rule: each is a step short of what the rule takes out, many times over.
 _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" * 40000,
          " " * 40000, '"' * 40000, "." * 40000, "@" * 40000, "*" * 40000,
-         "a:" * 20000 + "z", ("aa:" * 5 + "x ") * 2500, "1." * 20000, "12.34 " * 7000,
-         "a@" * 20000, "x@" + "a." * 20000, "/" + "homes/" * 6000, "C:" * 20000 + "z",
+         ("a:" * 7 + "abcde:") * 2500, ("aa:" * 5 + "x ") * 2500, "1." * 20000,
+         "12.34 " * 7000, "a@" * 20000, "x@" + "a." * 20000, "/" + "homes/" * 6000, "Z:" * 20000,
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
          "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
