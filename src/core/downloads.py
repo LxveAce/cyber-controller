@@ -55,10 +55,6 @@ _SAY_EVERY_SECONDS = 3
 #: What the record of a kept download is called: the download's name with this after it.
 _RECORD = ".meta"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-#: What Windows gives when a program has the file open (ERROR_SHARING_VIOLATION): "The process
-#: cannot access the file because it is being used by another process". To put a file in the
-#: place of such a one gives another code, the one of a file that may not be written.
-_IN_USE = 32
 
 
 class Refused(ValueError):
@@ -291,19 +287,30 @@ def kept_for(record: Record, address: str, said: Said) -> bool:
     return record.address == address
 
 
+def _record_of_a_download(name) -> Optional[Record]:
+    """The record of the download kept as *name*, or None when the store keeps no download of
+    that name. A download is a file directly in the store's folder that has a record beside it:
+    a record, what is still arriving and a folder of a bundle are none."""
+    path = _STORE.path_of(name)
+    if path is None or _ARRIVING.fullmatch(str(name)):
+        return None
+    return record_of(path)
+
+
 def kept() -> List[Tuple[str, Record]]:
     """Every download that is kept in the store, by its name, with its record, in the order of
-    the names. A download is a file directly in the store's folder that has a record beside it:
-    a record, what is still arriving and a folder of a bundle are none."""
-    found = []
-    for name in sorted(os.listdir(folder())):
-        path = _STORE.path_of(name)
-        if path is None or name.endswith(_RECORD) or _ARRIVING.fullmatch(name):
-            continue
-        record = record_of(path)
-        if record is not None:
-            found.append((name, record))
-    return found
+    the names."""
+    return [(name, record) for name in sorted(os.listdir(folder()))
+            if (record := _record_of_a_download(name)) is not None]
+
+
+def delete(name) -> bool:
+    """Remove the download kept as *name* and its record. False when the store keeps no
+    download of that name. Raises ``kept_files.NotDeleted`` when the system does not let the
+    file go, as Windows does while a tool writes it to a board, and then nothing is removed."""
+    if _record_of_a_download(name) is None:
+        return False
+    return _STORE.delete(name, _RECORD)
 
 
 def kept_on(record: Record) -> Optional[datetime.datetime]:
@@ -332,7 +339,7 @@ def _on_disk(name: str, do: Callable, *what):
     try:
         return do(*what)
     except OSError as exc:
-        in_use = getattr(exc, "winerror", None) == _IN_USE
+        in_use = getattr(exc, "winerror", None) == kept_files.IN_USE
         raise Refused((_in_use if in_use else _not_kept)(name, exc.strerror)) from exc
 
 
