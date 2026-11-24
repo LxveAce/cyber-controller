@@ -540,6 +540,14 @@ def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]
     return pinned or None
 
 
+def _unverified(exc: Exception, on_line: Line) -> int:
+    """End an install whose check could not end, and say so: the installer is never run on an
+    archive nobody checked."""
+    on_line(f"[error] sha256 verification could not complete: {exc}")
+    on_line("[error] refusing to install unverified firmware")
+    return 1
+
+
 def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                       admin_password: Optional[str] = None,
                       admin_ip: str = "192.168.1.1",
@@ -551,6 +559,9 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                     Requires the host to be on the Orbic's WiFi or USB tethered.
       'usb'      -- use the legacy USB+ADB installer (./installer orbic-usb).
                     Windows support is limited; Linux/macOS preferred.
+
+    The archive is held against the SHA-256 :func:`_checksum_for` gives. Where it gives none,
+    nothing is downloaded and the installer is not run.
 
     Returns 0 on success, non-zero on failure.
     """
@@ -584,43 +595,32 @@ def install_rayhunter(on_line: Line, serial: Optional[str] = None,
         on_line("[error] no download URL in release asset")
         return 1
 
-    cache = cache_dir()
     zip_name = _safe_filename(pick["name"])
+    try:
+        expected_hash = _checksum_for(assets, zip_name, on_line)
+    except Exception as e:
+        return _unverified(e, on_line)
+    if expected_hash is None:
+        on_line(f"[error] The release has no .sha256 file for {zip_name} and no "
+                "CC_RAYHUNTER_SHA256 pin is set, so the installer is not run.")
+        return 1
 
+    cache = cache_dir()
     try:
         zip_path = _download_to(dl_url, cache, zip_name, on_line)
     except Exception as e:
         on_line(f"[error] download failed: {e}")
         return 1
 
-    # verify sha256 if a checksum asset exists
-    sha_asset = None
-    for a in assets:
-        if a.get("name") == zip_name + ".sha256":
-            sha_asset = a
-            break
-    if sha_asset and sha_asset.get("browser_download_url"):
-        on_line("[rayhunter] verifying sha256...")
-        try:
-            expected_raw = _http_get(sha_asset["browser_download_url"]).decode("utf-8").strip()
-            expected_hash = expected_raw.split()[0].lower()
-            import hashlib
-            _h = hashlib.sha256()
-            with open(zip_path, "rb") as _f:
-                for _blk in iter(lambda: _f.read(1 << 20), b""):
-                    _h.update(_blk)
-            actual = _h.hexdigest().lower()
-            if actual != expected_hash:
-                on_line(f"[error] sha256 mismatch: expected {expected_hash}, got {actual}")
-                return 1
-            on_line("[rayhunter] sha256 OK")
-        except Exception as e:
-            # A checksum WAS published (integrity was intended) but the check couldn't complete —
-            # e.g. an empty/malformed .sha256 or a transient fetch error. Don't launder that into a
-            # proceed: refuse to install unverified firmware (the installer binary runs below).
-            on_line(f"[error] sha256 verification could not complete: {e}")
-            on_line("[error] refusing to install unverified firmware")
-            return 1
+    on_line("[rayhunter] verifying sha256...")
+    try:
+        actual = _sha256_file(zip_path)
+    except OSError as e:
+        return _unverified(e, on_line)
+    if actual != expected_hash:
+        on_line(f"[error] sha256 mismatch: expected {expected_hash}, got {actual}")
+        return 1
+    on_line("[rayhunter] sha256 OK")
 
     extract_dir = os.path.join(cache, f"rayhunter-{tag}")
     if os.path.isdir(extract_dir):
