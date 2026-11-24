@@ -537,3 +537,27 @@ test('a wordlist that is deleted has its words', () => {
 test('a log file that is deleted has its words', () => {
   assert.equal(says('log_file_delete', { name: 'cyber-controller-1.log' }), 'Deleted the log file cyber-controller-1.log.');
 });
+
+// -- an intent ---------------------------------------------------------------------------------------
+
+test('an intent says what went to each board, how far a board that was cut off got, and what is not known', () => {
+  const sent = { port: 'COM7', verb: 'deauth_all', label: 'Deauth All', offensive: true };
+  const where = 'Sent the intent Deauth All to COM7, as one of several boards';
+  assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all ; attack -t deauth', status: 'sent',
+    written: 2, of: 2 }), where + ': select -a all ; attack -t deauth.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all', status: 'failed', written: 1, of: 2 }),
+    where + ': select -a all. Only 1 of 2 commands were sent.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'select -a all', not_known: 'attack -t deauth',
+    status: 'unknown', written: 1, of: 2 }),
+    where + ': select -a all. The app did not see the write end and cannot tell whether this reached the board: ' +
+    'attack -t deauth.');
+  assert.equal(says('broadcast_intent', { ...sent, command: '', not_known: 'scanall', status: 'unknown',
+    written: 0, of: 1 }),
+    where + '. The app did not see the write end and cannot tell whether this reached the board: scanall.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', status: 'unknown' }),
+    where + ': scanall. The app did not see the write end.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', status: 'sent', written: 2, of: 1 }),
+    where + ': scanall.');
+  assert.equal(says('broadcast_intent', { ...sent, command: 'scanall', written: 0 }), where + ': scanall.');
+  assert.equal(says('broadcast_intent', {}), 'Sent the intent, as one of several boards.');
+});

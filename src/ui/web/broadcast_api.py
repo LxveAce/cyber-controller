@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 
 from src.core import safety
 from src.core.broadcast import (
@@ -25,6 +25,7 @@ from src.core.broadcast import (
     BroadcastPlan,
     BroadcastResult,
     BroadcastVerb,
+    ConcreteCommand,
 )
 from src.core.device_manager import Origin
 
@@ -68,6 +69,21 @@ def send_wrong(data: dict, known_port: Callable[[str], bool]) -> str:
     if INTENTS[verb] is not BroadcastVerb.STOP_ALL and not isinstance(data.get("signature"), str):
         return SIGNATURE
     return ""
+
+
+def reached(board: ConcreteCommand, result: BroadcastResult) -> tuple[str, ...]:
+    """The lines of *board* that went to it or may have: the ones the app saw written, or every
+    one when it cannot tell."""
+    return board.lines if result.status == "unknown" else board.lines[:result.written]
+
+
+def transmits(board: ConcreteCommand, result: BroadcastResult) -> bool:
+    """Whether what went to *board*, or may have, transmits. Once its last line did, that is the
+    danger of its plan. Before it, each line is read as a command typed to the board is."""
+    lines = reached(board, result)
+    if len(lines) == len(board.lines):
+        return bool(board.danger)
+    return any(safety.command_danger(line, board.firmware) for line in lines)
 
 
 def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
@@ -147,4 +163,15 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
             return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
         results = found.broadcast.dispatch(plan, confirmed=True, origin=Origin.PERSON)
+        for board, result in zip(plan.concrete, results):
+            if not reached(board, result):
+                continue
+            # The lines the app saw go, and apart from them those it cannot tell about.
+            unseen = ({"not_known": " ; ".join(board.lines[result.written:])}
+                      if result.status == "unknown" else {})
+            audit_command("broadcast_intent", " ; ".join(board.lines[:result.written]),
+                          user=session.get("user"), port=board.port,
+                          verb=plan.action.verb.value, label=plan.action.label,
+                          offensive=transmits(board, result), status=result.status,
+                          written=result.written, of=result.of, **unseen)
         return jsonify(_sent(plan, results))

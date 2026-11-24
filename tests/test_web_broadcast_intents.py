@@ -21,10 +21,18 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
+from src.protocols import marauder
 from src.ui.web import app as webapp
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
-from tests.test_web_target_actions import Workspace, _creds, clock, safety_settings  # noqa: F401
+from tests.test_web_target_actions import (  # noqa: F401
+    Workspace,
+    _creds,
+    clock,
+    fail_after_first_line,
+    safety_settings,
+    swap_after_first_line,
+)
 
 
 class Intents(Workspace):
@@ -646,6 +654,141 @@ def test_stop_all_takes_nothing_from_the_limit(ws, clock):  # noqa: F811
 
     assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
     assert conn.wire[-4:] == ["stopscan\n"] * 3 + ["scanap\n"]
+
+
+# -- the record -------------------------------------------------------------------------------
+
+def records(ws):
+    return [{name: value for name, value in details.items() if name != "ip"}
+            for action, details in ws.audit.records if action == "broadcast_intent"]
+
+
+def test_each_board_an_intent_went_to_is_recorded_once_with_its_lines(ws):
+    marauder_and_flipper(ws)
+
+    assert send(ws, "deauth_all", signature=shown(ws, "deauth_all"),
+                confirm=True).status_code == 200
+
+    assert records(ws) == [{
+        "command": "select -a all ; attack -t deauth", "user": "admin", "port": "COM7",
+        "verb": "deauth_all", "label": "Deauth All", "offensive": True, "status": "sent",
+        "written": 2, "of": 2}]
+
+
+def test_a_safe_intent_is_recorded_for_every_board_as_not_offensive(ws):
+    ws.board("COM7")
+    ws.board("COM8", "ghost-esp")
+    ws.start()
+
+    assert send(ws, "find_aps", signature=shown(ws, "find_aps")).status_code == 200
+
+    assert [(record["port"], record["command"], record["offensive"]) for record in records(ws)] == [
+        ("COM7", "scanall", False), ("COM8", "scanap", False)]
+
+
+def test_an_intent_that_wrote_nothing_is_not_recorded(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    signature = shown(ws, "deauth_all")
+
+    send(ws, "deauth_all", signature=signature)
+    send(ws, "deauth_all", signature="another", confirm=True)
+    com8.emit(PROMPT_LINE)
+    send(ws, "deauth_all", signature=signature, confirm=True)
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        send(ws, "find_aps", ports=["COM7"], signature=shown(ws, "find_aps", ports="COM7"))
+
+    assert (com7.wire, com8.wire, records(ws)) == ([], [], [])
+
+
+def test_a_board_left_out_of_an_intent_is_not_recorded(ws):
+    ws.board("COM7")
+    ws.board("COM8")
+    ws.start()
+
+    with ws.engine._port_guard("COM8"):
+        send(ws, "stop_all")
+
+    assert [record["port"] for record in records(ws)] == ["COM7"]
+
+
+def test_a_board_cut_off_part_way_is_recorded_with_only_the_lines_that_went(ws):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "deauth_all")
+    swap_after_first_line(ws, conn)
+
+    answer = send(ws, "deauth_all", signature=signature, confirm=True)
+
+    [result] = answer.get_json()["results"]
+    assert (result["status"], result["written"], result["of"]) == ("failed", 1, 2)
+    assert conn.wire == ["select -a all\n"]
+    [record] = records(ws)
+    assert (record["command"], record["status"], record["written"], record["of"]) == (
+        "select -a all", "failed", 1, 2)
+    assert record["offensive"] is False, "only the selection went, and it transmits nothing"
+    assert "not_known" not in record
+
+
+def test_a_line_that_went_is_judged_by_the_board_s_own_firmware(ws, monkeypatch):
+    # Marauder's own list of commands calls randapmac lab-only. Its words alone do not say so.
+    monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.DEAUTH_ALL,
+                        (("randapmac",), "attack -t deauth"))
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "deauth_all")
+    swap_after_first_line(ws, conn)
+
+    send(ws, "deauth_all", signature=signature, confirm=True)
+
+    [record] = records(ws)
+    assert (record["command"], record["offensive"]) == ("randapmac", True)
+
+
+def test_a_board_whose_write_was_not_seen_to_end_is_recorded_as_not_known(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "find_aps")
+    release, started = hold_writes(conn, monkeypatch)
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    try:
+        send(ws, "find_aps", signature=signature)
+    finally:
+        release.set()
+        for thread in started:
+            thread.join()
+
+    assert records(ws) == [{
+        "command": "", "not_known": "scanall", "user": "admin", "port": "COM7",
+        "verb": "find_aps", "label": "Find APs", "offensive": False, "status": "unknown",
+        "written": 0, "of": 1}]
+
+
+def test_lines_that_may_have_gone_are_judged_as_if_they_did(ws, monkeypatch):
+    conn = ws.board()
+    ws.start()
+    signature = shown(ws, "deauth_all")
+    fail_after_first_line(conn, OSError("The port went away"))
+
+    answer = send(ws, "deauth_all", signature=signature, confirm=True)
+
+    assert answer.get_json()["unknown"] == 1
+    [record] = records(ws)
+    assert (record["command"], record["not_known"]) == ("select -a all", "attack -t deauth")
+    assert (record["status"], record["written"], record["of"]) == ("unknown", 1, 2)
+    assert record["offensive"] is True
+
+
+def test_stop_all_is_recorded_as_not_offensive(ws):
+    ws.board("COM9", "lxveos")
+    ws.start()
+
+    send(ws, "stop_all")
+
+    [record] = records(ws)
+    assert (record["command"], record["offensive"], record["status"]) == (
+        "evilportal stop ; badble stop ; disarm", False, "sent")
 
 
 def test_an_intent_in_a_window_with_no_device_layer_says_so(ws):
