@@ -574,6 +574,30 @@ def create_app(
         known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
         gated=lambda port: _gated(port))
 
+    # Refresh the SAFE lamp on reports and link changes. Aging alone needs no event.
+    lamp_told: dict = {}
+    lamp_lock = threading.Lock()
+
+    def _lamp_moved() -> None:
+        boards = arm_gate.lamp(device_manager.list_devices(), time.monotonic())
+        for board in boards["armed_boards"]:
+            del board["age_s"]
+        with lamp_lock:
+            if boards == lamp_told.get("boards"):
+                return
+            lamp_told["boards"] = boards
+        socketio.emit("safety_changed")
+
+    def _watch_link(_port: str, conn) -> None:
+        # The board's last report stays valid until the link reports it has closed.
+        conn.on_state_change(callbacks.guard(lambda _state: socketio.emit("safety_changed")))
+
+    callbacks.register(device_manager.on_connection_opened,
+                       device_manager.remove_connection_opened_callback, _watch_link)
+    callbacks.register(lambda cb: event_bus.subscribe(arm_gate.SAID, cb),
+                       lambda cb: event_bus.unsubscribe(arm_gate.SAID, cb),
+                       lambda _topic, _payload: _lamp_moved())
+
     from src.core import mesh_messages
 
     heard = mesh_api.register(
