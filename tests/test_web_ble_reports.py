@@ -8,14 +8,19 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core import target_ingest
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.protocols.marauder import MarauderProtocol
 from src.ui.web.app import create_app
 
-FULL = ("The BLE report list is full: it keeps 200 reports. Later ones are not kept until some "
-        "are removed.")
+LIMIT = 3
+
+
+@pytest.fixture
+def small(monkeypatch):
+    monkeypatch.setattr(target_ingest, "BLE_REPORTS_KEPT", LIMIT)
 
 
 @pytest.fixture(autouse=True)
@@ -69,18 +74,29 @@ def test_the_reports_say_their_list_has_room():
     body = rig.client.get("/api/ble-observations").get_json()
 
     assert [row["label"] for row in body.pop("observations")] == ["Label 0", "Label 1"]
-    assert body == {"available": True, "kept": 2, "limit": 200, "not_kept": 0, "full": False}
+    assert body == {"available": True, "kept": 2, "limit": 200, "dropped": 0, "full": False}
 
 
-def test_a_full_list_of_reports_says_so_in_words():
+def test_a_full_list_of_reports_gives_no_words_until_one_went(small):
     rig = Rig()
-    rig.feed(202)
+    rig.feed(LIMIT)
 
     body = rig.client.get("/api/ble-observations").get_json()
 
-    assert len(body.pop("observations")) == 200
-    assert body == {"available": True, "kept": 200, "limit": 200, "not_kept": 2, "full": True,
-                    "message": FULL}
+    assert len(body.pop("observations")) == LIMIT
+    assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+
+
+def test_the_reports_say_in_words_how_many_went(small):
+    rig = Rig()
+    rig.feed(LIMIT + 2)
+
+    body = rig.client.get("/api/ble-observations").get_json()
+
+    assert [row["label"] for row in body.pop("observations")] == ["Label 2", "Label 3", "Label 4"]
+    assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+                    "message": f"The list shows the {LIMIT} newest scan reports. 2 older ones "
+                               "have gone from the list since it was last cleared."}
 
 
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -125,17 +141,17 @@ def test_with_no_hub_a_report_is_404_with_words():
     assert (answer.status_code, answer.get_json()) == (404, {"error": "There is no BLE report 1."})
 
 
-def test_the_list_of_reports_is_cleared_and_recorded():
+def test_the_list_of_reports_is_cleared_and_recorded(small):
     rig = Rig()
-    rig.feed(203)
+    rig.feed(LIMIT + 3)
 
     answer = rig.client.post("/api/ble-observations/clear", headers=TOKEN)
 
-    assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": 200})
+    assert (answer.status_code, answer.get_json()) == (200, {"status": "cleared", "count": LIMIT})
     body = rig.client.get("/api/ble-observations").get_json()
-    assert body == {"available": True, "observations": [], "kept": 0, "limit": 200,
-                    "not_kept": 0, "full": False}
-    assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": 200})]
+    assert body == {"available": True, "observations": [], "kept": 0, "limit": LIMIT,
+                    "dropped": 0, "full": False}
+    assert rig.records.made == [("ble_reports_cleared", {"user": "admin", "count": LIMIT})]
 
 
 def test_with_no_hub_a_clear_removes_none():

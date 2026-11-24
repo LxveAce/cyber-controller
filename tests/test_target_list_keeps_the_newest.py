@@ -9,6 +9,7 @@ import pytest
 
 from src.core import cross_comm
 from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
+from src.core.target_ingest import TargetIngestor
 from src.models.target import Target, TargetType
 
 LIMIT = 3
@@ -56,8 +57,9 @@ def _keys(pool: TargetPool) -> list[str]:
     return [target.key for target in pool.all()]
 
 
-def test_the_target_list_holds_5000():
+def test_the_target_list_holds_5000_and_the_ble_report_list_shows_200():
     assert TargetPool().state()["limit"] == 5000
+    assert TargetIngestor(TargetPool()).ble_observations_state()["limit"] == 200
 
 
 def test_a_full_list_takes_a_new_target_and_lets_the_one_seen_longest_ago_go(full):
