@@ -97,6 +97,12 @@ def test_a_station_carries_the_place_of_its_access_point(station) -> None:
     assert client.data["index"] == 3
 
 
+def test_a_station_of_the_access_point_in_the_first_place_carries_it() -> None:
+    proto = GhostESPProtocol()
+    [client] = clients(listed_ap(0) + listed_station(5), proto)
+    assert client.data["index"] == 0
+
+
 def test_three_probe_requests_make_no_station() -> None:
     proto = GhostESPProtocol()
     lines = listed_ap(3) + board(
@@ -128,6 +134,20 @@ def test_the_lines_out_of_their_order_make_no_station(swap: int) -> None:
 
 def test_a_station_line_without_new_station_before_it_makes_no_station() -> None:
     assert clients(new_station()[1:]) == []
+
+
+def test_new_station_inside_a_probe_name_begins_no_station() -> None:
+    lines = new_station()
+    lines[0] = "Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for New Station:"
+    assert clients(lines) == []
+
+
+@pytest.mark.parametrize("line", ["Station: 12:34:56:78:9A:BC", "Station: 12:34:56:78:9A:BC, x"])
+def test_a_new_station_address_line_more_or_less_than_the_board_prints_is_not_taken(
+        line: str) -> None:
+    lines = new_station()
+    lines[1] = line
+    assert clients(lines) == []
 
 
 def test_a_line_between_new_station_and_its_station_line_ends_it() -> None:

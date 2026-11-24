@@ -58,6 +58,18 @@ def test_the_echo_behind_a_name_the_person_set_is_an_echo() -> None:
     assert proto.parse_line("b" * 32 + "> scanap").event_type == "command_echo"
 
 
+def test_the_echo_behind_the_longest_coloured_name_is_an_echo() -> None:
+    # The name may be 31 characters; with its colour codes the prompt is longer than any name.
+    proto = noted("scanap")
+    name = "n" * 31
+    ev = proto.parse_line(f"\x1b[38;5;196m{name}\x1b[0m> scanap")
+    assert (ev.event_type, ev.data) == ("command_echo", {"command": "scanap"})
+
+
+def test_the_echo_behind_a_name_of_one_character_is_an_echo() -> None:
+    assert noted("scanap").parse_line("g> scanap").event_type == "command_echo"
+
+
 def test_a_prompt_that_no_board_prints_is_no_echo() -> None:
     proto = noted("scanap")
     assert proto.parse_line("b" * 33 + "> scanap").event_type != "command_echo"
@@ -88,6 +100,26 @@ def test_a_note_taken_back_gives_no_echo() -> None:
 def test_a_note_is_matched_whatever_the_spaces_around_its_words() -> None:
     proto = noted("  beaconadd   Cafe  ")
     assert proto.parse_line("ghost> beaconadd Cafe").event_type == "command_echo"
+
+
+def test_the_echo_of_a_command_with_spaces_inside_is_an_echo() -> None:
+    # The console echoes each byte typed, the spaces as they were written.
+    proto = noted("beaconadd   Cafe")
+    assert proto.parse_line("ghost> beaconadd   Cafe").event_type == "command_echo"
+
+
+def test_a_note_written_with_spaces_is_taken_back() -> None:
+    proto = noted("  scanap  ")
+    proto.forget_command("  scanap  ")
+    assert proto.parse_line("ghost> scanap").event_type != "command_echo"
+
+
+def test_a_note_its_echo_took_is_taken_back_without_harm() -> None:
+    # The echo can be read before the write returns; a write that then fails takes its note back.
+    proto = noted("scanap")
+    assert proto.parse_line("ghost> scanap").event_type == "command_echo"
+    proto.forget_command("scanap")
+    assert proto.parse_line("ghost> scanap").event_type != "command_echo"
 
 
 def test_the_newest_eight_notes_are_kept() -> None:

@@ -145,6 +145,13 @@ def test_a_line_between_ends_the_trailing_fields() -> None:
     assert len(found) == 1 and "vendor" not in found[0].data
 
 
+@pytest.mark.parametrize("later", ["     Security: WPA2 x", "     AP Vendor: Cisco",
+                                   "     Band: 2.4GHz"])
+def test_a_trailing_line_more_or_less_than_the_board_prints_is_not_taken(later: str) -> None:
+    found = aps(ap_lines(0) + [later])
+    assert len(found) == 1
+
+
 def test_trailing_fields_out_of_their_order_are_not_taken() -> None:
     found = aps(ap_lines(0) + ["     Vendor: Espressif", "     Security: Open"])
     assert len(found) == 2 and "encryption" not in found[-1].data

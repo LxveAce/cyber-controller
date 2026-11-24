@@ -85,6 +85,12 @@ def test_a_message_the_board_could_not_name_is_still_a_pair() -> None:
     assert ev.data["pair"] == "M?/M2"
 
 
+def test_a_first_line_inside_a_probe_name_begins_no_handshake() -> None:
+    lines = ["Probe Req: 11:22:33:44:55:66 -> ff:ff:ff:ff:ff:ff for Handshake found!",
+             f"AP={AP}", "Pair=M1/M2"]
+    assert handshakes(lines) == []
+
+
 def test_an_access_point_line_without_the_first_line_is_no_handshake() -> None:
     assert handshakes([f"AP={AP}", "Pair=M1/M2"]) == []
 
