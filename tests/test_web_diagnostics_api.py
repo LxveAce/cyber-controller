@@ -204,7 +204,8 @@ def secret_fields(section, at=()):
 
 def test_every_field_of_the_settings_that_holds_a_secret_is_handed_over(rig):
     made = rig()
-    made.settings["mesh"] = {"api_key": "", "channel": "LongFast"}
+    made.settings["mesh"] = {"api_key": "", "Relay_Password": "", "client_secret": "",
+                             "channel": "LongFast"}
     places = list(secret_fields(made.settings))
     for *section, name in places:
         held = made.settings
@@ -215,7 +216,8 @@ def test_every_field_of_the_settings_that_holds_a_secret_is_handed_over(rig):
     _facts, known, _not_listed = made.gather()
 
     assert {("uploads", "wigle_token"), ("uploads", "wdgwars_token"), ("ruview", "token"),
-            ("mesh", "api_key")} <= set(places)
+            ("mesh", "api_key"), ("mesh", "Relay_Password"), ("mesh", "client_secret")} <= set(
+        places)
     missed = [place for place in places if f"{'-'.join(place)}-of-the-test" not in known.secrets]
     assert missed == []
     assert "LongFast" not in known.secrets
@@ -287,10 +289,28 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     assert known.network_names == ("abc",)
 
 
-@pytest.mark.parametrize("name", ["n/a", "COM7", "Device@COM7", "ttyUSB0"])
+def test_a_secret_of_the_settings_is_read_as_utf8_as_it_was_written(rig):
+    made = rig()
+    made.settings = json.dumps({"uploads": {"wigle_token": "tökén-of-the-test"}},
+                               ensure_ascii=False).encode("utf-8")
+    _facts, known, _not_listed = made.gather()
+    assert "tökén-of-the-test" in known.secrets
+
+
+def test_a_name_of_the_shortest_length_the_redactor_takes_is_handed_over(rig, monkeypatch):
+    monkeypatch.setenv("CC_WEB_USER", "ace")
+    made = rig()
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="abc"))
+    made.devices.add_device(Device(port="COM5", name="Pi4"))
+    _facts, known, _not_listed = made.gather()
+    assert (known.network_names, known.device_names, known.user_names) == (
+        ("abc",), ("Pi4",), ("ace",))
+
+
+@pytest.mark.parametrize("name", ["n/a", "COM7", "Device@COM7", "ttyUSB0", "/dev/ttyUSB0"])
 def test_a_device_s_name_that_is_the_system_s_word_for_none_is_not_handed_over(rig, name):
     made = rig()
-    port = "/dev/ttyUSB0" if name == "ttyUSB0" else "COM7"
+    port = "/dev/ttyUSB0" if "ttyUSB0" in name else "COM7"
     made.devices.add_device(Device(port=port, name=name))
     made.devices.add_device(Device(port="COM9", name="Old board"))
     _facts, known, _not_listed = made.gather()
@@ -849,18 +869,29 @@ def files_under(*folders):
             for folder in folders for path in Path(folder).rglob("*") if path.is_file()}
 
 
+def files_in(*folders):
+    """Each file directly in *folders*, with its size and the time it was last written. Other
+    tests may write and remove files there at the same time."""
+    found = set()
+    for path in (path for folder in folders for path in Path(folder).iterdir()):
+        try:
+            if path.is_file():
+                found.add((path, path.stat().st_size, path.stat().st_mtime_ns))
+        except OSError:
+            pass
+    return found
+
+
 def new_files_holding(text, before, *folders):
-    """The files directly in *folders* that were not in *before* and hold *text*. Other tests
-    may write there at the same time; none of theirs holds it."""
+    """The files directly in *folders* that are new or written since *before* and hold *text*.
+    None that another test writes holds it."""
     found = []
-    for folder in folders:
-        for path in Path(folder).iterdir():
-            if path.is_file() and path not in before:
-                try:
-                    if text in path.read_text("utf-8", errors="replace"):
-                        found.append(path)
-                except OSError:
-                    pass
+    for path, *_written in files_in(*folders) - before:
+        try:
+            if text in path.read_text("utf-8", errors="replace"):
+                found.append(path)
+        except OSError:
+            pass
     return found
 
 
@@ -872,7 +903,7 @@ def test_neither_route_writes_a_file(rig, ring, tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(log_file), logging.Handler()))
     shared = (tempfile.gettempdir(), Path.cwd())
     before = files_under(conftest.TEST_HOME, tmp_path)
-    before_shared = {path for folder in shared for path in Path(folder).iterdir()}
+    before_shared = files_in(*shared)
     note = "it broke on COM7, a note that is written nowhere"
 
     for logs in ("this_run", "log_file", "none"):
