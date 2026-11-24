@@ -137,7 +137,7 @@ def writing() -> Optional[KeptLogHandler]:
     return found[-1] if found else None
 
 
-def _writes_here(handler: Optional[KeptLogHandler]) -> bool:
+def writes_here(handler: Optional[KeptLogHandler]) -> bool:
     """True when *handler* writes to the app's own file in the app's own folder."""
     return handler is not None and (os.path.normcase(handler.baseFilename)
                                     == os.path.normcase(os.path.join(folder(), NAME)))
@@ -152,7 +152,7 @@ def known() -> List[dict]:
         names = os.listdir(here)
     except FileNotFoundError:
         return []
-    current = _writes_here(writing())
+    current = writes_here(writing())
     found = []
     for name in names:
         path = os.path.join(here, name)
@@ -182,7 +182,7 @@ def delete(name: str) -> bool:
     path = os.path.join(folder(), name)
     if not os.path.isfile(path) or os.path.islink(path):
         return False
-    if name == NAME and _writes_here(writing()):
+    if name == NAME and writes_here(writing()):
         raise kept_files.NotDeleted(
             f"{name} is the file the app is writing now, so it is not deleted.")
     return kept_files.remove_file(path, name)
