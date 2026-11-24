@@ -55,7 +55,8 @@ log = logging.getLogger(__name__)
 
 
 class _PortBusy(Exception):
-    """Raised internally when a serial port is already mid flash/backup/erase (see the busy-guard)."""
+    """Raised internally when a serial port is already mid flash/backup/erase (see the busy-guard).
+    Its words, where it has any, say what holds the port instead of work that runs."""
 
 ProgressCallback = Callable[[int, str], None]  # (percent, message)
 
@@ -347,6 +348,12 @@ def _board_not_read(port: str, board: "flash_core.Board", doing: str = "flash") 
 def board_not_read(port: str, board: "flash_core.Board") -> str:
     """The words for a board that was asked what it is and could not be read."""
     return _board_not_read(port, board, "board")
+
+
+def _not_gone(port: str) -> str:
+    """The words for new work on *port* while a tool the app ended there is not seen gone."""
+    return (f"A tool the app ended on {port} has not gone yet and may still hold the port. "
+            "Unplug the board, or close the app and open it again.")
 
 
 def _not_for_chip(requested: str, chip: str) -> str:
@@ -1078,6 +1085,10 @@ class _Work:
     writing: bool = False
     #: Set once the work is asked to stop. The runner of its tools looks at it.
     stop: threading.Event = field(default_factory=threading.Event)
+    #: The trees of its tools that the app ended and did not see gone (``tool_process``).
+    held: list = field(default_factory=list)
+    #: The work has ended. It holds its port on while a tree it left is not seen gone.
+    over: bool = False
 
 
 class FlashEngine:
@@ -1127,7 +1138,7 @@ class FlashEngine:
         """True if *port* is currently mid flash/backup/erase on any surface. Lets a UI pre-disable or a
         web endpoint return 409 rather than launch a second, board-bricking esptool on the same port."""
         with self._lock:
-            return bool(port) and port in self._busy_ports
+            return bool(port) and self._holder(port) is not None
 
     def active_ports(self) -> list[str]:
         """Snapshot of the ports currently mid flash/backup/erase. The scalar :attr:`status` is a single
@@ -1135,7 +1146,26 @@ class FlashEngine:
         DONE even while another port is still writing — a surface polling ``status`` alone can read "done"
         mid-flash. Consult this for an honest per-port picture (e.g. the web /api/health)."""
         with self._lock:
-            return sorted(self._busy_ports)
+            return sorted(port for port in list(self._busy_ports) if self._holder(port))
+
+    def tool_not_gone(self, port: str) -> str:
+        """The words for new work on *port* while a tool the app ended there is not seen gone, so
+        that the port stays taken although no work runs on it. Empty otherwise."""
+        with self._lock:
+            work = self._holder(port)
+            return _not_gone(port) if work is not None and work.over else ""
+
+    def _holder(self, port: str) -> "_Work | None":
+        """The work that holds *port*, with the engine's lock held: work that runs, or work that
+        is over and left a tool that the app ended and did not see gone. The port is let go of
+        the first time each such tool is seen gone."""
+        work = self._busy_ports.get(port)
+        if work is not None and work.over and all(tree.gone() for tree in work.held):
+            for tree in work.held:
+                tree.close()
+            del self._busy_ports[port]
+            return None
+        return work
 
     @contextmanager
     def _port_guard(self, port: str, kind: str = "", work_id: str = ""):
@@ -1144,28 +1174,33 @@ class FlashEngine:
         (``flash_backends.held_as``).
 
         The port is held for work of *kind*, which its route calls *work_id*. That work is this
-        thread's, and the tools the thread runs are run for it, while the port is held."""
+        thread's, and the tools the thread runs are run for it, while the port is held. When it
+        is over, a tool that the app ended for it and did not see gone holds the port on."""
         if not port:
             yield
             return
         work = _Work(kind, work_id, time.time())
         with self._lock:
-            if port in self._busy_ports:
-                raise _PortBusy(port)
+            holder = self._holder(port)
+            if holder is not None:
+                raise _PortBusy(_not_gone(port) if holder.over else "")
             self._busy_ports[port] = work
         before = getattr(self._here, "work", None)
         self._here.work = work
         try:
-            with tool_process.for_work(work.stop):
+            with tool_process.for_work(work.stop, work.held):
                 yield
         finally:
             self._here.work = before
             with self._lock:
-                del self._busy_ports[port]
+                if work.held:
+                    work.over = True
+                else:
+                    del self._busy_ports[port]
 
     def cancel(self, port: str, work_id: str = "", *, meant: bool = False) -> str:
         """Ask the work on *port* to stop, and say what came of it: ``ASKED``; ``NOT_RUNNING``
-        when no work holds the port, or the work that holds it is not *work_id*; ``NOT_MEANT``
+        when no work runs on the port, or the work that runs on it is not *work_id*; ``NOT_MEANT``
         for work that writes, unless *meant* says that a stop in the middle of the write is
         meant. With no *work_id* the work is named by its port alone.
 
@@ -1174,8 +1209,8 @@ class FlashEngine:
         start until it is flashed again. The work ends with its own last word: this answer is
         no proof that it has stopped."""
         with self._lock:
-            work = self._busy_ports.get(port)
-            if work is None or (work_id and work_id != work.id):
+            work = self._holder(port)
+            if work is None or work.over or (work_id and work_id != work.id):
                 return NOT_RUNNING
             if work.writing and not meant:
                 return NOT_MEANT
@@ -1297,13 +1332,14 @@ class FlashEngine:
                 with self._lock:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return outcome
-        except _PortBusy:
+        except _PortBusy as taken:
             if not port:
                 return replace(self._refused(progress, flash_backends.another_flash(backend)),
                                busy=True)
             if progress:
-                progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
-                            f"esptool can't fight the first over the same port (a known way to brick it).")
+                progress(0, str(taken) or (
+                    f"Port {port} is busy with another flash/backup/erase — aborted so a second "
+                    f"esptool can't fight the first over the same port (a known way to brick it)."))
             return FlashOutcome(False, wrote=False, busy=True)
 
     @classmethod
@@ -2569,7 +2605,9 @@ class FlashEngine:
                 with self._lock:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return outcome
-        except _PortBusy:
+        except _PortBusy as taken:
+            if str(taken):
+                busy = replace(busy, message=str(taken))
             if progress:
                 progress(0, busy.message)
             return busy
@@ -2582,9 +2620,10 @@ class FlashEngine:
         try:
             with self._port_guard(port, "board", work_id):
                 return flash_core.read_board(port, _percent_adapter(progress_callback))
-        except _PortBusy:
+        except _PortBusy as taken:
             if progress_callback:
-                progress_callback(0, f"Port {port} is busy with another flash/backup/erase.")
+                progress_callback(0, str(taken)
+                                  or f"Port {port} is busy with another flash/backup/erase.")
             return None
 
     def backup_outcome(self, port: str, progress_callback: ProgressCallback | None = None, *,

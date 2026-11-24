@@ -57,10 +57,13 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
 
     def port_asked(data: dict):
         """The port a request names for work, or the answer that says what is wrong with it:
-        also that it is busy with other work."""
+        also that it is busy with other work, or held by a tool the app ended there."""
         port, wrong = port_named(data)
         if wrong:
             return None, wrong
+        not_gone = engine.tool_not_gone(port)
+        if not_gone:
+            return None, (jsonify({"error": not_gone}), 409)
         if engine.is_port_busy(port):
             return None, (jsonify({"error": f"Port {port} is busy with another operation"}), 409)
         return port, None

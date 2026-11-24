@@ -251,6 +251,33 @@ def test_a_port_that_is_busy_is_refused_before_anything_starts(rig, path, more):
     assert r.engine.asked == [] and r.records.made == [] and r.released == []
 
 
+class NotGone:
+    """A tool the app ended and does not see gone."""
+
+    @staticmethod
+    def gone() -> bool:
+        return False
+
+
+@pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
+def test_a_port_held_by_a_tool_the_app_ended_is_refused_in_words(rig, path, more):
+    """A port whose cancelled tool might still hold it was called free."""
+    kept()
+    mine()
+    r = rig()
+    with r.engine._port_guard(PORT, "backup", HELD):
+        r.engine._busy_ports[PORT].held.append(NotGone())
+
+    answer = r.post(path, port=PORT, confirm=True, **more)
+    cancel = r.post("/api/cancel", port=PORT)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": (
+        f"A tool the app ended on {PORT} has not gone yet and may still hold the port. Unplug "
+        "the board, or close the app and open it again.")})
+    assert (cancel.status_code, cancel.get_json()["error"]) == (409, "not_running")
+    assert r.engine.asked == [] and r.records.made == [] and r.released == []
+
+
 @pytest.mark.parametrize("path, more", WORK, ids=[path for path, _more in WORK])
 def test_a_request_without_the_token_or_a_session_is_refused(path, more):
     kept()

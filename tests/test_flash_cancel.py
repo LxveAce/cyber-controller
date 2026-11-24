@@ -975,12 +975,20 @@ def writing_tool(monkeypatch):
                             lambda *words: [sys.executable, "-c", script])
 
     yield make
+    for process in tools_of_these_tests():
+        process.kill()
+
+
+def tools_of_these_tests() -> list:
+    """The tools ``writing_tool`` made that are still there."""
+    found = []
     for process in psutil.Process().children(recursive=True):
         try:
             if A_TOOL_OF_THESE_TESTS in " ".join(process.cmdline()):
-                process.kill()
+                found.append(process)
         except psutil.Error:
             pass
+    return found
 
 
 def within(call, seconds: float = 120.0):
@@ -1065,6 +1073,62 @@ def test_a_write_whose_tool_was_not_seen_to_end_is_not_said_to_have_written_noth
         False, message=(f"Cancelled. Whether anything was written is not known. "
                         f"{tool_process.NOT_SEEN_GONE} {RESET}"),
         wrote=None, chip="esp32", stopped="cancelled")
+
+
+# -- a port whose tool the app ended ---------------------------------------------------------------
+
+NOT_GONE = (f"A tool the app ended on {PORT} has not gone yet and may still hold the port. "
+            "Unplug the board, or close the app and open it again.")
+
+
+def a_reading_the_app_ends(monkeypatch, engine, cut: str):
+    """Read the board on the port with a tool that waits, and have the app end it: the work is
+    cancelled once the tool has printed, or the limit on silence is none at all."""
+    if cut == "silent":
+        monkeypatch.setattr(tool_process, "TOOL_SILENCE", 0)
+
+    def progress(percent, message):
+        if message == "Connecting..." and cut == "cancelled":
+            engine.cancel(PORT)
+
+    return within(lambda: engine.board(PORT, progress))
+
+
+@pytest.mark.parametrize("cut", ["cancelled", "silent"])
+def test_a_port_whose_tool_was_not_seen_to_end_stays_busy_until_it_is(monkeypatch,
+                                                                     writing_tool, cut):
+    """The port was let go of as the work ended, while the tool the app ended and could not see
+    gone might still hold it. A second esptool could be started on it, and STOP ALL and the
+    intents sent to it."""
+    engine = FlashEngine()
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    seen_gone = tool_process._Tree.gone
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda tree: False)
+    writing_tool("Connecting...")
+
+    board = a_reading_the_app_ends(monkeypatch, engine, cut)
+
+    assert board.why == cut.replace("silent", "ended")
+    assert engine.is_port_busy(PORT) and engine.active_ports() == [PORT]
+    refused = engine.backup_outcome(PORT)
+    assert (refused.ok, refused.busy, refused.message) == (False, True, NOT_GONE)
+    assert engine.tool_not_gone(PORT) == NOT_GONE
+    assert engine.cancel(PORT) == "not running", "no work runs on the port"
+
+    monkeypatch.setattr(tool_process._Tree, "gone", seen_gone)
+    for tool in tools_of_these_tests():
+        tool.wait(HANG)
+    assert not engine.is_port_busy(PORT) and engine.active_ports() == []
+    assert engine.tool_not_gone(PORT) == ""
+
+
+def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch, writing_tool):
+    engine = FlashEngine()
+    writing_tool("Connecting...")
+
+    board = a_reading_the_app_ends(monkeypatch, engine, "cancelled")
+
+    assert board.why == "cancelled" and not engine.is_port_busy(PORT)
 
 
 # -- a tool that is not esptool -------------------------------------------------------------------

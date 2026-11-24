@@ -68,21 +68,24 @@ class Cut(enum.IntEnum):
 NOT_STARTED, SILENT, CANCELLED = Cut.NOT_STARTED, Cut.SILENT, Cut.CANCELLED
 
 
-#: The work each thread runs tools for: an event that is set once that work is asked to stop.
+#: The work each thread runs tools for: an event that is set once that work is asked to stop,
+#: and where the trees the app ended for it and did not see gone are kept.
 _work = threading.local()
 
 
 @contextmanager
-def for_work(stop: Optional[threading.Event]):
+def for_work(stop: Optional[threading.Event], held: Optional[list] = None):
     """Run the tools of this thread, while the block lasts, for work that *stop* is set for
-    once it is asked to stop, or for no work with None: nothing stops those. The work that was
+    once it is asked to stop, or for no work with None: nothing stops those. A tree the app
+    ends for that work and does not see gone may still hold the port, and is put in *held*:
+    its ``gone()`` asks again, and ``close()`` lets go of it once it is gone. The work that was
     the thread's before is its work again after."""
-    before = getattr(_work, "stop", None)
-    _work.stop = stop
+    before = getattr(_work, "stop", None), getattr(_work, "held", None)
+    _work.stop, _work.held = stop, held
     try:
         yield
     finally:
-        _work.stop = before
+        _work.stop, _work.held = before
 
 
 def stop_asked() -> bool:
@@ -325,9 +328,10 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
 
     What is left of the tool when its run is over is ended too: what it started that still
     holds its output open after it ended, and the whole tree when *on_line* raises. The error
-    is then raised on. A tool that could not be started, whatever the system's reason, answers
-    ``NOT_STARTED`` after a line with that reason. An interrupt that comes before the app holds
-    the tool ends the tool, and is raised on.
+    is then raised on. A tree the app ended and did not see gone goes to the work of the thread
+    (``for_work``), where there is one. A tool that could not be started, whatever the system's
+    reason, answers ``NOT_STARTED`` after a line with that reason. An interrupt that comes
+    before the app holds the tool ends the tool, and is raised on.
     """
     names = _as_names(argv)
 
@@ -344,13 +348,19 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     except OSError as exc:
         say(f"[error] {exc}")
         return NOT_STARTED
+    gone = False
     try:
         cut, gone = _pass_on(tree, say, silence)
     except BaseException:
-        tree.end()
+        gone = tree.end()
         raise
     finally:
-        tree.close()
+        held = getattr(_work, "held", None)
+        if gone or held is None:
+            tree.close()
+        else:
+            tree.process.stdout.close()
+            held.append(tree)
     if cut is SILENT:
         return ended_silent(say, name, silence, gone=gone)
     if cut is CANCELLED:
