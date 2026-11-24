@@ -389,7 +389,8 @@ def test_an_ipv4_address_at_the_end_of_what_is_no_ipv6_address_goes_alone(text, 
 
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("address", ["::ffff:127.0.0.1", "::FFFF:0.0.0.0",
-                                     "0:0:0:0:0:ffff:127.0.0.1", "::ffff:127.0.0.1%eth0"])
+                                     "0:0:0:0:0:ffff:127.0.0.1", "::ffff:127.0.0.1%eth0",
+                                     "::ffff:7f01:1"])
 def test_an_address_that_carries_a_loopback_or_unspecified_ipv4_address_stays(address, around):
     check(around.format(address), Known(), around.format(address), {})
 
@@ -410,6 +411,7 @@ def test_every_other_address_with_an_ipv4_tail_goes(address):
     ("2001:db8:1:2:3:4:5:6:7:192.0.2.1", "<address>:7:<address>", {"address": 2}),
     ("fe80::1:fe80::2", "<address>:<address>", {"address": 2}),
     ("2001:db8:::443", "<address>:443", {"address": 1}),
+    ("::2:3:4:5:6:7:8:443", "<address>:443", {"address": 1}),
     ("2001:db8::192.0.2.1:443", "<address>:443", {"address": 1}),
     ("::ffff:192.0.2.1:8080", "<address>:8080", {"address": 1}),
 ])
@@ -784,6 +786,14 @@ def test_a_run_is_asked_about_eight_times_at_most_and_again_after_each_address(r
     asked = _asking(monkeypatch, 1000)
     done = redact(f"at 14:05:09 {run} now", Known())
     assert len(asked) <= 8 * (2 + done.removed.get("address", 0))
+
+
+def test_a_run_with_no_address_is_asked_about_whole_and_at_seven_colons_at_most(monkeypatch):
+    # Before the third colon the run holds no address, and after the ninth none either.
+    asked = _asking(monkeypatch, 1000)
+    check("via 1:2:3:4:5:6:7:88888:1:2:3:4:5:6 now", Known(),
+          "via 1:2:3:4:5:6:7:88888:1:2:3:4:5:6 now", {})
+    assert len(asked) <= 8
 
 
 def test_a_mebibyte_of_runs_that_are_no_address_is_read_with_work_that_grows_with_it(
