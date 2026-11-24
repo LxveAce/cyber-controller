@@ -161,6 +161,9 @@ WINDOW_CLOSED = SIGNED_OUT + " before the app ended with exit code 0"
     # The chooser's dialog is not the window, and the window is not the chooser.
     ("othertitle", False, "the app ended with exit code 0 and no window had opened"),
     ("othertitle", True, "the app ended with exit code 0 and no window had opened"),
+    # An error box can include the app name in its title even when the workspace signs in.
+    ("stranger", False, "the app ended with exit code 0 and no window had opened"),
+    ("stranger", True, "the app ended with exit code 0 and no window had opened"),
 ])
 def test_an_app_that_falls_short_fails_for_that_reason(run, wrong, chooser, said):
     report = run(wrong, chooser=chooser)
