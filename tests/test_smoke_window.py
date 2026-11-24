@@ -30,6 +30,19 @@ ROOT = Path(__file__).resolve().parent.parent
 FAKE = [sys.executable, str(ROOT / "tests" / "smoke_fake_window.py")]
 #: How long a test waits for the stand-in to do its part before it calls that a hang.
 HANG = 300.0
+SYNCHRONIZE, DESKTOP_READOBJECTS = 0x00100000, 0x0001
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+    KERNEL32, USER32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    KERNEL32.OpenProcess.restype = wintypes.HANDLE
+    KERNEL32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    KERNEL32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    KERNEL32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    USER32.OpenDesktopW.restype = wintypes.HANDLE
+    USER32.OpenDesktopW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL,
+                                    wintypes.DWORD)
+    USER32.CloseDesktop.argtypes = (wintypes.HANDLE,)
 
 
 def _load():
@@ -63,10 +76,14 @@ class Handed:
         self._start = start
         self.now = 0.0
         self.processes: list = []
+        #: A handle of the test's own on each process started, kept after the check closes its
+        #: own, so that the test can tell whether the process has ended.
+        self.handles: list = []
 
     def start(self, command, env, cwd, *, visible=False):
         process = self._start(command, env, cwd, visible=visible)
         self.processes.append(process)
+        self.handles.append(KERNEL32.OpenProcess(SYNCHRONIZE, False, process.pid))
         self.home = Path(cwd)
         looked = process.windows
 
@@ -107,6 +124,8 @@ def handed(monkeypatch):
     yield hand
     for process in hand.processes:
         process.close()
+    for handle in hand.handles:
+        KERNEL32.CloseHandle(handle)
 
 
 @pytest.fixture
@@ -151,6 +170,38 @@ def test_the_wait_ends_when_its_time_has_run_out(run):
 
     assert report["problems"] == ["no window opened within 60 seconds"]
     assert report["seconds"] == 60.0
+
+
+def desktop_is_there(name: str) -> bool:
+    opened = USER32.OpenDesktopW(name, 0, False, DESKTOP_READOBJECTS)
+    if opened:
+        USER32.CloseDesktop(opened)
+    return bool(opened)
+
+
+@pytest.mark.parametrize("wrong", [
+    "",            # it passed
+    "nowindow",    # the time ran out
+    "werkzeug",    # the time ran out with the window open
+    "nosignin",    # the app ended after its window had opened
+    "dies",        # the app ended at once
+    "error",       # the window signed in and the log has an error
+])
+def test_the_app_and_its_desktop_are_gone_after_every_run(run, handed, wrong):
+    report = run(wrong)
+
+    assert report["exit_code"] is not None, "the check did not stop the app"
+    assert KERNEL32.WaitForSingleObject(handed.handles[-1], 0) == 0, "the app is still running"
+    assert handed.processes[-1].desktop.startswith("cc-smoke-")
+    assert not desktop_is_there(handed.processes[-1].desktop), "the app's desktop is still there"
+
+
+def test_a_run_reads_its_own_log_and_not_the_one_of_the_run_before(run):
+    assert run()["ok"] is True
+
+    report = run("nosignin")
+
+    assert report["ok"] is False and report["problems"] == [WINDOW_CLOSED]
 
 
 def after_the_time(line: str) -> str:
