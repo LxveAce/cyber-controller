@@ -264,16 +264,20 @@ def test_a_code_the_board_cannot_read_is_refused_and_nothing_is_sent(ws, waits, 
     assert board.wire == []
 
 
-@pytest.mark.parametrize("name", ["request", "status", "disarm"])
-def test_a_code_with_any_other_step_is_refused(ws, waits, name):
+@pytest.mark.parametrize("name, line", [("request", "arm"), ("status", "arm status"),
+                                        ("disarm", "disarm")])
+@pytest.mark.parametrize("code", ["", CODE, "12a", 17, None])
+def test_a_code_with_any_other_step_is_not_looked_at(ws, waits, name, line, code):
+    # A page may send its code field with every button, empty or still holding the code.
     board = ws.lxveos()
     ws.start()
 
-    answer = step(ws, name, code=CODE)
+    answer = step(ws, name, code=code)
 
-    assert (answer.status_code, answer.get_json()) == (
-        400, {"error": "The code is the number the board printed after arm: 1 to 10 digits."})
-    assert board.wire == []
+    assert answer.status_code == 200
+    assert answer.get_json()["status"] == "sent"
+    assert board.wire == [line + "\n"]
+    assert CODE not in repr(ws.audit.records)
 
 
 def test_a_status_asks_the_board_and_changes_nothing(ws, waits):

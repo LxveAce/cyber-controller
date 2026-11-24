@@ -61,7 +61,8 @@ def not_armed(state: str) -> str:
 
 def command_for(step: str, code: str | None = None) -> str:
     """The line a board takes for one of ``STEPS``. Only ``confirm`` takes a code, and only one
-    the board can read. Raises ``ValueError`` with words for a person otherwise."""
+    the board can read: ``ValueError`` with words for a person otherwise. Another step's line
+    has no code."""
     if step == "confirm":
         if not (isinstance(code, str) and _CODE.fullmatch(code) and 0 < int(code) <= _CODE_MAX):
             raise ValueError(CODE_REFUSED)
@@ -69,8 +70,6 @@ def command_for(step: str, code: str | None = None) -> str:
     command = _COMMANDS.get(step)
     if command is None:
         raise ValueError(NO_SUCH_STEP)
-    if code is not None:
-        raise ValueError(CODE_REFUSED)
     return command
 
 

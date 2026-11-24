@@ -59,11 +59,9 @@ def test_a_code_the_board_cannot_read_is_refused_with_the_words(code):
 
 
 @pytest.mark.parametrize("step", ["request", "status", "disarm"])
-def test_a_code_with_any_other_step_is_refused_the_same_way(step):
-    for code in ("5", ""):
-        with pytest.raises(ValueError) as refused:
-            arm_gate.command_for(step, code)
-        assert str(refused.value) == CODE_WORDS
+def test_a_code_with_any_other_step_is_left_out_of_its_line(step):
+    for code in ("5", "", "12a"):
+        assert arm_gate.command_for(step, code) == arm_gate.command_for(step)
 
 
 @pytest.mark.parametrize("step", ["reboot", "", "Request", "arm", "disarm "])

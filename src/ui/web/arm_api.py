@@ -110,7 +110,9 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             return jsonify({"error": "rate limited"}), 429
         if step not in arm_gate.STEPS:
             return jsonify({"error": STEP}), 400
-        code = data.get("code")
+        # Only a confirm takes a code. Another step never looks at one, so a page that sends its
+        # code field with every button can always disarm.
+        code = data.get("code") if step == "confirm" else None
         if step == "confirm" and code in (None, ""):
             return jsonify({"error": TYPE_CODE}), 400
         try:
