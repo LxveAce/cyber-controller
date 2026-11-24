@@ -150,6 +150,16 @@ def test_uf2_boards_the_profile_does_not_give_as_names_send_no_build_to_the_uf2_
     assert flash_backends.backend_of(raw, "meshtastic-rak4631-2.5.0") == ("esptool", "")
 
 
+@pytest.mark.parametrize("boards_by_chip", [{"rp2040": ["pico"]}, ["pico"]],
+                         ids=["no board named", "no object of chips"])
+def test_a_profile_of_another_tool_with_uf2_boards_reaches_its_own_tool_where_none_is_named(
+        boards_by_chip):
+    raw = {**_uf2_boards(boards_by_chip), "backend": "dfu"}
+
+    assert flash_backends.backend_of(raw, "other") == ("dfu", "")
+    assert flash_backends.backend_of(raw) == ("dfu", "")
+
+
 def test_a_named_board_among_boards_that_are_no_names_still_reaches_the_uf2_copy():
     raw = _uf2_boards({"nrf52840": ["", 7, "rak4631"]})
 
