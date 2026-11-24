@@ -245,6 +245,120 @@ def test_the_line_moves_after_a_run_of_lines_lets_the_port_go(monkeypatch):
                             ("dtr", True)]
 
 
+class Opening:
+    """A connection whose open waits until the test lets it go. It keeps the DTR line and the
+    line end it is built with or set to."""
+
+    def __init__(self):
+        self.line_ending, self.dtr, self.is_connected = "\n", False, False
+        self.connecting = threading.Event()
+        self.release = threading.Event()
+
+    def build(self, port, baud=115200, line_ending="\n", dtr=False):
+        self.port, self.line_ending, self.dtr = port, line_ending, dtr
+        return self
+
+    def on_line(self, cb):
+        pass
+
+    def on_state_change(self, cb):
+        pass
+
+    def connect(self):
+        self.connecting.set()
+        self.release.wait()
+        self.is_connected = True
+
+    def disconnect(self):
+        self.is_connected = False
+
+    def set_dtr(self, value):
+        self.dtr = value
+
+
+@pytest.mark.parametrize("before, board_type, after", [
+    ("marauder", BoardType.ESP32, "flipper"),
+    ("flipper", BoardType.UNKNOWN, "marauder"),
+    ("flipper", BoardType.FLIPPER_ZERO, ""),
+])
+def test_a_firmware_set_while_the_port_opens_is_applied_once_it_is_open(
+        monkeypatch, before, board_type, after):
+    board = Opening()
+    monkeypatch.setattr(dm_module, "SerialConnection", board.build)
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware=before, board_type=board_type))
+    opener = threading.Thread(target=dm.open_connection, args=("COM7",), daemon=True)
+    opener.start()
+    try:
+        assert board.connecting.wait(60)
+        dm.set_firmware("COM7", after)
+    finally:
+        board.release.set()
+        opener.join(60)
+    assert board.dtr is (after == "flipper")
+    assert board.line_ending == ("\r" if after == "flipper" else "\n")
+
+
+class HeldAtTheLock(WatchedLock):
+    """The port's write lock, at which one thread stops, says so, and waits for the test."""
+
+    def __init__(self, lock, thread, asked: threading.Event, go: threading.Event):
+        super().__init__(lock, thread, asked)
+        self._go = go
+
+    def acquire(self, *args, **kwargs):
+        if threading.current_thread() is self._thread:
+            self._asked.set()
+            self._go.wait()
+        return self._lock.acquire(*args, **kwargs)
+
+
+def test_of_two_firmwares_set_at_once_the_last_one_set_decides_the_line(monkeypatch):
+    monkeypatch.setattr(dm_module, "SerialConnection", HeldBoard)
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", board_type=BoardType.ESP32))
+    board = dm.open_connection("COM7")
+    asked, go = threading.Event(), threading.Event()
+    first = threading.Thread(target=dm.set_firmware, args=("COM7", "flipper"), daemon=True)
+    wire = dm._wires["COM7"]
+    wire.lock = HeldAtTheLock(wire.lock, first, asked, go)
+    first.start()
+    try:
+        # The first has set its firmware and asked for the port's write lock.
+        assert asked.wait(60)
+        dm.set_firmware("COM7", "marauder")
+    finally:
+        go.set()
+        first.join(60)
+    assert dm.get_device("COM7").firmware == "marauder"
+    assert board.events[-1] == ("dtr", False) and board.line_ending == "\n"
+
+
+def test_a_firmware_that_did_not_change_takes_no_lock_and_tells_nothing(monkeypatch):
+    monkeypatch.setattr(dm_module, "SerialConnection", HeldBoard)
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware="marauder", firmware_forced=True))
+    board = dm.open_connection("COM7")
+    asked = threading.Event()
+    wire = dm._wires["COM7"]
+    wire.lock = WatchedLock(wire.lock, threading.current_thread(), asked)
+    told = []
+    dm.on_device_changed(told.append)
+    assert dm.set_firmware("COM7", "marauder", forced=True) is True
+    assert not asked.is_set() and told == [] and board.events == []
+
+
+def test_who_chose_the_firmware_alone_is_told_and_moves_no_line(ports):
+    dm, port = _live(ports, "flipper")
+    told = []
+    dm.on_device_changed(told.append)
+    try:
+        dm.set_firmware("COM7", "flipper", forced=True)
+        assert told == [dm.get_device("COM7")] and port.changes == []
+    finally:
+        dm.close_connection("COM7")
+
+
 def test_a_cyd_opens_with_both_lines_low(ports):
     # A CYD panel's port as a scan lists it: the CH340 bridge on the board.
     info = ListPortInfo("COM5", skip_link_detection=True)
