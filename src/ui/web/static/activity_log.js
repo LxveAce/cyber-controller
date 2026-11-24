@@ -240,6 +240,9 @@
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
     work_cancel: d => "Asked to stop the work" + on(d) + ".",
+    log_cleared_in_part: d => "The log was cleared only in part: " +
+      (count(d.records_removed) === null ? "records" : many(d.records_removed, "record")) +
+      " went before the system kept a file.",
   };
 
   function sent(d, how) {
