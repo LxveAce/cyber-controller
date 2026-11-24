@@ -201,6 +201,43 @@ def test_another_file_in_the_app_s_folder_is_elsewhere_too(folder, writing, rig)
     assert rig().logs().get_json()["elsewhere"] is True
 
 
+def test_a_log_folder_that_is_a_file_is_a_list_with_no_files(folder, rig):
+    shutil.rmtree(folder)
+    folder.write_text("not a folder\n", encoding="utf-8")
+    try:
+        one = rig()
+        listed, deleted = one.logs(), one.delete("cyber-controller-1.log")
+
+        assert listed.status_code == 200 and listed.get_json()["files"] == []
+        assert deleted.status_code == 404
+        assert folder.read_text(encoding="utf-8") == "not a folder\n"
+        for answer in (listed, deleted):
+            no_path_in(answer)
+    finally:
+        folder.unlink()
+        folder.mkdir()
+
+
+def test_a_log_folder_the_system_will_not_list_is_a_list_with_no_files(folder, writing, rig,
+                                                                       monkeypatch):
+    fill(writing(), 9)
+    real = os.listdir
+
+    def refused(path):
+        if os.path.normcase(str(path)) == os.path.normcase(str(folder)):
+            raise PermissionError(13, "Access is denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(log_files.os, "listdir", refused)
+
+    answer = rig().logs()
+
+    assert answer.status_code == 200
+    assert {key: answer.get_json()[key] for key in ("files", "full", "not_written")} == {
+        "files": [], "full": True, "not_written": 3}
+    no_path_in(answer)
+
+
 def test_nothing_is_listed_or_deleted_without_a_sign_in(folder, rig):
     at(folder / "cyber-controller-1.log", 100)
     one = rig(signed_in=False)

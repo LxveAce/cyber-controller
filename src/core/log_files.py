@@ -98,8 +98,12 @@ class KeptLogHandler(logging.FileHandler):
 
     def still_full(self) -> bool:
         """Whether no file takes a line now. ``full`` changes only with the next line, so a file
-        deleted since then makes room already."""
-        return self.full and len(self._names()) >= self.files
+        deleted since then makes room already. A folder the system will not list leaves it
+        as the last line found it."""
+        try:
+            return self.full and len(self._names()) >= self.files
+        except OSError:
+            return self.full
 
     def _said(self, words: str) -> str:
         return self.format(logging.LogRecord(__name__, logging.WARNING, __file__, 0, words,
@@ -177,11 +181,12 @@ def writes_here(handler: Optional[KeptLogHandler]) -> bool:
 def known() -> List[dict]:
     """Every file of the log in the app's log folder, the newest first: its name, its size, when
     it was last written, and whether the app writes to it now. No path is given. A file that is
-    deleted while the list is made is left out of it."""
+    deleted while the list is made is left out of it, and a folder the system will not list, or
+    that is not there, lists nothing."""
     here = folder()
     try:
         names = os.listdir(here)
-    except FileNotFoundError:
+    except OSError:
         return []
     handler = writing()
     found = []
