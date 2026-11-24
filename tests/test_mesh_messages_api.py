@@ -19,6 +19,7 @@ from src.core.flash_engine import FlashEngine  # noqa: E402
 from src.core.lifecycle import CallbackScope  # noqa: E402
 from src.protocols import meshtastic_proto as mp  # noqa: E402
 from src.protocols.stream_framer import StreamFramer  # noqa: E402
+from src.security.audit_trail import AuditTrail  # noqa: E402
 from src.ui.web.app import create_app  # noqa: E402
 from tests.held_clock import HeldClock  # noqa: E402
 from tests.test_mesh_messages import an_event  # noqa: E402
@@ -69,7 +70,7 @@ class Records:
 class Rig:
     """The real app around the real hub. It keeps the message list the app made."""
 
-    def __init__(self, monkeypatch, request, clock=None):
+    def __init__(self, monkeypatch, request, clock=None, audit=None):
         self.stores = []
         made = self.stores
 
@@ -84,7 +85,8 @@ class Rig:
         request.addfinalizer(self.scope.close)
         self.records = Records()
         self.app, sio = create_app(self.hub.dm, FlashEngine(), self.hub.bus, self.hub.pool,
-                                   audit=self.records, lifecycle=self.scope, clock=clock)
+                                   audit=self.records if audit is None else audit,
+                                   lifecycle=self.scope, clock=clock)
         self.app.config["cc_hub"] = self.hub
         self.events = []
         sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
@@ -129,11 +131,11 @@ class Writes:
         self.real(port, conn, payload, origin=origin)
 
 
-def a_rig(monkeypatch, tmp_path, request, clock=None):
+def a_rig(monkeypatch, tmp_path, request, clock=None, audit=None):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    return Rig(monkeypatch, request, clock)
+    return Rig(monkeypatch, request, clock, audit)
 
 
 @pytest.fixture
@@ -563,6 +565,28 @@ def test_a_clear_is_recorded_with_its_port_and_count(rig):
     assert rig.records.made == [
         ("mesh_messages_cleared", {"user": "admin", "port": PORT, "count": 2}),
         ("mesh_messages_cleared", {"user": "admin", "port": "COM-GONE", "count": 0})]
+
+
+def test_a_send_and_a_clear_reach_the_apps_activity_log_without_the_text_and_cut_at_its_limit(
+        monkeypatch, tmp_path, request):
+    trail = AuditTrail(tmp_path / "audit-trail.jsonl")
+    rig = a_rig(monkeypatch, tmp_path, request, audit=trail)
+    rig.ready()
+    assert rig.send(text="SECRET-WORDS for you", to="!1ba746ac", channel=1).status_code == 200
+    gone = "COM-GONE-" + "x" * 3000
+    assert clear(rig, port=gone, confirm=True).get_json() == {"removed": 0}
+    assert clear(rig, port=PORT, confirm=True).get_json() == {"removed": 1}
+    assert [(entry.action, entry.details) for entry in trail.entries] == [
+        ("mesh_message_sent", {"ip": "127.0.0.1", "user": "admin", "port": PORT, "channel": 1,
+                               "direct": True, "state": "sent"}),
+        ("mesh_messages_cleared", {"ip": "127.0.0.1", "user": "admin",
+                                   "port": gone[:2000] + " [cut]", "count": 0}),
+        ("mesh_messages_cleared", {"ip": "127.0.0.1", "user": "admin", "port": PORT,
+                                   "count": 1})]
+    assert trail.verify_integrity() == (True, -1)
+    written = (tmp_path / "audit-trail.jsonl").read_text(encoding="utf-8")
+    for private in ("SECRET", "1ba746ac", "Hill Relay"):
+        assert private not in written
 
 
 def test_no_text_of_a_message_reaches_the_servers_log(rig, caplog):
