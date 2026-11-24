@@ -1694,7 +1694,6 @@ def create_app(
                 "password": c.password if c.crack_status == "cracked" else "",
                 # Non-text keys use hex and leave password empty.
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
-                # Other recovered keys of its network that saved rows hold beside it.
                 "other_keys": capture_store.other_keys(c.key),
                 "crackable": crackable,
             })
@@ -1715,13 +1714,14 @@ def create_app(
             removed = capture_store.take(key) if capture_store is not None else None
         if removed is None:
             return jsonify({"error": f"There is no capture {key}."}), 404
-        _taken, other_rows = removed
+        _taken, other_rows, networks = removed
         capture_store.save()
         # An unsaved deletion won't survive a restart.
         state = capture_store.state()
         _audit("capture_delete", user=session.get("user"), key=key, other_key_rows=other_rows,
-               saved=state["saved"])
-        return jsonify({"deleted": key, "other_key_rows": other_rows, "saved": state["saved"],
+               other_key_networks=networks, saved=state["saved"])
+        return jsonify({"deleted": key, "other_key_rows": other_rows,
+                        "other_key_networks": networks, "saved": state["saved"],
                         "problem": state["problem"]})
 
     @app.route("/api/captures/export")
