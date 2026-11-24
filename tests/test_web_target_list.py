@@ -67,7 +67,8 @@ def test_the_state_of_the_list_is_given():
     answer = rig.client.get("/api/targets/state")
 
     assert answer.status_code == 200
-    assert answer.get_json() == {"count": 1, "limit": 5000, "dropped": 0, "full": False}
+    assert answer.get_json() == {"count": 1, "limit": 5000, "dropped": 0, "full": False,
+                                 "removed_since_cleared": False}
 
 
 def test_a_full_list_gives_no_words_until_a_target_went(small):
@@ -75,7 +76,8 @@ def test_a_full_list_gives_no_words_until_a_target_went(small):
     _fill(rig.pool)
 
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True,
+        "removed_since_cleared": False}
 
 
 def test_the_state_says_in_words_how_many_went(small):
@@ -86,6 +88,7 @@ def test_the_state_says_in_words_how_many_went(small):
 
     assert rig.client.get("/api/targets/state").get_json() == {
         "count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+        "removed_since_cleared": False,
         "message": f"The list holds the {LIMIT} targets seen most recently. 2 seen longer ago "
                    "have gone from the list since it was last cleared."}
 
@@ -117,6 +120,7 @@ def test_after_a_remove_the_list_says_how_many_went_while_it_was_full(small):
 
     assert rig.client.get("/api/targets/state").get_json() == {
         "count": LIMIT - 1, "limit": LIMIT, "dropped": 2, "full": False,
+        "removed_since_cleared": True,
         "message": "Since the list was last cleared, 2 targets seen longer ago went from it "
                    "while it was full."}
 
@@ -127,19 +131,25 @@ def test_after_a_remove_the_list_says_one_target_went_when_one_went(small):
 
     assert rig.client.get("/api/targets/state").get_json() == {
         "count": LIMIT - 2, "limit": LIMIT, "dropped": 1, "full": False,
+        "removed_since_cleared": True,
         "message": "Since the list was last cleared, 1 target seen longer ago went from it while "
                    "it was full."}
 
 
-def test_a_list_full_again_after_a_remove_says_what_it_holds(small):
+@pytest.mark.parametrize("which", [0, LIMIT // 2, -1], ids=["oldest", "middle", "newest"])
+def test_a_list_full_again_after_a_remove_says_only_how_many_went(small, which):
     rig = Rig()
-    _went_then_removed(rig, went=2, removed=1)
+    _fill(rig.pool)
+    rig.pool.add(_ap(LIMIT))
+    removed = rig.pool.all()[which]
+    assert rig.client.delete(f"/api/targets/{removed.key}", headers=TOKEN).status_code == 200
     rig.pool.add(_ap(100))
 
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
-        "message": f"The list holds the {LIMIT} targets seen most recently. 2 seen longer ago "
-                   "have gone from the list since it was last cleared."}
+        "count": LIMIT, "limit": LIMIT, "dropped": 1, "full": True,
+        "removed_since_cleared": True,
+        "message": "Since the list was last cleared, 1 target seen longer ago went from it while "
+                   "it was full."}
 
 
 def test_the_state_needs_a_session():
@@ -224,7 +234,8 @@ def test_after_a_clear_the_state_has_no_words(small, removed):
     rig.pool.add(_ap(0))
 
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": 1, "limit": LIMIT, "dropped": 0, "full": False}
+        "count": 1, "limit": LIMIT, "dropped": 0, "full": False,
+        "removed_since_cleared": False}
 
 
 def test_a_removal_from_a_full_list_makes_room_for_the_next_target(small):
@@ -236,7 +247,8 @@ def test_a_removal_from_a_full_list_makes_room_for_the_next_target(small):
 
     assert [t.key for t in rig.pool.all()] == [_ap(0).key, _ap(2).key, _ap(LIMIT).key]
     assert rig.client.get("/api/targets/state").get_json() == {
-        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+        "count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True,
+        "removed_since_cleared": True}
 
 
 def test_the_targets_are_still_a_list(small):
