@@ -9,11 +9,14 @@ RTS is never raised for any board.
 """
 from __future__ import annotations
 
+import threading
+
 import pytest
 from serial.tools.list_ports_common import ListPortInfo
 
+from src.core import device_manager as dm_module
 from src.core import serial_handler
-from src.core.device_manager import DeviceManager, _guess_board_type
+from src.core.device_manager import DeviceManager, Origin, _guess_board_type
 from src.models.device import BoardType, Device
 from src.protocols import PROTOCOLS
 from tests.test_serial_dtr import RecordingSerial
@@ -54,6 +57,178 @@ def test_only_a_flipper_opens_with_dtr_high_and_none_with_rts_high(ports, board_
         if _opened(dm, ports, device) != {"dtr": flipper, "rts": False}:
             wrong.append((firmware, ports[device.port].at_open))
     assert wrong == []
+
+
+def _live(ports, firmware: str, board_type: BoardType = BoardType.UNKNOWN):
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware=firmware, board_type=board_type))
+    dm.open_connection("COM7")
+    return dm, ports["COM7"]
+
+
+@pytest.mark.parametrize("before, after, moves", [
+    ("marauder", "flipper", [("dtr", True)]),
+    ("flipper", "marauder", [("dtr", False)]),
+    ("", "flipper", [("dtr", True)]),
+    ("flipper", "", [("dtr", False)]),
+    ("marauder", "bruce", []),
+    ("flipper", "flipper", []),
+    ("marauder", "marauder", []),
+])
+def test_a_firmware_set_on_a_live_connection_moves_the_line(ports, before, after, moves):
+    dm, port = _live(ports, before)
+    try:
+        assert dm.set_firmware("COM7", after) is True
+        assert port.changes == moves
+        assert dm.get_device("COM7").firmware == after
+    finally:
+        dm.close_connection("COM7")
+
+
+def test_a_flipper_known_by_its_usb_identity_keeps_dtr_high_whatever_its_firmware(ports):
+    dm, port = _live(ports, "flipper", BoardType.FLIPPER_ZERO)
+    try:
+        dm.set_firmware("COM7", "marauder")
+        dm.set_firmware("COM7", "")
+        assert port.at_open["dtr"] is True and port.changes == []
+    finally:
+        dm.close_connection("COM7")
+
+
+def test_a_firmware_set_with_no_live_connection_moves_nothing(ports):
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware="marauder"))
+    assert dm.set_firmware("COM7", "flipper") is True
+    assert ports == {}
+    dm.open_connection("COM7")
+    dm.close_connection("COM7")
+    closed = ports["COM7"]
+    dm.set_firmware("COM7", "marauder")
+    assert closed.at_open["dtr"] is True and closed.changes == []
+
+
+def test_a_port_that_refuses_the_line_still_takes_the_firmware(monkeypatch, caplog):
+    from tests.test_serial_dtr import RefusingSerial
+
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: RefusingSerial())
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware="marauder"))
+    dm.open_connection("COM7")
+    changed = []
+    dm.on_device_changed(changed.append)
+    try:
+        with caplog.at_level("WARNING", logger="src.core.serial_handler"):
+            assert dm.set_firmware("COM7", "flipper") is True
+        assert dm.get_device("COM7").firmware == "flipper"
+        assert changed == [dm.get_device("COM7")]
+        assert "Could not set DTR on COM7" in caplog.text
+    finally:
+        dm.close_connection("COM7")
+
+
+class HeldBoard:
+    """A connection whose write waits until the test lets it go, and notes in order when a write
+    starts, when it ends and when its DTR line is set."""
+
+    def __init__(self, port, baud=115200, line_ending="\n", dtr=False):
+        self.port, self.line_ending, self.dtr = port, line_ending, dtr
+        self.is_connected = False
+        self.events: list = []
+        self.writing = threading.Event()
+        self.release = threading.Event()
+
+    def on_line(self, cb):
+        pass
+
+    def on_state_change(self, cb):
+        pass
+
+    def connect(self):
+        self.is_connected = True
+
+    def disconnect(self):
+        self.is_connected = False
+
+    def write(self, text):
+        self.events.append("write starts")
+        self.writing.set()
+        self.release.wait()
+        self.events.append("write ends")
+
+    def set_dtr(self, value):
+        self.events.append(("dtr", value))
+
+
+class WatchedLock:
+    """The port's write lock, with word of the moment one thread asks for it."""
+
+    def __init__(self, lock, thread, asked: threading.Event):
+        self._lock, self._thread, self._asked = lock, thread, asked
+
+    def acquire(self, *args, **kwargs):
+        if threading.current_thread() is self._thread:
+            self._asked.set()
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *_exc):
+        self.release()
+
+
+def _setter_waiting_on_the_write_lock(monkeypatch):
+    """A Marauder on COM7 made a Flipper by a thread that, when it asks for the port's write
+    lock, says so first. Returns the manager, its board, that thread, and the word that it has
+    asked for the lock or is done."""
+    monkeypatch.setattr(dm_module, "SerialConnection", HeldBoard)
+    dm = DeviceManager()
+    dm.add_device(Device(port="COM7", firmware="marauder"))
+    board = dm.open_connection("COM7")
+    there = threading.Event()
+
+    def make_it_a_flipper():
+        dm.set_firmware("COM7", "flipper")
+        there.set()
+
+    setter = threading.Thread(target=make_it_a_flipper, daemon=True)
+    wire = dm._wires["COM7"]
+    wire.lock = WatchedLock(wire.lock, setter, there)
+    return dm, board, setter, there
+
+
+def test_the_line_moves_after_a_write_in_flight_and_not_during_it(monkeypatch):
+    dm, board, setter, there = _setter_waiting_on_the_write_lock(monkeypatch)
+    writer = threading.Thread(
+        target=dm.send_text, args=("COM7", "scanap"), kwargs={"origin": Origin.PERSON},
+        daemon=True)
+    try:
+        writer.start()
+        assert board.writing.wait(60)
+        setter.start()
+        assert there.wait(60)
+        assert board.events == ["write starts"]
+    finally:
+        board.release.set()
+        writer.join(60)
+        setter.join(60)
+    assert board.events == ["write starts", "write ends", ("dtr", True)]
+
+
+def test_the_line_moves_after_a_run_of_lines_lets_the_port_go(monkeypatch):
+    dm, board, setter, there = _setter_waiting_on_the_write_lock(monkeypatch)
+    board.release.set()
+    with dm.hold("COM7", dm.bind("COM7")):
+        dm.send_text("COM7", "scanap", origin=Origin.PERSON)
+        setter.start()
+        assert there.wait(60)
+        dm.send_text("COM7", "stopscan", origin=Origin.PERSON)
+    setter.join(60)
+    assert board.events == ["write starts", "write ends", "write starts", "write ends",
+                            ("dtr", True)]
 
 
 def test_a_cyd_opens_with_both_lines_low(ports):

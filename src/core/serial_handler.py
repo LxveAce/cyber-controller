@@ -1431,6 +1431,20 @@ class SerialConnection:
 
     # ── I/O ──────────────────────────────────────────────────────────
 
+    def set_dtr(self, value: bool) -> None:
+        """Set the DTR line of the open port to *value*, and open the port with it from now on.
+        The same value again writes nothing to the port. RTS is not touched. A port that refuses
+        the line, such as one that was lost, is named in the log."""
+        with self._io_lock:
+            self.dtr = value
+            handle = self._serial
+            if handle is None or handle.dtr == value:
+                return
+            try:
+                handle.dtr = value
+            except (OSError, serial.SerialException) as exc:
+                self._safe_log(logging.WARNING, "Could not set DTR on %s: %s", self.port, exc)
+
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
         cleaned = data.rstrip("\r\n")

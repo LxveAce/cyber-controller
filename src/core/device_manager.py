@@ -350,7 +350,11 @@ class DeviceManager:
         ``firmware_forced`` flag and fires :meth:`on_device_changed`. ``forced=True`` marks a manual
         user choice (Broadcast/Devices) that re-autodetect must not clobber. Returns True if a device
         exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
-        Broadcast panel and the terminal all stay in sync from one call + one notification."""
+        Broadcast panel and the terminal all stay in sync from one call + one notification.
+
+        On a live connection the port's DTR line follows the firmware (see :meth:`_holds_dtr`).
+        It is set under the port's write lock, so it never moves in the middle of a write or of
+        a run of lines."""
         with self._lock:
             dev = self._devices.get(port)
             if dev is None:
@@ -360,7 +364,12 @@ class DeviceManager:
                 self._probe_tokens.pop(port, None)
             dev.firmware = firmware
             dev.firmware_forced = forced
+            wire = self._wires.get(port)
         if changed:
+            if wire is not None:
+                with wire.lock:
+                    # Read once the lock is held, so the last of two settings wins.
+                    wire.conn.set_dtr(self._holds_dtr(dev))
             self._fire_changed(dev)
         return True
 

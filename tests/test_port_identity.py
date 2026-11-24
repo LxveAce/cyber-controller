@@ -102,6 +102,9 @@ class Board:
         for cb in list(self._states):
             cb("connected")
 
+    def set_dtr(self, value):
+        self.dtr = value
+
     def write(self, text):
         if self.broken:
             raise OSError("the port went away")

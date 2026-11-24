@@ -68,6 +68,9 @@ class FakeSerial:
         for cb in list(self._cbs):
             cb(line)
 
+    def set_dtr(self, value):
+        self.dtr = value
+
     def write(self, text):
         self.wire.append(text + self.line_ending)
         for line in self._reply:
