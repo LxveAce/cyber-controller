@@ -616,3 +616,19 @@ test('a clear that the system stopped part way says how many records went', () =
   assert.equal(says('log_cleared_in_part', { records_removed: 'many' }),
     'The log was cleared only in part: records went before the system kept a file.');
 });
+
+test('a step of the arm gate says what was asked of which board, and when the board did not answer', () => {
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: true }), 'Asked COM7 for an arm code.');
+  assert.equal(says('arm_step', { ...at, step: 'confirm', answered: true }), 'Sent an arm code to COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'status', answered: true }), 'Asked COM7 whether it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: false }),
+    'Asked COM7 for an arm code. The board did not answer about its arm state.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: false }),
+    'Sent disarm to COM7. The board did not answer about its arm state.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: 'no' }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { step: 'status' }), 'Asked a board whether it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'reboot' }), 'Sent a step of the arm gate to COM7.');
+  assert.equal(says('arm_step', {}), 'Sent a step of the arm gate to a board.');
+});

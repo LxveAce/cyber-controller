@@ -625,7 +625,8 @@ def create_app(
     from src.ui.web import arm_api
     arm_api.register(
         app, dm=device_manager, requires_auth=requires_auth, requires_csrf=requires_csrf,
-        body=lambda: _json_body(), limited=lambda: not cmd_limiter.allow(_client_ip()),
+        body=lambda: _json_body(), audit=_audit,
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
         gated=lambda port: _gated(port))
 

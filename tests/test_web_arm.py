@@ -523,6 +523,64 @@ def test_the_code_sent_is_the_one_the_request_carried(ws, waits):
     assert (body["answered"], body["arm"]["state"]) == (True, "safe")
 
 
+# -- the record of a step ----------------------------------------------------------------------
+
+def arm_records(ws):
+    return [details for action, details in ws.audit.records if action == "arm_step"]
+
+
+def test_each_step_sent_has_one_record_with_who_where_what_and_whether_it_was_answered(ws, waits):
+    ws.lxveos()
+    ws.lxveos("COM8", silent=True)
+    ws.start()
+
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    step(ws, "status", port="COM8")
+    step(ws, "disarm")
+
+    assert [(r["user"], r["port"], r["step"], r["answered"]) for r in arm_records(ws)] == [
+        ("admin", "COM7", "request", True), ("admin", "COM7", "confirm", True),
+        ("admin", "COM8", "status", False), ("admin", "COM7", "disarm", True)]
+    assert all(set(r) == {"ip", "user", "port", "step", "answered"} for r in arm_records(ws))
+
+
+def test_a_step_that_sent_nothing_has_no_record(ws, waits, monkeypatch):
+    board = ws.lxveos()
+    ws.board("COM8", "marauder")
+    ws.start()
+
+    step(ws, "confirm")
+    step(ws, "confirm", code="0")
+    step(ws, "arm")
+    step(ws, "disarm", port="COM99")
+    step(ws, "disarm", port="COM8")
+    with ws.engine._port_guard("COM7"):
+        step(ws, "disarm")
+    board.emit(PROMPT_LINE)
+    step(ws, "disarm")
+
+    assert arm_records(ws) == []
+
+
+def test_a_disarm_already_on_its_way_has_no_record_of_its_own(ws, monkeypatch):
+    ws.lxveos()
+    ws.start()
+    holding, go = first_wait_holds(monkeypatch)
+    first = threading.Thread(target=lambda: page(ws).post(
+        "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
+    first.start()
+    holding.wait()
+
+    try:
+        assert step(ws, "disarm").get_json() == ALREADY
+    finally:
+        go.set()
+        first.join()
+
+    assert [(r["port"], r["step"]) for r in arm_records(ws)] == [("COM7", "disarm")]
+
+
 # -- the limit on requests ---------------------------------------------------------------------
 
 LIMIT, WINDOW = 60, 10.0
