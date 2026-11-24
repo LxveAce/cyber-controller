@@ -3818,7 +3818,8 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     history = BleHistoryRuntime(decide_ble_history_policy(app_settings.load_settings()))
     # The capture library is user data. Load it on startup and save every change.
     hub = CrossCommHub(device_manager, event_bus, target_pool,
-                       captures_persist_path=str(captures_dir() / "captures.json"), defer=True)
+                       captures_persist_path=str(captures_dir() / "captures.json"), defer=True,
+                       busy=flash_engine.is_port_busy)
     owner = WebRuntimeCleanup(callbacks, hub, history=history)
     try:
         history.start()
