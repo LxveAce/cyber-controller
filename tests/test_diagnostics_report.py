@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -376,6 +376,8 @@ def test_a_cut_measures_each_record_in_bytes_as_written_and_goes_on_from_the_las
 
     def counted(*args):
         passes.append(args[3])
+        if len(passes) > 5:
+            raise AssertionError(f"the report was written again and again, cut {passes}")
         return written(*args)
 
     monkeypatch.setattr(diagnostics, "_written", counted)
@@ -430,3 +432,42 @@ def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring)
     assert report(logs="none").logs == "none" and report(logs="log_file").logs == "log_file"
     with pytest.raises(dataclasses.FrozenInstanceError):
         made.text = "something else"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("logs", ["logfile", "THIS_RUN", "", "None"])
+def test_a_log_that_is_not_one_of_the_three_is_refused(ring, logs):
+    with pytest.raises(ValueError, match="^logs$"):
+        report(logs=logs)
+
+
+def test_what_was_taken_out_and_not_looked_for_is_of_the_text_that_was_kept(ring):
+    for number in range(300):
+        said(ring, f"record {number:03d} " + "x" * 2000 + " password=hunter2")
+    made = report(known=Known(network_names=("ab",)))
+    kept = made.text.split("## Log of this run\n", 1)[1].splitlines()[1:]
+    assert 0 < len(kept) < 300
+    assert made.removed == {"secret": len(kept)}
+    assert made.not_looked_for == {"network-name": 1}
+    assert made.text.splitlines()[3:5] == [
+        f"Taken out before you saw it: {len(kept)} secrets.",
+        "Not looked for, as shorter than three letters (four for a secret) or past the first "
+        "5,000 values: 1 network name."]
+
+
+class Clock(datetime):
+    """A clock that reads NOW, and five hours later where it is asked for local time."""
+
+    @classmethod
+    def now(cls, tz=None):
+        if tz is not None:
+            return NOW.astimezone(tz)
+        return NOW.astimezone(timezone(timedelta(hours=5))).replace(tzinfo=None)
+
+
+def test_with_no_time_handed_in_a_report_is_made_at_the_time_in_utc(ring, here, monkeypatch):
+    monkeypatch.setattr(diagnostics, "datetime", Clock)
+    made = build_report("it broke", facts={}, logs="none", known=HOST)
+    assert made.made_at == NOW and made.made_at.utcoffset() == timedelta(0)
+    made_line = f"Made 2026-11-23 14:05:09 UTC by Cyber Controller {diagnostics.__version__}."
+    assert made.text.splitlines()[1] == made_line
+    assert diagnostics.collect_report("it broke").splitlines()[1] == made_line

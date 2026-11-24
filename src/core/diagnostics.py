@@ -15,6 +15,7 @@ import re
 import sys
 import urllib.parse
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -161,7 +162,10 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
                  now: datetime | None = None) -> Report:
     """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
     redactor finds taken out. It writes no file and sends nothing. A note longer than
-    ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``."""
+    ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``, and a *logs* that is
+    not ``this_run``, ``log_file`` or ``none`` with ``ValueError("logs")``."""
+    if logs not in _LOGS:
+        raise ValueError("logs")
     return _built(note, facts, REPORT_FACTS, logs, known, now)
 
 
@@ -173,7 +177,7 @@ def _built(note: str, facts: dict, allow: tuple[str, ...], logs: str, known: red
     made_at = now or datetime.now(timezone.utc)
     top = ["## What happened", note if note.strip() else "(no description given)",
            "", "## This computer and this app", *_fact_lines(facts, allow)]
-    log = None if logs == "none" else _LOGS[logs]()
+    log = _LOGS[logs]()
     records = log.records if log else []
     sizes: list[int] = []
     cut = 0
@@ -305,7 +309,9 @@ def _tail(path: str) -> str:
     return (data.partition(b"\n")[2] if start else data).decode("utf-8")
 
 
-_LOGS = {"this_run": _this_run, "log_file": _end_of_log_file}
+#: The logs a report can hold, by the word that asks for each.
+_LOGS: dict[str, Callable[[], _Log | None]] = {
+    "this_run": _this_run, "log_file": _end_of_log_file, "none": lambda: None}
 
 
 def collect_report(user_note: str = "", *, include_logs: bool = True,
