@@ -152,6 +152,20 @@ def test_a_list_full_again_after_a_remove_says_only_how_many_went(small, which):
                    "it was full."}
 
 
+def test_a_remove_of_a_key_the_list_does_not_hold_leaves_its_words(small):
+    rig = Rig()
+    _fill(rig.pool)
+    rig.pool.add(_ap(LIMIT))
+
+    assert rig.client.delete(f"/api/targets/{_ap(500).key}", headers=TOKEN).status_code == 404
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": LIMIT, "limit": LIMIT, "dropped": 1, "full": True,
+        "removed_since_cleared": False,
+        "message": f"The list holds the {LIMIT} targets seen most recently. 1 seen longer ago "
+                   "has gone from the list since it was last cleared."}
+
+
 def test_the_state_needs_a_session():
     rig = Rig()
 
