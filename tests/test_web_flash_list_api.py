@@ -542,8 +542,8 @@ def test_a_firmware_no_board_has_shown_is_flashed_with_its_mode_and_build(rig):
                                            "profile": PORTAPACK, "unproven": True})]
 
 
-@pytest.mark.parametrize("word", ["true", "True", 1, "yes", [True], {"unproven": True}, None, False],
-                         ids=repr)
+@pytest.mark.parametrize("word", ["true", "True", 1, "yes", [True], {"unproven": True}, None,
+                                  False], ids=repr)
 def test_only_a_literal_true_is_the_word(rig, word):
     answer = _post(rig, port=PORT, profile_id=PORTAPACK, unproven=word)
 
