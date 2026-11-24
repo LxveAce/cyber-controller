@@ -163,14 +163,20 @@ def _job_holding(pid: int) -> int:
     job = _kernel32.CreateJobObjectW(None, None)
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
-    process = _kernel32.OpenProcess(_TO_PUT_IN_A_JOB, False, pid)
-    joined = bool(process) and bool(_kernel32.AssignProcessToJobObject(job, process))
-    error = ctypes.get_last_error()
-    if process:
-        _kernel32.CloseHandle(process)
-    if not joined:
+    try:
+        process = _kernel32.OpenProcess(_TO_PUT_IN_A_JOB, False, pid)
+        try:
+            joined = bool(process) and bool(_kernel32.AssignProcessToJobObject(job, process))
+            error = ctypes.get_last_error()
+        finally:
+            if process:
+                _kernel32.CloseHandle(process)
+        if not joined:
+            raise ctypes.WinError(error)
+    except BaseException:
+        # A job that does not hold the tool is let go of, also after an interrupt.
         _kernel32.CloseHandle(job)
-        raise ctypes.WinError(error)
+        raise
     return job
 
 
