@@ -911,7 +911,7 @@ _NEAR = ["a" * 40000, "1" * 40000, "-" * 40000, ":" * 40000, "\\" * 40000, "/" *
          "password " * 5000, "a=" * 20000, "-" + "a-" * 20000, "aaaa." * 8000,
          "zzzz000" * 6000, "join " * 8000, "join=" * 8000, "RECOVERED " * 4000]
 _NEAR_WORDS = ["password", "--password,", "token=,", "Basic,", "Bearer,", "://cam", "://a:b",
-               "-----BEGIN PRIVATE KEY", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
+               "-----BEGIN PRIVATE KE", "-----BEGIN " + "A" * 900, "ghp_" + "a" * 19,
                "github_pat_" + "a" * 19, "a@b", "C:x", "/homes/x", "/home", "aaaa.bbbb.ccc",
                "aa:bb:cc:dd:ee", "1.2.3", "fe80:", "37.77490,", "lat", "lat=", "WPA*03*",
                "WPA*0", "COM", "COMx", "/dev/", "/dev/sda", "Lantern Cov", "aaa0000", "join -a",
@@ -1087,15 +1087,14 @@ PROSE = "the flash ended at 12:00:01\nwrote 4 regions"
      f"<private-key>\r\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY-----\rMIIEvQ\rZmFrZQ==\r{PROSE}", f"<private-key>\r{PROSE}"),
     (f"-----BEGIN PRIVATE KEY-----\n\n  \n{KEY_LINES}\n{PROSE}", f"<private-key>\n{PROSE}"),
-    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n\nZmFrZQ\n{PROSE}",
-     f"<private-key>\n\nZmFrZQ\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n\nZmFrZQ\n{PROSE}", f"<private-key>\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY-----\n\n{PROSE}", f"<private-key>\n\n{PROSE}"),
     (f"-----BEGIN PRIVATE KEY-----\nVersion: 2.0\n{PROSE}",
      f"<private-key>\nVersion: 2.0\n{PROSE}"),
     (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n{KEY_LINES}\nboard: ready",
      "<private-key>\nboard: ready"),
-    (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQ AAAA\n{PROSE}",
-     f"<private-key>\nMIIEvQ AAAA\n{PROSE}"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkq hkiG9w0BAQEFAASC\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
 ])
 def test_a_private_key_with_no_end_line_ends_where_its_lines_end(text, out):
     check(text, Known(), out, {"private-key": 1})
@@ -1132,6 +1131,122 @@ def test_the_end_line_of_private_keys_is_looked_for_once_over_the_text(monkeypat
     monkeypatch.setattr(redaction, "_KEY_END", SimpleNamespace(search=search))
     assert redact(text, Known()).removed == {"private-key": 2000}
     assert sum(read) <= len(text)
+
+
+#: The lines of a made-up key, the last one short, and a line of prose after it.
+KEY_DATA = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7+/x", "ZmFrZQ=="]
+BEGIN = "-----BEGIN PRIVATE KEY-----"
+AFTER = "wrote 4 regions"
+
+
+def _logged(lines: list[str]) -> str:
+    return "\n".join(f"2026-11-24 10:00:{at:02} INFO cc.note: {line}"
+                     for at, line in enumerate(lines))
+
+
+#: A key cut off before its END line, in each dress its lines are pasted or logged in, with a
+#: line of prose after it.
+DRESSED = {
+    "in quotes with commas": "[\n" + ",\n".join(f'"{line}"' for line in [BEGIN, *KEY_DATA])
+                             + f"\n]\n{AFTER}",
+    "a closing quote on the last line": f'pem = """{BEGIN}\n' + "\n".join(KEY_DATA)
+                                        + f'"""\n{AFTER}',
+    "a bracket on the last line": f"pem = ['{BEGIN}\n" + "\n".join(KEY_DATA) + f"']\n{AFTER}",
+    "a log record a line": _logged([BEGIN, *KEY_DATA, AFTER]),
+    "a stray blank in a line": f"{BEGIN}\n{KEY_DATA[0][:20]} {KEY_DATA[0][20:]}\n"
+                               + "\n".join(KEY_DATA[1:]) + f"\n{AFTER}",
+    "a stray dash in a line": f"{BEGIN}\n{KEY_DATA[0][:20]}-{KEY_DATA[0][20:]}\n"
+                              + "\n".join(KEY_DATA[1:]) + f"\n{AFTER}",
+    "a BEGIN line that lost its dashes": "-----BEGIN RSA PRIVATE KEY\n" + "\n".join(KEY_DATA)
+                                         + f"\n{AFTER}",
+    "two BEGIN lines before one END line": f"{BEGIN}\n{KEY_DATA[0]}\n{BEGIN}\n{KEY_DATA[1]}\n"
+                                           f"-----END PRIVATE KEY-----\n{AFTER}",
+    "quoted as in a reply": "\n".join(f"> {line}" for line in [BEGIN, *KEY_DATA]) + f"\n{AFTER}",
+    "a string of a sketch a line": "\n".join(f'"{line}\\n"' for line in [BEGIN, *KEY_DATA])
+                                   + f";\n{AFTER}",
+    "blank lines between its lines": f"{BEGIN}\n{KEY_DATA[0]}\n\n \n{KEY_DATA[1]}\n\n"
+                                     f"{KEY_DATA[2]}\n{AFTER}",
+}
+
+
+@pytest.mark.parametrize("text", DRESSED.values(), ids=DRESSED.keys())
+def test_no_letters_of_a_cut_off_key_stay_whatever_dress_its_lines_are_in(text):
+    done = redact(text, Known())
+    pieces = {line[at:at + 6] for line in KEY_DATA for at in range(len(line) - 5)}
+    assert not [piece for piece in pieces if piece in done.text], done.text
+    assert done.text.endswith(AFTER) and done.removed == {"private-key": 1}, done.text
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"-----BEGIN PRIVATE KEY\n{AFTER}", f"-----BEGIN PRIVATE KEY\n{AFTER}"),
+    (f"-----BEGIN RSA PRIVATE KEY--\n\n{AFTER}", f"-----BEGIN RSA PRIVATE KEY--\n\n{AFTER}"),
+    (f"-----BEGIN PRIVATE KEY {KEY_DATA[0]}\n{AFTER}", f"<private-key>\n{AFTER}"),
+    (f"-----BEGIN PRIVATE KEY\n{KEY_DATA[2]}\n{AFTER}", f"<private-key>\n{AFTER}"),
+    (f"-----BEGIN PRIVATE KEY is the first line\n{AFTER}\n-----END PRIVATE KEY-----",
+     "<private-key>"),
+])
+def test_a_begin_line_that_lost_its_dashes_is_one_when_a_key_follows_it(text, out):
+    check(text, Known(), out, {"private-key": 1} if "<" in out else {})
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{BEGIN}\n{KEY_DATA[0]}\n{AFTER}\n2026-11-24 10:00:01 INFO cc.note: done",
+     f"<private-key>\n{AFTER}\n2026-11-24 10:00:01 INFO cc.note: done"),
+    (_logged([BEGIN, KEY_DATA[0], "done", AFTER]),
+     f"2026-11-24 10:00:00 INFO cc.note: <private-key>\n"
+     f"2026-11-24 10:00:03 INFO cc.note: {AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\nok.\n{AFTER}", f"<private-key>\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n]\n{AFTER}", f"<private-key>\n]\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\nwrote it\n", "<private-key>\nwrote it\n"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\n\n\n{AFTER}", f"<private-key>\n\n\n{AFTER}"),
+    (f"{BEGIN}\n{KEY_DATA[0]}\nthe url was https://cam.example/githubusercontent\n{AFTER}",
+     f"<private-key>\n{AFTER}"),
+])
+def test_a_cut_off_key_ends_before_the_first_line_that_holds_none_of_its_letters(text, out):
+    # A line of one word after a key reads like its last line and goes with it, and so does a
+    # line with sixteen letters of base64 in a row: taking out too much is allowed.
+    check(text, Known(), out, {"private-key": 1})
+
+
+class _Handed:
+    """A pattern that notes how many letters each call is handed."""
+
+    def __init__(self, pattern: re.Pattern[str], handed: list[int]):
+        self.pattern, self.handed = pattern, handed
+
+    def search(self, text, at=0, end=None):
+        self.handed.append((len(text) if end is None else end) - at)
+        return self.pattern.search(text, at, len(text) if end is None else end)
+
+    def fullmatch(self, text, at=0, end=None):
+        self.handed.append((len(text) if end is None else end) - at)
+        return self.pattern.fullmatch(text, at, len(text) if end is None else end)
+
+
+#: Long texts after BEGIN lines: lines of data, one long line of short words, BEGIN lines that
+#: lost their dashes with no key after them, many short keys, a line of escapes, blank lines and
+#: a key logged one record a line.
+_KEY_SHAPES = {
+    "data": BEGIN + "\n" + f"{KEY_DATA[0]}\n" * 33000, "words": BEGIN + "\n" + "ab " * 350000,
+    "no dashes": "-----BEGIN PRIVATE KEY\nab cd\n" * 30000,
+    "many keys": f"{BEGIN}\n{KEY_DATA[2]}\n{AFTER}\n" * 20000,
+    "escapes": BEGIN + "\n" + "\\n" * 500000 + "x y", "blank": BEGIN + "\n \n" * 300000 + "a b",
+    "records": _logged([BEGIN, *KEY_DATA * 10000, AFTER]),
+}
+
+
+@pytest.mark.parametrize("shape", _KEY_SHAPES.values(), ids=_KEY_SHAPES.keys())
+def test_a_cut_off_key_hands_each_of_its_lines_to_each_pattern_once(shape, monkeypatch):
+    # The letters every line pattern is handed, summed: a line read again from each line before
+    # it, or from each BEGIN line, would pass the three readings of the text this allows. The
+    # last run of a line is tried from the first letter of a run only.
+    assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 0)
+    assert redaction._LAST_RUN.match('ZmFrZQ==",\t', 1) is None
+    handed: list[int] = []
+    for name in ("_LONG_RUN", "_LAST_RUN", "_SIGNS"):
+        monkeypatch.setattr(redaction, name, _Handed(getattr(redaction, name), handed))
+    list(redaction._private_keys(shape))
+    assert sum(handed) <= 3 * len(shape)
 
 
 @pytest.mark.parametrize("text, out", [

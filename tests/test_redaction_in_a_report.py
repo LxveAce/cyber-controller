@@ -33,6 +33,8 @@ MISSES = [
     ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n"
      "MIIEowIBAAKCAQEA\nit stopped there", ["ENCRYPTED", "0A1B2C3D", "MIIEow"],
      ["it stopped there"], "private-key"),
+    ('pem = ["-----BEGIN PRIVATE KEY-----",\n"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",\n"ZmFrZQ=="]\n'
+     "the flash ended", ["MIIEvQ", "ZmFrZQ"], ['pem = ["', "the flash ended"], "private-key"),
     (r'saved {"file": "\\\\nas\\share\\x.pcap"} then', ["nas", "share"], ["saved", ".pcap"],
      "path"),
     ("[PMKID] AA:BB:CC:DD:EE:FF 0a1b2c3d4e5f60718293a4b5c6d7e8f9", ["AA:BB", "0a1b2c3d"],
