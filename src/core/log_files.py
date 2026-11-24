@@ -4,7 +4,9 @@ The log is written to one file. When that file is full it is set aside under its
 number after it, one more than the highest there, and a new file is begun. No other file is
 renamed and none is removed. When there are as many files as are kept, the last of them takes
 one line that says so, and nothing more is written to a file until a person deletes one. The
-other handlers of the log, the console and the ring of recent lines, go on.
+other handlers of the log, the console and the ring of recent lines, go on. Once a file is
+deleted, the next line sets the full file aside and the log goes on, with a line that says how
+many lines were not written.
 """
 from __future__ import annotations
 
@@ -26,6 +28,11 @@ def full_words(files: int, file_bytes: int) -> str:
     size = f"{file_bytes // _MIB} MiB" if file_bytes % _MIB == 0 else f"{file_bytes} bytes"
     return (f"The log file is full: {files} files of {size} are kept. Nothing more is written "
             "to a file until one is deleted.")
+
+
+def _not_written_words(count: int) -> str:
+    lines = "1 line was" if count == 1 else f"{count} lines were"
+    return f"{lines} not written to a file while the log was full."
 
 
 def _number(name: str, base: str) -> Optional[int]:
@@ -66,6 +73,10 @@ class KeptLogHandler(logging.FileHandler):
                     self._put(self._said(full_words(self.files, self.file_bytes)))
                 self.not_written += 1
                 return
+            self.full = False
+            if self.not_written:
+                self._put(self._said(_not_written_words(self.not_written)))
+                self.not_written = 0
             self._put(text)
         except Exception:
             self.handleError(record)
