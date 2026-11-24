@@ -527,6 +527,19 @@ def _find_installer_binary(extract_dir: str) -> Optional[str]:
     return None
 
 
+def _checksum_for(assets: List[Dict], name: str, on_line: Line) -> Optional[str]:
+    """The SHA-256 the release's archive *name* has to have: the one in the release's
+    ``<name>.sha256`` file where it has one, else the owner's pin in CC_RAYHUNTER_SHA256 where it
+    is set, else None. Raises where the release's file cannot be read or holds no digest."""
+    sidecar = next((a for a in assets if a.get("name") == name + ".sha256"), None)
+    if sidecar:
+        return _http_get(sidecar["browser_download_url"]).decode("utf-8").split()[0].lower()
+    pinned = os.environ.get("CC_RAYHUNTER_SHA256", "").strip().lower()
+    if pinned:
+        on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
+    return pinned or None
+
+
 def install_rayhunter(on_line: Line, serial: Optional[str] = None,
                       admin_password: Optional[str] = None,
                       admin_ip: str = "192.168.1.1",
@@ -1090,17 +1103,8 @@ def provision_installer(on_line: Line, directory: Optional[str] = None) -> str:
     on_line("[rayhunter] " + str(tag) + ": " + name)
     zip_path = _download_to(
         _require_allowed_url(asset["browser_download_url"]), cache_dir(), name, on_line)
-    # Require a verified digest before extracting — the published .sha256 sidecar, or an owner-approved
-    # pin in CC_RAYHUNTER_SHA256. Never extract an unpinned download (fail-closed, as the docstring says).
-    sidecar = next((a for a in assets if a.get("name") == name + ".sha256"), None)
-    pinned = os.environ.get("CC_RAYHUNTER_SHA256", "").strip().lower()
-    if sidecar:
-        want = _http_get(
-            _require_allowed_url(sidecar["browser_download_url"])).decode("utf-8").split()[0].lower()
-    elif pinned:
-        want = pinned
-        on_line("[rayhunter] no .sha256 sidecar — using the CC_RAYHUNTER_SHA256 pinned digest")
-    else:
+    want = _checksum_for(assets, name, on_line)
+    if want is None:
         raise RuntimeError(
             "rayhunter release has no .sha256 sidecar and no CC_RAYHUNTER_SHA256 pin set — refusing to "
             "extract an unverified installer")
