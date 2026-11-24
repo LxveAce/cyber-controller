@@ -235,7 +235,7 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
     now = time.time()
     asked = _ASKING.get()
     kept = None if asked is None else _kept(address, now)
-    if kept is not None and 0 <= now - kept.given < asked.kept_younger_than:
+    if kept is not None and now - kept.given < asked.kept_younger_than:
         asked.answer = kept
         return kept
     try:
