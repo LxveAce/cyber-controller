@@ -87,6 +87,15 @@ def test_missing_dependency():
     ok(any("dfu-util" in s for s in r.inspect_next), "the missing tool name appears in inspect_next[]")
 
 
+def test_missing_dependency_points_at_the_firmware_list():
+    r = dr.explain_readiness(facts(status="connected", missing_dependency="dfu-util", health="alive"))
+    ok(not any("badge" in s.lower() for s in r.inspect_next), "no badges are left to point at")
+    eq(r.inspect_next[0],
+       "The firmware list says which tool each firmware needs and whether it was found "
+       "('dfu-util' here). CC does not bundle it.",
+       "the firmware list is where a person sees which tool is missing")
+
+
 def test_precedence_and_distinctness():
     # Unsupported outranks a missing dependency (a tool cannot fix a structural mismatch).
     eq(state_of(status="connected", driver_type="unsupported", missing_dependency="dfu-util"),
