@@ -50,12 +50,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     *audit* records the port. For sends include the channel, whether the message was direct
     and the outcome. For clears include the count removed. Never log the text or other node.
 
-    Each message kept, that came in or went out, goes to every page as ``mesh_message`` with its
-    port. A message that goes from a list at its limit to make room goes before it, as
-    ``mesh_message_dropped`` with the port, its ``id`` and how many of the port have ``dropped``
-    since the list was last cleared."""
-    store.on_dropped = lambda port, message_id, dropped: emit(
-        "mesh_message_dropped", {"port": port, "id": message_id, "dropped": dropped})
+    Use *emit* to send each kept incoming or outgoing message and its port to every page as
+    mesh_message. If a full list drops a message, send mesh_message_dropped with its port and id
+    first. The list response includes the drop count.
+    """
+    store.on_dropped = lambda port, message_id: emit(
+        "mesh_message_dropped", {"port": port, "id": message_id})
 
     def port_asked(value: Any, *, known: bool = True):
         """The port a request names, or the answer that says what is wrong with it. With

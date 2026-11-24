@@ -33,8 +33,10 @@ class MeshMessages:
 
     Anybody on the mesh can send, so a list at its limit keeps what is new and lets its oldest
     record go, by the order the records were kept, and counts what went. :attr:`on_dropped` is
-    told of each record that went, with its port, its id and the count of the port, after the
-    list has let go of its lock. A listener that fails changes nothing of what was kept."""
+    told of each record that went, with its port and its id, after the list has let go of its
+    lock. It is given no count: two threads can tell in the other order, and a clear can come
+    between, so only :meth:`messages` says the count. A listener that fails changes nothing of
+    what was kept."""
 
     def __init__(self, limit: int = 1000, clock: Callable[[], float] = time.time) -> None:
         self.limit = limit
@@ -42,7 +44,7 @@ class MeshMessages:
         self._lock = threading.Lock()
         self._ports: dict[str, _Port] = {}
         self._made = 0
-        self.on_dropped: Callable[[str, str, int], None] = lambda port, message_id, dropped: None
+        self.on_dropped: Callable[[str, str], None] = lambda port, message_id: None
 
     def heard(self, event: dict) -> dict | None:
         """Keep the message of a ``mesh.text`` event, as the hub publishes it. Gives the record,
@@ -110,10 +112,9 @@ class MeshMessages:
             self._made += 1
             record = {"id": str(self._made), **record, "at": int(self._clock())}
             held.records.append(record)
-            dropped = held.dropped
         if gone is not None:
             try:
-                self.on_dropped(record["port"], gone["id"], dropped)
+                self.on_dropped(record["port"], gone["id"])
             except Exception as failure:
                 # A send was written before it was kept: an error now would invite a second send.
                 log.warning("Telling of a message that went from the list of %s failed (%s)",
