@@ -853,6 +853,21 @@ def test_a_build_with_no_copy_kept_says_so(monkeypatch):
     assert [(build["name"], build["kept"]) for build in listed.builds] == [(RNODE_ZIP, "")]
 
 
+@pytest.mark.parametrize("deleted, kept", [(RNODE_APP, ""), (RNODE_ZIP, "1.86")],
+                         ids=["the member", "the archive"])
+def test_a_build_out_of_an_archive_is_kept_where_its_member_is(monkeypatch, deleted, kept):
+    """A flash that cannot ask GitHub takes the member a build names, never its archive."""
+    rnode_was_flashed_once(monkeypatch)
+    assert downloads.delete(deleted)
+    serve(monkeypatch, rnode_release("1.86"))
+
+    assert [(build["name"], build["kept"]) for build in a_picker().builds] == [(RNODE_ZIP, kept)]
+
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    outcome, _said = flash_rnode(monkeypatch)
+    assert outcome.ok is bool(kept), "a flash takes the copy the picker said is kept, or none"
+
+
 def test_a_copy_kept_of_another_firmware_is_not_the_builds(monkeypatch):
     rnode_was_flashed_once(monkeypatch)
     for name in (RNODE_ZIP, RNODE_APP):

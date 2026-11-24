@@ -1170,6 +1170,21 @@ class NotInTheArchive(ValueError):
     """An archive holds no member of the name asked for (``download_and_extract``)."""
 
 
+def _member_name(archive: str, member: str) -> str:
+    """The name the *member* taken out of the archive called *archive* is kept under."""
+    return _safe_cache_name(
+        f"{os.path.splitext(_safe_cache_name(archive))[0]}_{os.path.basename(member)}")
+
+
+def kept_name(variant: dict) -> str:
+    """The name the file of *variant* that a flash is handed is kept under
+    (``download_variant_image``): the member a build names out of its archive, and else the
+    build's own file. ``downloads.Refused`` for a name no file is kept under."""
+    if variant.get("zip_member"):
+        return _member_name(variant.get("zip_name") or variant["name"], variant["zip_member"])
+    return _safe_cache_name(variant["name"])
+
+
 def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
     """The one member of the archive at *zip_path* whose name ends in *ending*, as it is written.
     An archive that holds none, or more than one, is refused: the app takes one, and would not
@@ -1229,8 +1244,7 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
             if by_ending:
                 member = _the_member_ending_in(zip_path, asset_name, member)
         want = os.path.basename(member)
-        out_path = os.path.join(cache_dir,
-                                _safe_cache_name(f"{os.path.splitext(safe_zip)[0]}_{want}"))
+        out_path = os.path.join(cache_dir, _member_name(safe_zip, member))
         held.enter_context(_path_lock(out_path))
         if taken is not None:
             # Only the member is asked for: it is kept with a record of its own, and an

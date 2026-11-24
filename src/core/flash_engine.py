@@ -573,11 +573,15 @@ def _flashed_a_kept_copy(name: str, kept, not_asked: releases.NotAsked) -> str:
 
 def _kept_release(kept, build: dict) -> str:
     """The release of the copy of *build* among the *kept* downloads that a flash which cannot
-    ask GitHub would take by its record (``downloads.kept_for``), or "" where none is. Its bytes
-    are not hashed."""
+    ask GitHub would take: the file it is handed (``flash_core.kept_name``), by its record
+    (``downloads.kept_for``). "" where none is. Its bytes are not hashed."""
+    try:
+        name = flash_core.kept_name(build)
+    except flash_core.downloads.Refused:
+        return ""
     address = flash_core.downloads.Address.of(build)
-    return next((record.release for _name, record in kept
-                 if flash_core.downloads.kept_on(record) is not None
+    return next((record.release for kept_as, record in kept
+                 if kept_as == name and flash_core.downloads.kept_on(record) is not None
                  and flash_core.downloads.kept_for(record, address, address.said)), "")
 
 
