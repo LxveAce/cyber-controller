@@ -60,6 +60,24 @@ def test_the_hash_and_the_size_are_of_the_text_as_utf8(ring):
     assert made.size == len(data) > len(made.text)
 
 
+def test_a_note_over_four_thousand_characters_is_refused(ring):
+    assert "x" * 4000 in report("x" * 4000).text
+    with pytest.raises(ValueError, match="^too_long$"):
+        report("x" * 4001)
+
+
+def test_a_note_is_kept_as_typed_and_taken_through_the_redactor(ring):
+    note = "  Flashing failed.\n\n  Mail robin@example.org, log in C:\\Users\\robin\\cc.log  "
+    text = report(note).text
+    assert "  Flashing failed.\n\n  Mail <email>, log in ~\\cc.log  \n" in text
+    assert "robin" not in text
+
+
+@pytest.mark.parametrize("note", ["", " \n\t "])
+def test_an_empty_note_says_none_was_given(ring, note):
+    assert "## What happened\n(no description given)\n" in report(note).text
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)

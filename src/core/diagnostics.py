@@ -136,6 +136,10 @@ def redact(text: str) -> str:
 
 # ── Report assembly ──────────────────────────────────────────────────
 
+#: The most characters a person's note may have.
+NOTE_MOST = 4000
+
+
 @dataclass(frozen=True)
 class Report:
     """A diagnostics report, made once. ``text`` is what a person reads and what is saved;
@@ -154,10 +158,14 @@ class Report:
 def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
                  now: datetime | None = None) -> Report:
     """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
-    redactor finds taken out. It writes no file and sends nothing."""
+    redactor finds taken out. It writes no file and sends nothing. A note longer than
+    ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``."""
+    if len(note) > NOTE_MOST:
+        raise ValueError("too_long")
     made_at = now or datetime.now(timezone.utc)
     handler = get_ring_handler()
-    body = "\n".join(["## What happened", note, "", "## Log of this run",
+    body = "\n".join(["## What happened", note if note.strip() else "(no description given)",
+                      "", "## Log of this run",
                       *(handler.records() if handler else [])])
     redacted = redaction.redact(body, known)
     text = "\n".join(["Cyber Controller diagnostics report",
