@@ -120,6 +120,7 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi"))
     made.devices.add_device(Device(port="COM7", name="Marauder of Robin", connected=True))
     made.devices.add_device(Device(port="/dev/cu.usbserial-A50285BI", name="Spare board"))
+    made.devices.add_device(Device(port="COM9", name="Old board"))
     made.settings["uploads"]["wigle_token"] = f"  {WIGLE}  "
     monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
     monkeypatch.setenv("GH_TOKEN", GH)
@@ -130,11 +131,11 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     assert not_listed == ()
     assert sorted(known.secrets) == sorted([WIGLE, GITHUB, GH, "made-password-of-the-test"])
     assert sorted(known.network_names) == ["CafeWifi", "Earbuds", "HomeNet"]
-    assert sorted(known.device_names) == ["Marauder of Robin", "Spare board"]
+    assert sorted(known.device_names) == ["Marauder of Robin", "Old board", "Spare board"]
     assert known.user_names == ("operator-of-the-test",)
-    assert sorted(known.ports) == ["/dev/cu.usbserial-A50285BI", "COM7"]
+    assert sorted(known.ports) == ["/dev/cu.usbserial-A50285BI", "COM7", "COM9"]
     assert (known.computer_names, known.homes) == ((), ())
-    assert facts == {"ui": "web", "devices": 2, "connected": 1, "ports": 2}
+    assert facts == {"ui": "web", "devices": 3, "connected": 1, "ports": 3}
 
 
 def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
@@ -475,7 +476,7 @@ class Records:
 def test_a_download_is_written_in_the_activity_log_with_its_size_and_hash(rig, ring):
     records = Records()
     made = rig(audit=records)
-    got = made.make(note="a note of the test").get_json()
+    got = made.make(note="a note of the test, é").get_json()
     assert records.made == []
 
     given(made, got["id"])
