@@ -30,6 +30,7 @@ from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.ui.web import diagnostics_api
 from src.ui.web.app import create_app
+from tests.held_clock import HeldClock
 
 #: This computer, as the test has it.
 HERE = redaction.Known(user_names=("robin",), computer_names=("deskbox",),
@@ -441,10 +442,19 @@ def test_a_report_is_made_only_at_this_computer(rig, ring, how, headers, environ
     assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
 
 
-def test_making_reports_is_held_to_the_limit_on_requests(rig, ring):
-    made = rig()
+@pytest.fixture
+def limit_clock():
+    """The clock the limit on requests counts its window by, held still until the test moves
+    it. The app is made with it, and ``create_app`` hands it to ``RateLimiter``."""
+    return HeldClock()
+
+
+def test_making_reports_is_held_to_the_limit_on_requests(rig, ring, limit_clock):
+    made = rig(clock=limit_clock)
     answers = [made.make(logs="none").status_code for _ in range(61)]
     assert answers == [200] * 60 + [429]
+    limit_clock.now += 11
+    assert made.make(logs="none").status_code == 200
 
 
 # -- saving a report ----------------------------------------------------------------------------
