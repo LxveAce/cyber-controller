@@ -46,8 +46,9 @@ NO_RELEASE, REFUSED = "no release", "refused"
 #: The profile does not find its builds in what GitHub gave, or says no address to ask.
 PROFILE = "profile"
 CANNOT_BE_ASKED = frozenset((LIMIT, NO_NETWORK, SERVER))
-#: How long a limit holds that names no time: GitHub asks for a minute at least.
-_UNNAMED_WAIT_SECONDS = 60
+#: The least a limit holds: GitHub asks for a minute where it names no time, and a time it
+#: names can have gone by already on this computer's clock.
+_LEAST_WAIT_SECONDS = 60
 #: The longest a limit holds. GitHub counts its requests in an hour, so a time that is further
 #: away is none GitHub meant.
 _LONGEST_WAIT_SECONDS = 3600
@@ -148,16 +149,16 @@ def _seconds(text) -> Optional[int]:
 def _until(headers, now: float) -> float:
     """Until when GitHub asks not to be asked, by the headers of its refusal as its docs give
     them: ``Retry-After`` seconds, and ``X-RateLimit-Reset`` where none remain. Where it names
-    both, the later. Where it names neither, a minute."""
-    named = []
+    both, the later. It is a moment still to come: a minute from *now* where that is later, and
+    where it names neither."""
+    named = [now + _LEAST_WAIT_SECONDS]
     retry = _seconds(headers.get("Retry-After"))
     if retry is not None:
         named.append(now + retry)
     reset = _seconds(headers.get("X-RateLimit-Reset"))
     if headers.get("X-RateLimit-Remaining") == "0" and reset is not None:
         named.append(float(reset))
-    until = max(named) if named else now + _UNNAMED_WAIT_SECONDS
-    return min(until, now + _LONGEST_WAIT_SECONDS)
+    return min(max(named), now + _LONGEST_WAIT_SECONDS)
 
 
 def _refusal(status: int, headers, now: float) -> NotAsked:

@@ -101,10 +101,18 @@ LIMITED = "Without a GitHub token it allows 60 an hour."
     (429, {"Retry_After": "Wed, 21 Oct 2026 07:28:00 GMT"}, 60),
     (429, {"Retry_After": "1" * 11}, 60),
     (429, {"Retry_After": "soon"}, 60),
+    (429, {"Retry_After": 30}, 60),
+    (429, {"Retry_After": 0}, 60),
+    (403, {"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": int(NOW) - 30}, 60),
+    (403, {"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": int(NOW) + 30}, 60),
+    (429, {"Retry_After": "²"}, 60),
+    (429, {"Retry_After": "٣٠٠"}, 60),
 ], ids=["used up", "names in small letters", "429 used up", "secondary", "429 names no time",
         "used up and no reset", "the reset is later", "the wait is later",
         "a reset with requests left", "longer than an hour", "a date", "a number too long",
-        "a word"])
+        "a word", "a wait shorter than a minute", "no wait", "a reset gone by",
+        "a reset within the minute", "a sign that is a digit and no number",
+        "digits of another script"])
 def test_a_limit_holds_until_the_time_github_names(monkeypatch, clock, status, named, waits):
     refused = not_asked(monkeypatch, refusal(status, **named))
     assert refused.why == releases.LIMIT
@@ -207,6 +215,17 @@ def test_nothing_is_sent_to_github_while_a_limit_holds(monkeypatch, clock):
     clock.now += 1
     assert flash_core._github_latest(OTHER_API)[0] == "v2"
     assert github.asked == [API, OTHER_API]
+
+
+def test_a_limit_whose_reset_has_gone_by_holds_for_a_minute_from_now(monkeypatch, clock):
+    github = serve(monkeypatch, {API: refusal(403, X_RateLimit_Remaining=0,
+                                              X_RateLimit_Reset=int(NOW) - 30)})
+    with pytest.raises(releases.NotAsked):
+        flash_core._github_latest(API)
+    clock.now += 59
+    with pytest.raises(releases.NotAsked) as held:
+        flash_core._github_latest(API)
+    assert held.value.until == NOW + 60 and github.asked == [API]
 
 
 def test_a_limit_is_not_held_into_a_new_run(monkeypatch, clock):
