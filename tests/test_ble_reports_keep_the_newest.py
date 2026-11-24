@@ -141,6 +141,8 @@ def test_the_words_of_reports_that_went():
         "Since the list was last cleared, 1,234 older scan reports went from it while it was "
         "full.")
     assert target_ingest.reports_went({**went, "dropped": 0}) is None
+    assert target_ingest.reports_went({**went, "kept": 1200, "limit": 1200}).startswith(
+        "The list shows the 1,200 newest scan reports.")
 
 
 def test_one_report_is_removed_by_its_id_and_makes_room():
