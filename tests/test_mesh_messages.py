@@ -260,6 +260,32 @@ def test_clear_forgets_the_packets_that_went():
     assert store.heard(an_event(packet_id=2)) is not None
 
 
+def test_the_store_tells_of_each_message_that_went_with_its_port_id_and_the_count():
+    store = a_store(limit=2)
+    told: list = []
+
+    def tell(*what):
+        assert store._lock.acquire(blocking=False), "told while the list is locked"
+        store._lock.release()
+        told.append(what)
+
+    store.on_dropped = tell
+    made = [store.heard(an_event(packet_id=n)) for n in (1, 2, 3)]
+    store.heard(an_event(packet_id=9, port="COM-OTHER"))
+    store.delete(PORT, made[1]["id"])
+    store.heard(an_event(packet_id=4))
+    assert told == [(PORT, made[0]["id"], 1)]
+    store.heard(an_event(packet_id=5))
+    assert told == [(PORT, made[0]["id"], 1), (PORT, made[2]["id"], 2)]
+
+
+def test_a_store_that_nobody_listens_to_lets_messages_go_all_the_same():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    assert store.heard(an_event(packet_id=2)) is not None
+    assert store.messages(PORT)["dropped"] == 1
+
+
 def test_a_message_that_is_there_is_deleted_and_the_others_stay():
     store = a_store()
     first, second, third = (store.heard(an_event(packet_id=n)) for n in (1, 2, 3))

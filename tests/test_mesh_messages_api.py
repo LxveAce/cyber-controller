@@ -540,9 +540,36 @@ def test_a_message_that_comes_to_a_list_at_its_limit_is_kept_and_goes_out(rig):
     kept = rig.store.messages(PORT)
     assert [m["text"] for m in kept["messages"]] == ["second", "third"]
     assert kept["dropped"] == 1
-    assert [name for name, _ in mesh_events(rig)] == ["mesh_message"] * 3
+    assert [name for name, _ in mesh_events(rig)] == [
+        "mesh_message", "mesh_message", "mesh_message_dropped", "mesh_message"]
     newest = kept["messages"][-1]
     assert mesh_events(rig)[-1] == ("mesh_message", {"port": PORT, "message": newest})
+
+
+def test_a_message_that_goes_from_the_list_to_make_room_goes_out_as_an_event(rig):
+    conn = _plug(rig.hub, PORT)
+    rig.store.limit = 2
+    for n, text in enumerate(["first", "second", "third", "fourth"], start=1):
+        conn.feed(a_text(text, packet_id=n))
+    conn.feed(a_text("first", packet_id=1))           # a repeat of one that went: nothing
+    events = mesh_events(rig)
+    ids = [payload["message"]["id"] for name, payload in events if name == "mesh_message"]
+    assert [name for name, _ in events] == [
+        "mesh_message", "mesh_message", "mesh_message_dropped", "mesh_message",
+        "mesh_message_dropped", "mesh_message"]
+    assert events[2] == ("mesh_message_dropped", {"port": PORT, "id": ids[0], "dropped": 1})
+    assert events[4] == ("mesh_message_dropped", {"port": PORT, "id": ids[1], "dropped": 2})
+    assert [m["id"] for m in rig.store.messages(PORT)["messages"]] == ids[2:]
+
+
+def test_a_send_that_makes_room_says_which_message_went_before_it_goes_out(rig):
+    rig.ready()
+    rig.store.limit = 1
+    oldest = rig.store.heard(an_event(port=PORT, packet_id=1))
+    sent = rig.send(text="hello").get_json()["message"]
+    assert mesh_events(rig) == [
+        ("mesh_message_dropped", {"port": PORT, "id": oldest["id"], "dropped": 1}),
+        ("mesh_message", {"port": PORT, "message": sent})]
 
 
 def test_a_message_that_went_out_goes_out_as_an_event_and_a_refused_one_does_not(rig):
@@ -654,6 +681,7 @@ def test_no_answer_and_no_event_of_the_routes_holds_a_position_an_altitude_or_a_
                       a_keyed_channel(2, "Secret", 2)])
     row = next(r for r in rig.hub.mesh_snapshot(PORT)["nodes"] if r["num"] == 0x77)
     assert (row["latitude"], row["longitude"], row["altitude"]) == (40.7, -74.0, ALT)
+    rig.store.limit = 2                               # so that one message goes, and says so
     answers = []
 
     def got(response):
@@ -670,6 +698,7 @@ def test_no_answer_and_no_event_of_the_routes_holds_a_position_an_altitude_or_a_
     rig.writes.raises = None
     got(rig.send(text=""))
     got(rig.client.get("/api/mesh/messages", query_string={"port": PORT}))
+    assert "older one has gone" in answers[-1]
     first = rig.store.messages(PORT)["messages"][0]["id"]
     got(clear(rig, port=PORT))
     got(delete(rig, first))
@@ -677,7 +706,8 @@ def test_no_answer_and_no_event_of_the_routes_holds_a_position_an_altitude_or_a_
     got(clear(rig, port=PORT, confirm=True))
     got(rig.client.get("/api/mesh/messages", query_string={"port": PORT}))
     events = mesh_events(rig)
-    assert [name for name, _ in events] == ["mesh_message"] * 3
+    assert [name for name, _ in events] == [
+        "mesh_message", "mesh_message", "mesh_message_dropped", "mesh_message"]
     bodies = answers + [json.dumps(payload) for _name, payload in events]
     bodies.append(repr(rig.records.made))
     spellings = [form(raw) for raw in (b"" * 16, KEY) for form in (
