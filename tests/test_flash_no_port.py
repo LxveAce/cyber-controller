@@ -7,7 +7,10 @@ stood in for: no board, no port, no drive, no network.
 """
 from __future__ import annotations
 
+import shutil
+
 import pytest
+import serial
 
 from src.core import flash_backends, flash_core
 from src.core.flash_backends import BACKENDS
@@ -30,35 +33,55 @@ def rig(monkeypatch, tmp_path):
 
 
 class Handed:
-    """Every way a port can reach a tool: a command started, the board read by esptool, the
-    Realtek tool."""
+    """Every way a port can reach a tool or be opened: a command started, the board read by
+    esptool, the Realtek tool, pyserial's port, and the drive a file is copied to. Each is noted
+    for every backend, so a handler that reached one with the port it was named is seen."""
 
     def __init__(self, rig, monkeypatch, backend):
-        self.rig, self.read = rig, []
+        from src.core.backends import rtl8720_backend
+
+        self.rig, self.read, self.opened, self.copied = rig, [], [], []
         all_tools(rig)
         if backend in TAKEN:
             rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
         self.realtek = RealtekRig(rig, monkeypatch) if backend == "rtl8720" else None
+        if self.realtek is None:
+            monkeypatch.setattr(rtl8720_backend, "flash_ambd", self.realtek_tool)
         a_drive(rig, monkeypatch)
         monkeypatch.setattr(flash_core, "read_board", self.read_board)
+        monkeypatch.setattr(serial, "Serial", self.open_port)
+        monkeypatch.setattr(serial, "serial_for_url", self.open_port)
+        copy = shutil.copyfile
+        monkeypatch.setattr(shutil, "copyfile", lambda src, dst, **kw: self.copied.append(
+            str(dst)) or copy(src, dst, **kw))
 
     def read_board(self, port, on_line):
         self.read.append(port)
         return flash_core.Board(None, None, "no answer")
 
+    def realtek_tool(self, port, bundle, **options):
+        self.read.append(port)
+        return 1
+
+    def open_port(self, port=None, *args, **options):
+        self.opened.append(port)
+        raise serial.SerialException(f"could not open port {port!r}")
+
     def seen(self) -> list:
-        return [*self.rig.started, *self.read, *(self.realtek.flashed if self.realtek else [])]
+        return [*self.rig.started, *self.read, *(self.realtek.flashed if self.realtek else []),
+                *self.opened]
 
 
 STARTS_NO_TOOL = {"uf2", "adb", "sd", "sd-image"}
 
 
 def handler_run(handed, backend, port):
-    """What *backend*'s handler answered when it was handed *port*, and what reached its tools."""
-    before = len(handed.seen())
+    """What *backend*'s handler answered when it was handed *port*, what reached its tools or a
+    port, and where it copied a file."""
+    before, copies = len(handed.seen()), len(handed.copied)
     profile = FirmwareProfile(backend=backend, core_id="fw", chip="rp2040")
     outcome = FlashEngine()._backends[backend](port, profile, None)
-    return outcome, handed.seen()[before:]
+    return outcome, handed.seen()[before:], handed.copied[copies:]
 
 
 @pytest.mark.parametrize("backend", sorted(BACKENDS))
@@ -66,20 +89,23 @@ def test_what_a_backend_says_of_a_port_is_what_its_handler_does_with_one(rig, mo
                                                                          backend):
     handed = Handed(rig, monkeypatch, backend)
 
-    with_port, reached = handler_run(handed, backend, PORT)
-    with_none, reached_with_none = handler_run(handed, backend, "")
+    with_port, reached, copied = handler_run(handed, backend, PORT)
+    with_none, reached_with_none, copied_with_none = handler_run(handed, backend, "")
 
     # Each handler went as far as its tool: a UF2 copy has none and writes to the drive, the adb
     # and SD handlers start nothing at all, and esptool's board does not answer.
     assert bool(reached) is (backend not in STARTS_NO_TOOL), with_port
+    assert bool(copied) is (backend == "uf2"), copied
     assert with_port.ok is (backend not in {"esptool", "adb", "sd", "sd-image"}), with_port
 
-    given = [word for seen in reached for word in ([seen] if isinstance(seen, str) else seen)]
+    given = [str(word) for seen in [*reached, *copied]
+             for word in ([seen] if isinstance(seen, str) or seen is None else seen)]
     if BACKENDS[backend].port == "handed":
         assert PORT in given, reached
     else:
-        assert PORT not in given, reached
+        assert [word for word in given if PORT in word] == [], given
         assert with_port == with_none and len(reached) == len(reached_with_none)
+        assert copied == copied_with_none
 
 
 # -- a flash with no port is held under its tool ---------------------------------------------
