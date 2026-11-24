@@ -21,6 +21,8 @@ from src.protocols.stream_framer import StreamFramer
 class _Port:
     records: list[dict] = field(default_factory=list)  # oldest first, in the order they were kept
     dropped: int = 0  # records that went to make room, since the list was last cleared
+    # The packets whose record went, oldest first, so that a repeat is not taken for a new one.
+    went: dict[tuple, None] = field(default_factory=dict)
 
 
 class MeshMessages:
@@ -75,12 +77,14 @@ class MeshMessages:
             return False
 
     def clear(self, port: str) -> int:
-        """Remove every message of *port* and forget how many went. Gives the count removed."""
+        """Remove every message of *port* and forget how many went and which. Gives the count
+        removed."""
         with self._lock:
             held = self._ports.get(port)
             if held is None:
                 return 0
             removed, held.records, held.dropped = len(held.records), [], 0
+            held.went.clear()
             return removed
 
     def sent(self, port: str, **message) -> dict:
@@ -91,8 +95,12 @@ class MeshMessages:
 
     def _append_locked(self, port: _Port, record: dict) -> dict:
         if len(port.records) >= self.limit:
-            del port.records[0]
+            gone = port.records.pop(0)
             port.dropped += 1
+            if gone["direction"] == "in" and (packet := _packet(gone)) is not None:
+                port.went[packet] = None
+                if len(port.went) > self.limit:
+                    del port.went[next(iter(port.went))]
         self._made += 1
         record = {"id": str(self._made), **record, "at": int(self._clock())}
         port.records.append(record)
@@ -114,8 +122,8 @@ def _packet(record: dict) -> tuple | None:
 
 
 def _heard_before(port: _Port, packet: tuple | None) -> bool:
-    return packet is not None and any(
-        old["direction"] == "in" and _packet(old) == packet for old in port.records)
+    return packet is not None and (packet in port.went or any(
+        old["direction"] == "in" and _packet(old) == packet for old in port.records))
 
 
 _NOTHING_SENT = "Nothing was sent."
