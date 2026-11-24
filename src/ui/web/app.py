@@ -3105,8 +3105,9 @@ def create_app(
 
         results = []
         sent = 0
+        known = _known_ports(ports)
         for port in ports:
-            if not _known_port(port):
+            if port not in known:
                 results.append({"port": port, "error": "unknown/unregistered port"})
                 continue
             if flash_engine.is_port_busy(port):
