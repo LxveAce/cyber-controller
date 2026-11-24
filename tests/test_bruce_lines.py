@@ -294,3 +294,17 @@ def test_a_line_is_stripped_before_it_is_asked_whether_it_is_bruce():
     parser = BruceProtocol()
     for line in ("[CLI] Result: TRUE\r\n", "  Bruce v1.17", "# [CLI] Result: FALSE\n"):
         assert parser.identify(line), line
+
+
+def test_an_echo_inside_a_longer_line_is_plain_output():
+    for line in ("[3] SSID: COMMAND: factory_reset", "x COMMAND: help", "# x COMMAND: help"):
+        event = BruceProtocol().parse_line(line)
+        assert event.event_type == "info", line
+        assert "command" not in event.data
+
+
+def test_a_note_is_taken_back_by_the_line_as_it_was_written():
+    parser = BruceProtocol()
+    parser.note_command("help\r\n")
+    parser.forget_command("help\r\n")
+    assert "noted" not in parser.parse_line("COMMAND: help").data
