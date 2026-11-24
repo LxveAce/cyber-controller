@@ -434,14 +434,46 @@ def test_a_name_that_is_no_device_s_is_asked_of_the_system(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("path", ["\\\\.\\COM3", "//./COM3", "\\\\.\\pipe\\cc-log",
                                   "\\\\?\\GLOBALROOT\\Device\\Serial0", "\\\\?\\COM3",
-                                  "\\\\?\\UNC\\server\\share\\cc.log", "\\??\\COM3",
-                                  "\\??\\GLOBALROOT\\Device\\Serial0", "/??/C:/logs/cc.log"])
+                                  "\\??\\COM3", "\\??\\GLOBALROOT\\Device\\Serial0",
+                                  "/??/C:/logs/cc.log"])
 def test_a_path_in_windows_space_of_devices_is_not_read_and_nothing_is_asked_of_it(
         monkeypatch, path):
     asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
     text = of_the_log_file(monkeypatch, path)
     assert text.endswith(DEVICE)
     assert asked == [] and "pipe" not in text and "Serial0" not in text
+
+
+ELSEWHERE = ("## End of the log file\nThe log file is on another computer, so it was not read.\n")
+
+
+def no_network(*_args, **_kwargs):
+    raise AssertionError("the network was asked")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="two slashes and a host name another computer on "
+                                            "Windows alone")
+@pytest.mark.parametrize("path", ["\\\\server\\share\\cc.log", "//server/share/cc.log",
+                                  "\\\\192.168.1.40\\logs\\cc.log",
+                                  "\\\\?\\UNC\\server\\share\\cc.log", "//?/unc/nas/cc.log",
+                                  "\\\\server\\share\\COM3"])
+def test_a_log_file_on_another_computer_is_not_read_and_nothing_is_asked_of_the_network(
+        monkeypatch, path):
+    # A host that is gone can keep a question about the file waiting, and with the handler held
+    # every thread that logs would wait with it.
+    monkeypatch.setattr("socket.getaddrinfo", no_network)
+    asked = asked_of(monkeypatch, path, AssertionError("the system was asked"))
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(ELSEWHERE)
+    assert asked == [] and "server" not in text and "192.168" not in text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows two slashes and a host are another computer")
+def test_on_linux_and_macos_a_path_that_begins_with_two_slashes_is_asked_of_the_system(
+        monkeypatch):
+    path = "//server/share/cc.log"
+    asked = asked_of(monkeypatch, path, stat.S_IFDIR | 0o755)
+    assert of_the_log_file(monkeypatch, path).endswith(NOT_PLAIN) and asked == [path]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the name of a device is a path of its own on Windows")
