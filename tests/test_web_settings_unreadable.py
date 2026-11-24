@@ -277,3 +277,22 @@ def test_the_ruview_address_saved_after_the_file_was_set_aside_says_nothing_is_w
     assert answer.status_code == 200
     assert answer.get_json() == {"url": URL, "token_set": True}
     assert on_disk(path)["ruview"] == {"url": URL, "token": "abc"}
+
+
+def test_the_ruview_address_and_token_saved_while_the_file_is_refused_hold_for_the_run(client,
+                                                                                      refused):
+    answer = client.post("/api/ruview/config", json={"url": URL, "token": "abc"}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {"url": URL, "token_set": True, "problem": HELD}
+    assert S.load_settings()["ruview"] == {"url": URL, "token": "abc"}
+    untouched(refused)
+
+
+def test_the_nmap_path_cleared_while_the_file_is_refused_holds_for_the_run(local, refused):
+    answer = local.post("/api/recon/engines/nmap", json={"path": ""}, headers=TOKEN)
+
+    assert answer.status_code == 200
+    assert answer.get_json() == {**NoRecon().engines(""), "problem": HELD}
+    assert S.load_settings()["recon"]["nmap_path"] == ""
+    untouched(refused)
