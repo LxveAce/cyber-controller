@@ -136,6 +136,15 @@ def _is_station(mac: str) -> bool:
     return not int(mac[:2], 16) & 1
 
 
+def _info_number(words: list[str]) -> int | None:
+    """The n of an `info -a <n>` command, or None. The board takes the word after the first
+    ``-a`` (CommandLine.cpp:1768-1774)."""
+    if words[:1] != ["info"] or "-a" not in words:
+        return None
+    number = words[words.index("-a") + 1:][:1]
+    return int(number[0]) if number and number[0].isascii() and number[0].isdigit() else None
+
+
 class MarauderProtocol(BaseProtocol):
     """Parser and command formatter for ESP32 Marauder firmware.
 
@@ -180,6 +189,8 @@ class MarauderProtocol(BaseProtocol):
         # A `list -c` listing is being read, and the heading it is under: (number, name).
         self._listing = False
         self._station_list: tuple[int, str] | None = None
+        # The number of an `info -a <n>` whose answer is being read, until the next echo.
+        self._answer: int | None = None
 
     def note_command(self, command: str) -> None:
         """The host is about to write *command* to the board.
@@ -347,6 +358,7 @@ class MarauderProtocol(BaseProtocol):
             self._ip_listing = self._echo == "list -i"
             self._station_list = None
             words = self._echo.split()
+            self._answer = _info_number(words)
             self._stop_lines = _STOP_WITHIN_LINES if words[:1] == ["stopscan"] else 0
             # RunClearAPs empties the list, and a reboot loses it (WiFiScan.cpp:4442).
             if words[:1] == ["clearlist"] and "-a" in words[1:]:
@@ -452,6 +464,22 @@ class MarauderProtocol(BaseProtocol):
         if progress and 1 <= int(progress.group(2)) <= _MAX_PORT:
             return ParsedEvent(event_type="net_progress", raw=line, data={
                 "ip": progress.group(1), "port": int(progress.group(2))})
+        return None
+
+    def _info_line(self, line: str) -> ParsedEvent | None:
+        """The answer to `info -a <n>`: the name, the address, the channel and more, each on a
+        line of its own (WiFiScan.cpp:4880-4910). Each address and channel line is given with n,
+        a second one too: the board prints one, and a name can print more."""
+        if self._answer is None:
+            return None
+        address = _RE_AP_BSSID.match(line)
+        if address:
+            return ParsedEvent(event_type="ap_info", raw=line, data={
+                "index": self._answer, "bssid": address.group(1).lower()})
+        channel = _RE_AP_CH.match(line)
+        if channel:
+            return ParsedEvent(event_type="ap_info", raw=line, data={
+                "index": self._answer, "channel": int(channel.group(1))})
         return None
 
     def _station_list_line(self, line: str) -> ParsedEvent | None:
@@ -583,8 +611,8 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        for read in (self._station_list_line, self._ip_list_line, self._net_line,
-                     self._firmware_row):
+        for read in (self._info_line, self._station_list_line, self._ip_list_line,
+                     self._net_line, self._firmware_row):
             event = read(line)
             if event is not None:
                 return event

@@ -345,3 +345,82 @@ def test_the_multi_line_form_gives_a_network_with_no_number():
     assert events[-1].data == {"ssid": "x", "bssid": "02:00:00:00:00:01", "rssi": -50,
                                "channel": 6}
     assert given(parse(parser, read(printed(A, "Home")))) == [0], "and it took no place"
+
+
+# ── the answer to info -a <n> ─────────────────────────────────────────
+
+def info_answer(name: str, bssid: str = "02:00:00:00:00:01") -> str:
+    """What `info -a <n>` prints for the network at n (WiFiScan.cpp:4880-4910): each field on a
+    line of its own, the name as the board keeps it and the address in upper case (macToString)."""
+    return (f"   ESSID: {name}\r\n   BSSID: {bssid.upper()}\r\n Channel: 6\r\n    RSSI: -50\r\n"
+            "  Frames: 0\r\nStations: 0\r\n   Brand: \r\nComplete EAPOL: FALSE\r\n"
+            "Security: WPA2\r\n")
+
+
+def asked(parser, number: int, *texts: str):
+    """The app sends `info -a <number>`, the board echoes it (CommandLine.cpp:270) and answers."""
+    parser.note_command(f"info -a {number}")
+    return parse(parser, read(f"#info -a {number}\r\n", *texts))
+
+
+def answers(events):
+    return [event.data for event in events if event.event_type == "ap_info"]
+
+
+def test_the_answer_to_info_gives_the_address_and_channel_of_the_number_asked():
+    parser = scanning()
+
+    events = asked(parser, 3, info_answer("x"))
+
+    assert answers(events) == [{"index": 3, "bssid": "02:00:00:00:00:01"},
+                               {"index": 3, "channel": 6}]
+    assert [event.event_type for event in events if event.event_type != "info"] == [
+        "ap_info", "ap_info"]
+    assert all("index" not in event.data for event in events if event.event_type != "ap_info")
+
+
+def test_every_address_line_of_the_answer_is_given():
+    # The board prints one. A second can only have come from the name.
+    events = asked(scanning(), 3, info_answer("x\n   BSSID: 02:00:00:00:00:09"))
+
+    assert [data.get("bssid") for data in answers(events) if "bssid" in data] == [
+        "02:00:00:00:00:09", "02:00:00:00:00:01"]
+    assert "ap_found" not in [event.event_type for event in events]
+
+
+def test_the_answer_changes_no_number_and_a_scan_row_inside_it_is_read_as_one():
+    parser = scanning()
+    parse(parser, read(printed(A, "Home")))
+
+    events = asked(parser, 0, info_answer("Home", A), printed(B, "Lab"))
+
+    assert given(events) == [1]
+    assert parser.numbers_not_sure() == ""
+
+
+def test_the_answer_ends_at_the_next_echo():
+    parser = scanning()
+    asked(parser, 3, info_answer("x"))
+    parser.note_command("list -a")
+
+    events = parse(parser, ["#list -a", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
+
+    assert answers(events) == []
+
+
+def test_an_info_the_app_did_not_send_is_no_answer():
+    parser = scanning()
+
+    events = parse(parser, read("#info -a 3\r\n", info_answer("x")))
+
+    assert answers(events) == []
+    assert all("index" not in event.data for event in events)
+
+
+def test_info_without_a_number_is_no_answer_about_a_network():
+    parser = scanning()
+    parser.note_command("info")
+
+    events = parse(parser, ["#info", "BSSID: 02:00:00:00:00:01", "Channel: 6"])
+
+    assert answers(events) == []
