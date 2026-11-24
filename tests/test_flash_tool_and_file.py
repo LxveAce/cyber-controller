@@ -809,10 +809,8 @@ RAYHUNTER_ELSEWHERE = refused(
     "Dashboard, not from the firmware list.")
 
 
-@pytest.mark.parametrize("adb", ["/usr/bin/adb", None], ids=["adb here", "no adb"])
 def test_rayhunter_from_the_firmware_list_starts_nothing_and_says_where_it_is_installed(
-        rig, monkeypatch, adb):
-    rig.programs["adb"] = adb
+        rig, monkeypatch):
     the_adb_install_fails_the_test(monkeypatch)
 
     outcome = rig.flash("adb", core_id="rayhunter")
@@ -830,6 +828,40 @@ def test_the_shipped_rayhunter_profile_starts_nothing(monkeypatch):
     outcome = FlashEngine().flash_outcome(PORT, profile, lambda _pct, msg: said.append(msg))
 
     assert outcome == RAYHUNTER_ELSEWHERE and said == [outcome.message]
+
+
+def no_program_is_looked_for_and_no_folder_made(rig, monkeypatch):
+    """Every way the engine has to look for a program fails the test, and the app's own folder,
+    where every download, tool and kept file goes, is a folder of the test's own. The rig's
+    download folder is the test's folder too. Gives a check that both are as they were."""
+    from src.core import flash_backends
+
+    home = rig.tmp / "home"
+    home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("CC_TOOLS_DIR", str(home / ".cyber-controller" / "tools"))
+    monkeypatch.setattr(flash_engine.shutil, "which",
+                        lambda *_a, **_k: pytest.fail("shutil.which was called"))
+    monkeypatch.setattr(flash_backends, "program",
+                        lambda *_a, **_k: pytest.fail("flash_backends.program was called"))
+    return lambda: os.listdir(rig.tmp) == ["home"] and os.listdir(home) == []
+
+
+@pytest.mark.parametrize("backend, profile", [
+    ("adb", {"core_id": "rayhunter"}), ("adb", {"core_id": "not-rayhunter"}),
+    ("sd", {"id": "pwnagotchi"}), ("sd-image", {"id": "kali_arm"}), ("sd", {"id": "raspyjack"})],
+    ids=["rayhunter", "another adb firmware", "pwnagotchi", "kali arm", "raspyjack"])
+def test_a_handler_that_starts_nothing_looks_for_no_program_and_makes_no_folder(
+        rig, monkeypatch, backend, profile):
+    the_adb_install_fails_the_test(monkeypatch)
+    the_sd_writer_fails_the_test(monkeypatch)
+    as_it_was = no_program_is_looked_for_and_no_folder_made(rig, monkeypatch)
+
+    outcome = rig.flash(backend, **profile)
+
+    assert outcome.wrote is False and outcome.message.startswith("Nothing was written. ")
+    assert as_it_was() and rig.nothing_happened()
 
 
 def test_another_firmware_on_the_adb_backend_starts_nothing_and_says_the_list_s_reason(
