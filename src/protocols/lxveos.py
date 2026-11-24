@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
@@ -56,11 +57,6 @@ _RE_ARM_ARMED = re.compile(
     r"\(also auto-disarms after inactivity\)\."
     r"|" + _GATE_LOG + r"ARMED" + _DASH + r"offensive TX permitted until disarm/timeout"
     + _LOG_END + r")$")
-
-# What the board logs once a boot, when its console starts (lxveos_cli.c:84-85, :2941-2948). Its
-# gate starts SAFE (lxveos_arm.c:19), and nothing it ran before goes on.
-_RE_STARTED = re.compile(r"^(?:\x1b\[[0-9;]*m)?I \([^)]*\) lxveos_cli: LxveOS ready on '[^']*' "
-                         r"\(ui: [^,)]*, boot #\d{1,10}\)\." + _LOG_END + r"$")
 
 # The attacks that go on after their command, by the lines that start and stop them (lxveos_cli.c
 # cmd_evilportal and cmd_badble). A disarm does not end them. The karma access point is the evil
@@ -106,6 +102,8 @@ class _Asked:
     line: str
     at: float
     gate: bool
+    #: What it stops.
+    stops: frozenset
     #: The board had printed nothing for ``QUIET_S`` before it, or it came in a run of questions
     #: that began so.
     quiet: bool
@@ -260,7 +258,7 @@ class LxveOSProtocol(BaseProtocol):
             self._run_until = now + ANSWER_WAIT_S if quiet else None
             newly = stops - self._stopped
             self._stopped |= newly
-            self._asked.append(_Asked(command, now, gate, quiet, self._stopped, newly))
+            self._asked.append(_Asked(command, now, gate, stops, quiet, self._stopped, newly))
 
     def forget_command(self, command: str) -> None:
         """Take back the newest note of *command*: it was not written after all."""
@@ -271,14 +269,14 @@ class LxveOSProtocol(BaseProtocol):
                     self._stopped -= self._asked.pop(at).newly
                     return
 
-    def _answer(self, now: float) -> dict | None:
-        """What the parser knows of a word about the gate read at *now*, as the answer to the
-        newest question about the gate still within its wait: ``printing`` when the board had
-        printed within ``QUIET_S`` before it, and ``stopped``, what the app's stops on this
+    def _answer(self, now: float, asks: Callable[[_Asked], bool]) -> dict | None:
+        """What the parser knows of a line read at *now*, as the answer to the newest question
+        still within its wait that *asks* it: ``printing`` when the board had printed within
+        ``QUIET_S`` before the question, and ``stopped``, what the app's stops on this
         connection had ended by then and that was not seen to start since. ``None`` when no
-        question about the gate waits for its answer."""
+        such question waits for its answer."""
         self._asked = [asked for asked in self._asked if now - asked.at <= ANSWER_WAIT_S]
-        asked = next((asked for asked in reversed(self._asked) if asked.gate), None)
+        asked = next((asked for asked in reversed(self._asked) if asks(asked)), None)
         if asked is None:
             return None
         answer: dict = {}
@@ -289,17 +287,30 @@ class LxveOSProtocol(BaseProtocol):
             answer["stopped"] = sorted(stopped)
         return answer
 
+    def _mark(self, ev: ParsedEvent, now: float) -> None:
+        """Mark *ev*, a line that says the gate's state or that something stopped, as the
+        answer to the app's question that asks it. A start takes what started out of what the
+        app's stops ended."""
+        if ev.event_type == "attack_seen" and "started" in ev.data:
+            self._stopped -= {ev.data["started"]}
+            return
+        if ev.event_type == "attack_seen":
+            stopped = frozenset(ev.data["stopped"])
+            answer = self._answer(now, lambda asked: asked.stops == stopped)
+        elif ev.event_type == "arm_state" or (ev.event_type == "device_info"
+                                              and "arm" in ev.data):
+            answer = self._answer(now, lambda asked: asked.gate)
+        else:
+            return
+        if answer is not None:
+            ev.data["answer"] = answer
+
     def parse_line(self, line: str) -> ParsedEvent | None:
         ev = self._read(line)
         now = time.monotonic()
         with self._asked_lock:
-            if ev is not None and (ev.event_type == "arm_state"
-                                   or (ev.event_type == "device_info" and "arm" in ev.data)):
-                answer = self._answer(now)
-                if answer is not None:
-                    ev.data["answer"] = answer
-            elif ev is not None and ev.event_type == "attack_seen":
-                self._stopped -= {ev.data.get("started")}
+            if ev is not None:
+                self._mark(ev, now)
             self._heard_at = now
         return ev
 
@@ -356,8 +367,6 @@ class LxveOSProtocol(BaseProtocol):
         for rule, seen in _ATTACK_LINES:
             if rule.match(line):
                 return ParsedEvent("attack_seen", dict(seen), line)
-        if _RE_STARTED.match(line):
-            return ParsedEvent("board_started", {}, line)
 
         return ParsedEvent(event_type="info", data={"message": line}, raw=line)
 
