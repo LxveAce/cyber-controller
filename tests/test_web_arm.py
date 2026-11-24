@@ -652,6 +652,69 @@ def test_a_board_whose_connection_ended_is_not_named(ws, waits):
     assert (state["armed"], state["armed_boards"]) == (False, [])
 
 
+PORTAL_UP = ('evil-portal up: OPEN AP "MyNet" — captive login at http://192.168.4.1/  (armed)')
+KEYBOARD_UP = ('badble: advertising as BLE keyboard "LxveOS-KB" — pair a target within 60s to '
+               'inject (armed)')
+
+
+def test_an_attack_seen_start_and_not_stop_keeps_the_lamp_armed_after_a_disarm(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+
+    state = safety(ws)
+    view = arm_state(ws).get_json()
+
+    assert state["armed_boards"] == []
+    assert state["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert state["armed"] is True
+    assert view["state"] == "safe"
+    assert view["words"].endswith(
+        "The app saw the evil portal start and has not seen it stop.")
+
+
+def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+    board.emit("evil-portal stopped (2 credential(s) captured)")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["still_running"]) == (False, [])
+    assert "start" not in arm_state(ws).get_json()["words"]
+
+
+def test_each_board_with_attacks_still_running_is_named_with_them(ws, waits):
+    com7, com8 = ws.lxveos("COM7"), ws.lxveos("COM8")
+    ws.lxveos("COM9")
+    ws.start()
+    com7.emit(KEYBOARD_UP)
+    com7.emit(PORTAL_UP)
+    com8.emit(PORTAL_UP)
+
+    assert safety(ws)["still_running"] == [
+        {"port": "COM7", "what": ["the BLE keyboard", "the evil portal"]},
+        {"port": "COM8", "what": ["the evil portal"]}]
+
+
+def test_a_board_whose_connection_ended_is_not_named_as_still_running(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PORTAL_UP)
+    ws.dm.close_connection("COM7", owner="web")
+
+    state = safety(ws)
+
+    assert (state["armed"], state["still_running"]) == (False, [])
+
+
 # -- an attack sent keeps the board armed -----------------------------------------------------
 
 def test_an_attack_sent_to_an_armed_board_is_kept_as_its_last(ws, waits):

@@ -3099,10 +3099,11 @@ def create_app(
     @requires_auth
     def api_safety_state():
         """What the SAFE lamp and the unlock panel show. ``armed`` is true while an enabled rule
-        can send a dangerous command on its own, or a connected board says it is armed.
-        ``armed_boards`` lists the connected boards that say they are armed or wait for their arm
-        code. ``gates`` lists the boards waiting at a Dead Man's Switch prompt, with what each
-        printed."""
+        can send a dangerous command on its own, a connected board says it is armed, or the app
+        saw an attack start on a connected board and not stop. ``armed_boards`` lists the
+        connected boards that say they are armed or wait for their arm code, ``still_running``
+        those attacks, which a disarm does not end. ``gates`` lists the boards waiting at a Dead
+        Man's Switch prompt, with what each printed."""
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3110,9 +3111,12 @@ def create_app(
         said = [(d.port, arm_gate.view(d, now)) for d in device_manager.list_connected()]
         armed_boards = [{"port": port, "state": view["state"], "age_s": view["age_s"]}
                         for port, view in said if view["state"] in ("armed", "pending")]
-        armed = bool(armed_rules) or any(b["state"] == "armed" for b in armed_boards)
+        still_running = [{"port": port, "what": view["seen_running"]}
+                         for port, view in said if view["seen_running"]]
+        armed = (bool(armed_rules) or any(b["state"] == "armed" for b in armed_boards)
+                 or bool(still_running))
         return jsonify({"armed": armed, "armed_rules": armed_rules, "gates": gates,
-                        "armed_boards": armed_boards})
+                        "armed_boards": armed_boards, "still_running": still_running})
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
