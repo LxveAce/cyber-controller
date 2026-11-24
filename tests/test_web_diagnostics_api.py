@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from pathlib import Path
 
+import conftest
 import pytest
 
 pytest.importorskip("flask")
@@ -480,3 +482,73 @@ def test_a_report_that_is_gone_or_refused_writes_nothing_in_the_activity_log(rig
     given(made, "0" * 32)
     given(made, got["id"], environ_base=ELSEWHERE)
     assert records.made == []
+
+
+# -- nothing else -------------------------------------------------------------------------------
+
+def files_under(*folders):
+    return {(str(path), path.stat().st_size, path.stat().st_mtime_ns)
+            for folder in folders for path in Path(folder).rglob("*") if path.is_file()}
+
+
+def test_neither_route_writes_a_file(rig, ring, tmp_path, monkeypatch):
+    made = rig()
+    made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
+    log_file = tmp_path / "cyber-controller.log"
+    log_file.write_text("2026-11-23 14:05:09,000 INFO cc: a line of the file\n", "utf-8")
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(log_file), logging.Handler()))
+    before = files_under(conftest.TEST_HOME, tmp_path)
+
+    for logs in ("this_run", "log_file", "none"):
+        got = made.make(note="it broke on COM7", logs=logs).get_json()
+        assert given(made, got["id"]).status_code == 200
+
+    assert files_under(conftest.TEST_HOME, tmp_path) == before
+
+
+def test_no_issue_address_with_the_report_in_it_is_made(rig, ring, monkeypatch):
+    monkeypatch.setattr(diagnostics, "github_issue_url", broken)
+    made = rig()
+    got = made.make(note="it broke").get_json()
+    assert given(made, got["id"]).status_code == 200
+    assert "?" not in got["send_to"]
+
+
+def test_nothing_the_app_hands_over_is_in_a_log_line_or_an_answer(rig, ring, monkeypatch,
+                                                                    caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
+    monkeypatch.setenv("GH_TOKEN", GH)
+    made = rig()
+    made.settings["uploads"]["wigle_token"] = WIGLE
+    made.creds.generated_password = "made-password-of-the-test"
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi"))
+    made.devices.add_device(Device(port="COM7", name="Marauder of Robin", connected=True))
+    handed = [WIGLE, GITHUB, GH, "made-password-of-the-test", "HomeNet", "CafeWifi",
+              "Marauder of Robin", "COM7"]
+    everything = " ".join(handed)
+    logged(ring, f"a record that holds {everything}")
+    caplog.clear()
+
+    answers = [made.make(note=f"it broke: {everything}", logs=logs) for logs in
+               ("this_run", "log_file", "none")]
+    answers += [given(made, answer.get_json()["id"]) for answer in answers]
+    answers += [made.make(note="x" * 4001 + everything), made.make(note=everything, logs="all"),
+                given(made, "0" * 32),
+                made.make(note=everything, environ_base=ELSEWHERE),
+                given(made, answers[0].get_json()["id"], environ_base=ELSEWHERE)]
+
+    assert [answer.status_code for answer in answers] == [200] * 6 + [400, 400, 404, 403, 403]
+    said = [answer.get_data(as_text=True) for answer in answers]
+    said += [record.getMessage() for record in caplog.records]
+    said += [record.exc_text or "" for record in caplog.records]
+    assert [value for value in handed if any(value in text for text in said)] == []
+
+
+def test_a_source_whose_error_names_what_it_holds_is_not_logged(rig, ring, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(TargetPool, "all", broken)
+    answer = rig().make(note="it broke")
+    assert answer.status_code == 200
+    assert "HomeNet" not in caplog.text
