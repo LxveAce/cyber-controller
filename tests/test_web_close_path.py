@@ -129,10 +129,10 @@ def wait_until(condition, seconds=5.0):
 
 
 def start_crack(live, tmp_path, engine, expect=202):
-    capture, wordlist = tmp_path / "capture.pcap", tmp_path / "words.txt"
-    capture.write_bytes(b"inert capture")
+    wordlist = tmp_path / "words.txt"
     wordlist.write_text("password1\n", encoding="utf-8")
-    record = CaptureRecord(bssid="fc:69:0c:15:82:64", ssid="netbyte", pcap_path=str(capture))
+    line = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+    record = CaptureRecord(bssid="fc:69:0c:15:82:64", ssid="netbyte", hc22000_line=line)
     live.app.config["cc_hub"].captures.add(record)
     response = live.post("/api/crack/run", {"consent": True, "capture_key": record.key,
                                             "wordlist": str(wordlist), "engine": engine})

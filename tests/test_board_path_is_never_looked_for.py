@@ -99,16 +99,24 @@ class _Port:
             reader(line)
 
 
+#: A PMKID line as the cracker reads it, for the network of BSSID.
+LINE = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+#: What the board's lines are read as: a handshake, a handshake with an inline line, and a line
+#: naming the share as where the board wrote the capture before it.
+EVENTS = {
+    "handshake": ParsedEvent(event_type="handshake_captured", data={"bssid": BSSID},
+                             raw="handshake"),
+    "inline": ParsedEvent(event_type="handshake_captured",
+                          data={"bssid": BSSID, "line": LINE, "kind": "pmkid"}, raw="inline"),
+    "saved": ParsedEvent(event_type="pcap_saved", data={"path": BOARD_PATH},
+                         raw="PCAP saved to " + BOARD_PATH),
+}
+
+
 def _ingested(store: CaptureStore, *lines: str) -> CaptureStore:
-    """Feed the lines through the ingestor: a handshake line, and a line naming the share."""
-    events = {
-        "handshake": ParsedEvent(event_type="handshake_captured", data={"bssid": BSSID},
-                                 raw="handshake"),
-        "saved": ParsedEvent(event_type="pcap_saved", data={"path": BOARD_PATH},
-                             raw="PCAP saved to " + BOARD_PATH),
-    }
+    """Feed the lines, by their names in EVENTS, through the ingestor."""
     port = _Port()
-    TargetIngestor(TargetPool(EventBus()), captures=store).attach(port, _Board(events))
+    TargetIngestor(TargetPool(EventBus()), captures=store).attach(port, _Board(EVENTS))
     for line in lines:
         port.feed(line)
     return store
@@ -143,4 +151,79 @@ def test_a_capture_whose_board_named_a_share_is_listed_as_not_crackable(share_ca
     assert answer.status_code == 200
     assert [row["crackable"] for row in answer.get_json()["captures"]] == [False]
     assert HOST not in json.dumps(answer.get_json())
+    assert share_calls == []
+
+
+REFUSED = ("this capture has no local .pcap and no crackable inline PMKID — "
+           "retrieve its capture file first")
+ENGINES = ("native", "aircrack", "hashcat")
+
+
+def _crack(client, store: CaptureStore, wordlist, engine: str):
+    return client.post("/api/crack/run", headers=TOKEN, json={
+        "consent": True, "capture_key": store.all()[0].key, "wordlist": str(wordlist),
+        "engine": engine})
+
+
+@pytest.fixture
+def wordlist(tmp_path):
+    words = tmp_path / "words.txt"
+    words.write_text("made-up-for-a-test\n", encoding="utf-8")
+    return words
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("lines", [AFTER_A_HANDSHAKE, ON_ITS_OWN],
+                         ids=["after a handshake", "on its own"])
+def test_a_crack_of_a_capture_whose_board_named_a_share_is_refused_in_the_same_words(
+        share_calls, wordlist, lines, engine):
+    store = _ingested(CaptureStore(), *lines)
+    client, socketio = _client(store)
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append(work)
+
+    answer = _crack(client, store, wordlist, engine)
+
+    assert (answer.status_code, answer.get_json()) == (400, {"error": REFUSED})
+    assert started == []
+    assert share_calls == []
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_capture_with_an_inline_line_is_crackable_and_cracked_from_that_line(
+        share_calls, wordlist, monkeypatch, engine):
+    from src.core import crack_pipeline
+
+    store = _ingested(CaptureStore(), "handshake", "saved", "inline", "saved")
+    inline = store.get("pmkid:" + BSSID.lower())
+    assert (inline.hc22000_line, inline.pcap_path) == (LINE, BOARD_PATH)
+    client, socketio = _client(store)
+    socketio.emit = lambda *_args, **_kwargs: None
+    handed: list[tuple[str, str]] = []
+
+    def engine_given(name):
+        def run(capture, *_args, **_kwargs):
+            with open(capture, encoding="utf-8") as given:
+                handed.append((name, given.read().strip()))
+            return crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")
+        return run
+
+    for name in ("run_native", "run_aircrack", "run_hashcat", "convert_capture"):
+        monkeypatch.setattr(crack_pipeline, name, engine_given(name))
+    monkeypatch.setattr(crack_pipeline, "detect_tools", lambda: {})
+    started: list = []
+    socketio.start_background_task = lambda work, *args: started.append((work, args))
+
+    listed = client.get("/api/captures").get_json()["captures"]
+    answer = client.post("/api/crack/run", headers=TOKEN, json={
+        "consent": True, "capture_key": inline.key, "wordlist": str(wordlist),
+        "engine": engine})
+    for work, args in started:
+        work(*args)
+
+    assert {row["key"]: row["crackable"] for row in listed} == {
+        inline.key: True, "eapol:" + BSSID.lower(): False}
+    assert answer.status_code == 202
+    assert handed == [({"native": "run_native", "aircrack": "run_aircrack",
+                        "hashcat": "run_hashcat"}[engine], LINE)]
     assert share_calls == []

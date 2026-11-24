@@ -1914,30 +1914,26 @@ def create_app(
             crack_pipeline.validate_wordlist(wordlist)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        # Materialize a crackable input: a retrieved local .pcap, else the inline hc22000 (PMKID) line.
-        tmp_hc = ""
-        if rec.pcap_path and os.path.isfile(rec.pcap_path):
-            capture_path = rec.pcap_path
-        else:
-            hashline = crack_pipeline.hashline_from_capture(rec)
-            if not hashline:
-                return jsonify({"error": "this capture has no local .pcap and no crackable inline PMKID — "
-                                "retrieve its capture file first"}), 400
-            fd, tmp_hc = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
-            os.close(fd)
-            crack_pipeline.write_hc22000(hashline, tmp_hc)
-            capture_path = tmp_hc
+        # A crack runs from the inline line only, written to a file of its own. The board's
+        # path is the board's words: asking this computer about it can sign the person in to
+        # a host it names.
+        hashline = crack_pipeline.hashline_from_capture(rec)
+        if not hashline:
+            return jsonify({"error": "this capture has no local .pcap and no crackable inline "
+                            "PMKID — retrieve its capture file first"}), 400
+        fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
+        os.close(fd)
+        crack_pipeline.write_hc22000(hashline, hash_file)
 
         with _start_lock, _crack_lock:
             # The capture is looked up again under the lock a delete takes: one deleted since
             # the lookup above is not cracked.
             held = capture_store.get(key) is rec
             if _closing.is_set() or _crack_run["busy"] or not held:
-                if tmp_hc:
-                    try:
-                        os.remove(tmp_hc)
-                    except OSError:
-                        pass
+                try:
+                    os.remove(hash_file)
+                except OSError:
+                    pass
                 if _closing.is_set():
                     return _closing_answer()
                 if not held:
@@ -1965,7 +1961,6 @@ def create_app(
                 proc.terminate()
 
         def _worker() -> None:
-            tmp_hash = ""
             try:
                 _emit(f"[consent affirmed] {rec.ssid or rec.bssid} · {os.path.basename(wordlist)} · engine={engine}")
                 # Dispatch on the chosen backend, mirroring the Classic Crack Lab tab. native = CC's pure-Python
@@ -1973,31 +1968,15 @@ def create_app(
                 if engine == "aircrack":
                     tools = crack_pipeline.detect_tools()
                     res = crack_pipeline.run_aircrack(
-                        capture_path, wordlist, _emit, tools=tools, bssid=rec.bssid, on_proc=_register_proc)
+                        hash_file, wordlist, _emit, tools=tools, bssid=rec.bssid,
+                        on_proc=_register_proc)
                 elif engine == "hashcat":
                     tools = crack_pipeline.detect_tools()
-                    if os.path.splitext(capture_path)[1].lower() == crack_pipeline.HASHFILE_EXT:
-                        hash_file = capture_path
-                        res = None
-                    else:
-                        fd, hash_file = tempfile.mkstemp(prefix="cc-crack-", suffix=crack_pipeline.HASHFILE_EXT)
-                        os.close(fd)
-                        tmp_hash = hash_file
-                        n = crack_pipeline.convert_capture(capture_path, hash_file, _emit, tools=tools,
-                                                           on_proc=_register_proc)
-                        _emit(f"[convert] {n} crackable hash(es) extracted.")
-                        if n == 0:
-                            hash_file = None
-                            res = crack_pipeline.CrackResult(
-                                cracked=False, detail="no PMKID or handshake found in this capture")
-                        else:
-                            res = None
-                    if hash_file is not None:
-                        res = crack_pipeline.run_hashcat(hash_file, wordlist, _emit, tools=tools,
-                                                         on_proc=_register_proc)
+                    res = crack_pipeline.run_hashcat(hash_file, wordlist, _emit, tools=tools,
+                                                     on_proc=_register_proc)
                 else:  # native (default)
                     res = crack_pipeline.run_native(
-                        capture_path, wordlist, _emit, bssid=rec.bssid,
+                        hash_file, wordlist, _emit, bssid=rec.bssid,
                         should_stop=lambda: _crack_run["stop"])
                 if res.cracked:
                     capture_store.mark_cracked(key, res.password, res.detail, wordlist,
@@ -2015,12 +1994,10 @@ def create_app(
                 _emit(f"[error] {exc}")
                 socketio.emit("crack_done", {"cracked": False, "key": key, "detail": str(exc)})
             finally:
-                for _t in (tmp_hc, tmp_hash):
-                    if _t:
-                        try:
-                            os.remove(_t)
-                        except OSError:
-                            pass
+                try:
+                    os.remove(hash_file)
+                except OSError:
+                    pass
                 with _crack_lock:
                     _crack_run["busy"] = False
                     _crack_run["proc"] = None

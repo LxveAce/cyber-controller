@@ -197,13 +197,12 @@ def test_the_capture_a_crack_runs_for_is_not_deleted_until_the_crack_ends(tmp_pa
         return crack_pipeline.CrackResult(cracked=False, detail="key not in wordlist")
 
     monkeypatch.setattr(crack_pipeline, "run_native", cracking)
-    capture_file = tmp_path / "handshake.pcap"
-    capture_file.write_bytes(b"a capture")
+    line = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
     wordlist = tmp_path / "words.txt"
     wordlist.write_text("made-up-for-a-test\n", encoding="utf-8")
     store = CaptureStore()
     for n in (1, 2):
-        store.add(_capture(n, pcap_path=str(capture_file)))
+        store.add(_capture(n, hc22000_line=line))
     store.add(_capture(3))
     rig = Rig(store)
     rig.socketio.emit = lambda *_args, **_kwargs: None
