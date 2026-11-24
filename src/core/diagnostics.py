@@ -1,15 +1,12 @@
-"""In-app diagnostics and bug-report bundles.
+"""In-app diagnostics: the app's log lines, and a report a person can read and then send.
 
-A ring buffer quietly captures recent log records for the whole session; ``collect_report`` assembles a
-REDACTED text bundle (version, platform, recent logs, plus the user's note) that the user can save, copy,
-or attach to a GitHub issue and "send back for fixing". Redaction strips GitHub tokens, Bearer headers,
-emails, key=value secrets, and — importantly for a tool run from a user profile — the home path and the
-OS username, so a shared report doesn't leak PII.
+A ring keeps the newest log records of this run. ``build_report`` makes a report once, from a
+person's note, the facts a caller hands in and this run's log or the end of the log file, with
+everything taken through ``src.core.redaction``: what a person reads is the text that is saved.
 """
 
 from __future__ import annotations
 
-import getpass
 import hashlib
 import logging
 import os
@@ -97,42 +94,10 @@ def get_ring_handler() -> "RingLogHandler | None":
 
 # ── Redaction ────────────────────────────────────────────────────────
 
-_REDACTIONS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"gh[posru]_[A-Za-z0-9]{20,}"), "<github-token>"),
-    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "<github-token>"),
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+"), "Bearer <redacted>"),
-    (re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"), "<email>"),
-    (re.compile(r"(?i)\b(token|password|passwd|secret|api[_-]?key)\b\s*[=:]\s*\S+"), r"\1=<redacted>"),
-    # MAC / BSSID. A scanned BSSID is directly geolocatable (WiGLE), so a diagnostics bundle that leaks
-    # one discloses the user's physical location. (SSIDs are arbitrary strings and can't be regex-matched
-    # safely — those are kept out of the INFO ring at the log source in cross_comm instead.)
-    (re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"), "<mac>"),
-]
-
-
-def _redact_paths(text: str) -> str:
-    """Replace the user's home directory with ~ and the OS username with <user>."""
-    home = os.path.expanduser("~")
-    for variant in {home, home.replace("\\", "/"), home.replace("/", "\\")}:
-        if variant and variant != "~":
-            text = text.replace(variant, "~")
-    try:
-        user = getpass.getuser()
-    except Exception:  # noqa: BLE001
-        user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
-    if user and len(user) >= 3:
-        text = re.sub(rf"(?<![\w]){re.escape(user)}(?![\w])", "<user>", text)
-    return text
-
-
 def redact(text: str) -> str:
-    """Scrub secrets and PII from a diagnostics string. Safe on empty input."""
-    if not text:
-        return text
-    text = _redact_paths(text)
-    for pattern, repl in _REDACTIONS:
-        text = pattern.sub(repl, text)
-    return text
+    """*text* with what a report takes out taken out, of this computer's home folder, user
+    name and computer name and of every pattern the redactor knows."""
+    return redaction.redact(text, redaction.Known.here()).text
 
 
 # ── Report assembly ──────────────────────────────────────────────────
@@ -197,11 +162,17 @@ def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
     """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
     redactor finds taken out. It writes no file and sends nothing. A note longer than
     ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``."""
+    return _built(note, facts, REPORT_FACTS, logs, known, now)
+
+
+def _built(note: str, facts: dict, allow: tuple[str, ...], logs: str, known: redaction.Known,
+           now: datetime | None) -> Report:
+    """``build_report`` with the facts on *allow* written with their values."""
     if len(note) > NOTE_MOST:
         raise ValueError("too_long")
     made_at = now or datetime.now(timezone.utc)
     top = ["## What happened", note if note.strip() else "(no description given)",
-           "", "## This computer and this app", *_fact_lines(facts)]
+           "", "## This computer and this app", *_fact_lines(facts, allow)]
     log = None if logs == "none" else _LOGS[logs]()
     records = log.records if log else []
     sizes: list[int] = []
@@ -269,12 +240,12 @@ def _counted(counts: dict[str, int]) -> str:
                      for kind in sorted(counts, key=order.index))
 
 
-def _fact_lines(facts: dict) -> list[str]:
-    """The facts on ``REPORT_FACTS`` one a line, the report's own beneath the caller's, and the
-    names of the others in one line with no value."""
+def _fact_lines(facts: dict, allow: tuple[str, ...]) -> list[str]:
+    """The facts on *allow* one a line, the report's own beneath the caller's, and the names of
+    the others in one line with no value."""
     own = {"app": "Cyber Controller", "version": __version__, "platform": platform.platform(),
            "python": platform.python_version(), "frozen": bool(getattr(sys, "frozen", False))}
-    preview = build_preview({**own, **facts}, allow=REPORT_FACTS)
+    preview = build_preview({**own, **facts}, allow=allow)
     lines = [f"{name}: {_render_scalar(value)}" for name, value in preview["included"].items()]
     if preview["omitted"]:
         lines.append("Not included: " + ", ".join(preview["omitted"]))
@@ -337,38 +308,14 @@ def _tail(path: str) -> str:
 _LOGS = {"this_run": _this_run, "log_file": _end_of_log_file}
 
 
-def collect_report(
-    user_note: str = "",
-    *,
-    include_logs: bool = True,
-    max_log_lines: int = 200,
-    extra: dict | None = None,
-) -> str:
-    """Assemble the full, redacted bug-report text."""
-    try:
-        from src.version import __version__
-    except Exception:  # noqa: BLE001
-        __version__ = "unknown"
-
-    lines = [
-        "# Cyber Controller bug report",
-        f"generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%SZ')}",
-        f"version: {__version__}",
-        f"platform: {platform.platform()}",
-        f"python: {platform.python_version()}",
-        f"frozen: {bool(getattr(sys, 'frozen', False))}",
-    ]
-    for key, val in (extra or {}).items():
-        lines.append(f"{key}: {val}")
-    lines += ["", "## What happened", (user_note or "").strip() or "(no description provided)"]
-
-    if include_logs:
-        handler = get_ring_handler()
-        recs = handler.records() if handler else []
-        lines += ["", "## Recent logs (most recent last)"]
-        lines.append("\n".join(recs[-max_log_lines:]) if recs else "(no logs captured)")
-
-    return redact("\n".join(lines))
+def collect_report(user_note: str = "", *, include_logs: bool = True,
+                   extra: dict | None = None) -> str:
+    """The text of a report of this run, for the Qt dialog until it is deleted. The facts of
+    *extra* are written with their values, as the dialog wrote them before, and a note is cut to
+    ``NOTE_MOST`` characters, since the dialog has no way to say it is too long."""
+    extra = extra or {}
+    return _built(user_note[:NOTE_MOST], extra, REPORT_FACTS + tuple(extra),
+                  "this_run" if include_logs else "none", redaction.Known.here(), None).text
 
 
 def github_issue_url(title: str, body: str, *, max_body: int = 6000) -> str:

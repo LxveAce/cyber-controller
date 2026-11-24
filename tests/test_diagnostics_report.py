@@ -286,6 +286,37 @@ def test_the_records_are_cut_as_the_redactor_leaves_them(ring):
     assert made.size <= LIMIT < made.size + len(log[1]) + 1
 
 
+@pytest.fixture
+def here(monkeypatch):
+    monkeypatch.setattr(diagnostics.redaction.Known, "here", lambda: HOST)
+
+
+def test_redact_takes_out_what_a_report_takes_out(here):
+    assert diagnostics.redact('{"password": "x1"} C:\\Users\\robin\\cc.log robin on COM3') == (
+        '{"password": "<secret>"} ~\\cc.log <user> on <port-1>')
+
+
+def test_collect_report_is_the_text_of_a_report_with_its_extra_written(ring, here):
+    said(ring, "opened COM3")
+    text = diagnostics.collect_report("it broke on COM3",
+                                      extra={"connected_devices": 2, "boards": {"COM3": "x"}})
+    assert text.startswith("Cyber Controller diagnostics report\n")
+    assert "## What happened\nit broke on <port-1>\n" in text
+    lines = facts_of(text)
+    assert "connected_devices: 2" in lines and "Not included: boards" in lines
+    assert "\n## Log of this run\n" in text and text.endswith(" INFO cc.test: opened <port-1>\n")
+
+
+def test_collect_report_without_logs_has_no_log_section(ring, here):
+    said(ring, "opened COM3")
+    assert "## Log" not in diagnostics.collect_report("it broke", include_logs=False)
+
+
+def test_collect_report_cuts_a_long_note_where_a_report_would_refuse_it(ring, here):
+    text = diagnostics.collect_report("x" * 4000 + "QZQ")
+    assert "\n" + "x" * 4000 + "\n" in text and "QZQ" not in text
+
+
 def test_the_report_keeps_what_was_asked_and_when_and_is_not_changed_after(ring):
     made = report(logs="this_run")
     assert (made.logs, made.made_at) == ("this_run", NOW)

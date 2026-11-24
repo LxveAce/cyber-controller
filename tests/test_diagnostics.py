@@ -53,8 +53,8 @@ def test_redact_tokens_and_secrets():
     out = redact("token gho_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 and Authorization: Bearer abc.def-123")
     assert "gho_ABCDEF" not in out
     assert "<github-token>" in out
-    assert "Bearer <redacted>" in out
-    assert redact("password = hunter2").endswith("<redacted>")
+    assert "Authorization: <secret>" in out
+    assert redact("password = hunter2").endswith("<secret>")
 
 
 def test_redact_email_and_pii():
@@ -76,7 +76,7 @@ def test_collect_report_has_version_and_is_redacted():
     install_ring_handler()
     logging.getLogger("test.diag").info("using gho_SECRETTOKEN1234567890ABCD now")
     report = collect_report("it broke when I flashed", extra={"connected_devices": 2})
-    assert "# Cyber Controller bug report" in report
+    assert "Cyber Controller diagnostics report" in report
     assert "version:" in report
     assert "it broke when I flashed" in report
     assert "connected_devices: 2" in report
