@@ -409,6 +409,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The install of RayHunter refuses an archive larger than 256 MB, a .sha256 file longer than 4096 bytes and a `CC_RAYHUNTER_SHA256` pin that is not 64 hex digits, and keeps nothing of them. An answer of any length was read whole into memory, and a pin of another form downloaded the whole archive before it was refused.
 - `DELETE /api/downloads/<name>` no longer deletes RayHunter's archive while the install unpacks it. The answer is 409.
 - A second install of RayHunter from the Orbic card, while another is still fetching, unpacking or running its installer, ends at once and says that an install of RayHunter is already under way. It waited without a word, and behind a download that trickled every later install waited until the app was restarted. Two installers can no longer sign in to the same hotspot and restart it at once.
+- A Flipper Zero's command line now opens when the app connects to it. Before, the app held the port's DTR line low, and Flipper firmware from 1.3 on does not listen then.
 
 ## [2.0.1] — 2026-09-04
 
