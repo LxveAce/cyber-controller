@@ -251,7 +251,8 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("http://dana:hunter2@cam.example/live", "http://<secret>@cam.example/live",
      {"secret": 1}),
     (f"key file:\n{PEM}\nloaded", "key file:\n<private-key>\nloaded", {"private-key": 1}),
-    ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\ncut off", "<private-key>", {"private-key": 1}),
+    ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\ncut off", "<private-key>\ncut off",
+     {"private-key": 1}),
     ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQ\n-----END PGP PRIVATE KEY BLOCK----- ok",
      "<private-key> ok", {"private-key": 1}),
     ("host 192.168.1.23:8080 answered", "host <address>:8080 answered", {"address": 1}),
@@ -1057,3 +1058,74 @@ def test_a_mebibyte_of_words_glued_to_near_misses_comes_back_whole():
     text = " ".join(_GLUED_RUNS) + "\n"
     text = (text * (1 + (1 << 20) // len(text)))[: 1 << 20]
     assert redact(text, Known()).text == text
+
+
+#: The data of a key, made up: lines of base64's letters, the last with its padding.
+KEY_LINES = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7+/x\nZmFrZQ=="
+PROSE = "the flash ended at 12:00:01\nwrote 4 regions"
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"note\n-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n{PROSE}", f"note\n<private-key>\n{PROSE}"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
+     f"DEK-Info: AES-128-CBC,0A1B2C3D4E5F60718293A4B5C6D7E8F9\n\n{KEY_LINES}\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Made Up 1.0\nComment: for a test\n\n"
+     f"lQOYBGV0ZXN0\n{KEY_LINES}\n=njUN\n{PROSE}", f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Made Up 1.0\n \t\n{KEY_LINES}\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nKey-Info: DES-ECB,RSA-MD2,9FD3,\n"
+     f"  B70665BB9BF7CBCD\nDEK-Info: DES-CBC,F814\n\n{KEY_LINES}\n{PROSE}",
+     f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY----- MIIEvQ IBADAN Bgkqhk\n{PROSE}", f"<private-key>\n{PROSE}"),
+    ('{"pem": "-----BEGIN PRIVATE KEY-----\\nMIIEvQ\\n", "port": "COM5"}\nwrote it',
+     '{"pem": "<private-key>\nwrote it'),
+    (f"{PROSE}\n-----BEGIN OPENSSH PRIVATE KEY-----", f"{PROSE}\n<private-key>"),
+    (f"{PROSE}\n-----BEGIN OPENSSH PRIVATE KEY-----\n", f"{PROSE}\n<private-key>\n"),
+    (f"-----BEGIN PRIVATE KEY-----\r\nMIIEvQ  \r\nZmFrZQ==\t\r\n{PROSE}",
+     f"<private-key>\r\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\rMIIEvQ\rZmFrZQ==\r{PROSE}", f"<private-key>\r{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\n\n  \n{KEY_LINES}\n{PROSE}", f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n\nZmFrZQ\n{PROSE}",
+     f"<private-key>\n\nZmFrZQ\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\n\n{PROSE}", f"<private-key>\n\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\nVersion: 2.0\n{PROSE}", f"<private-key>\nVersion: 2.0\n{PROSE}"),
+    (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n{KEY_LINES}\nboard: ready",
+     "<private-key>\nboard: ready"),
+    (f"-----BEGIN RSA PRIVATE KEY-----\nMIIEvQ AAAA\n{PROSE}", f"<private-key>\nMIIEvQ AAAA\n{PROSE}"),
+])
+def test_a_private_key_with_no_end_line_ends_where_its_lines_end(text, out):
+    check(text, Known(), out, {"private-key": 1})
+
+
+def test_each_private_key_cut_off_is_one_mark_and_the_prose_between_them_stays():
+    text = (f"-----END PRIVATE KEY-----\n{PROSE}\n-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n"
+            f"{PROSE}\n-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEI\n{PROSE}")
+    check(text, Known(), f"-----END PRIVATE KEY-----\n{PROSE}\n<private-key>\n{PROSE}\n"
+          f"<private-key>\n{PROSE}", {"private-key": 2})
+
+
+@pytest.mark.parametrize("text, out", [
+    (f"{PEM}\n{PROSE}", f"<private-key>\n{PROSE}"),
+    (f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\nnot base64 here\n-----END PRIVATE KEY-----\n"
+     f"{PROSE}", f"<private-key>\n{PROSE}"),
+    ("-----BEGIN PRIVATE KEY----- MIIEvQ -----END PRIVATE KEY----- then", "<private-key> then"),
+])
+def test_a_private_key_with_its_end_line_goes_to_it(text, out):
+    check(text, Known(), out, {"private-key": 1})
+
+
+def test_the_end_line_of_private_keys_is_looked_for_once_over_the_text(monkeypatch):
+    # Many keys with no END line: the END line is not looked for again from each of them, so a
+    # text is read once however many keys it holds.
+    text = f"-----BEGIN PRIVATE KEY-----\n{KEY_LINES}\n{PROSE}\n" * 2000
+    pattern, read = redaction._KEY_END, []
+
+    def search(text, at=0):
+        found = pattern.search(text, at)
+        read.append((found.end() if found else len(text)) - at)
+        return found
+
+    monkeypatch.setattr(redaction, "_KEY_END", SimpleNamespace(search=search))
+    assert redact(text, Known()).removed == {"private-key": 2000}
+    assert sum(read) <= len(text)

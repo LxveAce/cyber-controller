@@ -17,6 +17,12 @@ MISSES = [
     ("seen at ip_2001:db8::1 now", ["ip_", "2001", "db8"], ["seen at", "now"], "address"),
     ("from id12345:db8::1 now", ["id12345", "db8"], ["from", "now"], "address"),
     ("bssid ch10a:1b:2c:3d:4e:5f seen", ["ch10a", "1b:2c", "4e:5f"], ["bssid", "seen"], "mac"),
+    ("my key:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIB\n"
+     "the flash ended at 12:00", ["MIIEvQ", "BKcwgg"], ["my key:", "the flash ended at 12:00"],
+     "private-key"),
+    ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n"
+     "MIIEowIBAAKCAQEA\nit stopped there", ["ENCRYPTED", "0A1B2C3D", "MIIEow"],
+     ["it stopped there"], "private-key"),
 ]
 
 
@@ -24,7 +30,7 @@ MISSES = [
 def test_what_the_redactor_once_let_through_leaves_the_note(ring, text, gone, stays, kind):
     made = report(text, logs="none")
     assert not [part for part in gone if part in made.text], made.text
-    assert all(part in made.text for part in stays), made.text
+    assert all(part in made.text for part in [*stays, "## This computer and this app"]), made.text
     assert made.removed.get(kind)
 
 
