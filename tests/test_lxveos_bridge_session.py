@@ -3,6 +3,9 @@ partial records intact. Fixtures follow EVENT-PROTOCOL.md and lxveos_cli.c.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 
 _SESSION = [
@@ -118,19 +121,22 @@ class _CountingPool:
         self.added.append(target)
 
 
-def test_full_session_through_ingestor_updates_device_state():
-    """End to end: the whole session -> a real TargetIngestor (Device + pool).
-    Assert the Device state matches what the board reported; unit tests cover each hop alone.
-    This proves they compose."""
+def test_full_session_through_ingestor_updates_device_state(monkeypatch):
+    """A reply can relax the gate only if the app sent the corresponding question."""
     from src.core.target_ingest import TargetIngestor
     from src.models.device import Device
 
+    monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    asked = {"LXVEOS/1 arm state=pending token=123456789 window=30": "arm",
+             "LXVEOS/1 arm state=armed": "arm 123456789", "LXVEOS/1 arm state=safe": "disarm"}
     dev = Device(port="COM23", firmware="lxveos")
     pool = _CountingPool()
     ingest = TargetIngestor(pool=pool, devices=_FakeDM({"COM23": dev}))
     conn = _FakeConn("COM23")
     ingest.attach(conn, LxveOSProtocol())
     for ln in _SESSION:
+        if ln in asked:
+            ingest.note_command_writing("COM23", asked[ln])
         conn.feed(ln)
 
     assert dev.runtime_capabilities == frozenset({"wifi", "ble", "bt_classic"})

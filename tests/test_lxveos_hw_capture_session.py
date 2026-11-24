@@ -4,6 +4,9 @@ synthetic bridge fixtures.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from src.protocols import lxveos
 from src.protocols.lxveos import LxveOSProtocol
 
 _BOOT_BANNER = "I (653) lxveos: LxveOS 0.1.0-m0 — by LxveLabs, built by LxveAce"
@@ -102,11 +105,14 @@ class _NullPool:
         self.added.append(target)
 
 
-def test_real_boot_to_arm_session_drives_device_state():
-    """Feed the real boot → agree → status → info → features → arm sequence through a live
-    TargetIngestor and assert the Device ends in the state the board actually reported."""
+def test_real_boot_to_arm_session_drives_device_state(monkeypatch):
+    """Only a reply to a command the app sent can relax the gate."""
     from src.core.target_ingest import TargetIngestor
     from src.models.device import Device
+
+    monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    asked = {"LXVEOS/1 arm state=pending token=428913 window=30": "arm",
+             "LXVEOS/1 arm state=armed": "arm 428913", "LXVEOS/1 arm state=safe": "disarm"}
 
     session = [
         _BOOT_IDF, _BOOT_BANNER, _BOOT_BOARD, _BOOT_READY,
@@ -123,6 +129,8 @@ def test_real_boot_to_arm_session_drives_device_state():
     conn = _FakeConn("COM23")
     ingest.attach(conn, LxveOSProtocol())
     for ln in session:
+        if ln in asked:
+            ingest.note_command_writing("COM23", asked[ln])
         conn.feed(ln)
 
     assert dev.runtime_capabilities == frozenset({"wifi", "ble", "bt_classic"})

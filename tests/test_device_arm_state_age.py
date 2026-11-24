@@ -6,6 +6,10 @@ import pytest
 from src.models import device as device_module
 from src.models.device import Device
 
+#: What a board's parser adds to a word that answers a question the app sent it. A word that
+#: would make the app less careful is taken only so (LxveOSProtocol.note_command).
+ANSWER = {"answer": {}}
+
 
 @pytest.fixture
 def clock(monkeypatch):
@@ -20,7 +24,7 @@ def test_a_new_board_has_said_nothing_yet():
 
 def test_the_time_moves_when_the_state_changes(clock):
     dev = Device(port="COM5")
-    dev.apply_arm_state({"state": "pending"})
+    dev.apply_arm_state({"state": "pending", **ANSWER})
     assert dev.arm_state_at == 100.0
     clock[0] = 112.5
     assert dev.apply_arm_state({"state": "armed"}) is True
@@ -37,10 +41,10 @@ def test_the_time_moves_when_the_state_is_said_again(clock):
 
 def test_the_status_line_moves_the_time(clock):
     dev = Device(port="COM5")
-    dev.apply_device_info({"arm": "safe"})
+    dev.apply_device_info({"arm": "safe", **ANSWER})
     assert dev.arm_state == "safe" and dev.arm_state_at == 100.0
     clock[0] = 130.0
-    dev.apply_device_info({"arm": "safe", "heap": 1000})
+    dev.apply_device_info({"arm": "safe", "heap": 1000, **ANSWER})
     assert dev.arm_state_at == 130.0
 
 
@@ -70,7 +74,7 @@ def test_the_time_is_not_written_out(clock):
 
 def test_the_window_is_not_written_out(clock):
     dev = Device(port="COM5")
-    dev.apply_arm_state({"state": "pending", "window": 45})
+    dev.apply_arm_state({"state": "pending", "window": 45, **ANSWER})
     assert dev.arm_window_s == 45
     assert "arm_window_s" not in dev.to_dict()
 
@@ -90,7 +94,7 @@ def test_each_word_on_the_arm_state_is_counted_also_within_one_tick_of_the_clock
     assert dev.arm_said == 0
     dev.apply_arm_state({"state": "armed"})
     dev.apply_arm_state({"state": "armed"})
-    dev.apply_device_info({"arm": "safe"})
+    dev.apply_device_info({"arm": "safe", **ANSWER})
     assert dev.arm_said == 3
 
 
@@ -118,18 +122,18 @@ def test_the_time_a_state_began_moves_only_when_the_state_changes(clock):
     dev.apply_device_info({"arm": "armed"})
     assert (dev.arm_state_since, dev.arm_state_at) == (100.0, 150.0)
     clock[0] = 170.0
-    dev.apply_device_info({"arm": "safe"})
+    dev.apply_device_info({"arm": "safe", **ANSWER})
     assert dev.arm_state_since == 170.0
 
 
 def test_a_new_request_for_a_code_begins_pending_again(clock):
     dev = Device(port="COM5")
-    dev.apply_arm_state({"state": "pending", "window": 30})
+    dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     clock[0] = 120.0
-    dev.apply_arm_state({"state": "pending"})
+    dev.apply_arm_state({"state": "pending", **ANSWER})
     assert dev.arm_state_since == 100.0
     clock[0] = 125.0
-    dev.apply_arm_state({"state": "pending", "window": 30})
+    dev.apply_arm_state({"state": "pending", "window": 30, **ANSWER})
     assert dev.arm_state_since == 125.0
 
 
