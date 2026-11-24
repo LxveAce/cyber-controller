@@ -118,8 +118,9 @@ class Device:
     #: Whether the board's last word on its gate was armed when a connection to it ended. A
     #: connection in which it said nothing leaves it as it was. Not written out.
     armed_when_ended: bool = False
-    #: Attacks seen running when a connection ended, which no line has said stopped since: the
-    #: app sees no stop while it is not connected. Not written out.
+    #: Attacks seen running when a connection ended, which the board has not said stopped since
+    #: in answer to the app's own stop: the app sees no stop while it is not connected, and a
+    #: board that started again says nothing of what it ran. Not written out.
     running_when_ended: tuple[str, ...] = ()
     #: Why the board's last answer in this connection was not taken: "" (it was, or none came),
     #: "printing" (the board printed within the quiet time before it was asked) or "air" (it
@@ -256,22 +257,24 @@ class Device:
         self.seen_running = ()
         self._forget_gate()
 
-    def apply_board_started(self, data: dict) -> None:
-        """Absorb a parsed ``board_started`` event: the board started again. Nothing it ran goes
-        on, and its gate is what it says next."""
-        self.seen_running = self.running_when_ended = ()
-        self.armed_when_ended = False
-        self._forget_gate()
-
     def _forget_gate(self) -> None:
         self.arm_state = self.not_taken = ""
         self.arm_state_at = self.arm_state_since = self.attack_sent_at = None
         self.arm_window_s = None
 
     def apply_attack_seen(self, data: dict) -> None:
-        """Absorb a parsed ``attack_seen`` event: an attack the board started, or those it ended,
-        in this connection or before it."""
+        """Absorb a parsed ``attack_seen`` event: an attack the board started, taken from
+        anywhere, or those it ended, in this connection or before it. What ended is taken only
+        as the board's answer to the app's own stop, as a word that would make the app less
+        careful is (:meth:`_doubt`)."""
         stopped = data.get("stopped", ())
+        if stopped:
+            doubt = self._doubt(data.get("answer"))
+            if doubt is None:
+                return
+            self.not_taken = doubt
+            if doubt:
+                return
         self.running_when_ended = tuple(n for n in self.running_when_ended if n not in stopped)
         running = tuple(name for name in self.seen_running if name not in stopped)
         started = data.get("started")

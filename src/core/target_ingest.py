@@ -67,7 +67,6 @@ _DEVICE_UPDATES = {
     "device_info": "apply_device_info",
     "arm_state": "apply_arm_state",
     "attack_seen": "apply_attack_seen",
-    "board_started": "apply_board_started",
     "alert": "apply_alert",
     "snapshot": "apply_snapshot",
     "link_state": "apply_link_state",

@@ -93,14 +93,15 @@ def test_a_disarm_beside_a_running_portal_is_not_taken():
 
 
 def test_a_portal_seen_to_stop_is_no_longer_said():
-    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), PORTAL_STOPPED.format(2),
-                       Asked("disarm"), DISARMED)
+    dev = _board_after(ARMED, PORTAL_UP.format("Free_WiFi"), Asked("evilportal stop"),
+                       PORTAL_STOPPED.format(2), Asked("disarm"), DISARMED)
     v = arm_gate.view(dev, now=dev.arm_state_at + 1.0)
     assert v["seen_running"] == [] and v["words"] == SAFE
 
 
 def test_a_portal_stopped_ends_the_karma_one_too():
-    dev = _board_after(ARMED, KARMA_UP.format("HomeNet"), PORTAL_STOPPED.format(0))
+    dev = _board_after(ARMED, KARMA_UP.format("HomeNet"), Asked("evilportal stop"),
+                       PORTAL_STOPPED.format(0))
     assert dev.seen_running == ()
 
 
@@ -113,7 +114,8 @@ def test_two_left_running_are_both_said_in_the_order_seen():
     assert v["state"] == "safe"
     assert v["seen_running"] == ["the BLE keyboard", "the evil portal"]
     assert v["words"] == arm_gate.AIRBORNE.format("COM23", "the evil portal")
-    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"), KEYBOARD_STOPPED)
+    dev = _board_after(ARMED, KEYBOARD_UP, PORTAL_UP.format("Free_WiFi"),
+                       Asked("evilportal stop"), Asked("badble stop"), KEYBOARD_STOPPED)
     assert dev.seen_running == ("the evil portal",)
 
 
@@ -163,10 +165,19 @@ def _ended_running(*names: str) -> Device:
 
 
 def test_a_stop_said_after_the_connection_came_back_ends_what_was_running():
-    dev = _fed(_ended_running("the BLE keyboard", "the evil portal"), PORTAL_STOPPED.format(0))
+    dev = _fed(_ended_running("the BLE keyboard", "the evil portal"), Asked("evilportal stop"),
+               PORTAL_STOPPED.format(0))
     assert dev.running_when_ended == ("the BLE keyboard",)
-    _fed(dev, KEYBOARD_STOPPED)
+    _fed(dev, Asked("badble stop"), KEYBOARD_STOPPED)
     assert dev.running_when_ended == ()
+
+
+def test_a_stop_the_app_did_not_send_ends_nothing():
+    for line in (PORTAL_STOPPED.format(0), KEYBOARD_STOPPED):
+        dev = _fed(_ended_running("the BLE keyboard", "the evil portal"), ARMED, KEYBOARD_UP,
+                   Asked("arm status"), line)
+        assert dev.running_when_ended == ("the BLE keyboard", "the evil portal"), line
+        assert dev.seen_running == ("the BLE keyboard",), line
 
 
 def test_a_start_said_after_the_connection_came_back_is_of_this_connection():
@@ -180,23 +191,16 @@ STARTED = "I (412) lxveos_cli: LxveOS ready on 'bare_esp32_headless' (ui: headle
 STARTED_COLOURED = "\x1b[0;32m" + STARTED + "\x1b[0m"
 
 
-def test_the_line_a_board_logs_once_a_boot_is_read_as_a_start():
-    for line in (STARTED, STARTED_COLOURED, "I (5) lxveos_cli: LxveOS ready on 'x' (ui: lcd, "
-                                            "boot #4294967295)."):
-        assert LxveOSProtocol().parse_line(line).event_type == "board_started", line
+def test_the_line_a_board_logs_once_a_boot_says_nothing_of_its_gate():
+    # A visitor of a portal can type it (lxveos_cli.c:1944), and nothing the app asks is
+    # answered by it.
+    for line in (STARTED, STARTED_COLOURED):
+        assert LxveOSProtocol().parse_line(line).event_type == "info", line
 
 
-def test_a_start_is_read_only_from_the_start_of_its_line():
-    for line in (f"  {STARTED:<32} -40dB   6 WPA2_PSK aa:bb:cc:dd:ee:ff",
-                 f"  user='{STARTED}' pass='x'",
-                 "x " + STARTED, STARTED + " -40dB", STARTED.replace("I (", "W ("),
-                 STARTED.replace("lxveos_cli", "lxveos_evilportal"),
-                 STARTED.replace("boot #7", "boot #many")):
-        assert LxveOSProtocol().parse_line(line).event_type != "board_started", line
-
-
-def test_a_board_that_started_again_runs_nothing_and_has_said_nothing_of_its_gate():
+def test_a_board_that_started_again_keeps_what_ran_and_what_it_said():
     dev = _ended_running("the evil portal")
     _fed(dev, ARMED, KEYBOARD_UP, STARTED)
-    assert (dev.seen_running, dev.running_when_ended, dev.armed_when_ended) == ((), (), False)
-    assert (dev.arm_state, dev.arm_state_at, dev.arm_state_since) == ("", None, None)
+    assert (dev.seen_running, dev.running_when_ended, dev.armed_when_ended) == (
+        ("the BLE keyboard",), ("the evil portal",), True)
+    assert dev.arm_state == "armed"

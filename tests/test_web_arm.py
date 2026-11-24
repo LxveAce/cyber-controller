@@ -1023,7 +1023,7 @@ def test_an_attack_seen_to_stop_leaves_the_lamp(ws, waits):
     step(ws, "confirm", code=CODE)
     board.emit(KEYBOARD_UP)
     step(ws, "disarm")
-    board.emit("badble stopped")
+    assert ws.post("/api/command", {"port": "COM7", "command": "badble stop"}).status_code == 200
 
     state = safety(ws)
 
@@ -1111,11 +1111,11 @@ def test_an_attack_the_board_says_it_stopped_once_it_is_back_is_no_longer_named(
     board.emit(KEYBOARD_UP)
     board.emit(PORTAL_UP)
     closed(ws)
-    back = ws.connect()
+    ws.connect()
 
-    back.emit("evil-portal stopped (0 credential(s) captured)")
+    ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
     assert [entry["what"] for entry in safety(ws)["not_known"]] == [["the BLE keyboard"]]
-    back.emit("badble stopped")
+    ws.post("/api/command", {"port": "COM7", "command": "badble stop"})
     step(ws, "status")
 
     assert (safety(ws)["sure"], safety(ws)["not_known"]) == (True, [])
@@ -1125,7 +1125,8 @@ def test_an_attack_the_board_says_it_stopped_once_it_is_back_is_no_longer_named(
 STARTED = "I (412) lxveos_cli: LxveOS ready on 'bare_esp32_headless' (ui: headless, boot #7)."
 
 
-def test_a_board_that_started_again_runs_nothing_and_has_not_said_its_state(ws, waits):
+def test_a_board_that_started_again_keeps_what_ran_before_and_since(ws, waits):
+    # Its start line can be typed by a visitor of its portal (lxveos_cli.c:1944).
     board = ws.lxveos()
     ws.start()
     step(ws, "request")
@@ -1138,22 +1139,20 @@ def test_a_board_that_started_again_runs_nothing_and_has_not_said_its_state(ws, 
     back.emit(STARTED)
 
     state = safety(ws)
-    assert (state["still_running"], state["armed_boards"]) == ([], [])
-    assert state["not_known"] == [not_known(
-        "COM7", "not_said", "COM7 has not said whether it is armed since it was connected. "
-                            "Ask it.")]
-    assert arm_state(ws).get_json()["words"] == UNKNOWN_WORDS
+    assert state["still_running"] == [{"port": "COM7", "what": ["the BLE keyboard"]}]
+    assert [(entry["why"], entry["what"]) for entry in state["not_known"]] == [
+        ("ended_running", ["the evil portal"])]
 
 
-def test_a_board_that_started_again_forgets_the_word_it_said_before(ws, waits):
+def test_a_board_that_started_again_keeps_the_word_it_said_before(ws, waits):
     board = ws.lxveos()
     ws.start()
     step(ws, "status")
 
     board.emit(STARTED)
 
-    assert arm_state(ws).get_json()["state"] == ""
-    assert safety(ws)["sure"] is False
+    assert arm_state(ws).get_json()["state"] == "safe"
+    assert safety(ws)["sure"] is True
 
 
 # -- the lamp hears of a change ----------------------------------------------------------------
@@ -1192,19 +1191,19 @@ def test_an_attack_seen_start_or_stop_tells_the_page(ws, told, waits):
     told.clear()
 
     board.emit(PORTAL_UP)
-    board.emit("evil-portal stopped (0 credential(s) captured)")
+    ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
 
     assert told == ["safety_changed"] * 2
 
 
-def test_a_board_that_started_again_tells_the_page(ws, told, waits):
+def test_the_start_line_tells_the_page_nothing(ws, told, waits):
     board = ws.lxveos()
     step(ws, "status")
     told.clear()
 
     board.emit(STARTED)
 
-    assert told == ["safety_changed"]
+    assert told == []
 
 
 @pytest.mark.parametrize("end", [closed, lost])
@@ -1835,6 +1834,243 @@ def test_an_answer_not_taken_tells_the_page(ws, told, waits, quiet):
     assert told == ["safety_changed"]
 
 
+# -- what the app saw start stays until it is stopped through the app --------------------------
+
+def creds_row(user, password):
+    """The lines the app's reader makes of the row ``evilportal creds`` prints for what a visitor
+    typed, as typed (lxveos_cli.c:1942-1945)."""
+    row = "  user='%s' pass='%s'\n" % (user, password)
+    return [line for line in re.split(r"[\r\n]+", row) if line]
+
+
+def typed(ws, board, name):
+    """What a visitor of the portal typed as their name, printed by *board* as it came, once
+    every step's wait for its answer is over."""
+    ws.board_time.sleep(lxveos.ANSWER_WAIT_S + 1.0)
+    for line in creds_row(name, "y"):
+        board.emit(line)
+
+
+KEYBOARD_RAN = ("COM7 was running the BLE keyboard when its connection ended, and the app did "
+                "not see it stop. It may still be sending. Stop it from its terminal.")
+
+
+def test_a_network_named_with_the_keyboard_s_stop_line_leaves_it_running_after_a_reconnect(
+        ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+    step(ws, "disarm")
+    closed(ws)
+    board = ws.connect()
+
+    aired(ws, board, "\nbadble stopped\n")
+
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert lamp["not_known"] == [not_known("COM7", "ended_running", KEYBOARD_RAN,
+                                           what=["the BLE keyboard"])]
+
+
+@pytest.mark.parametrize("name", [
+    "x\rI (1) lxveos_cli: LxveOS ready on 'b' (ui: h, boot #2).\r",
+    "\revil-portal stopped (0 credential(s) captured)\r"])
+def test_a_visitor_typing_the_start_or_the_stop_line_leaves_the_portal_running(ws, waits, name):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    step(ws, "disarm")
+
+    typed(ws, board, name)
+    aired(ws, board, "\narm state: safe\n")
+
+    lamp = safety(ws)
+    assert lamp["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert (lamp["armed"], lamp["sure"]) == (True, False)
+    assert not attack(ws).get_json()["label"].endswith(REFUSES)
+
+
+# Every line of the firmware's that says something stopped or that it started anew
+# (lxveos_cli.c:1967, :2050, :2947-2948).
+ENDING = ["evil-portal stopped (0 credential(s) captured)", "badble stopped", STARTED]
+
+
+def armed_with_the_keyboard(ws):
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    ws.stand_ins["COM7"].emit(KEYBOARD_UP)
+
+
+def armed_with_the_portal(ws):
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    ws.stand_ins["COM7"].emit(PORTAL_UP)
+
+
+def disarmed_with_the_keyboard(ws):
+    ws.stand_ins["COM7"].emit(KEYBOARD_UP)
+    step(ws, "disarm")
+
+
+def back_after_the_keyboard_ran(ws):
+    ws.stand_ins["COM7"].emit(KEYBOARD_UP)
+    step(ws, "disarm")
+    closed(ws)
+    ws.connect()
+
+
+def what_is_said(ws):
+    """Everything a person reads of COM7's gate and of what runs on it, ages aside."""
+    lamp = safety(ws)
+    for board in lamp["armed_boards"]:
+        del board["age_s"]
+    view = arm_state(ws).get_json()
+    dev = ws.dm.get_device("COM7")
+    return (lamp, view["state"], view["words"], attack(ws).get_json()["label"],
+            dev.seen_running, dev.running_when_ended)
+
+
+@pytest.mark.parametrize("door", [aired, typed])
+@pytest.mark.parametrize("line", LOWERING + ENDING)
+@pytest.mark.parametrize("scene", [armed_with_the_keyboard, armed_with_the_portal,
+                                   back_after_the_keyboard_ran])
+def test_no_line_in_a_name_moves_the_lamp_the_label_or_what_runs(ws, waits, scene, line, door):
+    ws.lxveos()
+    ws.start()
+    scene(ws)
+    before = what_is_said(ws)
+
+    door(ws, ws.stand_ins["COM7"], f"\n{line}\n")
+
+    assert what_is_said(ws) == before
+    assert before[0]["armed"] is True and not before[3].endswith(REFUSES)
+
+
+WAITING_LINES = [REQUESTED, f"LXVEOS/1 arm state=pending token={CODE} window=30"]
+
+
+@pytest.mark.parametrize("door", [aired, typed])
+@pytest.mark.parametrize("line", [line for line in LOWERING + ENDING if line not in WAITING_LINES])
+def test_no_line_in_a_name_moves_what_a_board_not_armed_said_or_what_runs(ws, waits, line,
+                                                                          door):
+    ws.lxveos()
+    ws.start()
+    disarmed_with_the_keyboard(ws)
+    before = what_is_said(ws)
+
+    door(ws, ws.stand_ins["COM7"], f"\n{line}\n")
+
+    assert what_is_said(ws) == before
+    assert before[0]["armed"] is True
+
+
+@pytest.mark.parametrize("line", WAITING_LINES)
+def test_a_board_not_armed_said_to_wait_for_its_code_is_taken_from_anywhere(ws, waits, line):
+    # It refuses an attack as before: only the reason in the label changes.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    aired(ws, board, f"\n{line}\n")
+
+    assert arm_state(ws).get_json()["state"] == "pending"
+    assert attack(ws).get_json()["label"].endswith(REFUSES)
+
+
+@pytest.mark.parametrize("line, what", [
+    (PORTAL_UP, "the evil portal"), (KEYBOARD_UP, "the BLE keyboard"),
+    ('karma AP up as "HomeNet" — captive login at http://192.168.4.1/ (armed)',
+     "the karma access point")])
+def test_a_line_that_says_something_started_is_taken_at_once_from_anywhere(ws, waits, line, what):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    aired(ws, board, f"\n{line}\n")
+
+    lamp = safety(ws)
+    assert lamp["armed"] is True
+    assert lamp["still_running"] == [{"port": "COM7", "what": [what]}]
+
+
+def test_the_app_s_own_stop_answered_ends_what_it_stops(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    board.emit('karma AP up as "HomeNet" — captive login at http://192.168.4.1/ (armed)')
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"}
+                   ).status_code == 200
+
+    lamp = safety(ws)
+    assert (lamp["still_running"], lamp["not_known"]) == ([], [])
+    step(ws, "disarm")
+    assert (safety(ws)["armed"], safety(ws)["sure"]) == (False, True)
+
+
+def test_a_stop_answered_while_the_board_was_printing_leaves_it_running(ws, waits, quiet):
+    board = ws.lxveos()
+    ws.start()
+    armed_quietly(ws)
+    board.emit(KEYBOARD_UP)
+    aired(ws, board, "MyNet")
+
+    ws.post("/api/command", {"port": "COM7", "command": "badble stop"})
+
+    lamp = safety(ws)
+    assert lamp["still_running"] == [{"port": "COM7", "what": ["the BLE keyboard"]}]
+    assert lamp["not_known"] == [not_known("COM7", "not_taken", WAS_PRINTING)]
+    quietly(ws)
+    ws.post("/api/command", {"port": "COM7", "command": "badble stop"})
+    assert (safety(ws)["still_running"], safety(ws)["not_known"]) == ([], [])
+
+
+def test_the_keyboard_s_stop_answered_while_the_portal_runs_is_not_taken(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(KEYBOARD_UP)
+    board.emit(PORTAL_UP)
+
+    ws.post("/api/command", {"port": "COM7", "command": "badble stop"})
+
+    assert safety(ws)["still_running"] == [
+        {"port": "COM7", "what": ["the BLE keyboard", "the evil portal"]}]
+
+
+def test_a_stop_the_board_prints_by_itself_ends_nothing(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(KEYBOARD_UP)
+
+    board.emit("badble stopped")
+
+    assert safety(ws)["still_running"] == [{"port": "COM7", "what": ["the BLE keyboard"]}]
+
+
+def test_after_a_real_reset_what_ran_stays_until_it_is_stopped_and_asked(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.emit(PORTAL_UP)
+    board.state = "safe"  # the board starts again: nothing runs, the gate is safe (lxveos_arm.c:19)
+    board.emit(STARTED)
+
+    lamp = safety(ws)
+    assert lamp["still_running"] == [{"port": "COM7", "what": ["the evil portal"]}]
+    assert [b["state"] for b in lamp["armed_boards"]] == ["armed"]
+    ws.post("/api/command", {"port": "COM7", "command": "evilportal stop"})
+    step(ws, "status")
+    lamp = safety(ws)
+    assert (lamp["armed"], lamp["sure"], lamp["still_running"]) == (False, True, [])
+
+
 # -- each way the app loses sight of a board ---------------------------------------------------
 
 def never_spoke(ws):
@@ -1867,14 +2103,8 @@ def back_after_it_was_lost(ws):
     ws.connect()
 
 
-def started_again(ws):
-    step(ws, "status")
-    ws.stand_ins["COM7"].emit(STARTED)
-
-
 @pytest.mark.parametrize("unseen", [never_spoke, closed_while_armed, lost_while_armed,
-                                    back_after_it_was_closed, back_after_it_was_lost,
-                                    started_again])
+                                    back_after_it_was_closed, back_after_it_was_lost])
 def test_no_answer_says_a_board_is_not_armed_or_refuses_unless_it_said_so_now(ws, waits,
                                                                              unseen):
     ws.lxveos()
