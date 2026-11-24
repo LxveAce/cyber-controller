@@ -262,3 +262,42 @@ def test_a_resolver_the_app_does_not_know_finds_no_file(tmp_path, monkeypatch):
 
     assert (built["a"].file, built["b"].file) == ("none", "none")
     assert (built["a"].why, built["b"].why) == ("", "")
+
+
+# -- the order of the checks -------------------------------------------------------------------
+
+NO_IMAGE = "The app has no single image of this firmware to write, so there is nothing to flash."
+
+
+@pytest.mark.parametrize("pid", ["kali-arm", "raspyjack"])
+def test_a_firmware_with_no_image_says_so_before_its_backend(pid):
+    for tools in (_no_tools, _all_tools):
+        row = _by_id(rows(tools))[pid]
+
+        assert (row.why, row.reason, row.key, row.file) == ("no image", NO_IMAGE, "", "none")
+        assert row.backend == "sd"
+
+
+def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
+    """A profile that fails several checks says the first: no file, no image, a backend that is
+    not offered, source only, a file of one's own, a missing tool."""
+    not_fixed = {"resolver": "github_release",
+                 "resolver_params": {"api_url": "https://api.github.com/repos/<o>/r"}}
+    source_only = {"resolver": "github_release",
+                   "resolver_params": {"api_url": LATEST, "on_error": "source_only_empty"}}
+    built = _built(tmp_path, monkeypatch,
+                   raspyjack={**not_fixed, "backend": "sd"},
+                   kali_arm={"backend": "cc2538_bsl"},
+                   a={**source_only, "backend": "adb"},
+                   b={**source_only, "resolver": "local", "backend": "qflipper"},
+                   c={"resolver": "local", "backend": "qflipper"},
+                   d={"resolver": "github_release", "resolver_params": {"api_url": LATEST},
+                      "backend": "qflipper"})
+    no_tool = _by_id(rows(_no_tools))
+
+    assert built["raspyjack"].why == "not published"
+    assert built["kali_arm"].why == "no image"
+    assert built["a"].why == "own flow"
+    assert built["b"].why == "source only"
+    assert (built["c"].why, no_tool["c"].why) == ("your file", "your file")
+    assert (built["d"].why, no_tool["d"].why) == ("", "no tool")
