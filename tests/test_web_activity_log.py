@@ -948,6 +948,17 @@ def test_an_oldest_file_with_no_record_is_deleted_with_null_for_its_first(home, 
     assert full.trail.verify_integrity() == (True, -1)
 
 
+def test_an_oldest_file_with_damaged_lines_is_said_to_hold_its_records_and_its_lines(home, full):
+    oldest = home.root / "audit-trail.2.jsonl"
+    oldest.write_bytes(oldest.read_bytes().split(b"\n")[0] + b"\n{damaged\n{damaged\n")
+
+    reply = delete(full, "audit-trail.2.jsonl").get_json()
+
+    assert (reply["deleted"], reply["removed"], reply["lines"]) == ("audit-trail.2.jsonl", 1, 3)
+    assert (reply["records"][0]["action"], reply["records"][0]["details"]) == (
+        "activity_log_file_deleted", {"name": "audit-trail.2.jsonl", "records": 1, "lines": 3})
+
+
 def test_null_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(home, full):
     before = {file.name: file.read_bytes() for file in full.trail.files()}
 

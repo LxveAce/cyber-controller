@@ -171,7 +171,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         except OSError as refused:
             return jsonify({"error": "not_deleted", "message":
                             f"{name} was not deleted. The system said: {refused.strerror}."}), 409
-        # A file with no readable record held lines and no records: the answer says how many.
+        # A file with lines that are no record: the answer says how many lines it held too.
         lines = {"lines": held["lines"]} if "lines" in held else {}
         return jsonify({"ok": True, "deleted": name, "removed": held["records"], **lines,
                         **picture()})

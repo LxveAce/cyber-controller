@@ -1146,6 +1146,18 @@ def test_an_oldest_file_with_no_record_is_deleted_when_none_was_seen_and_the_res
     assert trail.verify_integrity() == (True, -1)
 
 
+def test_an_oldest_file_with_damaged_lines_among_its_records_counts_only_its_records(path):
+    trail, _given = full(path)
+    oldest = path.parent / "audit-trail.2.jsonl"
+    oldest.write_bytes(oldest.read_bytes().split(b"\n")[0] + b"\n{damaged\n\n{damaged\n")
+
+    assert delete(trail, "audit-trail.2.jsonl") == {"records": 1, "lines": 3}
+
+    assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": 1,
+                                         "lines": 3}
+    assert trail.verify_integrity() == (True, -1)
+
+
 def test_none_for_an_oldest_file_whose_first_line_is_damaged_and_holds_records_deletes_nothing(
         path):
     trail, _given = full(path)
