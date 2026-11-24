@@ -471,7 +471,7 @@ def test_a_run_has_no_limit_of_length(run):
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("written", ["12:30:45", "12:30:45.250", "1:2:3", "fe80:", "16:9",
                                      "1:2:3:4", "1:2:3:4:5:6:7", "f0a:1b:2c:3d:4e:5f", "ab:cd:ef",
-                                     "0:0:0:0:0:0:0:0:0", "0::0::0"])
+                                     "0:0:0:0:0:0:0:0:0", "0::0::0", "0:0.0.0.0"])
 def test_a_run_with_no_address_to_take_out_stays(written, around):
     check(around.format(written), Known(), around.format(written), {})
 
@@ -512,9 +512,16 @@ def test_an_ipv4_address_that_stands_alone_is_found_as_before(text, out):
     ("abc:0a:1b:2c:3d:4e:5f:6a:7b", "<address>"),
     ("from 2001:db8:aa:bb:cc:dd:ee:ff:443 now", "from <address> now"),
     ("from fd00:10:20:30:40:50:60:70:443 now", "from <address> now"),
+    ("from 1:2:3:4:5:6:7:88 now", "from <address> now"),
+    ("from aa:bb:cc:dd:ee:ff:00:1 now", "from <address> now"),
 ])
 def test_a_run_of_pairs_and_other_groups_is_read_like_any_other(text, out):
     check(text, Known(), out, {"address": 1})
+
+
+@pytest.mark.parametrize("zone", ["eth0.5", "br-lan", "wlan0.100-x"])
+def test_a_zone_goes_with_its_address_with_a_dot_or_a_dash_in_it(zone):
+    check(f"via fe80::1%{zone} up", Known(), "via <address> up", {"address": 1})
 
 
 def test_a_crack_key_handed_in_as_a_secret_is_one_mark():
