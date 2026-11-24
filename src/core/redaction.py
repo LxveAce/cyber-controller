@@ -130,21 +130,24 @@ def _addresses(text: str) -> Iterator[Found]:
     that starts with none gives up only an IPv4 address at its end."""
     for found in _ADDRESS.finditer(text):
         start, run = found.start(), found.group()
-        size, address = _first_address(run)
-        if address is None:
-            size = found.start("tail") - start if found["tail"] else len(run)
-        elif not (address.is_loopback or address.is_unspecified):
+        size, address = _first_address(found)
+        if address is not None and not (address.is_loopback or address.is_unspecified):
             yield start, start + size, "<address>", "address"
         for begin, stop, mark, kind in _addresses(run[size:]):
             yield start + size + begin, start + size + stop, mark, kind
 
 
-def _first_address(run: str) -> tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address | None]:
-    """The longest address *run* starts with, read with any leading zeros of its parts dropped,
-    and its length: the whole run, or else the run cut before one of its colons, from the most
-    an address holds down. It is not cut before a colon that another follows: a run of colons
-    would give up ``::`` once for every two of them. A run that holds six pairs or more is left
-    to the rule for a MAC."""
+_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _first_address(found: re.Match[str]) -> tuple[int, _Address | None]:
+    """The longest address a run of the pattern starts with, read with any leading zeros of its
+    parts dropped, and its length: the whole run, or else the run cut before one of its colons,
+    from the most an address holds down. It is not cut before a colon that another follows: a
+    run of colons would give up ``::`` once for every two of them. A run that holds six pairs or
+    more is left to the rule for a MAC. With no address, the length is all of the run but an
+    IPv4 address at its end, which is read again."""
+    run = found.group()
     cuts = [len(run)]
     if not _MAC.search(run):
         cuts += reversed([at for at, sign in enumerate(run) if sign == ":"][2:9])
@@ -154,7 +157,7 @@ def _first_address(run: str) -> tuple[int, ipaddress.IPv4Address | ipaddress.IPv
             return cut, ipaddress.ip_address(_LEADING_ZEROS.sub("", run[:cut]))
         except ValueError:
             pass
-    return 0, None
+    return (found.start("tail") if found["tail"] else found.end()) - found.start(), None
 
 
 _HEX = "[0-9A-Fa-f]"
