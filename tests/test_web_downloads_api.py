@@ -49,6 +49,13 @@ def an_empty_store():
     shutil.rmtree(folder)
 
 
+@pytest.fixture(autouse=True)
+def holds_as_at_a_start(monkeypatch):
+    """No hold is known yet, whatever the tests before have asked for: a download keeps an
+    entry for every name it was asked under for as long as the app runs."""
+    monkeypatch.setattr(flash_core, "_cache_path_locks", {})
+
+
 class Records:
     def __init__(self):
         self.made = []
@@ -232,6 +239,24 @@ def test_a_name_the_system_reads_otherwise_deletes_nothing(name):
     assert held not in flash_core._cache_path_locks, (
         "no hold is made for a name that is no kept download: a caller would make one for "
         "every name it sends")
+
+
+@pytest.mark.parametrize("name", ["fw.bin.", "fw.bin "], ids=["a dot after it", "a space after it"])
+def test_a_name_a_refused_download_was_asked_under_deletes_nothing(monkeypatch, name):
+    kept("fw.bin")
+    rig = Rig()
+    serve(monkeypatch, {address_of("fw.bin"): b"a newer build"})
+    with pytest.raises(downloads.Refused):
+        flash_core.download_to(address_of("fw.bin"), downloads.folder(), name, lambda line: None)
+    holds = dict(flash_core._cache_path_locks)
+
+    answer = rig.client.delete(f"{KEPT}/{urllib.parse.quote(name)}", headers=TOKEN)
+
+    assert answer.status_code == 404
+    assert in_the_store() == ["fw.bin", "fw.bin.meta"]
+    assert rig.records.made == []
+    assert flash_core._cache_path_locks == holds, "the delete made no hold"
+    assert rig.client.delete(f"{KEPT}/fw.bin", headers=TOKEN).status_code == 200
 
 
 @pytest.mark.parametrize("name", ["no-record.bin", "0123456789abcdef.part"])
