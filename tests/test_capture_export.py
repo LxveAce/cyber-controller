@@ -5,10 +5,13 @@ honest-null GPS handling, and a JSON round-trip through from_dict. No Qt / no ha
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 
 from src.core.capture_export import (
     CAPTURE_CSV_COLUMNS,
+    CAPTURE_CSV_HEADER,
     capture_to_csv_row,
     captures_to_csv,
     export_captures_csv,
@@ -30,7 +33,8 @@ def test_header_and_row_have_matching_column_counts():
     csv = captures_to_csv([_sample()])
     lines = csv.splitlines()
     header = lines[0].split(",")
-    assert tuple(header) == CAPTURE_CSV_COLUMNS
+    assert tuple(header) == CAPTURE_CSV_HEADER
+    assert len(header) == len(CAPTURE_CSV_COLUMNS)
     assert len(lines[1].split(",")) == len(CAPTURE_CSV_COLUMNS)
 
 
@@ -67,9 +71,17 @@ def test_export_csv_writes_file_and_returns_count(tmp_path):
     n = export_captures_csv([_sample(), _sample()], str(path))
     assert n == 2
     body = path.read_text(encoding="utf-8")
-    assert body.startswith(",".join(CAPTURE_CSV_COLUMNS))
+    assert body.startswith(",".join(CAPTURE_CSV_HEADER))
     assert body.endswith("\n")
     assert len(body.splitlines()) == 3            # header + 2 rows
+
+
+def test_the_path_a_board_named_has_a_column_of_its_own_and_stays_text():
+    rec = _sample()
+    rec.pcap_path = '=HYPERLINK("\\\\no-such-host.invalid\\share")'
+    header, row = list(csv.reader(io.StringIO(captures_to_csv([rec]))))
+    assert "pcap_path" not in header
+    assert row[header.index("board_path")] == "'" + rec.pcap_path
 
 
 def test_export_json_round_trips_through_from_dict(tmp_path):

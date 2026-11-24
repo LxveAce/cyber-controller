@@ -32,6 +32,10 @@ CAPTURE_CSV_COLUMNS: tuple[str, ...] = (
     "crack_status", "password", "wordlist",
     "captured_at", "last_seen", "times_seen",
 )
+#: The CSV's header row. The record's field keeps its name, and the column a person reads says
+#: whose path it is: the board's, never a file of this computer.
+CAPTURE_CSV_HEADER: tuple[str, ...] = tuple(
+    "board_path" if name == "pcap_path" else name for name in CAPTURE_CSV_COLUMNS)
 
 
 def _iso(dt: Any) -> str:
@@ -76,7 +80,7 @@ def capture_to_csv_row(c: CaptureRecord) -> str:
 
 def captures_to_csv(caps: Iterable[CaptureRecord]) -> str:
     """Render captures as a full CSV: header row + one row per capture + a trailing newline."""
-    lines = [",".join(CAPTURE_CSV_COLUMNS)]
+    lines = [",".join(CAPTURE_CSV_HEADER)]
     lines.extend(capture_to_csv_row(c) for c in caps)
     return "\n".join(lines) + "\n"
 

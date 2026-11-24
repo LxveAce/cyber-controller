@@ -1,7 +1,7 @@
 """Capture model — a captured WPA/WPA2 handshake or PMKID with all its associated metadata.
 
 A :class:`CaptureRecord` is what the Crack Lab's Captures list holds and exports. It joins what the
-firmware reports on capture (BSSID, the on-SD pcap path, a PMKID) with the pool ``Target`` it
+firmware reports on capture (BSSID, the board's pcap path, a PMKID) with the pool ``Target`` it
 correlates to (SSID / channel / RSSI), the offline extractor's enrichment (capture kind, client MAC,
 key version), and the eventual crack outcome. It deliberately mirrors the shape of
 :mod:`src.models.target` (dataclass + ``key`` + ``to_dict`` / ``from_dict``) so the serialization
@@ -46,7 +46,9 @@ class CaptureRecord:
         hc22000_line: A complete inline hashcat-22000 line (the LxveOS ``hs`` artifact). Unlike a
             bare ``pmkid`` it already carries the station MAC, so it forms a valid, crackable line
             with no file — materialize it via ``crack_pipeline.write_hc22000``.
-        pcap_path: On-device SD path to the ``.pcap``/``.pcapng`` (or local once retrieved).
+        pcap_path: The board's path: where the board said it wrote the capture, as the board
+            said it. Text only. Any device nearby can put words into what a board prints, so
+            it is never a file of this computer and is never looked for here.
         hc22000_path: hashcat-22000 file path (only after a convert).
         hashes_extracted: Extractable hash count from the capture.
         crack_status: ``uncracked`` | ``running`` | ``cracked`` | ``no-key`` | ``unsupported``.
@@ -81,7 +83,7 @@ class CaptureRecord:
     # ── crackable material / files ───────────────────────────────────
     pmkid: str = ""
     hc22000_line: str = ""   # complete inline hashcat-22000 line (LxveOS hs); crackable, no file
-    pcap_path: str = ""                  # on-device SD path (or local once retrieved)
+    pcap_path: str = ""                  # the board's path, text only
     hc22000_path: str = ""               # only after a convert
     hashes_extracted: int = 0
 
