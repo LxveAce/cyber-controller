@@ -86,24 +86,6 @@ _RE_ERROR = re.compile(r"(?:ERR|Error):\s*(.*)", re.IGNORECASE)
 _RE_GPS = re.compile(r"GPS:\s*Lat=(-?\d+(?:\.\d+)?)\s+Lon=(-?\d+(?:\.\d+)?)", re.IGNORECASE)
 _RE_SD = re.compile(r"SD:\s*(.*)", re.IGNORECASE)
 
-# Station (client) scan — `scansta` / `list -s`. GhostESP-Revival streams each associated station as
-# FIVE consecutive lines (twin of the multi-line AP scan), grounded in the firmware's own
-# station_scan.c glog + webui/src/parsers.js — e.g.
-#     [0] Station MAC: AA:BB:CC:DD:EE:FF,
-#          Station Vendor: Apple,
-#          Associated AP: MyNet,
-#          AP BSSID: 11:22:33:44:55:66,
-#          AP Vendor: Netgear
-# (the non-indexed live form uses "Station:" / "STA Vendor:"). Only "Station MAC:" + a 17-char MAC
-# starts a record; accumulate + emit client_found on the closing "AP Vendor" line. Captures are
-# bounded ([^,\n], a MAC-length class) so a wedged device can't drive catastrophic backtracking.
-_RE_STA_START = re.compile(r"Station(?:\s*MAC)?:\s*([\da-fA-F:]{17})", re.IGNORECASE)
-_RE_STA_INDEX = re.compile(r"^\[(\d+)\]\s*Station\s*MAC:", re.IGNORECASE)
-_RE_STA_VENDOR = re.compile(r"(?:Station|STA)\s*Vendor:\s*([^,\n]*)", re.IGNORECASE)
-_RE_STA_AP_SSID = re.compile(r"Associated\s*AP:\s*([^,\n]*)", re.IGNORECASE)
-_RE_STA_AP_BSSID = re.compile(r"AP\s*BSSID:\s*([\da-fA-F:]{17})", re.IGNORECASE)
-_RE_STA_AP_VENDOR = re.compile(r"AP\s*Vendor:\s*([^,\n]*)", re.IGNORECASE)
-
 _MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 
 
@@ -133,6 +115,23 @@ _HANDSHAKE_START = "Handshake found!"
 _HANDSHAKE_FIELDS = (
     _Field(re.compile(rf"AP=({_MAC})"), "ap_mac"),
     _Field(re.compile(r"Pair=([^\s/]+/[^\s/]+)"), "pair"),
+)
+
+# A station is one call (station_scan.c:267-279): "[<n>] Station MAC: <MAC>," when listed, or
+# "New Station:" and "Station: <MAC>," when found during a scan (station_scan.c:544), then the
+# vendor, the access point's name, its address and its vendor, each line whole.
+_RE_LISTED_STATION = re.compile(rf"\[(\d+)\] Station MAC: ({_MAC}),")
+_NEW_STATION = "New Station:"
+_STATION_TAIL = (
+    _Field(re.compile(r"Associated AP: (.*),"), "ap_ssid"),
+    _Field(re.compile(rf"AP BSSID: ({_MAC}),"), "ap_mac"),
+    _Field(re.compile(r"AP Vendor: (.*)"), "ap_vendor"),
+)
+_LISTED_STATION_FIELDS = (_Field(re.compile(r"Station Vendor: (.*),"), "vendor"), *_STATION_TAIL)
+_NEW_STATION_FIELDS = (
+    _Field(re.compile(rf"Station: ({_MAC}),"), "client_mac"),
+    _Field(re.compile(r"STA Vendor: (.*),"), "vendor"),
+    *_STATION_TAIL,
 )
 
 # BLE tracker scans — Flipper Zero (`blescan -f`, flipper_scan.c) + Apple AirTag (`aerialscan`,
@@ -174,9 +173,6 @@ class GhostESPProtocol(BaseProtocol):
         # Security/Band/PMF/Vendor as separate lines); filled across calls, DEFERRED-emitted on the next
         # `[n] SSID` / the next non-AP line / flush(). Complete = has bssid + channel.
         self._ap_record: dict = {}
-        # In-progress multi-line STATION record (scansta/list -s streams each client across five
-        # lines); filled across calls, emitted on the closing "AP Vendor" line. See _RE_STA_* below.
-        self._sta_record: dict | None = None
         # The record the board has begun to print, taken only line by whole line in its order.
         self._record: _Record | None = None
         # In-progress BLE tracker-scan records (blescan -f / aerialscan). Flipper Zero prints a 4-line
@@ -301,7 +297,15 @@ class GhostESPProtocol(BaseProtocol):
         if not record.fields:
             self._record = None
         data = dict(record.data)
-        data["bssid"] = data["ap_mac"]
+        if record.event_type == "client_found":
+            # "Deauth Client" runs `select -a {index}`, so a client carries its access point's
+            # place in the list. An access point this scan has not listed leaves it unset and
+            # the action is not offered, instead of selecting whatever sits at a guess.
+            place = self._ap_positions.get(data["ap_mac"].upper())
+            if place is not None:
+                data["index"] = place
+        else:
+            data["bssid"] = data["ap_mac"]
         return ParsedEvent(event_type=record.event_type, data=data, raw=line)
 
     def parse_line(self, line: str) -> ParsedEvent | None:
@@ -352,43 +356,16 @@ class GhostESPProtocol(BaseProtocol):
         """Handlers for everything that is NOT the multi-line AP record — station / handshake / tracker /
         probe / deauth / … and the info fallthrough. Split out so a deferred AP flush (in parse_line) can
         supersede this line's terminal event while its own record-start side-effects still run."""
-        # Station (client) found — accumulate the five-line record; emit on the closing AP Vendor line.
-        # (Placed after the AP multi-line block: station lines never match the ^SSID/^BSSID/^RSSI/^Channel
-        # AP patterns, and "AP BSSID:" != "^BSSID:", so the two accumulators can't cross-consume.)
-        m = _RE_STA_START.search(line)
+        m = _RE_LISTED_STATION.fullmatch(line)
         if m:
-            rec: dict = {"client_mac": m.group(1)}
-            mi = _RE_STA_INDEX.match(line)
-            if mi:
-                # The station list has its own numbering. It is not a `select -a` position.
-                rec["station_index"] = int(mi.group(1))
-            self._sta_record = rec
+            # The station list has its own numbering. It is not a `select -a` position.
+            self._record = _Record("client_found",
+                                   {"client_mac": m.group(2), "station_index": int(m.group(1))},
+                                   _LISTED_STATION_FIELDS)
             return None
-        if self._sta_record is not None:
-            m = _RE_STA_VENDOR.search(line)
-            if m:
-                self._sta_record["vendor"] = m.group(1).strip().rstrip(",").strip()
-                return None
-            m = _RE_STA_AP_SSID.search(line)
-            if m:
-                self._sta_record["ap_ssid"] = m.group(1).strip().rstrip(",").strip()
-                return None
-            m = _RE_STA_AP_BSSID.search(line)
-            if m:
-                self._sta_record["ap_mac"] = m.group(1)
-                return None
-            m = _RE_STA_AP_VENDOR.search(line)
-            if m:
-                rec, self._sta_record = self._sta_record, None
-                rec["ap_vendor"] = m.group(1).strip().rstrip(",").strip()
-                # "Deauth Client" runs `select -a {index}`, so the index a client carries is its
-                # AP's position in the AP list. An AP this scan has not listed leaves it unset and
-                # the action is not offered, instead of selecting whatever AP sits at a guess.
-                ap_position = self._ap_positions.get(rec.get("ap_mac", "").upper())
-                if ap_position is not None:
-                    rec["index"] = ap_position
-                return ParsedEvent(event_type="client_found", data=rec, raw=line)
-
+        if line == _NEW_STATION:
+            self._record = _Record("client_found", {}, _NEW_STATION_FIELDS)
+            return None
         if line == _HANDSHAKE_START:
             self._record = _Record("handshake_captured", {}, _HANDSHAKE_FIELDS)
             return None
