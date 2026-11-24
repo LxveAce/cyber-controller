@@ -25,7 +25,6 @@ from flask import jsonify, request, session
 
 from src.core import safety
 from src.core.action_resolver import ActionRun, OfferedAction, PortActions, run_target_action
-from src.core.command_secrets import without_secrets
 from src.core.device_manager import Origin
 
 #: The longest target key taken. A key is a kind and an address, and far shorter.
@@ -96,12 +95,11 @@ def transmits(run: ActionRun, firmware: str) -> bool:
 
 
 def not_known(run: ActionRun) -> dict:
-    """The line of *run* that may have reached the board, without a password in it, as its
-    record holds it, or nothing when the app saw every line it wrote go."""
+    """The line of *run* that may have reached the board, for its record, or nothing when the
+    app saw every line it wrote go."""
     if run.outcome != "unknown":
         return {}
-    line, removed = without_secrets(run.lines[run.written])
-    return {"not_known": line, "secret_removed": True} if removed else {"not_known": line}
+    return {"not_known": run.lines[run.written:run.written + 1]}
 
 
 def _action(action: OfferedAction) -> dict:

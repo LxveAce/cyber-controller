@@ -129,3 +129,25 @@ def test_a_target_action_of_one_line_with_no_password_is_recorded_as_before(ws, 
     assert list(record.items()) == [
         ("ip", "127.0.0.1"), ("command", "select -a 3"), ("user", "admin"), ("port", "COM7"),
         ("target", key), ("name", "Mark"), ("offensive", False), ("written", 1), ("of", 1)]
+
+
+@pytest.mark.parametrize("at, command, not_known", [
+    (2, "select -a 3", JOINED), (1, JOINED, "select -a 3")],
+    ids=["in the line not known", "in a line that went"])
+def test_a_line_the_app_is_not_sure_of_is_cleaned_as_the_lines_that_went(
+        ws, monkeypatch, at, command, not_known):
+    sent, _kept = three_lines(monkeypatch, at)
+    conn = ws.board()
+    ws.start()
+    key = ws.found()
+    fail_after(conn, 1)
+
+    answer = ws.post("/api/targets/action", {"target": key, "port": "COM7", "action": "Join",
+                                             "lines": sent, "confirm": True})
+
+    assert answer.status_code == 502
+    [record] = records(ws)
+    assert list(record.items())[1:] == [
+        ("command", command), ("user", "admin"), ("port", "COM7"), ("target", key),
+        ("name", "Join"), ("offensive", False), ("written", 1), ("of", 3),
+        ("not_known", not_known), ("secret_removed", True)]

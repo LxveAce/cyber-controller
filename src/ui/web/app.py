@@ -435,14 +435,21 @@ def create_app(
                 log.exception("audit record failed")
 
     def _audit_command(action: str, command: str | Sequence[str], **details: Any) -> None:
-        """Record a command that went to a board, or the lines of a run, without a password
-        that is in one. Each line is cleaned on its own: the tables know a command by its
-        first words, so the lines after the first of a joined text are no command they know."""
-        lines = [without_secrets(line) for line in ([command] if isinstance(command, str)
-                                                    else command)]
-        if any(removed for _line, removed in lines):
-            details["secret_removed"] = True
-        _audit(action, command=" ; ".join(line for line, _removed in lines), **details)
+        """Record a command that went to a board, or the lines of a run, and in a ``not_known``
+        detail the one or the lines that may have gone, without a password that is in one.
+        Each line is cleaned on its own: the tables know a command by its first words, so the
+        lines after the first of a joined text are no command they know."""
+        def recorded(lines: str | Sequence[str]) -> str:
+            kept = [without_secrets(line)
+                    for line in ([lines] if isinstance(lines, str) else lines)]
+            if any(removed for _line, removed in kept):
+                details["secret_removed"] = True
+            return " ; ".join(line for line, _removed in kept)
+
+        went = recorded(command)
+        if "not_known" in details:
+            details["not_known"] = recorded(details["not_known"])
+        _audit(action, command=went, **details)
 
     def _ensure_csrf() -> str:
         token = session.get("csrf")
