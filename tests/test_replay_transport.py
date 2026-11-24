@@ -1323,12 +1323,13 @@ def test_device_manager_and_cross_comm_ingest_without_constructing_serial(monkey
         raise AssertionError("a deterministic replay must never construct serial.Serial")
 
     monkeypatch.setattr(serial, "Serial", forbidden_serial)
-    # The board's parser takes arm=safe only as the answer to the status the app sent, within
-    # its wait: its clock is handed in, so the wait cannot run out between the two.
+    # The parser accepts arm=safe only during the wait for a status reply. A controlled clock
+    # keeps that window open.
     from types import SimpleNamespace
 
     from src.protocols import lxveos
     monkeypatch.setattr(lxveos, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(lxveos, "QUIET_S", 0.0)
 
     transcript = load_transcript(FIXTURE, fixture_root=FIXTURE_ROOT)
     conn = ReplayConnection(transcript)
