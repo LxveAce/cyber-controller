@@ -545,15 +545,18 @@ def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypat
         made.close()
 
     assert sorted(names) == sorted(NOT_SHOWN)
+    # The HackRF is reached over USB and takes no port: the one named is left alone.
+    on = {name: "" if name == PORTAPACK else PORT for name in names}
     for name, answer in zip(names, answers):
         assert answer.status_code == 200, (name, answer.get_json())
-        assert answer.get_json() == {"status": "flashing", "port": PORT, "profile": name,
+        assert answer.get_json() == {"status": "flashing", "port": on[name], "profile": name,
                                      "flash": answer.get_json()["flash"]}
-    assert sorted(made.engine.flashed) == sorted((PORT, name) for name in names)
-    assert made.records.made == [("flash", {"user": "admin", "port": PORT, "profile": name,
+    assert sorted(made.engine.flashed) == sorted((on[name], name) for name in names)
+    assert made.records.made == [("flash", {"user": "admin", "port": on[name], "profile": name,
                                             "unproven": True}) for name in names]
-    assert made.dispatched == [f"flash on {PORT}"] * 6
-    assert made.devices.closed == made.engine.asked == [PORT] * 6
+    assert made.dispatched == [f"flash on {PORT}" if on[name] else "flash with hackrf_spiflash"
+                               for name in names]
+    assert made.devices.closed == made.engine.asked == [PORT] * 5
     done = [payload for _name, payload in made.events if payload.get("done")]
     assert sorted(payload["profile"] for payload in done) == sorted(names)
     assert all(payload["success"] is True and payload["message"] == "Flash complete"
@@ -592,7 +595,7 @@ def test_a_firmware_no_board_has_shown_is_flashed_with_its_mode_and_build(rig):
     rig.close()
 
     assert answer.status_code == 200
-    assert rig.records.made == [("flash", {"user": "admin", "port": PORT, "mode": "full",
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "mode": "full",
                                            "profile": PORTAPACK, "unproven": True})]
 
 

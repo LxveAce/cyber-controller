@@ -2508,9 +2508,14 @@ def create_app(
         refused = flash_list_api.refusal(row, data.get("unproven"))
         if refused:
             return jsonify(refused), 409
-        if not port:
+        # A tool that finds its board itself needs no port. One named all the same is not looked
+        # up, held or closed, since it may be another board's at work, and the flash says so.
+        left_alone = ""
+        if row.port == "none":
+            left_alone, port = port, ""
+        elif not port:
             return jsonify({"error": "port is required"}), 400
-        if not _known_port(port):
+        elif not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
 
         try:
@@ -2539,7 +2544,7 @@ def create_app(
         # Reject fast if the port is already mid flash/backup/erase — a second esptool on the same UART
         # can brick the board. (The engine's per-port guard is the hard backstop against the TOCTOU
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
-        if flash_engine.is_port_busy(port):
+        if port and flash_engine.is_port_busy(port):
             return jsonify({"error": f"Port {port} is busy with another operation"}), 409
         # A row with a reason that got here went on by the request's word: no board has shown it.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
@@ -2552,7 +2557,8 @@ def create_app(
         # esptool read the same tty concurrently and corrupt the flash. Force-release any managed
         # connection (no owner) so the port is clear before flashing. (The /api/connect + /api/command
         # busy-guards below stop a client from re-grabbing it mid-flash.)
-        device_manager.close_connection(port)
+        if port:
+            device_manager.close_connection(port)
 
         # A failed flash ends with the engine's own verdict line (for example the size mismatch that
         # predicts a board will not boot), so the final event repeats it as the reason. A flash the
@@ -2571,6 +2577,9 @@ def create_app(
         import threading
 
         def flash_thread() -> None:
+            if left_alone:
+                progress_cb(0, f"{row.label} finds the board itself, so {left_alone} is left "
+                               "alone.")
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb)
             if outcome.busy:
                 # The port is held by a flash that is still running. It has its own ending to
@@ -2605,7 +2614,7 @@ def create_app(
             )
 
         work.dispatch(lambda run: threading.Thread(target=run, daemon=True).start(), flash_thread,
-                      f"flash on {port}", must_finish=True)
+                      f"flash on {port}" if port else f"flash with {row.label}", must_finish=True)
         return jsonify({"status": "flashing", **which})
 
     @app.route("/api/variants")

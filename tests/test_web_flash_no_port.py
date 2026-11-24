@@ -58,11 +58,6 @@ def _the_chip_of(name: str) -> str:
     return FlashEngine().load_profile(flash_badges.profiles()[name]).chip
 
 
-def _without_port(record):
-    action, details = record
-    return action, {key: value for key, value in details.items() if key != "port"}
-
-
 # -- a Meshtastic build for a UF2 board --------------------------------------------------------
 
 @pytest.mark.parametrize("port", [None, PORT], ids=["no port", "a port"])
@@ -80,13 +75,14 @@ def test_a_meshtastic_uf2_build_is_asked_for_the_word_with_a_port_and_without(ri
 
 
 def test_a_meshtastic_uf2_build_with_the_word_is_flashed_with_the_chip_of_its_board(rig):
-    answer = _post(rig, port=PORT, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+    answer = _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
     rig.close()
 
     assert answer.status_code == 200, answer.get_json()
-    assert [seen[1:] for seen in rig.engine.profiles] == [(MESHTASTIC, "nrf52840", "rak4631")]
-    assert [_without_port(record) for record in rig.records.made] == [
-        ("flash", {"user": "admin", "profile": MESHTASTIC, "unproven": True})]
+    assert rig.engine.profiles == [("", MESHTASTIC, "nrf52840", "rak4631")]
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": MESHTASTIC,
+                                           "unproven": True})]
+    assert rig.devices.closed == [] and rig.devices.scans == 0
 
 
 @pytest.mark.parametrize("build, chip", [("meshtastic-pico-2.5.0", "rp2040"),
@@ -144,6 +140,93 @@ def test_a_uf2_copy_that_is_offered_one_day_asks_no_word(rig, monkeypatch):
     rig.close()
 
     assert answer.status_code == 200, answer.get_json()
-    assert [seen[2] for seen in rig.engine.profiles] == ["nrf52840"]
-    assert [_without_port(record) for record in rig.records.made] == [
-        ("flash", {"user": "admin", "profile": MESHTASTIC})]
+    assert rig.engine.profiles == [("", MESHTASTIC, "nrf52840", "rak4631")]
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": MESHTASTIC})]
+    assert rig.devices.closed == []
+
+
+# -- a tool that finds its board itself -------------------------------------------------------
+
+PORTAPACK = "PortaPack Mayhem (HackRF One / Pro / PortaRF)"
+LEFT_ALONE = "hackrf_spiflash finds the board itself, so {} is left alone."
+
+
+@pytest.fixture
+def offered(monkeypatch):
+    """hackrf_spiflash offered, as it will be after a bench session: a tool that takes no port."""
+    monkeypatch.setitem(flash_backends.BACKENDS, "hackrf_spiflash", dataclasses.replace(
+        flash_backends.BACKENDS["hackrf_spiflash"], offered=True))
+
+
+def _progress(rig):
+    return [payload for name, payload in rig.events if name == "flash_progress"]
+
+
+def test_a_tool_that_takes_no_port_flashes_with_none_named(rig, offered):
+    answer = _post(rig, profile_id=PORTAPACK)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert answer.get_json() == {"status": "flashing", "port": "", "profile": PORTAPACK,
+                                 "flash": answer.get_json()["flash"]}
+    assert [seen[0] for seen in rig.engine.profiles] == [""]
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
+    events = _progress(rig)
+    assert events and all(event["port"] == "" for event in events)
+    assert [event["message"] for event in events] == ["Flash complete"]
+    assert (rig.devices.closed, rig.devices.scans) == ([], 0)
+    assert "" not in rig.engine.asked
+
+
+@pytest.mark.parametrize("named", [PORT, "COM-NOWHERE"], ids=["a port of a board", "no such port"])
+def test_a_port_named_for_a_tool_that_takes_none_is_left_alone_and_said_so(rig, offered, named):
+    answer = _post(rig, port=named, profile_id=PORTAPACK)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert answer.get_json()["port"] == ""
+    assert [seen[0] for seen in rig.engine.profiles] == [""]
+    events = _progress(rig)
+    assert events[0] == {"port": "", "profile": PORTAPACK, "flash": answer.get_json()["flash"],
+                         "percent": 0, "message": LEFT_ALONE.format(named)}
+    assert all(event["port"] == "" for event in events) and events[-1]["done"] is True
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
+    assert named not in rig.engine.asked and named not in rig.devices.closed
+    assert rig.devices.scans == 0
+
+
+def test_a_firmware_no_board_has_shown_with_a_tool_that_takes_no_port_needs_none(rig):
+    answer = _post(rig, profile_id=PORTAPACK, unproven=True)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert [seen[:2] for seen in rig.engine.profiles] == [("", PORTAPACK)]
+    assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK,
+                                           "unproven": True})]
+
+
+#: A firmware of each tool that is handed the port or has it freed, and is offered.
+WITH_A_PORT = pytest.mark.parametrize(
+    "name", ["Bruce", "Flipper Zero \u2014 Momentum", "BW16 Deauther (RTL8720DN)"],
+    ids=["esptool", "qflipper", "rtl8720"])
+
+
+@WITH_A_PORT
+def test_a_tool_that_is_handed_the_port_or_has_it_freed_is_asked_for_one_as_before(rig, name):
+    answer = _post(rig, profile_id=name)
+
+    assert (answer.status_code, answer.get_json()) == (400, {"error": "port is required"})
+    assert rig.nothing_left()
+
+
+@WITH_A_PORT
+def test_a_tool_that_is_handed_the_port_or_has_it_freed_flashes_on_it_as_before(rig, name):
+    answer = _post(rig, port=PORT, profile_id=name)
+    rig.close()
+
+    assert answer.status_code == 200, answer.get_json()
+    assert answer.get_json()["port"] == PORT
+    assert [seen[0] for seen in rig.engine.profiles] == [PORT]
+    assert rig.devices.closed == rig.engine.asked == [PORT]
+    assert all(event["port"] == PORT for event in _progress(rig))
+    assert "is left alone" not in str(rig.events)
