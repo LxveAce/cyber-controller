@@ -1,0 +1,38 @@
+"""What the redactor takes out leaves a diagnostics report, from the person's note and from a log
+record alike: each form the redactor once let through, read in a report made whole.
+
+No board, no port, no network. The ring is the report tests' own stand-in, and the home folder and
+the user are handed in, never read from this computer.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_diagnostics_report import report, ring, said  # noqa: F401
+
+#: A text a report is given, what of it must not be in the report, what of it must stay, and the
+#: kind it is counted under.
+MISSES = [
+    ("seen at ip_2001:db8::1 now", ["ip_", "2001", "db8"], ["seen at", "now"], "address"),
+    ("from id12345:db8::1 now", ["id12345", "db8"], ["from", "now"], "address"),
+    ("bssid ch10a:1b:2c:3d:4e:5f seen", ["ch10a", "1b:2c", "4e:5f"], ["bssid", "seen"], "mac"),
+]
+
+
+@pytest.mark.parametrize("text, gone, stays, kind", MISSES)
+def test_what_the_redactor_once_let_through_leaves_the_note(ring, text, gone, stays, kind):
+    made = report(text, logs="none")
+    assert not [part for part in gone if part in made.text], made.text
+    assert all(part in made.text for part in stays), made.text
+    assert made.removed.get(kind)
+
+
+@pytest.mark.parametrize("text, gone, stays, kind", MISSES)
+def test_what_the_redactor_once_let_through_leaves_a_log_record(ring, text, gone, stays, kind):
+    said(ring, text)
+    said(ring, "the record after it")
+    made = report("it broke")
+    assert not [part for part in gone if part in made.text], made.text
+    assert all(part in made.text for part in [*stays, "the record after it"]), made.text
+    assert made.removed.get(kind)
