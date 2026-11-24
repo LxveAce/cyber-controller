@@ -59,7 +59,7 @@ def test_captures_display_fields_only_and_secrets_hidden():
     caps = body["captures"]
     assert len(caps) == 2
     allowed = {"ssid", "bssid", "type", "source", "captured", "crack_status", "password",
-               "password_hex", "key", "crackable"}
+               "password_hex", "other_keys", "key", "crackable"}
     for cap in caps:
         assert set(cap) == allowed
     blob = json.dumps(body)

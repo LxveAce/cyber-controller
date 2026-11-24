@@ -1694,6 +1694,8 @@ def create_app(
                 "password": c.password if c.crack_status == "cracked" else "",
                 # Non-text keys use hex and leave password empty.
                 "password_hex": c.password_hex if c.crack_status == "cracked" else "",
+                # Other recovered keys of its network that saved rows hold beside it.
+                "other_keys": capture_store.other_keys(c.key),
                 "crackable": crackable,
             })
         return jsonify({"captures": out, **capture_store.state()})
