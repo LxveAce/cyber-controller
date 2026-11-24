@@ -1,10 +1,21 @@
-"""The list of BLE reports keeps its first 200 and says how many it did not keep. A report it does
-not keep still goes to the BLE history. Only a person removes a report: one, or all of them."""
+"""The list of BLE reports shows the newest: at its limit a new report is taken in and the oldest
+goes, and the list counts what went. Every report still goes to the BLE history. Otherwise only a
+person removes a report: one, or all of them."""
 from __future__ import annotations
 
+import pytest
+
+from src.core import target_ingest
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
 from src.protocols.marauder import MarauderProtocol
+
+LIMIT = 3
+
+
+@pytest.fixture(autouse=True)
+def small(monkeypatch):
+    monkeypatch.setattr(target_ingest, "BLE_REPORTS_KEPT", LIMIT)
 
 
 class FakeConnection:
@@ -47,56 +58,70 @@ def _feed(connection, count, start=0):
         connection.feed(f"-60 Device: Label {index}")
 
 
-def test_a_full_list_keeps_its_first_200_reports():
+def _labels(ingestor):
+    return [row["label"] for row in ingestor.ble_observations()]
+
+
+def test_a_full_list_takes_a_new_report_and_lets_the_oldest_go():
     ingestor, connection = wired()
 
-    _feed(connection, 201)
+    _feed(connection, LIMIT + 1)
 
-    rows = ingestor.ble_observations()
-    assert len(rows) == 200
-    assert rows[0]["label"] == "Label 0"
-    assert rows[-1]["label"] == "Label 199"
+    assert _labels(ingestor) == [f"Label {index}" for index in range(1, LIMIT + 1)]
 
 
 def test_the_state_of_an_empty_list():
     ingestor, _ = wired()
 
     assert ingestor.ble_observations_state() == {
-        "kept": 0, "limit": 200, "not_kept": 0, "full": False}
+        "kept": 0, "limit": LIMIT, "dropped": 0, "full": False}
 
 
-def test_the_state_of_a_full_list_counts_every_report_not_kept():
+def test_the_state_of_a_full_list_counts_every_report_that_went():
     ingestor, connection = wired()
 
-    _feed(connection, 203)
+    _feed(connection, LIMIT + 3)
 
     assert ingestor.ble_observations_state() == {
-        "kept": 200, "limit": 200, "not_kept": 3, "full": True}
+        "kept": LIMIT, "limit": LIMIT, "dropped": 3, "full": True}
+
+
+def test_a_full_list_is_full_before_anything_went():
+    ingestor, connection = wired()
+
+    _feed(connection, LIMIT)
+
+    assert ingestor.ble_observations_state() == {
+        "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
 
 
 def test_the_state_is_not_full_below_the_limit():
     ingestor, connection = wired()
 
-    _feed(connection, 199)
+    _feed(connection, LIMIT - 1)
 
     assert ingestor.ble_observations_state() == {
-        "kept": 199, "limit": 200, "not_kept": 0, "full": False}
+        "kept": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False}
+
+
+def test_the_words_of_reports_that_went():
+    assert target_ingest.BLE_REPORTS_DROPPED.format(200, 1234) == (
+        "The list shows the 200 newest scan reports. 1,234 older ones have gone from the list "
+        "since it was last cleared.")
 
 
 def test_one_report_is_removed_by_its_id_and_makes_room():
     ingestor, connection = wired()
-    _feed(connection, 201)
+    _feed(connection, LIMIT)
     second = ingestor.ble_observations()[1]["observation_id"]
 
     assert ingestor.remove_ble_observation(second) is True
     assert ingestor.remove_ble_observation(second) is False
     _feed(connection, 1, start=500)
 
-    labels = [row["label"] for row in ingestor.ble_observations()]
-    assert labels[:2] == ["Label 0", "Label 2"]
-    assert labels[-1] == "Label 500"
+    assert _labels(ingestor) == ["Label 0", "Label 2", "Label 500"]
     assert ingestor.ble_observations_state() == {
-        "kept": 200, "limit": 200, "not_kept": 1, "full": True}
+        "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
 
 
 def test_an_id_the_list_does_not_hold_removes_nothing():
@@ -108,24 +133,24 @@ def test_an_id_the_list_does_not_hold_removes_nothing():
     assert len(ingestor.ble_observations()) == 3
 
 
-def test_a_clear_empties_the_list_and_its_count_not_kept():
+def test_a_clear_empties_the_list_and_its_count_that_went():
     ingestor, connection = wired()
-    _feed(connection, 205)
+    _feed(connection, LIMIT + 5)
 
-    assert ingestor.clear_ble_observations() == 200
+    assert ingestor.clear_ble_observations() == LIMIT
 
     assert ingestor.ble_observations() == []
     assert ingestor.ble_observations_state() == {
-        "kept": 0, "limit": 200, "not_kept": 0, "full": False}
+        "kept": 0, "limit": LIMIT, "dropped": 0, "full": False}
     _feed(connection, 1, start=900)
-    assert [row["label"] for row in ingestor.ble_observations()] == ["Label 900"]
+    assert _labels(ingestor) == ["Label 900"]
 
 
-def test_a_report_the_list_does_not_keep_still_goes_to_the_history():
+def test_every_report_goes_to_the_history_whether_or_not_an_older_one_went():
     history = History()
     ingestor, connection = wired(history)
 
-    _feed(connection, 201)
+    _feed(connection, LIMIT + 1)
 
-    assert history.labels == [f"Label {index}" for index in range(201)]
-    assert ingestor.journal_status()["receipts"]["queued"] == 201
+    assert history.labels == [f"Label {index}" for index in range(LIMIT + 1)]
+    assert ingestor.journal_status()["receipts"]["queued"] == LIMIT + 1

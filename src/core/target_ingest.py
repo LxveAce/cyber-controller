@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -32,10 +33,10 @@ from src.models.target import Target, TargetType
 # happened to be hex must never resolve to a phantom manufacturer.
 _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
-#: The most BLE reports the list keeps. A later one is not kept, until a person removes some.
+#: The most BLE reports the list shows. At the limit a new report is taken in and the oldest goes.
 BLE_REPORTS_KEPT = 200
-BLE_REPORTS_FULL = ("The BLE report list is full: it keeps {:,} reports. Later ones are not kept "
-                    "until some are removed.")
+BLE_REPORTS_DROPPED = ("The list shows the {:,} newest scan reports. {:,} older ones have gone from "
+                       "the list since it was last cleared.")
 
 log = logging.getLogger(__name__)
 
@@ -78,12 +79,12 @@ class TargetIngestor:
         # can tap fields the pool Target drops. (The Target keeps mac/name/rssi and reads the mac
         # key, so LxveOS BLE adverts, keyed addr, with tracker/company, never reach it.)
         self._event_observers: list[Callable[[Any, str], None]] = []
-        # Addressless BLE output is observation history, not a Target identity. The first
-        # BLE_REPORTS_KEPT records are kept in memory and later ones are counted, until a person
-        # removes some. Raw serial data is never persisted.
+        # Addressless BLE output is observation history, not a Target identity. The newest
+        # BLE_REPORTS_KEPT records are kept in memory, and those that went for newer ones are
+        # counted. Raw serial data is never persisted.
         self._ble_lock = threading.Lock()
-        self._ble_reports: list[dict] = []
-        self._ble_not_kept = 0
+        self._ble_reports: deque[dict] = deque(maxlen=BLE_REPORTS_KEPT)
+        self._ble_dropped = 0
         self._ble_sessions: dict[str, tuple[int, int, Any]] = {}
         self._ble_epoch = 0
         self._ble_sequence = 0
@@ -280,11 +281,11 @@ class TargetIngestor:
             return [dict(row) for row in self._ble_reports]
 
     def ble_observations_state(self) -> dict:
-        """How many BLE reports the list keeps, its limit, how many later reports it did not
-        keep, and whether it is full."""
+        """How many BLE reports the list keeps, its limit, how many older reports went for newer
+        ones since it was last cleared, and whether it is full."""
         with self._ble_lock:
-            kept, not_kept = len(self._ble_reports), self._ble_not_kept
-        return {"kept": kept, "limit": BLE_REPORTS_KEPT, "not_kept": not_kept,
+            kept, dropped = len(self._ble_reports), self._ble_dropped
+        return {"kept": kept, "limit": BLE_REPORTS_KEPT, "dropped": dropped,
                 "full": kept >= BLE_REPORTS_KEPT}
 
     def remove_ble_observation(self, observation_id: str) -> bool:
@@ -298,12 +299,12 @@ class TargetIngestor:
         return False
 
     def clear_ble_observations(self) -> int:
-        """Empty the BLE report list and its count not kept, for a person who asked. Gives the
-        number of reports removed."""
+        """Empty the BLE report list and its count of reports that went, for a person who asked.
+        Gives the number of reports removed."""
         with self._ble_lock:
             removed = len(self._ble_reports)
             self._ble_reports.clear()
-            self._ble_not_kept = 0
+            self._ble_dropped = 0
         return removed
 
     def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> bool:
@@ -334,11 +335,10 @@ class TargetIngestor:
                 "connection_epoch": str(current[0]), "scan_epoch": str(current[1]),
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             }
-            # A full list keeps what it holds. The report still goes on to the BLE history.
+            # A full list lets its oldest go for the new report.
             if len(self._ble_reports) >= BLE_REPORTS_KEPT:
-                self._ble_not_kept += 1
-            else:
-                self._ble_reports.append(record)
+                self._ble_dropped += 1
+            self._ble_reports.append(record)
         return record
 
     def _offer_to_journal(self, fact) -> None:

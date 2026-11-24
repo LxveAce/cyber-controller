@@ -3218,14 +3218,14 @@ def create_app(
     @app.route("/api/ble-observations")
     @requires_auth
     def api_ble_observations():
-        from src.core.target_ingest import BLE_REPORTS_FULL
+        from src.core.target_ingest import BLE_REPORTS_DROPPED
 
         hub = app.config.get("cc_hub")
         if hub is None:
             return jsonify({"available": False, "observations": []})
         state = hub.ingestor.ble_observations_state()
-        if state["full"]:
-            state["message"] = BLE_REPORTS_FULL.format(state["limit"])
+        if state["dropped"]:
+            state["message"] = BLE_REPORTS_DROPPED.format(state["limit"], state["dropped"])
         return jsonify({"available": True, "observations": hub.ingestor.ble_observations(),
                         **state})
 
