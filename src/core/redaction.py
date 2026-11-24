@@ -220,6 +220,11 @@ def _home(homes: tuple[str, ...]) -> Rule:
     return rule
 
 
+def from_home(text: str, homes: tuple[str, ...]) -> str:
+    """*text* with each of *homes* in it written as ``~``, as a report writes it."""
+    return "".join(piece for piece, _ in _apply(_home(homes), [(text, False)], {}))
+
+
 def _written(folder: str) -> str:
     """A pattern for *folder* written with either slash, or a doubled backslash. A folder from
     the root is read from the first of the slashes before it, and nowhere else in them."""
