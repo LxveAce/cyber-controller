@@ -35,8 +35,22 @@ _MAC_TARGET_TYPES = (TargetType.AP, TargetType.CLIENT, TargetType.BLE)
 
 #: The most BLE reports the list shows. At the limit the oldest goes for a new one.
 BLE_REPORTS_KEPT = 200
-BLE_REPORTS_DROPPED = ("The list shows the {:,} newest scan reports. {:,} older ones have gone "
-                       "from the list since it was last cleared.")
+
+
+def reports_went(state: dict) -> str | None:
+    """What a person is told of the BLE reports that went because the list was full, true of
+    *state* as :meth:`TargetIngestor.ble_observations_state` gives it, or None while none went.
+    Only a full list shows the newest: after a person removed some, it says how many went."""
+    dropped = state["dropped"]
+    if not dropped:
+        return None
+    if state["full"]:
+        return (f"The list shows the {state['limit']:,} newest scan reports. {dropped:,} "
+                f"{'older one has' if dropped == 1 else 'older ones have'} gone from the list "
+                "since it was last cleared.")
+    return (f"Since the list was last cleared, {dropped:,} older scan "
+            f"report{'' if dropped == 1 else 's'} went from it while it was full.")
+
 
 log = logging.getLogger(__name__)
 

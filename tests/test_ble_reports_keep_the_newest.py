@@ -112,9 +112,14 @@ def test_the_state_is_not_full_below_the_limit():
 
 
 def test_the_words_of_reports_that_went():
-    assert target_ingest.BLE_REPORTS_DROPPED.format(200, 1234) == (
+    went = {"kept": 200, "limit": 200, "dropped": 1234, "full": True}
+    assert target_ingest.reports_went(went) == (
         "The list shows the 200 newest scan reports. 1,234 older ones have gone from the list "
         "since it was last cleared.")
+    assert target_ingest.reports_went({**went, "kept": 199, "full": False}) == (
+        "Since the list was last cleared, 1,234 older scan reports went from it while it was "
+        "full.")
+    assert target_ingest.reports_went({**went, "dropped": 0}) is None
 
 
 def test_one_report_is_removed_by_its_id_and_makes_room():

@@ -74,8 +74,21 @@ class EventBus:
 _MAX_TARGETS = 5000
 TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
                 "seen longest ago go from it.")
-TARGETS_DROPPED = ("The list holds the {:,} targets seen most recently. {:,} seen longer ago have "
-                   "gone from the list since it was last cleared.")
+
+
+def targets_went(state: dict[str, Any]) -> str | None:
+    """What a person is told of the targets that went because the list was full, true of *state*
+    as :meth:`TargetPool.state` gives it, or None while none went. Only a full list holds the
+    targets seen most recently: after a person removed some, it says how many went."""
+    dropped = state["dropped"]
+    if not dropped:
+        return None
+    if state["full"]:
+        return (f"The list holds the {state['limit']:,} targets seen most recently. {dropped:,} "
+                f"seen longer ago {'has' if dropped == 1 else 'have'} gone from the list since it "
+                "was last cleared.")
+    return (f"Since the list was last cleared, {dropped:,} target{'' if dropped == 1 else 's'} "
+            "seen longer ago went from it while it was full.")
 
 
 class TargetPool:

@@ -100,6 +100,71 @@ def test_the_reports_say_in_words_how_many_went(small):
                                "have gone from the list since it was last cleared."}
 
 
+def _state(rig) -> dict:
+    body = rig.client.get("/api/ble-observations").get_json()
+    del body["observations"]
+    return body
+
+
+def _went_then_removed(rig, went: int, removed: int) -> None:
+    rig.feed(LIMIT + went)
+    for report in _ids(rig)[:removed]:
+        assert rig.client.delete(f"/api/ble-observations/{report}",
+                                 headers=TOKEN).status_code == 200
+
+
+def test_a_full_list_of_reports_says_one_has_gone_when_one_went(small):
+    rig = Rig()
+    _went_then_removed(rig, went=1, removed=0)
+
+    assert _state(rig)["message"] == (
+        f"The list shows the {LIMIT} newest scan reports. 1 older one has gone from the list "
+        "since it was last cleared.")
+
+
+def test_after_a_remove_the_reports_say_how_many_went_while_the_list_was_full(small):
+    rig = Rig()
+    _went_then_removed(rig, went=2, removed=1)
+
+    assert _state(rig) == {
+        "available": True, "kept": LIMIT - 1, "limit": LIMIT, "dropped": 2, "full": False,
+        "message": "Since the list was last cleared, 2 older scan reports went from it while it "
+                   "was full."}
+
+
+def test_after_a_remove_the_reports_say_one_went_when_one_went(small):
+    rig = Rig()
+    _went_then_removed(rig, went=1, removed=2)
+
+    assert _state(rig) == {
+        "available": True, "kept": LIMIT - 2, "limit": LIMIT, "dropped": 1, "full": False,
+        "message": "Since the list was last cleared, 1 older scan report went from it while it "
+                   "was full."}
+
+
+def test_a_list_of_reports_full_again_after_a_remove_says_what_it_shows(small):
+    rig = Rig()
+    _went_then_removed(rig, went=2, removed=1)
+    rig.feed(1, start=50)
+
+    assert _state(rig) == {
+        "available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
+        "message": f"The list shows the {LIMIT} newest scan reports. 2 older ones have gone from "
+                   "the list since it was last cleared."}
+
+
+@pytest.mark.parametrize("removed", [0, 1])
+def test_after_a_clear_the_reports_have_no_words(small, removed):
+    rig = Rig()
+    _went_then_removed(rig, went=1, removed=removed)
+
+    rig.client.post("/api/ble-observations/clear", headers=TOKEN)
+    rig.feed(1, start=50)
+
+    assert _state(rig) == {"available": True, "kept": 1, "limit": LIMIT, "dropped": 0,
+                           "full": False}
+
+
 class LandsBetween:
     """The ingestor's lock, with one report landing the first time it is let go after arming."""
 

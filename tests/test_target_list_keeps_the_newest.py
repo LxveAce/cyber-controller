@@ -167,11 +167,16 @@ FULL = ("The target list is full: it holds the 5,000 targets seen most recently,
         "longest ago go from it.")
 DROPPED = ("The list holds the 5,000 targets seen most recently. 1,234 seen longer ago have gone "
            "from the list since it was last cleared.")
+WENT = ("Since the list was last cleared, 1,234 targets seen longer ago went from it while it was "
+        "full.")
 
 
 def test_the_words_of_a_full_list():
     assert cross_comm.TARGETS_FULL.format(5000) == FULL
-    assert cross_comm.TARGETS_DROPPED.format(5000, 1234) == DROPPED
+    went = {"count": 5000, "limit": 5000, "dropped": 1234, "full": True}
+    assert cross_comm.targets_went(went) == DROPPED
+    assert cross_comm.targets_went({**went, "count": 4999, "full": False}) == WENT
+    assert cross_comm.targets_went({**went, "dropped": 0}) is None
 
 
 def _said(caplog) -> list[str]:
