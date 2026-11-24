@@ -128,7 +128,8 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         if trail is None:
             return jsonify({"error": "not_kept", "message": "The app keeps no activity log."}), 404
         asked = sent("current", "first")
-        if not asked.get("first"):
+        # null names a file the list showed with no readable record.
+        if asked.get("first", "") == "":
             return jsonify({"error": "invalid", "message":
                             "Say which file: send the first the list gave for it."}), 400
         proved(asked)

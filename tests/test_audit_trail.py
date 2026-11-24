@@ -1119,3 +1119,32 @@ def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch,
     entry = trail.record("flash", {"port": "COM7"})
 
     assert entry.action == "flash" and "Failed to append" in caplog.text
+
+
+# -- an oldest file with no record ----------------------------------------------------------------
+
+@pytest.mark.parametrize("held", [b"{damaged\n", b""], ids=["damaged", "empty"])
+def test_an_oldest_file_with_no_record_is_deleted_when_none_was_seen_and_the_rest_checks(
+        path, held):
+    trail, _given = full(path)
+    (path.parent / "audit-trail.2.jsonl").write_bytes(held)
+    assert trail.described_files()[0]["first"] is None
+    lines = held.count(b"\n")
+
+    assert trail.delete_oldest("audit-trail.2.jsonl", None) == lines
+
+    assert trail.entries[-1].action == "activity_log_file_deleted"
+    assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": lines}
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_none_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(path):
+    trail, _given = full(path)
+    before = {file.name: file.read_bytes() for file in trail.files()}
+
+    with pytest.raises(audit_trail.NoLongerTheOldest):
+        trail.delete_oldest("audit-trail.2.jsonl", None)
+
+    assert {file.name: file.read_bytes() for file in trail.files()} == before
+    assert "activity_log_file_deleted" not in actions(trail)
+    assert trail.verify_integrity() == (True, -1)

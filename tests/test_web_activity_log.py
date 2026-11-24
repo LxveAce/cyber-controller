@@ -929,3 +929,32 @@ def test_each_address_is_counted_apart(home, rig):
 
     refused = [entry.details["ip"] for entry in rig.trail.entries]
     assert refused == ["192.168.1.50", "192.168.1.51"], "one line for each address, and no more"
+
+
+# -- an oldest file with no record --------------------------------------------------------------
+
+def test_an_oldest_file_with_no_record_is_deleted_with_null_for_its_first(home, full):
+    (home.root / "audit-trail.2.jsonl").write_bytes(b"{damaged\n")
+    assert full.log()["files"][0]["first"] is None
+
+    answer = delete(full, "audit-trail.2.jsonl", {"first": None})
+
+    assert answer.status_code == 200, answer.get_json()
+    reply = answer.get_json()
+    assert reply["deleted"] == "audit-trail.2.jsonl" and reply["removed"] == 1
+    assert (reply["records"][0]["action"], reply["records"][0]["details"]) == (
+        "activity_log_file_deleted", {"name": "audit-trail.2.jsonl", "records": 1})
+    assert full.trail.verify_integrity() == (True, -1)
+
+
+def test_null_for_an_oldest_file_that_begins_with_a_record_deletes_nothing(home, full):
+    before = {file.name: file.read_bytes() for file in full.trail.files()}
+
+    answer = delete(full, "audit-trail.2.jsonl", {"first": None})
+
+    assert answer.status_code == 409 and answer.get_json() == {
+        "error": "no_longer_oldest",
+        "message": "That file is no longer the oldest of the log. Look at the list again."}
+    assert {file.name: file.read_bytes() for file in full.trail.files()} == before
+    assert "activity_log_file_deleted" not in full.actions()
+    assert full.trail.verify_integrity() == (True, -1)
