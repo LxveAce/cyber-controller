@@ -24,8 +24,6 @@ from src.core.recon.model import Scan, scan_to_json
 from src.core.recon.nmap_xml import NmapXmlError
 from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
-from src.core.redaction import Known
-from src.ui.web.activity_api import where
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
 _READ_CHUNK = 256 * 1024
@@ -424,7 +422,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             if found is None or found.path != path:
                 raise _invalid("path", "That file did not answer as Nmap.")
         patch_settings({"recon": {"nmap_path": path}})
-        record("recon_nmap_path", path=where(PurePath(path), Known.here()))
+        record("recon_nmap_path", path=path)
         answer = service.engines(path)
         if not app_settings.last_change_written():
             answer["problem"] = app_settings.problem()
