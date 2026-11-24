@@ -72,6 +72,24 @@ def test_a_profile_file_that_cannot_be_read_is_listed_under_its_file_name(tmp_pa
                           "unnamed": tmp_path / "unnamed.json"}
 
 
+def test_only_profile_files_are_walked_in_the_order_of_their_names(tmp_path, monkeypatch):
+    """Two files of one name: the one whose file name comes last stands for it, whatever order
+    the file system gives them in. A file that is no profile file is not read."""
+    class Backwards(type(tmp_path)):
+        def glob(self, pattern, **options):
+            return reversed(sorted(super().glob(pattern, **options)))
+
+    for stem in ("a", "b"):
+        (tmp_path / f"{stem}.json").write_text(json.dumps({"id": stem, "name": "Same"}),
+                                               encoding="utf-8")
+    (tmp_path / "README.txt").write_text("notes", encoding="utf-8")
+    (tmp_path / "c.json.bak").write_text(json.dumps({"id": "c", "name": "Kept"}),
+                                         encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", Backwards(tmp_path))
+
+    assert profiles() == {"Same": tmp_path / "b.json"}
+
+
 UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
 
 #: Files the flash cannot read, or that name no firmware, by the name of each file.
@@ -329,6 +347,16 @@ def test_every_row_says_the_kind_of_its_reason_in_one_word():
 ])
 def test_the_kind_of_reason_of_a_shipped_profile_with_no_tool(pid, why):
     assert _by_id(rows(_no_tools))[pid].why == why
+
+
+@pytest.mark.parametrize("pid", ["airtag_scanner", "cyt_ng", "flock_you", "halehound",
+                                 "minigotchi", "oui_spy", "sky_spy"])
+def test_each_shipped_project_that_publishes_source_only_says_so(pid):
+    for tools in (_no_tools, _all_tools):
+        row = _by_id(rows(tools))[pid]
+
+        assert (row.why, row.reason, row.file) == ("source only", flash_badges.SOURCE_ONLY,
+                                                   "none")
 
 
 def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool():
