@@ -295,6 +295,41 @@ def test_a_set_nmap_path_is_recorded_as_given_and_never_read_as_a_clear(
     assert trail.verify_integrity()[0] is True
 
 
+#: Texts of a record's details, and what the log's answer gives of each.
+TEXTS = {
+    HOME: "~",
+    HOME + "\\": "~\\",
+    HOME.replace("\\", "/") + "/": "~/",
+    HOME.upper() + r"\a.bin": r"~\a.bin",
+    rf"copied {HOME}\a.bin to {HOME}\b.bin": r"copied ~\a.bin to ~\b.bin",
+    f'"{HOME}"': '"~"',
+    "~": "~",
+    " ": " ",
+    "0": "0",
+    "-": "-",
+    "": "",
+    r"D:\tools\nmap.exe": r"D:\tools\nmap.exe",
+}
+
+
+def test_no_text_of_a_record_is_given_as_nothing_or_left_out(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(redaction.Known, "here", classmethod(
+        lambda cls: redaction.Known(homes=(HOME,), user_names=(USER,))))
+    trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")
+    texts = list(TEXTS)
+    trail.record("note", {"texts": texts, "named": dict(enumerate(texts)),
+                          "deeper": [[{"text": text}] for text in texts],
+                          "others": [0, 1.5, True, False, None, [], {}]})
+
+    shown, _text = shown_by(home, monkeypatch, trail)
+
+    given = list(TEXTS.values())
+    assert shown["records"][1]["details"] == {
+        "texts": given, "named": {str(at): text for at, text in enumerate(given)},
+        "deeper": [[{"text": text}] for text in given],
+        "others": [0, 1.5, True, False, None, [], {}]}
+
+
 @pytest.mark.parametrize("home_is", ["the drive's root", "not found"])
 def test_a_home_folder_that_is_no_folder_of_a_person_s_gives_the_log_s_name(home, user_home,
                                                                            monkeypatch, home_is):
