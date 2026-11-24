@@ -321,10 +321,10 @@ class TargetIngestor:
             self._ble_dropped = 0
         return removed
 
-    def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> bool:
+    def _retain_ble_observation(self, ev: Any, port: str, connection_epoch: int) -> dict | None:
         data = getattr(ev, "data", None)
         if type(data) is not dict or type(port) is not str or len(port) > 512:
-            return False
+            return None
         label, rssi = data.get("label"), data.get("rssi")
         index, record_format = data.get("reported_index"), data.get("format")
         truncated = data.get("label_truncated", False)
@@ -335,11 +335,11 @@ class TargetIngestor:
                 or (index is not None and (type(index) is not int or not 0 <= index <= 999999999))
                 or (record_format == "live" and index is not None)
                 or (record_format == "list" and index is None)):
-            return False
+            return None
         with self._ble_lock:
             current = self._ble_sessions.get(port)
             if current is None or current[0] != connection_epoch:
-                return False  # A retained callback from an earlier connection is stale.
+                return None  # A retained callback from an earlier connection is stale.
             self._ble_sequence += 1
             record = {
                 "observation_id": str(self._ble_sequence),

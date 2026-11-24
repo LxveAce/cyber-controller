@@ -3,6 +3,9 @@ goes, and the list counts what went. Every report still goes to the BLE history.
 person removes a report: one, or all of them."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import get_type_hints
+
 import pytest
 
 from src.core import target_ingest
@@ -109,6 +112,24 @@ def test_the_state_is_not_full_below_the_limit():
 
     assert _state(ingestor) == {
         "kept": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False}
+
+
+def test_a_report_kept_is_given_back_and_one_not_kept_gives_none():
+    ingestor, connection = wired()
+    port = connection.port
+    epoch = ingestor._ble_sessions[port][0]
+    report = {"label": "Tag", "rssi": -60, "reported_index": None, "format": "live",
+              "label_truncated": False, "addressable": False}
+    retain = ingestor._retain_ble_observation
+
+    kept = retain(SimpleNamespace(data=report), port, epoch)
+
+    assert kept == ingestor.ble_observations()[-1] and kept["label"] == "Tag"
+    assert retain(SimpleNamespace(data=None), port, epoch) is None
+    assert retain(SimpleNamespace(data={**report, "rssi": 500}), port, epoch) is None
+    assert retain(SimpleNamespace(data=report), port, epoch + 1) is None
+    assert len(ingestor.ble_observations()) == 1
+    assert get_type_hints(TargetIngestor._retain_ble_observation)["return"] == dict | None
 
 
 def test_the_words_of_reports_that_went():
