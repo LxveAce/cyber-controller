@@ -256,7 +256,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("host 192.168.1.23:8080 answered", "host <address>:8080 answered", {"address": 1}),
     ("host 192.168.001.023.", "host <address>.", {"address": 1}),
     ("via fe80::1%eth0, then 2001:db8::7", "via <address>, then <address>", {"address": 2}),
-    ("::ffff:192.168.1.9", "::ffff:<address>", {"address": 1}),
+    ("::ffff:192.168.1.9", "<address>", {"address": 1}),
     ("bssid 0a1b.2c3d.4e5f seen", "bssid <mac> seen", {"mac": 1}),
     ("bssid:0A:1B:2C:3D:4E:5F", "bssid:<mac>", {"mac": 1}),
     ("2001:db8:aa:bb:cc:dd:ee:ff", "<address>", {"address": 1}),
@@ -352,6 +352,32 @@ def test_what_a_reading_of_the_rules_found_left_in(text, out, counts):
 ])
 def test_what_breaking_the_rules_on_purpose_asked_for(text, out, counts):
     check(text, Known(), out, counts)
+
+
+#: Each way an IPv6 address may end in an IPv4 address: all groups written, ``::`` anywhere
+#: before the tail, and a zone after it.
+WITH_A_TAIL = ["0:0:0:0:0:0:13.1.68.3", "0:0:0:0:0:FFFF:129.144.52.38", "::13.1.68.3",
+               "::FFFF:129.144.52.38", "::1.2.3.4", "2001:db8:1:2:3:4:192.0.2.1",
+               "2001:db8::192.0.2.1", "2001:db8::1:192.0.2.1", "64:ff9b::192.0.2.33",
+               "fe80::192.0.2.1%eth0", "fe80::1:2:3:4:192.0.2.1%eth0"]
+#: Where an address stands in a line, each with a time of day or a ratio that stays.
+AROUND = ["at 14:05:09 via {} now", "{} answered at 14:05:09", "14:05:09 answer from {}",
+          "[{}]:443 refused, 16:9"]
+
+
+@pytest.mark.parametrize("around", AROUND)
+@pytest.mark.parametrize("address", WITH_A_TAIL)
+def test_an_ipv6_address_with_an_ipv4_tail_goes_whole(address, around):
+    check(around.format(address), Known(), around.format("<address>"), {"address": 1})
+
+
+@pytest.mark.parametrize("text, out", [
+    ("1:2:3:4:5:6:7:192.0.2.1", "1:2:3:4:5:6:7:<address>"),
+    ("at 14:05:192.0.2.1 up", "at 14:05:<address> up"),
+    ("dead:192.0.2.1%eth0", "dead:<address>%eth0"),
+])
+def test_an_ipv4_address_at_the_end_of_what_is_no_ipv6_address_goes_alone(text, out):
+    check(text, Known(), out, {"address": 1})
 
 
 def test_a_crack_key_handed_in_as_a_secret_is_one_mark():

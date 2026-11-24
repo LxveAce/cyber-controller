@@ -113,8 +113,10 @@ def _commands(text: str) -> Iterator[Found]:
 _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
 #: An IPv6 address starts where no word goes before it, also after a colon or a dot, as in
 #: ``from:fe80::1`` and ``gw.fe80::1``, and it starts with a group or with ``::``. A lone colon
-#: before it is no part of it.
-_V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{1,40}(?:%[\w.-]+)?"
+#: before it is no part of it. It may end in an IPv4 address after a colon, as in
+#: ``::ffff:192.0.2.1``.
+_V6 = (r"(?<!\w)(?:[0-9A-Fa-f]{1,4}:|::)[0-9A-Fa-f:]{0,40}"
+       r"(?:(?<=:)(?P<tail>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}))?(?:%[\w.-]+)?"
        r"(?![\w:]|\.[0-9])")
 _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 
@@ -122,7 +124,8 @@ _ADDRESS = re.compile(f"(?P<v4>{_V4})|{_V6}")
 def _addresses(text: str) -> Iterator[Found]:
     """Each address that is not loopback or unspecified. An IPv4 address is read with any
     leading zeros dropped, and an IPv6 address without one colon after it, as in
-    ``2001:db8::7: timed out``."""
+    ``2001:db8::7: timed out``. Where an IPv6 address that ends in an IPv4 address is no
+    address, the IPv4 address is read alone."""
     for found in _ADDRESS.finditer(text):
         written, end = found.group(), found.end()
         if found["v4"]:
@@ -132,6 +135,8 @@ def _addresses(text: str) -> Iterator[Found]:
         try:
             address = ipaddress.ip_address(written)
         except ValueError:
+            for start, stop, mark, kind in _addresses(found["tail"] or ""):
+                yield found.start("tail") + start, found.start("tail") + stop, mark, kind
             continue
         if not (address.is_loopback or address.is_unspecified):
             yield found.start(), end, "<address>", "address"
