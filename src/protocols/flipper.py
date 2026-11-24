@@ -81,6 +81,18 @@ _RE_POWER = re.compile(
 )
 
 
+# The line the command line prints by itself when it starts, which it does when DTR goes high:
+# on firmware 1.2.0, from 1.3 on, and on Momentum, Unleashed and RogueMaster alike. From 1.3 on a
+# colour code comes first.
+_CLI_WELCOME = re.compile(r"(?:\x1b\[[0-9;]*m)*Welcome to Flipper Zero Command Line Interface!")
+
+
+def is_cli_welcome(line: str) -> bool:
+    """Whether *line* is, whole, the welcome of a Flipper's command line. It is held to the whole
+    line because a board prints names other people choose, and a name can hold these words."""
+    return _CLI_WELCOME.fullmatch(line) is not None
+
+
 class FlipperProtocol(BaseProtocol):
     """Parser and command formatter for Flipper Zero CLI."""
 

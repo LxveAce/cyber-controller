@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Callable, Iterator
 
@@ -48,6 +48,12 @@ def as_shown(line: str) -> str:
     """*line* of a run as the activity log shows it: ``Ctrl+C`` for each press, joined by a
     space, and any other line as it is."""
     return " ".join(["Ctrl+C"] * presses) if (presses := presses_in(line)) else line
+
+
+#: What identify says of a port with a Flipper's USB identity whose command line did not answer.
+FLIPPER_SILENT = (
+    "This port has a Flipper Zero's USB identity, but its command line did not answer. It may "
+    "be in USB-UART bridge mode, or in use by qFlipper.")
 
 
 class Origin(Enum):
@@ -355,11 +361,8 @@ class DeviceManager:
         exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
         Broadcast panel and the terminal all stay in sync from one call + one notification.
 
-        On a live connection the port's DTR line follows the firmware (``holds_dtr_for``). It is
-        set under the port's write lock, so it never moves in the middle of a write or of a run
-        of lines."""
-        from src.protocols import holds_dtr_for
-
+        On a live connection the port's DTR line and line end follow the firmware (see
+        :meth:`_follow`)."""
         with self._lock:
             dev = self._devices.get(port)
             if dev is None:
@@ -369,14 +372,27 @@ class DeviceManager:
                 self._probe_tokens.pop(port, None)
             dev.firmware = firmware
             dev.firmware_forced = forced
-            wire = self._wires.get(port)
         if changed:
-            if wire is not None:
-                with wire.lock:
-                    # Read once the lock is held, so the last of two settings wins.
-                    wire.conn.set_dtr(holds_dtr_for(dev.firmware))
+            self._follow(port)
             self._fire_changed(dev)
         return True
+
+    def _follow(self, port: str) -> None:
+        """Set the DTR line and the line end of *port*'s serial connection to what its device's
+        firmware wants. Under the port's write lock, so neither moves in the middle of a write or
+        of a run of lines. Nothing when the port has no serial connection open."""
+        from src.protocols import holds_dtr_for, line_ending_for
+
+        with self._lock:
+            wire = self._wires.get(port)
+            dev = self._devices.get(port)
+        if wire is None:
+            return
+        with wire.lock:
+            # Read once the lock is held, so the last of two settings wins.
+            firmware = dev.firmware
+            wire.conn.set_dtr(holds_dtr_for(firmware))
+            wire.conn.line_ending = line_ending_for(firmware)
 
     def set_detected_chip(self, port: str, chip: str) -> Device:
         """Cache the real esptool-read chip id ('esp32', 'esp32s3', ...) for *port*, registering a minimal
@@ -955,6 +971,14 @@ class DeviceManager:
         The port first gets its settle time to show a prompt, and each probe line is admitted on
         its own, so a refusal that answers ``help`` stops ``status``.
 
+        A port that is a Flipper Zero's by its USB identity, with no firmware set, is asked as a
+        Flipper. Its command line starts only once DTR is high and takes a line only on CR, but
+        its USB-UART bridge has the same identity and hands DTR on to a pin. So DTR goes high
+        with the probe's ``help``, sent with CR, and the probe waits *timeout* for the welcome
+        the command line prints when it starts. That welcome alone makes the port a Flipper's,
+        and the line stays high. Otherwise DTR is low again before this returns, and the
+        result's ``note`` is :data:`FLIPPER_SILENT`. RTS is never raised.
+
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
             SendRefused: *origin* may not probe this port now. Nothing was written.
@@ -979,17 +1003,31 @@ class DeviceManager:
             selection = (dev.firmware, dev.firmware_forced)
             token = object()
             self._probe_tokens[port] = token
+            ask_flipper = (wire is not None and wire.conn is conn and not dev.firmware
+                           and dev.board_type is BoardType.FLIPPER_ZERO)
         from src.core.handshake import NOT_WRITTEN, probe_device
+        from src.protocols import line_ending_for
+        from src.protocols.flipper import is_cli_welcome
 
         def admitted(put: Callable[[], Any]) -> Any:
+            def write() -> Any:
+                if ask_flipper:
+                    # A Flipper's command line prints nothing for 33 ms after DTR goes high, so
+                    # all it prints comes after the probe has counted what came before.
+                    conn.set_dtr(True)
+                    conn.line_ending = line_ending_for("flipper")
+                return put()
+
             try:
-                return self._admitted(port, conn, origin, put, started_on)
+                return self._admitted(port, conn, origin, write, started_on)
             except SendRefused:
                 return NOT_WRITTEN
 
+        changed = proven = False
         try:
             self._admit(port, state, origin, wire)
-            result = probe_device(conn, candidate, admitted=admitted, timeout=timeout)
+            result = probe_device(conn, candidate, admitted=admitted, timeout=timeout,
+                                  expect=("flipper", is_cli_welcome) if ask_flipper else None)
             with self._lock:
                 if (self._probe_tokens.get(port) is not token
                         or self._devices.get(port) is not dev
@@ -1005,7 +1043,6 @@ class DeviceManager:
                     # The gate answered the probe. Nothing the board said counts as a banner.
                     return result.at_gate()
                 fields = ["health", "fw_banner"]
-                proven = False
                 if result.identified:
                     fields += ["firmware", "protocol"]
                     if wire is not None and wire.conn is conn and wire.watch.gatings == gatings:
@@ -1014,13 +1051,19 @@ class DeviceManager:
                 changed = any(getattr(dev, name) != getattr(candidate, name) for name in fields)
                 for name in fields:
                     setattr(dev, name, getattr(candidate, name))
-            if changed or proven:
-                self._fire_changed(dev)
+            if ask_flipper and not result.identified:
+                return replace(result, note=FLIPPER_SILENT)
             return result
         finally:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
+            if ask_flipper:
+                # High for the probe's wait, and from now on only if the welcome made the
+                # device a Flipper.
+                self._follow(port)
+            if changed or proven:
+                self._fire_changed(dev)
 
     # ── Hot-plug monitor ─────────────────────────────────────────────
 

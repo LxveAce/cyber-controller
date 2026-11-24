@@ -82,6 +82,7 @@ def test_a_firmware_set_on_a_live_connection_moves_the_line(ports, before, after
         assert dm.set_firmware("COM7", after) is True
         assert port.changes == moves
         assert dm.get_device("COM7").firmware == after
+        assert dm.get_connection("COM7").line_ending == ("\r" if after == "flipper" else "\n")
     finally:
         dm.close_connection("COM7")
 

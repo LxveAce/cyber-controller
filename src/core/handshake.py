@@ -64,7 +64,8 @@ class HandshakeResult:
     none written proves nothing, whatever the board printed meanwhile. ``stale`` marks a result
     that was dropped because the connection or the firmware choice changed while the probe ran:
     it says nothing about the board, and still says what was written. ``health`` is the same
-    vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``."""
+    vocabulary as ``Device.health``, plus ``"gated"`` and ``"stale"``. ``note`` is a sentence
+    for a person when there is more to say than these."""
 
     health: str
     banner: str = ""
@@ -76,6 +77,7 @@ class HandshakeResult:
     firmware: str = ""
     sent: int = 0
     stale: bool = False
+    note: str = ""
 
     def dropped(self) -> "HandshakeResult":
         """This result once it no longer applies: only the count of what was written is kept."""
@@ -412,7 +414,7 @@ def _probe_write_completed(conn, command: str) -> bool:
 
 
 def probe_device(conn, device, *, admitted, timeout: float = 0.8,
-                 settle: float = 0.15) -> HandshakeResult:
+                 settle: float = 0.15, expect=None) -> HandshakeResult:
     """Probe an OPEN connection. Sets ``device.health`` and ``device.fw_banner``, and the firmware
     when the reply proves one.
 
@@ -424,7 +426,11 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     that drew no answer is never followed by another, and nothing is ever sent twice. So one probe
     puts at most one line into a board that stays silent. A stream device gets one framed request.
     A control-map node is marked ``"no-cli"`` with no write. Best-effort: never raises on I/O
-    trouble."""
+    trouble.
+
+    *expect* asks for one firmware by a line only it prints: a pair of its name and a check of a
+    whole line. Then only ``help`` is sent, the wait ends when such a line comes or at *timeout*,
+    and that line is the only proof."""
     wrote: list[bool] = []
 
     def counted(put):
@@ -482,8 +488,12 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
             return _probe_write_completed(conn, cmd)
         return admitted(put)
 
+    commands = probe_commands_for(device)
+    until = None
+    if expect is not None:
+        commands, until = commands[:1], expect[1]
     try:
-        for cmd in probe_commands_for(device):
+        for cmd in commands:
             if sent and len(lines) <= written_at[0]:
                 break  # the line before drew no answer: nothing more goes into the silence
             outcome = write(cmd)
@@ -492,7 +502,8 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
             sent.append(cmd)
             # Even an uncertain result may have placed bytes on the wire. Observe the already-
             # registered reply channel once, but never replay the command or go on to the next.
-            _wait_for_reply(lines, seen=written_at[-1], timeout=timeout, settle=settle)
+            _wait_for_reply(lines, seen=written_at[-1], timeout=timeout, settle=settle,
+                            until=until)
             if outcome is not True:
                 break
     except Exception:
@@ -522,7 +533,11 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
     # nothing more.
     alive = any(ln and ln.strip() for ln in lines)
     answers = lines[written_at[0]:] if sent else []
-    firmware, banner = firmware_proof(answers, device, sent)
+    if expect is None:
+        firmware, banner = firmware_proof(answers, device, sent)
+    else:
+        banner = next((ln for ln in answers if until(ln)), "")
+        firmware = expect[0] if banner else ""
     if firmware and firmware != (getattr(device, "firmware", "") or ""):
         device.firmware = firmware
         try:
@@ -557,11 +572,17 @@ def probe_device(conn, device, *, admitted, timeout: float = 0.8,
         identified=bool(firmware), firmware=firmware, sent=len(sent))
 
 
-def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float) -> None:
+def _wait_for_reply(lines, *, seen: int = 0, timeout: float, settle: float,
+                    until=None) -> None:
     """Wait up to *timeout* for a line beyond the first *seen*, then a short *settle* window for
     the rest of a multi-line reply (help output arrives as many lines). Returns as soon as the
-    reply stops growing."""
+    reply stops growing. With *until*, wait instead up to *timeout* for a line beyond the first
+    *seen* that it accepts: a pause in the reply does not end that wait."""
     deadline = time.monotonic() + timeout
+    if until is not None:
+        while time.monotonic() < deadline and not any(until(ln) for ln in lines[seen:]):
+            time.sleep(0.01)
+        return
     while time.monotonic() < deadline and len(lines) <= seen:
         time.sleep(0.01)
     if len(lines) <= seen:
