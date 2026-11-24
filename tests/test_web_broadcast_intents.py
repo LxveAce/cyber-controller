@@ -26,6 +26,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import MacroRecorder
 from src.models.device import Device
 from src.protocols import marauder
+from src.security.audit_trail import AuditTrail
 from src.ui.web import app as webapp
 from tests.ports import identified
 from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
@@ -1341,6 +1342,27 @@ def test_stop_all_is_recorded_as_not_offensive(ws):
     [record] = records(ws)
     assert (record["command"], record["offensive"], record["status"]) == (
         "evilportal stop ; badble stop ; disarm", False, "sent")
+
+
+def test_an_intent_reaches_the_apps_activity_log_with_its_lines_cut_at_its_limit(
+        ws, monkeypatch, tmp_path):
+    lines = tuple(f"list -a lab-network-{number:02d}-" + "x" * 40 for number in range(40))
+    monkeypatch.setitem(marauder.BROADCAST_CAPABILITIES, BroadcastVerb.FIND_APS,
+                        (lines, "scanall"))
+    ws.board("COM7")
+    ws.audit = AuditTrail(tmp_path / "audit-trail.jsonl")
+    ws.start()
+
+    assert send(ws, "find_aps", signature=shown(ws, "find_aps")).status_code == 200
+
+    command = " ; ".join((*lines, "scanall"))
+    assert len(command) > 2000
+    assert [(entry.action, entry.details) for entry in ws.audit.entries] == [(
+        "broadcast_intent", {
+            "ip": "127.0.0.1", "command": command[:2000] + " [cut]", "user": "admin",
+            "port": "COM7", "verb": "find_aps", "label": "Find APs", "offensive": False,
+            "status": "sent", "written": 41, "of": 41, "boards": 1})]
+    assert ws.audit.verify_integrity() == (True, -1)
 
 
 def test_an_intent_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
