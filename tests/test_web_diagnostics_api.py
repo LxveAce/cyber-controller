@@ -308,6 +308,19 @@ def test_a_listed_capture_whose_values_are_not_text_is_counted_and_the_report_is
                        "text, or past the first 5,000 values: 3 secrets, 1 network name.")
 
 
+def test_the_rows_held_apart_are_copied_while_the_store_s_lock_is_held(tmp_path, monkeypatch):
+    # A save or a load beside the copy changes the list only under the lock.
+    store = saved_rows(tmp_path, [HELD_APART[0]])
+    held, real = [], capture_store.copy.deepcopy
+
+    def copied(rows):
+        held.append(store._lock.locked())
+        return real(rows)
+    monkeypatch.setattr(capture_store, "copy", SimpleNamespace(deepcopy=copied))
+    assert store.rows_held_apart() == [HELD_APART[0]]
+    assert held == [True] and not store._lock.locked()
+
+
 def test_the_key_pmkid_and_line_of_each_kind_of_row_held_apart_leave_a_note(settings, ring):
     gathered = diagnostics_api.gathered(
         targets=list, captures=list, held_apart=lambda: HELD_APART, devices=list,

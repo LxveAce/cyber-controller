@@ -782,6 +782,25 @@ def test_a_line_logged_while_the_end_is_read_is_written_after_the_read_and_kept(
     assert free_to_another_thread(handler)
 
 
+@pytest.mark.parametrize("error", [PermissionError(13, "denied"), FileNotFoundError(2, "gone"),
+                                   OSError(32, "in use")])
+def test_a_plain_file_that_cannot_be_opened_could_not_be_read_and_its_handler_is_let_go(
+        tmp_path, monkeypatch, error):
+    # Asked, it was a plain file; opened, the system refused: no right to it, gone since, or
+    # held by another program.
+    path = str(tmp_path / "cc.log")
+    asked_of(monkeypatch, path, stat.S_IFREG | 0o644)
+
+    def refused(_name, _flags):
+        raise error
+    monkeypatch.setattr(diagnostics, "_opened", refused)
+    handler = Watched()
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (path, handler))
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(UNREAD) and str(tmp_path) not in text
+    assert handler.held and free_to_another_thread(handler)
+
+
 def test_the_handler_is_let_go_when_the_file_could_not_be_read(tmp_path):
     handler = logging.Handler()
     diagnostics.note_log_file(tmp_path / "gone.log", handler)

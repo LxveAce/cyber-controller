@@ -200,8 +200,15 @@ def test_a_port_is_the_same_mark_in_every_section(ring):
     assert "A50285BI" not in text
 
 
-@pytest.mark.parametrize("name", ["happened", "computer", "oldest", "below", "logged", "python",
-                                  "description", "included"])
+#: Words and values of the report's own: the two top headings, the facts it writes of itself,
+#: the heading of either log, and the sentences of the log sections.
+OWN_WORDS = ["What", "happened", "This", "computer", "app", "Cyber", "Controller", "version",
+             diagnostics.__version__, "platform", diagnostics.platform.platform(), "python",
+             diagnostics.platform.python_version(), "frozen", "false", "End", "file", "Log", "run",
+             "Nothing", "logged", "oldest", "Left", "line", "below", "description", "included"]
+
+
+@pytest.mark.parametrize("name", OWN_WORDS)
 def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_own_words(
         ring, monkeypatch, tmp_path, name):
     known = dataclasses.replace(HOST, network_names=(name,))
@@ -247,6 +254,15 @@ def test_a_known_name_is_marked_in_what_was_handed_in_and_never_in_the_report_s_
         f"app: Cyber Controller\nfrozen: false\nplatform: {diagnostics.platform.platform()}\n"
         f"python: {diagnostics.platform.python_version()}\nversion: {diagnostics.__version__}\n"
         "\n## Log of this run\nNothing was logged.\n")
+
+
+def test_a_port_in_a_fact_is_the_mark_it_has_in_the_note_and_in_a_record(ring, here):
+    said(ring, "COM7 again")
+    text = diagnostics.collect_report("COM7 failed", extra={"where": "COM3 and COM7"})
+    assert "## What happened\n<port-1> failed\n" in text
+    assert "where: <port-2> and <port-1>" in facts_of(text)
+    assert text.endswith(" INFO cc.test: <port-1> again\n")
+    assert text.splitlines()[3] == "Taken out before you saw it: 4 port names."
 
 
 def test_colour_codes_are_taken_out_before_anything_else(ring):
