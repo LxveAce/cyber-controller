@@ -370,21 +370,33 @@ class BroadcastEngine:
 
         def _send(at: int, cc: ConcreteCommand) -> None:
             nonlocal finalized
-            if cc.binding is None:
-                status, written, detail = "failed", 0, "no live connection"
-            elif self._dm.bind(cc.port) != cc.binding:
-                status, written, detail = "failed", 0, (
-                    f"{cc.port} is not the connection this was planned on. Nothing was sent.")
-            else:
-                outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
-                                                     origin, wait=wait)
-                status = _STATUS[outcome]
-                if outcome == "busy" and stop:
-                    status, detail = "failed", (
-                        f"STOP ALL did not go to {cc.port}: another action held it for the "
-                        f"whole {wait:g} seconds. Send it again.")
-                elif outcome == "busy":
-                    detail = "running another action"
+            sending = False
+            try:
+                if cc.binding is None:
+                    status, written, detail = "failed", 0, "no live connection"
+                elif self._dm.bind(cc.port) != cc.binding:
+                    status, written, detail = "failed", 0, (
+                        f"{cc.port} is not the connection this was planned on. Nothing was sent.")
+                else:
+                    sending = True
+                    outcome, written, detail = send_held(self._dm, cc.port, cc.binding, cc.lines,
+                                                         origin, wait=wait)
+                    status = _STATUS[outcome]
+                    if outcome == "busy" and stop:
+                        status, detail = "failed", (
+                            f"STOP ALL did not go to {cc.port}: another action held it for the "
+                            f"whole {wait:g} seconds. Send it again.")
+                    elif outcome == "busy":
+                        detail = "running another action"
+            except Exception as failure:  # noqa: BLE001 - every board gives its own account
+                reason = str(failure).rstrip(".")
+                if sending:
+                    status, written, detail = "unknown", 0, (
+                        f"The app failed while sending to {cc.port}: {reason}. It cannot tell "
+                        "which commands reached the board.")
+                else:
+                    status, written, detail = "failed", 0, (
+                        f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, cc.firmware, cc.command, status, detail, written,
                                   len(cc.lines))
             with lock:

@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-from src.core import broadcast, safety
+from src.core import action_resolver, broadcast, safety
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import GATE_SETTLE_SECONDS, PortGated
@@ -510,6 +510,73 @@ def test_a_write_the_board_may_have_taken_is_not_known(bench):
     assert results[0].detail == (
         "The app cannot tell whether command 2 of 2 reached COM1: Serial write did not complete "
         "(serial_flush_error). Nothing after it was sent.")
+
+
+def test_a_board_whose_wait_between_lines_fails_says_so_with_the_lines_that_went(
+        bench, monkeypatch):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "bw16"))
+
+    def wait_for_answer(_bound) -> None:
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(bench.dm, "wait_for_answer", wait_for_answer)
+    eng = BroadcastEngine(bench.dm, _Bus())
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.DEAUTH_ALL), confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.written, r.of) for r in results] == [
+        ("COM1", "unknown", 1, 2), ("COM2", "sent", 1, 1)]
+    assert results[0].detail == (
+        "The app cannot tell whether command 2 of 2 reached COM1: x. Nothing after it was sent.")
+    assert boards["COM1"].wire == ["select -a all"]
+    assert boards["COM2"].wire == ["AT+DEAUTHIDX=ALL"]
+
+
+def test_a_board_whose_part_fails_in_the_app_while_sending_is_not_known_at_once(
+        bench, monkeypatch):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    real = action_resolver.send_held
+
+    def send_held(dm, port, *args, **kwargs):
+        if port == "COM1":
+            raise LookupError("the app went wrong.")
+        return real(dm, port, *args, **kwargs)
+
+    monkeypatch.setattr(action_resolver, "send_held", send_held)
+    bus = _Bus()
+    eng = BroadcastEngine(bench.dm, bus)
+
+    results = eng.dispatch(eng.plan(BroadcastVerb.FIND_APS), confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.detail, r.written, r.of) for r in results] == [
+        ("COM1", "unknown", "The app failed while sending to COM1: the app went wrong. It cannot "
+                            "tell which commands reached the board.", 0, 1),
+        ("COM2", "sent", "", 1, 1)]
+    assert completed(bus)[0]["unknown"] == 1
+    assert boards["COM2"].wire == ["scanap"]
+
+
+def test_a_board_whose_part_fails_in_the_app_before_sending_failed_and_got_nothing(
+        bench, monkeypatch):
+    boards = plugged(bench, ("COM1", "marauder"), ("COM2", "ghost-esp"))
+    eng = BroadcastEngine(bench.dm, _Bus())
+    plan = eng.plan(BroadcastVerb.FIND_APS)
+    real = bench.dm.bind
+
+    def bind(port):
+        if port == "COM1":
+            raise LookupError("the app went wrong.")
+        return real(port)
+
+    monkeypatch.setattr(bench.dm, "bind", bind)
+
+    results = eng.dispatch(plan, confirmed=True, origin=PERSON)
+
+    assert [(r.port, r.status, r.detail, r.written, r.of) for r in results] == [
+        ("COM1", "failed", "The app failed before sending to COM1: the app went wrong. Nothing "
+                           "was sent.", 0, 1),
+        ("COM2", "sent", "", 1, 1)]
+    assert boards["COM1"].wire == [] and boards["COM2"].wire == ["scanap"]
 
 
 def test_a_broadcast_to_a_port_another_run_holds_skips_that_board(bench):

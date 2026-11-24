@@ -241,9 +241,9 @@ def _write_lines(dm: DeviceManager, port: str, binding: ConnectionBinding,
     have reached the board all the same."""
     written = 0
     for line in lines:
-        if written:
-            dm.wait_for_answer(binding)
         try:
+            if written:
+                dm.wait_for_answer(binding)
             dm.send_text(port, line, origin=origin, bound=binding)
         except SendRefused as refusal:
             return written, str(refusal), False
