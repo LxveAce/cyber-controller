@@ -119,6 +119,11 @@ class BaseProtocol(ABC):
     # ("\n"); the Flipper Zero shell only submits a line on CR ("\r"). Subclasses override as needed.
     line_ending: str = "\n"
 
+    # Whether the port is opened, and kept, with DTR high. Low by default: on an ESP32 board with the
+    # usual reset wiring DTR pulls GPIO0, and a CYD panel drops into download mode when DTR and RTS
+    # are both raised. The Flipper overrides it: its command line listens only while DTR is high.
+    holds_dtr: bool = False
+
     # What this firmware/board can do — a set of canonical capability tokens used to surface each connected
     # device as a node in the network (Devices-tab capability chips) and to inform Broadcast/AutoRouter which
     # devices a verb applies to. Canonical tokens (keep consistent across protocols):

@@ -87,6 +87,9 @@ class FlipperProtocol(BaseProtocol):
     # The Flipper CLI shell submits a line only on CR ("\r"); LF is ignored, so commands never execute.
     # (Verified against the firmware shell — see cc-firmware-comms-verification.md.)
     line_ending = "\r"
+    # From firmware 1.3 on the USB serial service starts the command line when DTR goes high and
+    # ends it when DTR goes low, and reads nothing the host sends while there is none.
+    holds_dtr = True
 
     @property
     def protocol_name(self) -> str:
