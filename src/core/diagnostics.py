@@ -10,6 +10,7 @@ OS username, so a shared report doesn't leak PII.
 from __future__ import annotations
 
 import getpass
+import hashlib
 import logging
 import os
 import platform
@@ -17,7 +18,11 @@ import re
 import sys
 import urllib.parse
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
+
+from src.core import redaction
+from src.version import __version__
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _ISSUE_BASE = "https://github.com/LxveAce/cyber-controller/issues/new"
@@ -130,6 +135,38 @@ def redact(text: str) -> str:
 
 
 # ── Report assembly ──────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Report:
+    """A diagnostics report, made once. ``text`` is what a person reads and what is saved;
+    ``sha256`` and ``size`` are of its UTF-8 bytes. ``removed`` counts what was taken out by
+    kind, ``not_looked_for`` the values the app was told of and did not look for, by kind."""
+
+    text: str
+    sha256: str
+    size: int
+    removed: dict[str, int]
+    not_looked_for: dict[str, int]
+    logs: str
+    made_at: datetime
+
+
+def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
+                 now: datetime | None = None) -> Report:
+    """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
+    redactor finds taken out. It writes no file and sends nothing."""
+    made_at = now or datetime.now(timezone.utc)
+    handler = get_ring_handler()
+    body = "\n".join(["## What happened", note, "", "## Log of this run",
+                      *(handler.records() if handler else [])])
+    redacted = redaction.redact(body, known)
+    text = "\n".join(["Cyber Controller diagnostics report",
+                      f"Made {made_at:%Y-%m-%d %H:%M:%S} UTC by Cyber Controller {__version__}.",
+                      "", redacted.text, ""])
+    data = text.encode("utf-8")
+    return Report(text, hashlib.sha256(data).hexdigest(), len(data), redacted.removed,
+                  redacted.not_looked_for, logs, made_at)
+
 
 def collect_report(
     user_note: str = "",
