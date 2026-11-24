@@ -353,10 +353,19 @@ _EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: may hold either.
 _CRACKED = re.compile(r"(?<!\w)(?:RECOVERED|KEY FOUND)(?!\w)[^\r\n:\[]{0,100}[:\[][ \t]*"
                       r"(?P<v>\S[^\r\n]*)")
-_HASH_LINE = re.compile(r"(?<![\w*])WPA\*0[12]\*[^\r\n]*")
+#: A WPA hash line, in any case and wherever it starts, to the end of its line.
+_HASH_LINE = re.compile(r"WPA\*0[12]\*[^\r\n]*", re.IGNORECASE)
+#: A PMKID as a board prints it: the rest of the line after ``[PMKID]`` (ESP32-DIV's
+#: ``[PMKID] <bssid> <pmkid>``), and the value after ``pmkid`` as a name with ``=`` or ``:``
+#: (``PMKID bssid=<bssid> pmkid=<hex>``), to the end of the line. ``pmkid start`` has no value.
+_PMKID = re.compile(r"(?:\[pmkid\]|(?<![A-Za-z0-9])[\"']?pmkid[\"']?[ \t]*[=:])[ \t]*"
+                    r"(?P<v>\S[^\r\n]*)", re.IGNORECASE)
 
 _BEFORE_NAMES: tuple[Rule, ...] = (
     _private_keys,
+    # Before every rule that could take a part of their line, so that each is one mark.
+    _marking("hash-line", _HASH_LINE),
+    _marking("hash-line", _PMKID),
     _marking("github-token", _GITHUB_TOKEN),
     _marking("secret", _AUTHORIZATION),
     _marking("secret", _URL_USER),
@@ -371,7 +380,6 @@ _AFTER_NAMES: tuple[Rule, ...] = (
     _addresses,
     _marking("mac", _MAC),
     _places,
-    _marking("hash-line", _HASH_LINE),
 )
 
 #: A secret shorter than this is not looked for, nor a name shorter than the other: either would
