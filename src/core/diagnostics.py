@@ -319,7 +319,8 @@ def _end_of_log_file() -> _Log:
             records[-1][1].append(line)
     left_out = sum(len(record) for below, record in records if below)
     kept = ["\n".join(record) for below, record in records if not below]
-    said = (f"Left out: {left_out} lines below INFO.",) if left_out else ()
+    word = "line" if left_out == 1 else "lines"
+    said = (f"Left out: {left_out} {word} below INFO.",) if left_out else ()
     return _Log("End of the log file", said, kept[-LOG_RECORDS:])
 
 

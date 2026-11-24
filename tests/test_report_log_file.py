@@ -92,6 +92,12 @@ def test_only_debug_and_lower_are_left_out(tmp_path):
         assert f"at {level}" in section
 
 
+def test_one_line_under_info_is_said_as_one(tmp_path):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, "DEBUG"), record(2, message="kept")])
+    assert end_of(path) == "Left out: 1 line below INFO.\n" + record(2, message="kept") + "\n"
+
+
 def test_with_nothing_under_info_no_line_says_any_was_left_out(tmp_path):
     path = tmp_path / "cc.log"
     write(path, [record(1, message="only this")])
