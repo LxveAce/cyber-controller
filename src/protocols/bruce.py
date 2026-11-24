@@ -20,6 +20,9 @@ _RE_COMMAND = re.compile(r"^COMMAND:\s*(.+)$")
 # interface.
 _RE_CLI_RESULT = re.compile(r"\[CLI\] Result: (TRUE|FALSE)")
 
+# What `help` and `info` begin with: "Bruce v<version>" (util_commands.cpp).
+_BANNER = "Bruce v"
+
 # Lines the app wrote that the board has not yet echoed. The board echoes at once, so a note
 # that is older than this many newer ones is not going to be matched.
 _NOTES_KEPT = 8
@@ -269,9 +272,12 @@ class BruceProtocol(BaseProtocol):
         return cmd
 
     def identify(self, line: str) -> bool:
-        """Return True if line looks like Bruce serial-CLI output."""
-        markers = ("[CLI] Result:", "Bruce")
-        return any(m in line for m in markers)
+        """Return True if *line* is one that Bruce prints about itself: it begins with its
+        name and version (what ``help`` and ``info`` answer) or is a whole result line. The
+        names of networks and what a peer sends are on the port too, so a word found
+        somewhere else in a line says nothing."""
+        body, _ = _without_prompt(line.strip())
+        return body.startswith(_BANNER) or _RE_CLI_RESULT.fullmatch(body) is not None
 
 
 # These target actions require the device menu or JS. The serial CLI does not expose them.
