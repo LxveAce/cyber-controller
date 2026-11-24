@@ -201,6 +201,7 @@
     rayhunter_install: d => "Asked to install Rayhunter" + named(d.admin_ip, " on the hotspot at ") + ".",
     rayhunter_export: d => "Rayhunter's results were exported" + (d.detailed === true ? " in detail." : "."),
     wordlist_delete: d => "Deleted the wordlist" + named(d.name) + ".",
+    log_file_delete: d => "Deleted the log file" + named(d.name) + ".",
   };
 
   function sent(d, how) {
