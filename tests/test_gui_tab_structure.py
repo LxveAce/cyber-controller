@@ -358,4 +358,3 @@ def test_flash_tab_widget_inventory(qapp, isolated_settings):
     assert isinstance(t._log_output, QTextEdit)
     assert isinstance(t._queue_list, QListWidget)
     assert isinstance(t._suicide_checkbox, QCheckBox)
-    assert isinstance(t._vault_status, QLabel)

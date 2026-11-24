@@ -105,7 +105,6 @@ def test_default_is_pro_full_ui(make_window):
     assert win.ui_mode == "pro"
     assert win._act_mode_pro.isChecked() and not win._act_mode_simple.isChecked()
     # advanced groups visible in Pro
-    assert _shown(win._flash_tab._vault_card)
     assert _shown(win._flash_tab._suicide_card)
     assert _shown(win._settings_tab._gate_card)
     assert _shown(win._health_tab._disk_gauge)
@@ -122,7 +121,6 @@ def test_simple_streamlines_every_wired_tab(make_window):
     assert win.ui_mode == "simple"
     assert win._act_mode_simple.isChecked() and not win._act_mode_pro.isChecked()
     # Flash
-    assert not _shown(win._flash_tab._vault_card)
     assert not _shown(win._flash_tab._queue_card)
     assert not _shown(win._flash_tab._suicide_card)
     assert not _shown(win._flash_tab._btn_browse)
@@ -175,7 +173,7 @@ def test_badge_and_ctrl_m_toggle(make_window):
     win._toggle_ui_mode()  # the Ctrl+M handler
     assert win.ui_mode == "pro"
     assert "Pro" in win._mode_badge.text()
-    assert _shown(win._flash_tab._vault_card)
+    assert _shown(win._flash_tab._queue_card)
 
 
 def test_mode_persists_and_loads_on_startup(make_window, isolated_settings):
@@ -184,7 +182,7 @@ def test_mode_persists_and_loads_on_startup(make_window, isolated_settings):
     assert isolated_settings.load_settings()["interface"]["mode"] == "simple"
     win2 = make_window()  # a fresh window must pick up the saved mode
     assert win2.ui_mode == "simple"
-    assert not _shown(win2._flash_tab._vault_card)
+    assert not _shown(win2._flash_tab._queue_card)
 
 
 # ── Track B UX #5: Simple/Pro on Targets / Broadcast / Network ───────────────

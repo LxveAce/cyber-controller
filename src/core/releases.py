@@ -131,6 +131,14 @@ class NotAsked(Exception):
         return f"GitHub's answer for {firmware} names no release."
 
 
+def why_no_release(exc: Exception) -> NotAsked:
+    """Why a look at a firmware's latest release gave none: GitHub's, by its name, or the
+    profile's, which is anything else."""
+    if isinstance(exc, NotAsked):
+        return exc
+    return NotAsked(PROFILE, said=str(exc))
+
+
 def _seconds(text) -> Optional[int]:
     """A header's whole number of seconds, or None when it holds none."""
     text = text or ""

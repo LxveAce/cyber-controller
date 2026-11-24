@@ -35,7 +35,7 @@ def _expected_dir(tab):
 
 def test_apply_flash_layout_flips_direction(qapp):
     tab = FT.FlashTab(DeviceManager(), FlashEngine())
-    rows = (tab._top_row, tab._bottom_row, tab._vault_row)
+    rows = (tab._top_row, tab._bottom_row)
     tab._apply_flash_layout(flash_layout(layout_profile(480, 800)))   # compact -> all rows stacked
     assert all(r.direction() == QBoxLayout.TopToBottom for r in rows)
     tab._apply_flash_layout(flash_layout(layout_profile(1600, 900)))  # expanded -> all horizontal

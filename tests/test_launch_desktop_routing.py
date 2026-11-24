@@ -15,7 +15,7 @@ import pytest
 from src import app
 
 ARGS = tuple(object() for _ in range(4))
-VAULT, HEALTH, MACRO, AUDIT = object(), object(), object(), object()
+HEALTH, MACRO, AUDIT = object(), object(), object()
 NO_ENGINE = 3    # what the real src.ui.web.desktop returns for a missing WebView2 runtime
 
 
@@ -71,7 +71,7 @@ def routing(monkeypatch):
     monkeypatch.setattr(app, "_tell_user", lambda text, *more: calls.append(("told", text)))
 
     def run():
-        return app._launch_desktop(*ARGS, VAULT, HEALTH, MACRO, audit=AUDIT)
+        return app._launch_desktop(*ARGS, HEALTH, MACRO, audit=AUDIT)
 
     return types.SimpleNamespace(script=script, calls=calls, captured=captured, run=run,
                                  setenv=lambda v: monkeypatch.setenv("CC_DESKTOP_SHELL", v))
@@ -94,7 +94,7 @@ def test_qt_receives_every_argument(routing):
     routing.setenv("qtweb")
     routing.run()
     args, kwargs = routing.captured["qt"]
-    assert args == (*ARGS, VAULT, HEALTH, MACRO, AUDIT)
+    assert args == (*ARGS, HEALTH, MACRO, AUDIT)
     assert kwargs == {}
 
 
@@ -150,7 +150,7 @@ def test_qt_failure_falls_back_to_browser_on_loopback_defaults(routing):
     assert routing.run() == 0
     assert routing.calls == ["probe", "qt", "web"]
     args, kwargs = routing.captured["web"]
-    assert args == (*ARGS, VAULT, HEALTH, MACRO)
+    assert args == (*ARGS, HEALTH, MACRO)
     assert kwargs == {"audit": AUDIT}, "the browser fallback keeps the loopback host/port defaults"
 
 

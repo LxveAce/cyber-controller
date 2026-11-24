@@ -489,14 +489,6 @@ NO_RELEASE = ("Nothing was written. The app has no release to download this firm
               "no file was given.")
 
 
-def _why_no_release(exc: Exception) -> releases.NotAsked:
-    """Why a look at a firmware's latest release gave none: GitHub's, by its name, or the
-    profile's, which is anything else."""
-    if isinstance(exc, releases.NotAsked):
-        return exc
-    return releases.NotAsked(releases.PROFILE, said=str(exc))
-
-
 def _no_release(not_asked: releases.NotAsked, firmware: str) -> str:
     return f"Nothing was written. {not_asked.reason(firmware)}"
 
@@ -1251,7 +1243,7 @@ class FlashEngine:
             with releases.asking() as asked:
                 tag, assets = core.latest_release()
         except Exception as exc:
-            not_given = _why_no_release(exc)
+            not_given = releases.why_no_release(exc)
             _not_asked_by(not_given)
             return self._refused(progress, _no_release(not_given, firmware), chip=chip)
         _noted().writes.update(release=tag)
@@ -1754,7 +1746,7 @@ class FlashEngine:
                 on_line(f"[release] fetching latest {core_id} release...")
                 _tag, assets = core.latest_release()
             except Exception as exc:
-                not_given = _why_no_release(exc)
+                not_given = releases.why_no_release(exc)
                 _not_asked_by(not_given)
                 return self._refused(progress, _no_release(not_given, profile.name or core_id))
             build = self._build_named_for(core, assets, profile, on_line, progress)
@@ -1815,7 +1807,7 @@ class FlashEngine:
                 _tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
-            not_given = _why_no_release(exc)
+            not_given = releases.why_no_release(exc)
             return BuildList([], not_given.reason(firmware), not_asked=not_given.why,
                              wait_until=not_given.wait_until)
         # A pinned chip (explicit arg or single-chip profile) lists that chip's builds. A multi-chip /
@@ -2201,7 +2193,7 @@ class FlashEngine:
                 on_line(f"[rtl8720] resolving {core_id} AmebaD bundle...")
                 _tag, assets = core.latest_release()
             except Exception as exc:
-                not_given = _why_no_release(exc)
+                not_given = releases.why_no_release(exc)
                 _not_asked_by(not_given)
                 return self._refused(progress, _no_release(not_given, profile.name or core_id))
             kept_in = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")

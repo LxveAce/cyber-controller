@@ -40,7 +40,6 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import DeadManAuth
 from src.core.device_manager import DeviceManager
-from src.core.firmware_vault import FirmwareVault, configured_vault_dir
 from src.core.flash_engine import FlashEngine
 from src.core.health_monitor import HealthMonitor
 from src.core.macro_recorder import MacroRecorder
@@ -159,7 +158,6 @@ class CyberControllerWindow(QMainWindow):
         flash_engine: FlashEngine,
         event_bus: EventBus,
         target_pool: TargetPool,
-        firmware_vault: FirmwareVault | None = None,
         health_monitor: HealthMonitor | None = None,
         macro_recorder: MacroRecorder | None = None,
     ) -> None:
@@ -170,7 +168,6 @@ class CyberControllerWindow(QMainWindow):
         self._fe = flash_engine
         self._bus = event_bus
         self._pool = target_pool
-        self._vault = firmware_vault or FirmwareVault(configured_vault_dir())
         self._health = health_monitor or HealthMonitor()
         self._macro = macro_recorder or MacroRecorder()
         # The cross-comm layer is now assembled in one place — the CrossCommHub spine (src/core/
@@ -492,9 +489,9 @@ class CyberControllerWindow(QMainWindow):
         # every self._<tab> reference + the palette + tests keep working; only which verb QTabWidget each
         # leaf sits in changed from the old noun grouping. safety.py is untouched by any of this.
 
-        # RIG leaves — Firmware (the FlashTab: ESP32/Flipper/RTL firmware + vault) + Software OS (bootable
+        # RIG leaves — Firmware (the FlashTab: ESP32/Flipper/RTL firmware) + Software OS (bootable
         # PC/USB images: Kali/Tails/Arch).
-        self._flash_tab = FlashTab(self._dm, self._fe, self._vault)
+        self._flash_tab = FlashTab(self._dm, self._fe)
         self._software_tab = SoftwareTab()
 
         # RIG leaves — Devices (device control + serial terminal) + Health (host + device-health gauges) +
@@ -2793,7 +2790,6 @@ def launch_qt(
     flash_engine: FlashEngine,
     event_bus: EventBus,
     target_pool: TargetPool,
-    firmware_vault: FirmwareVault | None = None,
     health_monitor: HealthMonitor | None = None,
     macro_recorder: MacroRecorder | None = None,
 ) -> int:
@@ -2859,7 +2855,7 @@ def launch_qt(
     _t0 = _time.monotonic()
     win = CyberControllerWindow(
         device_manager, flash_engine, event_bus, target_pool,
-        firmware_vault, health_monitor, macro_recorder,
+        health_monitor, macro_recorder,
     )
     splash.set_status("Starting dashboard…")
 

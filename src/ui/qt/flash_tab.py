@@ -27,7 +27,6 @@ from PyQt5.QtWidgets import (
 
 from src.config.settings import load_settings
 from src.core.device_manager import DeviceManager
-from src.core.firmware_vault import FirmwareVault, configured_vault_dir
 from src.core.flash_engine import (
     FirmwareProfile,
     FlashEngine,
@@ -195,80 +194,6 @@ class _ChipDetectWorker(QThread):
         self.done.emit(self._port, chip)
 
 
-def _format_update_report(updates: list, cached_count: int | None = None) -> str:
-    """Render FirmwareVault.check_updates() output as a log message. Pure/UI-free so it can be
-    unit-tested. Each update dict carries name / profile_id / cached_version / latest_version.
-
-    ``cached_count`` distinguishes the two empty-list cases: check_updates() returns [] both when
-    nothing is cached and when all is current. Without it the report would claim 'up to date' on a
-    fresh vault where nothing was ever cached.
-    """
-    if not updates:
-        if cached_count == 0:
-            return "Firmware Vault: no firmware cached yet — nothing to check for updates."
-        return "Firmware Vault: all cached firmware is up to date."
-    lines = [f"Firmware Vault: {len(updates)} update(s) available —"]
-    for u in updates:
-        name = u.get("name") or u.get("profile_id") or "?"
-        cached = u.get("cached_version", "?")
-        latest = u.get("latest_version", "?")
-        lines.append(f"  • {name}: cached {cached} → latest {latest}")
-    lines.append("Use 'Download to Vault' to fetch the latest.")
-    return "\n".join(lines)
-
-
-class _CheckUpdatesWorker(QThread):
-    """Check GitHub for firmware newer than the vault's cache, off the UI thread (network I/O).
-
-    One API call per CACHED profile (FirmwareVault.check_updates). Kept off the GUI thread for the
-    same reason as _VaultWorker — network latency must not freeze the UI, and results marshal back
-    via signals rather than touching widgets from this thread.
-    """
-
-    done = pyqtSignal(list)   # list[dict] from FirmwareVault.check_updates
-    failed = pyqtSignal(str)
-
-    def __init__(self, vault) -> None:
-        super().__init__()
-        self._vault = vault
-
-    def run(self) -> None:
-        try:
-            self.done.emit(list(self._vault.check_updates()))
-        except Exception as exc:  # noqa: BLE001 — a network/vault error must never crash the UI thread
-            self.failed.emit(str(exc))
-
-
-class _VaultWorker(QThread):
-    """Download a profile's firmware into the vault off the UI thread (network I/O).
-
-    The vault download used to run on a raw ``threading.Thread`` and call QWidget methods
-    (progress bar, log, status label) directly from that thread — undefined behavior in Qt that
-    can corrupt state or segfault, most visibly in the frozen build. Everything now flows back to
-    the GUI thread via signals.
-    """
-
-    progress = pyqtSignal(int)     # percent
-    log = pyqtSignal(str)
-    done = pyqtSignal(object)      # the downloaded path, or None on failure
-
-    def __init__(self, vault, profile_id: str) -> None:
-        super().__init__()
-        self._vault = vault
-        self._profile_id = profile_id
-
-    def run(self) -> None:
-        def _cb(downloaded, total, _msg=""):
-            if total and total > 0:
-                self.progress.emit(int((downloaded / total) * 100))
-        try:
-            result = self._vault.download_firmware(self._profile_id, progress_callback=_cb)
-        except Exception as exc:  # noqa: BLE001 — surface, never crash the UI
-            self.log.emit(f"Vault: download error: {exc}")
-            result = None
-        self.done.emit(result)
-
-
 class _OpWorker(QThread):
     """Run a blocking serial op (backup / erase) off the UI thread so the window can't freeze.
 
@@ -293,11 +218,10 @@ class _OpWorker(QThread):
 class FlashTab(QWidget):
     """Firmware flashing tab with port/profile selectors, progress bar, and batch queue."""
 
-    def __init__(self, dm: DeviceManager, fe: FlashEngine, vault: FirmwareVault | None = None) -> None:
+    def __init__(self, dm: DeviceManager, fe: FlashEngine) -> None:
         super().__init__()
         self._dm = dm
         self._fe = fe
-        self._vault = vault or FirmwareVault(configured_vault_dir())
         self._worker: _FlashWorker | None = None
         self._variant_loader: _VariantLoader | None = None
         self._detect_worker: _DetectWorker | None = None
@@ -352,10 +276,10 @@ class FlashTab(QWidget):
 
     def _apply_flash_layout(self, layout) -> None:
         # The whole tab stacks on a compact canvas, not just the top selector row: the Log+Queue row
-        # (log beside queue) and the Vault row (status beside its buttons) also go vertical so
-        # nothing is squeezed off a narrow deck panel. All three key off the same size class.
+        # (log beside queue) also goes vertical so nothing is squeezed off a narrow deck panel. Both
+        # key off the same size class.
         direction = QBoxLayout.TopToBottom if layout.stack_top_row else QBoxLayout.LeftToRight
-        for row in (self._top_row, self._bottom_row, self._vault_row):
+        for row in (self._top_row, self._bottom_row):
             row.setDirection(direction)
 
     # ── Layout ───────────────────────────────────────────────────────
@@ -373,8 +297,9 @@ class FlashTab(QWidget):
 
         from src.ui.qt import primer
         root.addWidget(primer.note_bar(
-            "Board firmware flashing. Pick your port + firmware, then Flash. The vault caches proven "
-            "binaries offline; nothing claims proven without an owner-tested binary behind it."))
+            "Board firmware flashing. Pick your port + firmware, then Flash. Every build flashed "
+            "is kept, and a flash with no network writes the kept copy; nothing claims proven "
+            "without an owner-tested binary behind it."))
 
         # ── Top row: port + profile selectors ────────────────────────
         top = QHBoxLayout()
@@ -545,51 +470,22 @@ class FlashTab(QWidget):
 
         root.addLayout(bottom, stretch=1)
 
-        # ── Firmware Vault section ───────────────────────────────────
-        self._vault_card, vault_layout = _make_card("Firmware Vault (Offline Cache)")
-        self._vault_row = vault_row = QHBoxLayout()
-
-        self._vault_status = QLabel("No cached firmware")
-        self._vault_status.setObjectName("muted")
-        self._vault_status.setWordWrap(True)
-        vault_row.addWidget(self._vault_status, stretch=2)
-
-        btn_download = QPushButton("Download to Vault")
-        btn_download.clicked.connect(self._on_vault_download)
-        vault_row.addWidget(btn_download)
-
-        self._btn_check_updates = QPushButton("Check for Updates")
-        self._btn_check_updates.setToolTip(
-            "Check GitHub for firmware releases newer than what you have cached (one API call per "
-            "cached profile). Reports what's outdated; does not download anything."
-        )
-        self._btn_check_updates.clicked.connect(self._on_vault_check_updates)
-        vault_row.addWidget(self._btn_check_updates)
-
-        btn_clear_vault = QPushButton("Clear Cache")
-        btn_clear_vault.clicked.connect(self._on_vault_clear)
-        vault_row.addWidget(btn_clear_vault)
-
-        vault_layout.addLayout(vault_row)
-        root.addWidget(self._vault_card)
-
         scroll.setWidget(container)
         outer.addWidget(scroll)
         primer.apply_primer(self)   # mockup formula: tight tables / .field inputs / .btn buttons
-        self._refresh_vault_status()
 
     # ── Dual-depth (Simple / Pro) ────────────────────────────────────
 
     def set_ui_mode(self, mode: str) -> None:
         """Simple = streamline to the essential flash flow (Port, Profile, Flash/Backup/Erase,
         progress, log). Hide the advanced groups: Browse, board/variant picker (locked to Auto),
-        Dead Man's Switch, Batch Queue, Firmware Vault. Pro restores everything (today's UI)."""
+        Dead Man's Switch, Batch Queue. Pro restores everything (today's UI)."""
         pro = str(mode).lower() != "simple"
         for w in (
             getattr(self, "_btn_browse", None), getattr(self, "_variant_label", None),
             getattr(self, "_variant_combo", None), getattr(self, "_btn_detect", None),
             getattr(self, "_suicide_card", None),
-            getattr(self, "_queue_card", None), getattr(self, "_vault_card", None),
+            getattr(self, "_queue_card", None),
         ):
             if w is not None:
                 w.setVisible(pro)
@@ -1401,95 +1297,3 @@ class FlashTab(QWidget):
             activity_log().emit_line("flash", msg)
         except Exception:  # noqa: BLE001
             pass
-
-    # ── Firmware Vault ───────────────────────────────────────────────
-
-    def _refresh_vault_status(self) -> None:
-        """Update the vault status label with cached firmware info."""
-        cached = self._vault.list_cached()
-        if cached:
-            total = sum(len(v) for v in cached.values())
-            size_mb = self._vault.vault_size_bytes() / (1024 * 1024)
-            profiles = ", ".join(cached.keys())
-            self._vault_status.setText(
-                f"Cached: {total} version(s) across {len(cached)} profile(s) "
-                f"({size_mb:.1f} MB) — {profiles}"
-            )
-            self._vault_status.setObjectName("vault_active")
-        else:
-            self._vault_status.setText("No cached firmware")
-            self._vault_status.setObjectName("muted")
-
-    def _on_vault_download(self) -> None:
-        """Download the currently selected profile's firmware to the vault."""
-        profile_name = self._profile_combo.currentText()
-        profile_path = self._profiles.get(profile_name)
-        if not profile_path:
-            self._log("No firmware profile selected for vault download.")
-            return
-
-        # Load profile to get ID
-        try:
-            import json
-            data = json.loads(profile_path.read_text(encoding="utf-8"))
-            profile_id = data.get("id", profile_path.stem)
-        except Exception:
-            profile_id = profile_path.stem
-
-        # The flagship Marauder + other app-only ('multi-file-offsets') firmwares can never be
-        # vault-cached (download_firmware refuses them). Say so up front instead of a doomed
-        # download that ends in a bare 'download failed' the user retries forever.
-        reason = self._vault.uncacheable_reason(profile_id)
-        if reason:
-            self._log(f"Vault: can't cache {profile_name} — {reason}")
-            return
-
-        self._log(f"Downloading {profile_name} to vault...")
-
-        # Run the download on a QThread and marshal every UI update back to the GUI thread via signals.
-        # (This used to run on a raw threading.Thread that touched the progress bar / log / status label
-        # directly off-thread — undefined behavior in Qt that can corrupt state or segfault the frozen build.)
-        worker = _VaultWorker(self._vault, profile_id)
-        self._bg_workers.add(worker)
-        worker.progress.connect(self._progress.setValue)
-        worker.log.connect(self._log)
-
-        def _done(result, name=profile_name) -> None:
-            if result:
-                self._log(f"Vault: downloaded {name} -> {result}")
-            else:
-                self._log(f"Vault: download failed for {name}")
-            self._refresh_vault_status()
-
-        worker.done.connect(_done)
-        worker.finished.connect(lambda w=worker: self._bg_workers.discard(w))
-        worker.start()
-
-    def _on_vault_check_updates(self) -> None:
-        """Check GitHub for firmware newer than the vault cache (off-thread); report to the log."""
-        self._btn_check_updates.setEnabled(False)
-        self._log("Firmware Vault: checking GitHub for updates to cached firmware…")
-        worker = _CheckUpdatesWorker(self._vault)
-        self._bg_workers.add(worker)
-        worker.done.connect(self._on_check_updates_done)
-        worker.failed.connect(self._on_check_updates_failed)
-        worker.finished.connect(lambda w=worker: self._bg_workers.discard(w))
-        worker.start()
-
-    def _on_check_updates_done(self, updates: list) -> None:
-        try:
-            cached_count = len(self._vault.list_cached())
-        except Exception:  # noqa: BLE001 — a status read must never break the report
-            cached_count = None
-        self._log(_format_update_report(updates, cached_count))
-        self._btn_check_updates.setEnabled(True)
-
-    def _on_check_updates_failed(self, msg: str) -> None:
-        self._log(f"Firmware Vault: update check failed — {msg}")
-        self._btn_check_updates.setEnabled(True)
-
-    def _on_vault_clear(self) -> None:
-        """Clear the firmware vault cache."""
-        deleted = self._vault.clear_cache()
-        self._log(f"Vault: cleared {deleted} cached file(s)")
-        self._refresh_vault_status()

@@ -1,5 +1,5 @@
 """Tests for the security-audit fixes: serial callback removal (M-1 enabler), admin_ip
-validation (M-4), vault API SSRF allowlist (M-2), and Windows ACL hardening (L-1)."""
+validation (M-4), and Windows ACL hardening (L-1)."""
 from __future__ import annotations
 
 import os
@@ -14,7 +14,6 @@ import pytest
 
 from src.core.serial_handler import SerialConnection
 from src.core.backends import adb_backend
-from src.core import firmware_vault
 from src.security import win_acl
 from src.security.audit_trail import AuditTrail
 
@@ -47,19 +46,6 @@ def test_install_rayhunter_rejects_url_admin_ip():
     lines = []
     rc = adb_backend.install_rayhunter(lines.append, admin_ip="http://169.254.169.254/")
     assert rc == 1
-
-
-# ── M-2: vault GitHub-API GETs go through the SSRF allowlist ──────────
-
-def test_safe_api_get_json_rejects_off_allowlist_host():
-    # Must raise BEFORE any network I/O — _require_allowed_url rejects the host.
-    with pytest.raises(ValueError):
-        firmware_vault._safe_api_get_json("https://evil.example.com/repos/x/y/releases/latest")
-
-
-def test_safe_api_get_json_rejects_non_https():
-    with pytest.raises(ValueError):
-        firmware_vault._safe_api_get_json("http://api.github.com/repos/x/y/releases/latest")
 
 
 # ── L-1: Windows NTFS ACL hardening ──────────────────────────────────

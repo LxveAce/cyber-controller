@@ -220,21 +220,6 @@ def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler |
 
 # ── Core bootstrapping ──────────────────────────────────────────────
 
-def _firmware_vault():
-    """The firmware cache on the folder saved in settings, or on the default folder when that one
-    cannot be created. A drive that is no longer there must not keep the app from starting."""
-    from src.core.firmware_vault import FirmwareVault, configured_vault_dir
-
-    stored = configured_vault_dir()
-    try:
-        return FirmwareVault(stored)
-    except (OSError, ValueError) as exc:
-        vault = FirmwareVault()
-        log.warning("The firmware folder %s cannot be used (%s). Using %s for this run; choose "
-                    "another folder in Settings.", stored, exc, vault.vault_dir)
-        return vault
-
-
 def _bootstrap():
     """Create shared core objects used by every UI."""
     from src.core.cross_comm import EventBus, TargetPool
@@ -248,7 +233,6 @@ def _bootstrap():
     fe = FlashEngine()
     bus = EventBus()
     pool = TargetPool(bus)
-    vault = _firmware_vault()
     health = HealthMonitor()
     macro = MacroRecorder()
     # Ship with starter macros: seed the bundled cc_*.json builtins on first run so the list is not
@@ -268,7 +252,7 @@ def _bootstrap():
     dm.start_hotplug()
     atexit.register(dm.shutdown)
 
-    return dm, fe, bus, pool, vault, health, macro, audit
+    return dm, fe, bus, pool, health, macro, audit
 
 
 # ── UI launchers ─────────────────────────────────────────────────────
@@ -314,7 +298,7 @@ def _ctrl_c_handed_back():
             signal.signal(signal.SIGINT, previous)
 
 
-def _launch_web(dm, fe, bus, pool, vault=None, health=None, macro=None,
+def _launch_web(dm, fe, bus, pool, health=None, macro=None,
                 host="127.0.0.1", port=5000, audit=None, open_browser=True) -> int:
     log.info("Launching Flask web remote UI")
     try:
@@ -354,7 +338,7 @@ NO_WEBVIEW2 = (
     "https://developer.microsoft.com/microsoft-edge/webview2/ and start Cyber Controller again.")
 
 
-def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audit=None) -> int:
+def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
     """The "Normal GUI": a native desktop window over the reform web UI. Loopback-only, no LAN listener.
 
     Renders through the platform's own webview via pywebview (WebView2 on Windows, WebKitGTK on Linux),
@@ -367,7 +351,7 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
     from src.ui.web.server_lifecycle import DesktopCleanupError
     shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
     if shell == "qtweb":
-        return _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+        return _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit)
 
     # Prefer the system webview (pywebview). It can fail two ways that must BOTH fall through: it isn't
     # installed (desktop.launch_desktop returns 1, it doesn't raise), or its platform backend fails at
@@ -406,7 +390,7 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
     else:
         try:
             with _ctrl_c_handed_back():
-                rc = _launch_desktop_qt(dm, fe, bus, pool, vault, health, macro, audit)
+                rc = _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit)
         except DesktopCleanupError:
             # The Qt runtime did not stop. A browser runtime beside it would duplicate it.
             raise
@@ -424,10 +408,10 @@ def _launch_desktop(dm, fe, bus, pool, vault=None, health=None, macro=None, audi
     if no_engine:
         # The app was started as a window and comes up as a tab. Say why, once, before it does.
         _tell_user(NO_WEBVIEW2)
-    return _launch_web(dm, fe, bus, pool, vault, health, macro, audit=audit)
+    return _launch_web(dm, fe, bus, pool, health, macro, audit=audit)
 
 
-def _launch_desktop_qt(dm, fe, bus, pool, vault=None, health=None, macro=None, audit=None) -> int:
+def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
     """QtWebEngine fallback for the desktop window — a PyQt app rendering the same reform HTML/CSS.
     Loopback-only, no LAN listener. Self-contained (bundles Chromium) for platforms with no system
     webview; used automatically when pywebview isn't available, or via CC_DESKTOP_SHELL=qtweb."""
@@ -1003,7 +987,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
             _tell_user("Cyber Controller is already running.")
             return 1
 
-        dm, fe, bus, pool, vault, health, macro, audit = _bootstrap()
+        dm, fe, bus, pool, health, macro, audit = _bootstrap()
     except Exception as exc:
         log.exception("Cyber Controller could not start")
         _tell_user(f"Cyber Controller could not start: {str(exc) or type(exc).__name__}", log_file)
@@ -1017,11 +1001,11 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     code = 1
     try:
         if args.ui == "web":
-            code = launcher(dm, fe, bus, pool, vault, health, macro,
+            code = launcher(dm, fe, bus, pool, health, macro,
                             host=args.host, port=args.port, audit=audit,
                             open_browser=not args.no_browser)
         else:
-            code = launcher(dm, fe, bus, pool, vault, health, macro, audit=audit)
+            code = launcher(dm, fe, bus, pool, health, macro, audit=audit)
     except KeyboardInterrupt:
         log.info("Interrupted — shutting down")
         code = 0
