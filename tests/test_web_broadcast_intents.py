@@ -586,9 +586,10 @@ def test_stop_all_goes_to_a_board_again_once_the_last_one_ended_even_if_it_faile
         return dispatch(plan, confirmed, origin=origin)
     monkeypatch.setattr(ws.hub.broadcast, "dispatch", fails_once)
 
-    send(ws, "stop_all")
+    failed = send(ws, "stop_all")
     answer = send(ws, "stop_all")
 
+    assert (failed.status_code, failed.get_json()["unknown"]) == (200, 1)
     assert (answer.status_code, answer.get_json()["sent"]) == (200, 1)
     assert conn.wire == ["stopscan\n"]
 
@@ -761,6 +762,65 @@ def test_a_board_whose_write_does_not_end_in_time_is_said_to_be_not_known(ws, mo
     assert (result["status"], result["written"], result["of"]) == ("unknown", 0, 1)
     assert "may still reach the board" in result["detail"]
     assert conn.wire == ["scanall\n"], "the write went on after the answer, and once"
+
+
+def threads_fail_to_start_after(count, monkeypatch):
+    """The broadcast can start *count* threads, and the next one fails to start as it does when
+    the process has no more. Gives the list of the threads that started, to be joined."""
+    started = []
+
+    class Started(threading.Thread):
+        def start(self):
+            if len(started) == count:
+                raise RuntimeError("can't start new thread")
+            started.append(self)
+            super().start()
+    monkeypatch.setattr(broadcast, "threading",
+                        types.SimpleNamespace(Thread=Started, Lock=threading.Lock))
+    return started
+
+
+def not_seen(port, lines):
+    return {"port": port, "firmware": "marauder", "lines": lines, "status": "unknown",
+            "written": 0, "of": len(lines),
+            "detail": f"The app failed while sending this intent. It cannot tell which commands "
+                      f"reached {port}."}
+
+
+def test_a_broadcast_that_fails_in_the_app_says_each_board_is_not_known(ws, monkeypatch):
+    com7, com8 = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    started = threads_fail_to_start_after(1, monkeypatch)
+
+    answer = send(ws, "find_aps", signature=signature)
+    for thread in started:
+        thread.join()
+
+    assert (answer.status_code, answer.get_json()) == (200, {
+        "verb": "find_aps", "label": "Find APs", "sent": 0, "failed": 0, "unknown": 2,
+        "already_stopping": 0, "skipped": 0,
+        "results": [not_seen("COM7", ["scanall"]), not_seen("COM8", ["scanall"])],
+        "skipped_boards": []})
+    assert (com7.wire, com8.wire) == (["scanall\n"], [])
+    assert [(record["port"], record["command"], record["not_known"], record["status"])
+            for record in records(ws)] == [("COM7", "", "scanall", "unknown"),
+                                           ("COM8", "", "scanall", "unknown")]
+
+
+def test_a_broadcast_that_fails_in_the_app_is_said_once_in_the_app_s_log(
+        ws, monkeypatch, caplog):
+    ws.board("COM7")
+    ws.start()
+    signature = shown(ws, "find_aps")
+    threads_fail_to_start_after(0, monkeypatch)
+
+    with caplog.at_level("INFO", logger="src.ui.web.broadcast_api"):
+        send(ws, "find_aps", signature=signature)
+
+    assert [record.getMessage() for record in caplog.records
+            if record.name == "src.ui.web.broadcast_api"] == [
+        "intent find_aps failed in the app (RuntimeError), boards not known: 1"]
 
 
 def hold_writes(conn, monkeypatch):
