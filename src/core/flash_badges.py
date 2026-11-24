@@ -41,6 +41,8 @@ SD_CARD = "Writing SD card images is not available in the workspace yet."
 OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 SOURCE_ONLY = "The project publishes source code only, so there is no firmware file to flash."
 UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
+UNKNOWN_TOOL = ("The app does not know the tool this firmware is flashed with, so it cannot flash "
+                "it.")
 
 #: The backends that are not offered and have words of their own: the kind of reason, and the words.
 _NOT_IN_WORKSPACE: dict[str, tuple[str, str]] = {
@@ -112,12 +114,14 @@ def _why_not(profile: dict[str, Any], backend: str, record: Backend,
     pid = str(profile.get("id") or "").replace("-", "_").lower()
     if pid in NO_FLASHABLE_IMAGE:
         return "no image", NO_IMAGE, ""
-    if not record.offered:
-        why, reason = _NOT_IN_WORKSPACE.get(backend, ("not shown", _not_shown(record)))
-        return why, reason, ""
     reason = _source_only_reason(pid, profile)
     if reason is not None:
         return "source only", reason, ""
+    if backend not in BACKENDS:
+        return "unknown tool", UNKNOWN_TOOL, ""
+    if not record.offered:
+        why, reason = _NOT_IN_WORKSPACE.get(backend, ("not shown", _not_shown(record)))
+        return why, reason, ""
     if profile.get("resolver") == "local":
         return "your file", YOUR_FILE, ""
     if found is False:
@@ -180,14 +184,15 @@ class Row:
     #: Why the workspace cannot flash it on this computer. Empty when it can.
     reason: str
     #: The kind of that reason: "unreadable", "no file", "not published", "source only",
-    #: "no image", "sd card", "own flow", "not shown", "your file" or "no tool". Empty when it
-    #: can be flashed.
+    #: "no image", "unknown tool", "sd card", "own flow", "not shown", "your file" or "no tool".
+    #: Empty when it can be flashed.
     why: str
     #: Where the profile is wrong, as ``resolver_params.api_url``, when it can find no file.
     key: str
-    #: The tool a person installs for its backend, in words. Empty where none is needed.
+    #: The tool a person installs for its backend, in words. Empty where none is needed, and
+    #: where the app does not know the backend.
     tool: str
-    #: Whether that tool was found. None where no tool is needed.
+    #: Whether that tool was found. None where the row names no tool.
     tool_found: bool | None
     #: Where its file comes from: "release", "pinned", "yours" or "none".
     file: str
@@ -228,8 +233,8 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
                    reason=UNREADABLE, why="unreadable", key="", tool="", tool_found=None,
                    file="none", boards=())
     backend = str(profile.get("backend") or "esptool").strip().lower()
-    # A name the app has no record of is its own label and tool, and is not offered.
-    record = BACKENDS.get(backend) or Backend(backend, backend)
+    # A name the app has no record of is its own label, with no tool the app could name.
+    record = BACKENDS.get(backend) or Backend(backend)
     found = _tool_found(profile, backend, installed) if record.tool else None
     why, reason, key = _why_not(profile, backend, record, found)
     return Row(

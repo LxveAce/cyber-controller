@@ -250,14 +250,41 @@ def test_a_profile_with_a_backend_the_app_has_no_record_of_is_listed_by_that_nam
         tmp_path, monkeypatch):
     row = _odd(tmp_path, monkeypatch)
 
-    assert (row.id, row.backend, row.label, row.tool) == ("odd", "teleport", "teleport", "teleport")
-    assert row.reason and row.boards == ({"name": "B", "chip": ""}, {"name": "", "chip": "c"})
+    assert (row.id, row.backend, row.label, row.tool) == ("odd", "teleport", "teleport", "")
+    assert (row.why, row.reason, row.tool_found) == ("unknown tool", UNKNOWN_TOOL, None)
+    assert row.boards == ({"name": "B", "chip": ""}, {"name": "", "chip": "c"})
+
+
+UNKNOWN_TOOL = ("The app does not know the tool this firmware is flashed with, so it cannot "
+                "flash it.")
+
+
+def test_a_backend_the_app_has_no_record_of_is_said_as_unknown_whatever_the_tools(
+        tmp_path, monkeypatch):
+    github = {"resolver": "github_release", "resolver_params": {"api_url": LATEST}}
+    row = _built(tmp_path, monkeypatch, fw={**github, "backend": "teleport"})["fw"]
+
+    assert (row.why, row.reason, row.tool, row.tool_found) == (
+        "unknown tool", UNKNOWN_TOOL, "", None)
+    assert "command ready" not in row.reason
+
+
+def test_a_project_that_publishes_no_file_says_so_whatever_its_backend(tmp_path, monkeypatch):
+    source_only = {"resolver": "github_release",
+                   "resolver_params": {"api_url": LATEST, "on_error": "source_only_empty"}}
+    built = _built(tmp_path, monkeypatch, **{backend: {**source_only, "backend": backend}
+                                             for backend in ("cc2538_bsl", "uf2", "sd", "adb",
+                                                             "teleport", "esptool")})
+
+    for backend, row in built.items():
+        assert (row.why, row.reason, row.file) == ("source only", flash_badges.SOURCE_ONLY,
+                                                   "none"), backend
 
 
 # -- the kind of a reason, and where the file comes from ---------------------------------------
 
-WHY = ("", "unreadable", "no file", "not published", "source only", "no image", "sd card",
-       "own flow", "not shown", "your file", "no tool")
+WHY = ("", "unreadable", "no file", "not published", "source only", "no image", "unknown tool",
+       "sd card", "own flow", "not shown", "your file", "no tool")
 
 
 def _built(tmp_path, monkeypatch, **profiles_by_id):
@@ -387,16 +414,19 @@ def test_an_sd_image_backend_is_said_as_an_sd_card(tmp_path, monkeypatch):
 
 
 def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
-    """A profile that fails several checks says the first: no file, no image, a backend that is
-    not offered, source only, a file of one's own, a missing tool."""
+    """A profile that fails several checks says the first: no file, no image, source only, a
+    backend the app does not know, a backend that is not offered, a file of one's own, a missing
+    tool."""
     not_fixed = {"resolver": "github_release",
                  "resolver_params": {"api_url": "https://api.github.com/repos/<o>/r"}}
     source_only = {"resolver": "github_release",
                    "resolver_params": {"api_url": LATEST, "on_error": "source_only_empty"}}
     built = _built(tmp_path, monkeypatch,
                    raspyjack={**not_fixed, "backend": "sd"},
-                   kali_arm={"backend": "cc2538_bsl"},
-                   a={**source_only, "backend": "adb"},
+                   kali_arm={**source_only, "backend": "teleport"},
+                   a={**source_only, "backend": "teleport"},
+                   e={"resolver": "local", "backend": "teleport"},
+                   f={"resolver": "local", "backend": "adb"},
                    b={**source_only, "resolver": "local", "backend": "qflipper"},
                    c={"resolver": "local", "backend": "qflipper"},
                    d={"resolver": "github_release", "resolver_params": {"api_url": LATEST},
@@ -405,7 +435,9 @@ def test_each_check_goes_before_the_next(tmp_path, monkeypatch):
 
     assert built["raspyjack"].why == "not published"
     assert built["kali_arm"].why == "no image"
-    assert built["a"].why == "own flow"
+    assert built["a"].why == "source only"
+    assert built["e"].why == "unknown tool"
+    assert built["f"].why == "own flow"
     assert built["b"].why == "source only"
     assert (built["c"].why, no_tool["c"].why) == ("your file", "your file")
     assert (built["d"].why, no_tool["d"].why) == ("", "no tool")
@@ -563,7 +595,7 @@ def test_a_backend_the_app_does_not_know_has_no_tool(tmp_path, monkeypatch):
     assert flash_badges.tool_installed("teleport") is False
     assert flash_badges.tool_installed("") is False
     assert asked == []
-    assert _odd(tmp_path, monkeypatch).tool_found is False
+    assert _odd(tmp_path, monkeypatch).tool_found is None
 
 
 def test_a_program_is_looked_for_by_the_name_asked_first_and_then_by_the_records(monkeypatch):
