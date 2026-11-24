@@ -123,13 +123,13 @@ def test_the_list_is_read_whole_oldest_first():
     store = a_store(limit=50)
     kept = [store.heard(an_event(packet_id=n, text=f"message {n}")) for n in (7, 5, 9)]
     seen = store.messages(PORT)
-    assert seen == {"port": PORT, "messages": kept, "limit": 50, "kept": 3, "not_kept": 0}
+    assert seen == {"port": PORT, "messages": kept, "limit": 50, "kept": 3, "dropped": 0}
     assert [m["text"] for m in seen["messages"]] == ["message 7", "message 5", "message 9"]
 
 
 def test_a_port_with_no_message_has_an_empty_list():
     assert a_store().messages("COM-NONE") == {
-        "port": "COM-NONE", "messages": [], "limit": 1000, "kept": 0, "not_kept": 0}
+        "port": "COM-NONE", "messages": [], "limit": 1000, "kept": 0, "dropped": 0}
 
 
 def test_each_port_has_its_own_list():
@@ -156,100 +156,62 @@ def test_a_repeat_is_not_in_the_list_twice():
     assert store.messages(PORT)["kept"] == 1
 
 
-def test_a_full_list_keeps_every_earlier_message_and_counts_the_one_it_refused():
+def test_at_the_limit_a_message_that_comes_in_is_kept_and_the_oldest_goes():
     store = a_store(limit=3)
     first = [store.heard(an_event(packet_id=n, text=f"message {n}")) for n in (1, 2, 3)]
-    assert all(first)
-    assert store.heard(an_event(packet_id=4, text="one too many")) is None
-    assert store.heard(an_event(packet_id=5, text="and another")) is None
+    newest = store.heard(an_event(packet_id=4, text="one more"))
+    assert newest is not None and newest["text"] == "one more"
     seen = store.messages(PORT)
-    assert seen["messages"] == first
-    assert (seen["kept"], seen["not_kept"], seen["limit"]) == (3, 2, 3)
+    assert seen["messages"] == [*first[1:], newest]
+    assert (seen["kept"], seen["dropped"], seen["limit"]) == (3, 1, 3)
 
 
-def test_a_list_one_short_of_full_takes_one_more():
+def test_a_thousand_messages_from_one_sender_and_then_one_from_another_keep_the_last():
+    store = a_store()
+    for n in range(1, 1001):
+        store.heard(an_event(packet_id=n))
+    other = store.heard(an_event(packet_id=1, from_num=0x0BADCAFE, from_id="!0badcafe",
+                                 text="from someone else"))
+    seen = store.messages(PORT)
+    assert seen["messages"][-1] == other
+    assert [m["packet_id"] for m in seen["messages"][:-1]] == list(range(2, 1001))
+    assert (seen["kept"], seen["dropped"], seen["limit"]) == (1000, 1, 1000)
+
+
+def test_every_message_past_the_limit_lets_one_go_and_is_counted():
+    store = a_store(limit=2)
+    for n in range(1, 8):
+        assert store.heard(an_event(packet_id=n)) is not None
+    seen = store.messages(PORT)
+    assert [m["packet_id"] for m in seen["messages"]] == [6, 7]
+    assert (seen["kept"], seen["dropped"]) == (2, 5)
+
+
+def test_a_list_one_short_of_full_takes_one_more_and_lets_none_go():
     store = a_store(limit=3)
     store.heard(an_event(packet_id=1))
     store.heard(an_event(packet_id=2))
     assert store.heard(an_event(packet_id=3)) is not None
-    assert store.messages(PORT)["not_kept"] == 0
+    assert store.messages(PORT)["dropped"] == 0
+    assert [m["packet_id"] for m in store.messages(PORT)["messages"]] == [1, 2, 3]
 
 
-def test_a_full_list_is_full_for_its_own_port_only():
+def test_a_list_at_its_limit_lets_its_own_oldest_go_and_none_of_another_port():
     store = a_store(limit=1)
     store.heard(an_event(packet_id=1))
-    assert store.heard(an_event(packet_id=2, port="COM-OTHER")) is not None
-    assert store.messages("COM-OTHER")["not_kept"] == 0
-    assert store.heard(an_event(packet_id=3)) is None
-    assert store.messages("COM-OTHER")["not_kept"] == 0
-    assert store.messages(PORT)["not_kept"] == 1
+    other = store.heard(an_event(packet_id=2, port="COM-OTHER"))
+    newest = store.heard(an_event(packet_id=3))
+    assert store.messages(PORT)["messages"] == [newest]
+    assert store.messages("COM-OTHER")["messages"] == [other]
+    assert (store.messages(PORT)["dropped"], store.messages("COM-OTHER")["dropped"]) == (1, 0)
 
 
 def test_a_repeat_of_a_kept_packet_at_the_limit_is_no_loss():
     store = a_store(limit=1)
-    store.heard(an_event())
+    kept = store.heard(an_event())
     assert store.heard(an_event()) is None
-    assert store.messages(PORT)["not_kept"] == 0
-
-
-def test_a_packet_a_full_list_refused_is_counted_once_when_it_comes_again():
-    store = a_store(limit=1)
-    assert store.heard(an_event(packet_id=1)) is not None
-    assert store.heard(an_event(packet_id=7)) is None
-    assert store.heard(an_event(packet_id=7)) is None
-    assert store.messages(PORT)["not_kept"] == 1
-    assert store.heard(an_event(packet_id=8)) is None
-    assert store.messages(PORT)["not_kept"] == 2
-
-
-def test_a_refused_packet_from_another_node_or_session_or_port_is_another_message():
-    store = a_store(limit=1)
-    store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=7))
-    store.heard(an_event(packet_id=7, from_num=0x043AE298, from_id="!043ae298"))
-    store.heard(an_event(packet_id=7, session_id="session-2"))
-    assert store.messages(PORT)["not_kept"] == 3
-    store.heard(an_event(packet_id=1, port="COM-OTHER"))
-    store.heard(an_event(packet_id=7, port="COM-OTHER"))
-    assert store.messages("COM-OTHER")["not_kept"] == 1
-
-
-def test_a_packet_with_no_number_that_a_full_list_refused_is_counted_every_time():
-    store = a_store(limit=1)
-    store.heard(an_event(packet_id=1))
-    for packet_id in (0, None, 0, None):
-        store.heard(an_event(packet_id=packet_id))
-    assert store.messages(PORT)["not_kept"] == 4
-
-
-def test_a_list_remembers_as_many_refused_packets_as_its_limit():
-    store = a_store(limit=2)
-    store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=2))
-    for packet_id in (3, 4, 3, 4):
-        store.heard(an_event(packet_id=packet_id))
-    assert store.messages(PORT)["not_kept"] == 2
-    for packet_id in (5, 5):
-        store.heard(an_event(packet_id=packet_id))
-    assert store.messages(PORT)["not_kept"] == 4
-
-
-def test_a_refused_packet_is_kept_when_it_comes_again_to_a_list_with_room():
-    store = a_store(limit=1)
-    first = store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=7))
-    store.delete(PORT, first["id"])
-    assert store.heard(an_event(packet_id=7)) is not None
-
-
-def test_clear_forgets_the_packets_that_were_refused():
-    store = a_store(limit=1)
-    store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=7))
-    store.clear(PORT)
-    store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=7))
-    assert store.messages(PORT)["not_kept"] == 1
+    assert store.messages(PORT)["messages"] == [kept]
+    assert store.messages(PORT)["dropped"] == 0
 
 
 def test_a_message_that_is_there_is_deleted_and_the_others_stay():
@@ -269,24 +231,26 @@ def test_a_message_that_is_not_there_is_not_deleted():
     assert store.delete(PORT, kept["id"]) is False
 
 
-def test_a_deleted_message_leaves_room():
+def test_a_deleted_message_leaves_room_and_the_next_lets_none_go():
     store = a_store(limit=2)
     first = store.heard(an_event(packet_id=1))
-    store.heard(an_event(packet_id=2))
-    assert store.heard(an_event(packet_id=3)) is None
+    second = store.heard(an_event(packet_id=2))
     store.delete(PORT, first["id"])
-    assert store.heard(an_event(packet_id=3)) is not None
+    third = store.heard(an_event(packet_id=3))
+    assert store.messages(PORT)["messages"] == [second, third]
+    assert store.messages(PORT)["dropped"] == 0
 
 
-def test_clear_gives_the_count_it_removed_and_empties_the_count_not_kept():
+def test_clear_gives_the_count_it_removed_and_empties_the_count_dropped():
     store = a_store(limit=2)
     store.heard(an_event(packet_id=1))
     store.heard(an_event(packet_id=2))
     store.heard(an_event(packet_id=3))
     store.heard(an_event(packet_id=4, port="COM-OTHER"))
+    assert store.messages(PORT)["dropped"] == 1
     assert store.clear(PORT) == 2
     assert store.messages(PORT) == {
-        "port": PORT, "messages": [], "limit": 2, "kept": 0, "not_kept": 0}
+        "port": PORT, "messages": [], "limit": 2, "kept": 0, "dropped": 0}
     assert store.messages("COM-OTHER")["kept"] == 1
     assert store.clear(PORT) == 0
 
@@ -468,7 +432,7 @@ def test_a_full_list_refuses_a_send_and_says_how_many_it_holds():
     assert refused(rig) == (
         "The message list of this port is full (1,000 messages). Delete messages to send more. "
         "Nothing was sent.")
-    assert rig.store.messages(PORT)["not_kept"] == 0
+    assert rig.store.messages(PORT)["dropped"] == 0
 
 
 def a_full_rig(**kw) -> Rig:
@@ -671,7 +635,8 @@ def test_a_list_one_short_of_full_takes_a_send_and_is_then_full():
     rig.store.heard(an_event(packet_id=1))
     rig.send()
     assert rig.store.messages(PORT)["kept"] == 2
-    assert rig.store.heard(an_event(packet_id=2)) is None
+    assert rig.store.heard(an_event(packet_id=2)) is not None
+    assert rig.store.messages(PORT)["dropped"] == 1
     with pytest.raises(MessageRefused, match=r"full \(2 messages\)"):
         rig.send()
     assert len(rig.dm.writes) == 1
@@ -688,15 +653,15 @@ def test_a_refused_write_leaves_no_message_and_keeps_its_place_free():
     assert rig.store.messages(PORT)["kept"] == 1
 
 
-def test_a_message_that_comes_in_while_one_is_written_cannot_take_its_place():
+def test_a_message_that_comes_in_while_one_is_written_is_kept_first_and_goes_first():
     rig = a_rig(limit=1)
     during: list = []
     rig.dm.before_write = lambda: during.append(rig.store.heard(an_event()))
     rig.send("goes out")
-    assert during == [None]
+    assert during[0]["text"] == "hello mesh"
     seen = rig.store.messages(PORT)
     assert [m["text"] for m in seen["messages"]] == ["goes out"]
-    assert seen["not_kept"] == 1
+    assert seen["dropped"] == 1
 
 
 def test_nothing_of_a_message_reaches_a_log_or_an_exception(caplog):
@@ -748,7 +713,7 @@ def test_a_thousand_sends_and_a_thousand_arrivals_at_once_lose_and_miscount_noth
         thread.join()
     seen = rig.store.messages(PORT)
     assert failures == []
-    assert (seen["kept"], seen["not_kept"]) == (2000, 0)
+    assert (seen["kept"], seen["dropped"]) == (2000, 0)
     assert len({m["id"] for m in seen["messages"]}) == 2000
     assert sorted(int(m["text"][3:]) for m in seen["messages"] if m["direction"] == "in") == list(
         range(1, 1001))
@@ -781,8 +746,8 @@ def test_arrivals_and_sends_at_the_limit_never_hold_more_than_the_limit(
     for thread in threads:
         thread.join()
     seen = rig.store.messages(PORT)
-    assert seen["kept"] == 1000 == outcomes["in"] + outcomes["out"]
-    assert seen["not_kept"] == 1000 - outcomes["in"]
+    assert seen["kept"] == 1000 == outcomes["in"]
+    assert seen["dropped"] == outcomes["out"]
     assert outcomes["refused"] == 1000 - outcomes["out"]
     assert len(rig.dm.writes) == outcomes["out"]
 
@@ -818,7 +783,8 @@ def test_a_list_takes_as_many_sends_as_its_limit():
     for _ in range(3):
         rig.send()
     assert rig.store.messages(PORT)["kept"] == 3
-    assert rig.store.heard(an_event()) is None
+    assert rig.store.heard(an_event()) is not None
+    assert (rig.store.messages(PORT)["kept"], rig.store.messages(PORT)["dropped"]) == (3, 1)
 
 
 def test_a_send_that_is_cut_short_gives_its_place_back():
@@ -897,7 +863,7 @@ def test_two_messages_that_arrive_at_once_for_the_last_place_take_one(monkeypatc
     first.join()
     second.join()
     seen = store.messages(PORT)
-    assert (seen["kept"], seen["not_kept"]) == (1, 1)
+    assert (seen["kept"], seen["dropped"]) == (1, 1)
 
 
 def test_a_store_with_no_clock_given_stamps_the_real_time_in_whole_seconds():
@@ -932,10 +898,11 @@ def test_a_clear_while_a_message_is_written_leaves_the_message_and_never_overfil
     rig.send("goes out")
     rig.dm.before_write = None
     assert rig.store.heard(an_event(packet_id=1)) is not None
-    assert rig.store.heard(an_event(packet_id=2)) is None
     seen = rig.store.messages(PORT)
-    assert [m["text"] for m in seen["messages"]][0] == "goes out"
-    assert (seen["kept"], seen["not_kept"]) == (2, 1)
+    assert [m["text"] for m in seen["messages"]] == ["goes out", "hello mesh"]
+    assert (seen["kept"], seen["dropped"]) == (2, 0)
+    assert rig.store.heard(an_event(packet_id=2)) is not None
+    assert rig.store.messages(PORT)["kept"] == 2
 
 
 def test_a_delete_while_a_message_is_written_leaves_the_message_and_its_place():
@@ -945,8 +912,9 @@ def test_a_delete_while_a_message_is_written_leaves_the_message_and_its_place():
     rig.send("goes out")
     rig.dm.before_write = None
     assert rig.store.heard(an_event(packet_id=2)) is not None
-    assert rig.store.heard(an_event(packet_id=3)) is None
-    assert [m["text"] for m in rig.store.messages(PORT)["messages"]][0] == "goes out"
+    seen = rig.store.messages(PORT)
+    assert [m["text"] for m in seen["messages"]][0] == "goes out"
+    assert (seen["kept"], seen["dropped"]) == (2, 0)
 
 
 def test_a_named_channel_0_is_used_as_named_and_is_not_taken_for_none_named():

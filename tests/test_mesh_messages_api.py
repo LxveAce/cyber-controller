@@ -170,15 +170,15 @@ def test_the_list_of_a_port_is_read_oldest_first_with_its_counts(rig):
         conn.feed(a_text(text, packet_id=n))
     r = the_list(rig)
     assert [m["text"] for m in r["messages"]] == ["first", "second", "third"]
-    assert {key: r[key] for key in ("port", "limit", "kept", "not_kept")} == {
-        "port": PORT, "limit": 1000, "kept": 3, "not_kept": 0}
+    assert {key: r[key] for key in ("port", "limit", "kept", "dropped")} == {
+        "port": PORT, "limit": 1000, "kept": 3, "dropped": 0}
     assert r == rig.store.messages(PORT)
 
 
 def test_a_port_the_app_knows_with_no_message_has_an_empty_list(rig):
     _plug(rig.hub, PORT)
     assert the_list(rig) == {"port": PORT, "messages": [], "limit": 1000, "kept": 0,
-                             "not_kept": 0}
+                             "dropped": 0}
 
 
 def test_a_port_the_app_does_not_know_is_refused_as_the_other_routes_refuse_it(rig):
@@ -467,7 +467,7 @@ def test_a_clear_that_is_meant_removes_every_message_of_the_port_and_says_how_ma
     response = clear(rig, port=PORT, confirm=True)
     assert (response.status_code, response.get_json()) == (200, {"removed": 2})
     assert rig.store.messages(PORT) == {"port": PORT, "messages": [], "limit": 1000, "kept": 0,
-                                        "not_kept": 0}
+                                        "dropped": 0}
     assert texts(rig, "COM-OTHER") == ["elsewhere"]
     response = clear(rig, port="COM-GONE", confirm=True)
     assert (response.status_code, response.get_json()) == (200, {"removed": 0})
@@ -502,19 +502,18 @@ def test_each_message_that_comes_in_and_is_kept_goes_out_as_an_event(rig):
                                 ("mesh_message", {"port": PORT, "message": kept[1]})]
 
 
-def test_a_message_a_full_list_did_not_keep_goes_out_with_the_count(rig):
+def test_a_message_that_comes_to_a_list_at_its_limit_is_kept_and_goes_out(rig):
     conn = _plug(rig.hub, PORT)
-    for n in range(1, 1000):
-        rig.store.heard(an_event(port=PORT, packet_id=n))
-    conn.feed(a_text("the last place", packet_id=1))
-    conn.feed(a_text("the last place", packet_id=1))  # a repeat of one it kept: no loss
-    conn.feed(a_text("one more", packet_id=5001))
-    conn.feed(a_text("and another", packet_id=5002))
-    conn.feed(a_text("one more", packet_id=5001))     # counted once already
-    last = rig.store.messages(PORT)["messages"][-1]
-    assert mesh_events(rig) == [("mesh_message", {"port": PORT, "message": last}),
-                                ("mesh_message_not_kept", {"port": PORT, "count": 1}),
-                                ("mesh_message_not_kept", {"port": PORT, "count": 2})]
+    rig.store.limit = 2
+    for n, text in enumerate(["first", "second", "third"], start=1):
+        conn.feed(a_text(text, packet_id=n))
+    conn.feed(a_text("third", packet_id=3))           # a repeat of one it kept: no loss
+    kept = rig.store.messages(PORT)
+    assert [m["text"] for m in kept["messages"]] == ["second", "third"]
+    assert kept["dropped"] == 1
+    assert [name for name, _ in mesh_events(rig)] == ["mesh_message"] * 3
+    newest = kept["messages"][-1]
+    assert mesh_events(rig)[-1] == ("mesh_message", {"port": PORT, "message": newest})
 
 
 def test_a_message_that_went_out_goes_out_as_an_event_and_a_refused_one_does_not(rig):

@@ -62,8 +62,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     the text and never the other node.
 
     Each message kept, that came in or went out, goes to every page as ``mesh_message`` with its
-    port. A message a full list did not keep goes as ``mesh_message_not_kept`` with the port and
-    how many the list did not keep."""
+    port."""
 
     def port_asked(value: Any, *, known: bool = True):
         """The port a request names, or the answer that says what is wrong with it. With
@@ -94,7 +93,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     @app.route("/api/mesh/messages")
     @requires_auth
     def api_mesh_messages():
-        """The messages of a port, oldest first, with how many are kept and how many were not."""
+        """The messages of a port, oldest first, with how many are kept and how many went."""
         port, wrong = port_asked(request.args.get("port"))
         if wrong:
             return wrong
@@ -164,15 +163,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         return jsonify({"removed": removed})
 
     def heard(_topic: str, event: dict) -> None:
-        """Keep a message the hub decoded and say so to every page: the message, or, when a
-        full list did not keep it, how many it did not keep."""
-        port = event["port"]
-        before = store.not_kept(port)
+        """Keep a message the hub decoded and send it to every page."""
         kept = store.heard(event)
-        count = store.not_kept(port)
         if kept is not None:
-            emit("mesh_message", {"port": port, "message": kept})
-        elif count > before:
-            emit("mesh_message_not_kept", {"port": port, "count": count})
+            emit("mesh_message", {"port": event["port"], "message": kept})
 
     return heard
