@@ -1151,13 +1151,14 @@ def test_a_trail_that_cannot_be_written_does_not_stop_the_app(path, monkeypatch,
     trail = AuditTrail(path)
 
     def full(*_args, **_kwargs):
-        raise OSError("No space left on device")
+        raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(AuditTrail, "_write", full)
 
     entry = trail.record("flash", {"port": "COM7"})
 
-    assert entry.action == "flash" and "Failed to append" in caplog.text
+    assert entry.action == "flash" and trail.not_written()["records"] == 1
+    assert "Failed to append" not in caplog.text
 
 
 # -- an oldest file with no record ----------------------------------------------------------------
@@ -1485,3 +1486,69 @@ def test_a_torn_last_line_of_a_held_current_file_counts_the_record(path, monkeyp
     assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "flash"]
     assert caplog.text.count("Failed to append") == 0
     assert trail.verify_integrity() == (True, -1)
+
+
+# -- a record the system refuses on its way -------------------------------------------------------
+
+def refused_to_open(monkeypatch, *names, error=None):
+    """The system refuses to open the files called *names* for writing."""
+    real = audit_trail.os.open
+
+    def refuse(file, flags, mode=0o777):
+        if Path(file).name.split(".tmp.")[0] in names:
+            raise error or PermissionError(13, "Permission denied", str(file))
+        return real(file, flags, mode)
+
+    monkeypatch.setattr(audit_trail.os, "open", refuse)
+
+
+def test_a_record_whose_append_the_system_refuses_is_counted(path, monkeypatch, caplog):
+    trail = small(path)
+    trail.record("app_start")
+    with monkeypatch.context() as refusing:
+        refused_to_open(refusing, "audit-trail.jsonl")
+        for number in range(2):
+            assert written_or_counted(trail, "flash", {"n": number}) == (False, True)
+            assert trail.held is True
+    assert trail.not_written()["records"] == 2 and trail.count_not_on_disk() is None
+
+    trail.record("app_start")
+
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "app_start"]
+    assert trail.held is False and trail.not_written() is None
+    assert caplog.text.count("Failed to append") == 0
+    assert trail.verify_integrity() == (True, -1)
+
+
+def test_a_refused_append_whose_count_cannot_be_kept_on_disk_keeps_it_for_the_run(
+        path, monkeypatch):
+    trail = small(path)
+    trail.record("app_start")
+    with monkeypatch.context() as refusing:
+        refused_to_open(refusing, "audit-trail.jsonl", "audit-trail.jsonl.unwritten")
+        given = [trail.record("flash", {"n": number}) for number in range(2)]
+
+    assert trail.not_written() == {"records": 2, "from": given[0].timestamp,
+                                   "to": given[1].timestamp}
+    assert trail.count_not_on_disk() == "Permission denied"
+    assert not path.with_name("audit-trail.jsonl.unwritten").exists()
+
+    trail.record("app_start")
+
+    assert actions(trail) == ["app_start", audit_trail.UNWRITTEN, "app_start"]
+    assert trail.not_written() is None and trail.count_not_on_disk() is None
+
+
+def test_a_record_the_system_took_and_did_not_put_on_the_disk_is_written_and_not_counted(
+        path, monkeypatch, caplog):
+    trail = small(path)
+    trail.record("app_start")
+
+    def unsure(fd):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(audit_trail.os, "fsync", unsure)
+
+    assert written_or_counted(trail, "flash", {}) == (True, False)
+    assert trail.held is False and trail.not_written() is None
+    assert "did not say that it is on the disk: Input/output error" in caplog.text

@@ -1069,3 +1069,22 @@ def test_the_page_is_told_when_a_held_file_stops_the_log_recording(home, full, m
     assert [record["action"] for record in after["records"][:2]] == [
         "app_start", audit_trail.UNWRITTEN]
     assert full.trail.verify_integrity() == (True, -1)
+
+
+def test_the_page_is_told_when_the_system_refuses_the_append_of_a_record(rig, monkeypatch):
+    rig.trail.record("app_start")
+    real = audit_trail.os.open
+
+    def refused(file, flags, mode=0o777):
+        if Path(file).name.startswith("audit-trail.jsonl"):
+            raise PermissionError(13, "Permission denied", str(file))
+        return real(file, flags, mode)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(audit_trail.os, "open", refused)
+        rig.trail.record("flash")
+        shown = rig.log()
+
+    assert shown["not_written"]["records"] == 1 and shown["full"] is False
+    assert shown["message"] == (activity_api.NOT_ON_DISK.format("Permission denied") + " "
+                                + activity_api.NOT_RECORDING + " 1 record was not written.")

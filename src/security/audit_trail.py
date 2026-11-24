@@ -20,8 +20,8 @@ and the action it would have recorded goes ahead. When that file cannot be writt
 kept in memory for the run. The first record written once there is room
 again comes after one that says how many were not written, and between which times. Room comes
 back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
-the log. A file that another program holds cannot be moved to make room, and the records that
-find no room for that reason are counted the same way (:attr:`AuditTrail.held`).
+the log. A record whose way the system refuses, as it refuses a file that another program
+holds, is counted the same way (:attr:`AuditTrail.held`).
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -421,10 +421,9 @@ class AuditTrail:
         older ones move up, and the new file's first record continues the chain. When the
         oldest place is taken nothing is moved: the log is full. When the system will not let a
         file be moved, because another program holds it, or the new file's first record cannot
-        be written, what was moved is moved back, so that every file stands where it stood:
-        there is no room, and :attr:`held` says so. A trail in memory is full at
+        be written, what was moved is moved back, so that every file stands where it stood, and
+        what the system raised goes on to the caller. A trail in memory is full at
         ``_MEMORY_ENTRIES``."""
-        self._held = False
         if self.full:
             return False
         path = self._persist_path
@@ -443,8 +442,7 @@ class AuditTrail:
         except OSError:
             for source, target in reversed(moved):
                 os.replace(target, source)
-            self._held = True
-            return False
+            raise
         return True
 
     @property
@@ -462,8 +460,8 @@ class AuditTrail:
 
     @property
     def held(self) -> bool:
-        """Whether the last record that found no room found none because a file of the log that
-        had to be moved or mended could not be: another program holds it."""
+        """Whether the last record was not written because the system refused a call on its
+        way, as it does to a file of the log that another program holds."""
         with self._lock:
             return self._held
 
@@ -545,57 +543,64 @@ class AuditTrail:
         return datetime.now(timezone.utc).isoformat()
 
     def _write(self, path: Path, entry: AuditEntry) -> None:
+        """Append the line of *entry*. Once the line is handed to the system it stands in the
+        file for every reader, so a refusal to put it on the disk after that is warned of and
+        not raised: the record is written, and must not be counted too."""
         line = json.dumps(asdict(entry), separators=(",", ":")).encode("utf-8") + b"\n"
         # O_CREAT with 0o600 so a file made here is owner-only from its first byte on POSIX.
         fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0),
                      0o600)
-        with os.fdopen(fd, "ab") as fh:
-            fh.write(line)
-            fh.flush()
-            os.fsync(fh.fileno())  # shrink the torn-write window on a crash/power-loss
+        try:
+            while line:
+                line = line[os.write(fd, line):]
+            try:
+                os.fsync(fd)  # shrink the torn-write window on a crash/power-loss
+            except OSError as unsure:
+                log.warning("A record of the activity log was written, and the system did not "
+                            "say that it is on the disk: %s", unsure.strerror)
+        finally:
+            os.close(fd)
 
     # ── recording ────────────────────────────────────────────────────
 
     def record(self, action: str, details: dict[str, Any] | None = None) -> AuditEntry:
-        """Append a record and return it. A full log counts it and does not write it, and gives
-        it back all the same."""
+        """Append a record and return it. A record that is not written, because the log is full
+        or because the system refused a call on its way, is counted, and given back all the
+        same."""
         details = _fit(details or {})
         with self._lock:
+            self._held = False
             if self._persist_path is None:
                 return self._put(action, details)
             try:
                 with self._locked():
-                    path = self._persist_path
-                    if path.exists() and path.stat().st_size:
-                        with open(path, "rb") as fh:
-                            fh.seek(-1, os.SEEK_END)
-                            torn = fh.read(1) != b"\n"
-                        if torn:    # another process died in the middle of its append
-                            try:
+                    try:
+                        path = self._persist_path
+                        if path.exists() and path.stat().st_size:
+                            with open(path, "rb") as fh:
+                                fh.seek(-1, os.SEEK_END)
+                                torn = fh.read(1) != b"\n"
+                            if torn:    # another process died in the middle of its append
                                 self._mend_torn_tail(path)
-                            except OSError:
-                                # The mended file replaces this one, which a program that
-                                # holds it does not let happen: no room, as for a move.
-                                self._held = True
-                                return self._count(action, details, self.not_written())
-                    return self._put(action, details)
+                        return self._put(action, details)
+                    except OSError:
+                        # Each call before the refused one left the files as they were, or
+                        # made a whole change of them: this record stands in none.
+                        self._held = True
+                        return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
                 return AuditEntry(self._now(), action, details, _GENESIS_HASH)
 
     def _put(self, action: str, details: dict[str, Any]) -> AuditEntry:
         """Append a record when there is room, after the record of the count of those that were
-        not written. The count is let go only once that record stands: when it cannot be
-        written, the count stays and this record is counted with it. Count it when there is no
-        room."""
+        not written. The count is let go only once that record stands, so a refusal of that
+        record leaves the count as it was. Count this one when there is no room."""
         if not self._room():
             return self._count(action, details, self.not_written())
         counted = self.not_written()
         if counted is not None:
-            try:
-                self._append(UNWRITTEN, dict(counted))
-            except OSError:
-                return self._count(action, details, counted)
+            self._append(UNWRITTEN, dict(counted))
         try:
             self._drop_count()
         except OSError:
