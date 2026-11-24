@@ -446,3 +446,37 @@ def test_settings_that_raise_still_leave_the_tokens_of_the_environment(rig, monk
 def test_a_source_that_answers_is_not_said_to_have_failed(rig, ring):
     text = rig().make(note="it broke", logs="none").get_json()["text"]
     assert not [line for line in head_of(text) if "could not list" in line]
+
+
+# -- the activity log ---------------------------------------------------------------------------
+
+class Records:
+    def __init__(self):
+        self.made = []
+
+    def record(self, action, details):
+        self.made.append((action, details))
+
+    def record_repeat(self, action, details, source=None):
+        self.made.append((action, details))
+
+
+def test_a_download_is_written_in_the_activity_log_with_its_size_and_hash(rig, ring):
+    records = Records()
+    made = rig(audit=records)
+    got = made.make(note="a note of the test").get_json()
+    assert records.made == []
+
+    given(made, got["id"])
+
+    assert records.made == [("diagnostics_given", {"ip": "127.0.0.1", "size": got["size"],
+                                                   "sha256": got["sha256"]})]
+
+
+def test_a_report_that_is_gone_or_refused_writes_nothing_in_the_activity_log(rig, ring):
+    records = Records()
+    made = rig(audit=records)
+    got = made.make(note="a note of the test").get_json()
+    given(made, "0" * 32)
+    given(made, got["id"], environ_base=ELSEWHERE)
+    assert records.made == []
