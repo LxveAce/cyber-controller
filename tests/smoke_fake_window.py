@@ -7,6 +7,11 @@ its log file. ``SMOKE_FAKE`` picks one way to be wrong: ``nowindow``, ``nosignin
 ``nowebview2``, ``dies``, ``error``, ``othertitle`` or ``werkzeug``, which writes Werkzeug's line
 for the page's script, as the app wrote it once, and no sign-in.
 
+When it has done what its case is, it writes ``ready`` into its folder: ``stays`` when it then
+waits to be stopped, as an app whose window works does, and ``ends`` when it then waits for a file
+``go`` in the same folder and ends, as an app whose window closed does. So a test can let it end
+once the smoke has seen its window, and nothing waits on how fast this computer is.
+
 It only ever opens a window on the desktop the smoke made for it, never on one a person is
 looking at.
 """
@@ -28,6 +33,22 @@ from src.app import _LOG_FORMAT  # noqa: E402
 from src.core.diagnostics import LogLineFormatter  # noqa: E402
 
 WS_OVERLAPPEDWINDOW, WS_VISIBLE = 0x00CF0000, 0x10000000
+#: How long it waits to be stopped or let go before it gives up and ends with exit code 8.
+WAITS_AT_MOST = 300.0
+#: The ways to be wrong that end the app once its window has been seen.
+ENDS = {"nosignin", "othertitle"}
+
+
+def done(home: Path, ends: bool) -> int:
+    """Say that the case is done. Then wait to be stopped, or for ``go`` and end."""
+    (home / "ready.part").write_text("ends" if ends else "stays", encoding="utf-8")
+    os.replace(home / "ready.part", home / "ready")
+    deadline = time.monotonic() + WAITS_AT_MOST
+    while time.monotonic() < deadline:
+        if ends and (home / "go").exists():
+            return 0
+        time.sleep(0.05)
+    return 8
 
 
 def show_window(title: str) -> None:
@@ -95,8 +116,7 @@ def main() -> int:
                 '127.0.0.1 - - [12/Nov/2026 12:00:00] "GET /static/reform.js HTTP/1.1" 200 -')
         elif wrong != "nosignin":
             logging.getLogger("src.ui.web.app").info("WebSocket client authenticated %s", "here")
-    time.sleep(60)
-    return 0
+    return done(home, ends=wrong in ENDS)
 
 
 if __name__ == "__main__":
