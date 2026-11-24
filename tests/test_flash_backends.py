@@ -1,7 +1,11 @@
 """One record a flash backend (``src/core/flash_backends.py``), and the places that read it."""
 from __future__ import annotations
 
+import json
+
 import conftest
+import pytest
+from conftest import PROFILES_DIR
 
 from src.core import firmware_file, flash_backends, flash_badges
 from src.core.flash_engine import FlashEngine
@@ -69,6 +73,70 @@ def test_each_backend_says_what_it_does_with_a_port():
         "qflipper": "freed",
         "dfu": "none", "hackrf_spiflash": "none", "uf2": "none", "adb": "none", "sd": "none",
         "sd-image": "none"}
+
+
+def _shipped(stem: str) -> dict:
+    return json.loads((PROFILES_DIR / f"{stem}.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("build, reached", [
+    ("rak4631", ("uf2", "nrf52840")), ("meshtastic-rak4631-2.5.0", ("uf2", "nrf52840")),
+    ("nrf52840", ("uf2", "nrf52840")), ("pico2w", ("uf2", "rp2350")),
+    ("RAK4631", ("uf2", "nrf52840")), (" Meshtastic-Pico-2.5.0 ", ("uf2", "rp2040")),
+    ("RP2040", ("uf2", "rp2040")),
+    ("tbeam", ("esptool", "")), ("", ("esptool", "")), ("rak", ("esptool", "")),
+    ("meshtastic-tbeam-2.5.0", ("esptool", "")), ("esp32s3", ("esptool", "")),
+    ("rak4631x", ("esptool", "")), ("xrak4631", ("esptool", "")), ("pico2", ("uf2", "rp2350")),
+])
+def test_a_build_of_meshtastic_reaches_the_uf2_copy_where_it_names_a_uf2_board_or_chip(
+        build, reached):
+    assert flash_backends.backend_of(_shipped("meshtastic"), build) == reached
+
+
+def test_every_board_of_meshtastic_reaches_the_tool_of_its_family_by_the_name_of_its_build():
+    params = _shipped("meshtastic")["resolver_params"]
+    by_tool = {"uf2": params["chip_uf2_boards"]["boards_by_chip"],
+               "esptool": params["chip_zip_boards"]["boards_by_chip"]}
+
+    for backend, boards_by_chip in by_tool.items():
+        for chip, boards in boards_by_chip.items():
+            for board in boards:
+                build = f"meshtastic-{board}-2.5.0"
+                assert flash_backends.backend_of(_shipped("meshtastic"), build) == (
+                    (backend, chip if backend == "uf2" else "")), build
+
+
+@pytest.mark.parametrize("stem, backend", [("sniffle", "cc2538_bsl"), ("bruce", "esptool"),
+                                           ("mayhem", "hackrf_spiflash")])
+def test_a_profile_with_no_uf2_boards_reaches_its_own_backend_whatever_the_build(stem, backend):
+    for build in ("", "rak4631", "nrf52840", "pico2w"):
+        assert flash_backends.backend_of(_shipped(stem), build) == (backend, "")
+
+
+def test_the_backend_of_a_profile_is_read_as_the_list_reads_it():
+    assert flash_backends.backend_of({}) == ("esptool", "")
+    assert flash_backends.backend_of({"backend": " DFU "}) == ("dfu", "")
+    assert flash_backends.backend_of({"backend": None}, "rak4631") == ("esptool", "")
+
+
+def _uf2_boards(boards_by_chip) -> dict:
+    return {"backend": "esptool",
+            "resolver_params": {"chip_uf2_boards": {"boards_by_chip": boards_by_chip}}}
+
+
+@pytest.mark.parametrize("raw", [
+    {"resolver_params": ["chip_uf2_boards"]}, {"resolver_params": {"chip_uf2_boards": []}},
+    _uf2_boards(["rak4631"]), _uf2_boards({"nrf52840": ["", 7, None]})],
+    ids=["no object of parameters", "no object of uf2 boards", "no object of chips",
+         "no board names"])
+def test_uf2_boards_the_profile_does_not_give_as_names_send_no_build_to_the_uf2_copy(raw):
+    assert flash_backends.backend_of(raw, "meshtastic-rak4631-2.5.0") == ("esptool", "")
+
+
+def test_a_named_board_among_boards_that_are_no_names_still_reaches_the_uf2_copy():
+    raw = _uf2_boards({"nrf52840": ["", 7, "rak4631"]})
+
+    assert flash_backends.backend_of(raw, "meshtastic-rak4631-2.5.0") == ("uf2", "nrf52840")
 
 
 def test_a_backend_with_a_label_alone_has_no_tool_no_program_no_kind_and_is_not_offered():

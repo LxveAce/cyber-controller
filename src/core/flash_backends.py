@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, Mapping
 
 from src.core import firmware_file
 
@@ -57,6 +57,30 @@ BACKENDS: dict[str, Backend] = {
     "nrf_dfu": Backend("nrfutil", "adafruit-nrfutil", ("adafruit-nrfutil", "nrfutil"),
                        frozenset({firmware_file.NRF_DFU_PACKAGE})),
 }
+
+
+def backend_of(raw: Mapping[str, Any], build: str = "") -> tuple[str, str]:
+    """The backend a flash of the profile *raw* reaches with *build* named, and the chip that
+    sends it there: the profile's own backend and no chip, or ``("uf2", <chip>)`` where the
+    profile has boards that take a UF2 file (``resolver_params.chip_uf2_boards``, Meshtastic's)
+    and *build* is one of their chips or names one of their boards as a whole piece of its name,
+    by the rule a flash finds a named build by (``flash_engine._builds_named``). Case is
+    ignored. It reads the profile only and fetches nothing."""
+    from src.core.flash_engine import _builds_named
+
+    backend = str(raw.get("backend") or "esptool").strip().lower()
+    params = raw.get("resolver_params")
+    family = params.get("chip_uf2_boards") if isinstance(params, dict) else None
+    by_chip = family.get("boards_by_chip") if isinstance(family, dict) else None
+    named = build.strip().lower()
+    if not named or not isinstance(by_chip, dict):
+        return backend, ""
+    for chip, boards in by_chip.items():
+        if named == chip.lower() or any(
+                isinstance(board, str) and board and _builds_named([{"name": named}], board)
+                for board in boards):
+            return "uf2", chip
+    return backend, ""
 
 
 def program(backend: str, first: str = "") -> str | None:

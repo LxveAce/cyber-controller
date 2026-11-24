@@ -253,7 +253,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool]) -> Row:
         return Row(id=path.stem, name=name, cat=_category(name), backend="", label="", danger="",
                    reason=UNREADABLE, why="unreadable", key="", tool="", tool_found=None,
                    port="", file="none", boards=())
-    backend = str(profile.get("backend") or "esptool").strip().lower()
+    backend, _chip = flash_backends.backend_of(profile)
     # A name the app has no record of is its own label, with no tool the app could name.
     record = BACKENDS.get(backend) or Backend(backend)
     found = _tool_found(profile, backend, installed) if record.tool else None
