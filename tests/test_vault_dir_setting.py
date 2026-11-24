@@ -1,8 +1,5 @@
-"""The 'Vault Directory' setting must actually relocate the firmware cache.
-
-Regression: settings['vault']['dir'] was persisted but never consumed — every FirmwareVault was built
-with the hardcoded default. configured_vault_dir() now reads the setting and the three construction sites
-pass it, so a user who points the vault at another directory caches firmware there.
+"""The firmware cache shares the downloads store. The Vault Directory setting still needs to
+resolve to a validated path.
 """
 
 from __future__ import annotations
@@ -18,9 +15,6 @@ def test_configured_vault_dir_reads_setting(monkeypatch, tmp_path):
     import src.config.settings as st
     monkeypatch.setattr(st, "load_settings", lambda: {"vault": {"dir": str(target)}})
     assert fv.configured_vault_dir() == target
-    vault = fv.FirmwareVault(fv.configured_vault_dir())
-    assert vault.vault_dir == target
-    assert target.is_dir()  # the chosen directory was actually created/used
 
 
 def test_configured_vault_dir_blank_falls_back_to_default(monkeypatch):
