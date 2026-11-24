@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from src.core import safety
 from src.models.device import Device
 from src.protocols import get_protocol
-from src.protocols.lxveos import PRINTS_FROM_AIR
+from src.protocols.lxveos import PRINTS_FROM_AIR, console_words
 
 STEPS = ("request", "confirm", "status", "disarm")
 
@@ -83,10 +83,11 @@ SAID = "device.gate_said"
 
 def gate_holds(command: str) -> bool:
     """Whether the firmware asks its gate before *command* starts anything (lxveos_cli.c: the
-    evil portal at :1999 and :2020, the BLE keyboard at :2068). Their stop, creds, templates,
-    template <id> and status start nothing and ask nothing (:1965-1993, :2048-2063). What
-    other commands do is not read."""
-    words = command.split()
+    evil portal at :1999 and :2020, the BLE keyboard at :2068), read in the words its console
+    splits it into. Their stop, creds, templates, template <id> and status start nothing and
+    ask nothing (:1965-1993, :2048-2063). What other commands do, and a line the app cannot
+    split as the console does, is not read."""
+    words = console_words(command) or []
     if words[:1] == ["evilportal"]:
         return (words[1:2] not in (["stop"], ["creds"], ["templates"])
                 and not (len(words) >= 3 and words[1] == "template"))
