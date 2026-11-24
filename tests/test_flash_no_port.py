@@ -11,7 +11,7 @@ import pytest
 
 from src.core import flash_backends, flash_core
 from src.core.flash_backends import BACKENDS
-from src.core.flash_engine import FirmwareProfile, FlashEngine
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests.test_flash_tool_and_file import (
     PORT,
     TAKEN,
@@ -80,3 +80,108 @@ def test_what_a_backend_says_of_a_port_is_what_its_handler_does_with_one(rig, mo
     else:
         assert PORT not in given, reached
         assert with_port == with_none and len(reached) == len(reached_with_none)
+
+
+# -- a flash with no port is held under its tool ---------------------------------------------
+
+ANOTHER_DFU = "Another flash with dfu-util is running. Wait for it to end and flash again."
+PORT_HELD = (f"Port {PORT} is busy with another flash/backup/erase — aborted so a second "
+             "esptool can't fight the first over the same port (a known way to brick it).")
+
+
+class Inside:
+    """An engine whose handlers stand in for the tools. Each handler notes its tool, its port
+    and what the engine holds while it runs. The first one also starts the flash *then* names,
+    so that a second flash is asked for while the first one runs, with no thread."""
+
+    def __init__(self, then=None):
+        self.engine, self.then = FlashEngine(), then
+        self.ran: list[tuple] = []
+        self.said: list[str] = []
+        self.second = None
+        for backend in self.engine._backends:
+            self.engine._backends[backend] = self.handler(backend)
+
+    def handler(self, backend):
+        def run(port, profile, progress):
+            self.ran.append((backend, port, self.engine.active_ports()))
+            then, self.then = self.then, None
+            if then:
+                self.second = self.flash(*then)
+            return FlashOutcome(True, wrote=True)
+        return run
+
+    def flash(self, backend, port="", raw=None, chip="auto"):
+        profile = FirmwareProfile(backend=backend, core_id="fw", chip=chip, raw=raw or {})
+        return self.engine.flash_outcome(port, profile, lambda _pct, msg: self.said.append(msg))
+
+
+def test_a_second_flash_with_no_port_through_one_tool_is_busy_and_says_so():
+    inside = Inside(then=("dfu",))
+
+    assert inside.flash("dfu") == FlashOutcome(True, wrote=True)
+    assert inside.ran == [("dfu", "", ["dfu (no port)"])]
+    assert inside.second == FlashOutcome(False, message=ANOTHER_DFU, wrote=False, busy=True)
+    assert inside.said == [ANOTHER_DFU]
+    assert inside.engine.active_ports() == []
+
+
+def test_the_engine_says_a_tool_with_no_port_is_busy_while_it_flashes():
+    inside = Inside()
+    asked = []
+    inside.engine._backends["dfu"] = lambda port, profile, progress: asked.append(
+        (inside.engine.is_port_busy("dfu (no port)"), inside.engine.is_port_busy("uf2 (no port)"),
+         inside.engine.is_port_busy(""))) or FlashOutcome(True)
+
+    inside.flash("dfu")
+
+    assert asked == [(True, False, False)]
+    assert not inside.engine.is_port_busy("dfu (no port)")
+
+
+def test_flashes_with_no_port_through_two_tools_both_run():
+    inside = Inside(then=("hackrf_spiflash",))
+
+    assert inside.flash("dfu").ok and inside.second.ok
+    assert inside.ran == [("dfu", "", ["dfu (no port)"]),
+                          ("hackrf_spiflash", "", ["dfu (no port)", "hackrf_spiflash (no port)"])]
+    assert inside.said == []
+
+
+def test_a_flash_with_no_port_and_one_with_a_port_both_run():
+    inside = Inside(then=("esptool", PORT))
+
+    assert inside.flash("uf2").ok and inside.second.ok
+    assert inside.ran[1] == ("esptool", PORT, sorted([PORT, "uf2 (no port)"]))
+
+
+def test_a_flash_on_a_port_that_is_held_is_refused_as_before():
+    inside = Inside(then=("dfu", PORT))
+
+    assert inside.flash("esptool", PORT).ok
+    assert inside.second == FlashOutcome(False, wrote=False, busy=True)
+    assert inside.said == [PORT_HELD]
+    assert inside.ran == [("esptool", PORT, [PORT])]
+
+
+def test_a_meshtastic_build_for_a_uf2_board_is_held_under_the_uf2_copy():
+    raw = {"resolver_params": {"chip_uf2_boards": {"boards_by_chip": {"nrf52840": ["rak4631"]}}}}
+    inside = Inside(then=("uf2",))
+
+    assert inside.flash("esptool", raw=raw, chip="nrf52840").ok
+    assert inside.ran == [("uf2", "", ["uf2 (no port)"])]
+    assert inside.second.busy is True
+    assert inside.said == [
+        "Another flash with A UF2 bootloader is running. Wait for it to end and flash again."]
+
+
+@pytest.mark.parametrize("backend", sorted(BACKENDS))
+def test_every_tool_is_held_under_its_own_name_when_it_has_no_port(backend):
+    inside = Inside()
+
+    assert inside.flash(backend).ok
+
+    assert inside.ran == [(backend, "", [flash_backends.held_as(backend)])]
+    assert flash_backends.held_as(backend) == f"{backend} (no port)"
+
+

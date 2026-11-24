@@ -59,6 +59,18 @@ BACKENDS: dict[str, Backend] = {
 }
 
 
+def held_as(backend: str) -> str:
+    """The name the engine holds a flash through *backend* under where it is named no port, in
+    place of a port, so that two flashes through one such tool do not run at once."""
+    return f"{backend} (no port)"
+
+
+def another_flash(backend: str) -> str:
+    """The words for a flash with no port while another one through *backend* runs."""
+    return (f"Another flash with {BACKENDS[backend].label} is running. Wait for it to end and "
+            "flash again.")
+
+
 def backend_of(raw: Mapping[str, Any], build: str = "") -> tuple[str, str]:
     """The backend a flash of the profile *raw* reaches with *build* named, and the chip that
     sends it there: the profile's own backend and no chip, or ``("uf2", <chip>)`` where the

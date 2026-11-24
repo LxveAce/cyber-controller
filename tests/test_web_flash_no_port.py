@@ -43,6 +43,11 @@ class _Seen(list_api._Engine):
         self.profiles.append((port, profile.name, profile.chip, profile.variant))
         return super().flash_outcome(port, profile, progress_callback)
 
+    def is_port_busy(self, port):
+        """Notes the port asked about, and answers as the engine does."""
+        self.asked.append(port)
+        return FlashEngine.is_port_busy(self, port)
+
 
 @pytest.fixture
 def rig(monkeypatch):
@@ -230,3 +235,50 @@ def test_a_tool_that_is_handed_the_port_or_has_it_freed_flashes_on_it_as_before(
     assert rig.devices.closed == rig.engine.asked == [PORT]
     assert all(event["port"] == PORT for event in _progress(rig))
     assert "is left alone" not in str(rig.events)
+
+
+# -- one flash at a time through a tool with no port ------------------------------------------
+
+HACKRF_HELD = "hackrf_spiflash (no port)"
+ANOTHER_HACKRF = ("Another flash with hackrf_spiflash is running. Wait for it to end and flash "
+                  "again.")
+
+
+def test_the_route_asks_the_engine_about_the_tool_before_a_flash_with_no_port(rig, offered):
+    assert _post(rig, port=PORT, profile_id=PORTAPACK).status_code == 200
+    rig.close()
+
+    assert rig.engine.asked == [HACKRF_HELD]
+
+
+@pytest.mark.parametrize("named", [None, PORT], ids=["no port", "a port"])
+def test_a_flash_through_a_tool_with_no_port_while_another_runs_is_refused(rig, offered, named):
+    asked = {"profile_id": PORTAPACK} if named is None else {"profile_id": PORTAPACK,
+                                                              "port": named}
+    with rig.engine._port_guard(HACKRF_HELD):
+        answer = _post(rig, **asked)
+
+    assert (answer.status_code, answer.get_json()) == (409, {"error": ANOTHER_HACKRF})
+    assert rig.engine.asked == [HACKRF_HELD]
+    assert (rig.devices.closed, rig.records.made, rig.dispatched, rig.engine.profiles,
+            rig.devices.scans, rig.events) == ([], [], [], [], 0, [])
+
+
+def test_a_flash_through_another_tool_runs_while_one_with_no_port_runs(rig, offered):
+    with rig.engine._port_guard(HACKRF_HELD):
+        on_the_port = _post(rig, port=PORT, profile_id="Bruce")
+        uf2 = _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True)
+    rig.close()
+
+    assert (on_the_port.status_code, uf2.status_code) == (200, 200)
+    assert rig.engine.asked == [PORT, "uf2 (no port)"]
+    assert [seen[:2] for seen in rig.engine.profiles] == [(PORT, "Bruce"), ("", MESHTASTIC)]
+
+
+def test_a_port_that_is_busy_is_refused_in_its_own_words_as_before(rig):
+    with rig.engine._port_guard(PORT):
+        answer = _post(rig, port=PORT, profile_id="Bruce")
+
+    assert (answer.status_code, answer.get_json()) == (
+        409, {"error": f"Port {PORT} is busy with another operation"})
+    assert rig.records.made == rig.devices.closed == rig.dispatched == []

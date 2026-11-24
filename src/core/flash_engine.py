@@ -963,7 +963,8 @@ class FlashEngine:
     @contextmanager
     def _port_guard(self, port: str):
         """Reserve *port* for a single serial operation. Raises :class:`_PortBusy` if it's already in use.
-        A falsy port (SD/UF2/DFU paths, blank) is not reserved — only real serial ports need the guard."""
+        A falsy port is not reserved. A flash with no port is held under its tool instead
+        (``flash_backends.held_as``)."""
         if not port:
             yield
             return
@@ -1017,17 +1018,18 @@ class FlashEngine:
     def _do_flash(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
     ) -> FlashOutcome:
+        backend = (profile.backend or "esptool").lower()
+        # A profile can carry a UF2 sub-family (e.g. Meshtastic's nRF52840/RP2040/RP2350
+        # boards flash by drag-drop, while the profile's default backend is esptool for
+        # the ESP32 family). If the SELECTED chip is in that sub-family, route to
+        # the uf2 backend so we never try to esptool-write a .uf2.
+        backend = self._uf2_family_backend(profile) or backend
         try:
-            with self._port_guard(port):
+            # A flash with no port is held under its tool, which finds its board itself.
+            with self._port_guard(port or flash_backends.held_as(backend)):
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
-                    backend = (profile.backend or "esptool").lower()
-                    # A profile can carry a UF2 sub-family (e.g. Meshtastic's nRF52840/RP2040/RP2350
-                    # boards flash by drag-drop, while the profile's default backend is esptool for
-                    # the ESP32 family). If the SELECTED chip is in that sub-family, route to
-                    # the uf2 backend so we never try to esptool-write a .uf2.
-                    backend = self._uf2_family_backend(profile) or backend
                     handler = self._backends.get(backend)
                     if handler is None:
                         if progress:
@@ -1044,6 +1046,9 @@ class FlashEngine:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return outcome
         except _PortBusy:
+            if not port:
+                return replace(self._refused(progress, flash_backends.another_flash(backend)),
+                               busy=True)
             if progress:
                 progress(0, f"Port {port} is busy with another flash/backup/erase — aborted so a second "
                             f"esptool can't fight the first over the same port (a known way to brick it).")

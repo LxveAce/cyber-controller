@@ -2544,8 +2544,10 @@ def create_app(
         # Reject fast if the port is already mid flash/backup/erase — a second esptool on the same UART
         # can brick the board. (The engine's per-port guard is the hard backstop against the TOCTOU
         # window; this 409 is the clean API answer so a scripted caller doesn't kick off a doomed thread.)
-        if port and flash_engine.is_port_busy(port):
-            return jsonify({"error": f"Port {port} is busy with another operation"}), 409
+        # A flash with no port is held under its tool, so that two through one tool do not run.
+        if flash_engine.is_port_busy(port or flash_backends.held_as(row.backend)):
+            return jsonify({"error": f"Port {port} is busy with another operation" if port
+                            else flash_backends.another_flash(row.backend)}), 409
         # A row with a reason that got here went on by the request's word: no board has shown it.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
                **({"mode": mode} if mode else {}),

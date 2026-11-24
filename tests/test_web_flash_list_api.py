@@ -556,7 +556,9 @@ def test_a_firmware_no_board_has_shown_flashes_with_the_word_as_it_did(monkeypat
                                             "unproven": True}) for name in names]
     assert made.dispatched == [f"flash on {PORT}" if on[name] else "flash with hackrf_spiflash"
                                for name in names]
-    assert made.devices.closed == made.engine.asked == [PORT] * 5
+    assert made.devices.closed == [PORT] * 5
+    assert made.engine.asked == [PORT if on[name] else "hackrf_spiflash (no port)"
+                                 for name in names]
     done = [payload for _name, payload in made.events if payload.get("done")]
     assert sorted(payload["profile"] for payload in done) == sorted(names)
     assert all(payload["success"] is True and payload["message"] == "Flash complete"
