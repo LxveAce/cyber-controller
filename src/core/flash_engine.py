@@ -3018,12 +3018,25 @@ class FlashEngine:
                     if board is None:
                         return False
                     chip = board.chip
+                said: list[str] = []
+
+                def capture(line: str) -> None:
+                    said.append(line)
+                    on_line(line)
+
                 # An explicit size is trusted; a detection MISS is a guessed 4 MB that must be flagged so
                 # the completion status can't read as a clean full backup when it may be truncated.
                 size_detected = True
                 if not size or size in ("detect", "auto"):
                     if board is None:
-                        size, size_detected = self._detect_flash_size(port, chip, on_line)
+                        detected = self._detect_flash_size(port, chip, capture)
+                        if detected is None:
+                            if progress_callback:
+                                progress_callback(0, _cut_short(said, "backup")[0])
+                            with self._lock:
+                                self._status = FlashStatus.ERROR
+                            return False
+                        size, size_detected = detected
                     elif board.flash_mb:
                         size = hex(board.flash_mb * 1024 * 1024)
                     else:
@@ -3032,12 +3045,6 @@ class FlashEngine:
                     "--chip", chip, "--port", port, "--baud", str(baud),
                     "read_flash", "0x0", size, str(output_path),
                 )
-                said: list[str] = []
-
-                def capture(line: str) -> None:
-                    said.append(line)
-                    on_line(line)
-
                 rc = flash_core._run_stream(argv, capture)
                 ok = rc == 0
                 if ok:
@@ -3089,14 +3096,18 @@ class FlashEngine:
         return "0x400000", False
 
     @staticmethod
-    def _detect_flash_size(port: str, chip: str, on_line: Callable[[str], None]) -> tuple[str, bool]:
+    def _detect_flash_size(port: str, chip: str,
+                           on_line: Callable[[str], None]) -> tuple[str, bool] | None:
         """Detect the chip's real flash size via ``esptool flash_id`` and return ``(hex_byte_count,
         detected)``. Falls back to 0x400000 (4 MB) if detection yields nothing — so an undetectable
         board still backs up its first 4 MB rather than failing, while >4 MB boards get a FULL image.
 
         ``detected=False`` means the 4 MB is a GUESS, not a read value: the caller MUST surface that
         loudly, because a silent 4 MB read of a larger board produces a truncated backup that can never
-        fully restore it — the exact data-loss hazard this backup path exists to prevent."""
+        fully restore it — the exact data-loss hazard this backup path exists to prevent.
+
+        None when the app cut the run short: its last line in *on_line* says why, and the chip is
+        left in esptool's loader, so nothing is to be read from it."""
         lines: list[str] = []
 
         def cap(s: str) -> None:
@@ -3108,6 +3119,8 @@ class FlashEngine:
                 flash_core.esptool_argv("--chip", chip, "--port", port, "flash_id"), cap)
         except Exception as exc:  # noqa: BLE001 — detection is best-effort; fall back to 4 MB
             on_line(f"[backup] flash-size detection failed ({exc}); assuming 4 MB")
+        if _cut_short(lines, "backup"):
+            return None
         size_map = {"1MB": "0x100000", "2MB": "0x200000", "4MB": "0x400000",
                     "8MB": "0x800000", "16MB": "0x1000000", "32MB": "0x2000000"}
         for line in lines:

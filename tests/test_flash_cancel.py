@@ -33,6 +33,7 @@ from tests.esp_image_vectors import esp_image_bytes
 from tests.test_flash_tool_ended import (
     BEFORE_THE_WRITE,
     CHIP,
+    CUT,
     ERASE_BEGUN,
     ERASING_4,
     ERASING_5,
@@ -40,6 +41,7 @@ from tests.test_flash_tool_ended import (
     RECORDS,
     RESET,
     ROM_ERASES,
+    SILENT,
     WORKS,
     WRITING_4,
     WRITING_5,
@@ -47,6 +49,7 @@ from tests.test_flash_tool_ended import (
     kept_file,
     whole_image,
 )
+from tests.test_flash_tool_ended import Esptool as SilentEsptool
 from tests.tool_file_vectors import (
     INTEL_HEX,
     dfuse_file,
@@ -680,6 +683,28 @@ def test_a_plain_backup_to_a_file_that_was_cancelled_says_so(monkeypatch, tmp_pa
 
     assert esptool.engine.backup(PORT, tmp_path / "the backup.bin", esptool.progress) is False
     assert esptool.said[-1] == (0, f"Cancelled. No backup was made. {RESET}")
+
+
+@pytest.mark.parametrize("cut, said", [
+    ("cancel", f"Cancelled. No backup was made. {RESET}"),
+    ("silence", f"{SILENT} No backup was made. {RESET}")],
+    ids=["cancelled", "silent"])
+def test_a_plain_backup_told_its_chip_reads_nothing_once_its_size_was_cut(monkeypatch, tmp_path,
+                                                                          cut, said):
+    """Told a chip, a backup reads the size of the flash with a flash_id of its own. A run of
+    it that the app cut has no size line, so 4 MB were taken, and the read began on a chip
+    left in esptool's loader."""
+    if cut == "cancel":
+        esptool = Esptool(monkeypatch, (CHIP, WHILE_IT_RUNS), ([], 0))
+    else:
+        esptool = SilentEsptool(monkeypatch, (CHIP, CUT), ([], 0))
+
+    made = esptool.engine.backup(PORT, tmp_path / "the backup.bin", esptool.progress,
+                                 chip="esp32")
+
+    assert made is False and esptool.said[-1] == (0, said)
+    assert len(esptool.ran) == 1, "the flash was read"
+    assert not [message for _percent, message in esptool.said if "4 MB" in message]
 
 
 def test_only_the_last_line_of_a_run_says_that_its_work_was_cancelled():
