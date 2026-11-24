@@ -954,16 +954,22 @@ def test_a_write_is_stopped_in_its_middle_only_when_the_request_says_it_is_meant
     assert r.records.made == [("work_cancel", {"user": "admin", "port": PORT, "work": HELD})]
 
 
-def test_a_person_who_turned_the_warnings_off_is_not_asked_before_a_write_is_stopped(
+def test_a_write_is_stopped_in_its_middle_by_the_requests_own_word_whatever_the_warnings(
         rig, monkeypatch):
+    """Turning off page warnings doesn't authorize a cancellation. The page still sends
+    confirmation."""
     warnings_off(monkeypatch)
     r = rig()
 
     with r.engine._port_guard(PORT, "erase", HELD):
         assert r.engine._writing()
-        answer = r.post("/api/cancel", port=PORT, work=HELD)
+        refused = r.post("/api/cancel", port=PORT, work=HELD)
+        refused_asked = r.engine._busy_ports[PORT].stop.is_set()
+        meant = r.post("/api/cancel", port=PORT, work=HELD, confirm=True)
 
-    assert answer.status_code == 200
+    assert (refused.status_code, refused.get_json().get("error"), refused_asked) == (
+        409, "confirm_required", False)
+    assert meant.status_code == 200
 
 
 @pytest.mark.parametrize("confirm", [False, True], ids=["without the word", "with the word"])
