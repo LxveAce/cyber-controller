@@ -81,7 +81,7 @@ def test_existing_address_bearing_target_stays_separate(scan_app):
 def test_empty_collection_and_unavailable_collection_are_distinct(scan_app):
     app, client, _, _ = scan_app
     assert client.get("/api/ble-observations").get_json() == {
-        "available": True, "observations": [], "kept": 0, "limit": 200, "not_kept": 0,
+        "available": True, "observations": [], "kept": 0, "limit": 200, "dropped": 0,
         "full": False}
     del app.config["cc_hub"]
     assert client.get("/api/ble-observations").get_json() == {"available": False, "observations": []}
@@ -89,13 +89,13 @@ def test_empty_collection_and_unavailable_collection_are_distinct(scan_app):
 
 def test_report_history_response_is_bounded_and_keeps_firmware_text_literal(scan_app):
     _, client, _, conn = scan_app
-    conn.feed('-61 Device: <img src=x onerror="alert(1)">')
     for index in range(205):
         conn.feed(f"-60 Device: label {index}")
+    conn.feed('-61 Device: <img src=x onerror="alert(1)">')
     reports = client.get("/api/ble-observations").get_json()["observations"]
     assert len(reports) == 200
-    assert reports[0]["label"] == '<img src=x onerror="alert(1)">'
-    assert reports[-1]["label"] == "label 198"
+    assert reports[0]["label"] == "label 6"
+    assert reports[-1]["label"] == '<img src=x onerror="alert(1)">'
 
 
 def test_report_endpoint_does_not_accept_commands(scan_app):
