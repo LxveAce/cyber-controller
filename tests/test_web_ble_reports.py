@@ -2,6 +2,7 @@
 or all of them."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,34 @@ def test_the_reports_say_in_words_how_many_went(small):
     assert body == {"available": True, "kept": LIMIT, "limit": LIMIT, "dropped": 2, "full": True,
                     "message": f"The list shows the {LIMIT} newest scan reports. 2 older ones "
                                "have gone from the list since it was last cleared."}
+
+
+class LandsBetween:
+    """The ingestor's lock, with one report landing the first time it is let go after arming."""
+
+    def __init__(self, rig):
+        self.lock, self.rig, self.armed = threading.Lock(), rig, False
+
+    def __enter__(self):
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        self.lock.__exit__(*exc)
+        if self.armed:
+            self.armed = False
+            self.rig.feed(1, start=99)
+
+
+def test_the_count_kept_is_the_number_of_reports_given_when_one_lands_between():
+    rig = Rig()
+    rig.feed(2)
+    lock = rig.hub.ingestor._ble_lock = LandsBetween(rig)
+    lock.armed = True
+
+    body = rig.client.get("/api/ble-observations").get_json()
+
+    assert body["kept"] == len(body["observations"]) == 2
+    assert len(rig.hub.ingestor.ble_observations()) == 3
 
 
 TOKEN = {"X-CSRF-Token": "tok"}

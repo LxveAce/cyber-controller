@@ -3226,8 +3226,7 @@ def create_app(
         state = hub.ingestor.ble_observations_state()
         if state["dropped"]:
             state["message"] = BLE_REPORTS_DROPPED.format(state["limit"], state["dropped"])
-        return jsonify({"available": True, "observations": hub.ingestor.ble_observations(),
-                        **state})
+        return jsonify({"available": True, **state})
 
     @app.route("/api/ble-observations/<observation_id>", methods=["DELETE"])
     @requires_auth

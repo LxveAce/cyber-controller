@@ -62,6 +62,13 @@ def _labels(ingestor):
     return [row["label"] for row in ingestor.ble_observations()]
 
 
+def _state(ingestor):
+    """The counts of the list, after holding that its reports come with them."""
+    state = ingestor.ble_observations_state()
+    assert state.pop("observations") == ingestor.ble_observations()
+    return state
+
+
 def test_a_full_list_takes_a_new_report_and_lets_the_oldest_go():
     ingestor, connection = wired()
 
@@ -73,7 +80,7 @@ def test_a_full_list_takes_a_new_report_and_lets_the_oldest_go():
 def test_the_state_of_an_empty_list():
     ingestor, _ = wired()
 
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": 0, "limit": LIMIT, "dropped": 0, "full": False}
 
 
@@ -82,7 +89,7 @@ def test_the_state_of_a_full_list_counts_every_report_that_went():
 
     _feed(connection, LIMIT + 3)
 
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": LIMIT, "limit": LIMIT, "dropped": 3, "full": True}
 
 
@@ -91,7 +98,7 @@ def test_a_full_list_is_full_before_anything_went():
 
     _feed(connection, LIMIT)
 
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
 
 
@@ -100,7 +107,7 @@ def test_the_state_is_not_full_below_the_limit():
 
     _feed(connection, LIMIT - 1)
 
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": LIMIT - 1, "limit": LIMIT, "dropped": 0, "full": False}
 
 
@@ -120,7 +127,7 @@ def test_one_report_is_removed_by_its_id_and_makes_room():
     _feed(connection, 1, start=500)
 
     assert _labels(ingestor) == ["Label 0", "Label 2", "Label 500"]
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
 
 
@@ -140,7 +147,7 @@ def test_a_clear_empties_the_list_and_its_count_that_went():
     assert ingestor.clear_ble_observations() == LIMIT
 
     assert ingestor.ble_observations() == []
-    assert ingestor.ble_observations_state() == {
+    assert _state(ingestor) == {
         "kept": 0, "limit": LIMIT, "dropped": 0, "full": False}
     _feed(connection, 1, start=900)
     assert _labels(ingestor) == ["Label 900"]

@@ -85,8 +85,11 @@ class TargetPool:
     Adding a duplicate key updates the existing entry's last_seen
     and signal fields instead of creating a new one.
 
-    An :class:`EventBus` is used to broadcast ``target.added`` and
-    ``target.updated`` events.
+    An :class:`EventBus` broadcasts ``target.added`` for a new target,
+    ``target.updated`` for one seen again or whose scan index was taken off,
+    ``target.removed`` for one that left the list (a person removed it,
+    or the list was full and it was the one seen longest ago), and
+    ``target.cleared`` with the count when the list is cleared.
     """
 
     def __init__(self, bus: EventBus | None = None) -> None:

@@ -277,16 +277,16 @@ class TargetIngestor:
         History is memory-only and bounded; explicit-address events still use the
         existing TargetPool. No raw lines, commands or credentials are retained.
         """
-        with self._ble_lock:
-            return [dict(row) for row in self._ble_reports]
+        return self.ble_observations_state()["observations"]
 
     def ble_observations_state(self) -> dict:
-        """How many BLE reports the list keeps, its limit, how many older reports went for newer
-        ones since it was last cleared, and whether it is full."""
+        """The BLE reports the list keeps, as ``ble_observations`` gives them, with how many it
+        keeps, its limit, how many older reports went for newer ones since it was last cleared,
+        and whether it is full, all read at one moment."""
         with self._ble_lock:
-            kept, dropped = len(self._ble_reports), self._ble_dropped
-        return {"kept": kept, "limit": BLE_REPORTS_KEPT, "dropped": dropped,
-                "full": kept >= BLE_REPORTS_KEPT}
+            rows, dropped = [dict(row) for row in self._ble_reports], self._ble_dropped
+        return {"observations": rows, "kept": len(rows), "limit": BLE_REPORTS_KEPT,
+                "dropped": dropped, "full": len(rows) >= BLE_REPORTS_KEPT}
 
     def remove_ble_observation(self, observation_id: str) -> bool:
         """Remove the BLE report with *observation_id* from the list, for a person who asked.
