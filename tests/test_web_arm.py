@@ -634,7 +634,7 @@ def arm_records(ws):
     return [details for action, details in ws.audit.records if action == "arm_step"]
 
 
-def test_each_step_sent_has_one_record_with_who_where_what_and_whether_it_was_answered(ws, waits):
+def test_each_step_sent_has_one_record_with_who_where_what_and_what_the_board_said(ws, waits):
     ws.lxveos()
     ws.lxveos("COM8", silent=True)
     ws.start()
@@ -644,10 +644,41 @@ def test_each_step_sent_has_one_record_with_who_where_what_and_whether_it_was_an
     step(ws, "status", port="COM8")
     step(ws, "disarm")
 
-    assert [(r["user"], r["port"], r["step"], r["answered"]) for r in arm_records(ws)] == [
-        ("admin", "COM7", "request", True), ("admin", "COM7", "confirm", True),
-        ("admin", "COM8", "status", False), ("admin", "COM7", "disarm", True)]
-    assert all(set(r) == {"ip", "user", "port", "step", "answered"} for r in arm_records(ws))
+    assert [(r["user"], r["port"], r["step"], r["answered"], r["said"])
+            for r in arm_records(ws)] == [
+        ("admin", "COM7", "request", True, "pending"), ("admin", "COM7", "confirm", True, "armed"),
+        ("admin", "COM8", "status", False, None), ("admin", "COM7", "disarm", True, "safe")]
+    assert all(set(r) == {"ip", "user", "port", "step", "answered", "said"}
+               for r in arm_records(ws))
+
+
+def test_a_disarm_answered_by_another_word_is_recorded_with_that_word(ws, waits):
+    # A status line or another step's answer can land in the wait before the disarm is read.
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    board.answer = lambda text: ["arm state: armed"]
+
+    body = step(ws, "disarm").get_json()
+
+    assert (body["answered"], body["arm"]["state"]) == (True, "armed")
+    assert (arm_records(ws)[-1]["step"], arm_records(ws)[-1]["said"]) == ("disarm", "armed")
+
+
+def test_a_step_whose_word_was_lost_with_its_connection_is_recorded_with_none(ws, waits,
+                                                                            monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+
+    def answered_then_lost(said, seconds):
+        board.lose()
+        return said()
+    monkeypatch.setattr(arm_api, "answered_within", answered_then_lost)
+
+    step(ws, "status")
+
+    assert (arm_records(ws)[-1]["answered"], arm_records(ws)[-1]["said"]) == (True, None)
 
 
 def test_a_step_that_sent_nothing_has_no_record(ws, waits, monkeypatch):

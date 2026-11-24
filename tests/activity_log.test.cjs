@@ -617,18 +617,40 @@ test('a clear that the system stopped part way says how many records went', () =
     'The log was cleared only in part: records went before the system kept a file.');
 });
 
-test('a step of the arm gate says what was asked of which board, and when the board did not answer', () => {
+test('a step of the arm gate says what was asked of which board, and what the board then said', () => {
   const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
-  assert.equal(says('arm_step', { ...at, step: 'request', answered: true }), 'Asked COM7 for an arm code.');
-  assert.equal(says('arm_step', { ...at, step: 'confirm', answered: true }), 'Sent an arm code to COM7.');
-  assert.equal(says('arm_step', { ...at, step: 'status', answered: true }), 'Asked COM7 whether it is armed.');
-  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true }), 'Disarmed COM7.');
-  assert.equal(says('arm_step', { ...at, step: 'request', answered: false }),
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: true, said: 'pending' }),
+    'Asked COM7 for an arm code. The board then said it is waiting for its arm code.');
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: true, said: 'armed' }),
+    'Asked COM7 for an arm code. The board then said it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'confirm', answered: true, said: 'armed' }),
+    'Sent an arm code to COM7. The board then said it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'confirm', answered: true, said: 'safe' }),
+    'Sent an arm code to COM7. The board then said it is not armed.');
+  assert.equal(says('arm_step', { ...at, step: 'status', answered: true, said: 'tx_disabled' }),
+    'Asked COM7 whether it is armed. The board then said it cannot transmit attacks.');
+  assert.equal(says('arm_step', { ...at, step: 'status', answered: true, said: '?' }),
+    'Asked COM7 whether it is armed. The board then said a state the app does not know.');
+  assert.equal(says('arm_step', { ...at, step: 'request', answered: false, said: null }),
     'Asked COM7 for an arm code. The board did not answer about its arm state.');
-  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: false }),
-    'Sent disarm to COM7. The board did not answer about its arm state.');
-  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: 'no' }), 'Disarmed COM7.');
   assert.equal(says('arm_step', { step: 'status' }), 'Asked a board whether it is armed.');
   assert.equal(says('arm_step', { ...at, step: 'reboot' }), 'Sent a step of the arm gate to COM7.');
   assert.equal(says('arm_step', {}), 'Sent a step of the arm gate to a board.');
+});
+
+test('a disarm says Disarmed only when the board then said it is not armed', () => {
+  const at = { ip: '127.0.0.1', user: 'admin', port: 'COM7' };
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'safe' }), 'Disarmed COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'armed' }),
+    'Sent disarm to COM7. The board then said it is armed.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: 'pending' }),
+    'Sent disarm to COM7. The board then said it is waiting for its arm code.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: false, said: null }),
+    'Sent disarm to COM7. The board did not answer about its arm state.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true, said: null }), 'Sent disarm to COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', answered: true }), 'Sent disarm to COM7.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', said: 'SAFE' }),
+    'Sent disarm to COM7. The board then said a state the app does not know.');
+  assert.equal(says('arm_step', { ...at, step: 'disarm', said: 'constructor' }),
+    'Sent disarm to COM7. The board then said a state the app does not know.');
 });
