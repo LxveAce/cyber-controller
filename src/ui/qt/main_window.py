@@ -956,8 +956,9 @@ class CyberControllerWindow(QMainWindow):
                 self.toast("No handshake is in the capture store under this BSSID yet — a network-wide "
                            "capture can be logged under a different AP. Open Crack Lab to check.", "warning")
                 return
-        # Prefer a record with a crackable artifact (a pcap/hc22000 file or a complete inline line).
-        rec = next((r for r in recs if r.pcap_path or r.hc22000_path or r.hc22000_line), recs[0])
+        # Prefer a record with a crackable artifact (an hc22000 file or a complete inline line).
+        # The board's path is not one: it is never a file of this computer.
+        rec = next((r for r in recs if r.hc22000_path or r.hc22000_line), recs[0])
         self.dispatch_intent(FlowIntent("crack", "load_capture", rec, sub_view="crack_lab"))
 
     def _ssid_for_bssid(self, bssid: str) -> str:

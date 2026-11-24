@@ -69,7 +69,7 @@ def test_ssid_fallback_resolves_a_sibling_ap_capture(win):
         pytest.skip("no Wi-Fi analyzer in this build")
     from src.models.capture import CaptureRecord
     rec = CaptureRecord(bssid="aa:aa:aa:aa:aa:a1", capture_type="eapol",
-                        ssid="SharedNet", pcap_path="/tmp/shared.pcap")
+                        ssid="SharedNet", hc22000_path="/tmp/shared.hc22000")
     win._hub.captures.add(rec)
     # Teach the analyzer model a sibling AP (BSSID-B, same ssid) so _ssid_for_bssid resolves it.
     win._wifi_analyzer.model.observe(

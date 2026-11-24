@@ -663,7 +663,8 @@ class CrackLabTab(QWidget):
         :meth:`_on_run` stays the single arming point."""
         if rec is None:
             return
-        path = rec.pcap_path or rec.hc22000_path
+        # The board's path (pcap_path) is the board's words, never a file of this computer.
+        path = rec.hc22000_path
         if path:
             self._capture_edit.setText(path)
             self._active_capture_key = rec.key

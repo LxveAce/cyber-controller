@@ -54,10 +54,10 @@ def win(qapp, tmp_path, monkeypatch):
     qapp.processEvents()
 
 
-def _add_capture(win, bssid, pcap="/tmp/hs.pcap"):
+def _add_capture(win, bssid, hashfile="/tmp/hs.hc22000"):
     from src.models.capture import CaptureRecord
     rec = CaptureRecord(bssid=bssid, capture_type="eapol", ssid="TargetNet")
-    rec.pcap_path = pcap
+    rec.hc22000_path = hashfile
     win._hub.captures.add(rec)
     return rec
 
@@ -74,7 +74,7 @@ def test_slice_b_sends_capture_to_crack_lab(win):
     assert win._tabs.currentWidget() is win._crack_surface
     assert win._crack_surface.currentWidget() is win._crack_lab_tab
     # LOAD-only: the capture path + key + BSSID are staged into the cracker (no crack started)
-    assert win._crack_lab_tab._capture_edit.text() == "/tmp/hs.pcap"
+    assert win._crack_lab_tab._capture_edit.text() == "/tmp/hs.hc22000"
     assert win._crack_lab_tab._active_capture_key == rec.key
     assert win._crack_lab_tab._bssid_edit.text() == bssid
 
@@ -87,10 +87,31 @@ def test_slice_b_prefers_a_crackable_record(win):
     bssid = "00:11:22:33:44:55"
     bare = CaptureRecord(bssid=bssid, capture_type="pmkid", ssid="N")   # not crackable (no file)
     win._hub.captures.add(bare)
-    good = _add_capture(win, bssid, pcap="/tmp/good.pcap")              # eapol with a pcap
+    good = _add_capture(win, bssid, hashfile="/tmp/good.hc22000")       # eapol with a file
     win._wifi_analyzer.crack_capture_requested.emit(bssid)
     assert win._crack_lab_tab._active_capture_key == good.key
-    assert win._crack_lab_tab._capture_edit.text() == "/tmp/good.pcap"
+    assert win._crack_lab_tab._capture_edit.text() == "/tmp/good.hc22000"
+
+
+def test_slice_b_does_not_take_a_board_s_path_for_a_file(win, monkeypatch):
+    # A record whose only path is the one a board named is not the crackable one: the record
+    # with an inline line is loaded, from a file the app wrote, and the board's path never is.
+    if win._wifi_analyzer is None:
+        pytest.skip("WifiAnalyzerTab unavailable")
+    from PyQt5.QtWidgets import QMessageBox
+
+    from src.models.capture import CaptureRecord
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    bssid = "aa:bb:cc:dd:ee:ff"
+    board = "\\\\no-such-host.invalid\\share\\hs.pcap"
+    win._hub.captures.add(CaptureRecord(bssid=bssid, capture_type="eapol", pcap_path=board))
+    line = "WPA*01*2582a8281bf9d4308d6f5731d0e61c61*aabbccddeeff*112233445566*546573744e6574***"
+    inline = CaptureRecord(bssid=bssid, capture_type="pmkid", hc22000_line=line,
+                           pcap_path=board)
+    win._hub.captures.add(inline)
+    win._wifi_analyzer.crack_capture_requested.emit(bssid)
+    assert win._crack_lab_tab._active_capture_key == inline.key
+    assert win._crack_lab_tab._capture_edit.text().endswith(".hc22000")
 
 
 def test_slice_b_no_capture_for_bssid_is_a_safe_noop(win):

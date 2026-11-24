@@ -54,13 +54,14 @@ def test_dispatch_to_crack_navigates_and_loads_the_capture(win):
     # A capture with a real file path -> dispatch focuses CRACK/Crack Lab AND load_capture stages it,
     # reusing the exact tested load path. LOAD-ONLY — no crack starts (consent gate is the arming point).
     from src.models.capture import CaptureRecord
-    rec = CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="eapol", pcap_path="/tmp/hs.pcap")
+    rec = CaptureRecord(bssid="aa:bb:cc:dd:ee:ff", capture_type="eapol",
+                        hc22000_path="/tmp/hs.hc22000")
     win._tabs.setCurrentWidget(win._settings_tab)   # start elsewhere so the jump is proven, not coincidental
     ok = win.dispatch_intent(FlowIntent("crack", "load_capture", rec, sub_view="crack_lab"))
     assert ok is True
     assert win._tabs.currentWidget() is win._crack_surface
     assert win._crack_surface.currentWidget() is win._crack_lab_tab
-    assert win._crack_lab_tab._capture_edit.text() == "/tmp/hs.pcap"
+    assert win._crack_lab_tab._capture_edit.text() == "/tmp/hs.hc22000"
     assert win._crack_lab_tab._active_capture_key == rec.key
 
 
