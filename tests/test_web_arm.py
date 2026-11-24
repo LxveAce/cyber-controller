@@ -5,6 +5,9 @@ each line with the firmware's own line, as ``lxveos_cli.c`` prints it with the b
 """
 from __future__ import annotations
 
+import logging
+import threading
+
 import pytest
 
 pytest.importorskip("flask")
@@ -12,11 +15,13 @@ pytest.importorskip("flask")
 from src.core import device_manager as dm_module
 from src.core.cross_comm_hub import CrossCommHub
 from src.models.device import Device
+from src.ui.web import arm_api
 from tests.ports import identified
-from tests.test_web_send_gate import FakeSerial
+from tests.test_web_send_gate import HDR, PROMPT_LINE, FakeSerial
 from tests.test_web_target_actions import (  # noqa: F401
     Workspace,
     _creds,
+    clock,
     safety_settings,
 )
 
@@ -171,3 +176,507 @@ def test_the_arm_state_is_given_only_to_a_session_that_signed_in(ws):
         sess.clear()
 
     assert arm_state(ws).status_code == 401
+
+
+# -- a step of the gate ------------------------------------------------------------------------
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The wait for the board's answer, handed in: it asks once whether the board answered,
+    as it would after its time ran out, and keeps how long the app would have waited."""
+    asked: list = []
+
+    def once(said, seconds):
+        asked.append(seconds)
+        return said()
+    monkeypatch.setattr(arm_api, "answered_within", once)
+    return asked
+
+
+def step(ws, name, port="COM7", **fields):
+    return ws.post("/api/arm", {"port": port, "step": name, **fields})
+
+
+def test_a_request_asks_the_board_for_a_code_and_says_it_waits_for_it(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = step(ws, "request")
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    assert (body["status"], body["step"], body["answered"]) == ("sent", "request", True)
+    assert body["arm"]["state"] == "pending"
+    assert body["arm"]["words"] == ("Waiting for the code. Type the number the board printed "
+                                    "after arm within 30 seconds.")
+    assert "words" not in body
+    assert board.wire == ["arm\n"]
+    assert waits == [1.5]
+
+
+def test_the_code_a_person_typed_arms_the_board(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    answer = step(ws, "confirm", code=CODE)
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    assert (body["status"], body["step"], body["answered"]) == ("sent", "confirm", True)
+    assert body["arm"]["state"] == "armed"
+    assert board.wire == ["arm\n", f"arm {CODE}\n"]
+
+
+def test_a_wrong_code_reads_the_state_the_board_fell_back_to(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    body = step(ws, "confirm", code="17").get_json()
+
+    assert (body["answered"], body["arm"]["state"]) == (True, "safe")
+    assert board.wire == ["arm\n", "arm 17\n"]
+
+
+def test_a_confirm_with_no_code_asks_for_it_and_sends_nothing(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    for missing in ({}, {"code": None}, {"code": ""}):
+        answer = step(ws, "confirm", **missing)
+        assert (answer.status_code, answer.get_json()) == (
+            400, {"error": "Type the number the board printed after arm."})
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("code", ["0", "12a", "12345678901", " 4242", 4242, ["4242"]])
+def test_a_code_the_board_cannot_read_is_refused_and_nothing_is_sent(ws, waits, code):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = step(ws, "confirm", code=code)
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "The code is the number the board printed after arm: 1 to 10 digits."})
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("name", ["request", "status", "disarm"])
+def test_a_code_with_any_other_step_is_refused(ws, waits, name):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = step(ws, name, code=CODE)
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "The code is the number the board printed after arm: 1 to 10 digits."})
+    assert board.wire == []
+
+
+def test_a_status_asks_the_board_and_changes_nothing(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    body = step(ws, "status").get_json()
+
+    assert (body["status"], body["step"], body["answered"]) == ("sent", "status", True)
+    assert body["arm"]["state"] == "safe"
+    assert board.wire == ["arm status\n"]
+    assert board.state == "safe"
+
+
+def test_a_disarm_returns_an_armed_board_to_safe(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    body = step(ws, "disarm").get_json()
+
+    assert (body["status"], body["step"], body["answered"]) == ("sent", "disarm", True)
+    assert body["arm"]["state"] == "safe"
+    assert board.wire[-1] == "disarm\n"
+
+
+@pytest.mark.parametrize("name", ["arm", "Disarm", "", None, ["disarm"]])
+def test_a_step_that_is_not_one_of_the_four_is_refused(ws, waits, name):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = step(ws, name)
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "step must be one of: request, confirm, status, disarm"})
+    assert board.wire == []
+
+
+@pytest.mark.parametrize("port", ["COM99", "", None, 7])
+def test_a_port_the_app_does_not_know_is_sent_nothing(ws, waits, port):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = step(ws, "disarm", port=port)
+
+    assert answer.status_code == 400
+    assert answer.get_json()["error"].startswith("Unknown/unregistered port: ")
+    assert board.wire == []
+
+
+def test_a_board_with_no_live_connection_is_refused_in_words(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.is_connected = False
+
+    answer = step(ws, "disarm")
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "COM7 has no live connection. Nothing was sent."})
+    assert board.wire == []
+
+
+def test_a_port_known_to_the_system_with_no_board_on_it_has_no_connection(ws, waits,
+                                                                           monkeypatch):
+    ws.start()
+    monkeypatch.setattr(ws.dm, "scan_ports", lambda: [Device(port="COM9")])
+
+    answer = step(ws, "status", port="COM9")
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "COM9 has no live connection. Nothing was sent."})
+
+
+@pytest.mark.parametrize("name", ["request", "disarm"])
+def test_a_firmware_with_no_arm_gate_is_sent_nothing(ws, waits, name):
+    board = ws.board("COM7", "marauder")
+    ws.start()
+
+    answer = step(ws, name)
+
+    assert (answer.status_code, answer.get_json()) == (400, {
+        "error": "This board's firmware has no arm gate. Its attacks are confirmed one by one."})
+    assert board.wire == []
+
+
+def test_a_board_at_its_dead_man_s_switch_prompt_is_sent_nothing(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    board.emit(PROMPT_LINE)
+
+    answer = step(ws, "disarm")
+
+    assert answer.status_code == 409
+    body = answer.get_json()
+    assert body["gated"] is True and "Dead Man's Switch" in body["error"]
+    assert body["gate"]["prompt"] == PROMPT_LINE
+    assert board.wire == []
+
+
+def test_a_port_busy_with_a_flash_is_sent_nothing(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    with ws.engine._port_guard("COM7"):
+        answer = step(ws, "disarm")
+
+    assert (answer.status_code, answer.get_json()) == (
+        409, {"error": "COM7 is busy with a flash. Nothing was sent."})
+    assert board.wire == []
+
+
+def test_a_refusal_of_the_device_layer_is_said_in_its_words(ws, waits, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+
+    def refuse(port, command, *, origin, bound=None):
+        raise dm_module.SendRefused(f"The device on {port} has no text command channel.")
+    monkeypatch.setattr(ws.dm, "send_text", refuse)
+
+    answer = step(ws, "status")
+
+    assert (answer.status_code, answer.get_json()) == (
+        400, {"error": "The device on COM7 has no text command channel."})
+    assert board.wire == []
+
+
+def test_a_write_that_failed_in_the_app_is_not_known(ws, waits, caplog):
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+
+    def fail(text):
+        board.wire.append(text + "\n")
+        raise OSError(f"the port went away while writing {text}")
+    board.write = fail
+
+    with caplog.at_level(logging.DEBUG):
+        answer = step(ws, "confirm", code=CODE)
+
+    assert (answer.status_code, answer.get_json()) == (500, {
+        "error": "The app failed while sending to COM7. It cannot tell whether the line "
+                 "reached the board."})
+    assert board.wire[-1] == f"arm {CODE}\n"
+    assert CODE not in caplog.text
+    assert "COM7" in caplog.text and "OSError" in caplog.text
+
+
+def test_a_board_that_does_not_answer_is_said_not_to_have(ws, waits):
+    board = ws.lxveos(silent=True)
+    ws.start()
+
+    answer = step(ws, "request")
+
+    assert answer.status_code == 200
+    body = answer.get_json()
+    assert (body["status"], body["answered"], body["arm"]["state"]) == ("sent", False, "")
+    assert body["words"] == (
+        "The board did not answer about its arm state. If it says it is locked, type agree "
+        "in its terminal: the app does not accept its terms for you.")
+    assert board.wire == ["arm\n"]
+
+
+def test_a_board_that_repeats_its_state_has_answered(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    assert step(ws, "status").get_json()["answered"] is True
+
+
+def test_no_step_asks_for_consent(ws, waits, safety_settings):  # noqa: F811
+    safety_settings(confirm=True)
+    board = ws.lxveos()
+    ws.start()
+
+    for name in ("request", "status", "disarm"):
+        assert step(ws, name).status_code == 200
+    assert step(ws, "confirm", code=CODE).status_code == 200
+    assert board.wire == ["arm\n", "arm status\n", "disarm\n", f"arm {CODE}\n"]
+
+
+def test_a_step_needs_the_page_s_token(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    answer = ws.client.post("/api/arm", json={"port": "COM7", "step": "disarm"})
+
+    assert answer.status_code == 403
+    assert board.wire == []
+
+
+def test_a_step_is_taken_only_from_a_session_that_signed_in(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    with ws.client.session_transaction() as sess:
+        sess.clear()
+
+    assert step(ws, "disarm").status_code == 401
+    assert board.wire == []
+
+
+# -- the limit on requests ---------------------------------------------------------------------
+
+LIMIT, WINDOW = 60, 10.0
+
+
+@pytest.mark.parametrize("name, fields", [("request", {}), ("confirm", {"code": CODE}),
+                                          ("status", {})])
+def test_every_step_but_disarm_draws_on_the_limit(ws, waits, clock, name, fields):  # noqa: F811
+    board = ws.lxveos()
+    ws.start()
+    for _ in range(LIMIT):
+        assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 200
+    sent = list(board.wire)
+
+    answer = step(ws, name, **fields)
+
+    assert (answer.status_code, answer.get_json()) == (429, {"error": "rate limited"})
+    assert board.wire == sent
+    clock[0] += WINDOW
+    assert step(ws, name, **fields).status_code == 200
+
+
+def test_a_step_counts_against_the_limit(ws, waits, clock):  # noqa: F811
+    ws.lxveos()
+    ws.start()
+    for _ in range(LIMIT):
+        assert step(ws, "status").status_code == 200
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 429
+
+
+def test_a_disarm_is_never_refused_by_the_limit(ws, waits, clock):  # noqa: F811
+    board = ws.lxveos()
+    ws.start()
+    for _ in range(LIMIT):
+        assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 200
+
+    answer = step(ws, "disarm")
+
+    assert answer.status_code == 200
+    assert board.wire[-1] == "disarm\n"
+    assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 429
+
+
+def test_a_disarm_does_not_count_against_the_limit(ws, waits, clock):  # noqa: F811
+    ws.lxveos()
+    ws.start()
+    for _ in range(LIMIT):
+        assert step(ws, "disarm").status_code == 200
+
+    assert ws.post("/api/command", {"port": "COM7", "command": "help"}).status_code == 200
+
+
+# -- one disarm at a time to a port ------------------------------------------------------------
+
+def page(ws):
+    """Another page of the same signed-in session, for a request made beside the test's own."""
+    client = ws.app.test_client()
+    with client.session_transaction() as sess:
+        sess.update(user="admin", authenticated=True, csrf="tok",
+                    cred_gen=ws.app.extensions["cc_web_credentials"].generation)
+    return client
+
+
+def first_wait_holds(monkeypatch):
+    """The first wait for the board's answer, made on a thread other than the test's own,
+    holds until the test lets it go. Every other one asks once. Gives the event set when the
+    first is holding and the event that lets it go."""
+    holding, go, waits = threading.Event(), threading.Event(), []
+
+    def held(said, seconds):
+        waits.append(seconds)
+        if len(waits) == 1 and threading.current_thread() is not threading.main_thread():
+            holding.set()
+            go.wait()
+        return said()
+    monkeypatch.setattr(arm_api, "answered_within", held)
+    return holding, go
+
+
+ALREADY = {"status": "already_disarming", "step": "disarm",
+           "words": "Disarm is already being sent to COM7."}
+
+
+def test_disarm_pressed_three_times_at_once_reaches_the_board_once(ws, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+    _holding, go = first_wait_holds(monkeypatch)
+    together, answered, answers = threading.Barrier(3), threading.Semaphore(0), []
+
+    def press():
+        client = page(ws)
+        together.wait()
+        answers.append(client.post("/api/arm", json={"port": "COM7", "step": "disarm"},
+                                   headers=HDR))
+        answered.release()
+    threads = [threading.Thread(target=press) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    # The first disarm waits for the board's answer. The other two answer while it does.
+    answered.acquire()
+    answered.acquire()
+    go.set()
+    for thread in threads:
+        thread.join()
+
+    assert [answer.status_code for answer in answers] == [200, 200, 200]
+    bodies = [answer.get_json() for answer in answers]
+    assert bodies[:2] == [ALREADY, ALREADY]
+    assert (bodies[2]["status"], bodies[2]["answered"]) == ("sent", True)
+    assert board.wire == ["disarm\n"]
+
+
+def test_a_disarm_goes_again_once_the_last_one_was_answered(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+
+    assert step(ws, "disarm").get_json()["status"] == "sent"
+    assert step(ws, "disarm").get_json()["status"] == "sent"
+    assert board.wire == ["disarm\n", "disarm\n"]
+
+
+def test_a_disarm_goes_again_after_one_that_failed(ws, waits):
+    board = ws.lxveos()
+    ws.start()
+    write = board.write
+
+    def fail(text):
+        raise OSError("the port went away")
+    board.write = fail
+    assert step(ws, "disarm").status_code == 500
+    board.write = write
+
+    assert step(ws, "disarm").get_json()["status"] == "sent"
+    assert board.wire == ["disarm\n"]
+
+
+def test_another_step_and_another_board_go_while_a_disarm_is_on_its_way(ws, monkeypatch):
+    com7, com8 = ws.lxveos("COM7"), ws.lxveos("COM8")
+    ws.start()
+    holding, go = first_wait_holds(monkeypatch)
+    answers: list = []
+    first = threading.Thread(target=lambda: answers.append(
+        page(ws).post("/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR)))
+    first.start()
+    holding.wait()
+
+    try:
+        status = step(ws, "status")
+        other = step(ws, "disarm", port="COM8")
+    finally:
+        go.set()
+        first.join()
+
+    assert status.get_json()["status"] == "sent"
+    assert other.get_json()["status"] == "sent"
+    assert answers[0].get_json()["status"] == "sent"
+    assert com7.wire == ["disarm\n", "arm status\n"]
+    assert com8.wire == ["disarm\n"]
+
+
+# -- the wait for the board's answer -----------------------------------------------------------
+
+class Clock:
+    """The clock the wait counts by. It moves only when the wait pauses."""
+
+    def __init__(self):
+        self.now, self.pauses = 100.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.pauses.append(seconds)
+        self.now += seconds
+
+
+def test_the_wait_ends_as_soon_as_the_board_answered(monkeypatch):
+    ticks = Clock()
+    monkeypatch.setattr(arm_api, "time", ticks)
+    said = iter([False, False, True])
+
+    assert arm_api.answered_within(lambda: next(said), 1.5) is True
+    assert ticks.pauses == [0.05, 0.05]
+
+
+def test_an_answer_there_before_the_wait_needs_no_pause(monkeypatch):
+    ticks = Clock()
+    monkeypatch.setattr(arm_api, "time", ticks)
+
+    assert arm_api.answered_within(lambda: True, 1.5) is True
+    assert ticks.pauses == []
+
+
+def test_the_wait_gives_up_when_its_time_ran_out(monkeypatch):
+    ticks = Clock()
+    monkeypatch.setattr(arm_api, "time", ticks)
+    asked: list = []
+
+    def said():
+        asked.append(ticks.now)
+        return False
+
+    assert arm_api.answered_within(said, 0.1) is False
+    assert ticks.now == pytest.approx(100.1)
+    assert len(asked) == 3

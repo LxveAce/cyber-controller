@@ -97,6 +97,9 @@ class Device:
     #: until it says it in this run of the app. Never written out, so a state read before a restart
     #: cannot pass for fresh: the board drops PENDING and ARMED on its own without a word.
     arm_state_at: float | None = None
+    #: How many times the board said its arm state in this run of the app. Two words said within
+    #: one tick of the clock have the same arm_state_at. Not written out.
+    arm_said: int = 0
     #: Seconds the board gave for typing its code, with the arm line that said the state (None when
     #: that line gave none). Not written out, as arm_state_at.
     arm_window_s: int | None = None
@@ -179,6 +182,7 @@ class Device:
         if not isinstance(state, str) or not state:
             return False
         self.arm_state_at = time.monotonic()
+        self.arm_said += 1
         window = data.get("window")
         self.arm_window_s = window if isinstance(window, int) and window > 0 else None
         if state == self.arm_state:

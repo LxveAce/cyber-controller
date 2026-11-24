@@ -82,3 +82,28 @@ def test_a_board_read_back_after_a_restart_has_no_time(clock):
     assert Device.from_dict(old).arm_state_at is None
     assert Device.from_dict(old).arm_state == "armed"
     assert Device.from_dict({**old, "arm_state_at": 100.0}).arm_state_at is None
+
+
+def test_each_word_on_the_arm_state_is_counted_also_within_one_tick_of_the_clock(clock):
+    # The clock of a word can read the same for two words said close together.
+    dev = Device(port="COM5")
+    assert dev.arm_said == 0
+    dev.apply_arm_state({"state": "armed"})
+    dev.apply_arm_state({"state": "armed"})
+    dev.apply_device_info({"arm": "safe"})
+    assert dev.arm_said == 3
+
+
+def test_a_line_with_no_state_is_not_counted(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": ""})
+    dev.apply_arm_state({"state": 5})
+    dev.apply_arm_state({})
+    dev.apply_device_info({"heap": 1000})
+    assert dev.arm_said == 0
+
+
+def test_the_count_is_not_written_out(clock):
+    dev = Device(port="COM5")
+    dev.apply_arm_state({"state": "armed"})
+    assert "arm_said" not in dev.to_dict()

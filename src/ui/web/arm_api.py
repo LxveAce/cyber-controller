@@ -1,22 +1,80 @@
 """The routes for the arm gate of a board whose firmware gates its attacks (LxveOS).
 
-``GET /api/arm`` says what the board on a port last said of its gate, in words.
+``GET /api/arm`` says what the board on a port last said of its gate, in words. ``POST /api/arm``
+sends one step of the gate: ask for a code, send the code the person typed, ask the state, or
+disarm. Then it waits a moment for the board to say its state.
+
+The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
+A disarm is never refused by the limit on requests, and one disarm at a time goes to a port.
 """
 from __future__ import annotations
 
+import logging
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from typing import Callable
 
 from flask import jsonify, request
 
 from src.core import arm_gate
+from src.core.device_manager import Origin, PortGated, SendRefused
 
+log = logging.getLogger(__name__)
+
+#: How long a step waits for the board to say its state, and how often it looks.
+ANSWER_WAIT_S = 1.5
+LOOK_EVERY_S = 0.05
+
+STEP = "step must be one of: " + ", ".join(arm_gate.STEPS)
 NO_BOARD = "No board on that port."
+BUSY = "{port} is busy with a flash. Nothing was sent."
+NO_LINK = "{port} has no live connection. Nothing was sent."
+NO_GATE = "This board's firmware has no arm gate. Its attacks are confirmed one by one."
+TYPE_CODE = "Type the number the board printed after arm."
+NOT_KNOWN = ("The app failed while sending to {port}. It cannot tell whether the line reached "
+             "the board.")
+NO_ANSWER = ("The board did not answer about its arm state. If it says it is locked, type agree "
+             "in its terminal: the app does not accept its terms for you.")
+ALREADY_DISARMING = "Disarm is already being sent to {port}."
 
 
-def register(app, *, dm, requires_auth, known_port: Callable[[str], bool]) -> None:
+def answered_within(said: Callable[[], bool], seconds: float) -> bool:
+    """Whether *said* comes true within *seconds*. It is asked at once, then every
+    ``LOOK_EVERY_S``."""
+    end = time.monotonic() + seconds
+    while not said():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(LOOK_EVERY_S)
+    return True
+
+
+def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
+             limited: Callable[[], bool], known_port: Callable[[str], bool],
+             busy: Callable[[str], bool], gated: Callable[[str], tuple[int, dict]]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in. *dm* is the device
-    manager, and *known_port* says whether the app knows a port."""
+    manager. *limited* says whether a request is over the limit that typed commands share,
+    *known_port* whether the app knows a port, and *busy* whether a flash holds one. *gated*
+    answers for a board at its Dead Man's Switch prompt, as every web send does."""
+    #: The ports a disarm is being sent to now, by any request.
+    disarming: set[str] = set()
+    disarming_lock = threading.Lock()
+
+    @contextmanager
+    def first_disarm(port: str) -> Iterator[bool]:
+        """Whether no other disarm is being sent to *port* now. If none is, the port is held as
+        being disarmed until the block ends, however it ends."""
+        with disarming_lock:
+            mine = port not in disarming
+            disarming.add(port)
+        try:
+            yield mine
+        finally:
+            if mine:
+                with disarming_lock:
+                    disarming.discard(port)
 
     @app.route("/api/arm")
     @requires_auth
@@ -28,3 +86,56 @@ def register(app, *, dm, requires_auth, known_port: Callable[[str], bool]) -> No
         if device is None:
             return jsonify({"error": NO_BOARD}), 404
         return jsonify(arm_gate.view(device, time.monotonic()))
+
+    @app.route("/api/arm", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_arm_step():
+        data = body()
+        step = data.get("step")
+        # A disarm always goes, however many requests came before it.
+        if step != "disarm" and limited():
+            return jsonify({"error": "rate limited"}), 429
+        if step not in arm_gate.STEPS:
+            return jsonify({"error": STEP}), 400
+        code = data.get("code")
+        if step == "confirm" and code in (None, ""):
+            return jsonify({"error": TYPE_CODE}), 400
+        try:
+            line = arm_gate.command_for(step, code)
+        except ValueError as refusal:
+            return jsonify({"error": str(refusal)}), 400
+        port = data.get("port")
+        if not isinstance(port, str) or not port or not known_port(port):
+            return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
+        if busy(port):
+            return jsonify({"error": BUSY.format(port=port)}), 409
+        device, conn = dm.get_device(port), dm.get_connection(port)
+        if device is None or conn is None or not conn.is_connected:
+            return jsonify({"error": NO_LINK.format(port=port)}), 400
+        if not arm_gate.supports_arm(device.firmware):
+            return jsonify({"error": NO_GATE}), 400
+        with first_disarm(port) if step == "disarm" else nullcontext(True) as mine:
+            if not mine:
+                return jsonify({"status": "already_disarming", "step": step,
+                                "words": ALREADY_DISARMING.format(port=port)})
+            before = device.arm_said
+            try:
+                dm.send_text(port, line, origin=Origin.PERSON)
+            except PortGated:
+                status, said = gated(port)
+                return jsonify(said), status
+            except (SendRefused, ValueError) as refusal:
+                return jsonify({"error": str(refusal)}), 400
+            except Exception as failure:  # noqa: BLE001 - the line may be on the wire
+                # Named by its kind alone: the text of a failure could carry the line, and a
+                # code in it.
+                log.error("arm step %s on %s failed in the app (%s)", step, port,
+                          type(failure).__name__)
+                return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
+            answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
+        answer = {"status": "sent", "step": step, "answered": answered,
+                  "arm": arm_gate.view(device, time.monotonic())}
+        if not answered:
+            answer["words"] = NO_ANSWER
+        return jsonify(answer)
