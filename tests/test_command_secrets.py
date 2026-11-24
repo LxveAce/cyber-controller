@@ -7,7 +7,14 @@ import re
 import pytest
 
 from src.core import command_secrets
-from src.core.command_secrets import ALSO, REMOVED, SECRET_NAMES, rule_for, without_secrets
+from src.core.command_secrets import (
+    ALSO,
+    REMOVED,
+    SECRET_NAMES,
+    lines_without_secrets,
+    rule_for,
+    without_secrets,
+)
 from src.protocols import get_protocol, list_protocols
 
 PASSWORD = "hunter2 with spaces"
@@ -173,3 +180,44 @@ def test_the_rules_are_read_from_the_tables_once():
 
     assert first is command_secrets._rules()
     assert {(("join",), "-p", 1), (("unlock",), None, 1), (("at+cwjap",), None, 2)} <= first
+
+
+# -- the lines of a run -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("firmware, entry", WITH_A_PASSWORD,
+                         ids=[f"{f}: {e}" for f, e in WITH_A_PASSWORD])
+def test_a_password_that_begins_the_next_line_is_taken_out_with_that_line(firmware, entry):
+    # Read as one text, the two lines would be cut where the password begins. Each line is a
+    # command of its own, so the line that holds it goes whole, as the rest of a line does
+    # after a password within one.
+    command = typed(entry)
+    before = before_the_password(command).rstrip(" ")
+
+    recorded, removed = lines_without_secrets([before, command[len(before):].lstrip(" "), "x"])
+
+    assert (recorded, removed) == ([without_secrets(before)[0], REMOVED, "x"], True)
+
+
+@pytest.mark.parametrize("lines, recorded", [
+    (["join -a 3 -p hunter2", "channel -s 6"], ["join -a 3 -p [removed]", "channel -s 6"]),
+    (["select -a 3", "join -a 3 -p hunter2"], ["select -a 3", "join -a 3 -p [removed]"]),
+    (["join -a 3 -p", "  hunter2  two"], ["join -a 3 -p", REMOVED]),
+    (["settings set ap_password", "hunter2"], ["settings set ap_password", REMOVED]),
+    (["ap password=", "hunter2"], ["ap password=", REMOVED]),
+    (['AT+CWJAP="NET7",', '"hunter2",x'], ['AT+CWJAP="NET7",[removed]', REMOVED]),
+    (["select -a 3", "token=hunter2 x"], ["select -a 3", "token=[removed]"]),
+], ids=["in the first line", "in the last line", "after a flag", "after a name",
+        "after a name and an equals sign", "after the comma of an AT command",
+        "in its own line after one with none"])
+def test_each_line_of_a_run_loses_its_password(lines, recorded):
+    assert lines_without_secrets(lines) == (recorded, True)
+
+
+@pytest.mark.parametrize("lines", [
+    ["select -a 3", "join -a 3 -p"], ["join -a 3 -p", ""], ["join -a 3", "-p hunter2"],
+    ['AT+CWJAP="NET7"', "hunter2"], [],
+], ids=["a last line that ends in a flag", "an empty line after a flag",
+        "a flag that begins the next line", "an AT command whose password is not due",
+        "no line"])
+def test_lines_whose_password_is_not_due_are_recorded_as_they_are(lines):
+    assert lines_without_secrets(lines) == (lines, False)

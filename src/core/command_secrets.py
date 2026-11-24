@@ -9,7 +9,9 @@ Whatever the firmware, what follows a word that names a secret is taken out too:
 ``ap_psk x``, ``token=x``.
 
 The command is cut at the password and ``[removed]`` is put in its place. Everything from there to
-the end goes with it, because a password may hold spaces and where it ends cannot be told.
+the end goes with it, because a password may hold spaces and where it ends cannot be told. The
+lines of a run are commands of their own, each cleaned on its own, and a line that ends where its
+password is due takes the next line with it.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from functools import lru_cache
 from itertools import takewhile
 
@@ -158,3 +160,21 @@ def without_secrets(command: str) -> tuple[str, bool]:
     """*command* as it may be recorded, and whether a password was taken out of it."""
     cut = _cut(command)
     return (command, False) if cut is None else (command[:cut] + REMOVED, True)
+
+
+def lines_without_secrets(lines: Sequence[str]) -> tuple[list[str], bool]:
+    """The lines of a run as they may be recorded, and whether a password was taken out of one.
+
+    Each line is a command of its own and is cleaned on its own. A line that ends where its
+    password is due, after a flag or a name that says one follows, has it in the first word of
+    the next line: that line goes whole, as the rest of a line does after a password in it.
+    """
+    kept = []
+    for before, line in zip(["", *lines], lines):
+        first = line.split(maxsplit=1)[:1]
+        # Where the word put after the line begins: after the space, or straight after the
+        # comma an AT command ends in.
+        cut = _cut(f"{before} {first[0]}") if first else None
+        due = cut is not None and len(before) <= cut <= len(before) + 1
+        kept.append((REMOVED, True) if due else without_secrets(line))
+    return [line for line, _removed in kept], any(removed for _line, removed in kept)

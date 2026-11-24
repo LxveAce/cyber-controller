@@ -11,7 +11,9 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core.broadcast import BroadcastVerb
 from src.models.action import ActionCategory, TargetAction
+from src.protocols import get_protocol_module
 from tests.test_web_broadcast_intents import swap_after
 from tests.test_web_target_actions import (  # noqa: F401
     _creds,
@@ -170,3 +172,103 @@ def test_an_intent_s_record_with_no_password_is_as_before(ws):  # noqa: F811
         ("command", "select -a all"), ("not_known", "attack -t deauth"), ("user", "admin"),
         ("port", "COM7"), ("verb", "deauth_all"), ("label", "Deauth All"), ("offensive", True),
         ("status", "unknown"), ("written", 1), ("of", 2), ("boards", 1)]
+
+
+#: Two lines whose password begins the second: after the flag of a command the tables know,
+#: and after a name that says a secret follows.
+SPLIT = [("join -a {index} -p", "hunter2 two"), ("set ap_psk", "hunter2 two")]
+SPLIT_IDS = ["after a flag", "after a name"]
+
+
+def split_action(monkeypatch, first, second):
+    """Every board offers "Join" for a network in three lines: *first*, *second* and one with
+    nothing secret. Gives them as they are sent for the network numbered 3."""
+    with_table(monkeypatch, TargetAction("Join", "channel -s 6", "Join this network",
+                                         ActionCategory.UTILITY, pre_commands=[first, second]))
+    return [first.format(index=3), second, "channel -s 6"]
+
+
+def split_intent(monkeypatch, first, second):
+    """Find APs is sent to a Marauder as *first* and then *second*. Gives the two lines."""
+    lines = (first.format(index=3), second)
+    monkeypatch.setitem(get_protocol_module("marauder").BROADCAST_CAPABILITIES,
+                        BroadcastVerb.FIND_APS, (lines[:1], lines[1]))
+    return lines
+
+
+def intent_record(ws, verb):  # noqa: F811
+    signature = next(intent["signature"] for intent in ws.client.get("/api/broadcast/intents")
+                     .get_json() if intent["verb"] == verb)
+    answer = ws.post("/api/broadcast/intent", {"verb": verb, "signature": signature,
+                                               "confirm": True})
+    [record] = [details for action, details in ws.audit.records if action == "broadcast_intent"]
+    return answer, record
+
+
+@pytest.mark.parametrize("first, second", SPLIT, ids=SPLIT_IDS)
+def test_a_password_that_begins_the_next_line_of_a_target_action_is_left_out(
+        ws, monkeypatch, first, second):  # noqa: F811
+    sent = split_action(monkeypatch, first, second)
+    ws.board()
+    ws.start()
+
+    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
+                                             "action": "Join", "lines": sent, "confirm": True})
+
+    assert answer.status_code == 200
+    [record] = records(ws)
+    assert (record["command"], record["secret_removed"]) == (
+        f"{sent[0]} ; [removed] ; channel -s 6", True)
+    assert "hunter2" not in str(ws.audit.records)
+
+
+@pytest.mark.parametrize("first, second", SPLIT, ids=SPLIT_IDS)
+def test_a_password_that_begins_the_line_the_app_is_not_sure_of_is_left_out(
+        ws, monkeypatch, first, second):  # noqa: F811
+    sent = split_action(monkeypatch, first, second)
+    conn = ws.board()
+    ws.start()
+    fail_after(conn, 1)
+
+    answer = ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7",
+                                             "action": "Join", "lines": sent, "confirm": True})
+
+    assert answer.status_code == 502
+    [record] = records(ws)
+    assert (record["command"], record["not_known"], record["secret_removed"]) == (
+        sent[0], "[removed]", True)
+    assert "hunter2" not in str(ws.audit.records)
+
+
+def test_a_run_cut_off_before_the_password_records_the_line_that_ends_in_its_flag_as_it_is(
+        ws, monkeypatch):  # noqa: F811
+    sent = split_action(monkeypatch, *SPLIT[0])
+    conn = ws.board()
+    ws.start()
+    swap_after(ws, conn, 1)
+
+    ws.post("/api/targets/action", {"target": ws.found(), "port": "COM7", "action": "Join",
+                                    "lines": sent, "confirm": True})
+
+    [record] = records(ws)
+    assert (record["command"], "secret_removed" in record) == ("join -a 3 -p", False)
+
+
+@pytest.mark.parametrize("first, second", SPLIT, ids=SPLIT_IDS)
+@pytest.mark.parametrize("sure", [True, False], ids=["both went", "not sure of the second"])
+def test_a_password_that_begins_the_next_line_of_an_intent_is_left_out(
+        ws, monkeypatch, first, second, sure):  # noqa: F811
+    lines = split_intent(monkeypatch, first, second)
+    conn = ws.board()
+    ws.start()
+    if not sure:
+        fail_after(conn, 1)
+
+    answer, record = intent_record(ws, "find_aps")
+
+    assert answer.status_code == 200
+    held = (lines[0], "[removed]") if sure else (lines[0],)
+    assert conn.wire == [line + "\n" for line in lines[:len(held)]]
+    assert (record["command"], record.get("not_known"), record["secret_removed"]) == (
+        " ; ".join(held), None if sure else "[removed]", True)
+    assert "hunter2" not in str(ws.audit.records)

@@ -54,7 +54,7 @@ from flask_socketio import SocketIO, emit
 from src.config import settings as app_settings
 from src.core import host_shell, node_provision
 from src.core.channel_survey import survey_channels
-from src.core.command_secrets import without_secrets
+from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FirmwareProfile, FlashEngine
@@ -436,20 +436,16 @@ def create_app(
 
     def _audit_command(action: str, command: str | Sequence[str], **details: Any) -> None:
         """Record a command that went to a board, or the lines of a run, and in a ``not_known``
-        detail the one or the lines that may have gone, without a password that is in one.
-        Each line is cleaned on its own: the tables know a command by its first words, so the
-        lines after the first of a joined text are no command they know."""
-        def recorded(lines: str | Sequence[str]) -> str:
-            kept = [without_secrets(line)
-                    for line in ([lines] if isinstance(lines, str) else lines)]
-            if any(removed for _line, removed in kept):
-                details["secret_removed"] = True
-            return " ; ".join(line for line, _removed in kept)
-
-        went = recorded(command)
+        detail the lines after them that may have gone, without a password that is in one.
+        They are cleaned as the lines of one run: the tables know a command by its first words,
+        and a password may begin the line after its flag."""
+        went = [command] if isinstance(command, str) else list(command)
+        lines, removed = lines_without_secrets([*went, *details.get("not_known", ())])
         if "not_known" in details:
-            details["not_known"] = recorded(details["not_known"])
-        _audit(action, command=went, **details)
+            details["not_known"] = " ; ".join(lines[len(went):])
+        if removed:
+            details["secret_removed"] = True
+        _audit(action, command=" ; ".join(lines[:len(went)]), **details)
 
     def _ensure_csrf() -> str:
         token = session.get("csrf")
