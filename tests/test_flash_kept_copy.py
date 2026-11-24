@@ -919,6 +919,21 @@ def test_a_copy_whose_record_says_no_time_is_not_offered_as_kept(monkeypatch):
     assert a_picker().builds[0]["kept"] == ""
 
 
+@pytest.mark.parametrize("given", ["NaN", "1e400", "-1", "1e30"],
+                         ids=["no number", "endless", "before the clock began", "far later"])
+def test_a_picker_with_a_kept_answer_of_no_real_time_says_why_and_does_not_raise(monkeypatch,
+                                                                                given):
+    Path(releases._path_of(RNODE_API)).write_text(
+        f'{{"address": "{RNODE_API}", "tag": "1.86", "assets": [], "given": {given}}}')
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+
+    listed = a_picker()
+
+    assert (listed.builds, listed.asked, listed.not_asked, listed.fetched) == (
+        [], "", "no network", False)
+    assert listed.problem == f"{NO_NETWORK} {CHECK}"
+
+
 def test_a_picker_of_a_list_kept_by_github_refusing_takes_no_kept_list(monkeypatch):
     clock = rnode_listed_at(monkeypatch, NOW)
     clock.now = NOW + releases.PICKER_SECONDS

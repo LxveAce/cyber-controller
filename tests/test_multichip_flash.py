@@ -73,8 +73,8 @@ def test_list_variants_multichip_unions_all_board_chips(monkeypatch):
 
         def variants_for_chip(self, assets, chip):
             return {
-                "esp32": [{"name": "img_esp32", "url": "u1"}],
-                "esp32s3": [{"name": "img_s3", "url": "u2"}],
+                "esp32": [{"name": "img_esp32"}],
+                "esp32s3": [{"name": "img_s3"}],
             }.get(chip, [])
 
     monkeypatch.setattr(flash_engine.flash_core, "get_profile", lambda cid: FakeCore())
@@ -84,5 +84,5 @@ def test_list_variants_multichip_unions_all_board_chips(monkeypatch):
         chip="auto",
         boards=[{"chip": "esp32"}, {"chip": "esp32s3"}],
     )
-    names = {v["name"] for v in fe.list_variants(prof)}
-    assert names == {"img_esp32", "img_s3"}
+    listed = {(v["name"], v["kept"]) for v in fe.list_variants(prof)}
+    assert listed == {("img_esp32", ""), ("img_s3", "")}, "a build with no address is listed too"

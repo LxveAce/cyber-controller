@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import types
+import urllib.error
 from pathlib import Path
 
 import conftest
@@ -143,6 +144,38 @@ def test_a_kept_file_that_is_no_answer_is_not_taken(monkeypatch, clock, broken):
                                   json.dumps(broken).encode())
     assert a_picker()[0] == "1.86"
     assert github.asked == [API]
+
+
+#: A time long before the app could have kept an answer.
+LONG_BEFORE = 1_000_000_000.0
+
+
+@pytest.mark.parametrize("given", [
+    "NaN", "Infinity", "-Infinity", "1e30", "-1", "0", str(LONG_BEFORE), str(KEPT_NOW + 3600),
+    "true"],
+    ids=["no number", "endless", "endless before", "far later", "before the clock began",
+         "when the clock began", "before the app could keep it", "later than now", "a yes"])
+def test_a_kept_answer_whose_time_is_no_real_time_is_no_answer(monkeypatch, clock, given):
+    """GitHub cannot be asked, so a kept answer would stand in, whatever its age."""
+    serve(monkeypatch, {API: urllib.error.URLError("the network is down")})
+    clock.now = KEPT_NOW + 60
+    Path(kept_file()).write_text(
+        f'{{"address": "{API}", "tag": "1.80", "assets": [], "given": {given}}}')
+
+    with releases.asking(releases.PICKER_SECONDS) as asked, pytest.raises(releases.NotAsked):
+        flash_core._github_latest(API)
+    assert asked.answer is None and asked.not_asked.why == releases.NO_NETWORK
+
+
+def test_a_kept_answer_of_now_stands_in_where_github_cannot_be_asked(monkeypatch, clock):
+    serve(monkeypatch, {API: urllib.error.URLError("the network is down")})
+    clock.now = KEPT_NOW + releases.PICKER_SECONDS
+    Path(kept_file()).write_text(
+        f'{{"address": "{API}", "tag": "1.80", "assets": [], "given": {KEPT_NOW}}}')
+
+    assert a_picker()[0] == "1.80"
+    clock.now = KEPT_NOW
+    assert a_picker()[0] == "1.80", "an answer kept this very second is taken"
 
 
 @pytest.mark.parametrize("answer", [

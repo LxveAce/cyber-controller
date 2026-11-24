@@ -54,6 +54,9 @@ _LEAST_WAIT_SECONDS = 60
 _LONGEST_WAIT_SECONDS = 3600
 #: Until when this run sends GitHub's API nothing, in seconds since the epoch.
 _held_until = 0.0
+#: The first time an answer can have been kept, in seconds since the epoch: none was kept before
+#: the store of answers was made, and an earlier time is none the app noted.
+_FIRST_KEPT = 1_767_225_600
 
 
 class Answer(NamedTuple):
@@ -231,7 +234,7 @@ def latest(address: str, ask: Callable[[], bytes]) -> Answer:
     to it did not answer, where no answer stands in."""
     now = time.time()
     asked = _ASKING.get()
-    kept = None if asked is None else _kept(address)
+    kept = None if asked is None else _kept(address, now)
     if kept is not None and 0 <= now - kept.given < asked.kept_younger_than:
         asked.answer = kept
         return kept
@@ -292,8 +295,10 @@ def _path_of(address: str) -> str:
                         kept_files.safe_name(address.split("://", 1)[-1]) + _STORE.ending)
 
 
-def _kept(address: str) -> Optional[Answer]:
-    """The answer kept for *address*, or None when none is kept that can be read as one."""
+def _kept(address: str, now: float) -> Optional[Answer]:
+    """The answer kept for *address*, or None when none is kept that can be read as one. One
+    whose time is no time the app can have kept it at, by *now*, is none: not a number, later
+    than now, or before the first answer was kept."""
     try:
         with open(_path_of(address), encoding="utf-8") as f:
             data = json.load(f)
@@ -301,7 +306,8 @@ def _kept(address: str) -> Optional[Answer]:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if (kept.address != address or not isinstance(kept.tag, str) or not kept.tag.strip()
-            or not isinstance(kept.assets, list) or type(kept.given) not in (int, float)):
+            or not isinstance(kept.assets, list) or type(kept.given) not in (int, float)
+            or not _FIRST_KEPT <= kept.given <= now):
         return None
     return kept
 

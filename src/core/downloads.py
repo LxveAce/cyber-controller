@@ -115,7 +115,7 @@ class Address(str):
     def of(cls, build: dict) -> "Address":
         """The address of *build*'s file. A build that names its firmware is noted as that
         firmware's, of its release, by its name."""
-        address = cls(build["url"] or "")
+        address = cls(build.get("url") or "")
         firmware = build.get("firmware") or ""
         address.said = Said(size=build.get("size"), digest=build.get("digest", ""),
                             updated_at=build.get("updated_at", ""),

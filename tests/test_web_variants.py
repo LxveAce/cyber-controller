@@ -124,6 +124,34 @@ def test_a_list_github_gave_earlier_says_when_and_why_and_which_builds_are_kept(
         "not_asked": "limit", "wait_until": "2026-11-23T14:05:00+00:00"}
 
 
+def test_a_kept_answer_of_no_real_time_is_no_list_and_no_failure(monkeypatch):
+    """GitHub cannot be asked, and the answer kept for the firmware has a time that is none."""
+    import urllib.error
+    from pathlib import Path
+
+    import conftest
+
+    from src.core import releases
+    from tests.github_stand_in import serve
+
+    api = "https://api.github.com/repos/markqvist/RNode_Firmware/releases/latest"
+    kept = Path(releases._path_of(api))
+    assert Path(conftest.TEST_HOME).resolve() in kept.resolve().parents, kept
+    kept.write_text(f'{{"address": "{api}", "tag": "1.86", "assets": [], "given": NaN}}')
+    monkeypatch.setattr(releases, "_held_until", 0.0)
+    serve(monkeypatch, {api: urllib.error.URLError("the network is down")})
+    (rnode,) = [name for name, path in web_app._load_profiles().items() if path.stem == "rnode"]
+
+    try:
+        resp = _client().get("/api/variants?profile=" + rnode)
+    finally:
+        kept.unlink()
+
+    assert resp.status_code == 200
+    assert {key: resp.get_json()[key] for key in ("variants", "fetched", "asked", "not_asked")} == {
+        "variants": [], "fetched": False, "asked": "", "not_asked": "no network"}
+
+
 def test_variants_requires_auth():
     resp = _client(authed=False).get("/api/variants?profile=" + _a_real_profile_name())
     assert resp.status_code in (401, 403)
