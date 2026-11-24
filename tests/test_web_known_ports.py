@@ -17,14 +17,14 @@ from tests.test_web_target_actions import _creds, safety_settings, ws  # noqa: F
 PRESENT = [f"COM{100 + n}" for n in range(64)]
 
 
-def signature_of(ws, verb, ports):
-    answer = ws.client.get("/api/broadcast/intents", query_string={"ports": ",".join(ports)})
+def signature_of(client, verb, ports):
+    answer = client.get("/api/broadcast/intents", query_string={"ports": ",".join(ports)})
     assert answer.status_code == 200, answer.get_json()
     return next(intent["signature"] for intent in answer.get_json() if intent["verb"] == verb)
 
 
 def test_the_list_of_intents_for_ports_not_registered_lists_the_system_s_ports_once(
-        ws, monkeypatch):
+        ws, monkeypatch):  # noqa: F811
     ws.board()
     ws.start()
     listed = system_ports(ws, monkeypatch, *PRESENT)
@@ -36,11 +36,12 @@ def test_the_list_of_intents_for_ports_not_registered_lists_the_system_s_ports_o
 
 
 @pytest.mark.parametrize("verb", ["find_aps", "stop_all"])
-def test_an_intent_for_ports_not_registered_lists_the_system_s_ports_once(ws, monkeypatch, verb):
+def test_an_intent_for_ports_not_registered_lists_the_system_s_ports_once(
+        ws, monkeypatch, verb):  # noqa: F811
     conn = ws.board()
     ws.start()
     listed = system_ports(ws, monkeypatch, *PRESENT)
-    signature = signature_of(ws, verb, PRESENT)
+    signature = signature_of(ws.client, verb, PRESENT)
     listed.clear()
 
     answer = ws.post("/api/broadcast/intent", {"verb": verb, "ports": PRESENT,
@@ -51,7 +52,8 @@ def test_an_intent_for_ports_not_registered_lists_the_system_s_ports_once(ws, mo
     assert conn.wire == []
 
 
-def test_ports_that_are_all_registered_list_the_system_s_ports_not_at_all(ws, monkeypatch):
+def test_ports_that_are_all_registered_list_the_system_s_ports_not_at_all(
+        ws, monkeypatch):  # noqa: F811
     ws.board("COM7")
     ws.board("COM8")
     ws.start()
@@ -63,7 +65,7 @@ def test_ports_that_are_all_registered_list_the_system_s_ports_not_at_all(ws, mo
     assert listed == []
 
 
-def test_the_first_port_known_neither_way_is_named(ws, monkeypatch):
+def test_the_first_port_known_neither_way_is_named(ws, monkeypatch):  # noqa: F811
     ws.board()
     ws.start()
     listed = system_ports(ws, monkeypatch, "COM5")
@@ -76,7 +78,7 @@ def test_the_first_port_known_neither_way_is_named(ws, monkeypatch):
     assert len(listed) == 1
 
 
-def test_a_port_known_either_way_is_known_to_a_route_that_takes_one(ws, monkeypatch):
+def test_a_port_known_either_way_is_known_to_a_route_that_takes_one(ws, monkeypatch):  # noqa: F811
     ws.board()
     ws.start()
     listed = system_ports(ws, monkeypatch, "COM5")
