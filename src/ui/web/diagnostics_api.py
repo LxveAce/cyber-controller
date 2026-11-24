@@ -18,7 +18,7 @@ import secrets
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from time import monotonic, time
 from typing import NamedTuple
@@ -86,12 +86,14 @@ class _Held:
 
 
 class Gathered(NamedTuple):
-    """What the app hands a report: the facts it writes, the values it takes out, and the kinds
-    of ``diagnostics.KIND_WORDS`` the app could not list."""
+    """What the app hands a report: the facts it writes, the values it takes out, the kinds
+    of ``diagnostics.KIND_WORDS`` the app could not list, and the kind of each value it held
+    and did not hand over."""
 
     facts: dict
     known: redaction.Known
     not_listed: tuple[str, ...]
+    passed_over: tuple[str, ...]
 
 
 def _saved(path: Path):
@@ -167,10 +169,16 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     recovered with each capture's PMKID and hash line, the same of the saved rows the store
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
     user, a web password the app made, every field of the settings whose name says it holds a
-    secret, a RuView address that holds more than a host and a port, and the secrets of the
-    environment. A value is handed over without the spaces
-    around it, and only when it is long enough for the redactor to look for. The web user is
-    handed over only when the person named one, and a device's name only when it is a name.
+    secret, a RuView address that holds more than a host and a port, the secrets of the
+    environment, and this computer's home, user and name. A value is handed over without the
+    spaces around it, and only when it is long enough for the redactor to look for. The web
+    user is handed over only when the person named one, and a device's name only when it is a
+    name.
+
+    The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
+    name. What captures hold comes in thousands, so it is handed over last, the newest capture
+    first, and only as many of it as leave room for everything else: the person's own secrets
+    and names are always looked for. What did not fit is in ``passed_over``.
 
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
@@ -191,13 +199,11 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         return [*_secrets_of(settings), *_address_secrets(settings)]
 
     tokens = (*(listed(of_the_settings, "secret") or ()),
-              *(getattr(one, name) for one in captured for name in CAPTURE_SECRETS),
-              *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ()),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
     # The name the app uses when none was set names nobody.
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
-    known = redaction.Known(
+    own = _with_this_computer(redaction.Known(
         secrets=_looked_for(tokens, redaction.SECRET_LEAST),
         network_names=_looked_for((*(one.ssid for one in seen),
                                    *(one.cracked_ssid for one in captured)),
@@ -206,12 +212,19 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
                                  redaction.NAME_LEAST),
         user_names=_looked_for([credentials.username] if named_user else [],
                                redaction.NAME_LEAST),
-        ports=tuple(device.port for device in found or ()))
+        ports=tuple(device.port for device in found or ())))
+    in_bulk = _looked_for((
+        *(getattr(one, name) for one in reversed(captured) for name in CAPTURE_SECRETS),
+        *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ())),
+        redaction.SECRET_LEAST)
+    room = max(0, redaction.MOST_VALUES - sum(map(len, (
+        own.secrets, own.user_names, own.computer_names, own.network_names, own.device_names))))
     facts: dict = {"ui": ui}
     if found is not None:
         facts.update(devices=len(found), connected=sum(1 for device in found if device.connected),
                      ports=len({device.port for device in found}))
-    return Gathered(facts, known, tuple(not_listed))
+    return Gathered(facts, replace(own, secrets=own.secrets + in_bulk[:room]), tuple(not_listed),
+                    ("secret",) * len(in_bulk[room:]))
 
 
 def _with_this_computer(known: redaction.Known) -> redaction.Known:
@@ -237,11 +250,11 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = sent("note", "logs")
-        facts, known, not_listed = gather()
+        facts, known, not_listed, passed_over = gather()
         try:
             report = diagnostics.build_report(
                 data.get("note") or "", facts=facts, logs=data.get("logs", "this_run"),
-                known=_with_this_computer(known), not_listed=not_listed)
+                known=known, not_listed=not_listed, passed_over=passed_over)
         except ValueError as refused:
             if str(refused) not in REFUSED:
                 raise

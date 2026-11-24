@@ -163,21 +163,26 @@ class Report:
 
 
 def build_report(note: str, *, facts: dict, logs: str, known: redaction.Known,
-                 now: datetime | None = None, not_listed: tuple[str, ...] = ()) -> Report:
+                 now: datetime | None = None, not_listed: tuple[str, ...] = (),
+                 passed_over: tuple[str, ...] = ()) -> Report:
     """The report of *note*, *facts* and the log *logs* names, with what *known* holds and the
     redactor finds taken out. It writes no file and sends nothing. A note longer than
     ``NOTE_MOST`` characters is refused with ``ValueError("too_long")``, and a *logs* that is
     not ``this_run``, ``log_file`` or ``none`` with ``ValueError("logs")``. *not_listed* names
-    the kinds of ``KIND_WORDS`` the caller could not list, and the head says so of each."""
+    the kinds of ``KIND_WORDS`` the caller could not list, and the head says so of each.
+    *passed_over* holds the kind of each value the caller held and did not hand over, and the
+    head counts each with the values the redactor did not look for."""
     if len(note) > NOTE_MOST:
         raise ValueError("too_long")
     if logs not in _LOGS:
         raise ValueError("logs")
-    return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now, not_listed)
+    return _built(note, _fact_lines(facts, REPORT_FACTS), logs, known, now, not_listed,
+                  passed_over)
 
 
 def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.Known,
-           now: datetime | None, not_listed: tuple[str, ...]) -> Report:
+           now: datetime | None, not_listed: tuple[str, ...],
+           passed_over: tuple[str, ...]) -> Report:
     """``build_report`` with the facts in *fact_lines*, and a note of any length: one longer
     than ``NOTE_MOST`` is cut once the redactor has read it whole."""
     made_at = now or datetime.now(timezone.utc)
@@ -186,8 +191,10 @@ def _built(note: str, fact_lines: list[_FactLine], logs: str, known: redaction.K
     handed = _Pass(known)
     top = ["## What happened", _note(note, handed), "", "## This computer and this app",
            *(own + (handed(given) if given else "") for own, given in fact_lines)]
-    # What was not looked for is of *known* alone.
+    # What was not looked for is of *known* alone, and of what the caller passed over.
     not_looked_for = redaction.redact("", known).not_looked_for
+    for kind in passed_over:
+        not_looked_for[kind] = not_looked_for.get(kind, 0) + 1
     log = _LOGS[logs]()
     records = log.records if log else []
     sizes: list[int] = []
@@ -441,7 +448,7 @@ def collect_report(user_note: str = "", *, include_logs: bool = True,
         fact_lines.append((f"Left out: {more} more {'fact' if more == 1 else 'facts'}, past the "
                            f"first {_EXTRA_MOST}.", ""))
     return _built(user_note, fact_lines, "this_run" if include_logs else "none",
-                  redaction.Known.here(), None, ()).text
+                  redaction.Known.here(), None, (), ()).text
 
 
 def github_issue_url(title: str, body: str, *, max_body: int = 6000) -> str:

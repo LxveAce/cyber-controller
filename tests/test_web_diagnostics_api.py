@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("flask")
 
 from src.config import settings as app_settings
-from src.core import diagnostics, redaction
+from src.core import capture_store, diagnostics, redaction
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
@@ -151,16 +151,16 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", GH)
     made.creds.generated_password = "made-password-of-the-test"
 
-    facts, known, not_listed = made.gather()
+    facts, known, not_listed, passed_over = made.gather()
 
-    assert not_listed == ()
+    assert (not_listed, passed_over) == ((), ())
     assert sorted(known.secrets) == sorted([WIGLE, GITHUB, GH, "made-password-of-the-test",
                                             "test-pass-123"])
     assert sorted(known.network_names) == ["CafeWifi", "Earbuds", "HomeNet"]
     assert sorted(known.device_names) == ["Marauder of Robin", "Old board", "Spare board"]
-    assert known.user_names == ("operator-of-the-test",)
+    assert known.user_names == ("operator-of-the-test", "robin")
     assert sorted(known.ports) == ["/dev/cu.usbserial-A50285BI", "COM7", "COM9"]
-    assert (known.computer_names, known.homes) == ((), ())
+    assert (known.computer_names, known.homes) == (("deskbox",), ("C:\\Users\\robin",))
     assert facts == {"ui": "web", "devices": 3, "connected": 1, "ports": 3}
 
 
@@ -171,7 +171,7 @@ def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", " \t ")
     monkeypatch.setenv("CC_WEB_PASS", "  ")
 
-    facts, known, _not_listed = made.gather()
+    facts, known = made.gather()[:2]
 
     assert known.secrets == ()
     assert facts == {"ui": "web", "devices": 0, "connected": 0, "ports": 0}
@@ -215,7 +215,7 @@ def test_every_field_of_the_settings_that_holds_a_secret_is_handed_over(rig):
             held = held[part]
         held[name] = f"  {'-'.join((*section, name))}-of-the-test  "
 
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
 
     assert {("uploads", "wigle_token"), ("uploads", "wdgwars_token"), ("ruview", "token"),
             ("mesh", "api_key"), ("mesh", "Relay_Password"), ("mesh", "client_secret")} <= set(
@@ -232,7 +232,7 @@ def test_every_field_of_a_capture_is_known_for_whether_it_holds_a_secret(rig):
     made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="CafeWifi",
                                     crack_status="cracked",
                                     **{name: f"{name}-of-the-test" for name in CAPTURE_SECRETS}))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert sorted(f"{name}-of-the-test" for name in CAPTURE_SECRETS) == sorted(
         secret for secret in known.secrets if secret.endswith("-of-the-test"))
 
@@ -280,7 +280,7 @@ def test_what_a_saved_row_the_capture_store_cannot_read_holds_is_handed_over(rig
                         "pmkid": None, "hc22000_line": ["not", "text"]},
         "a-row-that-is-text", 42, None])
     assert (store.count, store.state()["unread"]) == (0, 5)
-    _facts, known, not_listed = rig(capture_store=store).gather()
+    _facts, known, not_listed, _passed_over = rig(capture_store=store).gather()
     assert sorted(known.secrets) == [
         "6b65792d6865782d6f662d612d726f77", "key-of-a-row-not-read", "line-of-a-row-not-read",
         "pmkid-of-a-row-not-read", "test-pass-123"]
@@ -354,7 +354,7 @@ def test_every_field_of_a_device_is_known_for_whether_a_report_is_handed_it(rig)
         port="COM7", name="name-of-the-test", serial_number="serial-of-the-test",
         tags=["tag-of-the-test", "other-tag-of-the-test"], description="description-of-the-test",
         firmware="marauder", fw_banner="banner-of-the-test"))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert sorted(known.device_names) == ["name-of-the-test", "other-tag-of-the-test",
                                           "serial-of-the-test", "tag-of-the-test"]
     assert known.ports == ("COM7",)
@@ -365,7 +365,7 @@ def test_a_board_s_serial_number_and_its_tags_are_handed_over_as_its_names(rig):
     made.devices.add_device(Device(port="COM7", name="COM7", serial_number=" A50285BI ",
                                    tags=["  kitchen shelf ", "   ", "ab"]))
     made.devices.add_device(Device(port="COM9", name="Old board", serial_number=""))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert sorted(known.device_names) == ["A50285BI", "Old board", "kitchen shelf"]
 
 
@@ -400,7 +400,7 @@ def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
     assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
     assert not_listed == ()
 
@@ -411,21 +411,21 @@ def test_a_plain_ruview_address_is_not_handed_over(rig, monkeypatch, url):
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
 
 
 def test_a_ruview_section_that_is_no_object_holds_no_address(rig):
     made = rig()
     made.settings["ruview"] = "http://192.168.1.40:8080/a7f3k9"
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
 
 
 def test_a_ruview_address_that_cannot_be_read_goes_whole(rig):
     made = rig()
     made.settings["ruview"]["url"] = "http://[fd00::40:8080/a7f3k9"
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert "http://[fd00::40:8080/a7f3k9" in known.secrets
 
 
@@ -453,7 +453,7 @@ def test_every_secret_of_the_environment_the_app_reads_is_handed_over_without_it
     assert named - ENV_NOT_SECRETS == set(diagnostics_api.ENV_SECRETS)
     for name in diagnostics_api.ENV_SECRETS:
         monkeypatch.setenv(name, f" {name.lower()}-of-the-test \t")
-    _facts, known, _not_listed = rig().gather()
+    known = rig().gather().known
     assert sorted(known.secrets) == sorted(
         f"{name.lower()}-of-the-test" for name in diagnostics_api.ENV_SECRETS)
 
@@ -477,6 +477,36 @@ def test_a_secret_the_app_holds_is_taken_out_of_a_report(rig, ring, monkeypatch)
     assert got["removed"]["secret"] == len(held)
 
 
+def mac_of(number):
+    return "aa:" + ":".join(f"{number >> shift & 255:02x}" for shift in (24, 16, 8, 0)) + ":01"
+
+
+def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_report(
+        rig, ring, monkeypatch):
+    made = rig()
+    for number in range(capture_store.MOST):
+        made.captures.add(CaptureRecord(bssid=mac_of(number), capture_type="pmkid",
+                                        pmkid=f"{number:08x}" * 4))
+    assert made.captures.state()["full"]
+    made.settings["uploads"]["wigle_token"] = WIGLE
+    monkeypatch.setenv("GITHUB_TOKEN", GITHUB)
+    made.creds.generated_password = "made-password-of-the-test"
+    # Four secrets of the person's, the web user's name, and this computer's user and name.
+    own = [WIGLE, GITHUB, "made-password-of-the-test", "test-pass-123", "operator-of-the-test",
+           "robin", "deskbox"]
+    past = capture_store.MOST - (redaction.MOST_VALUES - len(own))
+    assert past > 0
+    newest, oldest = f"{capture_store.MOST - 1:08x}" * 4, f"{0:08x}" * 4
+    logged(ring, "a record of " + " and ".join(own))
+
+    text = made.make(note=f"{' '.join(own)} {newest} {oldest}").get_json()["text"]
+
+    assert [value for value in own if value in text] == []
+    assert newest not in text and oldest in text
+    assert ("Not looked for, as shorter than three letters (four for a secret) or past the first "
+            f"{redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
+
+
 def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     made = rig()
     made.settings["uploads"]["wigle_token"] = None
@@ -488,7 +518,7 @@ def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
     made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="", password="abc",
                                     password_hex="  "))
 
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
 
     assert sorted(known.secrets) == ["abcd", "test-pass-123"]
     assert known.network_names == ("abc",)
@@ -498,7 +528,7 @@ def test_a_secret_of_the_settings_is_read_as_utf8_as_it_was_written(rig):
     made = rig()
     made.settings = json.dumps({"uploads": {"wigle_token": "tökén-of-the-test"}},
                                ensure_ascii=False).encode("utf-8")
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert "tökén-of-the-test" in known.secrets
 
 
@@ -507,9 +537,9 @@ def test_a_name_of_the_shortest_length_the_redactor_takes_is_handed_over(rig, mo
     made = rig()
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="abc"))
     made.devices.add_device(Device(port="COM5", name="Pi4"))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert (known.network_names, known.device_names, known.user_names) == (
-        ("abc",), ("Pi4",), ("ace",))
+        ("abc",), ("Pi4",), ("ace", "robin"))
 
 
 @pytest.mark.parametrize("name", ["n/a", "COM7", "Device@COM7", "ttyUSB0", "/dev/ttyUSB0"])
@@ -518,7 +548,7 @@ def test_a_device_s_name_that_is_the_system_s_word_for_none_is_not_handed_over(r
     port = "/dev/ttyUSB0" if "ttyUSB0" in name else "COM7"
     made.devices.add_device(Device(port=port, name=name))
     made.devices.add_device(Device(port="COM9", name="Old board"))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert known.device_names == ("Old board",)
     assert sorted(known.ports) == sorted([port, "COM9"])
 
@@ -527,15 +557,15 @@ def test_the_web_user_is_handed_over_only_when_the_person_named_one(rig, ring, m
     monkeypatch.delenv("CC_WEB_USER")
     made = rig()
     assert made.creds.username == "admin"
-    _facts, known, _not_listed = made.gather()
-    assert known.user_names == ()
+    known = made.gather().known
+    assert known.user_names == ("robin",)
     text = made.make(note="I forgot the admin password", logs="none").get_json()["text"]
     assert "\nI forgot the admin password\n" in text
 
     made.creds.set_password("a-password-of-the-test", username="robin-at-the-desk")
     made.creds.source = "saved"
-    _facts, known, _not_listed = made.gather()
-    assert known.user_names == ("robin-at-the-desk",)
+    known = made.gather().known
+    assert known.user_names == ("robin-at-the-desk", "robin")
 
 
 def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, ring):
@@ -549,7 +579,7 @@ def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, r
 def test_the_ports_are_counted_once_each_however_many_devices_name_them(settings):
     on_one_port = [Device(port="COM7", name="Board one", connected=True),
                    Device(port="COM7", name="Board two")]
-    facts, _known, _not_listed = diagnostics_api.gathered(
+    facts, _known, _not_listed, _passed_over = diagnostics_api.gathered(
         targets=list, captures=list, held_apart=list, devices=lambda: on_one_port,
         credentials=SimpleNamespace(username="", source="env", generated_password=None),
         settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
@@ -557,14 +587,14 @@ def test_the_ports_are_counted_once_each_however_many_devices_name_them(settings
 
 
 def test_the_app_window_is_named_as_the_desktop(rig):
-    facts, _known, _not_listed = rig(desktop_token="one-time-token-of-the-test").gather()
+    facts = rig(desktop_token="one-time-token-of-the-test").gather().facts
     assert facts["ui"] == "desktop"
 
 
 def test_without_a_capture_store_the_app_hands_the_names_it_has(rig, settings):
     made = rig(capture_store=None)
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
-    _facts, known, _not_listed = made.gather()
+    known = made.gather().known
     assert known.network_names == ("HomeNet",)
 
 
@@ -970,7 +1000,7 @@ def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_loo
 
 def test_a_device_manager_that_raises_leaves_its_facts_out(rig, monkeypatch):
     monkeypatch.setattr(DeviceManager, "list_devices", broken)
-    facts, known, not_listed = rig().gather()
+    facts, known, not_listed, _passed_over = rig().gather()
     assert facts == {"ui": "web"}
     assert (known.device_names, known.ports) == ((), ())
     assert not_listed == ("device-name", "port")
@@ -988,7 +1018,7 @@ def test_settings_that_cannot_be_read_are_said_and_leave_the_secrets_of_the_envi
     made = rig()
     made.creds.generated_password = "made-password-of-the-test"
     made.settings = held
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
     assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test",
                                             "test-pass-123"])
     assert not_listed == ("secret",)
@@ -998,7 +1028,7 @@ def test_no_settings_file_is_settings_with_no_secret(rig):
     made = rig()
     made.settings = None
     assert not app_settings.SETTINGS_PATH.exists()
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
 
 
@@ -1257,7 +1287,7 @@ def test_the_network_a_key_was_recovered_for_is_handed_over_as_a_network_name(ri
     [capture] = made.captures.all()
     made.captures.mark_cracked(capture.key, "made-up-key-of-the-test", ssid="Upstairs Lab")
 
-    _facts, known, not_listed = made.gather()
+    _facts, known, not_listed, _passed_over = made.gather()
 
     assert not_listed == ()
     assert sorted(known.network_names) == ["CafeWifi", "Upstairs Lab"]
