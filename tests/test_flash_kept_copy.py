@@ -641,6 +641,22 @@ def test_a_boot_file_that_is_not_kept_writes_nothing(monkeypatch):
     assert esptool.handed == []
 
 
+def test_a_boot_file_kept_from_another_address_writes_nothing(monkeypatch):
+    marauder_was_flashed_once(monkeypatch)
+    meta = Path(downloads.folder(), KEPT_BOOT["0x8000"] + ".meta")
+    meta.write_text(meta.read_text().replace(
+        "address=https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/",
+        "address=https://raw.githubusercontent.com/someone/another-firmware/"))
+    serve(monkeypatch, {MARAUDER_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, _said = flash("Marauder", "marauder")
+
+    assert outcome.message == (f"Nothing was written. {NO_NETWORK} {CHECK} No copy of "
+                               f"{KEPT_BOOT['0x8000']} is kept on this computer.")
+    assert esptool.handed == []
+
+
 @pytest.mark.parametrize("branch", ["master", "main"])
 def test_a_boot_file_whose_bytes_changed_writes_nothing(monkeypatch, branch):
     marauder_was_flashed_once(monkeypatch, branch)

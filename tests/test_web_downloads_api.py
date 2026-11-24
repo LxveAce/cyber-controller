@@ -232,6 +232,17 @@ def test_a_name_the_system_reads_otherwise_deletes_nothing(name):
         "every name it sends")
 
 
+@pytest.mark.parametrize("name", ["no-record.bin", "0123456789abcdef.part"])
+def test_the_store_deletes_no_file_that_is_no_kept_download(name):
+    """The store's own delete holds to what a kept download is, whoever calls it."""
+    kept("0123456789abcdef.part")
+    Path(downloads.folder(), "no-record.bin").write_bytes(b"x")
+    before = in_the_store()
+
+    assert downloads.delete(name) is False
+    assert in_the_store() == before
+
+
 def test_a_download_that_is_gone_when_it_is_deleted_is_no_kept_download(monkeypatch):
     kept("fw.bin")
     rig = Rig()
