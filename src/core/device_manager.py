@@ -894,15 +894,13 @@ class DeviceManager:
     def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
                  deliver: Callable[[Any, Device | None], bool]) -> None:
         """Run *deliver* with the live connection of *port* and its device, admitted by
-        :meth:`_admitted`. *deliver* gives whether the device's driver has a text command
-        channel to write to.
+        :meth:`_admitted`, which refuses a port with no connection. *deliver* gives whether the
+        device's driver has a text command channel to write to.
 
         Raises:
             SendRefused: No live connection, not admitted, or no text command channel.
         """
         conn = self.get_connection(port)
-        if conn is None:
-            raise SendRefused(f"No active connection on {port}")
         dev = self.get_device(port)
         if not self._admitted(port, conn, origin, lambda: deliver(conn, dev), bound):
             raise SendRefused(f"The device on {port} has no text command channel.")

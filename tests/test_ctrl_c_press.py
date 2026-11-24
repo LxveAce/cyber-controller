@@ -177,6 +177,10 @@ def closed(bench):
     return PERSON, None, [board]
 
 
+def never_connected(_bench):
+    return PERSON, None, []
+
+
 def with_its_link_down(bench):
     board = bench.plug()
     board.disconnect()
@@ -205,6 +209,7 @@ REFUSED = {
                               "COM3 is not the connection this was started on. "
                               "Nothing was sent."),
     "closed": (closed, SendRefused, "No active connection on COM3"),
+    "never connected": (never_connected, SendRefused, "No active connection on COM3"),
     "with its link down": (with_its_link_down, SendRefused, "No active connection on COM3"),
     "a stream device": (a_board_running("meshtastic"), SendRefused, NO_TEXT_CHANNEL),
     "a control-map device": (a_board_running("bluejammer"), SendRefused, NO_TEXT_CHANNEL),
