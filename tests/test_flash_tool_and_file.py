@@ -758,11 +758,39 @@ def test_a_realtek_bundle_file_that_is_not_the_pinned_one_wrote_nothing(rig, mon
     assert realtek.flashed == []
 
 
-def test_an_sd_image_is_never_written_from_here_and_says_so(rig):
-    outcome = rig.flash("sd", name="Pwnagotchi")
+SHIPPED = os.path.join(os.path.dirname(flash_core.__file__), "..", "config", "profiles")
+NO_SD_WRITER = "Nothing was written. Writing SD card images is not available in the workspace yet."
+NO_IMAGE = ("Nothing was written. The app has no single image of this firmware to write, so "
+            "there is nothing to flash.")
 
-    assert outcome.ok is False and outcome.wrote is False
-    assert "flash_sd_image" in outcome.message and rig.said == [outcome.message]
+
+def the_sd_writer_fails_the_test(monkeypatch):
+    from src.core.backends import sd_backend
+
+    for name in ("flash_sd", "discover_images"):
+        monkeypatch.setattr(sd_backend, name,
+                            lambda *_a, _name=name, **_k: pytest.fail(f"{_name} was called"))
+    for name in ("flash_sd_image", "discover_sd_images"):
+        monkeypatch.setattr(FlashEngine, name,
+                            lambda *_a, _name=name, **_k: pytest.fail(f"{_name} was called"))
+
+
+@pytest.mark.parametrize("file, words", [("pwnagotchi.json", NO_SD_WRITER),
+                                         ("kali_arm.json", NO_IMAGE),
+                                         ("raspyjack.json", NO_IMAGE)])
+def test_an_sd_firmware_says_the_sentence_of_its_row_and_starts_nothing(rig, monkeypatch, file,
+                                                                        words):
+    from src.core import flash_badges
+
+    the_sd_writer_fails_the_test(monkeypatch)
+    profile = FirmwareProfile.from_file(os.path.join(SHIPPED, file))
+
+    outcome = FlashEngine().flash_outcome(PORT, profile, lambda _pct, msg: rig.said.append(msg))
+
+    assert outcome == refused(words) and rig.said == [words] and rig.nothing_happened()
+    row = next(row for row in flash_badges.rows(lambda _backend: True) if row.id == profile.id)
+    assert words == "Nothing was written. " + row.reason
+    assert not any(word in words for word in ("flash_sd_image", "[sd]", "—"))
 
 
 def the_adb_install_fails_the_test(monkeypatch):
@@ -1270,14 +1298,16 @@ def test_a_realtek_tool_that_stopped_by_an_error_of_its_own_does_not_say_whether
 
 # -- an SD image, named ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("profile, named", [
-    ({"name": "Pwnagotchi", "id": "pwn"}, "Pwnagotchi"), ({"id": "pwn"}, "pwn"), ({}, "SD image")],
-    ids=["a name", "an id only", "neither"])
-def test_an_sd_image_is_named_by_its_name_or_its_id_or_neither(rig, profile, named):
-    outcome = rig.flash("sd", **profile)
+@pytest.mark.parametrize("backend", ["sd", "sd-image"])
+@pytest.mark.parametrize("profile, words", [
+    ({"name": "Pwnagotchi", "id": "pwn"}, NO_SD_WRITER), ({}, NO_SD_WRITER),
+    ({"id": "Kali-ARM"}, NO_IMAGE), ({"id": "RASPYJACK"}, NO_IMAGE)],
+    ids=["another firmware", "no id", "kali arm in capitals", "raspyjack in capitals"])
+def test_an_sd_image_is_said_by_its_id_whatever_its_case_and_its_dash(rig, monkeypatch, backend,
+                                                                      profile, words):
+    the_sd_writer_fails_the_test(monkeypatch)
 
-    assert outcome.wrote is False
-    assert outcome.message.startswith(f"[sd] '{named}' is a Raspberry-Pi SD image")
+    assert rig.flash(backend, **profile) == refused(words)
 
 
 # -- a program that could not be started ----------------------------------------------------------

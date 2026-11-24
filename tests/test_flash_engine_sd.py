@@ -98,9 +98,7 @@ def test_discover_sd_images_delegates(monkeypatch):
     assert "[sd] querying..." in lines
 
 
-def test_sd_registry_handler_is_honest_and_points_to_real_method(monkeypatch):
-    # The serial dispatch handler for backend:"sd" must NOT claim a flow that doesn't exist; it must
-    # point at the real, wired entry point (flash_sd_image) — and never report success or write.
+def test_the_sd_handler_writes_nothing_and_says_so_in_plain_words(monkeypatch):
     def must_not_write(*a, **k):
         raise AssertionError("the serial SD handler must never attempt a destructive write")
 
@@ -110,9 +108,8 @@ def test_sd_registry_handler_is_honest_and_points_to_real_method(monkeypatch):
     prof = FirmwareProfile(name="Pwnagotchi", id="pwnagotchi", backend="sd")
     outcome = FlashEngine()._flash_sd("COM5", prof, lambda pct, msg: lines.append(msg))
     assert outcome.ok is False and outcome.wrote is False
-    blob = " ".join(lines)
-    assert "flash_sd_image" in blob            # references the REAL entry point
-    assert "SD flow which calls" not in blob   # the old nonexistent-flow wording is gone
+    assert lines == ["Nothing was written. Writing SD card images is not available in the "
+                     "workspace yet."]
 
 
 def test_sd_backends_registered():

@@ -2133,19 +2133,15 @@ class FlashEngine:
     def _flash_sd(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
     ) -> FlashOutcome:
-        # SD images (Pwnagotchi / RaspyJack / Kali ARM) are NOT serial-flashable: the serial Flash
-        # path only carries a `port`, while SD imaging needs an explicit removable target drive +
-        # confirmation (the whole drive is erased). The real, device-driven flow is
-        # :meth:`flash_sd_image` (fed by :meth:`discover_sd_images`). This handler only produces an
-        # accurate message if such a profile ever reaches the serial dispatcher; it never writes.
-        label = profile.name or profile.id or "SD image"
-        return self._refused(progress, (
-            f"[sd] '{label}' is a Raspberry-Pi SD image, not a serial-flashable firmware — the "
-            "serial Flash path only has a port. SD imaging needs an explicit removable target "
-            "drive + confirmation. Pick an asset with FlashEngine.discover_sd_images(profile_id), "
-            "then write it with FlashEngine.flash_sd_image(profile_id, asset, device, "
-            "confirmed=True) — the same removable-only, verified writer the OS/USB imaging "
-            "flow uses."))
+        """Write nothing, and say what the firmware list says of the row. An SD image needs a
+        removable drive chosen and confirmed, which a flash does not carry: :meth:`flash_sd_image`
+        is that writer."""
+        from src.core import flash_badges
+
+        # The list knows a firmware with no image by its id in small letters, with "_" for "-".
+        no_image = profile.id.replace("-", "_").lower() in flash_badges.NO_FLASHABLE_IMAGE
+        return self._refused(progress, "Nothing was written. " + (
+            flash_badges.NO_IMAGE if no_image else flash_badges.SD_CARD))
 
     def discover_sd_images(
         self, profile_id: str, progress_callback: ProgressCallback | None = None
