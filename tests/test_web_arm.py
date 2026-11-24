@@ -1420,6 +1420,33 @@ def test_each_attack_the_board_asks_its_gate_about_is_said_to_be_refused(ws, wai
     assert body["label"].endswith("It refuses this command until it is armed.")
 
 
+@pytest.mark.parametrize("command", ['evilportal "stop"', 'evilportal "creds"', 'badble "stop"',
+                                     'badble "status"', 'evilportal "templates"'])
+def test_a_quoted_stop_listing_or_status_is_never_said_to_be_refused(ws, waits, command):
+    # The board takes a quoted word without its quotes (lxveos_cli.c:2036-2038), and runs these
+    # unarmed (:1965-1993, :2048-2057).
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    body = ws.post("/api/command", {"port": "COM7", "command": command}).get_json()
+
+    assert not body["label"].endswith(REFUSES)
+    assert body["label"].endswith("The app has not read that the board holds this command to "
+                                  "its arm gate, so it may transmit.")
+
+
+def test_a_line_the_app_cannot_split_as_the_board_does_may_transmit(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "status")
+
+    body = ws.post("/api/command", {"port": "COM7", "command": 'evilportal "Free WiFi'}
+                   ).get_json()
+
+    assert body["label"].endswith("so it may transmit.")
+
+
 @pytest.mark.parametrize("state", ["safe", "pending", "?"])
 def test_no_sentence_of_the_label_carries_the_firmware_s_word(ws, state):
     ws.lxveos()

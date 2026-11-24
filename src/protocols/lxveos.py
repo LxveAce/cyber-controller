@@ -117,6 +117,47 @@ QUIET_S = 1.0
 PRINTS_FROM_AIR = frozenset({_PORTAL, _KARMA})
 
 
+def console_words(line: str) -> list[str] | None:
+    """The words of *line* as the board's console splits them (esp_console_split_argv, as
+    ESP-IDF's esp_console.h documents it): at spaces; a word in double quotes keeps its spaces
+    and loses its quotes; a backslash before a backslash, a quote or a space stands for that
+    character. None for a line that documentation does not say how it splits: a quote left
+    open, a quote inside a word, any other backslash."""
+    words: list[str] = []
+    word: str | None = None
+    quoted = False
+    at = 0
+    while at < len(line):
+        char = line[at]
+        if char == "\\":
+            if line[at + 1:at + 2] not in ("\\", '"', " "):
+                return None
+            word = (word or "") + line[at + 1]
+            at += 2
+            continue
+        if quoted and char == '"':
+            if line[at + 1:at + 2] not in ("", " "):
+                return None
+            words.append(word)
+            word, quoted = None, False
+        elif quoted:
+            word += char
+        elif char == '"':
+            if word is not None:
+                return None
+            word, quoted = "", True
+        elif char == " ":
+            if word is not None:
+                words.append(word)
+            word = None
+        else:
+            word = (word or "") + char
+        at += 1
+    if quoted:
+        return None
+    return words if word is None else words + [word]
+
+
 @dataclass(frozen=True)
 class _Asked:
     """A line the app sent that asks the board something: its gate, or a stop."""
@@ -275,7 +316,7 @@ class LxveOSProtocol(BaseProtocol):
     def note_command(self, command: str) -> None:
         """The app is about to write *command* to the board. Called before the write: the
         answer can be read before the write returns."""
-        words = command.split()
+        words = console_words(command) or []
         gate = bool(words) and words[0] in _ASKS_THE_GATE
         stops = frozenset(_STOPS.get(tuple(words[:2]), ()))
         now = time.monotonic()

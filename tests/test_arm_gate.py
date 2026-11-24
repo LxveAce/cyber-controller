@@ -360,6 +360,19 @@ def test_which_command_the_board_asks_its_gate_about(command, holds):
     assert arm_gate.gate_holds(command) is holds
 
 
+# esp_console takes a quoted word without its quotes (lxveos_cli.c:2036-2038), and a backslash
+# before a backslash, a quote or a space stands for it (esp_console.h, esp_console_split_argv).
+@pytest.mark.parametrize("command, holds", [
+    ('evilportal "stop"', False), ('evilportal "creds"', False), ('evilportal "templates"', False),
+    ('evilportal "template" corp', False), ('"evilportal" stop', False), ('badble "stop"', False),
+    ('badble "status"', False), ('"badble"  "stop"', False), ("evilportal  stop", False),
+    ('"evilportal" karma', True), ('evilportal "Free WiFi"', True), ('evilportal \\"stop\\"', True),
+    ("evilportal st\\op", False), ('evilportal "stop', False), ('evilportal st"op"', False),
+    ('evilportal "st"op', False), ("evilportal stop\\", False)])
+def test_the_board_s_gate_is_read_from_the_words_as_its_console_splits_them(command, holds):
+    assert arm_gate.gate_holds(command) is holds
+
+
 def test_an_attack_to_a_board_armed_within_its_2_minutes_adds_nothing():
     dev = _board("armed", 100.0)
     assert arm_gate.before_attack(dev, "evilportal X", now=219.9) == ""

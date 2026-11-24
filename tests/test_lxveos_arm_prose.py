@@ -440,6 +440,37 @@ def test_a_stop_that_was_not_written_after_all_is_not_among_the_stops():
     assert _answer(parser, DISARMED) == {}
 
 
+# esp_console.h (ESP-IDF), esp_console_split_argv, the three lines its documentation splits.
+@pytest.mark.parametrize("line, words", [
+    ("abc def 1 20 .3", ["abc", "def", "1", "20", ".3"]),
+    ('abc "123 456" def', ["abc", "123 456", "def"]),
+    ('a\\ b\\\\c\\"', ['a b\\c"']),
+    ('evilportal "stop"', ["evilportal", "stop"]), ("  disarm  ", ["disarm"]), ('""', [""]),
+    ("", [])])
+def test_a_line_is_split_as_the_board_s_console_splits_it(line, words):
+    assert lxveos.console_words(line) == words
+
+
+@pytest.mark.parametrize("line", ['evilportal "stop', 'evilportal st"op"', 'evilportal "st"op',
+                                  "evilportal st\\op", "disarm\\"])
+def test_a_line_the_documentation_does_not_say_how_to_split_is_not_read(line):
+    assert lxveos.console_words(line) is None
+
+
+def test_a_quoted_stop_is_the_app_s_stop():
+    parser = LxveOSProtocol()
+    parser.note_command('evilportal "stop"')
+    parser.note_command('"arm" status')
+    assert _answer(parser, ASKED.format("safe")) == {
+        "stopped": ["the evil portal", "the karma access point"]}
+
+
+def test_a_line_the_app_cannot_split_asks_nothing():
+    parser = LxveOSProtocol()
+    parser.note_command('"disarm')
+    assert _answer(parser, DISARMED) == "unasked"
+
+
 def test_a_line_about_something_else_carries_no_answer():
     parser = LxveOSProtocol()
     parser.note_command("arm status")
