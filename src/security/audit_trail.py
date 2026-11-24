@@ -21,7 +21,7 @@ kept in memory for the run. The first record written once there is room
 again comes after one that says how many were not written, and between which times. Room comes
 back when a person deletes the oldest older file (:meth:`AuditTrail.delete_oldest`) or clears
 the log. A record whose way the system refuses, as it refuses a file that another program
-holds, is counted the same way (:attr:`AuditTrail.held`).
+holds, is counted the same way (:attr:`AuditTrail.refusal`).
 
 A refusal that a client with no session can cause is recorded through :meth:`record_repeat`: the
 first at once, and the ones that follow within a minute as a count. A flood costs a line a minute.
@@ -33,10 +33,12 @@ trail, so :meth:`AuditTrail.holds_older_records` can say whether such records ar
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from contextlib import closing
@@ -149,7 +151,12 @@ def _fit(details: dict[str, Any]) -> dict[str, Any]:
 
 #: What a full log counted and did not write: how many records, and the times of the first and
 #: of the last of them. It is also the details of the record that says so once there is room.
-NotWritten = TypedDict("NotWritten", {"records": int, "from": str, "to": str})
+#: Each is None in :data:`UNKNOWN`.
+NotWritten = TypedDict("NotWritten", {"records": int | None, "from": str | None,
+                                      "to": str | None})
+#: The count when an earlier count could not be read: records were not written, and how many is
+#: not known. One more record not written leaves it so.
+UNKNOWN: NotWritten = {"records": None, "from": None, "to": None}
 
 
 def _count_in(data: bytes) -> NotWritten | None:
@@ -158,6 +165,8 @@ def _count_in(data: bytes) -> NotWritten | None:
         counted = json.loads(data)
     except ValueError:
         return None
+    if counted == UNKNOWN:
+        return UNKNOWN
     if (type(counted) is not dict or type(counted.get("records")) is not int
             or counted["records"] < 1 or type(counted.get("from")) is not str
             or type(counted.get("to")) is not str):
@@ -169,7 +178,32 @@ def _one_more(counted: NotWritten | None, at: str) -> NotWritten:
     """The count with one more record, not written at *at*."""
     if counted is None:
         return {"records": 1, "from": at, "to": at}
+    if counted["records"] is None:
+        return UNKNOWN
     return {"records": counted["records"] + 1, "from": counted["from"], "to": at}
+
+
+#: What the system gives when it refuses a call because another program holds the file: on
+#: Windows its own numbers for a sharing and for a lock violation, elsewhere the errno a sharing
+#: violation becomes. An open, a read or a write on Windows goes through the C runtime, which
+#: gives no number of Windows's: what it refuses is not known to be held.
+_HELD_ON_WINDOWS = (32, 33)
+
+
+def _a_hold(refused: OSError) -> bool:
+    """Whether the system refused because another program holds the file."""
+    if sys.platform == "win32":
+        return refused.winerror in _HELD_ON_WINDOWS
+    return refused.errno == errno.EBUSY
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why the last record the log tried was not written: whether another program held a file
+    of the log, and what the system said."""
+
+    held: bool
+    said: str
 
 
 #: A file of the log: its name, its size, the times of its first and of its last record, and the
@@ -270,7 +304,7 @@ class AuditTrail:
         # The count's file holds a count that stands in the log, and that the system did not let
         # go: it is not written again.
         self._stale = False
-        self._held = False
+        self._refusal: Refusal | None = None
         self._repeats: dict[tuple[str, str], list] = {}
         if self._persist_path is not None:
             self._init_persistence()
@@ -459,11 +493,12 @@ class AuditTrail:
             return size >= self._max_bytes and self._older(self._kept_files).exists()
 
     @property
-    def held(self) -> bool:
-        """Whether the last record was not written because the system refused a call on its
-        way, as it does to a file of the log that another program holds."""
+    def refusal(self) -> Refusal | None:
+        """Why the system did not let the last record be written, or None when that record was
+        written or counted because the log was full. It is said of that record: whether it
+        holds now is known only once the next record is tried."""
         with self._lock:
-            return self._held
+            return self._refusal
 
     def described_files(self) -> list[LogFile]:
         """Each file of the log, oldest first, with its size, the times of its first and of its
@@ -490,8 +525,8 @@ class AuditTrail:
         return self._persist_path.with_name(self._persist_path.name + ".unwritten")
 
     def not_written(self) -> NotWritten | None:
-        """What the log counted while it was full and did not write. None when it counted
-        nothing."""
+        """What the log counted and did not write. None when it counted nothing, and
+        :data:`UNKNOWN` when its count is there and cannot be read."""
         with self._lock:
             if self._persist_path is None or self._unwritten is not None:
                 return self._unwritten
@@ -508,6 +543,8 @@ class AuditTrail:
             if counted is None:
                 log.warning("The count of records not written could not be read")
                 log.debug("The count of records not written is in %s", path)
+                # A folder where the file should be holds no count (see _drop_count).
+                return None if os.path.isdir(path) else UNKNOWN
             return counted
 
     def count_not_on_disk(self) -> str | None:
@@ -569,7 +606,7 @@ class AuditTrail:
         same."""
         details = _fit(details or {})
         with self._lock:
-            self._held = False
+            self._refusal = None
             if self._persist_path is None:
                 return self._put(action, details)
             try:
@@ -583,10 +620,10 @@ class AuditTrail:
                             if torn:    # another process died in the middle of its append
                                 self._mend_torn_tail(path)
                         return self._put(action, details)
-                    except OSError:
+                    except OSError as refused:
                         # Each call before the refused one left the files as they were, or
                         # made a whole change of them: this record stands in none.
-                        self._held = True
+                        self._refusal = Refusal(_a_hold(refused), refused.strerror)
                         return self._count(action, details, self.not_written())
             except Exception:
                 log.exception("Failed to append audit entry to %s", self._persist_path)
