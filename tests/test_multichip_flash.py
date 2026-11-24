@@ -8,8 +8,6 @@ esp32_div, ghost_esp, ...) had the same defect.
 
 from __future__ import annotations
 
-import types
-
 import pytest
 
 profile_loader = pytest.importorskip("src.core.profile_loader")
@@ -78,7 +76,7 @@ def test_list_variants_multichip_unions_all_board_chips(monkeypatch):
             }.get(chip, [])
 
     monkeypatch.setattr(flash_engine.flash_core, "get_profile", lambda cid: FakeCore())
-    prof = types.SimpleNamespace(
+    prof = FirmwareProfile(
         name="Marauder",
         core_id="marauder",  # any id present in flash_core.PROFILES
         chip="auto",
@@ -97,7 +95,7 @@ def test_a_build_whose_name_no_file_is_kept_under_is_listed_with_no_kept_copy(mo
             return [{"name": "../img.bin", "url": "u1"}, {"name": "C:img.bin", "url": "u2"}]
 
     monkeypatch.setattr(flash_engine.flash_core, "get_profile", lambda cid: FakeCore())
-    prof = types.SimpleNamespace(name="Marauder", core_id="marauder", chip="esp32", boards=[])
+    prof = FirmwareProfile(name="Marauder", core_id="marauder", chip="esp32", boards=[])
 
     listed = flash_engine.FlashEngine().builds_of(prof)
 
