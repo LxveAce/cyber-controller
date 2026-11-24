@@ -287,6 +287,12 @@ def _launches(cli: str) -> bool:
         return False
 
 
+def can_provision() -> bool:
+    """Whether :func:`provision_qflipper` can fetch qFlipper on this computer. The portable bundle
+    it fetches is for Windows only."""
+    return os.name == "nt"
+
+
 def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[str] = None,
                        timeout: float = 240.0) -> str:
     """Return the installed qFlipper-cli path. Only call this after the user consented to the
@@ -295,7 +301,7 @@ def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[st
     remove the partial tree and raise.
     """
     log: Line = on_line or (lambda *_a: None)
-    if os.name != "nt":
+    if not can_provision():
         raise RuntimeError(
             "CC auto-provisions qFlipper only on Windows (the portable bundle is windows/amd64). "
             "Install qFlipper from https://flipperzero.one/update and CC will find it on PATH.")
