@@ -22,7 +22,7 @@ from src.core import device_manager as dm_module
 from src.core import handshake, serial_handler
 from src.core.device_manager import DeviceManager, Origin, SendRefused
 from src.core.handshake import probe_device
-from src.models.device import BoardType, Device
+from src.models.device import BoardType, Device, Protocol
 from src.protocols.flipper import is_cli_welcome
 from tests.test_port_identity import Board
 from tests.test_serial_dtr import RecordingSerial
@@ -168,6 +168,89 @@ NAMES = [
 ]
 
 
+@pytest.mark.parametrize("line", [WHITE + WELCOME, WELCOME], ids=["from 1.3", "1.2.0"])
+def test_the_welcome_as_the_firmware_prints_it(line):
+    assert is_cli_welcome(line)
+
+
+@pytest.mark.parametrize("line", NAMES + [
+    "",
+    "Welcome to Flipper Zero",
+    " " + WELCOME,
+    WELCOME.lower(),
+    GREEN + "nfc" + RESET + WELCOME,
+    "Firmware version: dev 1.5.1 (e459e2d9 built on 20-11-2026)",
+])
+def test_no_other_line_is_the_welcome(line):
+    assert not is_cli_welcome(line)
+
+
+class Lines:
+    """A connection whose write prints the drawing at once, as a Flipper's first lines come."""
+
+    def __init__(self) -> None:
+        self.wire: list[str] = []
+        self._cbs: list = []
+
+    def on_line(self, cb) -> None:
+        self._cbs.append(cb)
+
+    def remove_line_callback(self, cb) -> None:
+        self._cbs.remove(cb)
+
+    def emit(self, line: str) -> None:
+        for cb in list(self._cbs):
+            cb(line)
+
+    def write(self, text: str) -> None:
+        self.wire.append(text)
+        for line in DRAWING:
+            self.emit(line)
+
+
+def welcome_after_pauses(monkeypatch, conn: Lines, count: int) -> None:
+    """Hand the probe its pauses: the welcome comes in the *count*-th. A probe that pauses again
+    once it came fails at once, instead of waiting out its time."""
+    pauses = []
+    sleep, probing = handshake.time.sleep, threading.current_thread()
+
+    def pause(seconds):
+        if threading.current_thread() is not probing:
+            return sleep(seconds)
+        assert len(pauses) < count, "the probe waited on after the welcome came"
+        pauses.append(seconds)
+        if len(pauses) == count:
+            conn.emit(WHITE + WELCOME)
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
+
+
+def ask_as_a_flipper(conn: Lines, admitted=lambda put: put()):
+    return probe_device(conn, Device(port="COM7"), admitted=admitted, timeout=60,
+                        expect=("flipper", is_cli_welcome))
+
+
+def test_the_probe_waits_for_the_welcome_and_not_for_a_pause_after_the_drawing(monkeypatch):
+    conn = Lines()
+    welcome_after_pauses(monkeypatch, conn, 3)
+    result = ask_as_a_flipper(conn)
+    assert result.identified and result.firmware == "flipper"
+    assert conn.wire == ["help"]
+
+
+def test_a_welcome_from_before_the_question_does_not_end_the_wait(monkeypatch):
+    conn = Lines()
+    welcome_after_pauses(monkeypatch, conn, 2)
+
+    def admitted(put):
+        conn.emit(WHITE + WELCOME)  # printed before this question was asked
+        return put()
+
+    result = ask_as_a_flipper(conn, admitted)
+    assert result.identified
+    assert result.lines.count(WHITE + WELCOME) == 2
+
+
 class Noting(Board):
     """A connection that answers ``help`` with *lines* at once, and notes the DTR line set on it
     and the line end of each write."""
@@ -282,9 +365,27 @@ def test_a_firmware_identify_names_moves_the_line_and_the_line_end(monkeypatch):
 
     assert result.identified and result.firmware == "marauder"
     assert dm.get_device("COM7").firmware == "marauder"
+    assert dm.get_device("COM7").firmware_forced is False
     assert board.ends == ["\r", "\r"]
     assert board.lines_set == [False] and board.line_ending == "\n"
     assert told == [("marauder", [False], "\n")]
+
+
+def test_a_firmware_identify_names_is_told_when_nothing_else_about_the_board_changed(
+        monkeypatch):
+    # A link the app did not open over a serial port of its own, whose health, banner and
+    # protocol are already what the probe finds: its firmware is all that changes.
+    board = Board(answers={"help": MARAUDER_HELP})
+    board.connect()
+    dm = DeviceManager(identify_on_connect=lambda: False)
+    dm.attach_connection(Device(port="COM7", health="alive", fw_banner=MARAUDER_HELP[0],
+                                protocol=Protocol.MARAUDER), board)
+    told = []
+    dm.on_device_changed(lambda dev: told.append(dev.firmware))
+
+    result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert result.identified and told == ["marauder"]
 
 
 def test_a_firmware_set_on_a_flippers_usb_identity_is_asked_as_that_firmware(
@@ -320,61 +421,3 @@ def test_a_probe_that_may_not_write_raises_no_line(monkeypatch, unplug):
     assert port.events == []
 
 
-@pytest.mark.parametrize("line", [WHITE + WELCOME, WELCOME], ids=["from 1.3", "1.2.0"])
-def test_the_welcome_as_the_firmware_prints_it(line):
-    assert is_cli_welcome(line)
-
-
-@pytest.mark.parametrize("line", NAMES + [
-    "",
-    "Welcome to Flipper Zero",
-    " " + WELCOME,
-    WELCOME.lower(),
-    GREEN + "nfc" + RESET + WELCOME,
-    "Firmware version: dev 1.5.1 (e459e2d9 built on 20-11-2026)",
-])
-def test_no_other_line_is_the_welcome(line):
-    assert not is_cli_welcome(line)
-
-
-class Lines:
-    """A connection whose write prints the drawing at once, as a Flipper's first lines come."""
-
-    def __init__(self) -> None:
-        self.wire: list[str] = []
-        self._cbs: list = []
-
-    def on_line(self, cb) -> None:
-        self._cbs.append(cb)
-
-    def remove_line_callback(self, cb) -> None:
-        self._cbs.remove(cb)
-
-    def emit(self, line: str) -> None:
-        for cb in list(self._cbs):
-            cb(line)
-
-    def write(self, text: str) -> None:
-        self.wire.append(text)
-        for line in DRAWING:
-            self.emit(line)
-
-
-def test_the_probe_waits_for_the_welcome_and_not_for_a_pause_after_the_drawing(monkeypatch):
-    conn = Lines()
-    pauses = []
-    sleep, probing = handshake.time.sleep, threading.current_thread()
-
-    def pause(seconds):
-        # The welcome comes after two pauses in which nothing came.
-        if threading.current_thread() is not probing:
-            return sleep(seconds)
-        pauses.append(seconds)
-        if len(pauses) == 3:
-            conn.emit(WHITE + WELCOME)
-
-    monkeypatch.setattr(handshake.time, "sleep", pause)
-    result = probe_device(conn, Device(port="COM7"), admitted=lambda put: put(), timeout=60,
-                          expect=("flipper", is_cli_welcome))
-    assert result.identified and result.firmware == "flipper"
-    assert conn.wire == ["help"]
