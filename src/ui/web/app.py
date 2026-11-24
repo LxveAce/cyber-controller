@@ -630,6 +630,17 @@ def create_app(
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
         firmware_of=lambda port: _firmware_of(port))
 
+    # One intent to every capable board, each sent its own firmware's lines.
+    from src.ui.web import broadcast_api
+    broadcast_api.register(
+        app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
+        requires_csrf=requires_csrf, body=lambda: _json_body(), audit_command=_audit_command,
+        limited=lambda: not cmd_limiter.allow(_client_ip()),
+        known_port=lambda port: _known_port(port),
+        load_settings=lambda: app_settings.load_settings(),
+        confirmed=lambda data: _confirmed(data),
+        confirm_body=lambda danger, text, error: _confirm_body(danger, text, error))
+
     from src.core import mesh_messages
 
     # One message list for the app. It hears the hub's decoded text until the app closes.
