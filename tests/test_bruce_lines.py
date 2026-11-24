@@ -9,6 +9,7 @@ prints.
 from __future__ import annotations
 
 from src.core.cross_comm import EventBus, TargetPool
+from src.core.handshake import detect_firmware
 from src.core.target_ingest import TargetIngestor
 from src.protocols import get_protocol
 from src.protocols.bruce import BruceProtocol
@@ -192,3 +193,52 @@ def test_the_result_the_firmware_prints_is_read_with_its_line_end_or_the_prompt_
 def test_a_result_that_is_neither_true_nor_false_is_plain_output():
     for line in ("[CLI] Result: MAYBE", "[CLI] Result:", "[CLI] Result: true"):
         assert BruceProtocol().parse_line(line).event_type == "info", line
+
+
+# Bruce is claimed only by a line that begins with its words
+
+def test_the_lines_bruce_prints_about_itself_claim_bruce():
+    parser = BruceProtocol()
+    for line in ("Bruce v1.17", "Bruce v1.17\r\n", "# Bruce v1.17", "[CLI] Result: TRUE",
+                 "[CLI] Result: FALSE", "# [CLI] Result: FALSE"):
+        assert parser.identify(line), line
+
+
+def test_a_word_inside_a_line_claims_nothing():
+    parser = BruceProtocol()
+    for line in (
+        "Wifi: connected",
+        "Bruce",
+        "Bruce is here",
+        "bruce v1.17",
+        # karma_attack.cpp prints the probe's name in its line
+        "[TIER-1] Launching background portal for Bruce",
+        "[3] SSID: Bruce,",
+        "x Bruce v1.17",
+        "# x Bruce v1.17",
+        "# # Bruce v1.17",
+        "x [CLI] Result: TRUE",
+        "[CLI] Result: TRUE and more",
+        "[CLI] Result: MAYBE",
+    ):
+        assert not parser.identify(line), line
+
+
+# Each firmware that prints the names of networks, with a network named Bruce in its row
+_ROWS_WITH_THE_NAME = {
+    "marauder": "-40 Ch: 1 02:00:00:aa:bb:0a ESSID: Bruce 11 04",
+    "ghost-esp": "[3] SSID: Bruce,",
+    "bw16": "3: Bruce (CH 6, RSSI -40)",
+    "bruce": "[TIER-1] Launching background portal for Bruce",
+}
+
+
+def test_a_network_named_after_bruce_does_not_make_a_board_a_bruce_board():
+    for firmware, row in _ROWS_WITH_THE_NAME.items():
+        assert not BruceProtocol().identify(row), firmware
+        assert detect_firmware([row]) != "bruce", firmware
+
+
+def test_what_bruce_answers_to_help_still_makes_a_board_a_bruce_board():
+    assert detect_firmware(["Bruce v1.17", "", "These shell commands are defined internally."]) \
+        == "bruce"
