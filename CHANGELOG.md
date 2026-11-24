@@ -353,6 +353,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A clear of the BLE history asked for while a page of it is read waits until the page is answered, so the page's rows, cursor and status are of one run, and the next read is told the cursor is of an earlier run. A page used to carry the old run's rows with the new run's status, and could skip the first reports after the clear.
 - The answers that set the Nmap program's path in Recon and the RuView server's address say as `problem` when the settings file could not be opened and the change holds only until the app closes, as the settings routes do.
 - A crack whose capture was deleted as it started says "That capture was deleted just now, so no crack was started. Choose another capture." It used to ask you to select a captured handshake first.
+- A network's name that holds a line end no longer moves the numbers of a Marauder board's list. One such byte gave every network after it a number one off from the board's, so Deauth AP, Probe Flood or Evil Portal could mark the network listed next to the one you chose. At that sign, at a network printed twice in one list and at an `add -a` or `load -a` you sent, the app drops every number of the list and gives none until the next `scanall`.
+- The parser no longer makes a capture or a file path from a line Marauder never prints. It read "Handshake captured", "EAPOL found" and "PCAP saved to" from any line of a Marauder board, so a network's name could put a handshake that was never captured in the crack list, or a path the app then looked up on this computer.
 
 ## [2.0.1] — 2026-09-04
 
