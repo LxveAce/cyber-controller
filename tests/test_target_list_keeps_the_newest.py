@@ -207,6 +207,38 @@ def test_a_clear_empties_the_list(full):
     assert heard.of("target.cleared") == [{"count": LIMIT}]
 
 
+def test_a_clear_sets_the_count_of_targets_that_went_to_nothing(full):
+    pool, _ = full
+    pool.add(_ap(LIMIT))
+    pool.add(_ap(LIMIT + 1))
+
+    pool.clear()
+
+    assert pool.state()["dropped"] == 0
+
+
+def test_after_a_clear_the_first_target_to_go_is_said_again(full, caplog):
+    pool, _ = full
+    caplog.set_level("INFO", logger=cross_comm.__name__)
+    pool.add(_ap(LIMIT))
+
+    pool.clear()
+    for n in range(LIMIT + 2):
+        pool.add(_ap(100 + n))
+
+    assert _said(caplog) == [cross_comm.TARGETS_FULL.format(LIMIT)] * 2
+    assert pool.state()["dropped"] == 2
+
+
+def test_a_target_a_person_removed_is_not_counted_as_gone(full):
+    pool, _ = full
+
+    pool.remove(_ap(0).key)
+    pool.add(_ap(LIMIT))
+
+    assert pool.state() == {"count": LIMIT, "limit": LIMIT, "dropped": 0, "full": True}
+
+
 def test_nothing_removes_a_target_by_its_age():
     source = Path(cross_comm.__file__).resolve().parents[1]
     callers = [str(path.relative_to(source)) for path in source.rglob("*.py")

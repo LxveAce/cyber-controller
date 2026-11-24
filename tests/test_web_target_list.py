@@ -166,6 +166,18 @@ def test_a_key_with_a_slash_in_it_is_removed():
     assert rig.pool.count == 0
 
 
+def test_after_a_clear_the_state_has_no_words(small):
+    rig = Rig()
+    _fill(rig.pool)
+    rig.pool.add(_ap(LIMIT))
+
+    rig.client.post("/api/targets/clear", headers=TOKEN)
+    rig.pool.add(_ap(0))
+
+    assert rig.client.get("/api/targets/state").get_json() == {
+        "count": 1, "limit": LIMIT, "dropped": 0, "full": False}
+
+
 def test_a_removal_from_a_full_list_makes_room_for_the_next_target(small):
     rig = Rig()
     _fill(rig.pool)

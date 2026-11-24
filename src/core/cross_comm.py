@@ -200,10 +200,11 @@ class TargetPool:
         return t
 
     def clear(self) -> int:
-        """Remove all targets, return the count removed."""
+        """Remove all targets and the count of those that went, return the count removed."""
         with self._lock:
             n = len(self._targets)
             self._targets.clear()
+            self._dropped = 0
         self.bus.publish("target.cleared", {"count": n})
         return n
 
