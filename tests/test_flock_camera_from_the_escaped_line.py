@@ -11,6 +11,7 @@ import re
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
+from src.core.flock import FlockSession
 from src.protocols.flock_you import FlockYouProtocol
 
 MAC = "aa:bb:cc:11:22:33"
@@ -138,3 +139,15 @@ def test_a_device_name_of_control_bytes_stays_in_its_field():
     found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
 
     assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(MAC, name)]
+
+
+def test_the_flock_map_places_one_camera_from_the_same_lines():
+    session = FlockSession()
+    session.update_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+
+    for line in _as_the_reader_cuts(_ssid_hit(FORGED_NAME)):
+        session.observe(line, now="2026-01-01 00:00:00")
+
+    assert [(cam.mac, cam.count, cam.ssid) for cam in session.cameras.values()] == [
+        (MAC, 1, FORGED_NAME)]
+    assert [f["properties"]["mac"] for f in session.to_geojson()["features"]] == [MAC]
