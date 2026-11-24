@@ -14,6 +14,7 @@ For esptool writes the engine relies on these rules.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import json
 import logging
@@ -99,9 +100,46 @@ class FlashOutcome:
     #: How the work was stopped where its tool did not end by itself: ``STOPPED_SILENT`` when
     #: the app ended a tool that printed nothing for too long. Empty otherwise.
     stopped: str = ""
+    # Flash outcomes compare by result, regardless of which release was written.
+    #: The release of what was written, by its tag: the release of the kept copy, where it was
+    #: one. Empty where nothing was written.
+    release: str = field(default="", compare=False)
+    #: When the kept copy that was written was kept, in ISO 8601 and UTC. Empty where none was.
+    kept_copy: str = field(default="", compare=False)
+    #: Why GitHub was not asked, or gave no release, by its name in ``releases``.
+    not_asked: str = field(default="", compare=False)
+    #: Until when GitHub takes no more requests, in ISO 8601 and UTC, where it said so.
+    wait_until: str = field(default="", compare=False)
 
 
 STOPPED_SILENT = "silent"
+
+
+class _OfItsRelease:
+    """What the running flash came to know of its release, for its outcome (``_do_flash``):
+    why GitHub was not asked, for any end, and the release and the kept copy of what it
+    writes, for an end that wrote."""
+
+    def __init__(self) -> None:
+        self.not_asked: dict = {}
+        self.writes: dict = {}
+
+    def onto(self, outcome: FlashOutcome) -> FlashOutcome:
+        return replace(outcome, **self.not_asked, **(self.writes if outcome.wrote else {}))
+
+
+_OF_ITS_RELEASE: contextvars.ContextVar[Optional[_OfItsRelease]] = contextvars.ContextVar(
+    "of_its_release", default=None)
+
+
+def _noted() -> _OfItsRelease:
+    """What the running flash notes of its release. A handler that runs outside
+    ``_do_flash`` notes it where nothing reads it."""
+    return _OF_ITS_RELEASE.get() or _OfItsRelease()
+
+
+def _not_asked_by(not_asked: releases.NotAsked) -> None:
+    _noted().not_asked.update(not_asked=not_asked.why, wait_until=not_asked.wait_until)
 
 
 def _as_outcome(result) -> FlashOutcome:
@@ -1033,7 +1071,12 @@ class FlashEngine:
                             progress(0, f"Unknown backend: {profile.backend}")
                         outcome = FlashOutcome(False, wrote=False)
                     else:
-                        outcome = _as_outcome(handler(port, profile, progress))
+                        noted = _OfItsRelease()
+                        token = _OF_ITS_RELEASE.set(noted)
+                        try:
+                            outcome = noted.onto(_as_outcome(handler(port, profile, progress)))
+                        finally:
+                            _OF_ITS_RELEASE.reset(token)
                 except Exception as exc:  # never let a backend exception leak unlabelled
                     log.exception("flash failed")
                     if progress:
@@ -1131,10 +1174,13 @@ class FlashEngine:
             with releases.asking() as asked:
                 tag, assets = core.latest_release()
         except Exception as exc:
-            return self._refused(progress, _no_release(_why_no_release(exc), firmware),
-                                 chip=chip)
+            not_given = _why_no_release(exc)
+            _not_asked_by(not_given)
+            return self._refused(progress, _no_release(not_given, firmware), chip=chip)
+        _noted().writes.update(release=tag)
         not_asked = asked.not_asked
         if not_asked is not None:
+            _not_asked_by(not_asked)
             on_line(f"[release] {not_asked.fact()} The list of builds kept on this computer is "
                     "used, and nothing is downloaded.")
         variant = self._build_for_board(core, assets, chip, profile.variant, on_line, progress)
@@ -1171,6 +1217,7 @@ class FlashEngine:
                 if not_asked is None:
                     on_line(f"[error] download failed: {exc}")
                     return self._refused(progress, _not_downloaded(name, exc), chip=chip)
+                _not_asked_by(not_asked)
                 if not_asked.why not in releases.CANNOT_BE_ASKED:
                     return self._refused(progress, _no_release(not_asked, firmware), chip=chip)
                 on_line(f"[download] {not_asked.fact()} A copy kept on this computer is looked "
@@ -1186,6 +1233,8 @@ class FlashEngine:
             except flash_core.downloads.Refused as refused:
                 return self._refused(progress, str(refused), chip=chip)
             kept = taken[0]
+            _noted().writes.update(release=kept.release, kept_copy=releases.iso(
+                flash_core.downloads.kept_on(kept).timestamp()))
         #: The last word of a good end: what was written, where it is a kept copy.
         done = "" if kept is None else _flashed_a_kept_copy(name, kept, not_asked)
 
@@ -1612,8 +1661,9 @@ class FlashEngine:
                 on_line(f"[release] fetching latest {core_id} release...")
                 _tag, assets = core.latest_release()
             except Exception as exc:
-                return self._refused(
-                    progress, _no_release(_why_no_release(exc), profile.name or core_id))
+                not_given = _why_no_release(exc)
+                _not_asked_by(not_given)
+                return self._refused(progress, _no_release(not_given, profile.name or core_id))
             build = self._build_named_for(core, assets, profile, on_line, progress)
             if isinstance(build, FlashOutcome):
                 return build
@@ -2008,8 +2058,9 @@ class FlashEngine:
                 on_line(f"[rtl8720] resolving {core_id} AmebaD bundle...")
                 _tag, assets = core.latest_release()
             except Exception as exc:
-                return self._refused(
-                    progress, _no_release(_why_no_release(exc), profile.name or core_id))
+                not_given = _why_no_release(exc)
+                _not_asked_by(not_given)
+                return self._refused(progress, _no_release(not_given, profile.name or core_id))
             kept_in = os.path.join(flash_core.cache_dir(), f"{core_id}_bundle")
             os.makedirs(kept_in, exist_ok=True)
             for a in assets:
