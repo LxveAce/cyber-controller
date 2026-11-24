@@ -103,6 +103,10 @@ class SimConnection:
 
         self._print(self._ask(step))
 
+    def set_dtr(self, value: bool) -> None:
+        """The DTR line, as the device manager sets it. No simulated board reads it."""
+        self.dtr = value
+
     def power_on(self) -> None:
         """Power the board, or press its reset button. What it had still to print is never
         printed."""
