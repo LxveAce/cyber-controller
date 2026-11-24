@@ -149,6 +149,18 @@ def test_one_report_is_removed_by_its_id_and_recorded():
                                                         "observation_id": second})]
 
 
+def test_a_removal_takes_only_the_report_of_that_id():
+    rig = Rig()
+    rig.feed(12)
+    before = _ids(rig)
+
+    answer = rig.client.delete("/api/ble-observations/1", headers=TOKEN)
+
+    assert (answer.status_code, answer.get_json()) == (200, {"removed": "1"})
+    assert _ids(rig) == [report for report in before if report != "1"]
+    assert {"10", "11", "12"} <= set(_ids(rig))
+
+
 def test_a_report_the_list_does_not_hold_is_404_with_words():
     rig = Rig()
     rig.feed(1)
