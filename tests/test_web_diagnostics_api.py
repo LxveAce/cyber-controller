@@ -248,6 +248,49 @@ def test_a_secret_the_app_holds_is_taken_out_of_a_report(rig, ring, monkeypatch)
     assert got["removed"]["secret"] == len(held)
 
 
+def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):
+    made = rig()
+    made.settings["uploads"]["wigle_token"] = None
+    made.settings["uploads"]["wdgwars_token"] = " abc "
+    made.settings["ruview"]["token"] = "abcd"
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="    "))
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:02", target_type=TargetType.AP, ssid=" ab "))
+    made.targets.add(Target(mac="aa:bb:cc:dd:ee:05", target_type=TargetType.AP, ssid=" abc "))
+    made.captures.add(CaptureRecord(bssid="aa:bb:cc:dd:ee:03", ssid="", password="abc",
+                                    password_hex="  "))
+
+    _facts, known, _not_listed = made.gather()
+
+    assert sorted(known.secrets) == ["abcd", "test-pass-123"]
+    assert known.network_names == ("abc",)
+
+
+@pytest.mark.parametrize("name", ["n/a", "COM7", "Device@COM7", "ttyUSB0"])
+def test_a_device_s_name_that_is_the_system_s_word_for_none_is_not_handed_over(rig, name):
+    made = rig()
+    port = "/dev/ttyUSB0" if name == "ttyUSB0" else "COM7"
+    made.devices.add_device(Device(port=port, name=name))
+    made.devices.add_device(Device(port="COM9", name="Old board"))
+    _facts, known, _not_listed = made.gather()
+    assert known.device_names == ("Old board",)
+    assert sorted(known.ports) == sorted([port, "COM9"])
+
+
+def test_the_web_user_is_handed_over_only_when_the_person_named_one(rig, ring, monkeypatch):
+    monkeypatch.delenv("CC_WEB_USER")
+    made = rig()
+    assert made.creds.username == "admin"
+    _facts, known, _not_listed = made.gather()
+    assert known.user_names == ()
+    text = made.make(note="I forgot the admin password", logs="none").get_json()["text"]
+    assert "\nI forgot the admin password\n" in text
+
+    made.creds.set_password("a-password-of-the-test", username="robin-at-the-desk")
+    made.creds.source = "saved"
+    _facts, known, _not_listed = made.gather()
+    assert known.user_names == ("robin-at-the-desk",)
+
+
 def test_this_computer_s_names_are_taken_out_with_what_the_app_hands_over(rig, ring):
     made = rig()
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))

@@ -11,6 +11,7 @@ never logged, never written, never put in an answer and never kept once the repo
 """
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import threading
@@ -95,6 +96,19 @@ def _secrets_of(settings: Mapping) -> list[str]:
     return found
 
 
+def _looked_for(values: Iterable[str], least: int) -> tuple[str, ...]:
+    """*values* without the spaces around them, each long enough for the redactor to look for:
+    a shorter one would take out every word it is part of, and an empty one is no value."""
+    return tuple(text for value in values if len(text := value.strip()) >= least)
+
+
+def _named(device) -> bool:
+    """Whether *device* has a name: not pyserial's ``n/a``, nor the port's own name the system
+    gives a port with no description, nor the app's ``Device@<port>``."""
+    return device.name not in {"n/a", device.port, os.path.basename(device.port),
+                               f"Device@{device.port}"}
+
+
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
              devices: Callable[[], Iterable], credentials, settings: Callable[[], Mapping],
              environ: Mapping[str, str], ui: str) -> Gathered:
@@ -102,8 +116,9 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     the networks in the target pool and the capture store, the keys the capture store
     recovered, the devices' names and ports, the web user, a web password the app made, every
     field of the settings whose name says it holds a secret, and the secrets of the
-    environment. A secret is handed over without the spaces around it, and one that is empty
-    or not set is not handed over.
+    environment. A value is handed over without the spaces around it, and only when it is long
+    enough for the redactor to look for. The web user is handed over only when the person named
+    one, and a device's name only when it is a name.
 
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
@@ -123,11 +138,15 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
               *(key for one in captured for key in (one.password, one.password_hex)),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
+    # The name the app uses when none was set names nobody.
+    named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     known = redaction.Known(
-        secrets=tuple(secret.strip() for secret in tokens if secret.strip()),
-        network_names=tuple(one.ssid for one in seen),
-        device_names=tuple(device.name for device in found or ()),
-        user_names=(credentials.username,),
+        secrets=_looked_for(tokens, redaction.SECRET_LEAST),
+        network_names=_looked_for((one.ssid for one in seen), redaction.NAME_LEAST),
+        device_names=_looked_for((device.name for device in found or () if _named(device)),
+                                 redaction.NAME_LEAST),
+        user_names=_looked_for([credentials.username] if named_user else [],
+                               redaction.NAME_LEAST),
         ports=tuple(device.port for device in found or ()))
     facts: dict = {"ui": ui}
     if found is not None:
