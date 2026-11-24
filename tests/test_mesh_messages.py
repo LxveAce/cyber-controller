@@ -214,6 +214,52 @@ def test_a_repeat_of_a_kept_packet_at_the_limit_is_no_loss():
     assert store.messages(PORT)["dropped"] == 0
 
 
+def test_a_repeat_of_a_packet_whose_record_went_is_not_kept_again_and_not_counted_again():
+    store = a_store(limit=2)
+    second, third = [store.heard(an_event(packet_id=n)) for n in (1, 2, 3)][1:]
+    assert store.heard(an_event(packet_id=1)) is None
+    assert store.heard(an_event(packet_id=1, text="the same packet, heard again")) is None
+    seen = store.messages(PORT)
+    assert seen["messages"] == [second, third]
+    assert seen["dropped"] == 1
+
+
+def test_the_packet_number_of_one_that_went_from_another_node_session_or_port_is_new():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    assert store.heard(an_event(packet_id=1, from_num=OWN, from_id="!043ae298")) is not None
+    assert store.heard(an_event(packet_id=1, session_id="session-2")) is not None
+    assert store.heard(an_event(packet_id=1, port="COM-OTHER")) is not None
+    assert store.messages(PORT)["dropped"] == 3
+
+
+def test_a_packet_with_no_number_that_went_is_never_taken_for_a_repeat():
+    store = a_store(limit=1)
+    for packet_id in (0, None, 0, None):
+        assert store.heard(an_event(packet_id=packet_id)) is not None
+    assert store.messages(PORT)["dropped"] == 3
+
+
+def test_a_list_remembers_the_newest_packets_that_went_as_many_as_its_limit():
+    store = a_store(limit=2)
+    for n in (1, 2, 3, 4, 5):
+        store.heard(an_event(packet_id=n))
+    assert store.heard(an_event(packet_id=3)) is None
+    assert store.heard(an_event(packet_id=2)) is None
+    assert store.heard(an_event(packet_id=1)) is not None
+    assert store.messages(PORT)["dropped"] == 4
+
+
+def test_clear_forgets_the_packets_that_went():
+    store = a_store(limit=1)
+    store.heard(an_event(packet_id=1))
+    store.heard(an_event(packet_id=2))
+    store.clear(PORT)
+    assert store.heard(an_event(packet_id=1)) is not None
+    assert store.heard(an_event(packet_id=2)) is not None
+
+
 def test_a_message_that_is_there_is_deleted_and_the_others_stay():
     store = a_store()
     first, second, third = (store.heard(an_event(packet_id=n)) for n in (1, 2, 3))
