@@ -188,6 +188,19 @@ def test_the_list_is_the_rows_of_the_core_in_their_order_with_the_groups_in_orde
     assert listed["cats"] == [cat for cat in flash_badges.CATEGORIES if cat in listed["cats"]]
 
 
+def test_the_list_gives_only_the_groups_its_rows_are_in(monkeypatch, tmp_path):
+    (tmp_path / "a.json").write_text('{"id": "a", "name": "Meshtastic"}', encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+    made = _Rig(monkeypatch, _all_tools)
+    try:
+        listed = made.client.get("/api/firmware-list").get_json()
+    finally:
+        made.close()
+
+    assert [row["name"] for row in listed["rows"]] == ["Meshtastic"]
+    assert listed["cats"] == ["Mesh / LoRa"]
+
+
 @pytest.mark.parametrize("tools, flashable, unavailable", [(_no_tools, 26, 26),
                                                            (_all_tools, 31, 21)],
                          ids=["no tools", "every tool"])
