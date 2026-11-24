@@ -195,6 +195,25 @@ def test_a_start_does_not_count_a_folder_or_a_link_with_a_log_s_name(folder, han
     assert not handler_in(folder, files=2).full
 
 
+def test_a_set_aside_the_system_refuses_loses_the_one_line_and_the_next_goes_on(
+        folder, handler_in, monkeypatch):
+    handler = handler_in(folder)
+    monkeypatch.setattr(handler, "handleError", lambda record: None)
+    write(handler, 1, 3)
+    refused = [PermissionError(13, "Access is denied")]
+
+    def taken(path, mode):
+        if refused:
+            raise refused.pop()
+        return open(path, mode)
+
+    monkeypatch.setattr(log_files, "open", taken, raising=False)
+    write(handler, 4, 5)
+
+    assert lines_of(folder / "cc-1.log") == [line(1), line(2), line(3)]
+    assert lines_of(folder / "cc.log") == ["1 line was not written to a file.", line(5)]
+
+
 # -- the limit -------------------------------------------------------------------------------------
 
 FULL = ("The log file is full: 3 files of 200 bytes are kept. Nothing more is written to a file "

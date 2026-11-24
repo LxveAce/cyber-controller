@@ -98,7 +98,8 @@ def test_what_is_not_a_file_of_the_log_is_not_listed(folder):
     at(folder / "cyber-controller-1.log", 100)
     for other in ("notes.txt", "cyber-controller.txt", "cyber-controller-x.log",
                   "cyber-controller.log.old", "other-1.log", "cyber-controller-1.log.part",
-                  "cyber-controller.log.1.bak", "cyber-controller-3xlog"):
+                  "cyber-controller.log.1.bak", "cyber-controller-3xlog",
+                  "cyber-controller-١.log", "cyber-controller.log.٢"):
         at(folder / other, 200)
     (folder / "cyber-controller-2.log").mkdir()
 
