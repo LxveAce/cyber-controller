@@ -640,3 +640,49 @@ def test_a_full_survey_that_is_kept_says_how_many_rows_it_could_not_keep(
     assert sightings.written[-1] == (["02:00:00:aa:bb:01"], 2), "the file says what was not kept"
     again = ReconService(ScanStore(tmp_path / "scans"), boards=boards)
     assert again.sightings(started.id)[1] == 2
+
+
+def test_a_kept_survey_is_written_with_its_record_last_and_a_try_that_half_worked_keeps_it(
+        tmp_path, boards, waits):
+    service, scan_id, sightings, scans = (
+        a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards))
+    saved_rows = len(sightings.handed), len(scans.handed)
+
+    scans.refuse = range(1, 10_000)
+    sightings.refuse = range(1, 10_000)
+    scan = service.save_again(scan_id)
+
+    assert (len(sightings.handed), len(scans.handed)) == (saved_rows[0] + 1, saved_rows[1]), (
+        "the record is not written when the rows were not")
+    assert scan.saved is False and ReconService(ScanStore(tmp_path / "scans")).get(
+        scan_id)[0].state == "interrupted", "on disk it still says it did not end"
+
+    sightings.refuse = ()
+    scan = service.save_again(scan_id)
+
+    assert scan.saved is False and scan_id in service._unsaved, "the rows took, the record did not"
+    assert sightings.written[-1] == 5
+    assert ReconService(ScanStore(tmp_path / "scans")).get(scan_id)[0].state == "interrupted"
+
+    scans.refuse = ()
+    scan = service.save_again(scan_id)
+
+    assert scan.saved is True and scan_id not in service._unsaved
+    again = ReconService(ScanStore(tmp_path / "scans"), boards=boards)
+    assert again.get(scan_id)[0].state == "done" and len(again.sightings(scan_id)[0]) == 5
+
+
+def test_what_a_caller_changes_in_the_sightings_of_a_kept_survey_is_not_kept(
+        tmp_path, boards, waits):
+    service, scan_id, _sightings, _scans = (
+        a_survey_that_ended_with_every_write_refused_after_the_first(tmp_path, boards))
+
+    rows, _not_kept = service.sightings(scan_id)
+    rows[0].rows = 99
+    rows.clear()
+    found, _unreadable = service.kept()
+    found[0][1][0].address = "changed"
+    found[0][1].clear()
+
+    assert [(one.address, one.rows) for one in service.sightings(scan_id)[0]] == [
+        (f"02:00:00:aa:bb:{number:02x}", 1) for number in (1, 2, 3, 4, 5)]

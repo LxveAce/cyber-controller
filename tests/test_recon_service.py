@@ -956,3 +956,42 @@ def test_a_scan_that_is_not_held_and_has_no_folder_is_not_deleted_quietly(tmp_pa
 
     with pytest.raises(FileNotFoundError):
         service.delete("20260101-000000-abcd")
+
+
+@pytest.mark.parametrize("refused", [2, service_module.FINAL_SAVE_TRIES - 1])
+def test_a_result_saved_on_a_later_try_is_not_kept_and_says_it_was_saved(
+        tmp_path, engine, waits, refused):
+    engine.hosts = [host("10.0.0.5", 22)]
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=range(1, refused + 1))
+    engine.release.set()
+
+    done = wait_for(service, started.id, "done")
+
+    assert writes.handed == ["done"] * (refused + 1) and writes.written == ["done"]
+    assert waits == [service_module.FINAL_SAVE_PAUSE_S] * refused
+    assert service._unsaved == {} and service.engines("")["unsaved_scans"] == 0
+    assert (done.saved, done.problem) == (True, "")
+    assert ReconService(ScanStore(tmp_path / "scans")).get(started.id)[0] == done
+
+
+def test_a_store_that_breaks_for_no_reason_of_the_system_ends_a_scan_as_it_did_before(
+        tmp_path, engine, waits, monkeypatch):
+    thread_errors = []
+    monkeypatch.setattr(threading, "excepthook", thread_errors.append)
+    service = make(tmp_path, engine)
+    started = start_builtin(service)
+    assert engine.entered.wait(5)
+    writes = StoreWrites(service.store, "save", lambda scan, output=None: scan.state,
+                         refuse=(1,), error=ValueError("the store has a fault"))
+    engine.release.set()
+
+    ended = wait_for(service, started.id, "interrupted")
+
+    assert writes.handed == ["done"], "tried once, with no more tries"
+    assert waits == [] and service._unsaved == {} and service._live == {}
+    assert [str(error.exc_value) for error in thread_errors] == ["the store has a fault"]
+    assert ended.saved is True, "what is read from disk is not held in memory"

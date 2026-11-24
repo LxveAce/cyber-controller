@@ -85,10 +85,10 @@ def _start_daemon_thread(run: Callable[[], None], label: str) -> None:
 
 
 def _seen(held: _Live | _Unsaved) -> tuple[list[Sighting], int]:
-    """What a survey that is held in memory saw, and how many rows it could not keep. A scan
-    that is no survey has none."""
+    """What a survey that is held in memory saw, as copies that its caller may change, and how
+    many rows it could not keep. A scan that is no survey has none."""
     survey = held.survey
-    return (survey.sightings, survey.not_kept) if survey else ([], 0)
+    return ([replace(row) for row in survey.sightings], survey.not_kept) if survey else ([], 0)
 
 
 def _not_saved(scan: Scan, error: Exception) -> Scan:
