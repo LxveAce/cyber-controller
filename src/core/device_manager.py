@@ -355,9 +355,11 @@ class DeviceManager:
         exists at *port*. Centralizes what used to be set in three scattered places, so the Devices tab,
         Broadcast panel and the terminal all stay in sync from one call + one notification.
 
-        On a live connection the port's DTR line follows the firmware (see :meth:`_holds_dtr`).
-        It is set under the port's write lock, so it never moves in the middle of a write or of
-        a run of lines."""
+        On a live connection the port's DTR line follows the firmware (``holds_dtr_for``). It is
+        set under the port's write lock, so it never moves in the middle of a write or of a run
+        of lines."""
+        from src.protocols import holds_dtr_for
+
         with self._lock:
             dev = self._devices.get(port)
             if dev is None:
@@ -372,7 +374,7 @@ class DeviceManager:
             if wire is not None:
                 with wire.lock:
                     # Read once the lock is held, so the last of two settings wins.
-                    wire.conn.set_dtr(self._holds_dtr(dev))
+                    wire.conn.set_dtr(holds_dtr_for(dev.firmware))
             self._fire_changed(dev)
         return True
 
@@ -408,14 +410,6 @@ class DeviceManager:
                 port, existing_baud, requested_baud,
             )
 
-    @staticmethod
-    def _holds_dtr(dev: Device) -> bool:
-        """Whether *dev*'s port is held with DTR high: a Flipper, known by its firmware or, before
-        it has answered anything, by its USB identity. Its command line listens only then."""
-        from src.protocols import holds_dtr_for
-
-        return holds_dtr_for(dev.firmware) or dev.board_type is BoardType.FLIPPER_ZERO
-
     def open_connection(self, port: str, baud: int = 115200, owner: str | None = None) -> SerialConnection:
         """Open (or return the existing) SerialConnection for *port*.
 
@@ -443,6 +437,8 @@ class DeviceManager:
             # second overwriting (leaking) the first.
             build_lock = self._build_locks.setdefault(port, threading.Lock())
 
+        from src.protocols import holds_dtr_for
+
         with build_lock:
             # Re-check under the state lock: while we waited on build_lock, another opener for this port
             # may have already built + registered a live connection — reuse it rather than build again.
@@ -461,7 +457,10 @@ class DeviceManager:
                 if stale is not None:
                     self._connections.pop(port, None)
                 fw = self._devices[port].firmware or ""
-                dtr = self._holds_dtr(self._devices[port])
+                # The firmware alone decides. A Flipper's USB-UART bridge has the Flipper's USB
+                # identity and hands DTR on to a pin, which pulls the boot pin of an ESP32
+                # behind it.
+                dtr = holds_dtr_for(fw)
 
             # Build + connect OUTSIDE the state lock (connect() can block / join a thread, and fires a
             # state callback that itself takes self._lock — holding it here would deadlock). The build

@@ -79,16 +79,20 @@ def test_another_vendors_port_with_such_a_serial_number_is_not_a_flipper():
     assert _guess_board_type(info) is BoardType.UNKNOWN
 
 
-def test_a_flipper_found_by_a_scan_on_windows_opens_with_dtr_high(monkeypatch):
+def test_a_flipper_found_by_a_scan_on_windows_opens_with_dtr_low(monkeypatch):
+    # Its USB-UART bridge has the same record, so the record alone raises no line.
     built: list[RecordingSerial] = []
     monkeypatch.setattr(serial_handler.serial, "Serial",
                         lambda *a, **k: built.append(RecordingSerial()) or built[-1])
     monkeypatch.setattr("serial.tools.list_ports.comports",
                         lambda *a, **k: [FLIPPERS["windows"], OTHER_ST_DEVICES["windows"]])
     dm = DeviceManager()
-    for device in dm.scan_ports():
+    found = dm.scan_ports()
+    for device in found:
         dm.add_device(device)
         dm.open_connection(device.port)
         dm.close_connection(device.port)
-    assert [port.at_open for port in built] == [{"dtr": True, "rts": False},
+    assert [device.board_type for device in found] == [BoardType.FLIPPER_ZERO,
+                                                       BoardType.UNKNOWN]
+    assert [port.at_open for port in built] == [{"dtr": False, "rts": False},
                                                 {"dtr": False, "rts": False}]

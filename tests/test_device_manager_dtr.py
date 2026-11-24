@@ -1,9 +1,11 @@
 """Which board's port the device manager opens with DTR high.
 
-A Flipper's command line listens only while DTR is high, so its port is opened with DTR high. Any
-other board keeps DTR low: on an ESP32 with the usual reset wiring DTR pulls GPIO0 and starts the
-download mode at the next reset, and a CYD panel drops into it when DTR and RTS are both raised.
-RTS is never raised for any board.
+A Flipper's command line listens only while DTR is high, so the port of a device whose firmware
+is the Flipper's is opened with DTR high. Any other keeps DTR low: on an ESP32 with the usual
+reset wiring DTR pulls GPIO0 and starts the download mode at the next reset, and a CYD panel drops
+into it when DTR and RTS are both raised. A Flipper's USB identity alone raises nothing: its
+USB-UART bridge has the same identity and hands DTR on to a pin, which is how an ESP32 wired to it
+is reset. RTS is never raised for any board.
 
 ``serial.Serial`` is stood in for by a recorder: no port is opened.
 """
@@ -53,8 +55,7 @@ def test_only_a_flipper_opens_with_dtr_high_and_none_with_rts_high(ports, board_
     wrong = []
     for number, firmware in enumerate(FIRMWARES):
         device = Device(port=f"COM{number + 1}", firmware=firmware, board_type=board_type)
-        flipper = firmware == "flipper" or board_type is BoardType.FLIPPER_ZERO
-        if _opened(dm, ports, device) != {"dtr": flipper, "rts": False}:
+        if _opened(dm, ports, device) != {"dtr": firmware == "flipper", "rts": False}:
             wrong.append((firmware, ports[device.port].at_open))
     assert wrong == []
 
@@ -85,12 +86,24 @@ def test_a_firmware_set_on_a_live_connection_moves_the_line(ports, before, after
         dm.close_connection("COM7")
 
 
-def test_a_flipper_known_by_its_usb_identity_keeps_dtr_high_whatever_its_firmware(ports):
+def test_a_port_with_a_flippers_usb_identity_opens_low_until_it_is_set_a_flipper(ports):
+    dm, port = _live(ports, "", BoardType.FLIPPER_ZERO)
+    try:
+        assert port.at_open == {"dtr": False, "rts": False}
+        dm.set_firmware("COM7", "flipper", forced=True)
+        assert port.changes == [("dtr", True)]
+    finally:
+        dm.close_connection("COM7")
+
+
+def test_a_firmware_a_person_sets_lowers_the_line_on_a_flippers_usb_identity(ports):
+    # The Flipper's USB-UART bridge has the Flipper's identity, with an ESP32 wired behind it.
     dm, port = _live(ports, "flipper", BoardType.FLIPPER_ZERO)
     try:
-        dm.set_firmware("COM7", "marauder")
-        dm.set_firmware("COM7", "")
-        assert port.at_open["dtr"] is True and port.changes == []
+        dm.set_firmware("COM7", "marauder", forced=True)
+        assert port.at_open["dtr"] is True and port.changes == [("dtr", False)]
+        dm.set_firmware("COM7", "", forced=True)
+        assert port.changes == [("dtr", False)]
     finally:
         dm.close_connection("COM7")
 
