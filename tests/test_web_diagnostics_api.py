@@ -404,33 +404,53 @@ def no_network(*_args, **_kwargs):
     raise AssertionError("the network was asked")
 
 
-@pytest.mark.parametrize("url, handed", [
-    ("http://192.168.1.40:8080/stream/a7f3k9-token", ["/stream/a7f3k9-token"]),
-    (" https://ruview.local:8443/?token=a7f3k9 ", ["/?token=a7f3k9"]),
-    ("http://192.168.1.40:8080?key=a7f3k9", ["?key=a7f3k9"]),
-    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"]),
-    ("http://viewer:a7f3k9@192.168.1.40:8080", []),
-    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9"]),
-    ("http://p/a7f3k9-token", ["/a7f3k9-token"]),
+@pytest.mark.parametrize("url, handed, host", [
+    ("http://192.168.1.40:8080/stream/a7f3k9-token",
+     ["/stream/a7f3k9-token", "stream", "a7f3k9-token"], []),
+    (" https://ruview.local:8443/?token=a7f3k9&view=", ["/?token=a7f3k9&view=", "a7f3k9"],
+     ["ruview.local"]),
+    ("http://192.168.1.40:8080?key=a7f3k9", ["?key=a7f3k9", "a7f3k9"], []),
+    ("http://192.168.1.40:8080#a7f3k9-token", ["#a7f3k9-token"], []),
+    ("http://viewer:a7f3k9@192.168.1.40:8080", ["viewer", "a7f3k9"], []),
+    ("http://viewer@Smith-NAS.lan:8080", ["viewer"], ["smith-nas.lan"]),
+    ("http://[fd00::40]:8080/a7f3k9", ["/a7f3k9", "a7f3k9"], []),
+    ("http://p/a7f3k9-token", ["/a7f3k9-token", "a7f3k9-token"], ["p"]),
 ])
 def test_a_ruview_address_that_holds_more_than_a_host_and_a_port_is_handed_over(
-        rig, monkeypatch, url, handed):
+        rig, monkeypatch, url, handed, host):
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
     _facts, known, not_listed, _passed_over = made.gather()
     assert sorted(known.secrets) == sorted([url.strip(), *handed, "test-pass-123"])
+    assert known.computer_names == (*host, "deskbox")
     assert not_listed == ()
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:8080", "http://192.168.1.40:8080/",
-                                 "https://ruview.local", "", None, 8080])
-def test_a_plain_ruview_address_is_not_handed_over(rig, monkeypatch, url):
+@pytest.mark.parametrize("url, host", [
+    ("http://127.0.0.1:8080", []), ("http://192.168.1.40:8080/", []), ("http://[fd00::40]", []),
+    ("https://ruview.local", ["ruview.local"]), ("http://NAS:8080/", ["nas"]), ("", []),
+    (None, []), (8080, [])])
+def test_a_plain_ruview_address_hands_over_only_a_host_that_is_a_name(
+        rig, monkeypatch, url, host):
     monkeypatch.setattr("socket.getaddrinfo", no_network)
     made = rig()
     made.settings["ruview"]["url"] = url
     _facts, known, not_listed, _passed_over = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
+    assert known.computer_names == (*host, "deskbox")
+
+
+def test_the_user_password_and_host_of_a_ruview_address_are_taken_out_of_a_record(rig, ring):
+    made = rig()
+    made.settings["ruview"]["url"] = "http://viewer:a7f3k9@smith-family-nas.lan:8080"
+    logged(ring, "login failed for viewer with a7f3k9 at Smith-Family-NAS.lan")
+
+    text = made.make(note="it is at smith-family-nas.lan:8080").get_json()["text"]
+
+    assert "a7f3k9" not in text and "viewer" not in text
+    assert "smith-family-nas" not in text.lower()
+    assert "\nit is at <computer>:8080\n" in text
 
 
 def test_a_ruview_section_that_is_no_object_holds_no_address(rig):
@@ -1005,7 +1025,7 @@ def head_of(text):
     ((CaptureStore, "all"), ["secrets", "network names"]),
     ((CaptureStore, "rows_held_apart"), ["secrets"]),
     ((DeviceManager, "list_devices"), ["device names or serial numbers", "port names"]),
-    (None, ["secrets"]),
+    (None, ["secrets", "computer names"]),
 ])
 def test_a_source_that_raises_gives_nothing_and_the_report_says_what_was_not_looked_for(
         rig, ring, monkeypatch, source, kinds):
@@ -1050,7 +1070,8 @@ def test_settings_that_cannot_be_read_are_said_and_leave_the_secrets_of_the_envi
     _facts, known, not_listed, _passed_over = made.gather()
     assert sorted(known.secrets) == sorted([GITHUB, "made-password-of-the-test",
                                             "test-pass-123"])
-    assert not_listed == ("secret",)
+    # The host of the RuView address is not known either.
+    assert not_listed == ("secret", "computer")
 
 
 def test_no_settings_file_is_settings_with_no_secret(rig):

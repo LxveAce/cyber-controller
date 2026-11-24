@@ -11,6 +11,7 @@ never logged, never written, never put in an answer and never kept once the repo
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -117,11 +118,13 @@ def _secrets_of(settings: Mapping) -> list[str]:
     return found
 
 
-def _address_secrets(settings: Mapping) -> list[str]:
-    """The RuView address of *settings* and what follows its port, when the address holds more
-    than a host and a port: a path, a query, a fragment or a user can carry a token. A plain
-    address is not handed over, as the rule for addresses takes out its number. An address
-    that cannot be read goes whole. Nothing is asked of the network."""
+def _of_the_address(settings: Mapping) -> list[tuple[str, str]]:
+    """What the RuView address of *settings* holds of the person's, each with its kind. A host
+    that is a name and not a number is a computer's name: the rule for addresses takes out a
+    number. When the address holds more than a host and a port, as a path, a query, a fragment
+    or a user can carry a token, the whole address, what follows its port, its user and
+    password, each value of its query and each segment of its path are secrets. An address that
+    cannot be read goes whole. Nothing is asked of the network."""
     section = settings.get("ruview")
     url = section.get("url") if isinstance(section, Mapping) else None
     if not isinstance(url, str):
@@ -129,10 +132,23 @@ def _address_secrets(settings: Mapping) -> list[str]:
     try:
         parts = urlsplit(url)
     except ValueError:
-        return [url]
+        return [("secret", url)]
+    found = [("computer", parts.hostname)] if parts.hostname and not _a_number(
+        parts.hostname) else []
     if parts.path in ("", "/") and not (parts.query or parts.fragment or "@" in parts.netloc):
-        return []
-    return [url, url.partition("//" + parts.netloc)[2]]
+        return found
+    return found + [("secret", value) for value in (
+        url, url.partition("//" + parts.netloc)[2], parts.username, parts.password,
+        *(pair.partition("=")[2] for pair in parts.query.split("&")), *parts.path.split("/"))
+        if value]
+
+
+def _a_number(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def _secrets_of_rows(rows: Iterable) -> list:
@@ -163,8 +179,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     recovered with each capture's PMKID and hash line, the same of the saved rows the store
     holds apart and does not list, the devices' names, serial numbers, tags and ports, the web
     user, a web password the app made, every field of the settings whose name says it holds a
-    secret, a RuView address that holds more than a host and a port, the secrets of the
-    environment, and this computer's home, user and name. A value is handed over without the
+    secret, what a RuView address holds of the person's, the secrets of the environment, and
+    this computer's home, user and name. A value is handed over without the
     spaces around it, also when it is too short for the redactor to look for, so that the
     redactor counts it. A value that is not text, as a capture file written by hand can hold,
     is not handed over and is in ``passed_over``. The web user is handed over only when the
@@ -201,11 +217,13 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     found = listed(devices, "device-name", "port")
     captured = listed(captures, "network-name", "secret") or []
     seen = [*(listed(targets, "network-name") or ()), *captured]
-    def of_the_settings() -> list[str]:
+    def of_the_settings() -> list[tuple[str, str]]:
         settings = _saved(settings_file)
-        return [*_secrets_of(settings), *_address_secrets(settings)]
+        return [*(("secret", value) for value in _secrets_of(settings)),
+                *_of_the_address(settings)]
 
-    tokens = (*(listed(of_the_settings, "secret") or ()),
+    of_settings = listed(of_the_settings, "secret", "computer") or []
+    tokens = (*(value for kind, value in of_settings if kind == "secret"),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
     # The name the app uses when none was set names nobody.
@@ -217,6 +235,8 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         device_names=handed((name for device in found or () for name in _names_of(device)),
                             "device-name"),
         user_names=handed([credentials.username] if named_user else [], "user"),
+        computer_names=handed((value for kind, value in of_settings if kind == "computer"),
+                              "computer"),
         ports=tuple(device.port for device in found or ())))
     in_bulk = handed((
         *(getattr(one, name) for one in reversed(captured) for name in CAPTURE_SECRETS),
