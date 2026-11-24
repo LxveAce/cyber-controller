@@ -634,6 +634,101 @@ def test_the_line_falls_when_the_probe_ends_whatever_run_took_the_port(monkeypat
         wire.lock = lock
 
 
+WORD_B = "mnbvcxzlkjhgfdsapoiu"
+
+
+class LateFlipper(FlipperPort):
+    """A Flipper that reads the second probe's word only once *later* is set, and loses it when
+    DTR falls first, as a command line that DTR closes loses what it had not read."""
+
+    def __init__(self, later: threading.Event) -> None:
+        super().__init__()
+        self.later = later
+        self.second_sent = threading.Event()
+        self.pending: list[bytes] = []
+        self._pending_lock = threading.Lock()
+
+    def line_set(self, line: str, value: bool) -> None:
+        super().line_set(line, value)
+        if line == "dtr" and not value:
+            with self._pending_lock:
+                self.pending.clear()
+
+    def answer(self, payload: bytes) -> None:
+        if not payload.startswith(WORD_B.encode()):
+            return super().answer(payload)
+        with self._pending_lock:
+            self.pending.append(payload)
+        self.second_sent.set()
+
+    def read(self, size: int) -> bytes:
+        if self.later.is_set():
+            with self._pending_lock:
+                waiting, self.pending = self.pending, []
+            for payload in waiting:
+                super().answer(payload)
+        return super().read(size)
+
+
+def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypatch, unplug):
+    later, abort = threading.Event(), threading.Event()
+    port = LateFlipper(later)
+    words = iter([WORD, WORD_B])
+    monkeypatch.setattr(serial_handler.serial, "Serial", lambda *a, **k: port)
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: next(words))
+    unplug(dm)
+    dm.add_device(Device(port="COM7", board_type=BoardType.FLIPPER_ZERO))
+    conn = dm.open_connection("COM7")
+    second = {}
+
+    def ask_again():
+        second["result"] = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+
+    newer = threading.Thread(target=ask_again, daemon=True)
+
+    def on_line(line):
+        # The first probe's answer comes, and before the first probe sees it a second identify
+        # of the port starts and its word goes out.
+        if line == FROM_1_3.format(WORD):
+            newer.start()
+            assert port.second_sent.wait(60)
+
+    conn.on_line(on_line)
+    sleep = handshake.time.sleep
+
+    def pause(seconds):
+        if threading.current_thread() is newer and abort.is_set():
+            raise RuntimeError("the test failed; the second probe stops waiting")
+        return sleep(seconds)
+
+    monkeypatch.setattr(handshake.time, "sleep", pause)
+    try:
+        first = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
+        assert first.stale
+        assert ("dtr", False) not in port.events and port.dtr is True
+    except BaseException:
+        abort.set()
+        raise
+    finally:
+        later.set()
+        newer.join(60)
+    assert second["result"].identified and second["result"].note == ""
+    assert port.dtr is True and port.events.count(("dtr", True)) == 1
+
+
+def test_a_link_the_app_did_not_open_is_asked_as_before_when_marked_a_flipper():
+    # Such a link, a node behind a gateway, has no DTR line of its own to raise.
+    board = Board(answers={"help": []})
+    board.connect()
+    dm = DeviceManager(identify_on_connect=lambda: False, probe_word=lambda: WORD)
+    dm.attach_connection(Device(port="NODE1", firmware="flipper", firmware_forced=True), board)
+
+    result = dm.identify("NODE1", origin=Origin.PERSON, timeout=0, settle=0)
+
+    assert board.wire == ["help"] and not hasattr(board, "dtr")
+    assert result.note == ""
+
+
 def test_the_word_is_written_to_the_board_and_nowhere_else(monkeypatch, unplug, caplog):
     port = FlipperPort()
     dm, _conn = plug(monkeypatch, port)

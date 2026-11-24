@@ -151,6 +151,8 @@ class _Wire:
     answered_on: int | None = None
     #: Taken to decide and set the DTR line and the line end. No write and no run holds it.
     line_lock: Any = field(default_factory=threading.Lock)
+    #: The probe that holds the DTR line for its wait: the newest one asking a Flipper here.
+    asker: object | None = None
 
     @property
     def state(self) -> PortState:
@@ -414,7 +416,8 @@ class DeviceManager:
     def _set_line(self, port: str) -> None:
         """Set the DTR line and the line end of *port*'s serial connection to what its device
         wants now (see :func:`_dtr_for`), under the connection's line lock alone. No write and no
-        run holds that lock, so this waits for none of them. Nothing when the port has no serial
+        run holds that lock, so this waits for none of them. While a probe asks a Flipper the
+        line is that probe's, and its end sets it. Nothing when the port has no serial
         connection open."""
         from src.protocols import line_ending_for
 
@@ -425,7 +428,8 @@ class DeviceManager:
             return
         with wire.line_lock:
             # Read once the lock is held, so the last of two settings wins.
-            wire.conn.set_dtr(_dtr_for(dev, wire))
+            if wire.asker is None:
+                wire.conn.set_dtr(_dtr_for(dev, wire))
             wire.conn.line_ending = line_ending_for(dev.firmware)
 
     def set_detected_chip(self, port: str, chip: str) -> Device:
@@ -1021,7 +1025,9 @@ class DeviceManager:
         here. Otherwise DTR is low again before this returns, and the result's ``note`` is
         :data:`FLIPPER_SILENT`. The word goes to the board and into no log, record or error.
         RTS is never raised. A port a person marked a Flipper is asked the same word, its line
-        high on their word, since no line a board prints by itself names a Flipper.
+        high on their word, since no line a board prints by itself names a Flipper. Of two
+        probes of one port, the newer holds the line from its start, and the older's end leaves
+        it alone. The line falls at the probe's end behind no write or run that took the port.
 
         Raises:
             PortGated: The board is waiting at its prompt. Nothing was written.
@@ -1048,8 +1054,12 @@ class DeviceManager:
             token = object()
             self._probe_tokens[port] = token
             flipper_identity = dev.board_type is BoardType.FLIPPER_ZERO
-            ask_flipper = ((flipper_identity and not dev.firmware_forced)
-                           or (dev.firmware == "flipper" and dev.firmware_forced))
+            # Only on a serial port this manager opened: a link that rides another port has no
+            # DTR line of its own.
+            own = wire if wire is not None and wire.conn is conn else None
+            ask_flipper = own is not None and (
+                (flipper_identity and not dev.firmware_forced)
+                or (dev.firmware == "flipper" and dev.firmware_forced))
         from src.core.handshake import NOT_WRITTEN, probe_device
         from src.protocols import line_ending_for
         from src.protocols.flipper import answers, new_word
@@ -1058,13 +1068,18 @@ class DeviceManager:
         if ask_flipper:
             word = (self._probe_word or new_word)()
             expect = ("flipper", word, answers(word))
+            # The newest probe holds the line: an older one's end leaves it alone from now on.
+            with own.line_lock:
+                own.asker = token
 
         def admitted(put: Callable[[], Any]) -> Any:
             def write() -> Any:
                 if ask_flipper:
                     # A Flipper's command line prints nothing for 33 ms after DTR goes high, so
                     # all it prints comes after the probe has counted what came before.
-                    conn.set_dtr(True)
+                    with own.line_lock:
+                        if own.asker is token:
+                            conn.set_dtr(True)
                     conn.line_ending = line_ending_for("flipper")
                 return put()
 
@@ -1111,6 +1126,10 @@ class DeviceManager:
             with self._lock:
                 if self._probe_tokens.get(port) is token:
                     self._probe_tokens.pop(port, None)
+            if ask_flipper:
+                with own.line_lock:
+                    if own.asker is token:
+                        own.asker = None
             if ask_flipper or moved:
                 # At once, behind no write or run that took the port meanwhile: for a Flipper
                 # the line was high for the probe's wait and no longer, unless its word was
