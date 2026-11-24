@@ -18,13 +18,24 @@ import sys
 import pytest
 
 from src import app
+from src.core import diagnostics
+
+
+@pytest.fixture(autouse=True)
+def _the_file_a_report_reads_as_it_was():
+    """A start notes the file the app logs to and its handler, which a report reads. Each test
+    leaves that note as it found it, so no later report reads through a handler it closed."""
+    noted = diagnostics._LOG_FILE
+    yield
+    assert diagnostics._LOG_FILE is noted
 
 
 @pytest.fixture
 def root_logger():
     root = logging.getLogger()
-    saved_handlers, saved_level = list(root.handlers), root.level
+    saved_handlers, saved_level, noted = list(root.handlers), root.level, diagnostics._LOG_FILE
     yield root
+    diagnostics._LOG_FILE = noted
     for h in list(root.handlers):
         if h not in saved_handlers:
             root.removeHandler(h)
