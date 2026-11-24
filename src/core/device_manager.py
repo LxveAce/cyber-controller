@@ -28,6 +28,17 @@ DeviceCallback = Callable[[Device], None]
 #: show before the port is reported or probed. A board prints the prompt as it boots.
 GATE_SETTLE_SECONDS = 1.5
 
+#: The key that stops what runs at a board's command line. Every text path refuses it, because a
+#: byte below 0x20 could carry a command of its own. In a run, a line made only of it is that
+#: many presses (:func:`presses_in`).
+CTRL_C = "\x03"
+
+
+def presses_in(line: str) -> int:
+    """How many presses of Ctrl+C *line* is in a run: its length when it is made only of
+    :data:`CTRL_C`, else 0, for a line of text."""
+    return 0 if line.strip(CTRL_C) else len(line)
+
 
 class Origin(Enum):
     """Who decided that a line should be written to a board. Every send names one.
