@@ -6,7 +6,9 @@ manager, so no tool, port, drive or network is reached.
 """
 from __future__ import annotations
 
+import html
 import json
+import re
 import socket
 import subprocess
 from dataclasses import fields
@@ -393,3 +395,25 @@ def test_a_name_that_is_no_profile_is_unknown_before_a_port(rig):
 
     assert answer.status_code == 404
     assert rig.nothing_left()
+
+
+# -- the older page -----------------------------------------------------------------------------
+
+def _offered_on_the_older_page(page):
+    choice = page.split('id="profile-select"', 1)[1].split("</select>", 1)[0]
+    return [html.unescape(name) for name in re.findall(r'<option value="([^"]+)">', choice)]
+
+
+@MACHINES
+def test_the_older_page_offers_only_what_can_be_flashed(monkeypatch, tools):
+    made = _Rig(monkeypatch, tools)
+    try:
+        answer = made.client.get("/flash")
+    finally:
+        made.close()
+
+    assert answer.status_code == 200
+    offered = _offered_on_the_older_page(answer.get_data(as_text=True))
+    assert offered == [row.name for row in flash_badges.rows(tools) if not row.reason]
+    assert len(offered) == (26 if tools is _no_tools else 31)
+    assert "RayHunter" not in offered and "Bruce" in offered

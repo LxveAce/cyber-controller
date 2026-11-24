@@ -2380,7 +2380,9 @@ def create_app(
     @requires_auth
     def flash_page():
         ports = device_manager.scan_ports()
-        return render_template("flash.html", ports=ports, profiles=list(profiles.keys()))
+        # Only what the flash route would take: it refuses every row with a reason.
+        offered = [row.name for row in flash_badges.rows() if not row.reason]
+        return render_template("flash.html", ports=ports, profiles=offered)
 
     @app.route("/targets")
     @requires_auth
