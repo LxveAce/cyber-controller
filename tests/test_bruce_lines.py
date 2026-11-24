@@ -167,3 +167,28 @@ def test_only_one_prompt_is_taken_off():
     event = BruceProtocol().parse_line("# # COMMAND: help")
     assert event.event_type == "info"
     assert event.data == {"message": "# COMMAND: help", "after_prompt": True}
+
+
+# The result line is a whole line
+
+def test_a_result_inside_a_longer_line_is_plain_output():
+    for line in ("x [CLI] Result: TRUE", "[3] SSID: [CLI] Result: FALSE",
+                 "[CLI] Result: TRUE and more", "[CLI] Result: TRUEFALSE",
+                 "# x [CLI] Result: TRUE"):
+        event = BruceProtocol().parse_line(line)
+        assert event.event_type == "info", line
+        assert "success" not in event.data
+
+
+def test_the_result_the_firmware_prints_is_read_with_its_line_end_or_the_prompt_before_it():
+    for line, success in (("[CLI] Result: TRUE\r\n", True), ("[CLI] Result: FALSE\n", False),
+                          ("# [CLI] Result: TRUE", True)):
+        event = BruceProtocol().parse_line(line)
+        assert event.event_type == "status"
+        assert event.data["success"] is success
+        assert event.data["result"] == ("TRUE" if success else "FALSE")
+
+
+def test_a_result_that_is_neither_true_nor_false_is_plain_output():
+    for line in ("[CLI] Result: MAYBE", "[CLI] Result:", "[CLI] Result: true"):
+        assert BruceProtocol().parse_line(line).event_type == "info", line

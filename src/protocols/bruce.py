@@ -37,8 +37,10 @@ from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
 # "COMMAND: <x>" — the shell echoes the command it is about to run.
 _RE_COMMAND = re.compile(r"^COMMAND:\s*(.+)$")
 
-# "[CLI] Result: TRUE" / "[CLI] Result: FALSE" — pass/fail of the last command.
-_RE_CLI_RESULT = re.compile(r"\[CLI\]\s*Result:\s*(TRUE|FALSE)\b", re.IGNORECASE)
+# "[CLI] Result: TRUE" / "[CLI] Result: FALSE" — pass/fail of a command that Bruce's BLE app or
+# web interface queued. The firmware prints it as a line of its own, and the parser takes it
+# only as a whole line.
+_RE_CLI_RESULT = re.compile(r"\[CLI\] Result: (TRUE|FALSE)")
 
 # Lines the app wrote that the board has not yet echoed. The board echoes at once, so a note
 # that is older than this many newer ones is not going to be matched.
@@ -125,9 +127,9 @@ class BruceProtocol(BaseProtocol):
             return ParsedEvent(event_type="command", data=data, raw=raw)
 
         # Pass/fail result line: "[CLI] Result: TRUE" / "[CLI] Result: FALSE".
-        m = _RE_CLI_RESULT.search(body)
+        m = _RE_CLI_RESULT.fullmatch(body)
         if m:
-            result = m.group(1).upper()
+            result = m.group(1)
             return ParsedEvent(
                 event_type="status",
                 data={"success": result == "TRUE", "result": result},
