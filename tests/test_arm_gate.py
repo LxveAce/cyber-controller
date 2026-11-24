@@ -17,8 +17,10 @@ SAFE = ("SAFE. The board refuses a new attack until it is armed. Disarming does 
 LAPSED = "The code has lapsed. The board is SAFE again. Ask for a new code."
 ARMED = ("ARMED. The board takes attacks until it is disarmed, "
          "or until it has sent none for 2 minutes.")
-ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes without an attack "
-               "and does not say so. Ask it.")
+# lxveos_arm.c:105-117: the board disarms only when an attack finds its 2 minutes over, so its
+# status line says armed until then.
+ARMED_STALE = ("ARMED when last asked. The board disarms itself after 2 minutes without an attack, "
+               "and its status line keeps saying armed until then. Ask it, or arm again.")
 TX_DISABLED = "This build of LxveOS cannot transmit attacks. There is nothing to arm."
 NOT_KNOWN = "The board said a state this app does not know. Ask it."
 
@@ -98,13 +100,15 @@ def test_which_firmware_arms():
 # ── the view ──
 
 def _board(state: str = "", at: float | None = None, **fields) -> Device:
-    return Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=at, **fields)
+    """A board that said *state* at *at*, and began it then."""
+    return Device(port="COM23", firmware="lxveos", arm_state=state, arm_state_at=at,
+                  arm_state_since=at, **fields)
 
 
 def test_a_board_that_has_said_nothing():
     assert arm_gate.view(_board(), now=50.0) == {
-        "supports_arm": True, "state": "", "age_s": None, "can_transmit": None,
-        "seen_running": [], "words": UNKNOWN,
+        "supports_arm": True, "state": "", "age_s": None, "since_s": None,
+        "can_transmit": None, "seen_running": [], "words": UNKNOWN,
     }
 
 
@@ -197,3 +201,137 @@ def test_the_view_never_carries_the_code(clock):
     assert "3735928559" not in repr(v) and "3735928559" not in repr(dev.to_dict())
     # nor anything the device keeps, written out or not
     assert "3735928559" not in repr(vars(dev))
+
+
+# ── a state the board only repeats ──
+
+@pytest.fixture
+def ticks(monkeypatch):
+    """The clock the device reads, handed in. It moves only when the test moves it."""
+    now = [0.0]
+    monkeypatch.setattr(device_module.time, "monotonic", lambda: now[0])
+    return now
+
+
+def said_every(dev: Device, ticks: list, state: str, until: float, every: float = 10.0) -> None:
+    """*dev*'s board says *state* again in its status line every *every* seconds up to
+    *until*."""
+    while ticks[0] + every <= until:
+        ticks[0] += every
+        dev.apply_device_info({"arm": state})
+
+
+def test_a_code_lapses_30_seconds_after_it_was_asked_for_whatever_the_board_repeats(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "pending", "window": 30})
+    said_every(dev, ticks, "pending", 40.0)
+
+    v = arm_gate.view(dev, now=40.0)
+
+    assert (v["state"], v["age_s"], v["since_s"]) == ("pending", 0.0, 40.0)
+    assert v["words"] == LAPSED
+    assert arm_gate.view(dev, now=29.9)["words"] == _waiting(30)
+
+
+def test_a_new_request_gives_the_code_its_30_seconds_again(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "pending", "window": 30})
+    ticks[0] = 25.0
+    dev.apply_arm_state({"state": "pending", "window": 30})
+
+    assert arm_gate.view(dev, now=50.0)["words"] == _waiting(30)
+    assert arm_gate.view(dev, now=55.0)["words"] == LAPSED
+
+
+def test_armed_and_said_again_for_3_minutes_with_no_attack_is_old(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    said_every(dev, ticks, "armed", 180.0)
+
+    v = arm_gate.view(dev, now=180.0)
+
+    assert (v["state"], v["age_s"], v["since_s"]) == ("armed", 0.0, 180.0)
+    assert v["words"] == ARMED_STALE
+    assert arm_gate.view(dev, now=119.9)["words"] == ARMED
+
+
+def test_an_attack_sent_while_armed_starts_the_2_minutes_again(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    said_every(dev, ticks, "armed", 100.0)
+    arm_gate.note_sent(dev, "evilportal MyNet", 100.0)
+    said_every(dev, ticks, "armed", 150.0)
+
+    assert arm_gate.view(dev, now=150.0)["words"] == ARMED
+    assert arm_gate.view(dev, now=219.9)["words"] == ARMED
+    assert arm_gate.view(dev, now=220.0)["words"] == ARMED_STALE
+    assert arm_gate.view(dev, now=150.0)["since_s"] == 150.0
+
+
+def test_each_attack_in_time_starts_the_2_minutes_again(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    arm_gate.note_sent(dev, "evilportal MyNet", 100.0)
+    arm_gate.note_sent(dev, "badble GUI r", 200.0)
+
+    assert arm_gate.view(dev, now=319.9)["words"] == ARMED
+    assert arm_gate.view(dev, now=320.0)["words"] == ARMED_STALE
+
+
+def test_an_attack_after_the_2_minutes_ran_out_does_not_bring_them_back(ticks):
+    # The board disarms when an attack finds its time over (lxveos_arm.c:111-113).
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    arm_gate.note_sent(dev, "evilportal MyNet", 120.0)
+
+    assert dev.attack_sent_at is None
+    assert arm_gate.view(dev, now=121.0)["words"] == ARMED_STALE
+
+
+def test_an_attack_just_before_the_2_minutes_ran_out_is_in_time(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    arm_gate.note_sent(dev, "evilportal MyNet", 119.9)
+
+    assert dev.attack_sent_at == 119.9
+
+
+@pytest.mark.parametrize("command", ["scan", "arm status", "disarm", "evilportal stop"])
+def test_a_line_that_is_no_attack_does_not_start_the_2_minutes_again(ticks, command):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    arm_gate.note_sent(dev, command, 100.0)
+
+    assert dev.attack_sent_at is None
+    assert arm_gate.view(dev, now=150.0)["words"] == ARMED_STALE
+
+
+@pytest.mark.parametrize("state", ["safe", "pending", ""])
+def test_an_attack_to_a_board_that_is_not_armed_is_not_kept(ticks, state):
+    dev = _board()
+    if state:
+        dev.apply_arm_state({"state": state})
+    arm_gate.note_sent(dev, "evilportal MyNet", 10.0)
+
+    assert dev.attack_sent_at is None
+
+
+def test_an_attack_to_a_board_armed_before_a_restart_is_not_kept():
+    dev = _board("armed")
+    arm_gate.note_sent(dev, "evilportal MyNet", 10.0)
+
+    assert dev.attack_sent_at is None
+    assert arm_gate.view(dev, now=11.0)["words"] == ARMED_STALE
+
+
+def test_an_attack_before_the_board_was_armed_again_does_not_count(ticks):
+    dev = _board()
+    dev.apply_arm_state({"state": "armed"})
+    arm_gate.note_sent(dev, "evilportal MyNet", 50.0)
+    ticks[0] = 60.0
+    dev.apply_arm_state({"state": "safe"})
+    ticks[0] = 100.0
+    dev.apply_arm_state({"state": "armed"})
+
+    assert arm_gate.view(dev, now=219.9)["words"] == ARMED
+    assert arm_gate.view(dev, now=220.0)["words"] == ARMED_STALE

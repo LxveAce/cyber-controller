@@ -100,6 +100,14 @@ class Device:
     #: How many times the board said its arm state in this run of the app. Two words said within
     #: one tick of the clock have the same arm_state_at. Not written out.
     arm_said: int = 0
+    #: Monotonic time the present arm state began, as far as the app saw: the board said another
+    #: state than before, or asked for a new code. The same word said again does not move it,
+    #: since the board says pending and armed again until a command finds them over. None until
+    #: a change is seen in this run of the app. Not written out.
+    arm_state_since: float | None = None
+    #: Monotonic time the app last sent the board an attack that found it armed within its 2
+    #: minutes, which start again with it. Not written out.
+    attack_sent_at: float | None = None
     #: Seconds the board gave for typing its code, with the arm line that said the state (None when
     #: that line gave none). Not written out, as arm_state_at.
     arm_window_s: int | None = None
@@ -185,6 +193,9 @@ class Device:
         self.arm_said += 1
         window = data.get("window")
         self.arm_window_s = window if isinstance(window, int) and window > 0 else None
+        # A request gives a new code and a new window, whatever the state was before.
+        if state != self.arm_state or self.arm_window_s is not None:
+            self.arm_state_since = self.arm_state_at
         if state == self.arm_state:
             return False
         self.arm_state = state
@@ -316,7 +327,8 @@ class Device:
     def from_dict(cls, data: dict) -> Device:
         """Deserialize from a plain dict."""
         data = dict(data)
-        data.pop("arm_state_at", None)
+        for fresh in ("arm_state_at", "arm_state_since", "attack_sent_at"):
+            data.pop(fresh, None)
         data["protocol"] = Protocol(data.get("protocol", "unknown"))
         data["board_type"] = BoardType(data.get("board_type", "unknown"))
         # runtime_capabilities round-trips through a list (see to_dict) -> back to a frozenset.

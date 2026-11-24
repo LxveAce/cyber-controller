@@ -6,6 +6,9 @@ disarm. Then it waits a moment for the board to say its state.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
 A disarm is never refused by the limit on requests, and one disarm at a time goes to a port.
+
+An attack sent to an armed board starts its 2 minutes again, so each line the app sends to a
+board is noted for its arm gate.
 """
 from __future__ import annotations
 
@@ -60,6 +63,13 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
     over the limit that typed commands share, *known_port* whether the app knows a port, and
     *busy* whether a flash holds one. *gated* answers for a board at its Dead Man's Switch
     prompt, as every web send does."""
+    def noted(port: str, command: str) -> None:
+        # Every way a line reaches a board, so an attack a rule or another route sent counts.
+        device = dm.get_device(port)
+        if device is not None:
+            arm_gate.note_sent(device, command, time.monotonic())
+    dm.on_command_sent(noted)
+
     #: The ports a disarm is being sent to now, by any request.
     disarming: set[str] = set()
     disarming_lock = threading.Lock()

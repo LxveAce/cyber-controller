@@ -652,6 +652,36 @@ def test_a_board_whose_connection_ended_is_not_named(ws, waits):
     assert (state["armed"], state["armed_boards"]) == (False, [])
 
 
+# -- an attack sent keeps the board armed -----------------------------------------------------
+
+def test_an_attack_sent_to_an_armed_board_is_kept_as_its_last(ws, waits):
+    ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    dev = ws.dm.get_device("COM7")
+    assert ws.post("/api/command", {"port": "COM7", "command": "scan"}).status_code == 200
+    assert dev.attack_sent_at is None
+
+    sent = ws.post("/api/command", {"port": "COM7", "command": "evilportal MyNet",
+                                    "confirm": True})
+
+    assert sent.status_code == 200
+    assert dev.attack_sent_at is not None and dev.attack_sent_at >= dev.arm_state_since
+
+
+def test_an_attack_to_another_board_is_not_kept_for_this_one(ws, waits):
+    ws.lxveos()
+    ws.lxveos("COM8")
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+
+    ws.post("/api/command", {"port": "COM8", "command": "evilportal MyNet", "confirm": True})
+
+    assert ws.dm.get_device("COM7").attack_sent_at is None
+
+
 # -- the limit on requests ---------------------------------------------------------------------
 
 LIMIT, WINDOW = 60, 10.0
