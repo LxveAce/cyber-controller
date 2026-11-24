@@ -2511,9 +2511,9 @@ def create_app(
     @app.route("/api/variants")
     @requires_auth
     def api_variants():
-        """List the selectable firmware variants for a profile so the flash page can offer a board
-        picker. GET /api/variants?profile=<name> ->
-        {"variants": [{"name","label","chip"}], "fetched": bool, "problem": str}.
+        """Read-only GET /api/variants?profile=<name> needs no CSRF token. Return variants (name,
+        label, chip, kept), fetched, problem, asked, not_asked and wait_until. The picker posts
+        the chosen name as /api/flash's variant.
 
         A failed release lookup returns an empty list instead of a server error, leaving "No
         build chosen". Without a choice the flash uses the only build for the chip or returns
@@ -2529,15 +2529,18 @@ def create_app(
             profile = flash_engine.load_profile(profile_path)
         except Exception as exc:  # noqa: BLE001 — malformed profile -> clean 400, not opaque 500
             return jsonify({"error": f"Invalid firmware profile ({profile_path.name}): {exc}"}), 400
-        builds, problem = flash_engine.builds_of(profile)
+        listed = flash_engine.builds_of(profile)
         variants = [
-            {"name": v.get("name", ""), "label": v.get("label", ""), "chip": v.get("chip", "")}
-            for v in builds
+            {"name": v.get("name", ""), "label": v.get("label", ""), "chip": v.get("chip", ""),
+             "kept": v.get("kept", "")}
+            for v in listed.builds
             if v.get("name")
         ]
-        # An empty list has two meanings, and "fetched" tells them apart: a firmware with no
-        # builds to choose from, and a list that could not be had, with the reason.
-        return jsonify({"variants": variants, "fetched": not problem, "problem": problem})
+        # An empty list can mean no choices or a failed lookup. For a cached list,
+        # keep the original fetch time and explain why GitHub wasn't asked.
+        return jsonify({"variants": variants, "fetched": listed.fetched,
+                        "problem": listed.problem, "asked": listed.asked,
+                        "not_asked": listed.not_asked, "wait_until": listed.wait_until})
 
     # Live GPS position — one tracker fed by every connection's serial stream (see /api/connect), read
     # by /api/gps so the Flock map can follow the operator's own location instead of a typed bbox.
