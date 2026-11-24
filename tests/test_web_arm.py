@@ -30,6 +30,8 @@ from tests.test_web_target_actions import (  # noqa: F401
 CODE = "4242"
 REQUESTED = f"arm requested. Confirm within 30s:  arm {CODE}"
 ARMED = "ARMED — offensive-TX ops permitted until 'disarm' or inactivity timeout."
+ALREADY_ARMED = ("already ARMED — offensive TX permitted. Run 'disarm' to return to SAFE "
+                 "(also auto-disarms after inactivity).")
 FAILED = "arm confirm failed (ESP_ERR_INVALID_ARG) — state now safe. Re-run 'arm' to start over."
 DISARMED = "disarmed — state SAFE. Offensive TX not permitted."
 NOT_PERMITTED = "offensive TX not permitted — run 'arm' first (this is an offensive-TX op)."
@@ -64,6 +66,8 @@ class LxveOS(FakeSerial):
 
     def answer(self, text):
         words = text.split()
+        if words == ["arm"] and self.state == "armed":
+            return [ALREADY_ARMED]
         if words == ["arm"]:
             self.state = "pending"
             return [REQUESTED]
@@ -368,6 +372,26 @@ def test_a_status_asks_the_board_and_changes_nothing(ws, waits):
     assert body["arm"]["state"] == "safe"
     assert board.wire == ["arm status\n"]
     assert board.state == "safe"
+
+
+def test_arm_pressed_on_an_armed_board_leaves_it_armed_and_its_2_minutes_as_they_were(ws,
+                                                                                     waits):
+    # lxveos_cli.c:1901-1910: "otherwise checking would drop a live armed session back to
+    # PENDING".
+    board = ws.lxveos()
+    ws.start()
+    step(ws, "request")
+    step(ws, "confirm", code=CODE)
+    dev = ws.dm.get_device("COM7")
+    began = dev.arm_state_since
+
+    body = step(ws, "request").get_json()
+
+    assert (body["answered"], body["arm"]["state"]) == (True, "armed")
+    assert body["arm"]["words"].startswith("ARMED. ")
+    assert dev.arm_state_since == began
+    assert board.wire[-1] == "arm\n"
+    assert [(b["port"], b["state"]) for b in safety(ws)["armed_boards"]] == [("COM7", "armed")]
 
 
 def test_a_disarm_returns_an_armed_board_to_safe(ws, waits):
