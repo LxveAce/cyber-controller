@@ -32,7 +32,8 @@ def _hub_with_store():
 
 def _rec(bssid="AA:BB:CC:DD:EE:FF", **kw):
     return CaptureRecord(bssid=bssid, capture_type="eapol", ssid="HomeNet", channel=6,
-                         device_source="COM7", pcap_path="/sd/hs_01.pcapng", **kw)
+                         device_source="COM7", pcap_path="/sd/hs_01.pcapng",
+                         hc22000_path="/local/hs_01.hc22000", **kw)
 
 
 def test_capture_present_at_construction_paints_a_row(qapp):
@@ -60,9 +61,21 @@ def test_double_click_loads_file_and_sets_active_key(qapp):
     hub.captures.add(rec)
     tab = CrackLabTab(hub)
     tab._on_capture_activated(0, 0)
-    assert tab._capture_edit.text() == "/sd/hs_01.pcapng"
+    assert tab._capture_edit.text() == "/local/hs_01.hc22000"
     assert tab._active_capture_key == rec.key
     assert tab._bssid_edit.text() == "AA:BB:CC:DD:EE:FF"
+
+
+def test_a_board_s_path_is_not_put_into_the_field_for_a_file(qapp, monkeypatch):
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, *said: told.append(said))
+    hub = _hub_with_store()
+    hub.captures.add(CaptureRecord(bssid="AA:BB:CC:DD:EE:FF", capture_type="eapol",
+                                   pcap_path="\\\\no-such-host.invalid\\share\\hs.pcap"))
+    tab = CrackLabTab(hub)
+    tab._on_capture_activated(0, 0)
+    assert (tab._capture_edit.text(), tab._active_capture_key) == ("", "")
+    assert told == [("No file", "This capture has no saved .pcap/.hc22000 file to crack yet.")]
 
 
 def test_crack_result_writes_back_onto_capture(qapp):
@@ -211,7 +224,7 @@ def test_run_on_already_cracked_capture_surfaces_key_without_re_running(qapp, mo
     # A different wordlist could miss a known key. Show the stored result before offering
     # another run.
     hub = _hub_with_store()
-    hub.captures.add(_rec())                          # pcap_path set, uncracked
+    hub.captures.add(_rec())
     hub.captures.mark_cracked("eapol:aa:bb:cc:dd:ee:ff", "hunter2", detail="native")
     tab = CrackLabTab(hub)
     tab._on_capture_activated(0, 0)
@@ -225,7 +238,7 @@ def test_run_on_already_cracked_capture_surfaces_key_without_re_running(qapp, mo
 def test_run_on_uncracked_capture_does_not_short_circuit(qapp, monkeypatch):
     # The missing fixture file should still trigger validation for an unsolved capture.
     hub = _hub_with_store()
-    hub.captures.add(_rec())                  # uncracked; pcap_path /sd/hs_01.pcapng (absent)
+    hub.captures.add(_rec())                  # uncracked; /local/hs_01.hc22000 (absent)
     tab = CrackLabTab(hub)
     tab._on_capture_activated(0, 0)
     warned = []
