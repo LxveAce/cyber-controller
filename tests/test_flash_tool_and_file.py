@@ -765,30 +765,52 @@ def test_an_sd_image_is_never_written_from_here_and_says_so(rig):
     assert "flash_sd_image" in outcome.message and rig.said == [outcome.message]
 
 
-def test_the_ends_of_the_adb_install_before_its_installer_wrote_nothing(rig, monkeypatch):
+def the_adb_install_fails_the_test(monkeypatch):
+    """Every way the adb backend has to look for a program, fetch or install fails the test."""
     from src.core.backends import adb_backend
 
-    monkeypatch.setattr(adb_backend, "find_adb", lambda: None)
-    monkeypatch.setattr(adb_backend, "full_install",
-                        lambda *a, **k: pytest.fail("the installer was started"))
-
-    other = rig.flash("adb", core_id="not-rayhunter")
-    no_adb = rig.flash("adb", core_id="rayhunter")
-
-    assert other.wrote is False and "only supports 'rayhunter'" in other.message
-    assert no_adb == refused("Nothing was written. This firmware is flashed with Android "
-                             "platform-tools (adb), which this computer does not have.")
+    for name in ("find_adb", "full_install", "install_rayhunter", "provision_installer",
+                 "install_orbic_network", "_github_latest", "_http_get", "_download_to",
+                 "_run_adb"):
+        monkeypatch.setattr(adb_backend, name,
+                            lambda *_a, _name=name, **_k: pytest.fail(f"{_name} was called"))
 
 
-def test_the_adb_install_does_not_say_whether_it_wrote(rig, monkeypatch):
-    """The install downloads first and then runs the installer, and its code does not say
-    which of the two ended it."""
-    from src.core.backends import adb_backend
+RAYHUNTER_ELSEWHERE = refused(
+    "Nothing was written. RayHunter is installed over the network from the Orbic card on the "
+    "Dashboard, not from the firmware list.")
 
-    monkeypatch.setattr(adb_backend, "find_adb", lambda: "/usr/bin/adb")
-    monkeypatch.setattr(adb_backend, "full_install", lambda on_line, *a, **k: 1)
 
-    assert rig.flash("adb", core_id="rayhunter") == FlashOutcome(False, wrote=None)
+@pytest.mark.parametrize("adb", ["/usr/bin/adb", None], ids=["adb here", "no adb"])
+def test_rayhunter_from_the_firmware_list_starts_nothing_and_says_where_it_is_installed(
+        rig, monkeypatch, adb):
+    rig.programs["adb"] = adb
+    the_adb_install_fails_the_test(monkeypatch)
+
+    outcome = rig.flash("adb", core_id="rayhunter")
+
+    assert outcome == RAYHUNTER_ELSEWHERE
+    assert rig.said == [outcome.message] and rig.nothing_happened()
+
+
+def test_the_shipped_rayhunter_profile_starts_nothing(monkeypatch):
+    the_adb_install_fails_the_test(monkeypatch)
+    said: list[str] = []
+    profile = FirmwareProfile.from_file(os.path.join(
+        os.path.dirname(flash_core.__file__), "..", "config", "profiles", "rayhunter.json"))
+
+    outcome = FlashEngine().flash_outcome(PORT, profile, lambda _pct, msg: said.append(msg))
+
+    assert outcome == RAYHUNTER_ELSEWHERE and said == [outcome.message]
+
+
+def test_another_firmware_on_the_adb_backend_starts_nothing(rig, monkeypatch):
+    the_adb_install_fails_the_test(monkeypatch)
+
+    outcome = rig.flash("adb", core_id="not-rayhunter")
+
+    assert outcome.wrote is False and "only supports 'rayhunter'" in outcome.message
+    assert rig.nothing_happened()
 
 
 # -- what the progress hears ----------------------------------------------------------------------

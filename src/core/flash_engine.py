@@ -2050,29 +2050,16 @@ class FlashEngine:
 
     def _flash_adb(
         self, port: str, profile: FirmwareProfile, progress: ProgressCallback | None
-    ) -> "bool | FlashOutcome":
-        """RayHunter's install. Its two ends before the installer wrote nothing. After it the
-        answer is a yes or no, which does not say whether anything was written: the install
-        downloads first, and its code does not say which part ended it."""
-        from src.core.backends import adb_backend
-
-        on_line = _percent_adapter(progress)
-        # adb_backend.full_install() hardcodes the RayHunter installer, so this handler only knows how to
-        # flash RayHunter. Guard on core_id so a FUTURE profile that reuses backend="adb" fails LOUD here
-        # instead of silently installing RayHunter's network installer onto an unrelated device.
+    ) -> FlashOutcome:
+        """RayHunter is installed over the network from the Orbic card, so a flash of it from
+        here looks for no program, fetches nothing and starts nothing."""
         if profile.core_id != "rayhunter":
             return self._refused(progress, (
                 f"[adb] no ADB install flow for profile '{profile.core_id}' — this backend only "
                 "supports 'rayhunter'. Add a dispatch branch before flashing another ADB device."))
-        if not adb_backend.find_adb():
-            return self._refused(progress, _no_tool(flash_backends.BACKENDS["adb"].tool))
-        try:
-            # full_install(on_line, serial=None auto-picks) returns an esptool-style rc.
-            rc = adb_backend.full_install(on_line)
-            return rc == 0
-        except Exception as exc:
-            on_line(f"[adb] install failed: {exc}")
-            return False
+        return self._refused(progress, (
+            "Nothing was written. RayHunter is installed over the network from the Orbic card on "
+            "the Dashboard, not from the firmware list."))
 
     # ── RTL8720DN / BW16 (AmebaD ImageTool, not esptool) ─────────────
 
