@@ -1,14 +1,35 @@
 """The routes for a diagnostics report, and what the app hands them to take out of one.
 
-A report can leave the computer, and these routes are its door. The values ``gather`` hands
-over are used to take them out of a report and for nothing else: they are never logged, never
-written, never put in an answer and never kept once the report is made.
+``POST /api/diagnostics`` makes a report and answers its whole text, so that a person reads all
+of it before anything is saved. Nothing is written to a file and nothing is sent anywhere.
+
+A report can leave the computer, and these routes are its door. They answer only at this
+computer, to a signed-in session, and making a report needs the request token. The values
+``gather`` hands over are used to take them out of a report and for nothing else: they are
+never logged, never written, never put in an answer and never kept once the report is made.
 """
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import fields
 
-from src.core import redaction
+from flask import jsonify
+
+from src.core import diagnostics, redaction
+from src.ui.web.gate_api import asked_here, refusals, sent
+
+#: Where a person can send a report themselves. The app never opens it, and puts nothing of a
+#: report in it: a filled-in address would send the report before the person decides.
+SEND_TO = "https://github.com/LxveAce/cyber-controller/issues/new"
+MESSAGE = ("This is the whole report. The app has not sent it anywhere. Save it, then send it "
+           "yourself if you want to.\nIssues there are public.")
+#: What a report refused says, by the word ``build_report`` refuses it with.
+REFUSED = {
+    "too_long": ("too_long", f"The description is longer than {diagnostics.NOTE_MOST:,} "
+                             "characters. Shorten it."),
+    "logs": ("bad_logs", "Choose the log of this run, the end of the log file, or no log."),
+}
 
 
 def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable],
@@ -20,10 +41,10 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     A secret that is empty or not set is not handed over."""
     listed = list(devices())
     token = str(settings().get("uploads", {}).get("wigle_token", "")).strip()
-    secrets = (token, credentials.generated_password or "", environ.get("GITHUB_TOKEN", ""),
-               environ.get("GH_TOKEN", ""))
+    tokens = (token, credentials.generated_password or "", environ.get("GITHUB_TOKEN", ""),
+              environ.get("GH_TOKEN", ""))
     known = redaction.Known(
-        secrets=tuple(secret for secret in secrets if secret.strip()),
+        secrets=tuple(secret for secret in tokens if secret.strip()),
         network_names=tuple(seen.ssid for seen in (*targets(), *captures()) if seen.ssid),
         device_names=tuple(device.name for device in listed if device.name),
         user_names=(credentials.username,),
@@ -34,8 +55,41 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     return facts, known
 
 
+def _with_this_computer(known: redaction.Known) -> redaction.Known:
+    here = redaction.Known.here()
+    return redaction.Known(**{field.name: getattr(known, field.name) + getattr(here, field.name)
+                              for field in fields(known)})
+
+
 def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
              limited: Callable[[], bool], local_only: bool, behind_proxy: bool,
              gather: Callable[[], tuple[dict, redaction.Known]]) -> None:
     """Add the routes to *app*. Everything they need of the app is handed in.
     ``gate_api.asked_here`` says what the two flags mean."""
+    kept: dict[str, diagnostics.Report] = {}
+
+    @app.route("/api/diagnostics", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def diagnostics_make():
+        """Make a report of a note and the log asked for, and answer all of it."""
+        asked_here(local_only, behind_proxy, "A diagnostics report is made")
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        data = sent("note", "logs")
+        facts, known = gather()
+        try:
+            report = diagnostics.build_report(
+                data.get("note") or "", facts=facts, logs=data.get("logs", "this_run"),
+                known=_with_this_computer(known))
+        except ValueError as refused:
+            error, message = REFUSED[refused.args[0]]
+            return jsonify({"error": error, "message": message}), 400
+        # Random, and never the hash, which the activity log keeps.
+        report_id = secrets.token_hex(16)
+        kept[report_id] = report
+        return jsonify({"id": report_id, "text": report.text, "sha256": report.sha256,
+                        "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
+                        "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
+                        "message": MESSAGE})

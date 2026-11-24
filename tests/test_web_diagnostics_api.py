@@ -7,12 +7,16 @@ No board, no port, no network.
 """
 from __future__ import annotations
 
+import hashlib
+import logging
+import re
+
 import pytest
 
 pytest.importorskip("flask")
 
 from src.config import settings as app_settings
-from src.core import redaction
+from src.core import diagnostics, redaction
 from src.core.capture_store import CaptureStore
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
@@ -29,6 +33,11 @@ HERE = redaction.Known(user_names=("robin",), computer_names=("deskbox",),
 WIGLE = "wigle-token-of-the-test"
 GITHUB = "github-token-of-the-test"
 GH = "gh-token-of-the-test"
+TOKEN = {"X-CSRF-Token": "tok"}
+#: A request from another machine of the network.
+ELSEWHERE = {"REMOTE_ADDR": "192.168.1.51"}
+NOT_HERE = ("A diagnostics report is made only at this computer: in the app's own window, or in "
+            "a browser on it while the app is open to this computer alone.")
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +69,28 @@ class Rig:
                                     **{"host_shell_loopback": True,
                                        "capture_store": self.captures, **how})
         self.creds = self.app.extensions["cc_web_credentials"]
+        self.client = self.app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = self.creds.generation
+            sess["csrf"] = "tok"
+            sess["user"] = "operator-of-the-test"
+
+    def make(self, headers=TOKEN, environ_base=None, **asked):
+        return self.client.post("/api/diagnostics", json=asked, headers=headers,
+                                environ_base=environ_base or {})
+
+
+@pytest.fixture
+def ring(monkeypatch):
+    handler = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", handler)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", None)
+    return handler
+
+
+def logged(ring, message):
+    ring.emit(logging.LogRecord("cc.test", logging.INFO, __file__, 1, message, None, None))
 
 
 @pytest.fixture
@@ -124,3 +155,101 @@ def test_without_a_capture_store_the_app_hands_the_names_it_has(rig, settings):
     made.targets.add(Target(mac="aa:bb:cc:dd:ee:01", target_type=TargetType.AP, ssid="HomeNet"))
     _facts, known = made.gather()
     assert known.network_names == ("HomeNet",)
+
+
+# -- making a report ----------------------------------------------------------------------------
+
+MESSAGE = ("This is the whole report. The app has not sent it anywhere. Save it, then send it "
+           "yourself if you want to.\nIssues there are public.")
+
+
+def test_a_report_is_answered_whole_with_what_it_is_and_where_a_person_may_send_it(rig, ring):
+    made = rig()
+    made.devices.add_device(Device(port="COM7", name="Marauder of Robin"))
+    logged(ring, "Marauder of Robin answered on COM7")
+
+    answer = made.make(note="it broke on COM7")
+
+    assert answer.status_code == 200
+    got = answer.get_json()
+    assert sorted(got) == sorted(["id", "text", "sha256", "size", "made_at", "logs", "removed",
+                                  "send_to", "message"])
+    text = got["text"]
+    assert "## What happened\nit broke on <port-1>\n" in text
+    assert "<device-name> answered on <port-1>" in text
+    assert "COM7" not in text and "Marauder of Robin" not in text
+    assert got["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert got["size"] == len(text.encode("utf-8"))
+    assert got["removed"] == {"device-name": 1, "port": 2}
+    assert got["logs"] == "this_run"
+    day, time = re.fullmatch(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)Z", got["made_at"]).groups()
+    assert f"Made {day} {time} UTC by Cyber Controller" in text
+    assert re.fullmatch("[0-9a-f]{32}", got["id"]) and got["id"] != got["sha256"][:32]
+    assert got["send_to"] == "https://github.com/LxveAce/cyber-controller/issues/new"
+    assert got["message"] == MESSAGE
+
+
+@pytest.mark.parametrize("logs", ["this_run", "log_file", "none"])
+def test_the_log_asked_for_is_the_log_in_the_report(rig, ring, logs):
+    logged(ring, "a record of this run")
+    got = rig().make(note="", logs=logs).get_json()
+    assert got["logs"] == logs
+    assert ("## Log of this run\n" in got["text"]) is (logs == "this_run")
+    assert ("## End of the log file\nThe log file could not be read." in got["text"]) is (
+        logs == "log_file")
+
+
+def test_a_note_over_four_thousand_characters_is_refused_with_words(rig, ring):
+    answer = rig().make(note="x" * 4001)
+    assert answer.status_code == 400
+    assert answer.get_json() == {
+        "error": "too_long",
+        "message": "The description is longer than 4,000 characters. Shorten it."}
+    assert rig().make(note="x" * 4000).status_code == 200
+
+
+@pytest.mark.parametrize("logs", ["", "logfile", "ALL", None])
+def test_a_log_that_is_not_one_of_the_three_is_refused_with_words(rig, ring, logs):
+    answer = rig().make(note="it broke", logs=logs)
+    assert answer.status_code == 400
+    assert answer.get_json() == {
+        "error": "bad_logs",
+        "message": "Choose the log of this run, the end of the log file, or no log."}
+
+
+@pytest.mark.parametrize("asked", [{"note": 7}, {"logs": ["none"]}, {"note": "x", "path": "C:/x"}])
+def test_a_body_with_a_field_of_another_kind_is_refused(rig, ring, asked):
+    answer = rig().make(**asked)
+    assert answer.status_code == 400
+    assert answer.get_json()["error"] == "invalid"
+
+
+def test_making_a_report_needs_a_session(rig, ring):
+    stranger = rig().app.test_client()
+    answer = stranger.post("/api/diagnostics", json={"note": "x"}, headers=TOKEN)
+    assert answer.status_code == 401
+    assert "text" not in answer.get_data(as_text=True)
+
+
+def test_making_a_report_needs_the_request_token(rig, ring):
+    answer = rig().make(headers={}, note="x")
+    assert answer.status_code == 403
+    assert rig().make(headers={"X-CSRF-Token": "not-it"}, note="x").status_code == 403
+
+
+@pytest.mark.parametrize("how, headers, environ_base", [
+    ({}, TOKEN, ELSEWHERE),
+    ({}, {**TOKEN, "X-Forwarded-For": "192.168.1.51"}, None),
+    ({"host_shell_loopback": False}, TOKEN, None),
+    ({"trusted_proxies": ["127.0.0.1"]}, TOKEN, None),
+])
+def test_a_report_is_made_only_at_this_computer(rig, ring, how, headers, environ_base):
+    answer = rig(**how).make(headers=headers, environ_base=environ_base, note="x")
+    assert answer.status_code == 403
+    assert answer.get_json() == {"error": "not_here", "message": NOT_HERE}
+
+
+def test_making_reports_is_held_to_the_limit_on_requests(rig, ring):
+    made = rig()
+    answers = [made.make(logs="none").status_code for _ in range(61)]
+    assert answers == [200] * 60 + [429]
