@@ -20,6 +20,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.macro_recorder import MacroRecorder
 from src.models.device import Device
 from src.protocols import marauder
 from src.ui.web import app as webapp
@@ -789,6 +790,22 @@ def test_stop_all_is_recorded_as_not_offensive(ws):
     [record] = records(ws)
     assert (record["command"], record["offensive"], record["status"]) == (
         "evilportal stop ; badble stop ; disarm", False, "sent")
+
+
+def test_an_intent_is_not_put_into_a_macro_being_recorded(ws, tmp_path):
+    # A macro is one board's commands. An intent is lines that differ from board to board.
+    conn = ws.board()
+    recorder = MacroRecorder(macros_dir=tmp_path / "macros")
+    recorder.start_recording("COM7")
+    ws.start(macro_recorder=recorder)
+    assert ws.post("/api/command", {"port": "COM7", "command": "scanap"}).status_code == 200
+    assert recorder.recording_status()["steps"] == 1, "a typed command is recorded"
+
+    assert send(ws, "find_aps", signature=shown(ws, "find_aps")).status_code == 200
+    assert send(ws, "stop_all").status_code == 200
+
+    assert conn.wire == ["scanap\n", "scanall\n", "stopscan\n"]
+    assert recorder.recording_status()["steps"] == 1
 
 
 def test_an_intent_in_a_window_with_no_device_layer_says_so(ws):
