@@ -1926,7 +1926,8 @@ def create_app(
                 if _closing.is_set():
                     return _closing_answer()
                 if not held:
-                    return jsonify({"error": "select a captured handshake first"}), 400
+                    return jsonify({"error": "That capture was deleted just now, so no crack "
+                                             "was started. Choose another capture."}), 400
                 return jsonify({"error": "a crack is already running"}), 409
             _crack_run["busy"] = True
             _crack_run["stop"] = False
