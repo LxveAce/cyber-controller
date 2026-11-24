@@ -624,7 +624,7 @@ def lines_of(file) -> int:
     return sum(1 for line in file.read_bytes().split(b"\n") if line.strip())
 
 
-def delete(trail, name) -> int:
+def delete(trail, name) -> dict:
     """Delete *name*, saying which file was seen as the oldest, as the list gives it."""
     return trail.delete_oldest(name, trail.described_files()[0]["first"])
 
@@ -635,7 +635,7 @@ def test_the_oldest_file_is_deleted_by_hand_and_the_rest_still_checks(path):
     oldest = path.parent / "audit-trail.2.jsonl"
     held = lines_of(oldest)
 
-    assert delete(trail, "audit-trail.2.jsonl") == held
+    assert delete(trail, "audit-trail.2.jsonl") == {"records": held}
 
     assert actions(trail)[-3:] == [audit_trail.CONTINUED, audit_trail.UNWRITTEN,
                                    "activity_log_file_deleted"]
@@ -651,7 +651,7 @@ def test_a_blank_line_of_a_deleted_file_is_not_counted_as_a_record(path):
     held = lines_of(oldest)
     oldest.write_bytes(oldest.read_bytes().replace(b"\n", b"\n\n", 1))
 
-    assert delete(trail, "audit-trail.2.jsonl") == held
+    assert delete(trail, "audit-trail.2.jsonl") == {"records": held}
 
 
 def test_only_the_oldest_older_file_is_deleted(path):
@@ -1138,10 +1138,11 @@ def test_an_oldest_file_with_no_record_is_deleted_when_none_was_seen_and_the_res
     assert trail.described_files()[0]["first"] is None
     lines = held.count(b"\n")
 
-    assert trail.delete_oldest("audit-trail.2.jsonl", None) == lines
+    assert trail.delete_oldest("audit-trail.2.jsonl", None) == {"records": 0, "lines": lines}
 
     assert trail.entries[-1].action == "activity_log_file_deleted"
-    assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": lines}
+    assert trail.entries[-1].details == {"name": "audit-trail.2.jsonl", "records": 0,
+                                         "lines": lines}
     assert trail.verify_integrity() == (True, -1)
 
 

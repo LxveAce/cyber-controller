@@ -139,7 +139,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
                             "Say which file: send the first the list gave for it."}), 400
         proved(asked)
         try:
-            removed = trail.delete_oldest(name, asked["first"])
+            held = trail.delete_oldest(name, asked["first"])
         except audit_trail.NoSuchFile:
             return jsonify({"error": "no_such_file", "message":
                             f"There is no file of the activity log called {name}."}), 404
@@ -158,4 +158,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         except OSError as refused:
             return jsonify({"error": "not_deleted", "message":
                             f"{name} was not deleted. The system said: {refused.strerror}."}), 409
-        return jsonify({"ok": True, "deleted": name, "removed": removed, **picture()})
+        # A file with no readable record held lines and no records: the answer says how many.
+        lines = {"lines": held["lines"]} if "lines" in held else {}
+        return jsonify({"ok": True, "deleted": name, "removed": held["records"], **lines,
+                        **picture()})

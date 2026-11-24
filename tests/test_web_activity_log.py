@@ -942,9 +942,9 @@ def test_an_oldest_file_with_no_record_is_deleted_with_null_for_its_first(home, 
 
     assert answer.status_code == 200, answer.get_json()
     reply = answer.get_json()
-    assert reply["deleted"] == "audit-trail.2.jsonl" and reply["removed"] == 1
+    assert (reply["deleted"], reply["removed"], reply["lines"]) == ("audit-trail.2.jsonl", 0, 1)
     assert (reply["records"][0]["action"], reply["records"][0]["details"]) == (
-        "activity_log_file_deleted", {"name": "audit-trail.2.jsonl", "records": 1})
+        "activity_log_file_deleted", {"name": "audit-trail.2.jsonl", "records": 0, "lines": 1})
     assert full.trail.verify_integrity() == (True, -1)
 
 
