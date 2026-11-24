@@ -180,6 +180,9 @@ class Opened:
     def __exit__(self, *exc) -> None:
         self.file.close()
 
+    def fileno(self):
+        return self.file.fileno()
+
     def seek(self, *args):
         return self.file.seek(*args)
 
@@ -364,20 +367,32 @@ def never_opened(*_args, **_kwargs):
     raise AssertionError("the log file was opened")
 
 
-def asked_of(monkeypatch, path, answer) -> list:
-    """Stand in for os.stat of *path*: it gives *answer*, a mode or an error to raise, and says
-    each time it was asked. Every other path is asked of the system."""
-    asked = []
-    real = os.stat
+def found(mode, attributes=0):
+    """What the system says of a path: its *mode*, and on Windows its *attributes*."""
+    return os.stat_result((mode, 0, 0, 0, 0, 0, 0, 0, 0, 0), {"st_file_attributes": attributes})
 
-    def stat(name, *args, **kwargs):
+
+def asked_of(monkeypatch, path, answer, attributes=0) -> list:
+    """Stand in for os.lstat of *path*: it gives *answer*, a mode or an error to raise, with
+    *attributes*, and says each time it was asked. os.stat of *path*, which follows a link,
+    fails the test. Every other path is asked of the system."""
+    asked = []
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def lstat(name, *args, **kwargs):
         if os.fspath(name) != str(path):
-            return real(name, *args, **kwargs)
+            return real_lstat(name, *args, **kwargs)
         asked.append(name)
         if isinstance(answer, BaseException):
             raise answer
-        return os.stat_result((answer, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-    monkeypatch.setattr(os, "stat", stat)
+        return found(answer, attributes)
+
+    def followed(name, *args, **kwargs):
+        if os.fspath(name) == str(path):
+            raise AssertionError("a link at the log file's path was followed")
+        return real_stat(name, *args, **kwargs)
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os, "stat", followed)
     return asked
 
 
@@ -450,6 +465,108 @@ def test_a_path_that_cannot_be_asked_could_not_be_read_and_nothing_is_held(
     asked = asked_of(monkeypatch, path, error)
     text = of_the_log_file(monkeypatch, path)
     assert text.endswith(UNREAD) and asked == [path]
+
+
+LINK = "## End of the log file\nThe log file is a link, so it was not read.\n"
+
+
+@pytest.mark.parametrize("mode, attributes", [
+    (stat.S_IFLNK, 0),
+    (stat.S_IFLNK, stat.FILE_ATTRIBUTE_REPARSE_POINT),
+    (stat.S_IFREG, stat.FILE_ATTRIBUTE_REPARSE_POINT),
+    (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT),
+])
+def test_a_link_at_the_path_is_not_followed_and_nothing_is_opened(
+        tmp_path, monkeypatch, mode, attributes):
+    # A symbolic link, and on Windows a junction or any other reparse point: to follow one to a
+    # serial port would open the port.
+    path = str(tmp_path / "cc.log")
+    asked = asked_of(monkeypatch, path, mode | 0o777, attributes)
+    text = of_the_log_file(monkeypatch, path)
+    assert text.endswith(LINK)
+    assert asked == [path] and str(tmp_path) not in text
+
+
+def made_link(tmp_path):
+    """A link the test makes to a folder of its own: a junction on Windows, which needs no
+    right of an administrator, and a symbolic link elsewhere."""
+    target, link = tmp_path / "target", tmp_path / "cc.log"
+    target.mkdir()
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link)
+    return str(link)
+
+
+def test_a_link_the_system_made_is_said_to_be_a_link_and_is_not_opened(tmp_path, monkeypatch):
+    text = of_the_log_file(monkeypatch, made_link(tmp_path))
+    assert text.endswith(LINK)
+
+
+def swapped_once_asked(monkeypatch, path, mode, attributes=0) -> list:
+    """The log file at *path* is a plain file when it is asked about, and the file the report
+    then opens says it is *mode* with *attributes*: something else was put in its place."""
+    asked_of(monkeypatch, path, stat.S_IFREG | 0o644, 0)
+    opened, real_opened, real_fstat = [], diagnostics._opened, os.fstat
+
+    def opening(name, flags):
+        opened.append(real_opened(name, flags))
+        return opened[-1]
+
+    def fstat(descriptor):
+        return found(mode, attributes) if opened and descriptor == opened[-1] else real_fstat(
+            descriptor)
+    monkeypatch.setattr(diagnostics, "_opened", opening)
+    monkeypatch.setattr(os, "fstat", fstat)
+    return opened
+
+
+@pytest.mark.parametrize("mode, attributes, said", [
+    (stat.S_IFIFO, 0, NOT_PLAIN),
+    (stat.S_IFCHR, 0, NOT_PLAIN),
+    (stat.S_IFREG, stat.FILE_ATTRIBUTE_REPARSE_POINT, LINK),
+])
+def test_what_was_put_in_the_file_s_place_after_it_was_asked_is_not_read(
+        tmp_path, monkeypatch, mode, attributes, said):
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="swapped")])
+    handler = Watched()
+    opened = swapped_once_asked(monkeypatch, str(path), mode, attributes)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", (str(path), handler))
+    text = diagnostics.build_report("", facts={}, logs="log_file", known=HOST, now=NOW).text
+    assert text.endswith(said) and "swapped" not in text
+    assert len(opened) == 1 and free_to_another_thread(handler)
+
+
+def test_on_linux_and_macos_a_link_is_not_followed_a_pipe_not_waited_on_and_no_terminal_taken(
+        monkeypatch):
+    for name, bit in [("O_NOFOLLOW", 0x100), ("O_NONBLOCK", 0x200), ("O_NOCTTY", 0x400)]:
+        monkeypatch.setattr(os, name, bit, raising=False)
+    asked = []
+    monkeypatch.setattr(os, "open", lambda name, flags: asked.append((name, flags)) or 7)
+    assert diagnostics._opened_on_posix("/home/robin/cc.log", os.O_RDONLY) == 7
+    assert asked == [("/home/robin/cc.log", os.O_RDONLY | 0x100 | 0x200 | 0x400)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="CreateFileW is Windows' own")
+def test_on_windows_a_link_is_opened_itself_and_never_followed(tmp_path, monkeypatch):
+    import _winapi
+    path = tmp_path / "cc.log"
+    write(path, [record(1, message="read")])
+    asked, real = [], _winapi.CreateFile
+
+    def create(*args):
+        asked.append(args)
+        return real(*args)
+    monkeypatch.setattr(_winapi, "CreateFile", create)
+    with open(str(path), "rb", opener=diagnostics._opened_on_windows) as file:
+        assert file.read() == (record(1, message="read") + "\n").encode("utf-8")
+    (name, access, share, _security, disposition, flags, _template), = asked
+    assert (name, access, disposition) == (str(path), _winapi.GENERIC_READ, _winapi.OPEN_EXISTING)
+    # FILE_FLAG_OPEN_REPARSE_POINT, and every other program may read, write and delete meanwhile.
+    assert (flags, share) == (0x00200000, 0x7)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe on this system")

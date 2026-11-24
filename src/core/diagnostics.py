@@ -20,6 +20,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from typing import BinaryIO
 
 from src.core import kept_files, redaction
 from src.core.report_preview import MAX_ALLOW, _render_scalar, build_preview
@@ -367,18 +368,20 @@ def _end_of_log_file() -> _Log:
         return unread
     path, handler = _LOG_FILE
     try:
-        plain = _plain_file(path)
+        why = _by_name(path) or _not_plain(os.lstat(path))
     except OSError:
         return unread
-    if not plain:
-        # A pipe or a terminal would hold the read, and with it every thread that logs.
-        return _Log("End of the log file",
-                    ("The log file is not a plain file, so it was not read.",), [])
+    if why:
+        return _Log("End of the log file", (why,), [])
     # Held, the handler writes nothing and cannot roll the file over while it is open here: on
     # Windows that rollover would fail and lose the record and a backup with it.
     handler.acquire()
     try:
-        lines = _whole_lines_at_the_end(path)
+        with open(path, "rb", opener=_opened) as file:
+            # What is open is asked again: something else may have been put at the path since.
+            if why := _not_plain(os.fstat(file.fileno())):
+                return _Log("End of the log file", (why,), [])
+            lines = _whole_lines_at_the_end(file)
     except (OSError, UnicodeDecodeError):
         return unread
     finally:
@@ -401,24 +404,61 @@ def _end_of_log_file() -> _Log:
 _DEVICE_SPACE = re.compile(r"[\\/]{2}(?:\.|\?(?![\\/][A-Za-z]:))[\\/]")
 
 
-def _plain_file(path: str) -> bool:
-    """Whether *path* is a plain file. A name Windows takes for a device and a path in its space
-    of devices are none, and nothing is asked of the system for them: on Windows, to ask is to
-    open the device, a serial port among them. A path that cannot be asked raises OSError."""
+def _by_name(path: str) -> str | None:
+    """Why a log file at *path* is not read by its name alone, or None. A name Windows takes for
+    a device and a path in its space of devices are not read, and nothing is asked of the system
+    for them: on Windows, to ask is to open the device, a serial port among them."""
     if kept_files.is_device_name(os.path.basename(path)) or _DEVICE_SPACE.match(path):
-        return False
-    return stat.S_ISREG(os.stat(path).st_mode)
+        return "The log file is not a plain file, so it was not read."
+    return None
 
 
-def _whole_lines_at_the_end(path: str) -> list[str]:
-    """The lines that are whole in the last ``LOG_FILE_TAIL`` bytes *path* held when its end was
+def _not_plain(found: os.stat_result) -> str | None:
+    """Why a log file the system said *found* of is not read, or None for a plain file. A link
+    is not followed: on Windows a junction and any other reparse point are links too, and only
+    Windows says that, in ``st_file_attributes``. A pipe or a terminal would hold the read, and
+    with it every thread that logs."""
+    if stat.S_ISLNK(found.st_mode) or getattr(found, "st_file_attributes", 0) & (
+            stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        return "The log file is a link, so it was not read."
+    if not stat.S_ISREG(found.st_mode):
+        return "The log file is not a plain file, so it was not read."
+    return None
+
+
+def _opened_on_posix(path: str, _flags: int) -> int:
+    """A descriptor of *path* to read, for ``open``: a link put at the path is not followed, a
+    pipe is opened without waiting for a writer, and a terminal does not become the app's."""
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+
+
+#: CreateFileW's FILE_FLAG_OPEN_REPARSE_POINT, which opens a link or any other reparse point
+#: itself and follows none, and the share mode that lets every other program read, write and
+#: delete the file while it is open here (WinBase.h, winnt.h).
+_OPEN_REPARSE_POINT, _SHARE_ALL = 0x00200000, 0x7
+
+
+def _opened_on_windows(path: str, _flags: int) -> int:
+    """A descriptor of *path* to read, for ``open``: a link put at the path is opened itself and
+    not followed. No pipe or terminal is kept at a path on a drive."""
+    import _winapi
+    import msvcrt
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, _SHARE_ALL, 0, _winapi.OPEN_EXISTING,
+                                _OPEN_REPARSE_POINT, 0)
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+
+
+_opened = _opened_on_windows if os.name == "nt" else _opened_on_posix
+
+
+def _whole_lines_at_the_end(file: BinaryIO) -> list[str]:
+    """The lines that are whole in the last ``LOG_FILE_TAIL`` bytes *file* held when its end was
     measured. A line ends at a line feed only, as the app writes it: cut at any other break, a
     secret the redactor takes to the end of its line would lose only its first half."""
-    with open(path, "rb") as file:
-        end = file.seek(0, os.SEEK_END)
-        start = max(0, end - LOG_FILE_TAIL)
-        file.seek(start)
-        data = file.read(end - start)
+    end = file.seek(0, os.SEEK_END)
+    start = max(0, end - LOG_FILE_TAIL)
+    file.seek(start)
+    data = file.read(end - start)
     # Read from inside the file, the first line is cut, and the last can be a record still on
     # its way in: either maybe inside a letter.
     whole = data[:data.rfind(b"\n") + 1]
