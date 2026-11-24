@@ -62,6 +62,7 @@ from src.core.target_freshness import summarize_freshness
 from src.ui.web import activity_api
 from src.ui.web import board_api
 from src.ui.web import firmware_files_api
+from src.ui.web import flash_list_api
 from src.ui.web import gate_api
 from src.ui.web import macro_api
 from src.ui.web import map_cache_api
@@ -495,6 +496,8 @@ def create_app(
             lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
             must_finish=True),
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
+
+    flash_list_api.register(app, requires_auth=requires_auth)
 
     # A write-only audit sink can't supply the activity log.
     activity_api.register(
