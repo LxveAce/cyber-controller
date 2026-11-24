@@ -325,6 +325,57 @@ def test_a_listed_sha256_file_that_gives_no_digest_refuses_before_the_download(
     assert not older.cache.exists()
 
 
+def test_an_install_that_is_held_says_it_verifies_then_that_it_matched_then_unpacks(
+        monkeypatch, tmp_path):
+    older = OlderInstall(monkeypatch, tmp_path, listing())
+    older.sidecar = sidecar_of(older.digest)
+
+    assert older.install() == 0
+    at = older.said.index("[rayhunter] verifying sha256...")
+    assert older.said[at:at + 3] == ["[rayhunter] verifying sha256...", "[rayhunter] sha256 OK",
+                                     f"[extract] {ARCHIVE}"]
+
+
+def test_an_install_that_does_not_match_says_it_verified_and_what_was_expected_and_got(
+        monkeypatch, tmp_path):
+    older = OlderInstall(monkeypatch, tmp_path, listing(), sidecar=sidecar_of("6" * 64))
+
+    assert older.install() == 1
+    assert older.said[-2:] == ["[rayhunter] verifying sha256...",
+                               f"[error] sha256 mismatch: expected {'6' * 64}, got {older.digest}"]
+
+
+def another_archive() -> bytes:
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr("installer-of-another.exe", b"MZ another installer")
+    return held.getvalue()
+
+
+def downloaded_elsewhere(install, monkeypatch):
+    """The download puts the archive in a folder of its own and gives that path, and another
+    archive lies where the archive's name in the download folder would be."""
+    def download(url, folder, name, on_line):
+        os.makedirs(os.path.join(folder, "elsewhere"), exist_ok=True)
+        with open(os.path.join(folder, name), "wb") as file:
+            file.write(another_archive())
+        path = os.path.join(folder, "elsewhere", name)
+        with open(path, "wb") as file:
+            file.write(install.archive)
+        return path
+
+    monkeypatch.setattr(adb_backend, "_download_to", download)
+
+
+def test_the_older_install_hashes_and_unpacks_the_very_file_the_download_gave(
+        monkeypatch, tmp_path):
+    older = OlderInstall(monkeypatch, tmp_path, listing())
+    older.sidecar = sidecar_of(older.digest)
+    downloaded_elsewhere(older, monkeypatch)
+
+    assert older.install() == 0 and older.ran_the_installer()
+
+
 # -- the network install -------------------------------------------------------------------------
 
 def a_provision(monkeypatch, assets, body):
@@ -412,6 +463,15 @@ def test_the_network_install_with_a_pin_that_does_not_match_unpacks_nothing(
         provision.provision()
 
     assert PIN_SAID in provision.said and provision.versions() == []
+
+
+def test_the_network_install_hashes_and_unpacks_the_very_file_the_download_gave(
+        monkeypatch, tmp_path):
+    provision = NetworkProvision(monkeypatch, tmp_path, listing())
+    provision.sidecar = sidecar_of(provision.digest)
+    downloaded_elsewhere(provision, monkeypatch)
+
+    assert os.path.basename(provision.provision()) == "installer.exe"
 
 
 @pytest.mark.parametrize("held", ["sha256 file", "pin"])
