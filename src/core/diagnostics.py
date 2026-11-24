@@ -274,8 +274,9 @@ def _written(made_at: datetime, top: list[str], log: _Log | None, cut: int, hand
             f"Taken out before you saw it: {_counted(handed.removed)}." if handed.removed
             else "Nothing private that the app knows of was found."]
     if not_looked_for:
-        head.append("Not looked for, as shorter than three letters (four for a secret) or past "
-                    f"the first {redaction.MOST_VALUES:,} values: {_counted(not_looked_for)}.")
+        head.append("Not looked for, as shorter than three letters (four for a secret), not "
+                    f"text, or past the first {redaction.MOST_VALUES:,} values: "
+                    f"{_counted(not_looked_for)}.")
     head += unlisted
     head.append("The app cannot take out a name or a secret it was never told, written in a form "
                 "it does not know. Read the report before you send it.")

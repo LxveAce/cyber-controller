@@ -280,14 +280,32 @@ def test_what_a_saved_row_the_capture_store_cannot_read_holds_is_handed_over(rig
                         "pmkid": None, "hc22000_line": ["not", "text"]},
         "a-row-that-is-text", 42, None])
     assert (store.count, store.state()["unread"]) == (0, 5)
-    _facts, known, not_listed, _passed_over = rig(capture_store=store).gather()
+    _facts, known, not_listed, passed_over = rig(capture_store=store).gather()
     assert sorted(known.secrets) == [
         "6b65792d6865782d6f662d612d726f77", "key-of-a-row-not-read", "line-of-a-row-not-read",
         "pmkid-of-a-row-not-read", "test-pass-123"]
-    assert not_listed == ()
+    assert (not_listed, passed_over) == ((), ("secret",) * 3)
     given_out = store.rows_held_apart()
     given_out[0]["password"] = "changed"
     assert store.rows_held_apart()[0]["password"] == "key-of-a-row-not-read"
+
+
+def test_a_listed_capture_whose_values_are_not_text_is_counted_and_the_report_is_made(
+        rig, ring, tmp_path):
+    store = saved_rows(tmp_path, [
+        {"bssid": "aa:bb:cc:dd:ee:01", "capture_type": "pmkid", "ssid": 7, "pmkid": None,
+         "hc22000_line": 5, "password": 12345678, "password_hex": ""},
+        {"bssid": "aa:bb:cc:dd:ee:02", "ssid": "CafeWifi", "password": "key-of-the-test"}])
+    assert (store.count, store.state()["unread"]) == (2, 0)
+    made = rig(capture_store=store)
+
+    answer = made.make(note="CafeWifi key-of-the-test", logs="none")
+
+    assert answer.status_code == 200
+    head = head_of(answer.get_json()["text"])
+    assert head[3] == "Taken out before you saw it: 1 secret, 1 network name."
+    assert head[4] == ("Not looked for, as shorter than three letters (four for a secret), not "
+                       "text, or past the first 5,000 values: 3 secrets, 1 network name.")
 
 
 def test_the_key_pmkid_and_line_of_each_kind_of_row_held_apart_leave_a_note(settings, ring):
@@ -503,8 +521,8 @@ def test_a_full_capture_store_never_pushes_the_person_s_own_values_out_of_a_repo
 
     assert [value for value in own if value in text] == []
     assert newest not in text and oldest in text
-    assert ("Not looked for, as shorter than three letters (four for a secret) or past the first "
-            f"{redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
+    assert ("Not looked for, as shorter than three letters (four for a secret), not text, or past "
+            f"the first {redaction.MOST_VALUES:,} values: {past} secrets.") in head_of(text)
 
 
 def test_a_value_that_is_no_value_is_not_handed_over(rig, monkeypatch):

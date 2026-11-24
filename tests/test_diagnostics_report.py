@@ -289,8 +289,8 @@ def test_the_head_says_how_many_values_were_not_looked_for(ring):
     lines = report("hunter2 on Home", known=known).text.splitlines()
     assert lines[3:6] == [
         "Taken out before you saw it: 1 secret, 1 network name.",
-        "Not looked for, as shorter than three letters (four for a secret) or past the first "
-        "5,000 values: 1 secret, 2 network names, 1 device name or serial number.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, or "
+        "past the first 5,000 values: 1 secret, 2 network names, 1 device name or serial number.",
         CANNOT,
     ]
 
@@ -301,8 +301,8 @@ def test_the_head_names_each_kind_the_app_could_not_list_once_in_the_order_of_it
                         not_listed=("port", "network-name", "port", "secret"))
     assert made.text.splitlines()[3:9] == [
         "Nothing private that the app knows of was found.",
-        "Not looked for, as shorter than three letters (four for a secret) or past the first "
-        "5,000 values: 1 secret.",
+        "Not looked for, as shorter than three letters (four for a secret), not text, or "
+        "past the first 5,000 values: 1 secret.",
         "The app could not list all of its secrets, so some may not have been looked for.",
         "The app could not list all of its network names, so some may not have been looked "
         "for.",
@@ -587,8 +587,8 @@ def test_what_was_taken_out_and_not_looked_for_is_of_the_text_that_was_kept(ring
     assert made.not_looked_for == {"network-name": 1}
     assert made.text.splitlines()[3:5] == [
         f"Taken out before you saw it: {len(kept)} secrets.",
-        "Not looked for, as shorter than three letters (four for a secret) or past the first "
-        "5,000 values: 1 network name."]
+        "Not looked for, as shorter than three letters (four for a secret), not text, or "
+        "past the first 5,000 values: 1 network name."]
 
 
 class Clock(datetime):

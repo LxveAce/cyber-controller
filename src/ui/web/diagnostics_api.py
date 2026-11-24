@@ -135,17 +135,11 @@ def _address_secrets(settings: Mapping) -> list[str]:
     return [url, url.partition("//" + parts.netloc)[2]]
 
 
-def _secrets_of_rows(rows: Iterable) -> list[str]:
-    """The text of each field of ``CAPTURE_SECRETS`` in *rows*, saved rows of the capture store
-    as they were read: a row that is no object, and a field that is no text, give nothing."""
+def _secrets_of_rows(rows: Iterable) -> list:
+    """Each field of ``CAPTURE_SECRETS`` that *rows*, saved rows of the capture store as they
+    were read, hold: a row that is no object gives nothing."""
     return [row[name] for row in rows if isinstance(row, Mapping) for name in CAPTURE_SECRETS
-            if isinstance(row.get(name), str)]
-
-
-def _looked_for(values: Iterable[str], least: int) -> tuple[str, ...]:
-    """*values* without the spaces around them, each long enough for the redactor to look for:
-    a shorter one would take out every word it is part of, and an empty one is no value."""
-    return tuple(text for value in values if len(text := value.strip()) >= least)
+            if name in row]
 
 
 def _named(device) -> bool:
@@ -171,9 +165,10 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     user, a web password the app made, every field of the settings whose name says it holds a
     secret, a RuView address that holds more than a host and a port, the secrets of the
     environment, and this computer's home, user and name. A value is handed over without the
-    spaces around it, and only when it is long enough for the redactor to look for. The web
-    user is handed over only when the person named one, and a device's name only when it is a
-    name.
+    spaces around it, and only when it is long enough for the redactor to look for. A value
+    that is not text, as a capture file written by hand can hold, is not handed over and is in
+    ``passed_over``. The web user is handed over only when the person named one, and a
+    device's name only when it is a name.
 
     The redactor looks for at most ``redaction.MOST_VALUES`` values, every secret before any
     name. What captures hold comes in thousands, so it is handed over last, the newest capture
@@ -183,6 +178,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     A source that raises gives nothing, and the kinds it would have given are named in
     ``not_listed``. Its error is not looked at: it may hold the very names it could not list."""
     not_listed: list[str] = []
+    passed_over: list[str] = []
 
     def listed(read: Callable[[], Iterable], *kinds: str) -> list | None:
         try:
@@ -190,6 +186,19 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         except Exception:  # noqa: BLE001 - the report is made without what a source holds
             not_listed.extend(kinds)
             return None
+
+    def handed(values: Iterable, kind: str) -> tuple[str, ...]:
+        """*values* that are text, without the spaces around them, each long enough for the
+        redactor to look for: a shorter one would take out every word it is part of, and an
+        empty one is no value. A value that is not text is passed over under *kind*."""
+        least = redaction.SECRET_LEAST if kind == "secret" else redaction.NAME_LEAST
+        texts = []
+        for value in values:
+            if not isinstance(value, str):
+                passed_over.append(kind)
+            elif len(text := value.strip()) >= least:
+                texts.append(text)
+        return tuple(texts)
 
     found = listed(devices, "device-name", "port")
     captured = listed(captures, "network-name", "secret") or []
@@ -204,19 +213,16 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     # The name the app uses when none was set names nobody.
     named_user = credentials.source == "saved" or environ.get("CC_WEB_USER")
     own = _with_this_computer(redaction.Known(
-        secrets=_looked_for(tokens, redaction.SECRET_LEAST),
-        network_names=_looked_for((*(one.ssid for one in seen),
-                                   *(one.cracked_ssid for one in captured)),
-                                  redaction.NAME_LEAST),
-        device_names=_looked_for((name for device in found or () for name in _names_of(device)),
-                                 redaction.NAME_LEAST),
-        user_names=_looked_for([credentials.username] if named_user else [],
-                               redaction.NAME_LEAST),
+        secrets=handed(tokens, "secret"),
+        network_names=handed((*(one.ssid for one in seen),
+                              *(one.cracked_ssid for one in captured)), "network-name"),
+        device_names=handed((name for device in found or () for name in _names_of(device)),
+                            "device-name"),
+        user_names=handed([credentials.username] if named_user else [], "user"),
         ports=tuple(device.port for device in found or ())))
-    in_bulk = _looked_for((
+    in_bulk = handed((
         *(getattr(one, name) for one in reversed(captured) for name in CAPTURE_SECRETS),
-        *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ())),
-        redaction.SECRET_LEAST)
+        *(listed(lambda: _secrets_of_rows(held_apart()), "secret") or ())), "secret")
     room = max(0, redaction.MOST_VALUES - sum(map(len, (
         own.secrets, own.user_names, own.computer_names, own.network_names, own.device_names))))
     facts: dict = {"ui": ui}
@@ -224,7 +230,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
         facts.update(devices=len(found), connected=sum(1 for device in found if device.connected),
                      ports=len({device.port for device in found}))
     return Gathered(facts, replace(own, secrets=own.secrets + in_bulk[:room]), tuple(not_listed),
-                    ("secret",) * len(in_bulk[room:]))
+                    (*passed_over, *("secret",) * len(in_bulk[room:])))
 
 
 def _with_this_computer(known: redaction.Known) -> redaction.Known:
