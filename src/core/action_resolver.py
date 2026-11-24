@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
+from src.core.command_secrets import lines_without_secrets
 from src.core.device_manager import Origin, PortRunning, SendRefused
 from src.core.serial_handler import WriteDisposition
 from src.models.action import ActionCategory, TargetAction
@@ -392,7 +393,7 @@ def run_target_action(
             "target_mac": target.mac,
             "target_ssid": target.ssid,
             "status": "partial" if outcome == "partly" else outcome,
-            "detail": " ; ".join(offered.lines[:written]),
+            "detail": " ; ".join(lines_without_secrets(offered.lines[:written])[0]),
             "chain_events": list(offered.chain_events),
             "source": "target",
         })
