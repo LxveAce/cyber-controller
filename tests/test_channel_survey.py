@@ -95,6 +95,28 @@ def test_api_channels_surveys_the_live_pool():
     assert data["recommend_24"] == 11                # 1 and 6 are busy -> pick clear 11
 
 
+def test_api_channels_counts_new_aps_while_the_list_is_full_of_ble_targets(monkeypatch):
+    from src.core import cross_comm
+
+    monkeypatch.setattr(cross_comm, "_MAX_TARGETS", 5)
+    pool = TargetPool(EventBus())
+    for i in range(5):
+        pool.add(Target(mac=f"02:BB:00:00:00:{i:02x}", target_type=TargetType.BLE))
+    for i in range(3):
+        pool.add(_ap(1, f"AA:BB:CC:00:01:{i:02d}"))
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), pool)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["authenticated"] = True
+        sess["cred_gen"] = client.application.extensions["cc_web_credentials"].generation
+
+    data = client.get("/api/channels").get_json()
+
+    assert data["total_aps"] == 3 and data["per_channel"] == {"1": 3}
+    assert data["recommend_24"] == 6
+    assert pool.state() == {"count": 5, "limit": 5, "dropped": 3, "full": True}
+
+
 def test_targets_page_renders_vendor_column_and_channel_panel():
     pool = TargetPool(EventBus())
     t = Target(mac="D4:8A:FC:10:20:30", target_type=TargetType.AP, channel=1, ssid="Lab")
