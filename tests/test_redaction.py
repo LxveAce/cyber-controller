@@ -278,7 +278,7 @@ HASH_LINE = "WPA*02*4d4f434b*0a1b2c3d4e5f*6a7b8c9d0e1f*4c616e7465726e*0103007502
     ("pole 90.00000,180.00000", "pole <place>", {"place": 1}),
     (f"{PEM}\nbetween\n{PEM}", "<private-key>\nbetween\n<private-key>", {"private-key": 2}),
     ("ghs_" + "Q1" * 12, "<github-token>", {"github-token": 1}),
-    ("mac:0a:1b:2c:3d:4e:5f", "m<mac>", {"mac": 1}),
+    ("mac:0a:1b:2c:3d:4e:5f", "<mac>", {"mac": 1}),
 ])
 def test_each_pattern_takes_out_what_it_names(text, out, counts):
     check(text, Known(), out, counts)
@@ -314,9 +314,9 @@ def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
      {"address": 1}),
     ("address:2001:db8::7 and from:fe80::1%eth0", "address:<address> and from:<address>",
      {"address": 2}),
-    ("ipv6:2001:db8::7, src:fe80::2", "ipv6:<address>, src:<address>", {"address": 2}),
+    ("ipv6:2001:db8::7, src:fe80::2", "<address>, <address>", {"address": 2}),
     ("at :2001:db8::7, a.:2001:db8::8 and x::2001:db8::9",
-     "at :<address>, a.:<address> and x::<address>", {"address": 3}),
+     "at :<address>, a.:<address> and <address>", {"address": 3}),
     ("::2 and ::ffff:c0a8:109", "<address> and <address>", {"address": 2}),
     ("addr.2001:db8::1 and gw.fe80::1%eth0", "addr.<address> and gw.<address>",
      {"address": 2}),
@@ -329,7 +329,7 @@ def test_a_map_tile_and_a_box_of_coordinates_are_each_one_place(text, out):
     ("wifiPassword=hunter2\nSSIDPassword: two words\nrefreshToken x",
      "wifiPassword=<secret>\nSSIDPassword: <secret>\nrefreshToken x", {"secret": 2}),
     ("lat = 37.77 lon : -122.4", "lat = <place> lon : <place>", {"place": 2}),
-    ("x0a1b.2c3d.4e5f", "x<mac>", {"mac": 1}),
+    ("x0a1b.2c3d.4e5f", "<mac>", {"mac": 1}),
 ])
 def test_what_a_reading_of_the_rules_found_left_in(text, out, counts):
     check(text, Known(), out, counts)
@@ -470,7 +470,7 @@ def test_a_run_has_no_limit_of_length(run):
 
 @pytest.mark.parametrize("around", AROUND)
 @pytest.mark.parametrize("written", ["12:30:45", "12:30:45.250", "1:2:3", "fe80:", "16:9",
-                                     "1:2:3:4", "1:2:3:4:5:6:7", "f0a:1b:2c:3d:4e:5f", "ab:cd:ef",
+                                     "1:2:3:4", "1:2:3:4:5:6:7", "f0a:1b:2c:3d:4e", "ab:cd:ef",
                                      "0:0:0:0:0:0:0:0:0", "0::0::0", "0:0.0.0.0"])
 def test_a_run_with_no_address_to_take_out_stays(written, around):
     check(around.format(written), Known(), around.format(written), {})
@@ -497,7 +497,7 @@ def test_a_run_made_only_of_pairs_is_left_to_the_rule_for_a_mac(text, out):
     ("host 10.0.0.1:8080 up", "host <address>:8080 up"),
     ("[10.0.0.1]:53 and 10.0.0.1/24", "[<address>]:53 and <address>/24"),
     ("ip:10.0.0.1, ip=10.0.0.2.", "ip:<address>, ip=<address>."),
-    ("12345:10.0.0.1 and a1.2.3.4", "12345:<address> and a<address>"),
+    ("12345:10.0.0.1 and a1.2.3.4", "<address> and a<address>"),
     ("10.0.0.1:8080:443", "<address>:8080:443"),
     ("10.0.0.1-10.0.0.9", "<address>-<address>"),
     ("127.0.0.1:8080, 127.000.000.001, 0.0.0.0:80, 999.1.1.1:80 and 1.2.3.4.5:6",
@@ -564,7 +564,7 @@ def test_a_short_value_is_counted_once_under_the_first_kind_it_was_handed_in():
     ("aa:bb:cc:dd:ee:ff-lantern.pcap", "<mac>-lantern.pcap"),
     ("AA-BB-CC-DD-EE-FF-2026-11-23.pcap", "<mac>26-11-23.pcap"),
     ("seen aa:bb:cc:dd:ee:ff:01", "seen <mac>"),
-    ("dec:aa:bb:cc:dd:ee:ff", "dec:<mac>"),
+    ("dec:aa:bb:cc:dd:ee:ff", "<mac>"),
     ("aa:bb:cc:dd:ee:ff0", "<mac>0"),
     ("capture aa:bb:cc:dd:ee:ff-1.pcap", "capture <mac>-1.pcap"),
     ("aa:bb:cc:dd:ee:ff:0", "<mac>:0"),
@@ -639,7 +639,7 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "sha256 " + "9f2c" * 16,
     "a MAC with no separator: 0a1b2c3d4e5f",
     "1.2.3.4.5 is a version, 999.1.1.1 and 1234.1.1.1 are no address",
-    "deadbeef::1 is no address, nor f0a:1b:2c:3d:4e:5f a MAC",
+    "xyz::1 stays, and so does f0a:1b:2c:3d:4e",
     "xWPA*01*abc",
     "the key is here, a keyboard=us, a monkey=1, flat=3.5",
     "token=\npassword:",
@@ -650,7 +650,7 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
     "ProBasic setup",
     'x"key"=1 and turnkey=2 and Monkey=3',
     "led -p 3 then join -a 0, xbbox=1,2",
-    "abcd.1234.abcd.1234 and f0a1b.2c3d.4e5f",
+    "abcd.1234.abcd.1234 and f0a1b.2c3d",
     "http://cam.example/u@v",
     "recovered: a crack of nothing, KEY FOUNDRY: x, UNRECOVERED: y, xKEY FOUND! [ z ]",
 ])
@@ -943,3 +943,117 @@ def test_any_text_comes_back_without_an_exception(text):
     known = Known(secrets=("ﬀﬀﬀﬀ",), network_names=("İİİ", "ǅǅǅ"), homes=("C:\\Users\\Robin",),
                   ports=("COM1",))
     assert isinstance(redact(text, known).text, str)
+
+
+#: What a word may end in right before an address or a MAC: letters, digits and an underscore,
+#: hex letters and digits among them.
+GLUED = ["ip_", "x", "7", "_", "id12345", "dead"]
+
+
+@pytest.mark.parametrize("glue", GLUED)
+@pytest.mark.parametrize("address", FORMS + WITH_A_TAIL + HOLDING)
+def test_an_address_right_after_a_word_goes_with_the_word(address, glue):
+    for around in AROUND:
+        check(around.format(glue + address), Known(), around.format("<address>"), {"address": 1})
+
+
+@pytest.mark.parametrize("beside", BESIDE)
+@pytest.mark.parametrize("address", FORMS)
+def test_no_group_of_an_address_right_after_a_word_is_left_whatever_it_stands_beside(address,
+                                                                                    beside):
+    groups = {group.lower() for group in _HEX_RUN.findall(f"{address.partition('%')[0]}:{OTHER}")}
+    for glue in ("ip_", "q", "7", "_", "id12345", "dead"):
+        done = redact(beside.format(glue + address, other=OTHER), Known())
+        assert not groups & {left.lower() for left in _HEX_RUN.findall(done.text)}, done.text
+        assert glue not in done.text and set(done.removed) == {"address"}, done.text
+
+
+@pytest.mark.parametrize("text, out", [
+    ("ch10a:1b:2c:3d:4e:5f", "<mac>"),
+    ("seen ch10a:1b:2c:3d:4e:5f now", "seen <mac> now"),
+    ("x0a-1b-2c-3d-4e-5f and _0A:1B:2C:3D:4E:5F", "<mac> and <mac>"),
+    ("wlan_aa:bb:cc:dd:ee:ff:01:02", "<mac>"),
+    ("f0a:1b:2c:3d:4e:5f", "<mac>"),
+    ("mac:0a:1b:2c:3d:4e:5f", "<mac>"),
+    ("dec:aa:bb:cc:dd:ee:ff", "<mac>"),
+    ("x0a1b.2c3d.4e5f and f0a1b.2c3d.4e5f", "<mac> and <mac>"),
+])
+def test_a_mac_right_after_a_word_goes_with_the_word(text, out):
+    check(text, Known(), out, {"mac": out.count("<mac>")})
+
+
+@pytest.mark.parametrize("glue", GLUED)
+@pytest.mark.parametrize("written", ["14:05:09", "14:05:09.123", "16:9", "1:2:3", "fe80:",
+                                     "1:2:3:4:5:6:7", "1b:2c:3d:4e:5f", "0a1b.2c3d"])
+def test_a_run_right_after_a_word_with_nothing_to_take_out_stays_with_the_word(written, glue):
+    for around in AROUND:
+        text = around.format(glue + written)
+        check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("glue", ["ip_", "x", "_", "Zoom"])
+@pytest.mark.parametrize("written", ["::1", "::", "::ffff:127.0.0.1", "0:0:0:0:0:0:0:0:0",
+                                     "::1%lo"])
+def test_a_loopback_or_unspecified_address_right_after_a_word_stays_with_the_word(written, glue):
+    # After a word that ends in a hex letter or a digit, "::1" is the end of another address,
+    # as in "7::1", and goes.
+    for around in AROUND:
+        text = around.format(glue + written)
+        check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("text", ["at14:05:09 the flash ended", "2026-11-24T14:05:09.123Z",
+                                  "sha256:3fa9 and sha1:9f2c", "a ratio of x16:9", "v1.2.3:4"])
+def test_a_time_a_hash_and_a_ratio_written_after_a_word_stay(text):
+    check(text, Known(), text, {})
+
+
+@pytest.mark.parametrize("pattern, text", [
+    (redaction._ADDRESS, "ip_2001:db8::1"),
+    (redaction._MAC, "ch0a:1b:2c:3d:4e:5f"),
+    (redaction._MAC, "ch0a1b.2c3d.4e5f"),
+])
+def test_a_rule_for_an_address_tries_a_word_from_its_first_letter_only(pattern, text):
+    # A run glued to a word is found from the word's start. Tried again from each letter of the
+    # word, a long word with nothing to find would be read to its end once per letter.
+    assert pattern.match(text, 0).group() == text
+    assert pattern.match(text, 1) is None
+
+
+#: Words glued to near misses of an address and of a MAC, and words with no run after them.
+_GLUED_RUNS = ["at12:30:45", "T14:05:09.250Z", "x16:9", "sha256:3fa9", "id" + "1" * 40 + ":2:3",
+               "q" * 40 + "1:2:3:4", "ip_fe80:", "w" + "1:" * 7, "ab_aa:bb:cc:dd:ee",
+               "a" * 50, "1" * 50, "_" * 50, "g" * 30 + "::", "x0a1b.2c3d"]
+
+
+@pytest.mark.parametrize("mebibyte", [False, True])
+@pytest.mark.parametrize("shape", _GLUED_RUNS)
+def test_a_text_of_words_glued_to_near_misses_is_read_once(shape, mebibyte, monkeypatch):
+    # The runs handed out hold no letter twice, and ipaddress is asked at most once a run. Each
+    # count fails as soon as it passes the length of the text.
+    text = ((f"{shape} " * (1 + (1 << 20) // (len(shape) + 1)))[: 1 << 20] if mebibyte
+            else f"at 14:05:09 {shape} now")
+    read = {"letters": 0, "runs": 0, "asked": 0}
+    pattern = redaction._ADDRESS
+
+    def finditer(text):
+        for found in pattern.finditer(text):
+            read["letters"] += len(found.group())
+            read["runs"] += 1
+            assert read["letters"] <= len(text)
+            yield found
+
+    def ip_address(written):
+        read["asked"] += 1
+        assert read["asked"] <= read["runs"]
+        return ipaddress.ip_address(written)
+
+    monkeypatch.setattr(redaction, "_ADDRESS", SimpleNamespace(finditer=finditer))
+    monkeypatch.setattr(redaction, "ipaddress", SimpleNamespace(ip_address=ip_address))
+    assert list(redaction._addresses(text)) == []
+
+
+def test_a_mebibyte_of_words_glued_to_near_misses_comes_back_whole():
+    text = " ".join(_GLUED_RUNS) + "\n"
+    text = (text * (1 + (1 << 20) // len(text)))[: 1 << 20]
+    assert redact(text, Known()).text == text
